@@ -47,8 +47,7 @@ rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks"
 cp "$BIN/RecallApp" "$CONTENTS/MacOS/RecallApp"
 # The CLI lives next to the app binary so both share one rpath and one
-# signature setup. Link it onto your PATH with:
-#   ln -s "$PWD/build/Recall.app/Contents/MacOS/recall" /usr/local/bin/recall
+# signature setup. README.md shows how to put it on your PATH.
 cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 # -R keeps the framework's internal symlinks (Versions/Current and friends).
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"

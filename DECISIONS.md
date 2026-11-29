@@ -97,7 +97,7 @@ The change detector skips snapshots whose text has not changed, so a short inter
 
 ## 2026-11-28: The menu bar app hides its Dock icon in code for now
 
-`RecallApp` calls `setActivationPolicy(.accessory)`, which has the same effect as `LSUIElement` in an Info.plist. This works while the app runs as a bare executable from `swift run`. Once `scripts/build-app.sh` packages `Recall.app`, its Info.plist should set `LSUIElement` too, so the Dock icon never flashes at launch.
+`RecallApp` calls `setActivationPolicy(.accessory)`, which has the same effect as `LSUIElement` in an Info.plist. This works while the app runs as a bare executable from `swift run`. Once `scripts/build-app.sh` packages `Recall.app`, its Info.plist should set `LSUIElement` too, so the Dock icon never flashes at launch. Update: `scripts/build-app.sh` now sets `LSUIElement` in the Info.plist. The code call stays so `swift run RecallApp` also has no Dock icon.
 
 ## 2026-11-28: SQLCipher comes from the official SQLCipher.swift package
 
@@ -176,3 +176,61 @@ The defaults now cover 1Password 7 and 8, Bitwarden, Keychain Access, Passwords,
 ## 2026-11-28: Private windows are detected by title only
 
 The defaults match "Private Browsing" (Firefox), "Incognito" (Chrome, Arc) and "InPrivate" (Edge), ignoring case. We did not open a private window on this Mac to look for an accessibility attribute that marks it, so there is no extra hint yet. We have not checked what Safari and Brave put in a private window's title, so those may slip through. That is a known gap to close with a real check.
+
+## 2026-11-28: One pipeline with a fixed order, returning an outcome
+
+`CapturePipeline` runs snapshot, exclusion, change check, redaction and storage in that order, and both programs call it. Exclusion runs before the change check, so an excluded window never even becomes the "last saved" fingerprint. The fingerprint is taken from the raw snapshot and only updated after a successful insert, so a failed write is retried on the next tick. `captureOnce()` returns a `CaptureOutcome` instead of a Bool, so the CLI can print "skipped: privateWindow" and the menu can show why nothing was saved.
+
+## 2026-11-28: Window titles and URLs are redacted too
+
+The redactor runs on the text, the window title and the URL. A token in a link (`https://user:pass@host`) or a password in a document title would otherwise be stored in plain words and show up in search.
+
+## 2026-11-28: A snapshot with no title and no text is not saved
+
+The desktop or an app with no readable window gives an empty snapshot. Saving it would add rows that no search can ever find. A window with a title but no readable text is still saved, because the title alone answers "what was I doing at 3pm".
+
+## 2026-11-28: The app captures on an actor, not the main thread
+
+Reading another app's accessibility tree took 0.14 s on a busy Chrome page and can take up to 0.5 s. On the main thread that would freeze the menu bar icon every 2 seconds. `CaptureWorker` is an actor that owns the pipeline, so captures run one at a time on a background thread and the menu stays responsive. The database opens on the first capture, inside the actor, so the Keychain read also stays off the main thread.
+
+## 2026-11-28: The app asks for Accessibility once at launch
+
+If the app is not trusted, it calls `AXIsProcessTrustedWithOptions` with the prompt option once at launch. macOS then shows its own dialog and adds Recall to the Accessibility list, so the user only flips a switch instead of hunting for the app with +. The menu also has "Open Accessibility Settings…", which opens that pane directly. There is no Info.plist usage text for Accessibility, because macOS does not have such a key.
+
+## 2026-11-28: The CLI and the app share one Keychain item through one signing identity
+
+We tried the first option from the brief and it worked, so we did not build the others. `scripts/build-app.sh` signs the app and the CLI with the same Apple Development certificate and the same identifier (`io.github.harsha0912.recall`), so `codesign -d -r-` prints the same designated requirement for both. On this Mac the bundled CLI created the key, the app read it 14 ms after launch, and after a rebuild that changed the app's CDHash the app read it again, all without a prompt.
+
+We did not make the CLI the same binary as the app in a different mode. It would work for the Keychain too, but it mixes AppKit startup with argument parsing in one `main`, which is harder for a beginner to follow. A keychain access group needs a provisioning profile and the data protection keychain, which a free project cannot count on.
+
+## 2026-11-28: The certificate is detected, never written into the repo
+
+The script takes the SHA-1 hash of the first "Apple Development" identity from `security find-identity -v -p codesigning`, so no name or email ends up in the repo or in build logs. `RECALL_SIGN_IDENTITY` overrides it, and `-` forces ad hoc signing. Ad hoc signing prints a loud warning, because the Keychain then prompts after every rebuild and the Accessibility grant stops matching.
+
+## 2026-11-28: Hardened runtime only with a real certificate
+
+With a real certificate the script signs with `--options runtime`. It blocks code injection into a process that holds the Accessibility permission and the database key, and it costs nothing here: the app, the CLI and the re-signed SQLCipher framework all load and run with it. The hardened runtime only loads libraries signed by the same team, and ad hoc signatures have no team, so ad hoc builds leave it off.
+
+## 2026-11-28: The CLI sits in Contents/MacOS next to the app
+
+Both binaries share one rpath (`@executable_path/../Frameworks`) and one signing setup. A symlink to it from a folder on PATH works, because the loader resolves the link before looking for the framework. We checked that with a symlink.
+
+## 2026-11-28: The app bundle is built into build/, not dist/
+
+The brief and the README say `build/Recall.app`, so `.gitignore` now ignores `build/` instead of `dist/`.
+
+## 2026-11-28: `capture --interval` runs the run loop between captures
+
+`NSWorkspace.frontmostApplication` is only updated when the process runs its run loop. Sleeping between captures would keep reporting the app that was in front at launch. `RunLoop.main.run(until:)` waits the same time and lets those updates in. In a real run the CLI followed the front app from Claude to Finder to TextEdit. The loop also flushes stdout after each line, because output sent to a file or a pipe was held back until exit.
+
+## 2026-11-28: `recall status` never creates a database
+
+It only opens `recall.db` when the file already exists. Otherwise a status check would create the folder, the database and a Keychain key as a side effect.
+
+## 2026-11-28: `--since` takes short relative times
+
+`30m`, `2h`, `3d`, `today`, `yesterday` and `YYYY-MM-DD` cover how people ask about their own history. Full ISO timestamps can come later if someone needs them.
+
+## 2026-11-28: `SearchHit` got a public initializer
+
+Tests in RecallKit and the future server need to build hits without a database. It is a plain value type, so a public memberwise init exposes nothing new.

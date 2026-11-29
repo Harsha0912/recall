@@ -13,26 +13,27 @@ Tests live under `Tests/`, one folder per module, named `<Module>Tests`.
 Every couple of seconds, Recall runs this chain:
 
 ```
-  RecallScreen            RecallCore            RecallCore          RecallStorage          RecallStorage
- +--------------+      +---------------+      +------------+      +----------------+      +-----------+
- |   snapshot   | ---> |   exclusion   | ---> | redaction  | ---> | encrypted store| ---> |  search   |
- | app, window, |      | password app? |      | mask cards,|      | SQLCipher +    |      | FTS5 full |
- | text, URL    |      | private tab?  |      | keys, etc. |      | Keychain key   |      | text query|
- +--------------+      | blocked site? |      +------------+      +----------------+      +-----------+
-                       +---------------+
-                              |
-                              v
-                        dropped, never
-                        written anywhere
+  RecallScreen          RecallCore          RecallScreen        RecallCore          RecallStorage
+ +--------------+    +---------------+    +-------------+    +------------+    +----------------+
+ |   snapshot   | -> |   exclusion   | -> | change check| -> | redaction  | -> | encrypted store|
+ | app, window, |    | password app? |    | same as the |    | mask cards,|    | SQLCipher +    |
+ | text, URL    |    | private tab?  |    | last saved? |    | keys, etc. |    | Keychain key   |
+ +--------------+    | blocked site? |    +-------------+    +------------+    +----------------+
+                     +---------------+           |                                   |
+                            |                    v                                   v
+                            v              skipped, the                        FTS5 search
+                      dropped, never       screen did not
+                      written anywhere     change
 ```
 
 1. **Snapshot.** RecallScreen asks macOS what is in front: the app, the window title, the text on screen and, for browsers, the URL. The result is a `ScreenSnapshot`.
 2. **Exclusion.** `ExclusionList` checks the snapshot. Password managers, private browser windows and blocked websites stop here. Nothing about them is saved.
-3. **Redaction.** `Redactor` replaces card numbers, API keys, private keys and passwords with a mask. It runs before storage, so secrets never reach the disk, not even encrypted.
-4. **Encrypted store.** The cleaned text becomes a `Moment` and goes into a SQLCipher database. SQLCipher is SQLite with encryption. The key is a random 256-bit value kept in the macOS Keychain.
-5. **Search.** An FTS5 index inside the same database lets you search moment text, window titles, app names and URLs.
+3. **Change check.** `ChangeDetector` compares the snapshot with the last one saved. If nothing changed, the pipeline stops, so a still screen does not fill the database with copies.
+4. **Redaction.** `Redactor` replaces card numbers, API keys, private keys and passwords with a mask, in the text, the window title and the URL. It runs before storage, so secrets never reach the disk, not even encrypted.
+5. **Encrypted store.** The cleaned text becomes a `Moment` and goes into a SQLCipher database. SQLCipher is SQLite with encryption. The key is a random 256-bit value kept in the macOS Keychain.
+6. **Search.** An FTS5 index inside the same database lets you search moment text, window titles, app names and URLs.
 
-`CapturePipeline` in RecallKit will run steps 1 to 4 in this order. Keeping the order in one place means nobody can save text that skipped redaction.
+`CapturePipeline` in RecallKit runs steps 1 to 5 in this order. The app and the CLI both call it, so nobody can save text that skipped redaction. `captureOnce()` returns a `CaptureOutcome` (saved, excluded with a reason, unchanged, or nothing on screen), so every skipped snapshot has a reason you can print.
 
 ## The modules
 
@@ -72,7 +73,9 @@ The menu bar app and the `recall` CLI both need the key. macOS decides who may r
 
 - `KeychainKeyStore` uses the classic "file-based" login keychain, the default for `SecItem` calls on macOS. Each item there has an access list of trusted programs. The program that creates the item is on the list. Any other program gets a password prompt.
 - The access list does not store a file path. It stores the program's "designated requirement", a rule from its code signature. For a program signed with a certificate, that rule is roughly "this identifier, signed by this certificate". It survives rebuilds. For an ad hoc signed or unsigned program, the rule is the exact hash of the binary, so every rebuild looks like a new program and triggers a prompt.
-- So a stable signing identity matters more than anything else. The fix we plan for wiring: sign `Recall.app` and the `recall` binary with the same certificate (a self-signed code signing certificate works for local use) and give both the same code signing identifier. Their designated requirements then match, and the Keychain treats them as one program. The other route is to add both programs to the item's access list when it is created, which needs the deprecated `SecAccess` API.
+- So a stable signing identity matters more than anything else. `scripts/build-app.sh` signs `Recall.app` and the `recall` binary inside it with the same Apple Development certificate and the same identifier, `io.github.harsha0912.recall`. Their designated requirements are then identical, and the Keychain treats them as one program. We checked this on a real Mac: the CLI created the key, the app read it 14 ms after launch, and after a rebuild with a new binary hash the app read it again. No prompt appeared at any step.
+- A free Apple ID is enough for an Apple Development certificate (Xcode, Settings, Accounts, Manage Certificates). Without one the script signs ad hoc and prints a warning, and the Keychain asks for your password after every rebuild.
+- `swift run recall` and `swift test` run unsigned debug binaries. Tests use `InMemoryKeyStore`, so they never touch the Keychain. Running `swift run recall search ...` against the real data does read the Keychain, and macOS asks for your password because that binary is not on the access list. Use `build/Recall.app/Contents/MacOS/recall` instead.
 - The newer "data protection" keychain (`kSecUseDataProtectionKeychain`) shares items through keychain access groups instead. Those need a `keychain-access-groups` entitlement with an Apple team ID, which means a paid developer account and provisioning profiles. That rules it out for a free project.
 - The `accessible` setting is "after first unlock, this device only", so capture keeps working while the screen is locked and the key never syncs to iCloud or goes into a backup.
 
@@ -100,14 +103,34 @@ A web server on `127.0.0.1` only, with a REST API and an MCP server so other too
 
 ### RecallKit
 
-The wiring shared by the app and the CLI. `CapturePipeline` will live here.
+The wiring shared by the app and the CLI.
+
+- `CapturePipeline` runs the screen path above. `CapturePipeline.live(config:)` builds the real one: `AccessibilityReader`, the database in the data folder, and the key from the Keychain.
+- `MomentStore.open(in:)` creates the data folder (readable by you only) and opens `recall.db` inside it.
+- `DataDirectory` picks the data folder: the `--data-dir` flag, then the `RECALL_DATA_DIR` environment variable, then `~/Recall`.
+- `SinceParser` reads `--since` values like `2h`, `today` or `2026-11-28`.
+- `SearchResultFormatter` turns search hits into the text or JSON that `recall search` prints.
 
 ### RecallApp and RecallCLI
 
 The two programs people run.
 
-- `RecallApp` is the menu bar app. Right now it shows an icon with a menu that has the version and Quit.
-- `RecallCLI` builds the `recall` command. It uses Apple's swift-argument-parser library to read command-line options. Try `swift run recall --help`.
+- `RecallApp` is the menu bar app. A timer calls `CaptureWorker` every `captureInterval` seconds (2 by default). `CaptureWorker` is an actor, so the capture runs on a background thread and the menu never freezes while another app's accessibility tree is read. The menu shows "Recording" or "Needs Accessibility permission", the moment count, a link to the Accessibility settings, and Quit. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
+- `RecallCLI` builds the `recall` command with Apple's swift-argument-parser library. Each subcommand has its own file: `search`, `capture`, `status`, `permissions` and `version`. Try `recall --help`.
+
+### Packaging
+
+`scripts/build-app.sh` builds release binaries and puts them together:
+
+```
+build/Recall.app/Contents/
+  Info.plist                    bundle ID, version, LSUIElement (no Dock icon)
+  MacOS/RecallApp               the menu bar app
+  MacOS/recall                  the CLI
+  Frameworks/SQLCipher.framework
+```
+
+SQLCipher is a dynamic framework, so the script adds `@executable_path/../Frameworks` to both binaries' search paths with `install_name_tool`. Then it signs from the inside out: framework, CLI, app. With a real certificate it turns on the hardened runtime too. The top of the script explains why signing decides whether permissions survive a rebuild.
 
 ## Swift words you will see
 
