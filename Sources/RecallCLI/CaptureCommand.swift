@@ -37,7 +37,7 @@ struct CaptureCommand: ParsableCommand {
             print(PermissionSteps.text)
             throw ExitCode.failure
         }
-        let config = RecallConfig(dataDirectory: data.directory)
+        let config = try ConfigFile.load(dataDirectory: data.directory)
         let pipeline = try CapturePipeline.live(config: config)
 
         guard let interval else {
@@ -70,6 +70,9 @@ struct CaptureCommand: ParsableCommand {
         case .saved(let moment):
             let size = "\(moment.text.count) characters"
             return "saved: \(moment.appName) | \(moment.windowTitle) (\(size))"
+        case .updated(let moment):
+            let size = "\(moment.text.count) characters"
+            return "updated: \(moment.appName) | \(moment.windowTitle) (\(size))"
         case .excluded(let reason):
             return "skipped: \(reason)"
         case .unchanged:
