@@ -58,10 +58,13 @@ public struct ModelFolder: Sendable {
             return finalURL
         }
         let fileManager = FileManager.default
+        // Each download gets its own hidden folder, so the app and
+        // `recall index run` can download at the same time without
+        // writing into each other's files. It is removed however we leave.
         let partial = finalURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(model.revision).partial")
-        try? fileManager.removeItem(at: partial)
+            .appendingPathComponent(".\(model.revision).\(UUID().uuidString).partial")
         try fileManager.createDirectory(at: partial, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: partial) }
         for file in model.files {
             let downloaded = try await fetch(try Self.remoteURL(of: file, in: model))
             try Self.check(downloaded, against: file)
@@ -72,7 +75,11 @@ public struct ModelFolder: Sendable {
             )
             try fileManager.moveItem(at: downloaded, to: target)
         }
-        try fileManager.moveItem(at: partial, to: finalURL)
+        do {
+            try fileManager.moveItem(at: partial, to: finalURL)
+        } catch  where isDownloaded(model) {
+            // Another download finished first. Its copy is just as good.
+        }
         return finalURL
     }
 

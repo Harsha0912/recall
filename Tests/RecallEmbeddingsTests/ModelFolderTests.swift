@@ -78,3 +78,19 @@ private func fakeFetch(_ served: [String: String]) -> ModelFolder.Fetch {
     #expect(folder.root.path == "/tmp/somewhere")
     #expect(ModelFolder.standard(environment: [:]).root.path.hasSuffix("Recall/models"))
 }
+
+@Test func twoDownloadsAtOnceBothSucceed() async throws {
+    let files = ["config.json": "{}", "model.bin": "weights"]
+    let model = fakeModel(files: files)
+    let folder = ModelFolder(root: temporaryFolder(), fetch: fakeFetch(files))
+
+    async let first = folder.download(model)
+    async let second = folder.download(model)
+    let urls = try await [first, second]
+
+    #expect(urls[0] == urls[1])
+    let leftovers = try FileManager.default.contentsOfDirectory(
+        atPath: urls[0].deletingLastPathComponent().path
+    )
+    #expect(leftovers == [model.revision], "no .partial folders left behind")
+}
