@@ -9,7 +9,8 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     public var bundleIDs: Set<String>
 
     /// Websites to skip. `bank.com` blocks `bank.com` and every subdomain,
-    /// such as `www.bank.com`, but not `notbank.com`.
+    /// such as `www.bank.com`, but not `notbank.com`. Users add their own
+    /// entries here next to the defaults.
     public var hosts: [String]
 
     /// Words that show up in the title of a private browser window.
@@ -22,29 +23,38 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         self.privateWindowMarkers = privateWindowMarkers
     }
 
-    /// A safe starting list: password managers, the Keychain app and the
-    /// private window titles of the common browsers.
+    /// A safe starting list: password managers, a few banking and health
+    /// sites, and the private window titles of the common browsers.
     public static let defaults = ExclusionList(
-        bundleIDs: [
-            "com.1password.1password",
-            "com.agilebits.onepassword7",
-            "com.bitwarden.desktop",
-            "com.apple.keychainaccess",
-            "com.apple.Passwords",
-        ],
-        hosts: [],
-        privateWindowMarkers: [
-            "Private Browsing",
-            "Incognito",
-            "InPrivate",
-        ]
+        bundleIDs: defaultBundleIDs,
+        hosts: defaultHosts,
+        privateWindowMarkers: defaultPrivateWindowMarkers
     )
+
+    /// Returns why this moment must not be saved, or nil when it is fine to keep.
+    ///
+    /// The app check runs first because it needs no window title or URL, so a
+    /// password manager is dropped even when its window cannot be read.
+    public func exclusionReason(
+        bundleID: String,
+        windowTitle: String,
+        url: String?
+    ) -> ExclusionReason? {
+        if excludesApp(bundleID: bundleID) {
+            return .blockedApp(bundleID: bundleID)
+        }
+        if isPrivateWindow(title: windowTitle) {
+            return .privateWindow
+        }
+        if let host = blockedHost(for: url) {
+            return .blockedHost(host)
+        }
+        return nil
+    }
 
     /// True when this moment must not be saved.
     public func shouldExclude(bundleID: String, windowTitle: String, url: String?) -> Bool {
-        excludesApp(bundleID: bundleID)
-            || isPrivateWindow(title: windowTitle)
-            || excludesURL(url)
+        exclusionReason(bundleID: bundleID, windowTitle: windowTitle, url: url) != nil
     }
 
     public func excludesApp(bundleID: String) -> Bool {
@@ -58,10 +68,15 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     }
 
     public func excludesURL(_ url: String?) -> Bool {
+        blockedHost(for: url) != nil
+    }
+
+    /// The list entry that blocks this URL, if any.
+    private func blockedHost(for url: String?) -> String? {
         guard let url, let host = URL(string: url)?.host()?.lowercased() else {
-            return false
+            return nil
         }
-        return hosts.contains { entry in
+        return hosts.first { entry in
             let blockedHost = entry.lowercased()
             return host == blockedHost || host.hasSuffix("." + blockedHost)
         }
