@@ -1,0 +1,24 @@
+# SwiftPM and Xcode build output
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Recall.app is built into dist/ by scripts/build-app.sh
+dist/
+*.app
+
+# Git worktrees for parallel branches
+.worktrees/
+
+# Benchmark recordings and downloaded speech models (large, never committed)
+bench/data/
+bench/results/raw/
+models/
+*.mlmodelc
+*.onnx
+*.gguf
+
+# macOS
+.DS_Store

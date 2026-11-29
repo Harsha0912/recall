@@ -1,0 +1,39 @@
+name: CI
+
+# Run on every push to main and on every pull request, whatever branch it
+# targets, so stacked pull requests get checked too.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A new push to the same branch cancels the run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-lint-test:
+    # macos-26 runs on Apple Silicon and ships Xcode 26 with Swift 6.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Show tool versions
+        run: |
+          xcodebuild -version
+          swift --version
+          swift format --version
+
+      - name: Build
+        run: swift build
+
+      - name: Lint
+        run: swift format lint --strict --recursive Sources Tests Package.swift
+
+      - name: Test
+        run: swift test

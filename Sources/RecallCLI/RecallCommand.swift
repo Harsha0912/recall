@@ -1,0 +1,26 @@
+import ArgumentParser
+import RecallCore
+
+/// The `recall` command. Each subcommand lives in its own type below.
+@main
+struct RecallCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "recall",
+        abstract: "Search what you have seen and heard on this Mac.",
+        version: RecallVersion.current,
+        subcommands: [VersionCommand.self]
+    )
+}
+
+/// `recall version` prints the version number and nothing else, so scripts
+/// can read it.
+struct VersionCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "version",
+        abstract: "Print the Recall version."
+    )
+
+    func run() {
+        print(RecallVersion.current)
+    }
+}
