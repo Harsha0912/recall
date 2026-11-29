@@ -430,4 +430,42 @@ Placeholder. Decisions about the server and MCP go here.
 
 ## Milestone 2: Install and start at login
 
-Placeholder. Decisions about installing and starting at login go here.
+### 2026-11-28: Install into ~/Applications by default
+
+`~/Applications` needs no administrator password, and macOS lists apps there in Launchpad and Spotlight like `/Applications`. `--prefix /Applications` is there for a Mac with several users. The CLI link goes to `~/.local/bin`, which the README already used, instead of `/usr/local/bin`, which needs sudo on a fresh Mac.
+
+### 2026-11-28: The scripts find the app by path and quit it by process ID
+
+`osascript -e 'tell application id "io.github.harsha0912.recall" to quit'` would quit every Recall with that bundle ID, including one running from `build/` or another worktree. So `app-process.sh` matches the process by the full path of its binary and asks that one process to quit with `NSRunningApplication.terminate`. That runs `applicationShouldTerminate`, so the sources stop and finish their files. After 15 seconds it sends SIGTERM. On this Mac `install.sh --force` quit a copy running from a temporary folder without needing SIGTERM, and left the other two running copies alone.
+
+### 2026-11-28: Upgrades replace the app in place and reopen it
+
+Grants follow the bundle ID and the certificate, not the file, so a plain copy over the old app keeps them. install.sh copies to `Recall.app.new` first and swaps, so a failed copy never leaves half an app. When it had to quit a running copy it opens the new one again, passing `RECALL_DATA_DIR` along with `open --env`, because `open` does not hand the shell's environment to the app.
+
+### 2026-11-28: `recall login-item` works from the bundled CLI
+
+`SMAppService.mainApp` registers the app bundle that the calling program is inside. We tested it on macOS 26 with an installed copy in a temporary folder: `recall login-item enable` from that copy's `Contents/MacOS/recall` added that copy's Recall.app to the login items (`sfltool dumpbtm` showed its path), and `disable` removed it. A `recall` outside a bundle cannot do this. macOS answers `notFound` for an app that never registered too, so `SystemLoginItemService` reports `disabled` when the program runs from inside an `.app` and `notFound` otherwise.
+
+### 2026-11-28: The wrapper lives in RecallKit, the menu item in RecallApp
+
+The brief put `LoginItem` in RecallApp, but `recall login-item` needs it too, and the CLI cannot import the app. So the protocol, the real service and the on and off logic are in RecallKit, and only the AppKit menu item is in RecallApp. Turning it on twice does nothing, because macOS throws when you unregister an item that is not registered. When macOS answers "requires approval", it opens Login Items in System Settings right away.
+
+### 2026-11-28: The onboarding window remembers skipped permissions in the data folder
+
+It opens on the first launch, even when everything is granted, so everyone sees the privacy summary once. After that it opens only when a permission is missing that the user did not skip. Showing it whenever anything is missing would nag someone who never wants the microphone at every launch. The record is `onboarding.json` in the data folder, not UserDefaults, because UserDefaults belongs to the bundle ID and a test run with `RECALL_DATA_DIR` would change what the real app remembers.
+
+### 2026-11-28: Quitting during onboarding is not a skip
+
+Turning on Screen Recording makes macOS quit and reopen Recall. If quitting counted as "skip", the reopened app would not show the window and the microphone step would be lost. So only Skip, Start recording and the red close button save the record (`windowShouldClose` runs for the close button, not when the app quits). We checked: quitting the app with the window open left no `onboarding.json`, and the reopened app showed the window again.
+
+### 2026-11-28: The window polls once a second and keeps the launch prompt as a fallback
+
+macOS sends no event when a permission switch flips, so `OnboardingModel` calls `Permissions.current()` every second while the window is open and stops when it closes. Checking never shows a dialog. The app used to ask for Accessibility at every launch without it. It still does, but only when the onboarding window stays closed, so two dialogs never open at once.
+
+### 2026-11-28: uninstall.sh keeps data unless told, and protects the real keys
+
+It deletes history only after someone types `yes`, or with `--delete-data`. With no terminal to ask, it keeps everything. `RECALL_KEYCHAIN_SERVICE` names which Keychain items to delete so tests never touch the real ones. If only `RECALL_DATA_DIR` is set, it deletes that folder but keeps the keys, because the app uses one Keychain service for every data folder and those keys still unlock `~/Recall`. It prints `tccutil reset All` for the user to run instead of running it, because that also clears the grants of any other Recall build on the Mac.
+
+### 2026-11-28: Script tests run inside swift test
+
+The install and uninstall tests are Swift tests that run the scripts with `/bin/bash`, the old bash 3.2 every Mac has. CI runs them with no workflow change, and they catch bash 4 features that would fail on a stock Mac. Each test gets its own folder with HOME, the data folder, the install folder and a fake `security` command inside it. shellcheck runs when it is installed and is skipped otherwise, because CI must not download tools.

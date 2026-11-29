@@ -212,7 +212,65 @@ Placeholder.
 
 ### Milestone 2: Install and start at login
 
-Placeholder.
+#### Install
+
+```sh
+git clone https://github.com/Harsha0912/recall.git
+cd recall
+scripts/install.sh
+```
+
+The script builds Recall.app, copies it to `~/Applications` and links the `recall` command into `~/.local/bin`. It never uses sudo. If `~/.local/bin` is not on your PATH, it prints the line to add to `~/.zshrc`. At the end it prints the permission steps.
+
+- `--prefix /Applications` installs for every user of the Mac, if you can write there.
+- `--app path/to/Recall.app` installs a build you already have instead of building.
+- `--bin-dir DIR` puts the `recall` link somewhere else.
+
+Then run `open ~/Applications/Recall.app`. On the first launch a welcome window walks through the three permissions.
+
+#### Upgrade
+
+Pull and run `scripts/install.sh` again. If Recall is running from the install folder, the script stops and asks you to quit it. With `--force` it quits Recall the same way its Quit menu item does, replaces it and opens it again.
+
+Your permissions survive the upgrade. macOS ties each permission switch, and the Keychain's list of programs that may read Recall's keys, to the bundle ID and the signing certificate, not to the file. A new build signed with the same Apple Development certificate is the same app to macOS.
+
+#### Start at login
+
+Turn on "Start Recall when I log in" in the welcome window, or run:
+
+```sh
+recall login-item status
+recall login-item enable
+recall login-item disable
+```
+
+This uses Apple's `SMAppService`, so Recall shows up in System Settings, General, Login Items. Sometimes macOS wants you to approve it there first. Then `status` says `requires-approval` and Recall opens that page for you. Use the `recall` that install.sh linked. A copy outside Recall.app, such as `swift run recall`, cannot change the login item and says `not-found`.
+
+#### What each permission is for
+
+| Permission | What Recall does with it | Without it |
+| --- | --- | --- |
+| Accessibility | Reads the text on your screen so you can search it | No screen text |
+| Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
+| Microphone | Records your voice in calls | No microphone audio |
+
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. You can skip the window; a missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu asks again any time.
+
+#### Uninstall
+
+```sh
+scripts/uninstall.sh
+```
+
+It quits Recall, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
+
+macOS still remembers the permission switches afterwards. To clear them, run `tccutil reset All io.github.harsha0912.recall` yourself.
+
+#### Troubleshooting
+
+- **A permission is on but Recall acts as if it is off.** Quit Recall from its menu and open it again. Screen Recording always needs this, and macOS offers a Quit & Reopen button for it.
+- **The Keychain asks for your password after every build, or the switches stop working.** Your build is signed ad hoc, and install.sh prints a big warning when it is. An ad hoc signature is a fingerprint of the exact file, so each build looks like a new app. Make a free certificate once: open Xcode, Settings, Accounts, add your Apple ID, then Manage Certificates, +, Apple Development. Run `scripts/install.sh` again. You may need to turn each switch off and on one last time.
+- **The welcome window does not come back.** It remembers what you skipped in `onboarding.json` in the data folder. Delete that file and reopen Recall.
 
 ## Contributing
 
