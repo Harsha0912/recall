@@ -33,4 +33,8 @@ public actor AwayAwareSource: CaptureSource {
     public func statusLine() async -> String {
         await wrapped.statusLine()
     }
+
+    public func discardBuffered() async {
+        await wrapped.discardBuffered()
+    }
 }

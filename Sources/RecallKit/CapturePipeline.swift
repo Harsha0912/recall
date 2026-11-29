@@ -85,6 +85,14 @@ public final class CapturePipeline {
         lastSaved = (moment, snapshot)
     }
 
+    /// Forgets the last saved moment and its raw snapshot, so a deleted
+    /// moment is never updated again and its unredacted text leaves memory.
+    /// The next capture is saved as a new moment.
+    public func forgetLastSaved() {
+        lastSaved = nil
+        changeDetector = ChangeDetector()
+    }
+
     /// How many moments the database holds. The app asks once at launch and
     /// then adds one for each saved moment, instead of counting every tick.
     public func momentCount() throws -> Int {

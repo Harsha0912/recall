@@ -1,3 +1,5 @@
+import Foundation
+
 /// The shared on and off switches every recorder follows.
 ///
 /// `RecordingControl` in RecallKit keeps this in `<data folder>/control.json`
@@ -11,11 +13,21 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var callMode: Bool
     /// False means text only: the screen's pixels are not recorded.
     public var visualRecordEnabled: Bool
+    /// Not a switch but a request: `recall delete` sets it to the current
+    /// time, and the running app then drops the audio and video it holds in
+    /// memory (`CaptureSource.discardBuffered`). Nil when never asked.
+    public var discardBuffersRequestedAt: Date?
 
-    public init(paused: Bool = false, callMode: Bool = false, visualRecordEnabled: Bool = true) {
+    public init(
+        paused: Bool = false,
+        callMode: Bool = false,
+        visualRecordEnabled: Bool = true,
+        discardBuffersRequestedAt: Date? = nil
+    ) {
         self.paused = paused
         self.callMode = callMode
         self.visualRecordEnabled = visualRecordEnabled
+        self.discardBuffersRequestedAt = discardBuffersRequestedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -26,6 +38,10 @@ public struct RecordingState: Equatable, Codable, Sendable {
         visualRecordEnabled =
             try container.decodeIfPresent(Bool.self, forKey: .visualRecordEnabled)
             ?? defaults.visualRecordEnabled
+        discardBuffersRequestedAt = try container.decodeIfPresent(
+            Date.self,
+            forKey: .discardBuffersRequestedAt
+        )
     }
 
     /// What a recorder does when `control.json` cannot be read: stop. If the
@@ -40,6 +56,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var recordsScreenPixels: Bool { !paused && visualRecordEnabled }
 
     private enum CodingKeys: String, CodingKey {
-        case paused, callMode, visualRecordEnabled
+        case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt
     }
 }

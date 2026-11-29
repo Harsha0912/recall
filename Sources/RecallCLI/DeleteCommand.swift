@@ -32,6 +32,21 @@ struct DeleteCommand: ParsableCommand {
             print("No recordings yet.")
             return
         }
+        // First the running app drops what it holds in memory, then the
+        // saved rows and files go, so nothing saved in between survives.
+        switch try BufferDiscardRequest(dataDirectory: data.directory).send() {
+        case .confirmed:
+            print("Recall.app dropped the audio and video it held in memory.")
+        case .appNotRunning:
+            break
+        case .noAnswer:
+            FileHandle.standardError.write(
+                Data(
+                    ("Recall.app did not confirm that it dropped what it holds in memory. "
+                        + "Run `recall pause` first to be sure.\n").utf8
+                )
+            )
+        }
         let deleter = RecentDeleter(
             database: database,
             mediaFolder: MediaFolder(dataDirectory: data.directory)

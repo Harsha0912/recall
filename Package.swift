@@ -77,7 +77,7 @@ let package = Package(
         // RecallKit so it can pause recording and delete recent history.
         .target(
             name: "RecallServer",
-            dependencies: ["RecallCore", "RecallStorage", "RecallKit"]
+            dependencies: ["RecallCore", "RecallStorage", "RecallKit", "RecallEmbeddings"]
         ),
 
         .executableTarget(
@@ -93,7 +93,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "RecallApp",
-            dependencies: ["RecallKit", "RecallCore", "RecallStorage", "RecallServer"]
+            dependencies: [
+                "RecallKit", "RecallCore", "RecallStorage", "RecallServer", "RecallEmbeddings",
+            ]
         ),
 
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
@@ -116,7 +118,9 @@ let package = Package(
         ),
         .testTarget(
             name: "RecallServerTests",
-            dependencies: ["RecallServer", "RecallKit", "RecallCore", "RecallStorage"]
+            dependencies: [
+                "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallEmbeddings",
+            ]
         ),
         // The two programs keep their logic in RecallKit, so these only
         // check the wiring that has to live in the program itself.

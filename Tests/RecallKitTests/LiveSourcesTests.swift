@@ -29,6 +29,7 @@ private actor RecordingSource: CaptureSource {
         calls.append(state.paused ? "paused" : "recording")
     }
     func statusLine() async -> String { "fine" }
+    func discardBuffered() async { calls.append("discard") }
 }
 
 private func tempFolder() -> URL {
@@ -89,7 +90,7 @@ private func tempFolder() -> URL {
 
     let names = LiveSources.standard(context: context, screenText: screen).map(\.name)
 
-    #expect(names == ["Screen text", "Audio", "Visual record"])
+    #expect(names == ["Screen text", "Audio", "Visual record", "Transcription"])
 }
 
 @Test func screenTextSkipsCapturingWhilePaused() async throws {

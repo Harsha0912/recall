@@ -26,4 +26,15 @@ public protocol CaptureSource: AnyObject, Sendable {
     /// One line for `recall status` and the menu, such as "recording" or
     /// "paused". Never include captured text.
     func statusLine() async -> String
+
+    /// Forgets anything captured but not yet saved, such as an audio chunk
+    /// or a video segment still in memory, and keeps recording. Called by
+    /// "delete the last N minutes", so the deleted minutes cannot be saved
+    /// a moment later.
+    func discardBuffered() async
+}
+
+extension CaptureSource {
+    /// Most sources save as they go and hold nothing back.
+    public func discardBuffered() async {}
 }

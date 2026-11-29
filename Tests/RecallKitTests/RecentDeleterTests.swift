@@ -1,10 +1,13 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import RecallStorage
 import Testing
 
-@Test func deletingTheLastMinutesRemovesRowsFilesAndSearch() throws {
+/// Text, a transcript, an audio file, a video segment with a frame, and the
+/// meaning-search vectors of the text and transcript: all of it goes.
+@Test func deletingTheLastMinutesRemovesRowsFilesVectorsAndSearch() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
@@ -86,6 +89,12 @@ import Testing
         )
     )
 
+    let engine = HashingEmbeddingEngine()
+    try await EmbeddingIndexer(database: database, engine: engine, battery: .never)
+        .indexAll(now: { now.addingTimeInterval(3_600) })
+    let vectorsBefore = try database.embeddings.vectorCount()
+    #expect(vectorsBefore >= 3)
+
     let report = try RecentDeleter(database: database, mediaFolder: files.folder)
         .deleteLast(minutes: 5, now: now)
 
@@ -100,6 +109,15 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: audioPath).path))
     #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: videoPath).path))
     #expect(try database.video.frameCount() == 0)
+    // Only the hour-old moment keeps its vectors, and meaning search finds
+    // nothing from the deleted minutes.
+    let counts = try database.embeddings.counts(model: engine.modelID)
+    #expect(counts.indexedMoments == 1)
+    #expect(counts.indexedTranscripts == 0)
+    #expect(try database.embeddings.vectorCount() < vectorsBefore)
+    let service = SearchService(database: database, engine: engine)
+    let found = try await service.search(SearchRequest(query: "surprise friday", mode: .meaning))
+    #expect(found.items.allSatisfy { $0.snippet.contains("older") })
 }
 
 @Test(arguments: [("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120)])

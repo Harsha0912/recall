@@ -39,16 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
 
-        // Install and start at login: on first launch, or when a permission
-        // went missing, the onboarding window walks through all three. When
-        // it stays closed and Accessibility is missing, ask once: macOS shows
-        // its own dialog and adds Recall to the Accessibility list.
-        let trusted = AccessibilityReader.isTrusted
-        let onboardingOpened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
-        if !trusted && !onboardingOpened {
-            AccessibilityReader.requestPermission()
-        }
         let folder = dataDirectory.path
+        let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
         statusWriter.write(controller.state)
         showOnboardingIfNeeded()
@@ -58,8 +50,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         start()
     }
 
-    /// The install work adds its onboarding window call here, and only here.
-    private func showOnboardingIfNeeded() {}
+    /// On first launch, or when a permission went missing, the onboarding
+    /// window walks through all three. When it stays closed and
+    /// Accessibility is missing, ask once: macOS shows its own dialog and
+    /// adds Recall to the Accessibility list.
+    private func showOnboardingIfNeeded() {
+        let opened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
+        if !opened && !AccessibilityReader.isTrusted {
+            AccessibilityReader.requestPermission()
+        }
+    }
 
     /// Stops every source before quitting, so files in progress are finished.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -104,32 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Every source the app runs. The recorders are wrapped so they also
-    /// pause while the screen is locked; the local server keeps running.
-    private func makeSources(context: CaptureContext) throws -> LiveSources {
-        let pipeline = try CapturePipeline.live(
-            config: context.config,
-            store: context.database.moments
-        )
-        let screenText = ScreenTextSource(
-            pipeline: pipeline,
-            interval: context.config.captureInterval,
-            onReport: { [weak self] report in
-                Task { @MainActor in self?.handle(report) }
-            }
-        )
-        let recorders = LiveSources.standard(context: context, screenText: screenText).map {
-            AwayAwareSource(wrapping: $0, gate: awayGate) as any CaptureSource
-        }
-        // The server and the indexer record nothing, so they keep running
-        // while the screen is locked.
-        let unwrapped: [any CaptureSource] = [
-            LocalServer(context: context, control: controller.control),
-            EmbeddingIndexer.live(context: context),
-        ]
-        return LiveSources(sources: recorders + unwrapped)
-    }
-
     /// Runs `work` on the sources after every start or stop queued before it.
     func queueLifecycle(_ work: @escaping @Sendable (LiveSources) async -> Void) {
         guard let sources else { return }
@@ -142,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Shows one screen text tick in the menu, the status file and the log.
     /// The log line never includes captured text.
-    private func handle(_ report: ScreenTextSource.Report) {
+    func handle(_ report: ScreenTextSource.Report) {
         if case .failed(let failure) = report {
             logger.error("capture failed: \(failure, privacy: .public)")
         }

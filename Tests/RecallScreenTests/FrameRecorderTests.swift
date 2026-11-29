@@ -153,3 +153,23 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     #expect(frame?.momentRowID == rowID)
     #expect(rowID != nil)
 }
+
+@Test func discardingDropsTheOpenSegmentAndKeepsRecording() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let frames = recorder(test, source: source)
+    try await frames.start()
+    await source.send(squareFrame(x: 0, at: 0))
+    try await waitUntil { await frames.frameCounts().kept == 1 }
+
+    await frames.discardBuffered()
+    await source.send(squareFrame(x: 100, at: 2))
+    try await waitUntil { await frames.frameCounts().kept == 2 }
+    await frames.stop()
+
+    #expect(await source.stopCount == 1)
+    let saved = try test.context.database.video.frames(from: .distantPast, to: .distantFuture)
+    #expect(saved.count == 1)
+    let segments = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(segments.map(\.startedAt) == [moment(2)])
+}

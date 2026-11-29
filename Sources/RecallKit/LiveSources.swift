@@ -15,17 +15,35 @@ public actor LiveSources {
     public nonisolated let sources: [any CaptureSource]
     private var observation: RecordingObservation?
     private var failures: [String: String] = [:]
+    /// The last discard request in `control.json` that was carried out.
+    private var handledDiscardRequest: Date?
+    private let onDiscard: @Sendable (Date) -> Void
 
-    public init(sources: [any CaptureSource]) {
+    /// - Parameter onDiscard: Called after a discard request from
+    ///   `control.json` was carried out, with the request's time. The app
+    ///   writes it to `app-status.json`, so `recall delete` knows.
+    public init(
+        sources: [any CaptureSource],
+        onDiscard: @escaping @Sendable (Date) -> Void = { _ in }
+    ) {
         self.sources = sources
+        self.onDiscard = onDiscard
     }
 
-    /// Screen text, audio and the visual record, in that order.
+    /// Screen text, audio, the visual record and the transcription status
+    /// line, in that order. Audio hands every saved chunk to the real
+    /// transcription pipeline.
     public static func standard(
         context: CaptureContext,
         screenText: ScreenTextSource
     ) -> [any CaptureSource] {
-        [screenText, AudioRecorder(context: context), FrameRecorder(context: context)]
+        let transcription = TranscribingChunkHandler(context: context)
+        return [
+            screenText,
+            AudioRecorder(context: context, chunkHandler: transcription),
+            FrameRecorder(context: context),
+            TranscriptionStatusSource(handler: transcription, database: context.database),
+        ]
     }
 
     /// Hands every source the current switches, starts each one, then
@@ -36,6 +54,8 @@ public actor LiveSources {
     /// screen text capture.
     public func start(control: RecordingControl) async {
         let state = control.currentOrPaused()
+        // A request from before this launch has nothing left to drop.
+        handledDiscardRequest = state.discardBuffersRequestedAt
         for source in sources {
             await source.apply(state)
             do {
@@ -48,7 +68,25 @@ public actor LiveSources {
         // Each change re-reads the file, so two quick changes can never be
         // applied in the wrong order.
         observation = control.observe { [weak self] _ in
-            Task { await self?.apply(control.currentOrPaused()) }
+            Task { await self?.follow(control.currentOrPaused()) }
+        }
+    }
+
+    /// Applies new switches, and carries out a new discard request.
+    func follow(_ state: RecordingState) async {
+        await apply(state)
+        guard let request = state.discardBuffersRequestedAt, request != handledDiscardRequest
+        else { return }
+        handledDiscardRequest = request
+        await discardBuffered()
+        onDiscard(request)
+    }
+
+    /// Asks every source to drop what it holds in memory. "Delete the last
+    /// N minutes" calls this before deleting.
+    public func discardBuffered() async {
+        for source in sources {
+            await source.discardBuffered()
         }
     }
 

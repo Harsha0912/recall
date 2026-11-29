@@ -19,6 +19,8 @@ final class AppStatusWriter {
     var retention: String?
     /// One line per hot key. Nil until the app has tried to register them.
     var hotKeys: [String]?
+    /// The last `recall delete` request whose buffers the app dropped.
+    var buffersDiscardedAt: Date?
 
     init(dataDirectory: URL, logger: Logger) {
         self.dataDirectory = dataDirectory
@@ -46,7 +48,8 @@ final class AppStatusWriter {
             sources: state.sourceLines.isEmpty ? nil : state.sourceLines,
             pausedUntil: state.control.paused ? state.pausedUntil : nil,
             retention: retention,
-            hotKeys: hotKeys
+            hotKeys: hotKeys,
+            buffersDiscardedAt: buffersDiscardedAt
         )
         if let last = lastStatus, Self.sameExceptTimes(last, status),
             now.timeIntervalSince(last.writtenAt) < AppStatus.heartbeat

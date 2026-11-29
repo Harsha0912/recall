@@ -78,8 +78,9 @@ extension AppDelegate {
         statusWriter.write(controller.state)
     }
 
-    /// Asks first, then deletes the last `minutes` from every table and the
-    /// media folder, and says what went.
+    /// Asks first, then drops what the sources hold in memory, deletes the
+    /// last `minutes` from every table and the media folder, and says what
+    /// went. Dropping comes first, so nothing saved in between survives.
     func deleteLast(minutes: Int) {
         guard let context, DeleteDialogs.confirm(minutes: minutes) else { return }
         let deleter = RecentDeleter(
@@ -87,6 +88,8 @@ extension AppDelegate {
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
         Task {
+            await sources?.discardBuffered()
+            logger.log("delete: dropped buffered audio, video and screen text state")
             do {
                 let report = try await Task.detached { try deleter.deleteLast(minutes: minutes) }
                     .value

@@ -66,6 +66,15 @@ public actor ScreenTextSource: CaptureSource {
         lastLine
     }
 
+    /// After "delete the last N minutes": forget the last moment and count
+    /// the moments again, so the menu does not show the old total.
+    public func discardBuffered() async {
+        pipeline.forgetLastSaved()
+        if let count = try? pipeline.momentCount() {
+            momentCount = count
+        }
+    }
+
     /// The moments saved so far, counted at start and raised on each save.
     public func savedMomentCount() -> Int {
         momentCount

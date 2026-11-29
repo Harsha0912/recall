@@ -96,6 +96,13 @@ public actor FrameRecorder: CaptureSource {
         return "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
     }
 
+    /// Throws away the open segments, which live only in memory, and keeps
+    /// capturing into new ones. "Delete the last N minutes" calls it.
+    public func discardBuffered() async {
+        discardOpenSegments()
+        keeper.reset()
+    }
+
     /// What the recorder has done since launch. The spike reads this.
     public func frameCounts() -> FrameCounts {
         counts

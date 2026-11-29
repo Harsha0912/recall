@@ -36,6 +36,9 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var retention: String?
     /// One "Action: keys" line per global hot key, or why it is missing.
     public var hotKeys: [String]?
+    /// The last discard request from `control.json` the app carried out,
+    /// so `recall delete` can see that memory was cleared.
+    public var buffersDiscardedAt: Date?
 
     public init(
         pid: Int32,
@@ -50,7 +53,8 @@ public struct AppStatus: Codable, Equatable, Sendable {
         sources: [String]? = nil,
         pausedUntil: Date? = nil,
         retention: String? = nil,
-        hotKeys: [String]? = nil
+        hotKeys: [String]? = nil,
+        buffersDiscardedAt: Date? = nil
     ) {
         self.pid = pid
         self.version = version
@@ -65,6 +69,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
         self.pausedUntil = pausedUntil
         self.retention = retention
         self.hotKeys = hotKeys
+        self.buffersDiscardedAt = buffersDiscardedAt
     }
 
     /// The app rewrites the file at least this often while it runs.

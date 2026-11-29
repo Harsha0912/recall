@@ -10,7 +10,9 @@ import RecallStorage
 /// segment that only partly overlaps the range is deleted whole.
 ///
 /// A recorder may still hold the last few seconds in memory, not yet in a
-/// file or a row. Pausing first (`recall pause`) avoids that.
+/// file or a row. Callers drop that first: the app through
+/// `LiveSources.discardBuffered()`, `recall delete` through
+/// `BufferDiscardRequest`.
 public struct RecentDeleter: Sendable {
     private let database: RecallDatabase
     private let mediaFolder: MediaFolder
