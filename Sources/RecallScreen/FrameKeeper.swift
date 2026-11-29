@@ -44,8 +44,15 @@ public struct FrameKeeper: Sendable {
         // A tiny allowance, so frames that arrive exactly on the cap
         // (1.0 s apart, give or take clock jitter) are not skipped.
         guard date.timeIntervalSince(last.at) >= minimumGap - 0.01 else { return false }
-        return thumbnail.changedFraction(comparedTo: last.thumbnail, level: changeLevel)
-            >= minChangedFraction
+        return (changedFraction(thumbnail, displayID: displayID) ?? 1) >= minChangedFraction
+    }
+
+    /// How much of the picture changed since the display's last kept frame,
+    /// from 0 to 1. Nil before the display's first kept frame.
+    public func changedFraction(_ thumbnail: LumaThumbnail, displayID: UInt32) -> Double? {
+        lastKept[displayID].map {
+            thumbnail.changedFraction(comparedTo: $0.thumbnail, level: changeLevel)
+        }
     }
 
     /// Call after a frame went into the video.

@@ -36,15 +36,21 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
         let plan = content.capturePlan(exclusions: exclusions)
         lastPlan = plan
-        for display in content.displays {
-            let stream = try DisplayStream(
-                display: display,
-                filter: content.filter(for: display, plan: plan),
-                settings: settings,
-                onFrame: onFrame
-            )
-            try await stream.start()
-            streams.append(stream)
+        do {
+            for display in content.displays {
+                let stream = try DisplayStream(
+                    display: display,
+                    filter: content.filter(for: display, plan: plan),
+                    settings: settings,
+                    onFrame: onFrame
+                )
+                try await stream.start()
+                streams.append(stream)
+            }
+        } catch {
+            // Never leave one display recording when the start failed.
+            await stop()
+            throw error
         }
         watchForChanges()
     }

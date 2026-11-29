@@ -11,6 +11,7 @@ extension FrameRecorder {
         }
         guard keeper.shouldKeep(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
         else {
+            counts.countSkipped(keeper.changedFraction(thumbnail, displayID: frame.displayID))
             return
         }
         // Asked only for frames we would keep, because it reads the front
@@ -87,6 +88,25 @@ public struct FrameCounts: Equatable, Sendable {
     public var segmentsSaved = 0
     /// Encrypted bytes written to the media folder.
     public var bytesWritten = 0
+    /// Skipped frames, by how much of the picture changed: not at all,
+    /// under 0.02% (a cursor or a clock), or under the keep threshold.
+    /// They show whether the threshold is right without looking at pixels.
+    public var skippedUnchanged = 0
+    public var skippedTinyChange = 0
+    public var skippedSmallChange = 0
 
     public init() {}
+
+    /// Counts one frame `FrameKeeper` skipped, by how much it changed. A
+    /// frame skipped for the frame rate cap lands here too.
+    mutating func countSkipped(_ changedFraction: Double?) {
+        guard let changedFraction else { return }
+        if changedFraction == 0 {
+            skippedUnchanged += 1
+        } else if changedFraction < 0.000_2 {
+            skippedTinyChange += 1
+        } else if changedFraction < FrameKeeper.defaultMinChangedFraction {
+            skippedSmallChange += 1
+        }
+    }
 }
