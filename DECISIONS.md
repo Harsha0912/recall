@@ -411,6 +411,10 @@ An input tap on `AVAudioEngine` hands over PCM buffers in the device's format, a
 
 An `SCStream` with `capturesAudio` and `excludesCurrentProcessAudio` records everything the Mac plays except Recall itself. It needs Screen Recording, which the visual record needs anyway, so one switch in System Settings covers both. Core Audio process taps (`AudioHardwareCreateProcessTap`, macOS 14.4 and later) have a lighter "System Audio Recording Only" permission, but that would be a second prompt for most users, and the tap needs an aggregate device built through a C API that is hard for a beginner to follow. The cost of ScreenCaptureKit is that a stream must name a display, so it asks for a 2 by 2 pixel picture once a second and ignores it.
 
+### 2026-11-29: excludesCurrentProcessAudio stays off
+
+With `excludesCurrentProcessAudio` on, `recall audio record --stream system` saved digital silence (-91 dB mean and peak) while `afplay`, started from the same terminal, played speech. A test program counted about 300 audio buffers in 6 s from ScreenCaptureKit, every sample exactly zero, at 16 kHz mono and at 48 kHz stereo alike. With the flag off, the same program saw a peak of 0.196. So macOS left out more than Recall's own process: it also silenced a player launched next to it. Recall plays no sound, so there is nothing to exclude, and the flag is off. After the change, the same recording measured -38.7 dB mean and -14.2 dB peak.
+
 ### 2026-11-29: AAC in m4a at 24 kbps
 
 AAC is built into macOS, so there is no new library, and QuickTime, AVFoundation and ffmpeg all open the file. Opus is a little better for speech at low bit rates but needs libopus. At 24 kbps mono a 30 s chunk is about 90 KB plus about 23 KB that AVAudioFile reserves for metadata. A silent 20 s test chunk was 25 KB.

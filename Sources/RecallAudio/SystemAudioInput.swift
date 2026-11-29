@@ -4,8 +4,10 @@ import ScreenCaptureKit
 
 /// What the Mac plays (the other side of a call), through ScreenCaptureKit.
 ///
-/// An `SCStream` with `capturesAudio` gets the mix of every app's sound,
-/// minus Recall's own (`excludesCurrentProcessAudio`). The stream has to
+/// An `SCStream` with `capturesAudio` gets the mix of every app's sound.
+/// It keeps `excludesCurrentProcessAudio` off: Recall plays no sound, and
+/// with it on, macOS also silenced apps started from the same terminal as
+/// `recall audio record`, so the clip was all zeros. The stream has to
 /// name a display even for audio only, so it asks for a 2 by 2 pixel picture
 /// once a second and ignores it. It needs the Screen Recording permission,
 /// which the visual record needs too. DECISIONS.md says why we picked this
@@ -63,10 +65,10 @@ final class SystemAudioInput: NSObject, AudioInput, @unchecked Sendable {
     }
 
     /// Audio only: mono at 16 kHz, so the resampler has little to do.
-    private static var configuration: SCStreamConfiguration {
+    static var configuration: SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = true
-        configuration.excludesCurrentProcessAudio = true
+        configuration.excludesCurrentProcessAudio = false
         configuration.sampleRate = AudioChunk.transcriptionSampleRate
         configuration.channelCount = 1
         configuration.width = 2

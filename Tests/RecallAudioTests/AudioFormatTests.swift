@@ -114,3 +114,14 @@ func readResampled(_ url: URL) throws -> [Float] {
 
     #expect(abs(Double(samples.count) / 16_000 - 10) < 0.05)
 }
+
+@Test func systemAudioDoesNotSilenceAppsStartedNextToRecall() {
+    let configuration = SystemAudioInput.configuration
+
+    // With this on, sound from apps launched by the same terminal or app
+    // arrived as zeros. Recall plays no sound, so nothing needs excluding.
+    #expect(configuration.capturesAudio)
+    #expect(!configuration.excludesCurrentProcessAudio)
+    #expect(configuration.sampleRate == 16_000)
+    #expect(configuration.channelCount == 1)
+}
