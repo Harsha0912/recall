@@ -40,17 +40,15 @@ public final class CapturePipeline {
         guard let snapshot = try provider.snapshot() else {
             return .nothingOnScreen
         }
-        if let reason = exclusions.exclusionReason(
+        // The same rule the visual record follows. It fails closed: a
+        // browser page whose address we cannot read is not saved at all.
+        if let reason = ScreenPrivacy.reason(
             bundleID: snapshot.bundleID,
             windowTitle: snapshot.windowTitle,
-            url: snapshot.url
+            url: snapshot.url,
+            exclusions: exclusions
         ) {
             return .excluded(reason)
-        }
-        // Fail closed: without the address we cannot check the blocked
-        // sites, so a browser page we cannot place is not saved at all.
-        if BrowserURLReader.isBrowser(bundleID: snapshot.bundleID) && snapshot.url == nil {
-            return .excluded(.browserURLUnavailable)
         }
         if snapshot.text.isEmpty && snapshot.windowTitle.isEmpty {
             return .nothingOnScreen
