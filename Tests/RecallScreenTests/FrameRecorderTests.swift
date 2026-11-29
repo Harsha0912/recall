@@ -173,3 +173,11 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     let segments = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
     #expect(segments.map(\.startedAt) == [moment(2)])
 }
+
+@Test func theHiddenSegmentLengthIsLimited() {
+    let key = FrameRecorder.segmentSecondsKey
+    #expect(FrameRecorder.segmentDuration(environment: [:]) == 300)
+    #expect(FrameRecorder.segmentDuration(environment: [key: "30"]) == 30)
+    #expect(FrameRecorder.segmentDuration(environment: [key: "1"]) == 300)
+    #expect(FrameRecorder.segmentDuration(environment: [key: "soon"]) == 300)
+}

@@ -19,6 +19,18 @@ public actor FrameRecorder: CaptureSource {
 
     /// How long one video file is.
     public static let defaultSegmentDuration: TimeInterval = 300
+    /// A hidden setting for testing: `RECALL_VIDEO_SEGMENT_SECONDS=30` makes
+    /// the app save a segment every 30 seconds, so a test run does not wait
+    /// five minutes. It accepts 10 to 300 seconds and is not in config.json.
+    public static let segmentSecondsKey = "RECALL_VIDEO_SEGMENT_SECONDS"
+
+    /// The segment length for these environment variables.
+    public static func segmentDuration(environment: [String: String]) -> TimeInterval {
+        guard let text = environment[segmentSecondsKey], let seconds = TimeInterval(text),
+            (10...defaultSegmentDuration).contains(seconds)
+        else { return defaultSegmentDuration }
+        return seconds
+    }
 
     let context: CaptureContext
     let source: any FrameSource
@@ -45,7 +57,8 @@ public actor FrameRecorder: CaptureSource {
         self.init(
             context: context,
             source: ScreenCaptureFrameSource(),
-            frontWindow: AccessibilityFrontWindowCheck(exclusions: context.config.exclusions)
+            frontWindow: AccessibilityFrontWindowCheck(exclusions: context.config.exclusions),
+            segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment)
         )
     }
 
