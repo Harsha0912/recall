@@ -56,8 +56,13 @@ struct StatusCommand: ParsableCommand {
             "version \(status.version)",
             "Accessibility \(status.accessibilityTrusted ? "yes" : "no")",
         ]
-        if let last = status.lastCaptureAt {
-            parts.append("last capture \(Self.ago(last))")
+        // The app rewrites the file at most every 30 s while nothing changes,
+        // so say when the file was written rather than imply a capture time.
+        parts.append("reported \(Self.ago(status.writtenAt))")
+        if let last = status.lastCaptureAt,
+            status.writtenAt.timeIntervalSince(last) > AppStatus.heartbeat
+        {
+            parts.append("no capture since \(Self.ago(last))")
         }
         if let message = status.message {
             parts.append(message)
