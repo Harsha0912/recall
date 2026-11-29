@@ -59,6 +59,9 @@ uv run python prepare_data.py
 rm -rf "$engines_dir"
 mkdir -p "$engines_dir"
 
+echo "== recording power source and background apps"
+uv run python conditions.py --out "$engines_dir/conditions.json"
+
 for line in "${DIARIZERS[@]}"; do
   IFS="|" read -r id runner setting runs_on <<< "$line"
   if [[ -n "$only_engines" && ",$only_engines," != *",$id,"* ]]; then
@@ -75,12 +78,32 @@ for line in "${DIARIZERS[@]}"; do
     continue
   fi
 
-  echo "== $id: timed run on $clip"
-  if ! uv run python measure.py --out "$out/timing.json" -- \
-      "diarizers/$runner" "$setting" "$clips_dir/$clip.wav" "$out/hypothesis.rttm"; then
-    echo "!! $id failed during the timed run" >&2
+  # Three timed runs, then three on the 60 second clip in the full run. See
+  # run_asr.sh for why.
+  failed="no"
+  for run in 1 2 3; do
+    echo "== $id: timed run $run of 3 on $clip"
+    if ! uv run python measure.py --out "$out/timing-$run.json" -- \
+        "diarizers/$runner" "$setting" "$clips_dir/$clip.wav" "$out/hypothesis-$run.rttm"; then
+      echo "!! $id failed during timed run $run" >&2
+      failed="yes"
+      break
+    fi
+  done
+  if [[ "$failed" == "yes" ]]; then
     continue
   fi
+
+  if [[ "$mode" == "full" ]]; then
+    for run in 1 2 3; do
+      echo "== $id: short run $run of 3 on ami_60s, for the load-free estimate"
+      uv run python measure.py --out "$out/short-timing-$run.json" -- \
+        "diarizers/$runner" "$setting" "$clips_dir/ami_60s.wav" "$out/short-$run.rttm" > /dev/null \
+        || echo "!! $id failed on the short clip, RTF without load stays empty" >&2
+    done
+  fi
+
+  cp "$out/hypothesis-1.rttm" "$out/hypothesis.rttm"
   uv run python score_der.py "$clips_dir/$clip.rttm" "$out/hypothesis.rttm" --json "$out/der.json"
 done
 

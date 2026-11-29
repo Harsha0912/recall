@@ -4,10 +4,12 @@ Usage:
   uv run python summarize_diarization.py <engines dir> <clip.wav> [--mode smoke]
 
 run_diarization.sh calls this at the end with engines dir
-results/diarization. For each diarizer it reads three small files from
-results/diarization/<id>/: meta.json (what was run), timing.json (from
-measure.py) and der.json (from score_der.py). A diarizer that crashed has no
-der.json and shows up as "failed".
+results/diarization. For each diarizer it reads the same kind of files as
+summarize.py does for speech to text: meta.json, timing-1.json to -3 and
+short-timing-*.json (measure.py), hypothesis-*.rttm, der.json (score_der.py,
+from the first timed run) and conditions.json one level up. Speed, CPU and
+memory are the median of the three timed runs. A diarizer that crashed has
+no der.json and shows up as "failed".
 """
 
 import argparse
@@ -15,19 +17,24 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from summarize import audio_seconds, machine_name, read_json
+from summarize import (
+    audio_seconds,
+    conditions_line,
+    different_output_note,
+    machine_name,
+    number,
+    read_json,
+    timing_summary,
+)
 
 
 def engine_row(engine_dir: Path, clip_seconds: float) -> dict:
     """Merge one diarizer's meta, timing and DER into one record."""
     row = read_json(engine_dir / "meta.json") or {"id": engine_dir.name}
-    timing = read_json(engine_dir / "timing.json")
+    timing = timing_summary(engine_dir, clip_seconds, "hypothesis-*.rttm")
     der = read_json(engine_dir / "der.json")
-    row["status"] = "ok" if timing and timing["exit_code"] == 0 and der else "failed"
-    if timing:
-        row.update({key: timing[key] for key in
-                    ("wall_seconds", "cpu_avg_pct", "cpu_peak_pct", "rss_peak_mb")})
-        row["rtf"] = round(timing["wall_seconds"] / clip_seconds, 4)
+    row["status"] = "ok" if timing.get("all_runs_ok") and der else "failed"
+    row.update(timing)
     if der:
         row.update(der)
     return row
@@ -36,15 +43,15 @@ def engine_row(engine_dir: Path, clip_seconds: float) -> dict:
 def markdown_table(rows: list[dict]) -> str:
     header = (
         "| Diarizer | Setting | Runs on | DER | Miss | False alarm | Confusion | "
-        "DER without overlap | Speakers (found / real) | RTF | CPU avg % | "
-        "CPU peak % | Peak RSS MB |\n"
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+        "DER without overlap | Speakers (found / real) | RTF | RTF without load | "
+        "CPU avg % | CPU peak % | Peak RSS MB | Peak footprint MB |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
     )
     lines = []
     for row in rows:
         if row["status"] != "ok":
             lines.append(f"| {row['id']} | {row.get('setting', '')} | "
-                         f"{row.get('runs_on', '')} | failed | | | | | | | | | |")
+                         f"{row.get('runs_on', '')} | failed |" + " |" * 11)
             continue
         full = row["with_overlap"]
         lines.append(
@@ -52,8 +59,9 @@ def markdown_table(rows: list[dict]) -> str:
             f"{full['der']:.1%} | {full['miss']:.1%} | {full['false_alarm']:.1%} | "
             f"{full['confusion']:.1%} | {row['without_overlap']['der']:.1%} | "
             f"{row['hypothesis_speakers']} / {row['reference_speakers']} | "
-            f"{row['rtf']:.3f} | {row['cpu_avg_pct']:.0f} | {row['cpu_peak_pct']:.0f} | "
-            f"{row['rss_peak_mb']:.0f} |"
+            f"{row['rtf']:.3f} | {number(row.get('rtf_without_load'), '.3f')} | "
+            f"{row['cpu_avg_pct']:.0f} | {row['cpu_peak_pct']:.0f} | "
+            f"{row['rss_peak_mb']:.0f} | {number(row['footprint_peak_mb'], '.0f')} |"
         )
     return header + "\n".join(lines) + "\n"
 
@@ -74,6 +82,7 @@ def main() -> None:
         "clip": args.clip.name,
         "clip_seconds": round(clip_seconds, 2),
         "machine": machine_name(),
+        "conditions": read_json(args.engines_dir / "conditions.json"),
         "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "engines": rows,
     }
@@ -83,15 +92,20 @@ def main() -> None:
     table = markdown_table(rows)
     note = (
         f"Clip: {args.clip.name} ({clip_seconds:.0f} s), mode: {args.mode}, "
-        f"machine: {summary['machine']}.\n\n"
+        f"machine: {summary['machine']}.\n"
+        f"{conditions_line(args.engines_dir)}\n\n"
         "DER is the share of speech time labelled wrong, with a 0.25 s collar. "
-        "Miss, false alarm and confusion add up to DER. RTF is processing time "
-        "divided by audio length, so lower is faster. Wall time includes loading "
-        "the models. Peak RSS is a lower bound for engines that run on the Neural "
-        "Engine (CoreML).\n\n"
+        "Miss, false alarm and confusion add up to DER and come from the first "
+        "timed run. Speed, CPU and memory are the median of three timed runs. "
+        "RTF is processing time divided by audio length, so lower is faster, and "
+        "it includes loading the models. RTF without load is an estimate that "
+        "takes loading out (see README.md). Peak footprint counts GPU memory "
+        "that RSS misses, but neither counts Neural Engine memory held by the "
+        "system.\n\n"
     )
-    (results_dir / "diarization.md").write_text(note + table)
-    print(note + table)
+    text = note + table + "\n" + different_output_note(rows, "speaker turns")
+    (results_dir / "diarization.md").write_text(text)
+    print(text)
 
 
 if __name__ == "__main__":

@@ -75,6 +75,9 @@ uv run python prepare_data.py
 rm -rf "$engines_dir"
 mkdir -p "$engines_dir"
 
+echo "== recording power source and background apps"
+uv run python conditions.py --out "$engines_dir/conditions.json"
+
 for line in "${ENGINES[@]}"; do
   IFS="|" read -r id runner model tier runs_on in_smoke <<< "$line"
   should_run "$id" "$in_smoke" || continue
@@ -89,13 +92,39 @@ for line in "${ENGINES[@]}"; do
     continue
   fi
 
-  echo "== $id: timed run on $clip"
-  if ! uv run python measure.py --out "$out/timing.json" -- \
-      "engines/$runner" "$model" "$clips_dir/$clip.wav" "$out/hypothesis.txt"; then
-    echo "!! $id failed during the timed run" >&2
+  # Three timed runs. summarize.py reports the median of each number, so one
+  # run slowed down by something else on the Mac does not decide the result.
+  failed="no"
+  for run in 1 2 3; do
+    echo "== $id: timed run $run of 3 on $clip"
+    if ! uv run python measure.py --out "$out/timing-$run.json" -- \
+        "engines/$runner" "$model" "$clips_dir/$clip.wav" "$out/hypothesis-$run.txt"; then
+      echo "!! $id failed during timed run $run" >&2
+      failed="yes"
+      break
+    fi
+  done
+  if [[ "$failed" == "yes" ]]; then
     continue
   fi
-  uv run python score_wer.py "$clips_dir/$clip.txt" "$out/hypothesis.txt" --json "$out/wer.json"
+
+  # In the full run, also time the 60 second clip three times. The model takes
+  # about as long to load for both clips, so summarize.py can use the gap
+  # between the two times to estimate the speed without loading.
+  if [[ "$mode" == "full" ]]; then
+    for run in 1 2 3; do
+      echo "== $id: short run $run of 3 on ami_60s, for the load-free estimate"
+      uv run python measure.py --out "$out/short-timing-$run.json" -- \
+        "engines/$runner" "$model" "$clips_dir/ami_60s.wav" "$out/short-$run.txt" > /dev/null \
+        || echo "!! $id failed on the short clip, RTF without load stays empty" >&2
+    done
+  fi
+
+  # WER comes from the first run. summarize.py checks whether runs 2 and 3
+  # wrote the same text and says so in the table if not.
+  cp "$out/hypothesis-1.txt" "$out/hypothesis.txt"
+  uv run python score_wer.py "$clips_dir/$clip.txt" "$out/hypothesis.txt" \
+    --words "$clips_dir/$clip.words.tsv" --json "$out/wer.json"
 done
 
 echo "== summary"
