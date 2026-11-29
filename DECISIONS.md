@@ -98,3 +98,35 @@ The change detector skips snapshots whose text has not changed, so a short inter
 ## 2026-11-28: The menu bar app hides its Dock icon in code for now
 
 `RecallApp` calls `setActivationPolicy(.accessory)`, which has the same effect as `LSUIElement` in an Info.plist. This works while the app runs as a bare executable from `swift run`. Once `scripts/build-app.sh` packages `Recall.app`, its Info.plist should set `LSUIElement` too, so the Dock icon never flashes at launch.
+
+## 2026-11-28: SQLCipher comes from the official SQLCipher.swift package
+
+We use [sqlcipher/SQLCipher.swift](https://github.com/sqlcipher/SQLCipher.swift) 4.20.0, from Zetetic, the company that makes SQLCipher. It is a binary package: SwiftPM downloads a prebuilt `SQLCipher.xcframework` (about 50 MB, all Apple platforms) from the GitHub release and checks its checksum. Nobody runs `brew install sqlcipher`, and a clean CI runner builds it with no extra steps. The macOS slice reports `ENABLE_FTS5` and `HAS_CODEC` in its compile options, so full-text search works inside the encrypted file.
+
+We looked at two other routes. GRDB with SQLCipher needs a custom build of GRDB, and GRDB is a large library a beginner would have to learn on top of SQL. Vendoring the SQLCipher amalgamation as a C target means generating and committing a 9 MB C file and compiling it on every clean build. The binary package was the least code to own.
+
+The cost: the framework is a dynamic library. `swift build` and `swift test` handle it on their own, but `scripts/build-app.sh` must copy `SQLCipher.framework` into `Recall.app/Contents/Frameworks` and sign it, and the `recall` CLI needs to find it at run time too (an rpath to the app's Frameworks folder, or a copy next to the binary).
+
+## 2026-11-28: Our own small SQLite wrapper instead of an ORM
+
+`Database` and `Statement` are about 200 lines that call the SQLCipher C functions directly. Every query is plain SQL in `MomentStore`, so a beginner reads SQL she can paste into a SQLite shell instead of learning an ORM's query builder. We only have one table, so an ORM would add more to learn than it saves.
+
+## 2026-11-28: The database key is a raw key, not a passphrase
+
+The key is 32 random bytes from the Keychain, passed as `PRAGMA key = "x'...'"`. With a passphrase, SQLCipher would run 256,000 rounds of PBKDF2 on every open to slow down guessing. A random 256-bit key cannot be guessed, so that step only costs time.
+
+## 2026-11-28: External-content FTS5 table with triggers
+
+The FTS5 index points at the `moments` table instead of storing the text twice, which keeps the file smaller. Triggers update the index on every insert, update and delete, so no Swift code can forget to. Deleting moments with `deleteMoments(since:)` also removes them from search.
+
+## 2026-11-28: Search quotes every word the user types
+
+FTS5 treats `"`, `*`, `-`, `:`, parentheses, `AND`, `OR`, `NOT` and `NEAR` as syntax. `SearchQuery` keeps only letters, digits and `_` from each word and wraps it in double quotes, so `C++ (draft)` becomes `"C" "draft"` and never causes a syntax error. A trailing `*` survives, so `meet*` still finds "meeting". The cost is that power users cannot write FTS5 syntax themselves. We can add an "advanced" flag later if anyone asks.
+
+## 2026-11-28: Redaction rules are a list of small named values
+
+Each rule is a `RedactionRule` with a name, a mask label, a regex and an optional check. A beginner adds a rule by copying one `static let`. Rules run in order, biggest first: a whole private key block is masked before the API key rules run, so they cannot mask half a key and leave the rest. Card numbers must pass the Luhn checksum, so most order numbers and timestamps survive, but about one random 16-digit number in ten passes Luhn and will be masked. `key = value` lines are masked only when the value is at least 20 characters, mixes letters and digits, and has an entropy of at least 3.5 bits per character. A truncated private key with no END line is masked to the end of the text, because masking too much is safer than leaving key material.
+
+## 2026-11-28: The Keychain test runs locally and is skipped in CI
+
+`KeychainKeyStoreTests` uses a throwaway service name and deletes its item afterwards. It is skipped when the `CI` environment variable is set, which GitHub Actions always sets, because the runner has no unlocked login keychain to rely on. Every other storage test uses `InMemoryKeyStore` and a temp file, so it runs everywhere.

@@ -43,7 +43,7 @@ Plain data and rules. It does not touch the screen, the microphone or the databa
 - `Moment` is one saved screen moment. Search returns these.
 - `RecallConfig` holds the settings: data folder, capture interval, exclusion list, transcription tier.
 - `ExclusionList` decides what must never be saved.
-- `Redactor` masks secrets. It passes text through unchanged until the redactor branch lands.
+- `Redactor` masks secrets with a list of `RedactionRule`s. Each rule is a regex plus an optional check, such as the Luhn checksum for card numbers. To add a rule, add a `static let` in `RedactionRule+BuiltIn.swift` and put it in the `builtIn` list.
 - `HardwareTier` looks at the Mac's memory and picks `light` (under 16 GB) or `heavy`.
 - `TranscriptionTier` is the user's setting: `auto`, `light` or `heavy`.
 
@@ -53,7 +53,28 @@ Saving and finding moments.
 
 - `KeyStore` is a protocol: "something that can read and write the database key". A protocol only lists what a type must do, not how.
 - `InMemoryKeyStore` keeps the key in memory, for tests.
-- Coming next: `KeychainKeyStore` for the real app, and `MomentStore` for the SQLCipher database with its FTS5 index.
+- `KeychainKeyStore` keeps the key in the macOS Keychain as a generic password item (service `io.github.harsha0912.recall`, account `database-key`).
+- `MomentStore` saves and searches moments. It is the only type that writes SQL for moments.
+- `Database` and `Statement` are a thin wrapper over the SQLCipher C functions. They are internal, so other modules cannot run SQL directly.
+- `Schema` holds the tables and upgrades old files. The file's `user_version` is the schema version.
+- `SearchQuery` turns typed text into a safe FTS5 query by quoting each word.
+
+How the database works:
+
+- The `moments` table holds one row per moment. `moments_fts` is an FTS5 index over text, window title, app name and URL. It is "external content", meaning it points at `moments` instead of keeping a second copy of the text. Three triggers keep it in sync on insert, update and delete.
+- Search ranks by `bm25()`, FTS5's relevance score, and shows newer moments first when two match equally well. `snippet()` returns a few words around the match with the match wrapped in `**`.
+- The key is 32 random bytes passed as a raw key (`PRAGMA key = "x'...'"`), so SQLCipher skips its slow password-stretching step. A wrong key fails with `StorageError.wrongKey` when the store opens.
+- On open, `Database` checks `PRAGMA cipher_version`. Plain SQLite ignores `PRAGMA key` without an error, so this check stops us from writing an unencrypted file by mistake.
+
+### Two programs, one Keychain item
+
+The menu bar app and the `recall` CLI both need the key. macOS decides who may read a Keychain item without asking, and the rules are easy to get wrong:
+
+- `KeychainKeyStore` uses the classic "file-based" login keychain, the default for `SecItem` calls on macOS. Each item there has an access list of trusted programs. The program that creates the item is on the list. Any other program gets a password prompt.
+- The access list does not store a file path. It stores the program's "designated requirement", a rule from its code signature. For a program signed with a certificate, that rule is roughly "this identifier, signed by this certificate". It survives rebuilds. For an ad hoc signed or unsigned program, the rule is the exact hash of the binary, so every rebuild looks like a new program and triggers a prompt.
+- So a stable signing identity matters more than anything else. The fix we plan for wiring: sign `Recall.app` and the `recall` binary with the same certificate (a self-signed code signing certificate works for local use) and give both the same code signing identifier. Their designated requirements then match, and the Keychain treats them as one program. The other route is to add both programs to the item's access list when it is created, which needs the deprecated `SecAccess` API.
+- The newer "data protection" keychain (`kSecUseDataProtectionKeychain`) shares items through keychain access groups instead. Those need a `keychain-access-groups` entitlement with an Apple team ID, which means a paid developer account and provisioning profiles. That rules it out for a free project.
+- The `accessible` setting is "after first unlock, this device only", so capture keeps working while the screen is locked and the key never syncs to iCloud or goes into a backup.
 
 ### RecallScreen
 
