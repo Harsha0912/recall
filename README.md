@@ -171,7 +171,20 @@ Audio and video files go in `media/` in the data folder, encrypted with a second
 
 ### Milestone 2: Audio capture
 
-Placeholder.
+Recall records the microphone whenever it is not paused. It records system audio, what your Mac plays, only while call mode is on (`recall call-mode on`), because that is the other side of a call. The two streams are saved separately and never mixed.
+
+Audio is cut into chunks of about 30 seconds. Each chunk is saved as an encrypted AAC file (24 kbps, mono, 16 kHz) in `media/audio/` with one row in the database, then handed to transcription. A chunk that is plainly silent is not saved. Nothing inside a chunk is ever cut out. `recall pause` stops both streams and throws away the chunk in progress.
+
+Two permissions apply. The microphone needs Microphone. System audio needs Screen & System Audio Recording, the same switch the visual record uses. Without one, `recall status` says, for example, `Audio: mic needs Microphone permission`, and Recall looks again every 30 seconds without showing a dialog.
+
+To check audio from a terminal, record a few seconds and listen to a clip:
+
+```sh
+recall audio record --seconds 10 --stream mic        # mic, system or both
+recall audio export 3 --out clip.m4a                 # the id comes from the record output
+```
+
+`record` prints one line per saved clip. It keeps only chunks with sound in them; add `--keep-silence` to test a microphone in a quiet room. The exported file is not encrypted, so delete it when you are done. Both commands take `--data-dir`, and `--keychain-service <name>` keeps the keys of a throwaway test apart from your real ones. Run them from the signed build (`build/Recall.app/Contents/MacOS/recall`) or from a terminal that has the Microphone permission.
 
 ### Milestone 2: Transcription and speaker labels
 
