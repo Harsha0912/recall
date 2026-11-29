@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Find who spoke when in a WAV file with sherpa-onnx (ONNX Runtime on the CPU).
 #
-# Usage: diarizers/sherpa_onnx.sh <embedding model> <input.wav> <output.rttm>
-#   embedding model: the speaker embedding file name from the k2-fsa
-#   "speaker-recongition-models" release, such as
-#   wespeaker_en_voxceleb_resnet34_LM.onnx
+# Usage: diarizers/sherpa_onnx.sh <clustering> <input.wav> <output.rttm>
+#   clustering: threshold=<number> to let sherpa-onnx work out the number of
+#   speakers (higher means fewer speakers), or speakers=<number> to tell it
+#   the real count. See tune_sherpa.sh for how we picked the threshold.
 #
 # sherpa-onnx splits the audio into speech turns with the pyannote
 # segmentation 3.0 model, turns each turn into a voice fingerprint with the
@@ -12,9 +12,18 @@
 # download once from the k2-fsa GitHub releases. No account is needed.
 set -euo pipefail
 
-embedding_model="$1"
+clustering="$1"
 input="$2"
 output="$3"
+# The WeSpeaker ResNet34 model trained on VoxCeleb, from the k2-fsa
+# "speaker-recongition-models" release.
+embedding_model="wespeaker_en_voxceleb_resnet34_LM.onnx"
+
+case "$clustering" in
+  threshold=*) clustering_args=(--threshold "${clustering#threshold=}") ;;
+  speakers=*) clustering_args=(--speakers "${clustering#speakers=}") ;;
+  *) echo "clustering must be threshold=<number> or speakers=<number>" >&2; exit 2 ;;
+esac
 
 bench_dir="$(cd "$(dirname "$0")/.." && pwd)"
 models_dir="$bench_dir/.cache/models/sherpa-onnx"
@@ -38,4 +47,5 @@ fi
 "$bench_dir/.venv/bin/python" "$bench_dir/diarizers/sherpa_onnx_diarize.py" \
   --segmentation "$segmentation_dir/model.onnx" \
   --embedding "$models_dir/$embedding_model" \
+  "${clustering_args[@]}" \
   "$input" "$output"
