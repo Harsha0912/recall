@@ -58,8 +58,17 @@ public struct RecordPage: Codable, Equatable, Sendable {
 
 /// The response of `GET /v1/search` and the `search` tool.
 public struct SearchResponse: Codable, Equatable, Sendable {
+    /// The mode that really ran. A hybrid search without a model is keyword.
     public var mode: SearchMode
     public var results: [SearchResult]
+    /// Why the search ran differently than asked, such as no model yet.
+    public var note: String?
+
+    public init(mode: SearchMode, results: [SearchResult], note: String? = nil) {
+        self.mode = mode
+        self.results = results
+        self.note = note
+    }
 }
 
 /// The response of `GET /v1/digest` and the `get_digest` tool.

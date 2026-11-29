@@ -64,7 +64,7 @@ func everyOtherEndpointNeedsTheToken(path: String) async throws {
     ("/v1/search?q=a&limit=0", "limit must be"),
     ("/v1/search?q=a&lmit=5", "Unknown parameter lmit"),
     ("/v1/search?q=a&kind=video", "kind must be one of"),
-    ("/v1/search?q=a&mode=meaning", "not available yet"),
+    ("/v1/search?q=a&mode=meaning", "is not available now"),
     ("/v1/search?q=a&since=soon", "Cannot read since=soon"),
     ("/v1/timeline?since=2h&until=3h", "since must be before until"),
     ("/v1/digest?date=../../etc", "date must look like"),

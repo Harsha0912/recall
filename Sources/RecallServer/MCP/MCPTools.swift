@@ -11,11 +11,11 @@ struct MCPTools: Sendable {
 
     static let names = ["search", "get_timeline", "get_transcript", "get_digest"]
 
-    func call(_ name: String, arguments: [String: JSONValue]) -> JSONValue {
+    func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
         do {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
-            case "search": return try Self.result(queries.search(parameters))
+            case "search": return try Self.result(await queries.search(parameters))
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             default: return try Self.result(queries.digest(parameters))

@@ -4,8 +4,8 @@ import Testing
 @testable import RecallServer
 
 /// Sends one JSON-RPC message and decodes the reply.
-private func call(_ server: MCPServer, _ message: String) throws -> [String: Any] {
-    let reply = try #require(server.handle(Data(message.utf8)))
+private func call(_ server: MCPServer, _ message: String) async throws -> [String: Any] {
+    let reply = try #require(await server.handle(Data(message.utf8)))
     return try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
 }
 
@@ -21,7 +21,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     defer { test.stop() }
     let server = MCPServer(queries: test.queries)
 
-    let reply = try call(
+    let reply = try await call(
         server,
         #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#
     )
@@ -38,7 +38,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     defer { test.stop() }
     let server = MCPServer(queries: test.queries)
 
-    let reply = try call(server, #"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#)
+    let reply = try await call(server, #"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#)
 
     let tools = try #require((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
     #expect(tools.compactMap { $0["name"] as? String } == MCPTools.names)
@@ -53,7 +53,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     defer { test.stop() }
     let server = MCPServer(queries: test.queries)
 
-    let reply = try call(
+    let reply = try await call(
         server,
         #"{"jsonrpc":"2.0","id":2,"method":"tools/call","#
             + #""params":{"name":"search","arguments":{"q":"budget","kind":"screen","limit":5}}}"#
@@ -69,7 +69,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     defer { test.stop() }
     let server = MCPServer(queries: test.queries)
 
-    let reply = try call(
+    let reply = try await call(
         server,
         #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_digest","arguments":{}}}"#
     )
@@ -84,12 +84,12 @@ private func toolText(_ reply: [String: Any]) -> String {
     defer { test.stop() }
     let server = MCPServer(queries: test.queries)
 
-    let tool = try call(
+    let tool = try await call(
         server,
         #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete_everything"}}"#
     )
-    let method = try call(server, #"{"jsonrpc":"2.0","id":5,"method":"resources/list"}"#)
-    let broken = try call(server, "{not json")
+    let method = try await call(server, #"{"jsonrpc":"2.0","id":5,"method":"resources/list"}"#)
+    let broken = try await call(server, "{not json")
 
     #expect((tool["error"] as? [String: Any])?["code"] as? Int == -32_602)
     #expect((method["error"] as? [String: Any])?["code"] as? Int == -32_601)
@@ -101,7 +101,9 @@ private func toolText(_ reply: [String: Any]) -> String {
     defer { test.stop() }
     let server = MCPServer(queries: test.queries)
 
-    let reply = server.handle(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+    let reply = await server.handle(
+        Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)
+    )
 
     #expect(reply == nil)
 }
@@ -117,7 +119,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     ]
     var output = Data()
 
-    MCPStdio.run(
+    await MCPStdio.run(
         MCPServer(queries: test.queries),
         readLine: { input.isEmpty ? nil : input.removeFirst() },
         write: { output.append($0) }

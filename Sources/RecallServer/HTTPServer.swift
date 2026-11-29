@@ -35,7 +35,7 @@ public final class HTTPServer: Sendable {
                 token: { [token] in try? token.read() }
             )
         )
-        let http = HTTPListener { request in router.respond(to: request) }
+        let http = HTTPListener { request in await router.respond(to: request) }
         let actual = try await http.start(port: port)
         boundPort.value = actual
         listener.set(http)

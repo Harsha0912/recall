@@ -16,13 +16,13 @@ struct Router: Sendable {
     /// The clock for relative times. Tests pass a fixed one.
     var now: @Sendable () -> Date = { Date() }
 
-    func respond(to request: HTTPRequest) -> HTTPResponse {
-        var response = route(request)
+    func respond(to request: HTTPRequest) async -> HTTPResponse {
+        var response = await route(request)
         response.headers.merge(requestGuard.corsHeaders(for: request)) { _, cors in cors }
         return response
     }
 
-    private func route(_ request: HTTPRequest) -> HTTPResponse {
+    private func route(_ request: HTTPRequest) async -> HTTPResponse {
         let isHealth = request.path == "/v1/health"
         if let rejection = requestGuard.rejection(
             for: request,
@@ -40,7 +40,7 @@ struct Router: Sendable {
             case ("GET", "/v1/health"):
                 return .json(["status": "ok"])
             case ("GET", "/v1/search"):
-                return .json(try queries.search(parameters))
+                return .json(try await queries.search(parameters))
             case ("GET", "/v1/timeline"):
                 return .json(try queries.timeline(parameters))
             case ("GET", "/v1/transcript"):
@@ -50,7 +50,7 @@ struct Router: Sendable {
             case ("POST", "/v1/control"):
                 return .json(try queries.control(body: request.body))
             case ("POST", "/mcp"):
-                return mcpResponse(request.body)
+                return await mcpResponse(request.body)
             default:
                 return .error(Self.noRoute(request))
             }
@@ -63,8 +63,8 @@ struct Router: Sendable {
 
     /// A JSON-RPC message gets its answer as JSON. A notification has no
     /// answer, which Streamable HTTP says is 202 Accepted.
-    private func mcpResponse(_ body: Data) -> HTTPResponse {
-        guard let reply = mcp.handle(body) else {
+    private func mcpResponse(_ body: Data) async -> HTTPResponse {
+        guard let reply = await mcp.handle(body) else {
             return HTTPResponse(status: 202)
         }
         return HTTPResponse(

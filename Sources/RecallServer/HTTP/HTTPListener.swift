@@ -7,7 +7,7 @@ import Network
 /// library. It never advertises itself with Bonjour, because it never sets
 /// a `service`.
 final class HTTPListener: @unchecked Sendable {
-    typealias Handler = @Sendable (HTTPRequest) -> HTTPResponse
+    typealias Handler = @Sendable (HTTPRequest) async -> HTTPResponse
 
     private let handler: Handler
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server")

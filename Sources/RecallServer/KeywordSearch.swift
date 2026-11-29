@@ -12,14 +12,17 @@ public struct KeywordSearch: SearchProviding {
 
     public var supportedModes: [SearchMode] { [.keyword] }
 
-    public func search(_ request: SearchRequest) throws -> [SearchResult] {
+    public func search(_ request: SearchRequest) throws -> SearchResponse {
         // A speaker filter only makes sense for transcripts, and an app filter
         // only for screen text, so each one leaves the other kind out.
         let wantsScreen = request.kind != .audio && request.speaker == nil
         let wantsAudio = request.kind != .screen && request.app == nil
         let screen = wantsScreen ? try screenResults(request) : []
         let audio = wantsAudio ? try audioResults(request) : []
-        return Self.interleave(screen, audio, limit: request.limit)
+        return SearchResponse(
+            mode: .keyword,
+            results: Self.interleave(screen, audio, limit: request.limit)
+        )
     }
 
     private func screenResults(_ request: SearchRequest) throws -> [SearchResult] {

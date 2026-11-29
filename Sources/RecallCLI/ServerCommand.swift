@@ -98,8 +98,9 @@ struct ServerCommand: ParsableCommand {
 
 /// The parts `recall server run` and `recall mcp` share.
 enum ServerSetup {
-    /// Keyword search over the existing database. Never creates a database:
-    /// a server with nothing to serve is a mistake worth saying out loud.
+    /// The same search as `recall search` over the existing database. Never
+    /// creates a database: a server with nothing to serve is a mistake worth
+    /// saying out loud. Never downloads a model either.
     static func queries(dataDirectory: URL) throws -> RecallQueries {
         guard let database = try RecallDatabase.openExisting(in: dataDirectory) else {
             throw ValidationError(
@@ -109,7 +110,7 @@ enum ServerSetup {
         }
         return RecallQueries(
             database: database,
-            searcher: KeywordSearch(database: database),
+            searcher: ServiceSearch.installed(database: database, dataDirectory: dataDirectory),
             control: RecordingControl(dataDirectory: dataDirectory),
             dataDirectory: dataDirectory
         )

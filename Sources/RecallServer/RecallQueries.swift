@@ -29,7 +29,7 @@ public struct RecallQueries: Sendable {
     /// Without `since`, the timeline and transcript show the last hour.
     static let defaultSpan: TimeInterval = 3_600
 
-    public func search(_ parameters: QueryParameters) throws -> SearchResponse {
+    public func search(_ parameters: QueryParameters) async throws -> SearchResponse {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit"]
         )
@@ -38,7 +38,8 @@ public struct RecallQueries: Sendable {
         }
         let mode: SearchMode = try parameters.choice("mode") ?? searcher.supportedModes[0]
         guard searcher.supportedModes.contains(mode) else {
-            throw APIError.badRequest("mode=\(mode.rawValue) is not available yet. Use keyword.")
+            let modes = searcher.supportedModes.map(\.rawValue).joined(separator: ", ")
+            throw APIError.badRequest("mode=\(mode.rawValue) is not available now. Use \(modes).")
         }
         let since = try parameters.time("since")
         let until = try parameters.time("until")
@@ -55,7 +56,7 @@ public struct RecallQueries: Sendable {
             until: until,
             limit: try parameters.limit(default: 20, max: 100)
         )
-        return SearchResponse(mode: mode, results: try searcher.search(request))
+        return try await searcher.search(request)
     }
 
     /// Screen text and transcripts merged in time order.

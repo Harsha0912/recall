@@ -9,7 +9,7 @@ import RecallServer
 /// must be the `recall` inside Recall.app, signed like the app. Any other
 /// copy makes macOS ask for your Keychain password. README.md shows the
 /// client settings.
-struct MCPCommand: ParsableCommand {
+struct MCPCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mcp",
         abstract: "Run the MCP server over standard input and output, for AI assistants."
@@ -17,7 +17,7 @@ struct MCPCommand: ParsableCommand {
 
     @OptionGroup var data: DataOptions
 
-    func run() throws {
+    func run() async throws {
         let queries: RecallQueries
         do {
             queries = try ServerSetup.queries(dataDirectory: data.directory)
@@ -28,6 +28,6 @@ struct MCPCommand: ParsableCommand {
             throw ExitCode.failure
         }
         FileHandle.standardError.write(Data("recall mcp: ready, \(data.directory.path)\n".utf8))
-        MCPStdio.run(MCPServer(queries: queries))
+        await MCPStdio.run(MCPServer(queries: queries))
     }
 }

@@ -38,7 +38,12 @@ final class HTTPConnection: @unchecked Sendable {
             }
             switch HTTPRequestParser.parse(buffer) {
             case .complete(let request):
-                respond(handler(request))
+                // A search may wait on the embedding model, so the answer
+                // is worked out off this queue and sent back on it.
+                Task { [self] in
+                    let response = await handler(request)
+                    queue.async { self.respond(response) }
+                }
             case .invalid(let status, let reason):
                 respond(.error(APIError(status: status, code: "bad_request", message: reason)))
             case .incomplete:

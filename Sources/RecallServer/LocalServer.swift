@@ -15,8 +15,8 @@ public actor LocalServer: CaptureSource {
     private let server: HTTPServer
     private var status = "off. Turn it on with \"server\": {\"enabled\": true} in config.json"
 
-    /// Searches with `searcher`, or with `KeywordSearch` when it is nil.
-    /// Meaning search passes its own searcher here once it lands.
+    /// Searches with `searcher`. Without one it runs `SearchService` with no
+    /// meaning model, so hybrid searches run as keyword.
     public init(
         context: CaptureContext,
         control: RecordingControl,
@@ -25,7 +25,7 @@ public actor LocalServer: CaptureSource {
         settings = context.config.server
         let queries = RecallQueries(
             database: context.database,
-            searcher: searcher ?? KeywordSearch(database: context.database),
+            searcher: searcher ?? ServiceSearch(database: context.database, engine: nil),
             control: control,
             dataDirectory: context.dataDirectory
         )

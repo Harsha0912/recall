@@ -18,7 +18,7 @@ public struct MCPServer: Sendable {
     }
 
     /// Answers one message. Returns nil for a notification, which gets no reply.
-    public func handle(_ message: Data) -> Data? {
+    public func handle(_ message: Data) async -> Data? {
         guard let value = try? JSONDecoder().decode(JSONValue.self, from: message) else {
             return encode(.failure(id: .null, code: -32_700, message: "Not valid JSON."))
         }
@@ -30,10 +30,10 @@ public struct MCPServer: Sendable {
             return nil
         }
         let params = fields["params"]?.objectValue ?? [:]
-        return encode(reply(to: method, id: id, params: params))
+        return encode(await reply(to: method, id: id, params: params))
     }
 
-    private func reply(to method: String, id: JSONValue, params: [String: JSONValue])
+    private func reply(to method: String, id: JSONValue, params: [String: JSONValue]) async
         -> JSONRPCReply
     {
         switch method {
@@ -44,7 +44,7 @@ public struct MCPServer: Sendable {
         case "tools/list":
             return .success(id: id, result: .object(["tools": .array(MCPTools.definitions)]))
         case "tools/call":
-            return callTool(id: id, params: params)
+            return await callTool(id: id, params: params)
         default:
             return .failure(id: id, code: -32_601, message: "Unknown method \(method).")
         }
@@ -64,12 +64,12 @@ public struct MCPServer: Sendable {
         ])
     }
 
-    private func callTool(id: JSONValue, params: [String: JSONValue]) -> JSONRPCReply {
+    private func callTool(id: JSONValue, params: [String: JSONValue]) async -> JSONRPCReply {
         guard let name = params["name"]?.stringValue, MCPTools.names.contains(name) else {
             return .failure(id: id, code: -32_602, message: "Unknown tool.")
         }
         let arguments = params["arguments"]?.objectValue ?? [:]
-        return .success(id: id, result: tools.call(name, arguments: arguments))
+        return .success(id: id, result: await tools.call(name, arguments: arguments))
     }
 
     private var serverVersion: String { RecallServer.version }

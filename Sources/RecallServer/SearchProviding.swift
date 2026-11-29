@@ -2,23 +2,24 @@ import Foundation
 
 /// Anything that can answer a search for the server.
 ///
-/// Today `KeywordSearch` is the only one. The meaning search work adds a
-/// `SearchService` that understands `mode=meaning`; once both are merged,
-/// it conforms to this protocol and `LocalServer` passes it in instead.
-/// The REST and MCP code does not change.
+/// The app and `recall server run` pass `ServiceSearch`, which runs the same
+/// `SearchService` as `recall search`: hybrid when a meaning model is ready,
+/// keyword otherwise. `KeywordSearch` is the small fallback tests use.
 public protocol SearchProviding: Sendable {
-    /// The modes this provider can run. The first one is the default.
+    /// The modes this provider can run now. The first one is the default.
     var supportedModes: [SearchMode] { get }
 
-    func search(_ request: SearchRequest) throws -> [SearchResult]
+    func search(_ request: SearchRequest) async throws -> SearchResponse
 }
 
 /// How to match the words.
 public enum SearchMode: String, CaseIterable, Codable, Sendable {
+    /// Keyword and meaning results in one list. Without a meaning model it
+    /// runs as keyword and says so in `note`.
+    case hybrid
     /// Every word must appear, as typed.
     case keyword
-    /// Finds text with a similar meaning, even with other words. Comes with
-    /// meaning search.
+    /// Finds text with a similar meaning, even with other words.
     case meaning
 }
 
