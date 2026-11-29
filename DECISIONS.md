@@ -97,4 +97,232 @@ The change detector skips snapshots whose text has not changed, so a short inter
 
 ## 2026-11-28: The menu bar app hides its Dock icon in code for now
 
-`RecallApp` calls `setActivationPolicy(.accessory)`, which has the same effect as `LSUIElement` in an Info.plist. This works while the app runs as a bare executable from `swift run`. Once `scripts/build-app.sh` packages `Recall.app`, its Info.plist should set `LSUIElement` too, so the Dock icon never flashes at launch.
+`RecallApp` calls `setActivationPolicy(.accessory)`, which has the same effect as `LSUIElement` in an Info.plist. This works while the app runs as a bare executable from `swift run`. Once `scripts/build-app.sh` packages `Recall.app`, its Info.plist should set `LSUIElement` too, so the Dock icon never flashes at launch. Update: `scripts/build-app.sh` now sets `LSUIElement` in the Info.plist. The code call stays so `swift run RecallApp` also has no Dock icon.
+
+## 2026-11-28: SQLCipher comes from the official SQLCipher.swift package
+
+We use [sqlcipher/SQLCipher.swift](https://github.com/sqlcipher/SQLCipher.swift) 4.20.0, from Zetetic, the company that makes SQLCipher. It is a binary package: SwiftPM downloads a prebuilt `SQLCipher.xcframework` (about 50 MB, all Apple platforms) from the GitHub release and checks its checksum. Nobody runs `brew install sqlcipher`, and a clean CI runner builds it with no extra steps. The macOS slice reports `ENABLE_FTS5` and `HAS_CODEC` in its compile options, so full-text search works inside the encrypted file.
+
+We looked at two other routes. GRDB with SQLCipher needs a custom build of GRDB, and GRDB is a large library a beginner would have to learn on top of SQL. Vendoring the SQLCipher amalgamation as a C target means generating and committing a 9 MB C file and compiling it on every clean build. The binary package was the least code to own.
+
+The cost: the framework is a dynamic library. `swift build` and `swift test` handle it on their own, but `scripts/build-app.sh` must copy `SQLCipher.framework` into `Recall.app/Contents/Frameworks` and sign it, and the `recall` CLI needs to find it at run time too (an rpath to the app's Frameworks folder, or a copy next to the binary).
+
+## 2026-11-28: Our own small SQLite wrapper instead of an ORM
+
+`Database` and `Statement` are about 200 lines that call the SQLCipher C functions directly. Every query is plain SQL in `MomentStore`, so a beginner reads SQL she can paste into a SQLite shell instead of learning an ORM's query builder. We only have one table, so an ORM would add more to learn than it saves.
+
+## 2026-11-28: The database key is a raw key, not a passphrase
+
+The key is 32 random bytes from the Keychain, passed as `PRAGMA key = "x'...'"`. With a passphrase, SQLCipher would run 256,000 rounds of PBKDF2 on every open to slow down guessing. A random 256-bit key cannot be guessed, so that step only costs time.
+
+## 2026-11-28: External-content FTS5 table with triggers
+
+The FTS5 index points at the `moments` table instead of storing the text twice, which keeps the file smaller. Triggers update the index on every insert, update and delete, so no Swift code can forget to. Deleting moments with `deleteMoments(since:)` also removes them from search.
+
+## 2026-11-28: Search quotes every word the user types
+
+FTS5 treats `"`, `*`, `-`, `:`, parentheses, `AND`, `OR`, `NOT` and `NEAR` as syntax. `SearchQuery` keeps only letters, digits and `_` from each word and wraps it in double quotes, so `C++ (draft)` becomes `"C" "draft"` and never causes a syntax error. A trailing `*` survives, so `meet*` still finds "meeting". The cost is that power users cannot write FTS5 syntax themselves. We can add an "advanced" flag later if anyone asks.
+
+## 2026-11-28: Redaction rules are a list of small named values
+
+Each rule is a `RedactionRule` with a name, a mask label, a regex and an optional check. A beginner adds a rule by copying one `static let`. Rules run in order, biggest first: a whole private key block is masked before the API key rules run, so they cannot mask half a key and leave the rest. Card numbers must pass the Luhn checksum, so most order numbers and timestamps survive, but about one random 16-digit number in ten passes Luhn and will be masked. `key = value` lines are masked only when the value is at least 20 characters, mixes letters and digits, and has an entropy of at least 3.5 bits per character. A truncated private key with no END line is masked to the end of the text, because masking too much is safer than leaving key material.
+
+## 2026-11-28: The Keychain test runs locally and is skipped in CI
+
+`KeychainKeyStoreTests` uses a throwaway service name and deletes its item afterwards. It is skipped when the `CI` environment variable is set, which GitHub Actions always sets, because the runner has no unlocked login keychain to rely on. Every other storage test uses `InMemoryKeyStore` and a temp file, so it runs everywhere.
+
+## 2026-11-28: Screen text comes from the accessibility tree, walked behind a protocol
+
+`AccessibilityReader` reads the focused window's accessibility tree. The walk lives in `TextWalker` and works on an `AccessibilityNode` protocol, not on `AXUIElement` directly. CI has no Accessibility permission and no open windows, so a fake tree is the only way to test that password fields are skipped and that the limits hold. The real wrapper, `AXElementNode`, stays a thin layer of attribute reads.
+
+## 2026-11-28: The walker collects a short list of roles
+
+We keep the value of text elements (`AXStaticText`, `AXTextField`, `AXTextArea`, `AXComboBox`), the title of headings and links, and the description of images. Button titles such as "Close" and "Minimize" show up in every window and would drown out search results, so we skip them. Repeated strings count once.
+
+## 2026-11-28: Password fields are skipped by role and subrole, before any read
+
+A node whose role or subrole is `AXSecureTextField` is skipped along with its children. The walker checks this before it asks for the value, and a test uses a fake node that records reads to prove the value is never touched. Password fields return dots on macOS anyway, but we do not rely on that.
+
+## 2026-11-28: Caps on every walk
+
+`TextWalkLimits.standard` stops at 60 levels deep, 4,000 elements, 50,000 characters or 500 ms, whichever comes first. Each question to another app also has a 0.25 second timeout instead of the six-second default. A huge window or a frozen app then costs at most half a second per snapshot, not a stalled capture loop. On this Mac a busy Chrome page with 276 lines of text took 0.14 seconds. The numbers are starting points. The benchmark on the 8 GB Air may tighten them.
+
+## 2026-11-28: The reader checks exclusions before reading text
+
+The pipeline in RecallKit runs the exclusion check too, but `AccessibilityReader` also checks the app and the window title before it walks the tree. That way a password manager's window or a private browser window is never read into memory at all. The URL check still happens in the pipeline, since we need to read the URL first.
+
+## 2026-11-28: Browser URLs come from Accessibility, not AppleScript
+
+AppleScript would need a separate Automation permission per browser and does not work with Firefox. Accessibility already has what we need. We try the window's `AXDocument`, then the `AXURL` of the first `AXWebArea`, then the address bar's text, and keep only `http` and `https` addresses. URLs are read only for apps on a known browser list, because Electron apps such as Slack also contain web areas whose addresses mean nothing to the user.
+
+Verified on this Mac (2026-11-28): Google Chrome, where all three sources gave the right address. Safari is installed but was not running, and Arc, Edge, Brave and Firefox are not installed, so those are not verified yet. The address bar labels for Safari and Firefox come from memory and need a check on a Mac that has them.
+
+## 2026-11-28: Ask Chromium and Electron apps to build their accessibility tree
+
+Chrome and Electron apps only expose web page text when they think a screen reader is on. `AccessibilityReader` sets `AXManualAccessibility` on the front app, which tells them to build it. Apps that do not know the attribute ignore it. We use this instead of `AXEnhancedUserInterface`, which is known to break window animations and window managers.
+
+## 2026-11-28: `ChangeDetector` hashes with SHA-256 and only remembers saved snapshots
+
+The fingerprint is a SHA-256 of bundle ID, window title, URL and text with whitespace collapsed. Swift's `Hasher` changes its seed every launch, so its values could not be compared after a restart. The detector has separate `hasChanged` and `markSaved` calls, so a snapshot that the exclusion list drops does not count as the last saved one.
+
+## 2026-11-28: `exclusionReason` added next to `shouldExclude`
+
+`ExclusionList.exclusionReason(bundleID:windowTitle:url:)` returns an `ExclusionReason` or nil. `shouldExclude` still returns a `Bool` and now calls it. Changing `shouldExclude` itself to return an optional would have broken callers being written in parallel. The app check runs first, so a password manager is dropped even when its window cannot be read.
+
+## 2026-11-28: Starter exclusion list
+
+The defaults now cover 1Password 7 and 8, Bitwarden, Keychain Access, Passwords, LastPass, Dashlane, KeePassXC, MacPass, Keeper, Enpass and Proton Pass. Only Passwords and Keychain Access bundle IDs were checked on this Mac with `mdls`. The others come from the apps' published IDs and should be checked when someone has the app. The host list has 13 large US banks and payment sites plus healthcare.gov and kp.org. It is a starting point. People add their own bank and doctor's portal to `hosts`.
+
+## 2026-11-28: Private windows are detected by title only
+
+The defaults match "Private Browsing" (Firefox), "Incognito" (Chrome, Arc) and "InPrivate" (Edge), ignoring case. We did not open a private window on this Mac to look for an accessibility attribute that marks it, so there is no extra hint yet. We have not checked what Safari and Brave put in a private window's title, so those may slip through. That is a known gap to close with a real check.
+
+## 2026-11-28: One pipeline with a fixed order, returning an outcome
+
+`CapturePipeline` runs snapshot, exclusion, change check, redaction and storage in that order, and both programs call it. Exclusion runs before the change check, so an excluded window never even becomes the "last saved" fingerprint. The fingerprint is taken from the raw snapshot and only updated after a successful insert, so a failed write is retried on the next tick. `captureOnce()` returns a `CaptureOutcome` instead of a Bool, so the CLI can print "skipped: privateWindow" and the menu can show why nothing was saved.
+
+## 2026-11-28: Window titles and URLs are redacted too
+
+The redactor runs on the text, the window title and the URL. A token in a link (`https://user:pass@host`) or a password in a document title would otherwise be stored in plain words and show up in search.
+
+## 2026-11-28: A snapshot with no title and no text is not saved
+
+The desktop or an app with no readable window gives an empty snapshot. Saving it would add rows that no search can ever find. A window with a title but no readable text is still saved, because the title alone answers "what was I doing at 3pm".
+
+## 2026-11-28: The app captures on an actor, not the main thread
+
+Reading another app's accessibility tree took 0.14 s on a busy Chrome page and can take up to 0.5 s. On the main thread that would freeze the menu bar icon every 2 seconds. `CaptureWorker` is an actor that owns the pipeline, so captures run one at a time on a background thread and the menu stays responsive. The database opens on the first capture, inside the actor, so the Keychain read also stays off the main thread.
+
+## 2026-11-28: The app asks for Accessibility once at launch
+
+If the app is not trusted, it calls `AXIsProcessTrustedWithOptions` with the prompt option once at launch. macOS then shows its own dialog and adds Recall to the Accessibility list, so the user only flips a switch instead of hunting for the app with +. The menu also has "Open Accessibility Settings…", which opens that pane directly. There is no Info.plist usage text for Accessibility, because macOS does not have such a key.
+
+## 2026-11-28: The CLI and the app share one Keychain item through one signing identity
+
+We tried the first option from the brief and it worked, so we did not build the others. `scripts/build-app.sh` signs the app and the CLI with the same Apple Development certificate and the same identifier (`io.github.harsha0912.recall`), so `codesign -d -r-` prints the same designated requirement for both. On this Mac the bundled CLI created the key, the app read it 14 ms after launch, and after a rebuild that changed the app's CDHash the app read it again, all without a prompt.
+
+We did not make the CLI the same binary as the app in a different mode. It would work for the Keychain too, but it mixes AppKit startup with argument parsing in one `main`, which is harder for a beginner to follow. A keychain access group needs a provisioning profile and the data protection keychain, which a free project cannot count on.
+
+## 2026-11-28: The certificate is detected, never written into the repo
+
+The script takes the SHA-1 hash of the first "Apple Development" identity from `security find-identity -v -p codesigning`, so no name or email ends up in the repo or in build logs. `RECALL_SIGN_IDENTITY` overrides it, and `-` forces ad hoc signing. Ad hoc signing prints a loud warning, because the Keychain then prompts after every rebuild and the Accessibility grant stops matching.
+
+## 2026-11-28: Hardened runtime only with a real certificate
+
+With a real certificate the script signs with `--options runtime`. It blocks code injection into a process that holds the Accessibility permission and the database key, and it costs nothing here: the app, the CLI and the re-signed SQLCipher framework all load and run with it. The hardened runtime only loads libraries signed by the same team, and ad hoc signatures have no team, so ad hoc builds leave it off.
+
+## 2026-11-28: The CLI sits in Contents/MacOS next to the app
+
+Both binaries share one rpath (`@executable_path/../Frameworks`) and one signing setup. A symlink to it from a folder on PATH works, because the loader resolves the link before looking for the framework. We checked that with a symlink.
+
+## 2026-11-28: The app bundle is built into build/, not dist/
+
+The brief and the README say `build/Recall.app`, so `.gitignore` now ignores `build/` instead of `dist/`.
+
+## 2026-11-28: `capture --interval` runs the run loop between captures
+
+`NSWorkspace.frontmostApplication` is only updated when the process runs its run loop. Sleeping between captures would keep reporting the app that was in front at launch. `RunLoop.main.run(until:)` waits the same time and lets those updates in. In a real run the CLI followed the front app from Claude to Finder to TextEdit. The loop also flushes stdout after each line, because output sent to a file or a pipe was held back until exit.
+
+## 2026-11-28: `recall status` never creates a database
+
+It only opens `recall.db` when the file already exists. Otherwise a status check would create the folder, the database and a Keychain key as a side effect.
+
+## 2026-11-28: `--since` takes short relative times
+
+`30m`, `2h`, `3d`, `today`, `yesterday` and `YYYY-MM-DD` cover how people ask about their own history. Full ISO timestamps can come later if someone needs them.
+
+## 2026-11-28: `SearchHit` got a public initializer
+
+Tests in RecallKit and the future server need to build hits without a database. It is a plain value type, so a public memberwise init exposes nothing new.
+
+## 2026-11-28: Every redaction regex has bounded repeats
+
+A review found that 50,000 characters of `a.` took 83 seconds to redact, `word-` took 33 and `eyJ-` took 55. The URL, key-assignment and JWT rules had an unbounded repeat before a fixed piece of text, so the regex engine tried every start position and scanned to the end of the run from each. Each rule now has upper bounds (`{0,40}` around a key name, `{0,31}` for a URL scheme) or a lookbehind that lets a match start only at the beginning of a run. `RedactorPerformanceTests` feeds every rule 16 kinds of hostile text and fails at 2 seconds. On this Mac each takes under 0.1 seconds.
+
+## 2026-11-28: Card numbers allow real separators and are picked group by group
+
+Cards leaked as `4242.4242.4242.4242`, with non-breaking spaces, with ` - ` between groups, glued to a word (`card4242...`) and in a four-box checkout form, which the text walker joins with line breaks. The regex now finds runs of 3 to 19 digit groups joined by up to 3 separator characters (whitespace, line breaks, non-breaking spaces, dots, dashes), with digit lookarounds instead of `\b`. `CardNumberFinder` then masks the longest stretch of whole groups that is 13 to 19 digits, starts like a card (3, 4, 5, 6, or 2221 to 2720) and passes Luhn. Groups are never split, so `4242 4242 4242 4242 123` keeps the `123`. The prefix check halves the false alarms from random numbers that pass Luhn, such as a row of years. A long column of 4-digit numbers can still produce a false mask when four cells in a row happen to look like a card. That costs a few hidden numbers, which is the safer mistake.
+
+## 2026-11-28: Private keys without a BEGIN line
+
+PGP armor (`BEGIN PGP PRIVATE KEY BLOCK`) is matched by the same block rule as PEM. PuTTY key files have no BEGIN line, so a rule masks `Private-Lines: N`, the base64 lines under it and `Private-MAC`. When a PEM key's BEGIN line has scrolled off screen, a rule masks the END line and the contiguous base64 lines above it, up to 400 lines of up to 100 characters. A lookbehind stops a match from starting inside the key, so each key is scanned once.
+
+## 2026-11-28: More password and token shapes
+
+- `password: correct horse battery` masks to the end of the line, up to 64 characters, stopping early at `, ` or `; ` so `password: x, port: 22` keeps the port. It never crosses a line break. Before, `Password:` on a form label masked the first word of the next line.
+- "my password is hunter2" masks the next word or quoted phrase. It also masks the word in "the password is incorrect", which we accept.
+- URL query and fragment values for `pass`, `pw`, `password`, `token`, `code`, `sig`, `signature`, `X-Amz-Signature`, `access_token`, `client_secret` and a few more. Token-like values need at least 6 characters, so `?code=US` survives.
+- `curl -u user:pass`, and `mysql -pPASS` on a line that runs mysql. The mysql rule is case sensitive, because `-P` is the port and a bare `-p` prompts.
+- Slack webhook URLs.
+- URL credentials with an empty user (`redis://:pass@host`) and passwords with `/` or `@`. The match runs to the last `@` before the host, but not past `?` or `#`, so an email address in a query string is not taken for a password.
+- A prefixed API key that wraps at a line break continues onto the next line when that line is nothing but key characters. The cost: a one-word line right under a key, like "Thanks", is masked too. AWS and Google keys have fixed lengths and are not covered by the wrap.
+
+## 2026-11-28: A 5-second busy timeout on every connection
+
+The app and `recall capture` write to the same file. Without `sqlite3_busy_timeout` the second writer failed at once with "database is locked", and the CLI loop exited. A write takes milliseconds, so 5 seconds is plenty and still gives up on a hung connection. The CLI loop also prints a failed tick to stderr and keeps going.
+
+## 2026-11-28: Search turns punctuation into a phrase
+
+This replaces part of "Search quotes every word the user types". The index splits `github.com` into `github` and `com`, but `SearchQuery` dropped the dot and searched for `githubcom`. Now each punctuation mark inside a typed word becomes a space and the pieces stay together as one quoted phrase, `"github com"`. `don't`, `e-mail` and `REDACTED:card` work the same way. `_` is treated as punctuation too, as the tokenizer does.
+
+## 2026-11-28: A missing key next to an existing database is an error
+
+Before, if the Keychain item was gone, `loadOrCreateKey` made a new key, and opening then failed with "wrong key" while the new key replaced nothing. Now `MomentStore` throws `keyMissingForExistingDatabase` with steps for the user. An empty leftover file still gets a new key, since it holds nothing.
+
+## 2026-11-28: The login keychain is backed up
+
+This corrects the earlier claim, in ARCHITECTURE.md and a code comment, that the key "never goes into a backup". Without `kSecUseDataProtectionKeychain` the item is in the file-based login keychain, which ignores `kSecAttrAccessible` and is backed up by Time Machine, encrypted with the login password. We dropped the attribute instead of keeping a setting that does nothing, and the README says this plainly.
+
+## 2026-11-28: Exclusions ignore bundle ID case and trailing host dots
+
+macOS treats bundle IDs as case-insensitive, so `ExclusionList` lowercases both sides. `chase.com.` is the same host as `chase.com`, so trailing dots are dropped on both sides. `shouldExclude` and `excludesURL` are removed: nothing but tests called them, and the pipeline uses `exclusionReason`.
+
+## 2026-11-28: A browser page with no readable address is skipped
+
+When a known browser is in front and `BrowserURLReader` finds no `http` or `https` address, we cannot check the blocked sites. Before, the page was saved anyway. Now the pipeline returns `excluded(.browserURLUnavailable)` and the reader does not read the page text. The cost is that new tabs, settings pages and browsers whose tree we read wrong leave no record. A gap in history is better than a bank page in it.
+
+## 2026-11-28: What we checked about Safari private windows
+
+We did not open a private window. Safari's localized strings on this Mac (macOS 26) include `"%@, Private Browsing"` and a key named `"Private Browsing (window title)"`. That suggests Safari adds "Private Browsing" to the window title, which our existing marker matches, but it is unverified. Brave is unchecked. The title markers stay, and the README lists the gap.
+
+## 2026-11-28: User settings live in config.json
+
+The README and code comments promised that people can add their own bank, but nothing loaded a setting. `<data folder>/config.json` now holds `excludedBundleIDs`, `excludedHosts` and `captureIntervalSeconds`. Lists are added to the defaults, never instead of them, so a short file cannot unblock a password manager. No file means the defaults. A file that is not JSON, has a wrong type or an unknown key is an error that names the file. A misspelled key that was silently ignored could leave a bank unblocked. `recall config path` and `recall config show` help people find and check it. JSON instead of a settings window, because there is no settings window yet.
+
+## 2026-11-28: The app opens the database once and offers Retry
+
+After an open failure the app used to try again every tick. On an ad hoc build that could show a Keychain password prompt every 2 seconds. Now it stops, shows the error and a Retry item. It counts the moments once at open and adds one per saved moment, instead of running `SELECT count(*)` every tick. The state line is set from the capture result only, so it no longer flickers to "Recording" before an error. The timer runs in the common run loop modes so it keeps firing while the menu is open.
+
+## 2026-11-28: Streaming text updates the last moment
+
+While a chat reply is written, the same window changed every 2 seconds and each tick saved a near-copy. Now the pipeline updates the last saved moment in place when the app, window title and URL match, the last save or update was under 60 seconds ago, and every line of the old text is still on screen except at most one line that grew. The start time stays, `updated_at` records the latest change, and the FTS update trigger keeps search in sync. We picked "no old line lost" over a similarity score such as 90% shared lines, because a chat that scrolls would lose its top lines from search under a similarity rule. Schema version 2 adds the `updated_at` column, and a version 1 file upgrades in place.
+
+## 2026-11-28: The app reports its state in app-status.json
+
+`recall status` runs in a terminal, and macOS answers "is this process trusted for Accessibility?" for the terminal, not for Recall.app. The app now writes `app-status.json` (0600) in the data folder with its pid, version, Accessibility trust, state, last error and last capture time. It writes on launch, on each change and at least every 30 seconds. `recall status` prints it, calls it stale when the pid is gone or the file is more than 2 minutes old, and labels the terminal's own trust as "This terminal". The file holds no captured text.
+
+## 2026-11-28: Stricter CLI edges
+
+`--since 2026-02-31` used to roll over to March 3rd. Dates are now built from their parts and checked. `--json` with no hits prints `[]`. `recall search` on a Mac that never recorded prints "No recordings yet." (or `[]` with `--json`) and creates no folder, database or Keychain key. `recall.db` is created 0600 before SQLite opens it, so SQLite gives the `-wal` and `-shm` files the same mode. Opening also tightens an existing folder to 0700 and existing database files to 0600.
+
+## 2026-11-28: Text-first capture stays the search source, and a visual record is added beside it
+
+Harsha wants to see the exact pixels of a past moment. Text alone loses charts, designs and video. So milestone 2 adds a visual record next to the text, and text stays what search reads. This replaces the earlier idea of optional low-resolution keyframes.
+
+The design we evaluated (GitHub issue #22):
+
+- One ScreenCaptureKit stream per display. A frame is kept only when the screen changed.
+- Kept frames go into HEVC segments of about 5 minutes, each file encrypted with CryptoKit.
+- A `frames` table maps a timestamp to a segment file and an offset, and to the `moments` row captured at that time (`id`, `captured_at`, `display_id`, `segment_file`, `offset_ms`, `moment_id` with `ON DELETE SET NULL`). It will be schema version 3. `Schema.swift` sketches it and a test proves the migration slot works. Milestone 1 creates no table.
+
+Privacy rules:
+
+- Excluded apps and private windows are removed from the capture by `SCContentFilter`, so their pixels never exist. They are not blurred afterwards.
+- Pause, and "delete the last 5, 15 or 60 minutes", delete the matching video ranges too.
+- Known limit: a secret visible in an app that is not excluded ends up in the video, because text redaction cannot scrub pixels. Blurring OCR boxes that the redactor flags is to be tested for its CPU cost.
+
+Tier defaults: heavy gets near-native resolution, up to 1 frame per second on change, kept 14 days. Light (the 8 GB M2 Air) gets half resolution, up to 0.5 frames per second, kept 7 days. The visual record is on by default, with a text-only mode. Disk and CPU numbers come from a measured 10-minute spike before the README promises anything.
+
+## 2026-11-28: Transcription engine per tier is chosen from the benchmark in bench/ (PR #21)
+
+Which speech engine runs on the light and the heavy tier is decided by the benchmark in `bench/` from PR #21, not by guesswork. `bench/README.md` holds the table. The numbers are added there once the benchmark runs on both machines.

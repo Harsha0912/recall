@@ -37,3 +37,8 @@ jobs:
 
       - name: Test
         run: swift test
+
+      # The runner has no certificate, so this checks that the app bundle
+      # assembles and passes codesign verification with ad hoc signing.
+      - name: Build Recall.app
+        run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
