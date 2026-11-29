@@ -214,7 +214,34 @@ Placeholder. The meaning search work describes embeddings and schema version 4 h
 
 ### Milestone 2: Menu bar controls
 
-Placeholder. The menu bar controls work describes the new menu items here.
+The app keeps its state in plain values, and AppKit only draws them:
+
+```
+ ScreenTextSource reports      control.json (observe)      lock, sleep, wake
+            \                        |                        /
+             v                       v                       v
+                     AppController  (MenuState, no AppKit)
+                                     |
+           +-------------------------+--------------------------+
+           v                         v                          v
+   StatusIconModel            MenuModel.entries           AppStatusWriter
+   (symbol + tooltip)         ([MenuEntry])               (app-status.json)
+           |                         |
+           v                         v
+              StatusItemController (AppKit: NSStatusItem, NSMenu)
+```
+
+- `MenuState` holds the switches, the last screen text tick, whether the screen is locked, the moment count and the source lines. Its `phase` picks one answer in a fixed order: open failure, paused by you, locked, then the last tick.
+- `MenuModel.entries(for:)` turns a state into menu lines (`MenuEntry`), and `StatusIconModel(state:)` picks the SF Symbol and the tooltip. Both are plain Swift, so `RecallAppTests` checks them without a window.
+- `AppController` runs the switch changes (`ControlAction`) through `RecordingControl` and owns `TimedPause`. Tests drive it with a temporary data folder and a made-up clock.
+- `StatusItemController` rebuilds the `NSMenu` from `MenuModel` each time the menu opens, so it never shows stale items.
+- `AppDelegate` connects them. Menu actions live in `AppDelegate+Actions.swift`, and sleep, wake and the lock screen in `AppDelegate+Session.swift`. `showOnboardingIfNeeded()` is the one place the install work adds its onboarding window.
+- `GlobalHotKeys` registers shortcuts with Carbon's `RegisterEventHotKey`. `HotKeyCombo` (RecallCore) reads `"ctrl+opt+cmd+R"` and knows the key codes, so `config.json` is checked in tests.
+- `SessionWatcher` listens for sleep and wake (`NSWorkspace`) and for lock, screensaver and user switching. `AwayGate` (RecallKit) remembers why nobody is at the Mac, and `AwayAwareSource` wraps each recorder so it gets `paused` while away. `control.json` is never touched for this, so unlocking cannot undo a pause you chose.
+- Sleep stops every source and wake starts them again. Starts and stops queue behind each other (`queueLifecycle`), so a quick sleep and wake cannot run them out of order.
+- A 5-second housekeeping timer ends timed pauses and runs `RetentionJob` when `RetentionSchedule` says it is due. Both compare clock times, so after a long sleep each runs once, not once per missed tick.
+- `RetentionJob` (RecallKit) deletes audio segments and video segments, with their frames and files, that ended before the cutoff. A segment that started before the cutoff but ends after it stays. It never deletes moments or transcripts. `recall retention run` runs the same job.
+- `app-status.json` gained `pausedUntil`, `hotKeys` and `retention`, all optional.
 
 ### Milestone 2: Server and MCP
 

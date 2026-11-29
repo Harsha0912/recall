@@ -12,7 +12,8 @@ import Foundation
 ///       "transcriptionTier": "light",
 ///       "visualRecord": {"enabled": true, "retentionDays": 7},
 ///       "audio": {"retentionDays": 30},
-///       "server": {"enabled": true, "port": 3939}
+///       "server": {"enabled": true, "port": 3939},
+///       "hotKeys": {"pause": "ctrl+opt+cmd+R"}
 ///     }
 public struct UserSettings: Equatable, Codable, Sendable {
     /// The file name inside the data folder.
@@ -28,6 +29,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var visualRecord: VisualRecordSettings?
     public var audio: AudioSettings?
     public var server: ServerSettings?
+    public var hotKeys: HotKeySettings?
 
     public init(
         excludedBundleIDs: [String] = [],
@@ -36,7 +38,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         transcriptionTier: TranscriptionTier? = nil,
         visualRecord: VisualRecordSettings? = nil,
         audio: AudioSettings? = nil,
-        server: ServerSettings? = nil
+        server: ServerSettings? = nil,
+        hotKeys: HotKeySettings? = nil
     ) {
         self.excludedBundleIDs = excludedBundleIDs
         self.excludedHosts = excludedHosts
@@ -45,6 +48,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         self.visualRecord = visualRecord
         self.audio = audio
         self.server = server
+        self.hotKeys = hotKeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -66,6 +70,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         )
         audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio)
         server = try container.decodeIfPresent(ServerSettings.self, forKey: .server)
+        hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
     }
 
     /// Reads settings from the bytes of a `config.json` file.
@@ -95,6 +100,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         if let server = fields[CodingKeys.server.rawValue] as? [String: Any] {
             let allowed = ServerSettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(server, allowed: allowed, prefix: "server.")
+        }
+        if let hotKeys = fields[CodingKeys.hotKeys.rawValue] as? [String: Any] {
+            let allowed = HotKeySettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(hotKeys, allowed: allowed, prefix: "hotKeys.")
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
@@ -146,6 +155,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
             try Self.check(server.port, in: ServerSettings.portRange, "server.port")
             result.server = server
         }
+        if let hotKeys {
+            try hotKeys.check()
+            result.hotKeys = hotKeys
+        }
         return result
     }
 
@@ -189,5 +202,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case visualRecord
         case audio
         case server
+        case hotKeys
     }
 }

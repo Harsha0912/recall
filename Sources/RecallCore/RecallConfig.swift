@@ -24,6 +24,8 @@ public struct RecallConfig: Equatable, Codable, Sendable {
 
     /// What `config.json` set for the local server. Off unless it says so.
     public var server: ServerSettings
+    /// Shortcuts that pause recording or flip call mode from any app.
+    public var hotKeys: HotKeySettings
 
     public init(
         dataDirectory: URL = RecallConfig.defaultDataDirectory,
@@ -32,7 +34,8 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         transcriptionTier: TranscriptionTier = .auto,
         visualRecord: VisualRecordSettings = VisualRecordSettings(),
         audio: AudioSettings = AudioSettings(),
-        server: ServerSettings = ServerSettings()
+        server: ServerSettings = ServerSettings(),
+        hotKeys: HotKeySettings = HotKeySettings()
     ) {
         self.dataDirectory = dataDirectory
         self.captureInterval = captureInterval
@@ -41,6 +44,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         self.visualRecord = visualRecord
         self.audio = audio
         self.server = server
+        self.hotKeys = hotKeys
     }
 
     /// `~/Recall`. A plain folder in the home directory is easy to find,

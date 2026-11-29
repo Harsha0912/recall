@@ -7,7 +7,8 @@ import Testing
         $0.configuration.commandName
     }
     for name in [
-        "pause", "resume", "call-mode", "delete", "status", "permissions", "server", "mcp",
+        "pause", "resume", "call-mode", "delete", "retention", "status", "permissions",
+        "server", "mcp", "login-item",
     ] {
         #expect(names.contains(name), "missing recall \(name)")
     }

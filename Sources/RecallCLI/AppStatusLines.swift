@@ -26,6 +26,9 @@ enum AppStatusLines {
         {
             parts.append("no capture since \(ago(last))")
         }
+        if let until = status.pausedUntil {
+            parts.append("until \(until.formatted(date: .omitted, time: .shortened))")
+        }
         if let message = status.message {
             parts.append(message)
         }
@@ -33,6 +36,12 @@ enum AppStatusLines {
         lines.append("  Permissions: " + permissions(of: status))
         for source in status.sources ?? [] {
             lines.append("  \(source)")
+        }
+        if let hotKeys = status.hotKeys, !hotKeys.isEmpty {
+            lines.append("  Hot keys: " + hotKeys.joined(separator: ", "))
+        }
+        if let retention = status.retention {
+            lines.append("  Retention: " + retention)
         }
         return lines
     }
