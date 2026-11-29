@@ -46,7 +46,13 @@ struct CaptureCommand: ParsableCommand {
         }
         print("Capturing every \(interval) s into \(config.dataDirectory.path). Control-C stops.")
         while true {
-            print(describe(try pipeline.captureOnce()))
+            // One failed capture, such as a moment when the app holds the
+            // database, should not end a long run. Report it and keep going.
+            do {
+                print(describe(try pipeline.captureOnce()))
+            } catch {
+                FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
+            }
             // When output goes to a file or a pipe, it is held back in big
             // chunks. Flushing shows each line right away.
             fflush(stdout)

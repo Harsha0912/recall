@@ -8,6 +8,14 @@ import SQLCipher
 /// We keep our own wrapper instead of a big library so every line that touches
 /// the database is something you can read in this folder.
 final class Database {
+    /// How long a write waits for another connection to finish its write.
+    ///
+    /// The menu bar app and `recall capture` can write to the same file at
+    /// the same moment. Without a wait, SQLite fails the second write at once
+    /// with "database is locked". A write takes a few milliseconds, so five
+    /// seconds is plenty and still gives up on a connection that hangs.
+    static let busyTimeoutMilliseconds: Int32 = 5_000
+
     private let handle: OpaquePointer
 
     /// Opens (or creates) the file at `url` and unlocks it with `key`.
@@ -24,6 +32,7 @@ final class Database {
             throw StorageError.sqlite(code: status, message: message)
         }
         handle = connection
+        sqlite3_busy_timeout(handle, Self.busyTimeoutMilliseconds)
 
         do {
             try requireSQLCipher()
