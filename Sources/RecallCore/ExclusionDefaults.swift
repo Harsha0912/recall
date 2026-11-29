@@ -21,7 +21,8 @@ extension ExclusionList {
     ]
 
     /// A small starter list of banking and health sites. It is not meant to be
-    /// complete. People add their own bank and doctor's portal in settings.
+    /// complete. People add their own bank and doctor's portal to
+    /// `excludedHosts` in `config.json` (see `UserSettings`).
     static let defaultHosts: [String] = [
         // Banking and payments
         "chase.com",

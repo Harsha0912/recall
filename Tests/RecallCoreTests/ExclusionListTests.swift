@@ -8,58 +8,53 @@ private let list = ExclusionList(
     privateWindowMarkers: ["Private Browsing", "Incognito"]
 )
 
+/// The reason `list` gives for a page in an ordinary browser window.
+private func reason(url: String?, in exclusions: ExclusionList = list) -> ExclusionReason? {
+    exclusions.exclusionReason(bundleID: "com.apple.Safari", windowTitle: "Page", url: url)
+}
+
 @Test func excludesListedApp() {
     #expect(list.excludesApp(bundleID: "com.1password.1password"))
     #expect(!list.excludesApp(bundleID: "com.apple.Safari"))
 }
 
+@Test func appMatchingIgnoresCase() {
+    #expect(list.excludesApp(bundleID: "COM.1Password.1PASSWORD"))
+    let mixedCase = ExclusionList(
+        bundleIDs: ["com.Example.Vault"],
+        hosts: [],
+        privateWindowMarkers: []
+    )
+    #expect(mixedCase.excludesApp(bundleID: "com.example.vault"))
+}
+
 @Test func excludesHostAndItsSubdomains() {
-    #expect(list.excludesURL("https://bank.com/login"))
-    #expect(list.excludesURL("https://www.bank.com/accounts"))
-    #expect(list.excludesURL("https://WWW.BANK.COM"))
+    #expect(reason(url: "https://bank.com/login") == .blockedHost("bank.com"))
+    #expect(reason(url: "https://www.bank.com/accounts") == .blockedHost("bank.com"))
+    #expect(reason(url: "https://WWW.BANK.COM") == .blockedHost("bank.com"))
+}
+
+@Test func hostWithTrailingDotIsStillExcluded() {
+    #expect(reason(url: "https://bank.com./login") == .blockedHost("bank.com"))
+    #expect(reason(url: "https://www.bank.com../x") == .blockedHost("bank.com"))
+    let dotted = ExclusionList(bundleIDs: [], hosts: ["bank.com."], privateWindowMarkers: [])
+    #expect(reason(url: "https://bank.com/", in: dotted) == .blockedHost("bank.com."))
 }
 
 @Test func doesNotExcludeLookAlikeHosts() {
-    #expect(!list.excludesURL("https://notbank.com"))
-    #expect(!list.excludesURL("https://bank.com.example.org"))
+    #expect(reason(url: "https://notbank.com") == nil)
+    #expect(reason(url: "https://bank.com.example.org") == nil)
 }
 
-@Test func missingOrBrokenURLIsNotExcluded() {
-    #expect(!list.excludesURL(nil))
-    #expect(!list.excludesURL("not a url"))
+@Test func missingOrBrokenURLIsNotExcludedByTheHostList() {
+    #expect(reason(url: nil) == nil)
+    #expect(reason(url: "not a url") == nil)
 }
 
 @Test func detectsPrivateWindowIgnoringCase() {
     #expect(list.isPrivateWindow(title: "New Tab - Mozilla Firefox private browsing"))
     #expect(list.isPrivateWindow(title: "Google - Incognito"))
     #expect(!list.isPrivateWindow(title: "Inbox - Mail"))
-}
-
-@Test func shouldExcludeWhenAnyRuleMatches() {
-    #expect(list.shouldExclude(bundleID: "com.1password.1password", windowTitle: "", url: nil))
-    #expect(list.shouldExclude(bundleID: "com.apple.Safari", windowTitle: "Incognito", url: nil))
-    #expect(
-        list.shouldExclude(
-            bundleID: "com.apple.Safari",
-            windowTitle: "Home",
-            url: "https://bank.com"
-        )
-    )
-}
-
-@Test func keepsOrdinaryMoment() {
-    #expect(
-        !list.shouldExclude(
-            bundleID: "com.apple.Safari",
-            windowTitle: "Swift docs",
-            url: "https://swift.org"
-        )
-    )
-}
-
-@Test func defaultsBlockPasswordManagers() {
-    #expect(ExclusionList.defaults.excludesApp(bundleID: "com.1password.1password"))
-    #expect(ExclusionList.defaults.excludesApp(bundleID: "com.apple.keychainaccess"))
 }
 
 @Test func reasonNamesTheRuleThatMatched() {
@@ -81,13 +76,7 @@ private let list = ExclusionList(
 }
 
 @Test func reasonIsNilForOrdinaryMoment() {
-    #expect(
-        list.exclusionReason(
-            bundleID: "com.apple.Safari",
-            windowTitle: "Swift docs",
-            url: "https://swift.org"
-        ) == nil
-    )
+    #expect(reason(url: "https://swift.org") == nil)
 }
 
 @Test func blockedAppWinsOverOtherRules() {
@@ -101,6 +90,8 @@ private let list = ExclusionList(
 
 @Test func defaultsBlockCommonPasswordManagers() {
     let passwordManagers = [
+        "com.1password.1password",
+        "com.apple.keychainaccess",
         "com.bitwarden.desktop",
         "com.apple.Passwords",
         "com.lastpass.LastPass",
@@ -112,9 +103,12 @@ private let list = ExclusionList(
 }
 
 @Test func defaultsBlockStarterBankAndHealthSites() {
-    #expect(ExclusionList.defaults.excludesURL("https://secure.chase.com/web/auth"))
-    #expect(ExclusionList.defaults.excludesURL("https://healthy.kp.org/"))
-    #expect(!ExclusionList.defaults.excludesURL("https://github.com"))
+    let defaults = ExclusionList.defaults
+    #expect(
+        reason(url: "https://secure.chase.com/web/auth", in: defaults) == .blockedHost("chase.com")
+    )
+    #expect(reason(url: "https://healthy.kp.org/", in: defaults) == .blockedHost("kp.org"))
+    #expect(reason(url: "https://github.com", in: defaults) == nil)
 }
 
 @Test func defaultsDetectPrivateWindowsOfCommonBrowsers() {
@@ -131,5 +125,8 @@ private let list = ExclusionList(
 @Test func userAddedHostIsBlocked() {
     var custom = ExclusionList.defaults
     custom.hosts.append("mycreditunion.org")
-    #expect(custom.excludesURL("https://online.mycreditunion.org/login"))
+    #expect(
+        reason(url: "https://online.mycreditunion.org/login", in: custom)
+            == .blockedHost("mycreditunion.org")
+    )
 }

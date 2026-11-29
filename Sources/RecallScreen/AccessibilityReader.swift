@@ -93,8 +93,18 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return snapshot
         }
 
+        // For a browser, read the address first. If it is unknown or blocked,
+        // the pipeline drops the snapshot, so do not read the page text at all.
         if BrowserURLReader.isBrowser(bundleID: bundleID) {
             snapshot.url = urlReader.url(in: window)
+            let reason = exclusions.exclusionReason(
+                bundleID: bundleID,
+                windowTitle: windowTitle,
+                url: snapshot.url
+            )
+            if snapshot.url == nil || reason != nil {
+                return snapshot
+            }
         }
         snapshot.text = walker.collectText(from: window)
         return snapshot

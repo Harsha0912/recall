@@ -6,15 +6,24 @@ import Foundation
 /// dropped right away and never written anywhere.
 public struct ExclusionList: Equatable, Codable, Sendable {
     /// Apps to skip, by bundle ID (for example `com.1password.1password`).
+    /// Matching ignores upper and lower case, like macOS does for bundle IDs.
     public var bundleIDs: Set<String>
 
     /// Websites to skip. `bank.com` blocks `bank.com` and every subdomain,
     /// such as `www.bank.com`, but not `notbank.com`. Users add their own
-    /// entries here next to the defaults.
+    /// entries in `config.json` (see `UserSettings`).
     public var hosts: [String]
 
     /// Words that show up in the title of a private browser window.
     /// Matching ignores upper and lower case.
+    ///
+    /// Known gap: the title is the only signal we use. Safari ships the
+    /// strings "%@, Private Browsing" and "Private Browsing (window title)",
+    /// which hints that it adds "Private Browsing" to the title the
+    /// accessibility API reports, but nobody has opened a Safari private
+    /// window to check. Brave is not checked either. A private window whose
+    /// title lacks these words is captured like any other window. README.md
+    /// lists this gap.
     public var privateWindowMarkers: [String]
 
     public init(bundleIDs: Set<String>, hosts: [String], privateWindowMarkers: [String]) {
@@ -52,33 +61,37 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         return nil
     }
 
-    /// True when this moment must not be saved.
-    public func shouldExclude(bundleID: String, windowTitle: String, url: String?) -> Bool {
-        exclusionReason(bundleID: bundleID, windowTitle: windowTitle, url: url) != nil
+    func excludesApp(bundleID: String) -> Bool {
+        let wanted = bundleID.lowercased()
+        return bundleIDs.contains { $0.lowercased() == wanted }
     }
 
-    public func excludesApp(bundleID: String) -> Bool {
-        bundleIDs.contains(bundleID)
-    }
-
-    public func isPrivateWindow(title: String) -> Bool {
+    func isPrivateWindow(title: String) -> Bool {
         privateWindowMarkers.contains { marker in
             title.localizedCaseInsensitiveContains(marker)
         }
     }
 
-    public func excludesURL(_ url: String?) -> Bool {
-        blockedHost(for: url) != nil
-    }
-
     /// The list entry that blocks this URL, if any.
+    ///
+    /// `chase.com.` with a trailing dot is the same host as `chase.com` to
+    /// DNS and to the browser, so trailing dots are dropped on both sides.
     private func blockedHost(for url: String?) -> String? {
-        guard let url, let host = URL(string: url)?.host()?.lowercased() else {
+        guard let url, let rawHost = URL(string: url)?.host() else {
             return nil
         }
+        let host = Self.normalized(rawHost)
         return hosts.first { entry in
-            let blockedHost = entry.lowercased()
+            let blockedHost = Self.normalized(entry)
             return host == blockedHost || host.hasSuffix("." + blockedHost)
         }
+    }
+
+    private static func normalized(_ host: String) -> String {
+        var host = host.lowercased()
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        return host
     }
 }
