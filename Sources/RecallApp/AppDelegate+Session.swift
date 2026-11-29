@@ -30,6 +30,17 @@ extension AppDelegate {
         doHousekeeping()
     }
 
+    /// Ends a timed pause that has run its time and runs the retention job
+    /// when it is due. The housekeeping timer calls this every 5 seconds.
+    func doHousekeeping() {
+        do {
+            try controller.resumeIfTimedPauseEnded()
+        } catch {
+            logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
+        }
+        runRetentionIfDue()
+    }
+
     private func awayChanged(_ reason: AwayReason, active: Bool) {
         guard awayGate.set(reason, active: active) else { return }
         let away = awayGate.isAway

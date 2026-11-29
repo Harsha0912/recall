@@ -140,8 +140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case .failed(let failure) = report {
             logger.error("capture failed: \(failure, privacy: .public)")
         }
-        if case .captured = report {
+        if case .captured(let outcome, let total) = report {
             statusWriter.captured(at: Date())
+            logger.log(
+                "capture: \(outcome.logLabel, privacy: .public), total \(total, privacy: .public)"
+            )
         }
         controller.show(report)
         refreshSourceLines()
@@ -168,6 +171,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func watchControlFile() {
         controlObservation = controller.control.observe { [weak self] state in
             Task { @MainActor in
+                self?.logger.log(
+                    "control.json changed: paused \(state.paused), call mode \(state.callMode)"
+                )
                 self?.controller.controlChanged(state)
                 self?.refreshSourceLines()
             }
@@ -183,14 +189,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         RunLoop.main.add(timer, forMode: .common)
         housekeeping = timer
-    }
-
-    func doHousekeeping() {
-        do {
-            try controller.resumeIfTimedPauseEnded()
-        } catch {
-            logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
-        }
-        runRetentionIfDue()
     }
 }
