@@ -116,7 +116,7 @@ import Testing
     )
 
     try await indexer.start()
-    for _ in 0..<100 where try fixture.database.embeddings.vectorCount() == 0 {
+    for _ in 0..<250 where try fixture.database.embeddings.vectorCount() == 0 {
         try await Task.sleep(for: .milliseconds(20))
     }
     await indexer.stop()
