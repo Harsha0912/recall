@@ -22,13 +22,17 @@ public struct RecallConfig: Equatable, Codable, Sendable {
     /// What `config.json` set for audio. Read it with `RetentionPolicy.resolve`.
     public var audio: AudioSettings
 
+    /// What `config.json` set for the local server. Off unless it says so.
+    public var server: ServerSettings
+
     public init(
         dataDirectory: URL = RecallConfig.defaultDataDirectory,
         captureInterval: TimeInterval = 2,
         exclusions: ExclusionList = .defaults,
         transcriptionTier: TranscriptionTier = .auto,
         visualRecord: VisualRecordSettings = VisualRecordSettings(),
-        audio: AudioSettings = AudioSettings()
+        audio: AudioSettings = AudioSettings(),
+        server: ServerSettings = ServerSettings()
     ) {
         self.dataDirectory = dataDirectory
         self.captureInterval = captureInterval
@@ -36,6 +40,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         self.transcriptionTier = transcriptionTier
         self.visualRecord = visualRecord
         self.audio = audio
+        self.server = server
     }
 
     /// `~/Recall`. A plain folder in the home directory is easy to find,
