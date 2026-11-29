@@ -133,6 +133,20 @@ func punctuationInQueriesNeverBreaksSearch(query: String) throws {
     #expect(SearchQuery.ftsQuery(from: " -- ") == nil)
 }
 
+@Test func searchQueryKeepsPunctuatedWordsTogetherAsAPhrase() {
+    #expect(SearchQuery.ftsQuery(from: "github.com") == "\"github com\"")
+    #expect(SearchQuery.ftsQuery(from: "e-mail draft*") == "\"e mail\" \"draft\"*")
+    #expect(SearchQuery.ftsQuery(from: "\"github.com\"*") == "\"github com\"*")
+}
+
+@Test(arguments: ["github.com", "don't", "e-mail", "REDACTED:card", "4242-4242", "git*"])
+func searchFindsWordsWithPunctuationInside(query: String) throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("github.com don't e-mail 4242-4242 [REDACTED:card]"))
+
+    #expect(try store.search(query).count == 1)
+}
+
 @Test func deleteRemovesRecentMomentsFromTableAndIndex() throws {
     let store = try TempDatabase().open()
     try store.insert(makeMoment("old secret plan", at: 1_000))
