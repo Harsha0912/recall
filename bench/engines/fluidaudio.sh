@@ -18,7 +18,9 @@ fluidaudio_version="v0.18.3"
 bench_dir="$(cd "$(dirname "$0")/.." && pwd)"
 source_dir="$bench_dir/.cache/src/FluidAudio-$fluidaudio_version"
 cli="$source_dir/.build/release/fluidaudiocli"
-model_dir="$bench_dir/.cache/models/fluidaudio/parakeet-$model"
+# FluidAudio saves the model in the parent of this path, in a folder named
+# after its Hugging Face repo. Using that same name keeps the path honest.
+model_dir="$bench_dir/.cache/models/fluidaudio/parakeet-tdt-0.6b-$model"
 
 if [[ ! -x "$cli" ]]; then
   if [[ ! -d "$source_dir" ]]; then

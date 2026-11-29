@@ -20,10 +20,19 @@ model_dir="$bench_dir/.cache/models/whisperkit"
 report_dir="$(mktemp -d)"
 trap 'rm -rf "$report_dir"' EXIT
 
+# Once the model is on disk we point at it directly. Otherwise the CLI asks
+# Hugging Face for the model on every run, and that network wait would count
+# as transcription time.
+local_model="$model_dir/models/argmaxinc/whisperkit-coreml/openai_whisper-$model"
+if [[ -d "$local_model" ]]; then
+  model_args=(--model-path "$local_model")
+else
+  model_args=(--model "$model" --download-model-path "$model_dir")
+fi
+
 whisperkit-cli transcribe \
   --audio-path "$input" \
-  --model "$model" \
-  --download-model-path "$model_dir" \
+  "${model_args[@]}" \
   --download-tokenizer-path "$model_dir" \
   --language en \
   --without-timestamps \

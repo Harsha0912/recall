@@ -15,6 +15,11 @@ output="$3"
 
 bench_dir="$(cd "$(dirname "$0")/.." && pwd)"
 export HF_HOME="$bench_dir/.cache/huggingface"
+# After the first download, stay offline so a network check against Hugging
+# Face never counts as transcription time.
+if [[ -d "$HF_HOME/hub/models--${model//\//--}" ]]; then
+  export HF_HUB_OFFLINE=1
+fi
 out_dir="$(mktemp -d)"
 trap 'rm -rf "$out_dir"' EXIT
 
