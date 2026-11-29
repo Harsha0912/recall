@@ -1,0 +1,173 @@
+"""Download one AMI meeting and cut the test clips the benchmark uses.
+
+The AMI Meeting Corpus is free to download without an account and is licensed
+CC BY 4.0. We use meeting ES2004a, its "headset mix" audio (all four headset
+microphones mixed into one track, so it sounds like one recording of the whole
+room), and the hand-made word-level transcripts from the annotation zip.
+
+For each clip this writes, into bench/.cache/clips/:
+  <name>.wav   16 kHz mono audio, the format every engine accepts
+  <name>.txt   reference transcript (what people really said)
+  <name>.rttm  reference speaker turns, for the diarization benchmark
+
+Run it with:  uv run python prepare_data.py
+"""
+
+import subprocess
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+MEETING = "ES2004a"
+SPEAKERS = ["A", "B", "C", "D"]
+
+AUDIO_URL = (
+    "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/"
+    f"{MEETING}/audio/{MEETING}.Mix-Headset.wav"
+)
+ANNOTATIONS_URL = (
+    "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip"
+)
+
+# Fixed windows (start second, length in seconds). Fixed numbers make every
+# run score against exactly the same audio. We skip the first two minutes,
+# which are mostly people settling in.
+CLIPS = {
+    "ami_10min": (120.0, 600.0),
+    "ami_60s": (120.0, 60.0),
+}
+
+# AMI writes XML ids with this namespace prefix ("nite:id").
+NITE = "{http://nite.sourceforge.net/}"
+
+BENCH_DIR = Path(__file__).resolve().parent
+CACHE_DIR = BENCH_DIR / ".cache"
+DOWNLOAD_DIR = CACHE_DIR / "ami"
+CLIPS_DIR = CACHE_DIR / "clips"
+
+
+def download(url: str, target: Path) -> None:
+    """Download a file once. Later runs reuse the copy in the cache."""
+    if target.exists():
+        print(f"already have {target.name}")
+        return
+    print(f"downloading {url}")
+    partial = target.with_suffix(target.suffix + ".part")
+    # The AMI server sometimes answers "403 Forbidden" for a few seconds and
+    # then works again, so curl retries on every error, not only server errors.
+    # "--continue-at -" resumes a half-finished download instead of restarting.
+    subprocess.run(
+        ["curl", "--fail", "--location", "--continue-at", "-",
+         "--retry", "20", "--retry-all-errors", "--retry-delay", "3",
+         "--output", str(partial), url],
+        check=True,
+    )
+    # Rename only after the download finished, so a half file never looks done.
+    partial.rename(target)
+
+
+def read_annotation(zip_path: Path, member: str) -> ET.Element:
+    """Parse one XML file straight out of the annotation zip."""
+    with zipfile.ZipFile(zip_path) as archive:
+        with archive.open(member) as handle:
+            return ET.parse(handle).getroot()
+
+
+def load_words(zip_path: Path) -> list[tuple[float, str]]:
+    """Return every spoken word in the meeting as (start time, word).
+
+    The XML also holds punctuation (punc="true") and non-speech events such as
+    laughter, coughs and pauses. Those are separate tags, not <w>, so keeping
+    only <w> tags without the punc flag leaves the real words.
+    """
+    words = []
+    for speaker in SPEAKERS:
+        root = read_annotation(zip_path, f"words/{MEETING}.{speaker}.words.xml")
+        for element in root.iter("w"):
+            if element.get("punc") == "true" or "starttime" not in element.attrib:
+                continue
+            text = (element.text or "").strip()
+            if text:
+                words.append((float(element.get("starttime")), text))
+    words.sort(key=lambda pair: pair[0])
+    return words
+
+
+def load_turns(zip_path: Path) -> list[tuple[float, float, str]]:
+    """Return every speaker turn as (start, end, speaker letter)."""
+    turns = []
+    for speaker in SPEAKERS:
+        root = read_annotation(zip_path, f"segments/{MEETING}.{speaker}.segments.xml")
+        for segment in root.iter("segment"):
+            start = float(segment.get("transcriber_start"))
+            end = float(segment.get("transcriber_end"))
+            turns.append((start, end, speaker))
+    turns.sort()
+    return turns
+
+
+def cut_audio(source: Path, target: Path, start: float, length: float) -> None:
+    """Cut a window and convert it to 16 kHz mono 16-bit WAV with ffmpeg."""
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-ss", str(start), "-t", str(length), "-i", str(source),
+            "-ac", "1", "-ar", "16000", "-sample_fmt", "s16",
+            str(target),
+        ],
+        check=True,
+    )
+
+
+def write_reference_text(words, target: Path, start: float, length: float) -> int:
+    """Keep the words that start inside the window. Returns the word count."""
+    end = start + length
+    kept = [text for begin, text in words if start <= begin < end]
+    target.write_text(" ".join(kept) + "\n")
+    return len(kept)
+
+
+def write_reference_rttm(turns, target: Path, start: float, length: float) -> int:
+    """Write speaker turns clipped to the window, with times relative to it.
+
+    RTTM is the standard text format for "who spoke when". Each line is:
+    SPEAKER <file> 1 <start> <duration> <NA> <NA> <speaker> <NA> <NA>
+    """
+    end = start + length
+    lines = []
+    for turn_start, turn_end, speaker in turns:
+        clipped_start = max(turn_start, start)
+        clipped_end = min(turn_end, end)
+        if clipped_end <= clipped_start:
+            continue
+        offset = clipped_start - start
+        duration = clipped_end - clipped_start
+        lines.append(
+            f"SPEAKER {target.stem} 1 {offset:.3f} {duration:.3f} "
+            f"<NA> <NA> {speaker} <NA> <NA>"
+        )
+    target.write_text("\n".join(lines) + "\n")
+    return len(lines)
+
+
+def main() -> None:
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+
+    audio_path = DOWNLOAD_DIR / f"{MEETING}.Mix-Headset.wav"
+    zip_path = DOWNLOAD_DIR / "ami_public_manual_1.6.2.zip"
+    download(AUDIO_URL, audio_path)
+    download(ANNOTATIONS_URL, zip_path)
+
+    words = load_words(zip_path)
+    turns = load_turns(zip_path)
+
+    for name, (start, length) in CLIPS.items():
+        cut_audio(audio_path, CLIPS_DIR / f"{name}.wav", start, length)
+        word_count = write_reference_text(words, CLIPS_DIR / f"{name}.txt", start, length)
+        turn_count = write_reference_rttm(turns, CLIPS_DIR / f"{name}.rttm", start, length)
+        print(f"{name}: {length:.0f} s, {word_count} reference words, {turn_count} speaker turns")
+
+
+if __name__ == "__main__":
+    main()

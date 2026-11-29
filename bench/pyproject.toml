@@ -1,0 +1,18 @@
+[project]
+name = "recall-bench"
+version = "0.1.0"
+description = "Speech-to-text benchmark scripts for Recall"
+requires-python = ">=3.11"
+dependencies = [
+    "jiwer==4.0.0",
+    "psutil==7.2.2",
+    "whisper-normalizer==1.0.1",
+]
+
+[dependency-groups]
+# parakeet-mlx pulls in MLX and audio libraries. It lives in its own group so
+# the scoring tools stay small, but run_asr.sh installs it by default.
+parakeet = ["parakeet-mlx==0.8.0"]
+
+[tool.uv]
+package = false
