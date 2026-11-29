@@ -42,9 +42,21 @@ public struct TextChunker: Sendable {
             if end == characters.count {
                 break
             }
-            start = max(end - overlap, start + 1)
+            start = wordStart(in: characters, near: max(end - overlap, start + 1), before: end)
         }
         return chunks
+    }
+
+    /// The first word start at or after `position`, so the overlap does not
+    /// begin halfway through a word. Text with no space until `limit` starts
+    /// at `position` anyway.
+    private func wordStart(in characters: [Character], near position: Int, before limit: Int) -> Int
+    {
+        var index = position
+        while index < limit, !characters[index - 1].isWhitespace {
+            index += 1
+        }
+        return index < limit ? index : position
     }
 
     /// The position of the last space in the second half of `start..<end`,
