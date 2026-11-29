@@ -4,41 +4,156 @@ import RecallStorage
 
 /// Records the microphone, and system audio while call mode is on.
 ///
-/// NOT BUILT YET: this is an empty placeholder so the app's list of sources
-/// does not change when audio capture lands. The audio capture work fills it
-/// in here, in this module, and keeps `init(context:chunkHandler:)`.
+/// Each stream has its own `StreamRecorder`, so the two are never mixed:
+/// the microphone is you, system audio is everyone else on a call. Each one
+/// cuts its audio into back-to-back chunks of about 30 seconds, skips a
+/// chunk only when it is plainly silent, saves every chunk as an encrypted
+/// AAC file with a row in `audio_segments`, and hands it to `chunkHandler`
+/// for transcription.
 ///
-/// What it must do when built:
-/// - record each stream into short encrypted files with
-///   `context.mediaFiles.store()` and save an `AudioSegment` for each,
-/// - convert to 16 kHz mono and hand each finished `AudioChunk` to
-///   `chunkHandler`, off the audio thread,
-/// - record nothing while `paused`, and system audio only while
-///   `state.recordsSystemAudio` is true.
+/// The switches: the microphone records unless `paused`. System audio
+/// records only while `state.recordsSystemAudio`. Pausing stops both and
+/// throws away the chunks in progress and those waiting for the handler.
+/// Turning call mode off, sleep and quitting save them instead.
 public actor AudioRecorder: CaptureSource {
     public nonisolated let name = "Audio"
 
-    private let context: CaptureContext
     private let chunkHandler: any AudioChunkHandler
+    private let saver: AudioSegmentSaver
+    private let recorders: [StreamRecorder]
+    private let watchesSleep: Bool
     private var state = RecordingState()
+    private var started = false
+    private var asleep = false
+    private var queue: ChunkQueue?
+    private var sleepObserver: SleepWakeObserver?
 
     public init(
         context: CaptureContext,
-        chunkHandler: (any AudioChunkHandler)? = nil
+        chunkHandler: (any AudioChunkHandler)? = nil,
+        options: AudioRecorderOptions = AudioRecorderOptions()
     ) {
-        self.context = context
-        self.chunkHandler = chunkHandler ?? TranscribingChunkHandler(context: context)
+        self.init(
+            context: context,
+            chunkHandler: chunkHandler,
+            inputs: [.mic: MicrophoneInput(), .system: SystemAudioInput()],
+            options: options
+        )
     }
 
-    public func start() async throws {}
+    /// Tests pass fake inputs, short retry waits and their own work folder.
+    init(
+        context: CaptureContext,
+        chunkHandler: (any AudioChunkHandler)?,
+        inputs: [AudioStream: any AudioInput],
+        options: AudioRecorderOptions,
+        timing: RetryTiming = .standard,
+        workFolder: URL? = nil,
+        watchesSleep: Bool = true
+    ) {
+        let saver = AudioSegmentSaver(
+            database: context.database,
+            mediaFiles: context.mediaFiles,
+            workFolder: workFolder
+                ?? AudioSegmentSaver.defaultWorkFolder(for: context.dataDirectory)
+        )
+        self.saver = saver
+        self.chunkHandler = chunkHandler ?? TranscribingChunkHandler(context: context)
+        self.watchesSleep = watchesSleep
+        recorders = AudioStream.allCases.compactMap { stream in
+            guard options.streams.contains(stream), let input = inputs[stream] else { return nil }
+            return StreamRecorder(
+                input: input,
+                saver: saver,
+                chunker: AudioChunker(stream: stream, rules: options.rules),
+                timing: timing
+            )
+        }
+    }
 
-    public func stop() async {}
+    public func start() async throws {
+        saver.removeLeftovers()
+        queue = ChunkQueue(handler: chunkHandler)
+        started = true
+        if watchesSleep {
+            sleepObserver = SleepWakeObserver(
+                onSleep: { [weak self] in Task { await self?.setAsleep(true) } },
+                onWake: { [weak self] in Task { await self?.setAsleep(false) } }
+            )
+        }
+        await update()
+    }
+
+    /// Saves the chunks in progress and stops. The chunk handler keeps
+    /// working through its queue; `waitForChunkHandler()` waits for it.
+    public func stop() async {
+        started = false
+        sleepObserver = nil
+        await update()
+        queue?.finish()
+    }
+
+    /// Waits until the chunk handler has had every saved chunk. Call it
+    /// after `stop()`. The CLI and tests use it; the app does not wait.
+    public func waitForChunkHandler() async {
+        await queue?.waitUntilDone()
+    }
+
+    /// Forgets all audio held in memory: the chunks in progress and the
+    /// chunks still waiting for the chunk handler. Recording goes on with
+    /// fresh chunks. Call it after "delete the last N minutes", so the
+    /// deleted minutes cannot come back as a clip or a transcript.
+    public func discardBufferedAudio() async {
+        queue?.discardWaiting()
+        for recorder in recorders {
+            await recorder.discardOpenChunk()
+        }
+    }
+
+    /// True while some recorded audio is in memory and not yet saved.
+    public func isHoldingAudio() async -> Bool {
+        for recorder in recorders where await recorder.isHoldingAudio {
+            return true
+        }
+        return false
+    }
 
     public func apply(_ state: RecordingState) async {
         self.state = state
+        await update()
     }
 
+    /// For example "mic recording, system off, 3 clips saved".
     public func statusLine() async -> String {
-        "not built yet"
+        var parts: [String] = []
+        var saved = 0
+        for recorder in recorders {
+            parts.append("\(recorder.stream.rawValue) \(await recorder.status())")
+            saved += await recorder.savedCount
+        }
+        parts.append(saved == 1 ? "1 clip saved" : "\(saved) clips saved")
+        return parts.joined(separator: ", ")
+    }
+
+    private func setAsleep(_ asleep: Bool) async {
+        self.asleep = asleep
+        await update()
+    }
+
+    /// Turns each stream on or off to match the switches.
+    private func update() async {
+        let active = started && !asleep
+        for recorder in recorders {
+            let wanted =
+                recorder.stream == .mic ? !state.paused : state.recordsSystemAudio
+            if active, wanted, let queue {
+                await recorder.turnOn(sendingTo: queue)
+            } else {
+                await recorder.turnOff(keepingOpenChunk: !state.paused)
+            }
+        }
+        if state.paused {
+            queue?.discardWaiting()
+        }
     }
 }

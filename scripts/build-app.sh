@@ -130,13 +130,14 @@ sign() {
 }
 
 # Sign from the inside out: framework, then the CLI, then the bundle, whose
-# signature covers everything inside it. Only the app gets the entitlements
-# file: it is the one program that records the microphone, and the hardened
-# runtime blocks the microphone without com.apple.security.device.audio-input. Extended attributes (for example a
-# quarantine flag) make codesign fail, so clear them first.
+# signature covers everything inside it. The app and the CLI get the
+# entitlements file: the app records the microphone, `recall audio record`
+# does too for manual tests, and the hardened runtime blocks the microphone
+# without com.apple.security.device.audio-input. Extended attributes (for
+# example a quarantine flag) make codesign fail, so clear them first.
 xattr -cr "$APP"
 sign "$CONTENTS/Frameworks/SQLCipher.framework"
-sign --identifier "$BUNDLE_ID" "$CONTENTS/MacOS/recall"
+sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$CONTENTS/MacOS/recall"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 
 echo "==> Verifying"
