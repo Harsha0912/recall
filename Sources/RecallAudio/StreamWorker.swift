@@ -10,13 +10,14 @@ import RecallStorage
 /// pending audio segment, and the worker transcribes it from the saved file
 /// once it has caught up (see StreamWorker+CatchUp.swift). A chunk with no
 /// saved audio makes the caller wait for room instead, so nothing is dropped
-/// either way.
+/// either way. Speaker relabelling of finished stretches is in
+/// StreamWorker+Stretch.swift.
 actor StreamWorker {
     let stream: AudioStream
     let transcriber: ChunkTranscriber
     let saver: TranscriptSaver
     let storedAudio: (any StoredAudioReader)?
-    private let relabeler: StretchRelabeler?
+    let relabeler: StretchRelabeler?
     private let capacity: Int
 
     var labels: SpeakerLabels
@@ -24,7 +25,7 @@ actor StreamWorker {
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var isRunning = false
-    private var stretch: SpeechStretch?
+    var stretch: SpeechStretch?
     /// Saved audio of this stream may still need transcribing. True at
     /// start, so audio left over from the last run is picked up too.
     var needsCatchUp = true
@@ -76,16 +77,6 @@ actor StreamWorker {
     func waitUntilIdle() async {
         guard isRunning else { return }
         await withCheckedContinuation { idleWaiters.append($0) }
-    }
-
-    /// Waits for the queue to empty, then labels the open stretch again with
-    /// the offline diarizer. The recorder calls this when it stops or pauses.
-    func finishStretch() async {
-        await waitUntilIdle()
-        if let open = stretch {
-            stretch = nil
-            await relabel(open)
-        }
     }
 
     func startIfIdle() {
@@ -149,35 +140,6 @@ actor StreamWorker {
             // The saved audio of this chunk stays pending for the catch-up.
             needsCatchUp = needsCatchUp || chunk.audioSegmentID != nil
             record(failure: error.localizedDescription)
-        }
-    }
-
-    /// Adds the chunk to the open stretch, first closing and relabelling the
-    /// stretch if the chunk does not follow on from it.
-    private func extendStretch(with chunk: AudioChunk) async {
-        guard relabeler != nil else { return }
-        if let open = stretch, !open.canTake(chunk) {
-            stretch = nil
-            await relabel(open)
-        }
-        var current = stretch ?? SpeechStretch(startedAt: chunk.startedAt)
-        current.append(chunk)
-        stretch = current
-    }
-
-    /// A failed relabel keeps the live names, so it is logged but does not
-    /// count as a failed chunk.
-    private func relabel(_ finished: SpeechStretch) async {
-        guard let relabeler else { return }
-        do {
-            let turns = try await relabeler.turns(for: finished)
-            counts.relabeled += try relabeler.apply(turns, to: finished, labels: &labels)
-            counts.relabeledStretches += 1
-        } catch {
-            let reason = error.localizedDescription
-            logger.error(
-                "\(self.stream.rawValue, privacy: .public): relabel: \(reason, privacy: .public)"
-            )
         }
     }
 
