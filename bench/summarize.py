@@ -1,21 +1,25 @@
 """Collect every engine's results into results/asr.json and results/asr.md.
 
 Usage:
-  uv run python summarize.py <engines dir> <clip.wav> [--mode smoke]
+  uv run python summarize.py <asr dir> [--mode smoke]
 
-run_asr.sh calls this at the end with engines dir results/asr. For each
-engine it reads these small files from results/asr/<engine id>/:
-  meta.json              what was run
-  timing-1.json ... -3   one file per timed run on the test clip (measure.py)
-  short-timing-*.json    timed runs on the 60 second clip (full run only)
-  hypothesis-*.txt       what the engine wrote in each timed run
-  wer.json               WER of the first timed run (score_wer.py)
-It also reads results/asr/conditions.json (conditions.py), which says what
-the Mac was plugged into and whether Screenpipe was running.
+run_asr.sh calls this at the end with asr dir results/asr. It reads:
 
-Each speed, CPU and memory number is the median of the three timed runs, so
-one run slowed by something else on the Mac does not decide the result. An
-engine that crashed has no wer.json and shows up as "failed".
+  whole/<clip>/<engine id>/   the whole-file runs, one folder per clip:
+    meta.json              what was run
+    timing-1.json ... -3   one file per timed run (measure.py)
+    short-timing-*.json    timed runs on the 60 second clip (full run only)
+    hypothesis-*.txt       what the engine wrote in each timed run
+    wer.json               WER of the first timed run (score_wer.py)
+  chunked/<clip>/<engine id>-<chunking>/result.json
+                           the chunked (live-like) runs (chunked.py)
+  conditions.json          what the Mac was plugged into and whether
+                           Screenpipe was running (conditions.py)
+
+Each speed, CPU and memory number for whole-file runs is the median of the
+three timed runs, so one run slowed by something else on the Mac does not
+decide the result. An engine that crashed has no wer.json and shows up as
+"failed".
 """
 
 import argparse
@@ -150,45 +154,92 @@ def markdown_table(rows: list[dict]) -> str:
     return header + "\n".join(lines) + "\n"
 
 
+CLIP_TITLES = {
+    "ami_10min": "AMI meeting ES2004a, 10 minutes, four people who talk over each other",
+    "librispeech_10min": "LibriSpeech test-clean, about 10 minutes, one person reading at a time",
+    "ami_60s": "AMI meeting ES2004a, first 60 seconds",
+}
+
+
+def chunked_table(rows: list[dict]) -> str:
+    header = (
+        "| Clip | Engine | Chunking | Chunks | WER | Sub | Del | Ins | WER outside overlap | "
+        "WER in overlap | Latency median s | Latency p95 s | RTF |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+    )
+    lines = [
+        f"| {row['clip']} | {row['engine']} | {row['chunking']} | {number(row['chunks'], 'd')} | "
+        f"{row['wer']:.1%} | {row['substitutions']} | {row['deletions']} | {row['insertions']} | "
+        f"{number(row.get('wer_outside_overlap'), '.1%')} | {number(row.get('wer_in_overlap'), '.1%')} | "
+        f"{number(row['latency_median_seconds'], '.2f')} | {number(row['latency_p95_seconds'], '.2f')} | "
+        f"{row['rtf']:.3f} |"
+        for row in rows
+    ]
+    return header + "\n".join(lines) + "\n"
+
+
+CHUNKED_NOTE = (
+    "Chunked (live-like) transcription. Each engine loads its model once and "
+    "gets the clip one chunk at a time: fixed15 and fixed30 cut every 15 or 30 "
+    "seconds, vad cuts at pauses found by the Silero voice activity detector "
+    "(at most 30 seconds, silence is not sent), builtin is FluidAudio's own "
+    "streaming mode (11 second chunks with 2 seconds of context on each side). "
+    "Latency is the time from the end of a chunk to its text, with the clip "
+    "played at normal speed and the model already loaded. builtin reports no "
+    "per-chunk times, so its latency is empty. One run each, so treat small "
+    "gaps as noise. See chunked.py.\n\n"
+)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("engines_dir", type=Path, help="usually results/asr")
-    parser.add_argument("clip", type=Path)
+    parser.add_argument("asr_dir", type=Path, help="usually results/asr")
     parser.add_argument("--mode", default="full", help="full or smoke, recorded in the output")
     args = parser.parse_args()
 
-    clip_seconds = audio_seconds(args.clip)
-    engine_dirs = sorted(path for path in args.engines_dir.iterdir() if path.is_dir())
-    rows = [engine_row(path, clip_seconds) for path in engine_dirs]
+    clips_dir = Path(__file__).resolve().parent / ".cache" / "clips"
+    clips = {}
+    for clip_dir in sorted((args.asr_dir / "whole").iterdir()):
+        clip_seconds = audio_seconds(clips_dir / f"{clip_dir.name}.wav")
+        engine_dirs = sorted(path for path in clip_dir.iterdir() if path.is_dir())
+        clips[clip_dir.name] = {
+            "clip_seconds": round(clip_seconds, 2),
+            "engines": [engine_row(path, clip_seconds) for path in engine_dirs],
+        }
+    chunked = [json.loads(path.read_text())
+               for path in sorted((args.asr_dir / "chunked").glob("*/*/result.json"))]
 
     summary = {
         "mode": args.mode,
-        "clip": args.clip.name,
-        "clip_seconds": round(clip_seconds, 2),
         "machine": machine_name(),
-        "conditions": read_json(args.engines_dir / "conditions.json"),
+        "conditions": read_json(args.asr_dir / "conditions.json"),
         "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "engines": rows,
+        "clips": clips,
+        "chunked": chunked,
     }
-    # The summary files sit next to the engines folder: results/asr.json.
-    results_dir = args.engines_dir.parent
+    # The summary files sit next to the asr folder: results/asr.json.
+    results_dir = args.asr_dir.parent
     (results_dir / "asr.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-    table = markdown_table(rows)
-    note = (
-        f"Clip: {args.clip.name} ({clip_seconds:.0f} s), mode: {args.mode}, "
-        f"machine: {summary['machine']}.\n"
-        f"{conditions_line(args.engines_dir)}\n\n"
-        "Speed, CPU and memory are the median of three timed runs. RTF is "
-        "processing time divided by audio length, so lower is faster, and it "
-        "includes loading the model. RTF without load is an estimate that takes "
-        "loading out (see README.md). WER comes from the first run. WER outside "
-        "and in overlap split the errors by whether someone else was talking at "
-        "the same moment. Peak RSS misses memory on the GPU (Metal). Peak "
-        "footprint counts it, but neither counts Neural Engine memory held by "
-        "the system.\n\n"
+    text = (
+        f"Mode: {args.mode}, machine: {summary['machine']}.\n"
+        f"{conditions_line(args.asr_dir)}\n\n"
+        "Whole-file runs: each engine gets the whole clip at once. Speed, CPU and "
+        "memory are the median of three timed runs. RTF is processing time "
+        "divided by audio length, so lower is faster, and it includes loading the "
+        "model. RTF without load is an estimate that takes loading out (see "
+        "README.md). WER comes from the first run. WER outside and in overlap "
+        "split the errors by whether someone else was talking at the same moment "
+        "(AMI only, LibriSpeech has one speaker at a time). Peak RSS misses memory "
+        "on the GPU (Metal). Peak footprint counts it, but neither counts Neural "
+        "Engine memory held by the system.\n\n"
     )
-    text = note + table + "\n" + different_output_note(rows, "text")
+    for name, clip in clips.items():
+        rows = clip["engines"]
+        text += (f"### Whole file: {CLIP_TITLES.get(name, name)} ({clip['clip_seconds']:.0f} s)\n\n"
+                 + markdown_table(rows) + "\n" + different_output_note(rows, "text") + "\n")
+    if chunked:
+        text += "### Chunked (live-like) transcription\n\n" + CHUNKED_NOTE + chunked_table(chunked)
     (results_dir / "asr.md").write_text(text)
     print(text)
 
