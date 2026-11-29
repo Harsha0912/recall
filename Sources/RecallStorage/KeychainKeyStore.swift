@@ -18,7 +18,7 @@ import Security
 /// it IS a normal file in your home folder: Time Machine backs it up,
 /// encrypted with your login password. Anyone with that backup and that
 /// password can read the key, and with it a backed up `recall.db`.
-public struct KeychainKeyStore: KeyStore {
+public struct KeychainKeyStore: KeyStore, Sendable {
     /// The service name every Recall program uses. Matches the app's bundle ID.
     public static let defaultService = "io.github.harsha0912.recall"
     /// The account name for the database key item.
