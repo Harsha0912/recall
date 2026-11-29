@@ -1,6 +1,6 @@
 # Speech-to-text and diarization benchmark
 
-Recall will transcribe audio on the Mac itself and work out who spoke when. Before we pick engines, we want real numbers from our own machines, not from blog posts. These scripts run several open-source engines on the same 10 minute meeting recording.
+Recall will transcribe audio on the Mac itself and work out who spoke when. Before we pick engines, we want real numbers from our own machines, not from blog posts. These scripts run several open-source engines on the same two 10 minute recordings: a four-person meeting where people talk over each other (the hard case) and an audiobook clip with one clear reader (the easy case).
 
 The speech-to-text half measures four things for each engine:
 
@@ -9,7 +9,9 @@ The speech-to-text half measures four things for each engine:
 - **CPU**, average and peak, as a percentage where 100 means one core fully busy.
 - **Peak RAM**, twice: resident memory (RSS) and physical footprint, the number Activity Monitor shows. Footprint also counts GPU memory, which RSS misses.
 
-Each engine gets three timed runs. Speed, CPU and memory are the median of the three. WER comes from the first run, and the table says if a later run wrote different text.
+Each engine gets three timed runs on each clip. Speed, CPU and memory are the median of the three. WER comes from the first run, and the table says if a later run wrote different text.
+
+A third table, "Chunked (live-like) transcription", feeds the meeting and the audiobook clip to the top engines a chunk at a time with the model kept loaded, the way Recall will during a meeting, and adds the wait from the end of each chunk to its text. See [The chunked test](#the-chunked-test).
 
 The diarization half (who spoke when) measures **DER** (diarization error rate, the share of speech time labelled wrong) plus the same speed, CPU and RAM numbers. It uses the reference `.rttm` speaker turns that `prepare_data.py` writes. See [Diarization](#diarization) below.
 
@@ -22,6 +24,8 @@ The diarization half (who spoke when) measures **DER** (diarization error rate, 
   brew install uv ffmpeg whisper-cpp whisperkit-cli
   ```
 
+  The chunked test also builds a small Swift tool in `chunked/` the first time, which fetches FluidAudio and WhisperKit from GitHub.
+
 Nothing needs an account or an API key. Every model downloads from a public Hugging Face repo or a GitHub release.
 
 ## Run it
@@ -29,7 +33,7 @@ Nothing needs an account or an API key. Every model downloads from a public Hugg
 ```bash
 cd bench
 ./run_all.sh --smoke   # quick check of both halves on the 60 second clip
-./run_all.sh           # the real benchmark on the 10 minute clip
+./run_all.sh           # the real benchmark on both 10 minute clips
 ```
 
 `run_all.sh` prepares the data, runs `run_asr.sh` and `run_diarization.sh`, then writes `results/RESULTS.md` with both tables and a short note on how to read them. Plug the laptop in for the full run. You can also run each half on its own:
@@ -53,21 +57,22 @@ Results land in `results/asr.json` and `results/diarization.json` (every number)
 
 Each run starts by recording the power source and battery line from `pmset -g batt`, the UTC time, and whether Screenpipe is running. Those go into the JSON and the first line of every table. Add your own note with `BENCH_NOTE`, for example `BENCH_NOTE="Xcode was building" ./run_all.sh`.
 
-The first run downloads about 7 GB in total (the heavy models are about 1.6 GB each) and builds FluidAudio for a few minutes. `--smoke` skips the two large-v3-turbo models and downloads about 4 GB. Everything goes into `bench/.cache`, which git ignores. Delete that folder to get the disk space back.
+The first run downloads about 7.5 GB in total (the heavy models are about 1.6 GB each, LibriSpeech test-clean is 350 MB) and builds FluidAudio and the chunked tool for a few minutes. `--smoke` skips the two large-v3-turbo models and downloads about 4 GB. Everything goes into `bench/.cache`, which git ignores. Delete that folder to get the disk space back.
 
 ## What each step does
 
 `run_asr.sh` does these steps in order. You can run each one by hand.
 
 1. **Install Python packages.** `uv sync --all-groups` reads `pyproject.toml` and `uv.lock`, which pin exact versions, and installs them into `bench/.venv`.
-2. **Prepare the data.** `uv run python prepare_data.py` downloads the meeting audio and the annotation zip, then writes three clips into `.cache/clips/`. Each clip has a `.wav` (16 kHz mono), a `.txt` reference transcript and a `.rttm` file with speaker turns.
+2. **Prepare the data.** `uv run python prepare_data.py` downloads two AMI meetings, the AMI annotation zip and LibriSpeech test-clean, then writes the clips into `.cache/clips/`. Each clip has a `.wav` (16 kHz mono) and a `.txt` reference transcript. AMI clips also get a `.rttm` file with speaker turns and a `.words.tsv` file with the time and speaker of every word.
 3. **Record conditions.** `conditions.py` saves the power source, battery state, time and whether Screenpipe runs.
 4. **Warm up each engine.** Each engine runs once on a 10 second clip, untimed. This downloads the model, builds FluidAudio if needed, and lets macOS compile CoreML models for the Neural Engine. Without it the first engine would look slow for reasons that have nothing to do with transcription.
-5. **Timed runs.** `measure.py` starts the engine on the test clip and samples the whole process tree five times a second. It records wall time, average and peak CPU, peak RSS and peak physical footprint into `timing-1.json`. This happens three times. In the full run, the engine then runs three more times on the 60 second clip, for the load-free speed estimate below.
+5. **Timed runs.** For each clip, `measure.py` starts the engine and samples the whole process tree five times a second. It records wall time, average and peak CPU, peak RSS and peak physical footprint into `timing-1.json`. This happens three times. In the full run, the engine then runs three more times on the 60 second clip, for the load-free speed estimate below.
 6. **Score.** `score_wer.py` compares the first run's text with the reference and writes `wer.json`.
-7. **Summarize.** `summarize.py` gathers every engine into `results/asr.json` and `results/asr.md`.
+7. **Chunked test.** `chunked.py` runs the top engines chunk by chunk (full run only).
+8. **Summarize.** `summarize.py` gathers every engine into `results/asr.json` and `results/asr.md`.
 
-Per-engine files stay in `results/asr/<engine id>/` so you can read what each engine heard (`hypothesis.txt`).
+Per-engine files stay in `results/asr/whole/<clip>/<engine id>/` and `results/asr/chunked/<clip>/` so you can read what each engine heard (`hypothesis.txt`).
 
 ## The engines
 
@@ -90,28 +95,44 @@ engines/<runner>.sh <model> <input.wav> <output.txt>
 
 "Heavy" means a candidate for Macs with plenty of memory. "Light" means a candidate for an 8 GB MacBook Air. Parakeet MLX is marked heavy because its RSS is around 1.4 GB, while the same model through FluidAudio stays near 200 MB.
 
-Every engine runs in English with no prompt. Every engine except whisper.cpp uses its own default settings. whisper.cpp uses its default of 4 CPU threads alongside the GPU and one changed setting, `--max-context 0`, for all three of its models. The next section says why.
+Every engine runs in English with no prompt and with its own default settings. whisper.cpp uses its default of 4 CPU threads alongside the GPU. Both Whisper runners keep timestamps on, which is their default. The next section says why that matters.
 
 ### whisper.cpp settings
 
-With default settings, whisper.cpp large-v3-turbo scored 73.4% WER on the 10 minute clip. Its text explains why. After about five minutes it wrote "I'm thinking on my feet" 21 times and "I'm going to ask you to go first" 11 times, and nothing else. That is a broken run, not a result.
+The first version of `engines/whisper_cpp.sh` passed `-nt` (no timestamps), because we only wanted plain text. That one flag broke whisper.cpp on long audio, and it took two rounds to find.
 
-whisper.cpp cuts audio into 30 second windows and, by default, passes the text it already wrote into the next window as a prompt. Once one window goes wrong, the prompt carries the mistake forward, and the model keeps repeating it. `--max-context 0` turns the prompt off. A recorder that runs all day should use it anyway. One bad window in the morning should not spoil the afternoon.
+**Round one.** With `-nt`, large-v3-turbo scored 73.4%. After about five minutes it wrote "I'm thinking on my feet" 21 times and "I'm going to ask you to go first" 11 times, and nothing else. whisper.cpp feeds the text it already wrote into the next 30 second window as a prompt, so one bad window kept repeating. `--max-context 0` turns that prompt off and stopped the loop, which brought it to 28.8%.
 
-I also tried the other usual fixes, each on all three models, on the 10 minute clip (whisper.cpp 1.8.4 from Homebrew, single runs):
+**Round two.** 28.8% was still far behind WhisperKit running the same weights (21.0%), with 348 deletions against 242. Counting deletions per 30 seconds of the clip showed where they were:
 
-| Settings | large-v3-turbo | small.en | base.en |
-|---|---|---|---|
-| defaults | 73.4% | 27.3% | 27.6% |
-| `--max-context 0` | 28.8% | 27.5% | 29.3% |
-| `--max-context 0 -sns` (suppress non-speech tokens) | 28.7% | 32.8% | 28.7% |
-| `--max-context 0 --vad` (Silero VAD v5.1.2) | 28.6% | 33.4% | 39.5% |
-| `--max-context 0 --vad -sns` | 28.2% | 35.2% | 40.1% |
-| `--vad` alone | 70.7% | | |
+| Seconds into the clip | 240 to 270 | 450 to 480 | 570 to 600 | rest of the clip |
+|---|---|---|---|---|
+| Reference words | 64 | 135 | 123 | 1,028 |
+| whisper.cpp deletions (`-nt -mc 0`) | 28 | 48 | 100 | 189 |
+| WhisperKit deletions | 28 | 50 | 26 | 155 |
 
-The built-in VAD (voice activity detection, which skips silence) did not stop the loop by itself and made the two English-only models much worse, mostly through more deletions. `-sns` helped one model and hurt another. So the table uses `--max-context 0` and keeps every other whisper.cpp default: the entropy threshold of 2.4, the log-probability threshold of -1, and temperature fallback switched on. No row in the results uses VAD.
+whisper.cpp lost 100 of the 123 words in the last window, plus small amounts everywhere else. These counts come from a word-by-word alignment, so they add up to a little more than the Del column in the next table. With `-nt`, Whisper writes each 30 second window as one block of text with no timestamps, so the decoder cannot say where in the window it stopped. When it ends early, the rest of that window is gone. With timestamps on, whisper.cpp moves forward by the timestamp the model last predicted, the way Whisper was trained, so the next window starts where the text stopped.
 
-One caveat. I picked this setting after seeing these numbers on the same clip we score. It is the one standard fix with a clear reason behind it, not a tuned value, but it is still a choice made on the test data. WhisperKit runs the same large-v3-turbo weights with its own defaults and did not loop.
+Everything else I tried left the `-nt` result exactly where it was. The model file is the unquantised f16 build (the ggml header says type 1).
+
+| whisper.cpp 1.8.4, large-v3-turbo, 10 minute AMI clip, single runs | WER | Del |
+|---|---|---|
+| `-nt` (first version) | 73.4% | 737 |
+| `-nt --max-context 0` | 28.8% | 348 |
+| `-nt --max-context 0 --no-fallback` | 28.8% | 348 |
+| `-nt --max-context 0 --no-speech-thold 0.9` | 28.8% | 348 |
+| `-nt --max-context 0 --entropy-thold 2.8` | 28.8% | 348 |
+| `-nt --max-context 0 --vad` (Silero VAD v5.1.2) | 28.6% | 348 |
+| timestamps on, `--max-context 0` | 23.3% | 281 |
+| timestamps on, defaults (what the table uses) | 19.4% | 183 |
+| WhisperKit, timestamps off (first version) | 21.0% | 242 |
+| WhisperKit, timestamps on (what the table uses) | 21.3% | 233 |
+
+The small models moved the same way. small.en went from 27.3% to 22.5% and base.en from 27.6% to 23.6% once timestamps were on. With timestamps on, the default prompt did not loop on any model here, and turning it off made large-v3-turbo worse (23.3% against 19.4%). So whisper.cpp now runs on its defaults with timestamps on. WhisperKit barely changed either way, but it now keeps timestamps on too, so both Whisper runners decode the same way.
+
+I tried the built-in VAD on all three models in round one. It did not stop the loop by itself, and it cost base.en and small.en 6 to 12 points. No whole-file row uses VAD. The chunked test below has its own VAD condition.
+
+Is the whisper.cpp row fair now? I think so. It is the library's default decoding and lands within two points of WhisperKit on the same weights. whisper.cpp 1.9.6 is out and Homebrew has 1.8.4 installed here. I did not upgrade it, because the cause turned out to be our flag, not the version.
 
 ## How to read the numbers
 
@@ -129,44 +150,101 @@ One caveat. I picked this setting after seeing these numbers on the same clip we
 
 ## Dataset and license
 
-The audio and transcripts come from the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/), meeting ES2004a, headset mix, with the manual annotations release 1.6.2. AMI is licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Credit goes to the AMI Consortium. The reference paper is:
+The meeting audio and transcripts come from the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/), meetings ES2004a (scored) and ES2002a (dev, only for tuning sherpa-onnx), headset mix, with the manual annotations release 1.6.2. AMI is licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Credit goes to the AMI Consortium. The reference paper is:
 
 > Jean Carletta et al. "The AMI Meeting Corpus: A Pre-Announcement." Machine Learning for Multimodal Interaction, 2005.
 
-We use a fixed window from 2:00 to 12:00 (600 seconds, 1,311 reference words, four speakers, 389 of the words said over someone else). The smoke clip is 2:00 to 3:00. We never commit the audio. `prepare_data.py` downloads it each time from the AMI site.
+We use a fixed window from 2:00 to 12:00 of ES2004a (600 seconds, 1,311 reference words, four speakers, 389 of the words said over someone else). The smoke clip is 2:00 to 3:00. The dev clip is 2:00 to 12:00 of ES2002a, a different meeting with different people (1,297 words, 265 overlapped). We never commit the audio. `prepare_data.py` downloads it each time.
+
+The clean-speech clip comes from [LibriSpeech](https://www.openslr.org/12/) test-clean (CC BY 4.0, Panayotov et al., "LibriSpeech: an ASR corpus based on public domain audio books", ICASSP 2015). `prepare_data.py` takes speakers 1089 and 1188, in file order, and joins their utterances with 0.3 seconds of silence between them until the next one would pass 10 minutes: 72 utterances, 591 seconds, 1,473 words. Its transcripts are upper case with no punctuation, which the normalizer evens out. I picked LibriSpeech over TED-LIUM because TED-LIUM's CC BY-NC-ND licence adds questions we do not need to answer.
 
 The AMI server sometimes answers "403 Forbidden" for a few seconds at a time. `prepare_data.py` retries, so a run may pause there briefly.
 
 ## Results
 
-### Full run, 10 minute clip
+Apple M5 Max, 64 GB, macOS 26.5.1. Started 2026-11-29T05:35:13+00:00, power: AC Power (battery 100%; finishing charge), Screenpipe not running. Note: Machine not idle: Docker Desktop (about 58% of one core), a virtual machine (about 20%) and Chrome were running, and a Swift build in another worktree may have been running. Screenpipe was not running; that was not caused by this benchmark, which never starts or stops it.
 
-Apple M5 Max, 64 GB, macOS 26.5.1. Started 2026-11-29T04:55:50+00:00, power: AC Power (battery 82%; charging), Screenpipe not running. Note: Machine not idle: a Swift build in another worktree may have been running, and a virtual machine used about 40% of one core when the run started.
+Each whole-file speed and memory number is the median of three runs. All three runs wrote the same text for every engine except whisperkit-base.en on the AMI clip, where the runs differed, so its WER comes from the first run.
 
-1,333 reference words after the normalizer (1,311 before it). Each speed and memory number is the median of three runs, and all three runs of every engine wrote the same text.
+### Whole file, AMI meeting (four people, 10 minutes)
+
+1,333 reference words after the normalizer (1,311 before it).
 
 | Engine | Model | Tier | Runs on | WER | Sub | Del | Ins | WER outside overlap | WER in overlap | RTF | RTF without load | CPU avg % | CPU peak % | Peak RSS MB | Peak footprint MB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| fluidaudio-parakeet-v2 | v2 | light | Neural Engine (CoreML) | 16.4% | 38 | 176 | 4 | 7.6% | 43.9% | 0.006 | 0.006 | 86 | 127 | 212 | 154 |
-| fluidaudio-parakeet-v3 | v3 | light | Neural Engine (CoreML) | 16.7% | 46 | 172 | 4 | 8.5% | 42.3% | 0.006 | 0.005 | 259 | 423 | 285 | 177 |
-| parakeet-mlx-tdt-0.6b-v2 | mlx-community/parakeet-tdt-0.6b-v2 | heavy | GPU (MLX) | 20.3% | 50 | 217 | 3 | 10.4% | 50.1% | 0.007 | 0.006 | 58 | 232 | 925 | 6373 |
-| whispercpp-base.en | base.en | light | GPU (Metal) | 29.3% | 60 | 320 | 11 | 19.2% | 58.2% | 0.005 | 0.005 | 95 | 163 | 427 | 528 |
-| whispercpp-large-v3-turbo | large-v3-turbo | heavy | GPU (Metal) | 28.8% | 30 | 348 | 6 | 20.5% | 54.6% | 0.010 | 0.008 | 61 | 252 | 2097 | 2198 |
-| whispercpp-small.en | small.en | light | GPU (Metal) | 27.5% | 43 | 318 | 5 | 17.1% | 58.0% | 0.009 | 0.007 | 68 | 246 | 922 | 1023 |
-| whisperkit-base.en | base.en | light | Neural Engine (CoreML) | 26.6% | 67 | 280 | 7 | 16.4% | 56.7% | 0.006 | 0.005 | 134 | 211 | 383 | 518 |
-| whisperkit-large-v3-turbo | large-v3-v20240930_turbo | heavy | Neural Engine (CoreML) | 21.0% | 31 | 242 | 7 | 11.0% | 51.4% | 0.026 | 0.024 | 53 | 117 | 661 | 702 |
+| fluidaudio-parakeet-v2 | v2 | light | Neural Engine (CoreML) | 16.4% | 38 | 176 | 4 | 7.6% | 43.9% | 0.006 | 0.006 | 85 | 116 | 210 | 152 |
+| fluidaudio-parakeet-v3 | v3 | light | Neural Engine (CoreML) | 16.7% | 46 | 172 | 4 | 8.5% | 42.3% | 0.006 | 0.005 | 243 | 393 | 286 | 179 |
+| parakeet-mlx-tdt-0.6b-v2 | mlx-community/parakeet-tdt-0.6b-v2 | heavy | GPU (MLX) | 20.3% | 50 | 217 | 3 | 10.4% | 50.1% | 0.007 | 0.006 | 59 | 168 | 924 | 6372 |
+| whispercpp-base.en | base.en | light | GPU (Metal) | 23.6% | 74 | 230 | 11 | 14.0% | 51.7% | 0.008 | 0.006 | 97 | 164 | 475 | 576 |
+| whispercpp-large-v3-turbo | large-v3-turbo | heavy | GPU (Metal) | 19.4% | 47 | 183 | 29 | 11.4% | 44.4% | 0.016 | 0.014 | 58 | 274 | 2101 | 2203 |
+| whispercpp-small.en | small.en | light | GPU (Metal) | 22.5% | 61 | 233 | 6 | 13.7% | 48.3% | 0.012 | 0.011 | 71 | 241 | 972 | 1073 |
+| whisperkit-base.en | base.en | light | Neural Engine (CoreML) | 27.2% | 71 | 284 | 7 | 18.2% | 54.0% | 0.007 | 0.006 | 146 | 215 | 384 | 518 |
+| whisperkit-large-v3-turbo | large-v3-v20240930_turbo | heavy | Neural Engine (CoreML) | 21.3% | 44 | 233 | 7 | 12.6% | 48.3% | 0.030 | 0.028 | 56 | 114 | 660 | 703 |
+
+### Whole file, LibriSpeech (one reader at a time, 10 minutes)
+
+1,473 reference words. LibriSpeech has no word timings per speaker, and only one person talks at a time, so the overlap columns are empty.
+
+| Engine | Model | Tier | Runs on | WER | Sub | Del | Ins | WER outside overlap | WER in overlap | RTF | RTF without load | CPU avg % | CPU peak % | Peak RSS MB | Peak footprint MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fluidaudio-parakeet-v2 | v2 | light | Neural Engine (CoreML) | 1.8% | 17 | 5 | 4 |  |  | 0.003 | 0.002 | 108 | 140 | 140 | 82 |
+| fluidaudio-parakeet-v3 | v3 | light | Neural Engine (CoreML) | 1.6% | 12 | 5 | 6 |  |  | 0.003 | 0.002 | 310 | 408 | 218 | 113 |
+| parakeet-mlx-tdt-0.6b-v2 | mlx-community/parakeet-tdt-0.6b-v2 | heavy | GPU (MLX) | 1.4% | 15 | 2 | 3 |  |  | 0.008 | 0.006 | 60 | 177 | 923 | 6285 |
+| whispercpp-base.en | base.en | light | GPU (Metal) | 2.3% | 26 | 3 | 5 |  |  | 0.009 | 0.008 | 101 | 146 | 475 | 576 |
+| whispercpp-large-v3-turbo | large-v3-turbo | heavy | GPU (Metal) | 1.6% | 10 | 8 | 5 |  |  | 0.016 | 0.014 | 62 | 269 | 2099 | 2201 |
+| whispercpp-small.en | small.en | light | GPU (Metal) | 1.8% | 21 | 2 | 3 |  |  | 0.014 | 0.013 | 76 | 239 | 1010 | 1111 |
+| whisperkit-base.en | base.en | light | Neural Engine (CoreML) | 3.0% | 32 | 4 | 9 |  |  | 0.008 | 0.007 | 153 | 214 | 390 | 518 |
+| whisperkit-large-v3-turbo | large-v3-v20240930_turbo | heavy | Neural Engine (CoreML) | 1.4% | 14 | 2 | 4 |  |  | 0.033 | 0.032 | 57 | 116 | 667 | 702 |
+
+### Chunked (live-like) transcription
+
+See [The chunked test](#the-chunked-test) for how this works. Latency is in seconds from the end of a chunk to its text, with the model already loaded.
+
+| Clip | Engine | Chunking | Chunks | WER | Sub | Del | Ins | WER outside overlap | WER in overlap | Latency median s | Latency p95 s | RTF |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ami_10min | fluidaudio-parakeet-v2 | builtin |  | 18.7% | 37 | 207 | 5 | 9.1% | 48.3% |  |  | 0.004 |
+| ami_10min | fluidaudio-parakeet-v2 | fixed15 | 40 | 24.1% | 29 | 283 | 9 | 14.2% | 54.0% | 0.05 | 0.06 | 0.003 |
+| ami_10min | fluidaudio-parakeet-v2 | fixed30 | 20 | 17.8% | 40 | 191 | 7 | 9.2% | 44.9% | 0.18 | 0.32 | 0.006 |
+| ami_10min | fluidaudio-parakeet-v2 | vad | 113 | 27.5% | 40 | 323 | 4 | 18.5% | 54.8% | 0.04 | 0.04 | 0.007 |
+| ami_10min | fluidaudio-parakeet-v3 | builtin |  | 21.0% | 36 | 238 | 6 | 13.0% | 46.5% |  |  | 0.006 |
+| ami_10min | fluidaudio-parakeet-v3 | fixed15 | 40 | 25.4% | 44 | 274 | 21 | 17.1% | 51.7% | 0.06 | 0.09 | 0.005 |
+| ami_10min | fluidaudio-parakeet-v3 | fixed30 | 20 | 18.5% | 38 | 196 | 13 | 10.7% | 44.1% | 0.20 | 0.53 | 0.008 |
+| ami_10min | fluidaudio-parakeet-v3 | vad | 113 | 31.3% | 43 | 370 | 4 | 22.9% | 57.2% | 0.04 | 0.06 | 0.008 |
+| ami_10min | whispercpp-large-v3-turbo | fixed15 | 40 | 27.3% | 35 | 313 | 16 | 18.8% | 53.0% | 0.18 | 0.23 | 0.012 |
+| ami_10min | whispercpp-large-v3-turbo | fixed30 | 20 | 20.9% | 42 | 230 | 7 | 12.0% | 47.8% | 0.31 | 0.42 | 0.010 |
+| ami_10min | whispercpp-large-v3-turbo | vad | 113 | 26.3% | 44 | 303 | 4 | 17.9% | 52.0% | 0.13 | 0.17 | 0.025 |
+| ami_10min | whisperkit-large-v3-turbo | fixed15 | 40 | 34.7% | 40 | 409 | 13 | 25.0% | 62.7% | 0.77 | 3.24 | 0.072 |
+| ami_10min | whisperkit-large-v3-turbo | fixed30 | 20 | 21.0% | 50 | 220 | 10 | 11.8% | 49.1% | 1.32 | 3.20 | 0.051 |
+| ami_10min | whisperkit-large-v3-turbo | vad | 113 | 29.3% | 36 | 338 | 17 | 21.0% | 54.8% | 0.40 | 0.89 | 0.089 |
+| librispeech_10min | fluidaudio-parakeet-v2 | builtin |  | 2.4% | 18 | 14 | 4 |  |  |  |  | 0.005 |
+| librispeech_10min | fluidaudio-parakeet-v2 | fixed15 | 40 | 3.5% | 18 | 21 | 12 |  |  | 0.05 | 0.06 | 0.004 |
+| librispeech_10min | fluidaudio-parakeet-v2 | fixed30 | 20 | 3.6% | 24 | 20 | 9 |  |  | 0.09 | 0.12 | 0.003 |
+| librispeech_10min | fluidaudio-parakeet-v2 | vad | 117 | 2.0% | 20 | 2 | 8 |  |  | 0.04 | 0.05 | 0.008 |
+| librispeech_10min | fluidaudio-parakeet-v3 | builtin |  | 10.7% | 16 | 131 | 10 |  |  |  |  | 0.009 |
+| librispeech_10min | fluidaudio-parakeet-v3 | fixed15 | 40 | 18.9% | 12 | 246 | 20 |  |  | 0.07 | 0.29 | 0.008 |
+| librispeech_10min | fluidaudio-parakeet-v3 | fixed30 | 20 | 3.9% | 18 | 27 | 12 |  |  | 0.15 | 0.47 | 0.008 |
+| librispeech_10min | fluidaudio-parakeet-v3 | vad | 117 | 3.0% | 18 | 3 | 24 |  |  | 0.04 | 0.06 | 0.008 |
+| librispeech_10min | whispercpp-large-v3-turbo | fixed15 | 40 | 5.6% | 27 | 37 | 19 |  |  | 0.20 | 0.23 | 0.014 |
+| librispeech_10min | whispercpp-large-v3-turbo | fixed30 | 20 | 2.4% | 21 | 5 | 10 |  |  | 0.39 | 0.42 | 0.013 |
+| librispeech_10min | whispercpp-large-v3-turbo | vad | 117 | 2.3% | 22 | 2 | 10 |  |  | 0.14 | 0.18 | 0.028 |
+| librispeech_10min | whisperkit-large-v3-turbo | fixed15 | 40 | 4.8% | 18 | 40 | 12 |  |  | 0.77 | 0.85 | 0.055 |
+| librispeech_10min | whisperkit-large-v3-turbo | fixed30 | 20 | 1.8% | 16 | 7 | 3 |  |  | 1.48 | 1.63 | 0.048 |
+| librispeech_10min | whisperkit-large-v3-turbo | vad | 117 | 1.7% | 16 | 7 | 2 |  |  | 0.43 | 0.65 | 0.091 |
 
 What stands out:
 
-- Parakeet through FluidAudio is the most accurate here and also among the fastest. Its peak footprint is 154 MB (v2) and 177 MB (v3). v2 and v3 differ by 0.3 points, which is four words. That is noise.
-- v3 used three times the CPU of v2 (259% against 86% on average) for the same work. I don't know why. It matters on a small Mac that is also capturing the screen.
-- parakeet-mlx runs the same v2 model as FluidAudio, but its footprint is 6.4 GB. RSS (925 MB) hides almost all of that, because MLX keeps its buffers on the GPU.
-- whisper.cpp large-v3-turbo went from 73.4% to 28.8% with `--max-context 0`. See [whisper.cpp settings](#whispercpp-settings). It still deletes more words than WhisperKit running the same weights (348 against 242).
-- WhisperKit large-v3-turbo is the slowest engine at RTF 0.026, four times slower than Parakeet, and less accurate.
+- On clean speech every engine except the two base.en models scores between 1.4% and 1.8% as a whole file. The engines only separate on the meeting, where people talk over each other.
+- On the meeting, Parakeet through FluidAudio is still the most accurate whole-file engine (16.4% and 16.7%), the fastest, and the smallest (152 and 179 MB footprint).
+- In the chunked test, 30 second chunks matched or beat 15 second chunks for every engine on both clips. The only tie is Parakeet v2 on LibriSpeech (3.6% against 3.5%). With 15 second chunks, Parakeet and WhisperKit sometimes returned nothing for a chunk full of speech: Parakeet v3 did that for 4 of the 40 LibriSpeech chunks, which is why it scores 18.9% there.
+- Cutting at pauses with the voice activity detector works on clean speech (Parakeet v2 2.0%, WhisperKit 1.7%) and hurts on the meeting for every engine. The detector treats 14% of the meeting's reference words as silence (quiet speakers and backchannels), so they never reach the engine.
+- With 30 second chunks on the meeting, Parakeet v2 scores 17.8% with a median wait of 0.18 s. whisper.cpp large-v3-turbo scores 20.9% at 0.31 s. WhisperKit large-v3-turbo scores 21.0% but waits 1.32 s on median and 3.20 s at the 95th percentile.
+- Parakeet v3 is worse than v2 in every chunked condition, and FluidAudio's own streaming mode with v3 dropped 131 words of clean speech (10.7%) where v2 dropped 14 (2.4%).
+- whisper.cpp large-v3-turbo went from 73.4% to 19.4% once timestamps were on. See [whisper.cpp settings](#whispercpp-settings).
+- parakeet-mlx runs the same v2 model as FluidAudio, but its footprint is 6.4 GB, because MLX keeps its buffers on the GPU.
 
 ### Smoke run, 60 second clip
 
-This table comes from the earlier version of the scripts: one timed run, no footprint, no overlap split. Apple M5 Max, macOS 26.5.1, on battery, with Screenpipe running. With only 148 reference words, one wrong word moves WER by about 0.7 points, so do not rank engines from it. whisper.cpp ran with its old default settings here.
+This table comes from the earlier version of the scripts: one timed run, no footprint, no overlap split. Apple M5 Max, macOS 26.5.1, on battery, with Screenpipe running. With only 148 reference words, one wrong word moves WER by about 0.7 points, so do not rank engines from it. whisper.cpp ran with the old `-nt` flag here.
 
 | Engine | Model | Tier | Runs on | WER | Sub | Del | Ins | RTF | CPU avg % | CPU peak % | Peak RSS MB |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -179,11 +257,11 @@ This table comes from the earlier version of the scripts: one timed run, no foot
 
 ### Why every engine drops so many words
 
-Every engine has far more deletions than substitutions, 172 to 348 against 30 to 67. I checked three explanations against the AMI word timings. The numbers come from aligning each engine's text with the reference word by word.
+On the meeting, every engine has far more deletions than substitutions, 172 to 284 against 38 to 75. I checked three explanations against the AMI word timings. The numbers come from aligning each engine's whole-file text with the reference word by word.
 
-**Filler words are a small part of it.** The reference has 62 "um", "uh", "mm-hmm", "mm" and "hmm". The Whisper normalizer deletes those from both the reference and the engine's text, so they never count. It keeps "okay" (30), "yeah" (25) and "right" (8), which is 4.7% of the reference. Engines drop 27 to 38 of those 63 words. Taking them out of both sides lowers WER by only 1.3 to 2.0 points.
+**Filler words are a small part of it.** The reference has 62 "um", "uh", "mm-hmm", "mm" and "hmm". The Whisper normalizer deletes those from both the reference and the engine's text, so they never count. It keeps "okay" (30), "yeah" (25) and "right" (8), which is 4.7% of the reference. Engines drop 24 to 39 of those 63 words. Taking them out of both sides lowers WER by only 1.1 to 2.3 points.
 
-**Overlapped speech is most of it.** 389 of the 1,311 reference words (30%) are said while another person is saying a word, by the AMI timings. Engines delete 37% to 55% of those words, against 4% to 17% of the words said alone. Between 55% and 78% of each engine's deletions fall in overlap. The new "WER in overlap" column shows the same thing: 42% to 58% in overlap, 7.6% to 20.5% outside it. For Parakeet v2 the split is 7.6% against 43.9%.
+**Overlapped speech is most of it.** 389 of the 1,311 reference words (30%) are said while another person is saying a word, by the AMI timings. Engines delete 37% to 48% of those words, against 4% to 12% of the words said alone. Between 60% and 78% of each engine's deletions fall in overlap. The "WER in overlap" column shows the same thing: 42% to 54% in overlap, 7.6% to 18.2% outside it. For Parakeet v2 the split is 7.6% against 43.9%. On LibriSpeech, where nobody talks over anyone, the same engines score 1.4% to 3.0%.
 
 **The reference interleaves people.** `prepare_data.py` sorts every word by start time, so when two people talk at once their words alternate in the reference. An engine writes one stream of text. Even a perfect transcript of both speakers would come out in a different order and lose points. Here is Parakeet v2 at about 4:23 into the clip. Each reference word has its speaker letter, `*` marks overlap, and `D` marks a deleted word:
 
@@ -202,6 +280,18 @@ HYP: it    was    it    was    ***** ***** ***** ******** *****
 ```
 
 Speaker C is presenting a drawing while B guesses over them ("is it a bird", "going to be"). The engine keeps C and drops B. A single-track recording of a room does this to every engine, so read WER outside overlap when you compare engines on clean speech, and WER in overlap when you care about crosstalk. The main WER stays the headline number, because Recall will hear crosstalk.
+
+### The chunked test
+
+The whole-file tables hand each engine all 10 minutes at once. Recall cannot do that during a meeting. It gets audio a piece at a time and wants text soon after each piece. `chunked.py` copies that for the four strongest engines: FluidAudio Parakeet v2 and v3, WhisperKit large-v3-turbo, and whisper.cpp large-v3-turbo.
+
+- The model loads once and stays loaded. For FluidAudio and WhisperKit, a small Swift tool in `chunked/` loads the model and transcribes every chunk in one process, the way the app would. For whisper.cpp, `whisper-server` holds the model and each chunk goes to it with curl over localhost, which adds a few milliseconds per chunk.
+- Each chunk is transcribed on its own, and the texts are joined. Nothing carries over between chunks.
+- `fixed15` and `fixed30` cut every 15 or 30 seconds, wherever that falls, even mid-word.
+- `vad` cuts at pauses of half a second or more found by the Silero voice activity detector (`whisper-vad-speech-segments` from Homebrew's whisper-cpp), at most 30 seconds per chunk. Audio the detector calls silence is never sent.
+- `builtin` is FluidAudio's own streaming mode (`fluidaudiocli transcribe --streaming`): 11 second chunks with 2 seconds of context on each side and seam repair. It reports only total processing time, so its latency cells are empty. WhisperKit's CLI has `--stream-simulated`, but it plays the file back in real time and printed no text when its output went to a file, so it is not in the table.
+- Latency plays the clip back at normal speed. A chunk is ready the moment it ends, the engine starts on it as soon as it is free, and the wait is the time from the chunk's end to its text. It is a best case: the engine has the machine to itself.
+- One run per row, so treat a point or two as noise.
 
 ## Diarization
 
@@ -239,20 +329,34 @@ The reference turns come from the AMI segment annotations, one turn per stretch 
 
 ### What we learned about the diarizers
 
-- sherpa-onnx with the threshold from its own example found 48 speakers in a meeting with four. Nearly all of its error is confusion. A higher clustering threshold would give fewer speakers, but tuning it on the same clip we score would flatter it, so the table shows the default.
+- sherpa-onnx with the threshold from its own example (0.5) found 48 speakers in a meeting with four and scored 59.9%. That was a configuration problem, not a verdict on the library. `tune_sherpa.py` tried eight thresholds on the dev clip (AMI ES2002a, a different meeting) and picked 1.0, the lowest DER there. On the scored clip that threshold finds 5 speakers and scores 34.0%. The scored-clip columns below are for the record only. 1.1 would have been slightly better on the scored clip (32.4%), which is the kind of gap you accept when you do not tune on the test.
+- Telling sherpa-onnx the real number of speakers (the "oracle" row) barely helps: 33.6% against 34.0%. Its remaining error is mostly missed speech in overlap, not clustering.
 - The 60 second smoke clip is almost all one person. It proves the scripts run but says nothing about telling speakers apart. Use the 10 minute clip for that.
+- Diarization runs on AMI only. The LibriSpeech clip has one reader at a time with silences we added between them, so there is no "who spoke when" to get wrong.
+
+| Threshold | Dev DER | Dev speakers (found / real) | Scored DER | Scored DER without overlap | Scored speakers (found / real) |
+|---|---|---|---|---|---|
+| 0.5 | 62.0% | 44 / 4 | 59.9% | 46.7% | 48 / 4 |
+| 0.6 | 40.2% | 27 / 4 | 56.5% | 43.8% | 31 / 4 |
+| 0.7 | 35.8% | 20 / 4 | 54.0% | 41.1% | 21 / 4 |
+| 0.8 | 34.8% | 14 / 4 | 43.9% | 30.2% | 15 / 4 |
+| 0.9 | 34.6% | 9 / 4 | 36.3% | 22.2% | 10 / 4 |
+| 1.0 | 25.1% | 5 / 4 | 34.0% | 21.8% | 5 / 4 |
+| 1.1 | 29.8% | 2 / 4 | 32.4% | 21.6% | 3 / 4 |
+| 1.2 | 54.3% | 1 / 4 | 49.2% | 43.8% | 2 / 4 |
 
 ### Diarization results
 
-Full run, 10 minute clip. Apple M5 Max, 64 GB, macOS 26.5.1. Started 2026-11-29T04:58:43+00:00, power: AC Power (battery 84%; charging), Screenpipe not running. Note: Machine not idle: a Swift build in another worktree may have been running, and a virtual machine used about 40% of one core when the run started.
+Full run, 10 minute clip. Apple M5 Max, 64 GB, macOS 26.5.1. Started 2026-11-29T05:48:39+00:00, power: AC Power (battery 100%; finishing charge), Screenpipe not running. Note: Machine not idle: Docker Desktop (about 58% of one core), a virtual machine (about 20%) and Chrome were running, and a Swift build in another worktree may have been running. Screenpipe was not running; that was not caused by this benchmark, which never starts or stops it.
 
 | Diarizer | Setting | Runs on | DER | Miss | False alarm | Confusion | DER without overlap | Speakers (found / real) | RTF | RTF without load | CPU avg % | CPU peak % | Peak RSS MB | Peak footprint MB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| fluidaudio-offline | offline | Neural Engine (CoreML) | 26.9% | 22.9% | 0.9% | 3.1% | 13.9% | 4 / 4 | 0.003 | 0.002 | 122 | 194 | 267 | 860 |
-| fluidaudio-streaming | streaming | Neural Engine (CoreML) | 34.4% | 25.6% | 1.1% | 7.7% | 20.8% | 5 / 4 | 0.005 | 0.004 | 55 | 63 | 321 | 461 |
-| sherpa-onnx-wespeaker | wespeaker_en_voxceleb_resnet34_LM.onnx | CPU (ONNX Runtime) | 59.9% | 19.6% | 1.5% | 38.8% | 46.7% | 48 / 4 | 0.097 | 0.094 | 99 | 104 | 330 | 301 |
+| fluidaudio-offline | offline | Neural Engine (CoreML) | 26.9% | 22.9% | 0.9% | 3.1% | 13.9% | 4 / 4 | 0.003 | 0.002 | 124 | 201 | 268 | 862 |
+| fluidaudio-streaming | streaming | Neural Engine (CoreML) | 34.4% | 25.6% | 1.1% | 7.7% | 20.8% | 5 / 4 | 0.005 | 0.004 | 55 | 63 | 323 | 463 |
+| sherpa-onnx-wespeaker | threshold=1.0 | CPU (ONNX Runtime) | 34.0% | 19.5% | 1.1% | 13.4% | 21.8% | 5 / 4 | 0.099 | 0.096 | 99 | 104 | 331 | 302 |
+| sherpa-onnx-wespeaker-oracle | speakers=4 | CPU (ONNX Runtime) | 33.6% | 19.5% | 1.1% | 13.0% | 21.5% | 4 / 4 | 0.099 | 0.094 | 99 | 104 | 331 | 302 |
 
-All three runs of every diarizer wrote the same speaker turns. fluidaudio-offline's footprint (860 MB) is much higher than its RSS (267 MB), so it holds GPU memory too.
+All three runs of every diarizer wrote the same speaker turns. fluidaudio-offline's footprint (862 MB) is much higher than its RSS (268 MB), so it holds GPU memory too. The oracle row is told the real speaker count, which Recall will never know. It is a reference, not a comparable result.
 
 Smoke run, 60 second clip, same machine, on battery, from the earlier version of the scripts (one run, no footprint):
 
@@ -266,31 +370,34 @@ The second speaker talks for a quarter of a second, so every diarizer found one 
 
 ## Which engine for which Mac
 
-These picks rest only on the numbers above, from one machine and one meeting. Recall is a Swift app that transcribes close to real time, so an engine that ships as a Swift package with CoreML models embeds without a Python runtime. FluidAudio and WhisperKit do. parakeet-mlx needs Python. whisper.cpp is C++ and needs a bridge.
+These picks rest on the chunked (live-like) numbers, because that is how Recall will run: model loaded once, audio arriving a piece at a time. The whole-file numbers back them up. Everything comes from one machine, one meeting and one audiobook clip. Recall is a Swift app, so an engine that ships as a Swift package with CoreML models embeds without a Python runtime. FluidAudio and WhisperKit do. parakeet-mlx needs Python. whisper.cpp is C++ and needs a bridge.
+
+The chunk size matters as much as the engine. 30 second chunks matched or beat 15 second chunks for every engine on both clips (the one tie is Parakeet v2 on LibriSpeech, 3.6% against 3.5%). 15 second chunks lost up to 15 points and sometimes came back empty. Cutting at pauses helped on clean speech and cost 5 to 13 points on the meeting, where the detector threw away quiet speech. So both picks assume fixed 30 second chunks. A pause-based cut could come back later if the detector is tuned to keep quiet speech, which this benchmark did not try.
 
 ### Heavy tier, 64 GB M5 Max (measured)
 
-- **Speech to text: FluidAudio with Parakeet v3.** It ties v2 for the best WER (16.7% against 16.4%, four words apart), runs at RTF 0.006 and has a 177 MB footprint. v3 covers 25 European languages, v2 only English, and this tier has the CPU headroom for v3's higher CPU use. The larger Whisper models lose here on both counts: WhisperKit large-v3-turbo scored 21.0% at four times the time, and whisper.cpp large-v3-turbo 28.8%.
-- **Diarization: FluidAudio offline.** DER 26.9% (13.9% without overlap), the right number of speakers, RTF 0.003. Recall can run it over each finished stretch of audio, say every few minutes, and relabel. A 10 minute stretch takes 1.5 seconds here. The streaming mode is the option for live labels while someone talks, at 7.5 points more DER and one extra speaker found.
+- **Speech to text: FluidAudio with Parakeet v2, 30 second chunks.** Best live-like WER on the meeting (17.8%), 3.6% on clean speech, median wait 0.18 s (0.32 s at the 95th percentile), RTF 0.006 and 152 MB of footprint. WhisperKit large-v3-turbo is better on clean speech (1.8% against 3.6%, about 26 words in 1,473) but worse on the meeting (21.0%) and makes you wait 1.3 s on median and 3.2 s at the 95th percentile. whisper.cpp large-v3-turbo sits between them (20.9% and 2.4%, 0.31 s) but needs a C++ bridge and 2.2 GB.
+- **If Recall must handle languages other than English:** WhisperKit large-v3-turbo, 30 second chunks, rather than Parakeet v3. I changed this from the first version of this section, which picked v3 from whole-file numbers. In the live-like test v3 was worse than v2 everywhere, returned empty text for 4 of 40 clean-speech chunks at 15 seconds, and dropped 10.7% of clean speech in FluidAudio's own streaming mode. WhisperKit is Swift, covers 99 languages, and 3 seconds of worst-case wait is fine for notes that appear as you talk.
+- **Diarization: FluidAudio offline.** DER 26.9% (13.9% without overlap), the right number of speakers, RTF 0.003. Recall can run it over each finished stretch of audio, say every few minutes, and relabel. A 10 minute stretch takes 1.5 seconds here. The streaming mode is the option for live labels while someone talks, at 7.5 points more DER and one extra speaker. sherpa-onnx, tuned on a different meeting, lands at 34.0%, about level with FluidAudio streaming, but runs on one CPU core at RTF 0.099 and needs Python or C++.
 
 ### Light tier, 8 GB M2 Air (estimate, not measured)
 
 Nothing ran on an M2 Air. These picks are estimates built on three things:
 
 1. The footprint measured here. A model needs the same memory on any Mac. CoreML engines may hold some Neural Engine memory outside the footprint, so leave margin.
-2. The RTF measured here, times an assumed slowdown of 10 for an M2 Air against this M5 Max. The assumption comes from core counts and is deliberately pessimistic. This Mac has 18 CPU cores and 40 GPU cores (`sysctl`, `system_profiler`). Apple lists M2 with an 8-core CPU, up to 10 GPU cores and a 15.8 trillion operations per second Neural Engine ([Apple, June 2022](https://www.apple.com/newsroom/2022/06/apple-unveils-m2-with-breakthrough-performance-and-capabilities/)). Four times fewer GPU cores, older cores, and a fanless case that slows down under long load make 10 a safe guess. I could not get Geekbench numbers to check it (browser.geekbench.com refused the request), and I found no Apple figure for the M5 Max Neural Engine. Treat the factor as an assumption until someone runs `./run_all.sh` on an Air.
-3. Real time means RTF below 1. With the factor of 10, every engine here stays far below that: the slowest, WhisperKit large-v3-turbo, would land near 0.26. So speed does not decide this tier. Memory and accuracy do.
+2. The speed measured here, times an assumed slowdown of 10 for an M2 Air against this M5 Max. The assumption comes from core counts and is deliberately pessimistic. This Mac has 18 CPU cores and 40 GPU cores (`sysctl`, `system_profiler`). Apple lists M2 with an 8-core CPU, up to 10 GPU cores and a 15.8 trillion operations per second Neural Engine ([Apple, June 2022](https://www.apple.com/newsroom/2022/06/apple-unveils-m2-with-breakthrough-performance-and-capabilities/)). Four times fewer GPU cores, older cores, and a fanless case that slows down under long load make 10 a safe guess. I could not get Geekbench numbers to check it (browser.geekbench.com refused the request), and I found no Apple figure for the M5 Max Neural Engine. Treat the factor as an assumption until someone runs `./run_all.sh` on an Air.
+3. Real time means the engine finishes each chunk before the next one arrives. With the factor of 10, Parakeet v2 on 30 second chunks would wait about 1.8 s on median and 3.2 s at the 95th percentile, and use about 6% of real time. WhisperKit large-v3-turbo would wait about 13 s on median and 32 s at the 95th percentile, more than a whole chunk, so it would fall behind.
 
-- **Speech to text: FluidAudio with Parakeet v2.** Best WER (16.4%), smallest footprint (154 MB), estimated RTF about 0.06. Its WER is tied with v3, but it used a third of v3's CPU here (86% against 259%), and an Air runs screen capture on the same 8 cores. The catch is that v2 is English only. If Recall must handle other languages on the Air, use v3 and expect the extra CPU. parakeet-mlx is out on this tier: 6.4 GB of footprint on an 8 GB Mac.
-- **Diarization: FluidAudio offline**, run over finished stretches as on the heavy tier. Estimated RTF about 0.03 and 860 MB of footprint while it runs. If 860 MB turns out too much next to everything else on an 8 GB Mac, the streaming mode needs 461 MB and costs 7.5 points of DER.
+- **Speech to text: FluidAudio with Parakeet v2, 30 second chunks.** Same accuracy as on the heavy tier, 152 MB of footprint, and the only strong engine that stays comfortably live under the slowdown assumption. It also used a third of v3's CPU in the whole-file runs (85% against 243%), which matters on 8 cores that also capture the screen. English only. There is no good multilingual pick for this tier from these numbers: WhisperKit turbo would fall behind, and v3 failed in the ways described above. parakeet-mlx is out: 6.4 GB of footprint on an 8 GB Mac.
+- **Diarization: FluidAudio offline**, run over finished stretches as on the heavy tier. Estimated RTF about 0.03 and 862 MB of footprint while it runs. If that is too much next to everything else on an 8 GB Mac, the streaming mode needs 463 MB and costs 7.5 points of DER.
 
 ### What would change the picks
 
-- Measuring on an Air. If the real slowdown is far worse than 10, or the Neural Engine memory that footprint misses is large, the light tier may need smaller models.
-- Measuring FluidAudio's streaming transcription. We timed batch transcription only. FluidAudio documents a sliding-window streaming mode (`SlidingWindowAsrManager`), and WhisperKit and whisper.cpp both document streaming too. If FluidAudio's streaming mode loses much accuracy, the gap to WhisperKit shrinks.
+- Measuring on an Air. If the real slowdown is far worse than 10, or the Neural Engine memory that footprint misses is large, the light tier may need smaller models or longer chunks.
+- A voice activity detector tuned to keep quiet speech. If pause-based chunks stop losing words on meetings, they give lower latency and skip silence, which saves power on an always-on recorder.
+- Carrying context between chunks. Every chunk here starts from nothing. Overlapping chunks or a text prompt from the previous chunk could close the gap to whole-file accuracy, and might help v3 and WhisperKit more than v2.
 - More meetings. One 10 minute AMI clip cannot rank engines that are a point or two apart.
-- Needing languages outside v3's 25. Then Whisper (99 languages) comes back in, and WhisperKit large-v3-turbo is the most accurate Whisper here.
-- A clean run without anything else using the Mac. This run had a virtual machine going, and maybe a Swift build.
+- A clean run with nothing else using the Mac. This run had Docker Desktop, a virtual machine and Chrome going, and maybe a Swift build.
 
 ### Licenses
 
