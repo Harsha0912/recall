@@ -31,10 +31,12 @@ ANNOTATIONS_URL = (
 
 # Fixed windows (start second, length in seconds). Fixed numbers make every
 # run score against exactly the same audio. We skip the first two minutes,
-# which are mostly people settling in.
+# which are mostly people settling in. The 10 second clip is only for the
+# warm-up run that downloads and compiles each model before timing starts.
 CLIPS = {
     "ami_10min": (120.0, 600.0),
     "ami_60s": (120.0, 60.0),
+    "ami_10s_warmup": (120.0, 10.0),
 }
 
 # AMI writes XML ids with this namespace prefix ("nite:id").
