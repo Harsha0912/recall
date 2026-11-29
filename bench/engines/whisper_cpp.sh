@@ -24,7 +24,16 @@ if [[ ! -f "$model_file" ]]; then
   mv "$model_file.part" "$model_file"
 fi
 
+# --max-context 0 stops whisper.cpp from feeding the text it already wrote
+# back in as a prompt for the next 30 second window. With that prompt,
+# large-v3-turbo got stuck repeating one sentence for the second half of the
+# 10 minute clip (WER 73%). Without it, nothing repeats. A recorder that runs
+# all day needs this most, because one bad window would otherwise poison every
+# window after it. See "whisper.cpp settings" in README.md for the numbers.
+# Every other decoding setting stays at the whisper.cpp default.
+#
 # -nt drops timestamps, -np hides progress logs, -otxt writes <prefix>.txt.
 # whisper-cli adds ".txt" itself, so we pass the output path without it.
 whisper-cli --model "$model_file" --file "$input" --language en \
+  --max-context 0 \
   -nt -np -otxt --output-file "${output%.txt}" > /dev/null
