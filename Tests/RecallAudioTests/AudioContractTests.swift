@@ -51,13 +51,10 @@ private func makeContext() throws -> CaptureContext {
     #expect(try await FakeEngine().transcribe(samples: []).isEmpty)
 }
 
-@Test func placeholderRecorderFollowsTheSwitchesAndSaysItIsNotBuilt() async throws {
+@Test func recorderIsNamedAudioAndIsOffBeforeStart() async throws {
+    // Never started here: start() would use the real microphone.
     let recorder = AudioRecorder(context: try makeContext())
 
-    try await recorder.start()
-    await recorder.apply(RecordingState(paused: true))
-    await recorder.stop()
-
     #expect(recorder.name == "Audio")
-    #expect(await recorder.statusLine() == "not built yet")
+    #expect(await recorder.statusLine() == "mic off, system off, 0 clips saved")
 }

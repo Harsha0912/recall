@@ -17,6 +17,7 @@ struct RecallCommand: ParsableCommand {
             CallModeCommand.self,
             DeleteCommand.self,
             RetentionCommand.self,
+            AudioCommand.self,
             ConfigCommand.self,
             PermissionsCommand.self,
             LoginItemCommand.self,

@@ -56,6 +56,8 @@ let package = Package(
                 "RecallKit",
                 "RecallCore",
                 "RecallServer",
+                "RecallAudio",
+                "RecallStorage",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
