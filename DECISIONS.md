@@ -403,7 +403,87 @@ Placeholder. Decisions about the visual record go here.
 
 ## Milestone 2: Meaning search
 
-Placeholder. Decisions about meaning search go here.
+### 2026-11-29: One embedding model per tier, picked by a labelled test
+
+I wrote 40 short screen-text passages and 20 questions a person might type, each with the passage it should find (`Tests/RecallKitTests/MeaningSearchSamples.swift`). Most questions share no word with their passage, on purpose. Speed is texts of 500 characters per second in batches of 16, and memory is the process's physical footprint after the run. Everything ran on this M5 Max with 64 GB, on the CPU unless the row says GPU.
+
+| Model | Licence | Download | Recall@1 | Recall@5 | Texts/s | Memory |
+|---|---|---|---|---|---|---|
+| Keyword only (FTS5, every word must match) | | | 0/20 | 0/20 | | |
+| Apple `NLEmbedding.sentenceEmbedding` | built in | none | 5/20 | 10/20 | 35 | 24 MB |
+| Apple `NLContextualEmbedding`, mean of tokens | built in | none | 6/20 | 13/20 | 65 | 36 MB |
+| minishlab/potion-base-8M (Model2Vec) | MIT | 31 MB | 18/20 | 19/20 | 2,852 | 46 MB |
+| sentence-transformers/all-MiniLM-L6-v2 | Apache 2.0 | 91 MB | 18/20 | 20/20 | 47 | 603 MB |
+| BAAI/bge-small-en-v1.5 | MIT | 134 MB | 19/20 | 20/20 | 31 | 584 MB |
+| BAAI/bge-small-en-v1.5 on the GPU | MIT | 134 MB | 19/20 | 20/20 | 97 | 3,435 MB |
+| BAAI/bge-base-en-v1.5 | MIT | 438 MB | 20/20 | 20/20 | 21 | 947 MB |
+| nomic-ai/nomic-embed-text-v1.5 | Apache 2.0 | 547 MB | 18/20 | 19/20 | 14 | 1,241 MB |
+
+Three more did not make the table. google/embeddinggemma-300m needs a Hugging Face account to accept the Gemma licence, which breaks the "no account" rule. Qwen/Qwen3-Embedding-0.6B (Apache 2.0) ships BF16 weights, which swift-embeddings 0.1.1 cannot load. Snowflake/snowflake-arctic-embed-s and sentence-transformers/static-retrieval-mrl-en-v1 failed to load in the library too.
+
+- **Light tier (8 GB Macs): potion-base-8M.** It matched MiniLM at recall@1, uses 46 MB instead of 600, and embeds 60 times faster. That is 2,852 texts a second on this Mac. I have not measured it on the 8 GB Air. It averages fixed token vectors instead of running a network, so it is weaker on harder questions than a transformer. That is the trade an 8 GB Mac needs.
+- **Heavy tier: bge-small-en-v1.5.** bge-base found one more passage in 20, but its vectors are twice as long, which doubles the database growth and the search time, and it indexes a third slower. One question in twenty on a small test is not worth that. On a 64 GB Mac, the 584 MB bge-small needs is fine.
+- **Apple's built-in models lost clearly.** They need no download, which I wanted, but 5 and 6 out of 20 is not good enough to be the default.
+- Both picks run on the CPU. The GPU made bge-small three times faster, but the process held 3.4 GB, which is a lot for a job that runs all day in the background.
+
+The real-model numbers come from a scratch harness, not the repo. `RECALL_LIVE_EMBEDDINGS=1 swift test --filter LiveMeaningSearch` repeats the measurement for the two picks through the real indexer and `SearchService`. On this Mac it gave potion 18/20 and 19/20, bge-small 19/20 and 20/20, keyword 0/20, and hybrid the same as meaning.
+
+### 2026-11-29: Models run through swift-embeddings, on CoreML's MLTensor
+
+[swift-embeddings](https://github.com/jkrukowski/swift-embeddings) (MIT) loads the original safetensors files from Hugging Face and runs BERT, Model2Vec and other models on `MLTensor`. Nothing has to be converted to a `.mlpackage`, and we do not host any model ourselves. The other routes were worse for this project. Converting to CoreML needs Python, PyTorch and coremltools, plus a place to host the result. A llama.cpp binding means a large binary framework and a C API for a beginner to read. The cost: `MLTensor` needs macOS 15, so on macOS 14 `EmbeddingEngines` returns nil and search stays keyword only. The library also pulls in swift-transformers and a few smaller packages at build time. They build from source, and CI downloads no model.
+
+swift-transformers ships a resource bundle with fallback tokenizer settings, used only when a model has no `tokenizer_config.json`. `scripts/build-app.sh` does not copy that bundle into the app, so both catalog models pin a `tokenizer_config.json` and a test checks that.
+
+### 2026-11-29: Models are pinned to a commit and checked by SHA-256
+
+Each model downloads from `huggingface.co/<repo>/resolve/<commit>/<file>`, with an ephemeral `URLSession`, so no Hugging Face token, cookie or account goes along. The commit is fixed, and every file must match the SHA-256 written in `EmbeddingModel+Catalog.swift`, so a new upload or a broken download cannot change what runs. Files land in a hidden folder that is renamed into place only when all of them pass, and each download gets its own hidden folder, so the app and `recall index run` can download at the same time. We found that race in the live tests. Models live in `~/Library/Application Support/Recall/models`, not in the data folder: they hold nothing private, and deleting your history should not mean downloading them again. `RECALL_MODELS_DIR` moves them.
+
+`recall search` never downloads. It uses the model only if it is already on disk, so a search is never stuck behind 134 MB. The app's indexer and `recall index run` download it.
+
+### 2026-11-29: Vectors are BLOBs in plain tables, searched by brute force in Swift
+
+sqlite-vec does work with our SQLCipher build. I compiled its single C file into a C target against the SQLCipher.swift 4.20.0 framework, defined `SQLITE_CORE`, registered `sqlite3_vec_init` with `sqlite3_auto_extension`, and ran it. `vec_version()` answered v0.1.9 next to SQLCipher 4.20.0 community. KNN queries on a `vec0` table returned the same top results as brute force, and the file on disk started with random bytes instead of "SQLite format 3". The C target needed `-fno-modules`, because `#include <SQLCipher/sqlite3.h>` otherwise imports the framework's Objective-C umbrella header.
+
+Then I timed 100,000 random 384-number vectors in one encrypted file:
+
+| Method | Time per query |
+|---|---|
+| sqlite-vec `vec0` KNN | 206 to 214 ms |
+| plain table, sqlite-vec `vec_distance_cosine` | 275 to 280 ms |
+| plain table, read each BLOB, `vDSP_dotpr` in Swift | 247 to 248 ms |
+| every vector already in memory, one `cblas_sgemv` | 7 to 10 ms |
+
+Most of the time goes to SQLCipher decrypting pages, and sqlite-vec cannot skip that. For 15% we would vendor a 10,000-line C file a beginner cannot review, add an unsafe compiler flag, and give up `ON DELETE CASCADE`, because a virtual table cannot hold a foreign key. Filters by app and time would also need sqlite-vec's metadata columns instead of a plain `JOIN`. So vectors live in `moment_embeddings` and `transcript_embeddings`, and `MeaningSearch` reads them one at a time and compares them with Accelerate. The vectors are inside the SQLCipher file, so they are encrypted at rest like everything else.
+
+Vectors are stored as 16-bit floats, half the size of 32-bit ones. The live test, which stores 16-bit vectors, got the same recall as the scratch harness, which kept 32-bit ones. `VectorBlob.decode` uses Accelerate's converter. With a plain Swift loop, a debug build took 926 ms for 100,000 vectors; with the converter it takes 297 to 299 ms (`RECALL_LIVE_BENCH=1 swift test --filter liveBruteForce`). If history grows far past that, the next step is keeping recent vectors in memory, which the table above says is 30 times faster.
+
+### 2026-11-29: The database deletes vectors, not Swift code
+
+A foreign key with `ON DELETE CASCADE` deletes a moment's or a segment's vectors with it, so `RecentDeleter`, retention and anything later all leave no vector behind without knowing vectors exist. A test runs `RecentDeleter.deleteLast` and counts vectors. A trigger deletes a row's vectors when its text, window title or speaker changes, so the indexer sees a grown moment as new. Because the model runs outside the lock, a moment can grow while it is being embedded, so `EmbeddingStore.save` checks, in the same transaction, that the text is still what was embedded, and saves nothing if it is not.
+
+### 2026-11-29: Rows wait one minute before they are embedded
+
+Milestone 1 updates the last moment in place while a chat reply streams in, every two seconds. Embedding each version would waste the model on text that is about to change, and the trigger would throw the vectors away anyway. So the indexer only takes rows whose last change was over 60 seconds ago (`EmbeddingIndexer.settleDelay`). `recall index status` counts those rows as waiting.
+
+### 2026-11-29: Chunks of 1,200 characters with the app and title in front
+
+bge-small reads up to 512 tokens, and 1,200 characters of screen text is about 300, which leaves room. Chunks overlap by 200 characters and start at a word, so a sentence cut at a border is whole in one of them. A row gets at most 16 chunks, about 17,000 characters. A page can hold 50,000 characters, and embedding all of it would cost as much as 40 ordinary moments. Keyword search still covers the rest. Every moment chunk starts with "App | Window title", so "the spreadsheet in Numbers" can match a chunk that never says Numbers.
+
+### 2026-11-29: Hybrid search fuses ranks with reciprocal rank fusion
+
+Keyword search scores with bm25 and meaning search with cosine similarity, and the two numbers cannot be added. Reciprocal rank fusion only uses each row's place in each list: the score is the sum of 1 / (60 + rank). A row near the top of both lists wins. It needs no weights to tune, and we have no data to tune them on. Each search fetches three times the limit, so a row ranked fifth in both lists can still make the cut. When a row is found by both, the result keeps the keyword snippet, because it highlights the matching words.
+
+### 2026-11-29: Search defaults to hybrid and falls back to keyword with one line
+
+With no model on disk, a default search runs as keyword and prints "Keyword search only." with the reason, instead of failing. `--mode meaning` without a model is an error, because the user asked for something we cannot do. With `--json` the note goes to standard error, so the output always parses. `--app` leaves audio out and `--speaker` leaves screen text out, because transcripts have no app and moments have no speaker.
+
+### 2026-11-29: The indexer runs while recording is paused, but not on low battery
+
+Pausing means "do not record", and the indexer records nothing. It only reads rows that are already saved. It does wait while the Mac runs on battery below 30% (`BatteryCheck`, which reads IOKit's power source info), because the rows can wait for the charger. It runs at background priority, takes 16 rows per round so each write holds the database lock briefly, and sleeps 30 seconds when nothing is waiting.
+
+### 2026-11-29: Small edits to shared files
+
+These were needed and are kept small: `RecallDatabase` gained the `embeddings` store; `Statement` gained `bind(Data)` and `data(at:)` for BLOBs; `TranscriptStore` made `database`, `columns` and `record(from:)` internal so the lookup by IDs and the pending query can reuse them; `SchemaTests` now expects `Schema.latestVersion` instead of 3; `RecallCommand` became an `AsyncParsableCommand` so `search` and `index run` can await the model; `AppDelegate.makeSources` adds `EmbeddingIndexer.live(context:)` after `LocalServer`.
 
 ## Milestone 2: Menu bar controls
 
