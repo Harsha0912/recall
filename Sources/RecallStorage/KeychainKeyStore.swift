@@ -8,6 +8,14 @@ import Security
 /// programs may read an item is decided when the item is created and by how
 /// each program is code signed. ARCHITECTURE.md explains the rules; the
 /// settings that matter are all public here so the wiring code can see them.
+///
+/// Where the item lives: we do not pass `kSecUseDataProtectionKeychain`, so
+/// the item goes into the classic file-based login keychain
+/// (`~/Library/Keychains/login.keychain-db`). That keychain ignores
+/// `kSecAttrAccessible`, so we do not set it. It never syncs to iCloud, but
+/// it IS a normal file in your home folder: Time Machine backs it up,
+/// encrypted with your login password. Anyone with that backup and that
+/// password can read the key, and with it a backed up `recall.db`.
 public struct KeychainKeyStore: KeyStore {
     /// The service name every Recall program uses. Matches the app's bundle ID.
     public static let defaultService = "io.github.harsha0912.recall"
@@ -17,19 +25,9 @@ public struct KeychainKeyStore: KeyStore {
     public let service: String
     public let account: String
 
-    /// When the item can be read. "After first unlock" lets capture keep
-    /// running while the screen is locked. "This device only" keeps the key
-    /// out of backups and iCloud Keychain, so it never leaves this Mac.
-    public let accessible: CFString
-
-    public init(
-        service: String = defaultService,
-        account: String = defaultAccount,
-        accessible: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    ) {
+    public init(service: String = defaultService, account: String = defaultAccount) {
         self.service = service
         self.account = account
-        self.accessible = accessible
     }
 
     public func readKey() throws -> Data? {
@@ -52,7 +50,6 @@ public struct KeychainKeyStore: KeyStore {
     public func writeKey(_ key: Data) throws {
         var newItem = baseQuery
         newItem[kSecValueData] = key
-        newItem[kSecAttrAccessible] = accessible
         newItem[kSecAttrLabel] = "Recall database key"
 
         let status = SecItemAdd(newItem as CFDictionary, nil)

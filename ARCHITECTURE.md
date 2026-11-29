@@ -77,7 +77,7 @@ The menu bar app and the `recall` CLI both need the key. macOS decides who may r
 - A free Apple ID is enough for an Apple Development certificate (Xcode, Settings, Accounts, Manage Certificates). Without one the script signs ad hoc and prints a warning, and the Keychain asks for your password after every rebuild.
 - `swift run recall` and `swift test` run unsigned debug binaries. Tests use `InMemoryKeyStore`, so they never touch the Keychain. Running `swift run recall search ...` against the real data does read the Keychain, and macOS asks for your password because that binary is not on the access list. Use `build/Recall.app/Contents/MacOS/recall` instead.
 - The newer "data protection" keychain (`kSecUseDataProtectionKeychain`) shares items through keychain access groups instead. Those need a `keychain-access-groups` entitlement with an Apple team ID, which means a paid developer account and provisioning profiles. That rules it out for a free project.
-- The `accessible` setting is "after first unlock, this device only", so capture keeps working while the screen is locked and the key never syncs to iCloud or goes into a backup.
+- Because the item is in the file-based login keychain, `kSecAttrAccessible` does nothing there, so we do not set it. The item never syncs to iCloud. It does sit in `~/Library/Keychains/login.keychain-db`, an ordinary file that Time Machine backs up, encrypted with your login password. Someone with your backup and your login password could read the key, and with it the backed up `recall.db`.
 
 ### RecallScreen
 
