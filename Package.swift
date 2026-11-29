@@ -16,6 +16,9 @@ let package = Package(
         // SQLite with every page encrypted. Ships as a prebuilt framework, so
         // nobody has to install SQLCipher with Homebrew. See DECISIONS.md.
         .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.20.0"),
+        // Runs open embedding models from Hugging Face on CoreML's MLTensor.
+        // Models download on first use, never at build time. See DECISIONS.md.
+        .package(url: "https://github.com/jkrukowski/swift-embeddings.git", exact: "0.1.1"),
     ],
     targets: [
         // Plain models and rules. No screen capture, no database.
@@ -37,10 +40,21 @@ let package = Package(
         // Milestone 2: audio capture and transcription. Saves through RecallStorage.
         .target(name: "RecallAudio", dependencies: ["RecallCore", "RecallStorage"]),
 
+        // Meaning search: turns text into vectors with a local model.
+        .target(
+            name: "RecallEmbeddings",
+            dependencies: [
+                "RecallCore",
+                .product(name: "Embeddings", package: "swift-embeddings"),
+            ]
+        ),
+
         // Glue shared by the app and the CLI.
         .target(
             name: "RecallKit",
-            dependencies: ["RecallCore", "RecallStorage", "RecallScreen", "RecallAudio"]
+            dependencies: [
+                "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio", "RecallEmbeddings",
+            ]
         ),
 
         // Milestone 2: localhost REST and MCP server. It sits on top of
@@ -73,10 +87,12 @@ let package = Package(
             name: "RecallAudioTests",
             dependencies: ["RecallAudio", "RecallCore", "RecallStorage"]
         ),
+        .testTarget(name: "RecallEmbeddingsTests", dependencies: ["RecallEmbeddings"]),
         .testTarget(
             name: "RecallKitTests",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio",
+                "RecallEmbeddings",
             ]
         ),
         .testTarget(
