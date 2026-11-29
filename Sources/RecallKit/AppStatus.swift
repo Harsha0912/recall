@@ -19,7 +19,8 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var version: String
     public var accessibilityTrusted: Bool
     public var state: State
-    /// The error text when `state` is `error`.
+    /// The error text when `state` is `error`, or why the app paused itself
+    /// (such as "screen locked") when `state` is `paused`.
     public var message: String?
     public var lastCaptureAt: Date?
     public var writtenAt: Date
@@ -29,6 +30,12 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var microphone: PermissionState?
     /// One "Name: status" line per capture source (see `LiveSources`).
     public var sources: [String]?
+    /// When a timed pause from the menu ends. Nil for an open-ended pause.
+    public var pausedUntil: Date?
+    /// The last retention run, as one line (see `RetentionReport.summary`).
+    public var retention: String?
+    /// One "Action: keys" line per global hot key, or why it is missing.
+    public var hotKeys: [String]?
 
     public init(
         pid: Int32,
@@ -40,7 +47,10 @@ public struct AppStatus: Codable, Equatable, Sendable {
         writtenAt: Date,
         screenRecording: PermissionState? = nil,
         microphone: PermissionState? = nil,
-        sources: [String]? = nil
+        sources: [String]? = nil,
+        pausedUntil: Date? = nil,
+        retention: String? = nil,
+        hotKeys: [String]? = nil
     ) {
         self.pid = pid
         self.version = version
@@ -52,6 +62,9 @@ public struct AppStatus: Codable, Equatable, Sendable {
         self.screenRecording = screenRecording
         self.microphone = microphone
         self.sources = sources
+        self.pausedUntil = pausedUntil
+        self.retention = retention
+        self.hotKeys = hotKeys
     }
 
     /// The app rewrites the file at least this often while it runs.
