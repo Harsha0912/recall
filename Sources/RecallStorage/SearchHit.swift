@@ -9,4 +9,9 @@ public struct SearchHit: Equatable, Sendable {
     /// A few words around the match. Matching words sit between
     /// `MomentStore.highlightStart` and `MomentStore.highlightEnd`.
     public var snippet: String
+
+    public init(moment: Moment, snippet: String) {
+        self.moment = moment
+        self.snippet = snippet
+    }
 }
