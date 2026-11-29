@@ -34,12 +34,25 @@ public enum SinceParser {
         return now.addingTimeInterval(-amount * seconds)
     }
 
+    /// Reads `YYYY-MM-DD` strictly. `2026-02-31` is an error, not March 3rd.
+    ///
+    /// A date formatter rolls impossible days over into the next month, so we
+    /// build the date from its parts and check that the parts come back the same.
     private static func calendarDate(from input: String, _ calendar: Calendar) -> Date? {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: input)
+        let parts = input.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+            let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+        else {
+            return nil
+        }
+        let wanted = DateComponents(year: year, month: month, day: day)
+        guard let date = calendar.date(from: wanted) else {
+            return nil
+        }
+        let back = calendar.dateComponents([.year, .month, .day], from: date)
+        guard back.year == year, back.month == month, back.day == day else {
+            return nil
+        }
+        return date
     }
 }

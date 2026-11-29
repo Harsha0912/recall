@@ -33,7 +33,12 @@ struct SearchCommand: ParsableCommand {
             }
             return date
         }
-        let store = try MomentStore.open(in: data.directory)
+        // On a Mac that never recorded, say so instead of creating a folder,
+        // a database and a Keychain key just to search an empty file.
+        guard let store = try MomentStore.openExisting(in: data.directory) else {
+            print(json ? "[]" : "No recordings yet.")
+            return
+        }
         let hits = try store.search(
             words.joined(separator: " "),
             limit: limit,

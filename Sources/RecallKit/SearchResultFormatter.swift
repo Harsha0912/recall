@@ -29,7 +29,9 @@ public enum SearchResultFormatter {
     }
 
     /// A JSON array, for scripts and other tools. Times are ISO 8601 in UTC.
+    /// No hits prints `[]`, so a script can always parse the output.
     public static func json(_ hits: [SearchHit]) throws -> String {
+        guard !hits.isEmpty else { return "[]" }
         let rows = hits.map { hit in
             JSONRow(
                 id: hit.moment.id.uuidString,

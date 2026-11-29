@@ -58,6 +58,15 @@ private var utcCalendar: Calendar {
     #expect(SinceParser.date(from: "-2h") == nil)
 }
 
+@Test(arguments: ["2026-02-31", "2026-13-01", "2026-00-10", "2026-2-3", "26-11-28", "2026-11-28x"])
+func sinceParserRejectsImpossibleDates(text: String) {
+    #expect(SinceParser.date(from: text, calendar: utcCalendar) == nil)
+}
+
+@Test func sinceParserAcceptsLeapDay() {
+    #expect(SinceParser.date(from: "2028-02-29", calendar: utcCalendar) != nil)
+}
+
 // MARK: - SearchResultFormatter
 
 private func hit(url: String?) -> SearchHit {
@@ -91,6 +100,10 @@ private func hit(url: String?) -> SearchHit {
     let utc = TimeZone(identifier: "UTC") ?? .current
     #expect(!SearchResultFormatter.text([hit(url: nil)], timeZone: utc).contains("http"))
     #expect(SearchResultFormatter.text([]) == "No matches.")
+}
+
+@Test func jsonOutputIsAnEmptyArrayWhenNothingMatches() throws {
+    #expect(try SearchResultFormatter.json([]) == "[]")
 }
 
 @Test func jsonOutputHasOneObjectPerHit() throws {
