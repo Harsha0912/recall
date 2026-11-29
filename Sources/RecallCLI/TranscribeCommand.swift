@@ -93,6 +93,24 @@ struct TranscribeCommand: AsyncParsableCommand {
     private func transcribe(_ url: URL, with transcriber: FileTranscriber) async throws {
         let samples = try AudioFileReader.samples(from: url)
         let startedAt = Self.recordingStart(of: url)
+        let records = try await ModelOutputGuard.run {
+            try await transcribeSamples(samples, startedAt: startedAt, with: transcriber)
+        }
+        if json {
+            print(try TranscriptFormatter.json(records))
+        } else {
+            print(TranscriptFormatter.fileText(records, fileStart: startedAt))
+        }
+        if save {
+            print("Saved \(records.count) segments.")
+        }
+    }
+
+    private func transcribeSamples(
+        _ samples: [Float],
+        startedAt: Date,
+        with transcriber: FileTranscriber
+    ) async throws -> [TranscriptRecord] {
         let records: [TranscriptRecord]
         if let chunkSeconds {
             // The pipeline always saves. Without --save it saves into a
@@ -123,14 +141,7 @@ struct TranscribeCommand: AsyncParsableCommand {
                     )
             }
         }
-        if json {
-            print(try TranscriptFormatter.json(records))
-        } else {
-            print(TranscriptFormatter.fileText(records, fileStart: startedAt))
-        }
-        if save {
-            print("Saved \(records.count) segments.")
-        }
+        return records
     }
 
     private func transcribePending(
@@ -152,8 +163,10 @@ struct TranscribeCommand: AsyncParsableCommand {
                 )
             )
         )
-        await pipeline.catchUp()
-        await pipeline.waitUntilIdle()
+        try await ModelOutputGuard.run {
+            await pipeline.catchUp()
+            await pipeline.waitUntilIdle()
+        }
         let counts = await pipeline.counts()
         print("Transcribed \(counts.caughtUp) waiting audio segments.")
         if counts.emptyWithSound > 0 {

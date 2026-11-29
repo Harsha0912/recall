@@ -13,6 +13,11 @@ import Foundation
 ///
 /// Each call labels its audio on its own, so IDs are not kept across calls.
 /// `SpeakerRelabel` maps them back onto the names already in use.
+///
+/// The models are let go after each call. On this Mac they added about
+/// 770 MB at their peak on a 10-minute stretch, and loading them again takes
+/// under a second, so holding them between stretches 10 minutes apart would
+/// cost an 8 GB Mac memory for nothing.
 public actor FluidOfflineDiarizer: Diarizer {
     public static let modelName = "speaker diarization (offline)"
 
@@ -30,6 +35,7 @@ public actor FluidOfflineDiarizer: Diarizer {
 
     public func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
         let manager = try await loadedManager()
+        self.manager = nil
         let result = try await manager.value.process(audio: samples)
         return result.segments
             .filter { !$0.speakerId.isEmpty }

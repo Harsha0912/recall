@@ -48,3 +48,39 @@ struct LiveTranscriptionTests {
             .filter { !$0.isEmpty }
     }
 }
+
+/// Prints how much memory the offline diarizer holds while it runs and after
+/// it lets its models go. Off by default, like the tests above.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["RECALL_LIVE_ASR"] == "1"))
+struct LiveDiarizerMemoryTests {
+    @Test func theOfflineDiarizerGivesItsMemoryBack() async throws {
+        let audio = URL(
+            fileURLWithPath: ProcessInfo.processInfo.environment["RECALL_LIVE_ASR_FILE"]
+                ?? "../bench/bench/.cache/clips/ami_60s.wav"
+        )
+        let samples = try AudioFileReader.samples(from: audio)
+        let diarizer = SpeechModels.offlineDiarizer()
+        let before = footprintMegabytes()
+
+        _ = try await diarizer.speakerTurns(samples: samples)
+        let afterFirst = footprintMegabytes()
+        _ = try await diarizer.speakerTurns(samples: samples)
+        let afterSecond = footprintMegabytes()
+
+        print(
+            "footprint MB before \(before), after one run \(afterFirst), after two \(afterSecond)"
+        )
+        // A second run must not add a second copy of the models.
+        #expect(afterSecond - afterFirst < 200)
+    }
+
+    private func footprintMegabytes() -> Int {
+        var info = rusage_info_v4()
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
+            }
+        }
+        return status == 0 ? Int(info.ri_phys_footprint / 1_048_576) : -1
+    }
+}
