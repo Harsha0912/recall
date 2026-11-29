@@ -58,3 +58,49 @@ private let reader = BrowserURLReader()
     #expect(BrowserURLReader.isBrowser(bundleID: "org.mozilla.firefox"))
     #expect(!BrowserURLReader.isBrowser(bundleID: "com.tinyspeck.slackmacgap"))
 }
+
+/// A window whose web area sits after `fillerCount` plain elements.
+private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
+    let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
+    let webArea = FakeNode(role: "AXWebArea", url: "https://example.com/")
+    return FakeNode(role: "AXWindow", children: filler + [webArea])
+}
+
+@Test func stopsSearchingAfterMaxNodes() {
+    var limited = BrowserURLReader()
+    limited.maxNodes = 50
+    #expect(limited.url(in: windowWithWebAreaAfter(10)) == "https://example.com/")
+    #expect(limited.url(in: windowWithWebAreaAfter(100)) == nil)
+}
+
+@Test func stopsSearchingWhenTimeRunsOut() {
+    var limited = BrowserURLReader()
+    limited.maxDuration = .milliseconds(35)
+    // Moves 10 ms per read: one read sets the deadline, then one per element,
+    // so only the window and two children are visited.
+    limited.now = SteppingClock().tick
+    #expect(limited.url(in: windowWithWebAreaAfter(1)) == "https://example.com/")
+    limited.now = SteppingClock().tick
+    #expect(limited.url(in: windowWithWebAreaAfter(5)) == nil)
+}
+
+/// A clock that moves forward 10 milliseconds every time it is read.
+private final class SteppingClock: @unchecked Sendable {
+    private var current = ContinuousClock.now
+
+    @Sendable func tick() -> ContinuousClock.Instant {
+        current += .milliseconds(10)
+        return current
+    }
+}
+
+@Test func webAreaWinsOverAnAddressBarFoundEarlier() {
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "typed.example",
+        label: "Address and search bar"
+    )
+    let webArea = FakeNode(role: "AXWebArea", url: "https://real.example/")
+    let window = FakeNode(role: "AXWindow", children: [addressBar, .group([webArea])])
+    #expect(reader.url(in: window) == "https://real.example/")
+}

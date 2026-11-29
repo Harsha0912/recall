@@ -3,8 +3,7 @@ import Foundation
 
 /// Somewhere safe to keep the database encryption key.
 ///
-/// The real app uses the macOS Keychain (`KeychainKeyStore`, coming in the
-/// storage branch). Tests use `InMemoryKeyStore` so they never touch the
+/// The real app uses the macOS Keychain (`KeychainKeyStore`). Tests use `InMemoryKeyStore` so they never touch the
 /// Keychain of the person running them.
 public protocol KeyStore {
     /// Returns the saved key, or nil if there is none yet.

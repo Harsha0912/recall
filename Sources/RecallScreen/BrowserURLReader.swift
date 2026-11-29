@@ -34,37 +34,58 @@ public struct BrowserURLReader: Sendable {
 
     /// How many elements we look at while searching for the page or the
     /// address bar. The page is usually a few levels below the window.
-    var maxNodes = 2000
+    public var maxNodes = 2000
+    /// How long the search may take. Each element read is a message to the
+    /// browser, so a huge page or a frozen browser must not stall capture.
+    public var maxDuration: Duration = .milliseconds(200)
+    /// Returns the current time. Tests pass a fake clock to test the deadline.
+    var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
 
     public init() {}
 
+    /// Bundle IDs ignore case on macOS, so `com.Google.Chrome` counts too.
     public static func isBrowser(bundleID: String) -> Bool {
-        browserBundleIDs.contains(bundleID)
+        let wanted = bundleID.lowercased()
+        return browserBundleIDs.contains { $0.lowercased() == wanted }
     }
 
     /// The address of the page in `window`, or nil if we cannot find one.
     ///
     /// We try three places, from most to least exact: the window's document,
-    /// the web area inside it, and the text in the address bar.
+    /// the web area inside it, and the text in the address bar. The web area
+    /// and the address bar are found in one walk, which stops at the first
+    /// web area with an address, after `maxNodes` elements, or at `maxDuration`.
     public func url<Node: AccessibilityNode>(in window: Node) -> String? {
         if let address = webAddress(window.document) {
             return address
         }
-        let webArea = window.firstNode(maxNodes: maxNodes) { node in
-            node.role == AccessibilityRole.webArea && webAddress(node.url) != nil
+        let deadline = now() + maxDuration
+        var queue = [window]
+        var next = 0
+        var addressBar: Node?
+        while next < queue.count && next < maxNodes && now() < deadline {
+            let node = queue[next]
+            next += 1
+            if node.isSecureTextField {
+                continue
+            }
+            if node.role == AccessibilityRole.webArea, let address = webAddress(node.url) {
+                return address
+            }
+            if addressBar == nil && isAddressBar(node) {
+                addressBar = node
+            }
+            queue.append(contentsOf: node.children)
         }
-        if let address = webAddress(webArea?.url) {
-            return address
-        }
-        return addressBarText(in: window)
+        return addressBar.flatMap(addressBarText)
     }
 
-    private func addressBarText<Node: AccessibilityNode>(in window: Node) -> String? {
-        let addressBar = window.firstNode(maxNodes: maxNodes) { node in
-            node.role == AccessibilityRole.textField
-                && Self.addressBarLabels.contains(node.label ?? "")
-        }
-        guard let text = addressBar?.value, !text.isEmpty, !text.contains(" ") else {
+    private func isAddressBar<Node: AccessibilityNode>(_ node: Node) -> Bool {
+        node.role == AccessibilityRole.textField && Self.addressBarLabels.contains(node.label ?? "")
+    }
+
+    private func addressBarText<Node: AccessibilityNode>(_ addressBar: Node) -> String? {
+        guard let text = addressBar.value, !text.isEmpty, !text.contains(" ") else {
             return nil
         }
         // Browsers often hide the scheme in the address bar ("github.com/...").

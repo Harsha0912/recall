@@ -9,4 +9,7 @@ public enum ExclusionReason: Equatable, Sendable {
     case privateWindow
     /// The page is on a blocked website. Holds the list entry that matched.
     case blockedHost(String)
+    /// A browser is in front, but we could not read the page address, so we
+    /// cannot tell whether the site is blocked. We skip it to be safe.
+    case browserURLUnavailable
 }

@@ -6,36 +6,105 @@ It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/sc
 
 ## Status
 
-Early. This is the foundation: the package layout, the shared types, docs and CI. Recall does not capture anything yet.
+Early. Milestone 1 works end to end on screen text: a menu bar app reads the front window through Accessibility, skips excluded apps and private windows, masks secrets, saves to an encrypted database, and `recall search` finds it again. The menu is bare and there is no search window yet.
 
-Milestone 1 is screen text: capture, redaction, an encrypted database and search. Milestone 2 adds audio, transcription and a local API.
+Milestone 2 adds audio, transcription and a local API.
 
-## Install
+## Build from source
 
-Not ready yet. Once there is a release, you will download `Recall.app`, drag it to Applications and grant Accessibility permission when asked.
-
-To build from source today you need macOS 14 or newer on Apple Silicon and Xcode 16 or newer:
+You need macOS 14 or newer on Apple Silicon and Xcode 16 or newer.
 
 ```sh
 git clone https://github.com/Harsha0912/recall.git
 cd recall
-swift build
-swift run recall --help
+scripts/build-app.sh
 ```
 
-## Uninstall
+That builds `build/Recall.app` with the `recall` command inside it, and code signs both.
 
-To be written. It will cover quitting the app, deleting `Recall.app`, deleting `~/Recall` and removing the Keychain entry.
+### Why the signing step matters
+
+macOS remembers two things about Recall: the Accessibility switch, and which programs may read the database key in your Keychain. It recognises Recall by its code signature, not by where the file sits. The script signs with your "Apple Development" certificate, and that signature stays the same every time you rebuild, so both grants keep working.
+
+If you have no such certificate, the script signs "ad hoc" and prints a warning. Then every rebuild looks like a brand new app: the Keychain asks for your password and the Accessibility switch has to be turned off and on again. To get a free certificate, open Xcode, go to Settings, Accounts, sign in with your Apple ID, then Manage Certificates, +, Apple Development. To pick a different certificate, set `RECALL_SIGN_IDENTITY` to its name or hash before running the script.
+
+## Start recording
+
+1. Run `open build/Recall.app`. A clock icon appears in the menu bar.
+2. The first time, macOS asks for the Accessibility permission. Open System Settings, Privacy & Security, Accessibility, and turn on Recall. If Recall is not in the list, click +, pick `build/Recall.app`, and turn it on.
+3. Click the menu bar icon. It should say "Recording" and count the moments saved.
+
+The app checks the screen every 2 seconds and only saves when something changed.
+
+## Search
+
+Put the CLI on your PATH once:
+
+```sh
+mkdir -p ~/.local/bin
+ln -sf "$PWD/build/Recall.app/Contents/MacOS/recall" ~/.local/bin/recall
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # then open a new terminal
+```
+
+```sh
+recall search budget                      # every word must match
+recall search 'meet*' --app Safari        # * matches the start of a word; quote it in zsh
+recall search invoice --since 2h --limit 5
+recall search invoice --since yesterday --json
+recall search github.com                  # punctuation inside a word is fine
+recall status                             # data folder, moment count, what the app is doing
+recall permissions                        # how to grant Accessibility
+```
+
+`--since` takes `30m`, `2h`, `3d`, `today`, `yesterday` or a date like `2026-11-28`. An impossible date such as `2026-02-31` is an error.
+
+Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
+
+`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including whether it has Accessibility. "This terminal" is the permission of the terminal you typed the command in, which is what `recall capture` uses.
+
+You can also capture from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
+
+Use the `recall` inside `build/Recall.app`, not `swift run recall`. The `swift run` copy is not signed like the app, so the Keychain asks for your password before it can open the database.
+
+## Skip your own apps and sites
+
+Recall already skips password managers and a short list of banks and health sites. To add your own, create `config.json` in the data folder. `recall config path` prints where it goes.
+
+```json
+{
+  "excludedBundleIDs": ["com.example.MyBankApp"],
+  "excludedHosts": ["mycreditunion.org", "myclinic.example"],
+  "captureIntervalSeconds": 2
+}
+```
+
+Every key is optional. Apps and sites are added to the defaults, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`. Quit and reopen Recall after editing.
+
+Run `recall config show` to see the full list in effect. If the file has a typo or an unknown key, Recall stops with an error naming the file instead of ignoring it.
 
 ## Pause recording
 
-To be written. The plan is a Pause item in the menu bar menu and a `recall pause` command.
+Quit Recall from its menu (Quit Recall). Nothing is captured while it is not running. Start it again with `open build/Recall.app`. A real Pause item comes later.
 
 ## Where your data lives
 
-Everything will go in `~/Recall`. The plan is a SQLCipher-encrypted database with its key in your macOS Keychain. Nothing leaves your Mac.
+Everything is in `~/Recall/recall.db`, a SQLCipher database. Every page of the file is encrypted with a random 256-bit key. The key is in your login Keychain as "Recall database key" (service `io.github.harsha0912.recall`, account `database-key`). Nothing is sent anywhere. The folder is readable by you only, and so are the database files.
 
-Recall will skip password managers and private browser windows, and mask card numbers, API keys and passwords before saving. ARCHITECTURE.md shows the order these steps run in.
+One catch about backups: the login keychain is an ordinary file, and Time Machine backs it up, encrypted with your login password. So a Time Machine backup holds both `recall.db` and its key, and someone with the backup and your login password could read your history.
+
+If the database exists but the key is gone, Recall stops with an error instead of making a new key, because a new key can never open the old file.
+
+Before saving, Recall skips password managers, private browser windows and a short list of banking and health sites, and it masks card numbers, API keys, private keys and passwords as `[REDACTED:card]` and so on. ARCHITECTURE.md shows the order these steps run in.
+
+To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI.
+
+## Uninstall
+
+1. Quit Recall from its menu.
+2. Delete `build/Recall.app`, or wherever you moved it, and the `recall` link if you made one.
+3. Delete your history: `rm -rf ~/Recall`.
+4. Delete the key: open Keychain Access, search for "Recall database key", and delete it. Or run `security delete-generic-password -s io.github.harsha0912.recall -a database-key`. Without the key, an old database can never be opened again, so delete both together.
+5. In System Settings, Privacy & Security, Accessibility, select Recall and click the minus button.
 
 ## Benchmarks
 
@@ -49,8 +118,13 @@ Numbers will go here once there is something to measure.
 ## Known limits
 
 - Apple Silicon only. Intel Macs are not supported.
-- Private window detection reads the window title. A browser that does not put "Private" or "Incognito" in the title will not be caught. Add that browser's bundle ID to the exclusion list instead.
-- No capture yet. See Status.
+- Private window detection reads the window title only. It catches "Private Browsing", "Incognito" and "InPrivate". Safari's own strings suggest it adds "Private Browsing" to the title, but nobody has opened a Safari or Brave private window to check. A private window without those words in its title is recorded. If you use one, add that browser's bundle ID to `excludedBundleIDs` in `config.json`.
+- When a browser is in front and Recall cannot read the page address, it skips the page instead of saving it, because it cannot check the blocked sites. New tabs, settings pages and some browsers we have not tested are skipped this way.
+- The redactor works on text. It catches common secrets (cards, API keys, private keys, passwords, tokens in URLs) but not every format, and it masks a little too much sometimes, such as a word after "password is".
+- When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
+- No OCR yet. Apps that do not expose their text to Accessibility are saved with only their window title.
+- No Pause item and no search window yet. Quit the app to pause.
+- No visual record yet. Milestone 2 plans to keep the screen's pixels next to the text (issue #22). When it lands, a secret that shows on screen in an app that is not excluded will be in the video, because text redaction cannot scrub pixels.
 
 ## Contributing
 
