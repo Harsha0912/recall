@@ -11,7 +11,7 @@ import RecallStorage
 public struct RecallQueries: Sendable {
     let database: RecallDatabase
     let searcher: any SearchProviding
-    let control: RecordingControl
+    let recordingControl: RecordingControl
     let dataDirectory: URL
 
     public init(
@@ -22,7 +22,7 @@ public struct RecallQueries: Sendable {
     ) {
         self.database = database
         self.searcher = searcher
-        self.control = control
+        self.recordingControl = control
         self.dataDirectory = dataDirectory
     }
 
@@ -111,7 +111,7 @@ public struct RecallQueries: Sendable {
     public func control(body: Data) throws -> RecordingState {
         let change = try ControlChange.decode(body)
         do {
-            return try control.update { state in
+            return try recordingControl.update { state in
                 if let paused = change.paused { state.paused = paused }
                 if let callMode = change.callMode { state.callMode = callMode }
             }

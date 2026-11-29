@@ -149,7 +149,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
 
     #expect(status == 200)
     #expect(json?["paused"] as? Bool == true)
-    let saved = try test.queries.control.read()
+    let saved = try test.queries.recordingControl.read()
     #expect(saved.paused && saved.callMode)
 }
 
@@ -166,7 +166,7 @@ func badControlBodiesAre400s(body: String) async throws {
     )
 
     #expect(status == 400)
-    #expect(try test.queries.control.read().paused == false)
+    #expect(try test.queries.recordingControl.read().paused == false)
 }
 
 @Test func wrongMethodsAndUnknownPathsAreClear() async throws {

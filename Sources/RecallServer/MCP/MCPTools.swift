@@ -63,7 +63,10 @@ struct MCPTools: Sendable {
             "Find moments of screen text and speech by words. Best matches first.",
             properties: [
                 "q": text("The words to look for. Every word must match."),
-                "mode": choice("keyword finds the exact words.", ["keyword", "meaning"]),
+                "mode": choice(
+                    "keyword (the default) finds the exact words. meaning needs meaning search.",
+                    SearchMode.allCases.map(\.rawValue)
+                ),
                 "kind": choice("screen, audio, or all (the default).", ["screen", "audio", "all"]),
                 "app": text("Only screen text from this app, by name or bundle ID."),
                 "speaker": text("Only speech with this speaker label."),
