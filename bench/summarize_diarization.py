@@ -101,7 +101,11 @@ def main() -> None:
         "it includes loading the models. RTF without load is an estimate that "
         "takes loading out (see README.md). Peak footprint counts GPU memory "
         "that RSS misses, but neither counts Neural Engine memory held by the "
-        "system.\n\n"
+        "system. sherpa-onnx-wespeaker uses the clustering threshold that "
+        "tune_sherpa.py picked on a different meeting (AMI ES2002a). "
+        "sherpa-onnx-wespeaker-oracle is told the real number of speakers, "
+        "which Recall will never know, so it is a reference, not a "
+        "comparable result.\n\n"
     )
     text = note + table + "\n" + different_output_note(rows, "speaker turns")
     (results_dir / "diarization.md").write_text(text)

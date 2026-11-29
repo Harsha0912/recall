@@ -36,6 +36,11 @@ HOW_TO_READ = """\
   the system holds.
 - WER in overlap is the error rate on words said while someone else was
   talking. Most of every engine's deletions are there.
+- The chunked table is closest to what Recall does live: the model stays
+  loaded and gets the audio a chunk at a time. Latency is the wait from the
+  end of a chunk to its text.
+- The LibriSpeech clip is one person reading clearly. The AMI clip is four
+  people talking over each other. Real recordings sit somewhere between.
 - Tier says which Recall setting an engine is a candidate for. Light means
   an 8 GB MacBook Air. Heavy means a Mac with plenty of memory.
 - Results come from one machine and one 10 minute meeting. Treat small gaps
@@ -65,6 +70,7 @@ def main() -> None:
         f"{run_conditions()}\n\n"
         + section("Speech to text", "asr.md", "./run_asr.sh")
         + section("Who spoke when (diarization)", "diarization.md", "./run_diarization.sh")
+        + section("sherpa-onnx threshold sweep", "sherpa_threshold_sweep.md", "uv run python tune_sherpa.py")
         + HOW_TO_READ
     )
     RESULTS_DIR.mkdir(exist_ok=True)

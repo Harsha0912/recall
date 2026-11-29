@@ -17,8 +17,16 @@ cd "$bench_dir"
 # One line per diarizer: id | runner script | setting | runs on
 # Every diarizer is small and fast, so smoke mode runs all of them on the
 # short clip instead of picking a subset.
+#
+# sherpa-onnx's clustering threshold of 1.0 comes from tune_sherpa.py, which
+# picked it on a different AMI meeting (ES2002a), never on the scored clip.
+# The "oracle" row is told the real number of speakers. Recall will never
+# know that, so that row only shows how good the clustering could get.
+# Diarization runs on AMI only. The LibriSpeech clip has one person reading
+# at a time with pauses we added, so there is no "who spoke when" to get wrong.
 DIARIZERS=(
-  "sherpa-onnx-wespeaker|sherpa_onnx.sh|wespeaker_en_voxceleb_resnet34_LM.onnx|CPU (ONNX Runtime)"
+  "sherpa-onnx-wespeaker|sherpa_onnx.sh|threshold=1.0|CPU (ONNX Runtime)"
+  "sherpa-onnx-wespeaker-oracle|sherpa_onnx.sh|speakers=4|CPU (ONNX Runtime)"
   "fluidaudio-offline|fluidaudio.sh|offline|Neural Engine (CoreML)"
   "fluidaudio-streaming|fluidaudio.sh|streaming|Neural Engine (CoreML)"
 )
