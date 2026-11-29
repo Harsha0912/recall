@@ -7,6 +7,7 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
     case wrongType
     case intervalTooShort(Double)
     case outOfRange(key: String, value: String, allowed: String)
+    case invalidHotKey(key: String, value: String)
 
     public var description: String {
         switch self {
@@ -20,12 +21,17 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
         case .wrongType:
             return "excludedBundleIDs and excludedHosts must be lists of strings, "
                 + "captureIntervalSeconds a number, transcriptionTier one of auto, light "
-                + "or heavy, and visualRecord and audio objects of numbers and true or false."
+                + "or heavy, visualRecord and audio objects of numbers and true or false, and "
+                + "hotKeys an object of strings."
         case .intervalTooShort(let seconds):
             return "captureIntervalSeconds is \(seconds); it must be at least "
                 + "\(UserSettings.minimumCaptureInterval)."
         case .outOfRange(let key, let value, let allowed):
             return "\(key) is \(value); it must be from \(allowed)."
+        case .invalidHotKey(let key, let value):
+            return "\(key) is \"\(value)\"; write it like \"ctrl+opt+cmd+R\" (one letter or "
+                + "digit, at least one of ctrl, opt or cmd, and not the same as the other "
+                + "hot key), or \"\" to turn it off."
         }
     }
 }

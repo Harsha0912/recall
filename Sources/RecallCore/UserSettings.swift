@@ -11,7 +11,8 @@ import Foundation
 ///       "captureIntervalSeconds": 5,
 ///       "transcriptionTier": "light",
 ///       "visualRecord": {"enabled": true, "retentionDays": 7},
-///       "audio": {"retentionDays": 30}
+///       "audio": {"retentionDays": 30},
+///       "hotKeys": {"pause": "ctrl+opt+cmd+R"}
 ///     }
 public struct UserSettings: Equatable, Codable, Sendable {
     /// The file name inside the data folder.
@@ -26,6 +27,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var transcriptionTier: TranscriptionTier?
     public var visualRecord: VisualRecordSettings?
     public var audio: AudioSettings?
+    public var hotKeys: HotKeySettings?
 
     public init(
         excludedBundleIDs: [String] = [],
@@ -33,7 +35,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         captureIntervalSeconds: Double? = nil,
         transcriptionTier: TranscriptionTier? = nil,
         visualRecord: VisualRecordSettings? = nil,
-        audio: AudioSettings? = nil
+        audio: AudioSettings? = nil,
+        hotKeys: HotKeySettings? = nil
     ) {
         self.excludedBundleIDs = excludedBundleIDs
         self.excludedHosts = excludedHosts
@@ -41,6 +44,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         self.transcriptionTier = transcriptionTier
         self.visualRecord = visualRecord
         self.audio = audio
+        self.hotKeys = hotKeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +65,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
             forKey: .visualRecord
         )
         audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio)
+        hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
     }
 
     /// Reads settings from the bytes of a `config.json` file.
@@ -86,6 +91,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         if let audio = fields[CodingKeys.audio.rawValue] as? [String: Any] {
             let allowed = AudioSettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(audio, allowed: allowed, prefix: "audio.")
+        }
+        if let hotKeys = fields[CodingKeys.hotKeys.rawValue] as? [String: Any] {
+            let allowed = HotKeySettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(hotKeys, allowed: allowed, prefix: "hotKeys.")
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
@@ -133,6 +142,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
             )
             result.audio = audio
         }
+        if let hotKeys {
+            try hotKeys.check()
+            result.hotKeys = hotKeys
+        }
         return result
     }
 
@@ -175,5 +188,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case transcriptionTier
         case visualRecord
         case audio
+        case hotKeys
     }
 }
