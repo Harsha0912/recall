@@ -53,9 +53,16 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         guard Self.isTrusted else {
             throw ReadError.notTrusted
         }
-        guard let app = NSWorkspace.shared.frontmostApplication,
-            let bundleID = app.bundleIdentifier
-        else {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            return nil
+        }
+        return snapshot(of: app)
+    }
+
+    /// Reads the focused window of `app`. Split out from `snapshot()` so the
+    /// live test can read a browser that is not in front.
+    func snapshot(of app: NSRunningApplication) -> ScreenSnapshot? {
+        guard let bundleID = app.bundleIdentifier else {
             return nil
         }
 
