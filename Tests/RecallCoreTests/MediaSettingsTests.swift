@@ -15,6 +15,9 @@ private func config(from json: String) throws -> RecallConfig {
     #expect(TierDefaults.light.maxFramesPerSecond == 0.5)
     #expect(TierDefaults.light.videoRetentionDays == 7)
     #expect(TierDefaults.light.audioRetentionDays == 30)
+    // The offline relabel pass peaked near 1.1 GB, so the 8 GB tier skips it.
+    #expect(TierDefaults.heavy.relabelsSpeakers)
+    #expect(!TierDefaults.light.relabelsSpeakers)
 }
 
 @Test func noSettingsGiveTheTierDefaultsAndTextForever() {
@@ -70,5 +73,27 @@ func badMediaSettingsAreClearErrors(json: String, expectedText: String) {
         #expect(error.description.contains(expectedText), "\(error.description)")
     } catch {
         Issue.record("unexpected \(error)")
+    }
+}
+
+/// Every section of config.json in one file, as README shows it.
+@Test func oneFileHoldsEverySetting() throws {
+    let config = try config(
+        from: """
+            {"transcriptionTier": "heavy",
+             "audio": {"retentionDays": 20, "multilingual": true},
+             "visualRecord": {"enabled": true, "retentionDays": 5},
+             "hotKeys": {"pause": "ctrl+opt+cmd+P", "callMode": ""},
+             "server": {"enabled": true, "port": 4040}}
+            """
+    )
+
+    #expect(config.transcriptionTier == .heavy)
+    #expect(config.audio.multilingual == true)
+    #expect(config.visualRecord.retentionDays == 5)
+    #expect(config.hotKeys.pause == "ctrl+opt+cmd+P")
+    #expect(config.server.resolvedPort == 4040)
+    #expect(throws: UserSettingsError.self) {
+        try UserSettings.decode(from: Data(#"{"audio": {"multiLingual": true}}"#.utf8))
     }
 }

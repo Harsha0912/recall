@@ -62,13 +62,19 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         systemWorker = makeWorker(for: .system)
     }
 
-    /// The pipeline the app runs: the engine for the context's tier, one
-    /// live FluidAudio diarizer per stream, one shared offline diarizer, and
-    /// the context's database and media files.
+    /// The pipeline the app runs: the engine for the context's tier (v3 when
+    /// `audio.multilingual` is on), one live FluidAudio diarizer per stream,
+    /// one shared offline diarizer when the tier relabels speakers, and the
+    /// context's database and media files.
     public convenience init(context: CaptureContext) {
-        let offline = SpeechModels.offlineDiarizer()
+        let offline =
+            TierDefaults.forTier(context.tier).relabelsSpeakers
+            ? SpeechModels.offlineDiarizer() : nil
         self.init(
-            engine: SpeechModels.engine(for: context.tier),
+            engine: SpeechModels.engine(
+                for: context.tier,
+                multilingual: context.config.audio.multilingual ?? false
+            ),
             makeDiarizer: { _ in SpeechModels.liveDiarizer() },
             makeStretchDiarizer: { _ in offline },
             database: context.database,

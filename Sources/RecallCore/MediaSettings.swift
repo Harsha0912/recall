@@ -32,17 +32,22 @@ public struct VisualRecordSettings: Equatable, Codable, Sendable {
 
 /// The `audio` part of `config.json`.
 ///
-///     "audio": {"retentionDays": 30}
+///     "audio": {"retentionDays": 30, "multilingual": false}
 public struct AudioSettings: Equatable, Codable, Sendable {
     /// Audio files older than this many days are deleted. Their transcripts stay.
     public var retentionDays: Int?
+    /// True runs Parakeet v3, which knows 25 European languages, instead of
+    /// the English-only v2. v2 scored better on English in bench/, so off
+    /// is the default.
+    public var multilingual: Bool?
 
-    public init(retentionDays: Int? = nil) {
+    public init(retentionDays: Int? = nil, multilingual: Bool? = nil) {
         self.retentionDays = retentionDays
+        self.multilingual = multilingual
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case retentionDays
+        case retentionDays, multilingual
     }
 }
 
