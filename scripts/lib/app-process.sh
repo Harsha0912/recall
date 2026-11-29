@@ -47,13 +47,16 @@ quit_app() {
 }
 
 # Opens the Recall.app at this path as a new process. Passes RECALL_DATA_DIR
-# on when it is set, because `open` does not hand the shell's environment to
-# the app.
+# and RECALL_KEYCHAIN_SERVICE on when they are set, because `open` does not
+# hand the shell's environment to the app.
 open_app() {
     local app="$1"
-    if [[ -n "${RECALL_DATA_DIR:-}" ]]; then
-        open -n "$app" --env "RECALL_DATA_DIR=$RECALL_DATA_DIR"
-    else
-        open -n "$app"
-    fi
+    local args=(-n "$app")
+    local name
+    for name in RECALL_DATA_DIR RECALL_KEYCHAIN_SERVICE; do
+        if [[ -n "${!name:-}" ]]; then
+            args+=(--env "$name=${!name}")
+        fi
+    done
+    open "${args[@]}"
 }

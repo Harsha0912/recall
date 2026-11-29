@@ -20,7 +20,25 @@ import Security
 /// password can read the key, and with it a backed up `recall.db`.
 public struct KeychainKeyStore: KeyStore, Sendable {
     /// The service name every Recall program uses. Matches the app's bundle ID.
-    public static let defaultService = "io.github.harsha0912.recall"
+    public static let standardService = "io.github.harsha0912.recall"
+    /// Set this to another service name to test with throwaway keys. The
+    /// app, every `recall` command and `scripts/uninstall.sh` all read it, so
+    /// a test run never creates or reads the real keys.
+    public static let environmentKey = "RECALL_KEYCHAIN_SERVICE"
+
+    /// `RECALL_KEYCHAIN_SERVICE` when it is set, otherwise the standard name.
+    public static var defaultService: String {
+        service(from: ProcessInfo.processInfo.environment)
+    }
+
+    /// The service name for these environment variables. An empty value
+    /// counts as unset.
+    public static func service(from environment: [String: String]) -> String {
+        guard let name = environment[environmentKey], !name.isEmpty else {
+            return standardService
+        }
+        return name
+    }
     /// The account name for the database key item.
     public static let defaultAccount = KeyName.database.rawValue
 

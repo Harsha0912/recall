@@ -32,3 +32,13 @@ func keychainStoreSavesAndReadsBackAKey() throws {
     #expect(try store.readKey() == nil)
     #expect(try store.readKey(named: .media) == media)
 }
+
+@Test func keychainServiceFollowsTheEnvironmentOverride() {
+    #expect(KeychainKeyStore.service(from: [:]) == "io.github.harsha0912.recall")
+    #expect(
+        KeychainKeyStore.service(from: ["RECALL_KEYCHAIN_SERVICE": ""])
+            == "io.github.harsha0912.recall"
+    )
+    let throwaway = ["RECALL_KEYCHAIN_SERVICE": "io.github.harsha0912.recall.test-run"]
+    #expect(KeychainKeyStore.service(from: throwaway) == "io.github.harsha0912.recall.test-run")
+}
