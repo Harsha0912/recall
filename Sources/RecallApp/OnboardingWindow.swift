@@ -70,26 +70,28 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     /// The red close button counts as "Skip for now".
-    func windowWillClose(_ notification: Notification) {
-        save()
+    ///
+    /// AppKit calls this for the close button only, not when the app quits.
+    /// That matters: Screen Recording makes the user quit and reopen Recall,
+    /// and the window must come back afterwards for the remaining steps.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        finish(startRecording: false)
+        return false
     }
 
+    /// Remembers the permissions still missing, so the window only comes back
+    /// for a new one, then closes the window.
     private func finish(startRecording: Bool) {
+        guard let model, let window else { return }
+        model.stopPolling()
+        try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
         if startRecording {
             // A no-op on first launch. If the user had paused, the button
             // says "Start recording", so it resumes.
             _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
         }
-        window?.close()
-    }
-
-    /// Remembers the permissions still missing, so the window only comes back
-    /// for a new one. Runs once per window, when it closes.
-    private func save() {
-        guard let model else { return }
-        model.stopPolling()
-        try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
         self.model = nil
-        window = nil
+        self.window = nil
+        window.close()
     }
 }

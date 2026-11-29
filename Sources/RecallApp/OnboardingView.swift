@@ -58,6 +58,8 @@ struct OnboardingView: View {
             Text("Delete everything: run `scripts/uninstall.sh --delete-data`.")
         }
         .font(.callout)
+        // Wrap long lines instead of cutting them off with "…".
+        .fixedSize(horizontal: false, vertical: true)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))

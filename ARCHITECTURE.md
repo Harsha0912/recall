@@ -222,4 +222,12 @@ Placeholder. The server work describes `LocalServer`, the REST API and the MCP t
 
 ### Milestone 2: Install and start at login
 
-Placeholder. The install work describes installing Recall and starting it at login here.
+The scripts and app pieces that put Recall on a Mac and start it.
+
+- `scripts/install.sh` copies a built Recall.app into `--prefix` (default `~/Applications`) and links `Contents/MacOS/recall` into `--bin-dir` (default `~/.local/bin`). It copies to `Recall.app.new` and swaps, so a failed copy leaves the old app in place.
+- `scripts/uninstall.sh` quits the app, runs the bundled `recall login-item disable`, removes the app and the link, and deletes the data folder and Keychain keys only when asked. `RECALL_DATA_DIR` and `RECALL_KEYCHAIN_SERVICE` point it somewhere else, and `--dry-run` only prints.
+- `scripts/lib/app-process.sh` finds, quits and opens the Recall.app at one exact path. It matches the process by its binary path and quits it by process ID through `NSRunningApplication.terminate`, so a Recall running from another folder is never touched.
+- `LoginItem` (RecallKit) turns Start at login on and off through the `LoginItemService` protocol. `SystemLoginItemService` is the real one on `SMAppService.mainApp`; tests use a fake. Both the menu and `recall login-item` use it.
+- `LoginItemMenuItem.make()` (RecallApp) builds the "Start at login" menu item with its checkmark. The menu bar controls work places it in the menu.
+- The onboarding window is five small files in RecallApp. `OnboardingStep` turns a `PermissionReport` into one row per permission. `OnboardingRecord` decides whether the window opens and saves what was skipped in `onboarding.json`. `OnboardingModel` checks the permissions once a second while the window is open. `OnboardingView` is the SwiftUI layout, and `OnboardingWindow` opens and closes it. `AppDelegate` calls `OnboardingWindow.shared(for:).showIfNeeded()` once at launch.
+- The tests in `Tests/RecallAppTests/InstallScriptTests.swift` run both scripts with `/bin/bash` against a fake Recall.app in a temporary folder, with HOME, the data folder and a fake `security` command all inside it.

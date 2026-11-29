@@ -127,7 +127,9 @@ else
     echo "    Delete them later with: scripts/uninstall.sh --delete-data"
 fi
 
+ours=" $(app_pids "$dest" | tr '\n' ' ') "
 for pid in $(pgrep -f -- "Recall.app/Contents/MacOS/RecallApp( |$)" || true); do
+    [[ "$ours" == *" $pid "* ]] && continue
     echo "Note: another Recall is still running (pid $pid). Quit it from its menu."
 done
 
