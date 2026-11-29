@@ -395,7 +395,62 @@ Placeholder. Decisions about audio capture go here.
 
 ## Milestone 2: Transcription and speaker labels
 
-Placeholder. Decisions about transcription and speaker labels go here.
+### 2026-11-29: Parakeet v2 on both tiers, v3 only when asked
+
+The first plan gave the heavy tier Parakeet v3 for its 25 languages. The chunked benchmark changed that. On 30-second chunks, with the model kept loaded, v2 scored 17.8% word error on the four-person meeting and 3.6% on clean read speech, 0.18 s from the end of a chunk to its text, in 152 MB. v3 scored 18.5% and 3.9%, was worse than v2 in every chunked test, and sometimes returned no text at all for a chunk with speech in it, with no error. So both tiers run v2. `recall transcribe --multilingual` runs v3. The app has no switch for it yet, because that needs a new key in the shared `RecallConfig`, and the contracts branch owns that file.
+
+For a heavy-tier multilingual engine, WhisperKit large-v3-turbo is the better pick: 21.0% and 1.8% in the same test, at 1.32 s a chunk, which is fine for a Mac with memory to spare. It is not built here. It would be one more file in `RecallAudio/Engines` behind `TranscriptionEngine`.
+
+15-second chunks were worse than 30-second ones for every engine, so the pipeline expects chunks of about 30 seconds. The audio capture work cuts near 30 s at a pause.
+
+### 2026-11-29: FluidAudio pinned exactly, with only the Diarizer trait
+
+`Package.swift` pins FluidAudio to 0.18.3, the version bench/ measured, and turns on only its `Diarizer` trait, which leaves out text to speech. Package traits need `swift-tools-version: 6.2`, so the manifest moved up from 6.0. Xcode 26.3 on this Mac and the macos-26 CI image both have Swift 6.2. Only the files in `RecallAudio/Engines` import FluidAudio. The rest of the code sees `TranscriptionEngine` and `Diarizer`, so swapping an engine touches one folder.
+
+### 2026-11-29: Models live in FluidAudio's own folder
+
+The brief allowed `<data dir>/models` or FluidAudio's cache. The models go in FluidAudio's folder (`~/Library/Application Support/FluidAudio/Models`), so the app, the CLI and bench/ share one copy instead of one per data folder. On this Mac, Parakeet v2 takes 451 MB and the speaker models 34 MB. They download from Hugging Face on first use, with no account. The CLI prints progress on standard error. If a download fails, for example offline, the engine waits 60 seconds before trying again instead of trying on every chunk, and the audio stays saved for `recall transcribe --pending`. CI never loads a model: every test uses a fake engine and diarizer, and the two live tests run only with `RECALL_LIVE_ASR=1`.
+
+### 2026-11-29: Speaker names come from two passes
+
+Recall hears 30-second chunks, but the offline diarizer, which looks at a whole recording at once, is the more accurate one: 26.9% diarization error on the meeting with all 4 speakers found, against 34.4% and 5 speakers for the live one. So each chunk gets names right away from the live diarizer, which matches voices against those it heard before. When a stretch of continuous audio ends, the offline diarizer labels the whole stretch and the saved rows are renamed. A stretch ends when a chunk does not follow on from the last one within 1 second (a pause, or chunks that waited on disk), when it reaches 10 minutes, or when the recorder calls `finishStretches()`.
+
+Renaming keeps the names people already saw. Each offline speaker takes the live name it shares the most speech with, the one with the most speech choosing first, and a speaker whose best name is taken gets a new one (`SpeakerRelabel`). On the 10-minute meeting in 30-second chunks, the live pass alone named 5 speakers and the relabelled result named 4. Speech given to the wrong speaker fell from 5.4% to 3.0% of speech time, measured on the transcript rows.
+
+Limits:
+- A row's name can change up to 10 minutes after it was saved.
+- Names can have gaps. If the live pass made a "Speaker 3" that the offline pass folds into "Speaker 1", "Speaker 3" disappears and the next new voice is "Speaker 6".
+- The last stretch before the app quits keeps its live names unless `AudioRecorder` calls `TranscribingChunkHandler.finishStretches()` when it stops or pauses.
+- Each stretch is labelled on its own. A person who comes back in a later stretch is linked through the live names only.
+- Two people talking at once get one name for the row. Overlap is most of the diarization error.
+- On the mic, the first voice heard is "Me". If someone else speaks first, they are "Me". Mic names and system audio names are separate, and names start over when the app restarts.
+- On the meeting, 4% to 8% of rows had no speaker, because the diarizer found no voice under them. They print as "Unknown speaker".
+
+### 2026-11-29: The offline diarizer lets go of its models after each stretch
+
+On this Mac, the 10-minute chunked run peaked at 1,177 MB physical footprint with relabelling and 356 MB without it. The offline models load in under a second, and a stretch closes at most every 10 minutes, so `FluidOfflineDiarizer` drops its models after each call instead of holding that memory on an 8 GB Mac. A live test checks that a second call does not add a second copy.
+
+### 2026-11-29: No text from audio with sound stays pending
+
+bench/ saw v3 return empty text for chunks with speech. Saving nothing would have marked that audio done, and it would never be transcribed. Now, if the engine returns no text for a chunk whose root mean square level is above 0.01 (about -40 dB), the pipeline saves no row, logs it, counts it as `emptyWithSound`, and leaves the audio segment pending, so `recall transcribe --pending` tries it again. Real silence still gets one empty row that marks the segment done. We saw it work on real audio: with v3 in 15-second chunks, 1 chunk of the meeting and 4 of the LibriSpeech clip came back empty with sound, and the pipeline counted them and saved nothing for them.
+
+The pipeline does not retry it in the same session, because the same model on the same audio gives the same answer. It is a warning, not a failure, because music or noise with no words also lands here. The cost: such audio stays pending and is tried again on every `--pending` run. Settling it for good needs an attempt counter, which needs a schema column, and schema version 4 is reserved for meaning search. A voice activity check would be the better test than loudness; that adds a model.
+
+### 2026-11-29: Pending means "no transcript row points at the audio"
+
+`recall transcribe --pending` and the catch-up find audio segments that no `transcript_segments` row references. That needs no schema change. Silence gets one row with empty text so it counts as done, and the readers skip empty rows. A live chunk whose segment already has a row in that time range is not transcribed twice.
+
+### 2026-11-29: A short queue per stream, overflow waits on disk
+
+Each stream keeps at most 4 chunks (2 minutes) in memory. When the queue is full, a chunk whose audio is already saved is not held: it stays pending and the worker transcribes it from the encrypted file once it has caught up. A chunk with no saved audio makes the recorder wait for room. Either way nothing is dropped. Live chunks always go before catch-up work.
+
+### 2026-11-29: Spoken card numbers are masked, with known gaps
+
+Transcripts go through the same `Redactor` as screen text, so "4242 4242 4242 4242" and "my password is hunter2" are masked when the engine writes them that way. Parakeet usually writes digits, but people also read a card out digit by digit, so a run of 13 or more spoken digit words ("four two four two ...") is turned into numerals and checked with the card rule. Not covered: numbers said in pairs ("forty two forty two"), passwords spelled letter by letter, and anything the engine mishears.
+
+### 2026-11-29: CoreML's messages are kept off the transcript
+
+CoreML printed "E5RT encountered an STL exception" onto standard output during each run, with no line break, so it glued itself to the first transcript line and broke `--json`. The model never gave wrong text because of it; on our clips the scores matched bench/. `recall transcribe` now points standard output at standard error while models run and prints the transcript after.
 
 ## Milestone 2: Visual record
 

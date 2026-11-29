@@ -1,19 +1,27 @@
 import Foundation
 import RecallStorage
 
-/// Turns each audio chunk into saved transcript segments with speaker labels.
+/// The chunk handler `AudioRecorder` uses unless a test passes another one.
 ///
-/// NOT BUILT YET: it drops every chunk. The transcription work fills it in
-/// here and keeps `init(context:)`. When built it should pick the engine with
-/// `chooseEngineTier` (or `context.tier`), call `TranscriptionEngine` and
-/// `Diarizer`, redact the text with `Redactor`, and save `TranscriptRecord`s
-/// with absolute times through `context.database.transcripts`.
+/// It hands every chunk to a `TranscriptionPipeline` built for the context:
+/// the speech engine for the context's tier, FluidAudio speaker labels,
+/// redaction, and saving through `context.database.transcripts`. Building it
+/// loads nothing; the models load when the first chunk arrives.
 public struct TranscribingChunkHandler: AudioChunkHandler {
-    private let context: CaptureContext
+    public let pipeline: TranscriptionPipeline
 
     public init(context: CaptureContext) {
-        self.context = context
+        pipeline = TranscriptionPipeline(context: context)
     }
 
-    public func handle(_ chunk: AudioChunk) async throws {}
+    public func handle(_ chunk: AudioChunk) async throws {
+        try await pipeline.handle(chunk)
+    }
+
+    /// `AudioRecorder` should call this when it stops or pauses, so the last
+    /// stretch of speech gets the more accurate offline speaker labels.
+    /// Without it, that stretch keeps the live labels.
+    public func finishStretches() async {
+        await pipeline.finishStretches()
+    }
 }
