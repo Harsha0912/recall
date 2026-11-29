@@ -10,6 +10,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public enum State: String, Codable, Sendable {
         case starting
         case recording
+        case paused
         case needsPermission = "needs-permission"
         case error
     }
@@ -22,6 +23,12 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var message: String?
     public var lastCaptureAt: Date?
     public var writtenAt: Date
+    /// Screen Recording and Microphone for the app. Nil in files written by
+    /// milestone 1 builds, which did not report them.
+    public var screenRecording: PermissionState?
+    public var microphone: PermissionState?
+    /// One "Name: status" line per capture source (see `LiveSources`).
+    public var sources: [String]?
 
     public init(
         pid: Int32,
@@ -30,7 +37,10 @@ public struct AppStatus: Codable, Equatable, Sendable {
         state: State,
         message: String? = nil,
         lastCaptureAt: Date? = nil,
-        writtenAt: Date
+        writtenAt: Date,
+        screenRecording: PermissionState? = nil,
+        microphone: PermissionState? = nil,
+        sources: [String]? = nil
     ) {
         self.pid = pid
         self.version = version
@@ -39,6 +49,9 @@ public struct AppStatus: Codable, Equatable, Sendable {
         self.message = message
         self.lastCaptureAt = lastCaptureAt
         self.writtenAt = writtenAt
+        self.screenRecording = screenRecording
+        self.microphone = microphone
+        self.sources = sources
     }
 
     /// The app rewrites the file at least this often while it runs.
