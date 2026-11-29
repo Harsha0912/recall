@@ -1,0 +1,146 @@
+import Foundation
+
+/// The four MCP tools and their JSON schemas. Each tool calls the same
+/// `RecallQueries` method as its REST endpoint, with the same parameter
+/// names, so the two can never drift apart.
+///
+/// There is no tool to pause or delete. An AI assistant may read your
+/// history when you allow it, but changing what Recall records stays with you.
+struct MCPTools: Sendable {
+    let queries: RecallQueries
+
+    static let names = ["search", "get_timeline", "get_transcript", "get_digest"]
+
+    func call(_ name: String, arguments: [String: JSONValue]) -> JSONValue {
+        do {
+            let parameters = QueryParameters(try Self.strings(from: arguments))
+            switch name {
+            case "search": return try Self.result(queries.search(parameters))
+            case "get_timeline": return try Self.result(queries.timeline(parameters))
+            case "get_transcript": return try Self.result(queries.transcript(parameters))
+            default: return try Self.result(queries.digest(parameters))
+            }
+        } catch let error as APIError {
+            return Self.errorResult(error.message)
+        } catch {
+            return Self.errorResult("\(error)")
+        }
+    }
+
+    /// Tool arguments arrive as typed JSON; REST parameters are strings. We
+    /// turn each argument into the string REST would have received.
+    static func strings(from arguments: [String: JSONValue]) throws -> [String: String] {
+        try arguments.mapValues { value in
+            switch value {
+            case .string(let text): return text
+            case .integer(let number): return String(number)
+            case .number(let number): return String(number)
+            case .bool(let flag): return String(flag)
+            default: throw APIError.badRequest("Arguments must be strings or numbers.")
+            }
+        }
+    }
+
+    /// The result as JSON text, which every MCP client can show.
+    private static func result(_ value: some Encodable) throws -> JSONValue {
+        let data = try ServerJSON.prettyEncoder.encode(value)
+        let text = String(data: data, encoding: .utf8) ?? "{}"
+        return .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
+    }
+
+    /// A failed call is still a successful JSON-RPC answer, with `isError`
+    /// set, so the assistant reads the message and can try again.
+    private static func errorResult(_ message: String) -> JSONValue {
+        .object([
+            "content": .array([.object(["type": "text", "text": .string(message)])]),
+            "isError": .bool(true),
+        ])
+    }
+
+    static let definitions: [JSONValue] = [
+        tool(
+            "search",
+            "Find moments of screen text and speech by words. Best matches first.",
+            properties: [
+                "q": text("The words to look for. Every word must match."),
+                "mode": choice("keyword finds the exact words.", ["keyword", "meaning"]),
+                "kind": choice("screen, audio, or all (the default).", ["screen", "audio", "all"]),
+                "app": text("Only screen text from this app, by name or bundle ID."),
+                "speaker": text("Only speech with this speaker label."),
+                "since": time("Only results from this time on."),
+                "until": time("Only results before this time."),
+                "limit": count("At most this many results (default 20, at most 100)."),
+            ],
+            required: ["q"]
+        ),
+        tool(
+            "get_timeline",
+            "Screen text and speech in time order. Defaults to the last hour.",
+            properties: [
+                "since": time("Start time. Defaults to one hour before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many entries (default 200, at most 1000)."),
+            ]
+        ),
+        tool(
+            "get_transcript",
+            "What was said, in time order, with speaker labels. Defaults to the last hour.",
+            properties: [
+                "since": time("Start time. Defaults to one hour before until."),
+                "until": time("End time. Defaults to now."),
+                "speaker": text("Only this speaker label."),
+                "limit": count("At most this many segments (default 500, at most 2000)."),
+            ]
+        ),
+        tool(
+            "get_digest",
+            "The written summary of one day, when one exists.",
+            properties: ["date": text("The day, like 2026-11-28.")],
+            required: ["date"]
+        ),
+    ]
+
+    private static func tool(
+        _ name: String,
+        _ description: String,
+        properties: [String: JSONValue],
+        required: [String] = []
+    ) -> JSONValue {
+        .object([
+            "name": .string(name),
+            "description": .string(description),
+            "inputSchema": .object([
+                "type": "object",
+                "properties": .object(properties),
+                "required": .array(required.map(JSONValue.string)),
+                "additionalProperties": .bool(false),
+            ]),
+        ])
+    }
+
+    private static func text(_ description: String) -> JSONValue {
+        .object(["type": "string", "description": .string(description)])
+    }
+
+    private static func time(_ description: String) -> JSONValue {
+        text(description + " ISO 8601, a date like 2026-11-28, today, or 30m, 2h, 3d ago.")
+    }
+
+    private static func count(_ description: String) -> JSONValue {
+        .object(["type": "integer", "minimum": .integer(1), "description": .string(description)])
+    }
+
+    private static func choice(_ description: String, _ options: [String]) -> JSONValue {
+        .object([
+            "type": "string",
+            "enum": .array(options.map(JSONValue.string)),
+            "description": .string(description),
+        ])
+    }
+}
+
+extension JSONValue: ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) {
+        self = .string(value)
+    }
+}

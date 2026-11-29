@@ -20,7 +20,9 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
         case .wrongType:
             return "excludedBundleIDs and excludedHosts must be lists of strings, "
                 + "captureIntervalSeconds a number, transcriptionTier one of auto, light "
-                + "or heavy, and visualRecord and audio objects of numbers and true or false."
+                + "or heavy, visualRecord and audio objects of numbers and true or false, and "
+                + "server an object with enabled (true or false), port (a number) and "
+                + "allowedOrigins (a list of strings)."
         case .intervalTooShort(let seconds):
             return "captureIntervalSeconds is \(seconds); it must be at least "
                 + "\(UserSettings.minimumCaptureInterval)."
