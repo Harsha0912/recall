@@ -1,0 +1,7 @@
+{
+  "started_at": "2026-11-29T05:34:58+00:00",
+  "power_source": "AC Power",
+  "battery": "100%; finishing charge",
+  "screenpipe_running": false,
+  "note": "Machine not idle: Docker Desktop (about 58% of one core), a virtual machine (about 20%) and Chrome were running, and a Swift build in another worktree may have been running. Screenpipe was not running; that was not caused by this benchmark, which never starts or stops it."
+}

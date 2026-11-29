@@ -323,9 +323,24 @@ Privacy rules:
 
 Tier defaults: heavy gets near-native resolution, up to 1 frame per second on change, kept 14 days. Light (the 8 GB M2 Air) gets half resolution, up to 0.5 frames per second, kept 7 days. The visual record is on by default, with a text-only mode. Disk and CPU numbers come from a measured 10-minute spike before the README promises anything.
 
-## 2026-11-28: Transcription engine per tier is chosen from the benchmark in bench/ (PR #21)
+## 2026-11-29: Speech engine per tier, from the benchmark in bench/
 
-Which speech engine runs on the light and the heavy tier is decided by the benchmark in `bench/` from PR #21, not by guesswork. `bench/README.md` holds the table. The numbers are added there once the benchmark runs on both machines.
+Both tiers use FluidAudio Parakeet v2 for speech to text, fed 30 second chunks, and FluidAudio's offline diarizer for speaker labels. The measurements are in `bench/results/RESULTS.md` and the reasoning is in `bench/README.md`.
+
+Why Parakeet v2:
+
+- The choice rests on the chunked test, because Recall transcribes live in chunks. In 30 s chunks on this M5 Max, Parakeet v2 scored 17.8% WER on a four-person meeting with heavy crosstalk (AMI ES2004a) and 3.6% on clean read speech (LibriSpeech). Text arrived a median 0.18 s after a chunk ended. Peak memory was 152 MB.
+- WhisperKit large-v3-turbo was better on clean speech (1.8%) and worse on the meeting (21.0%), and its text arrived a median 1.3 s after the chunk, 3.2 s at the 95th percentile.
+- Parakeet v3, the multilingual model, was worse than v2 in every chunked condition and returned empty text for some chunks that had speech. If Recall needs a language other than English, the heavy tier should switch to WhisperKit large-v3-turbo, not to Parakeet v3.
+- FluidAudio is a Swift package that runs on CoreML, so it goes into the app with no Python runtime.
+
+Why 30 second chunks: 30 s matched or beat 15 s for every engine. Cutting at pauses with a voice detector helped clean speech but cost 5 to 13 points on the meeting, because the detector dropped 14% of the spoken words. So the recorder should cut chunks near 30 s and must not throw away audio a voice detector calls silence, apart from stretches that are plainly silent.
+
+Why the offline diarizer: 26.9% DER and 4 of 4 speakers found on the meeting, against 34.4% for FluidAudio's streaming mode and 34.0% for sherpa-onnx after tuning its threshold on a different meeting. Recall runs it over finished stretches of audio.
+
+What is an estimate: the light tier. Nobody has run this on the 8 GB M2 Air. The pick rests on the memory measured here and on speed measured here times an assumed slowdown of 10. Issue #17 replaces the estimate with a run on the Air.
+
+Limits of the measurement: two clips of about 10 minutes, one machine, and the machine was not idle. Meeting WER is dominated by overlapped speech, where every engine drops 37% to 48% of the words.
 
 # Milestone 2
 
