@@ -22,6 +22,8 @@ struct RecallCommand: ParsableCommand {
             LoginItemCommand.self,
             ServerCommand.self,
             MCPCommand.self,
+            VisualCommand.self,
+            FrameCommand.self,
             VersionCommand.self,
         ]
     )
