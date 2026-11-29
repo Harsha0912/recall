@@ -35,18 +35,20 @@ public struct RetentionJob: Sendable {
         var report = try database.inTransaction {
             let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
             let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
+            // Video uses the visual record's own rule, the one
+            // `VideoRetention.purgeVideo(olderThan:)` runs.
             let video = try database.video.segments(from: .distantPast, to: videoCutoff)
-            let videoEnd = Self.deletionEnd(cutoff: videoCutoff, spans: video.map(Self.span))
+                .filter { $0.endedAt < videoCutoff }
             if dryRun {
                 return RetentionReport(
                     policy: policy,
                     dryRun: true,
                     audioSegments: audio.filter { $0.startedAt < audioEnd },
-                    videoSegments: video.filter { $0.startedAt < videoEnd }
+                    videoSegments: video
                 )
             }
             let framesBefore = try database.video.frameCount()
-            let deletedVideo = try database.video.deleteSegments(from: .distantPast, to: videoEnd)
+            let deletedVideo = try database.video.deleteSegments(endedBefore: videoCutoff)
             return RetentionReport(
                 policy: policy,
                 dryRun: false,
@@ -77,10 +79,6 @@ public struct RetentionJob: Sendable {
     private static let day: TimeInterval = 24 * 60 * 60
 
     private static func span(_ segment: AudioSegment) -> (start: Date, end: Date) {
-        (segment.startedAt, segment.endedAt)
-    }
-
-    private static func span(_ segment: VideoSegment) -> (start: Date, end: Date) {
         (segment.startedAt, segment.endedAt)
     }
 
