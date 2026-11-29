@@ -1,13 +1,15 @@
-# Speech-to-text benchmark
+# Speech-to-text and diarization benchmark
 
-Recall will transcribe audio on the Mac itself. Before we pick an engine, we want real numbers from our own machines, not from blog posts. These scripts run several open-source speech-to-text engines on the same 10 minute meeting recording and measure four things for each one:
+Recall will transcribe audio on the Mac itself and work out who spoke when. Before we pick engines, we want real numbers from our own machines, not from blog posts. These scripts run several open-source engines on the same 10 minute meeting recording.
+
+The speech-to-text half measures four things for each engine:
 
 - **WER** (word error rate). The share of words the engine got wrong. Lower is better.
 - **RTF** (real-time factor). Processing time divided by audio length. 0.05 means 10 minutes of audio took 30 seconds.
 - **CPU**, average and peak, as a percentage where 100 means one core fully busy.
 - **Peak RAM**, measured as resident memory (RSS) of the engine's processes.
 
-This folder covers transcription. The diarization half (who spoke when) uses the same data and the reference `.rttm` files that `prepare_data.py` already writes.
+The diarization half (who spoke when) measures **DER** (diarization error rate, the share of speech time labelled wrong) plus the same speed, CPU and RAM numbers. It uses the reference `.rttm` speaker turns that `prepare_data.py` writes. See [Diarization](#diarization) below.
 
 ## What you need
 
@@ -18,24 +20,34 @@ This folder covers transcription. The diarization half (who spoke when) uses the
   brew install uv ffmpeg whisper-cpp whisperkit-cli
   ```
 
-Nothing needs an account or an API key. Every model downloads from a public Hugging Face repo.
+Nothing needs an account or an API key. Every model downloads from a public Hugging Face repo or a GitHub release.
 
 ## Run it
 
 ```bash
 cd bench
-./run_asr.sh --smoke   # quick check, about a minute after the first download
-./run_asr.sh           # the real benchmark on the 10 minute clip
+./run_all.sh --smoke   # quick check of both halves on the 60 second clip
+./run_all.sh           # the real benchmark on the 10 minute clip
 ```
 
-Other options:
+`run_all.sh` prepares the data, runs `run_asr.sh` and `run_diarization.sh`, then writes `results/RESULTS.md` with both tables and a short note on how to read them. Plug the laptop in for the full run. You can also run each half on its own:
+
+```bash
+./run_asr.sh --smoke   # speech to text only, about a minute after the first download
+./run_asr.sh
+./run_diarization.sh --smoke
+./run_diarization.sh
+```
+
+Other options, which both `run_asr.sh` and `run_diarization.sh` accept:
 
 ```bash
 ./run_asr.sh --list                                      # print engine ids
 ./run_asr.sh --engines whispercpp-base.en,fluidaudio-parakeet-v3
+./run_diarization.sh --engines fluidaudio-offline
 ```
 
-Results land in `results/asr.json` (every number) and `results/asr.md` (a table you can paste). Both files are git-ignored because they belong to one machine. Copy the table into this README when you want to keep it.
+Results land in `results/asr.json` and `results/diarization.json` (every number) and in `results/asr.md` and `results/diarization.md` (tables you can paste). Both files are git-ignored because they belong to one machine. Copy the table into this README when you want to keep it.
 
 The first run downloads about 7 GB in total (the heavy models are about 1.6 GB each) and builds FluidAudio for a few minutes. `--smoke` skips the two large-v3-turbo models and downloads about 4 GB. Everything goes into `bench/.cache`, which git ignores. Delete that folder to get the disk space back.
 
@@ -114,7 +126,83 @@ Apple M5 Max, 64 GB, macOS 26.5.1, on battery, with Screenpipe running in the ba
 
 ### Full run, 10 minute clip
 
-Not run yet. It needs the laptop on power. Run `./run_asr.sh` from this folder and paste `results/asr.md` here.
+Apple M5 Max, 64 GB, macOS 26.5.1, on power, with Screenpipe running in the background, so CPU numbers run high. 1,311 reference words.
+
+| Engine | Model | Tier | Runs on | WER | Sub | Del | Ins | RTF | CPU avg % | CPU peak % | Peak RSS MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| fluidaudio-parakeet-v2 | v2 | light | Neural Engine (CoreML) | 16.4% | 38 | 176 | 4 | 0.006 | 85 | 116 | 211 |
+| fluidaudio-parakeet-v3 | v3 | light | Neural Engine (CoreML) | 16.7% | 46 | 172 | 4 | 0.006 | 227 | 374 | 255 |
+| parakeet-mlx-tdt-0.6b-v2 | mlx-community/parakeet-tdt-0.6b-v2 | heavy | GPU (MLX) | 20.3% | 50 | 217 | 3 | 0.007 | 56 | 170 | 924 |
+| whispercpp-base.en | base.en | light | GPU (Metal) | 27.6% | 75 | 283 | 10 | 0.006 | 96 | 159 | 472 |
+| whispercpp-large-v3-turbo | large-v3-turbo | heavy | GPU (Metal) | 73.4% | 232 | 737 | 10 | 0.015 | 49 | 267 | 2100 |
+| whispercpp-small.en | small.en | light | GPU (Metal) | 27.3% | 35 | 324 | 5 | 0.010 | 75 | 268 | 970 |
+| whisperkit-base.en | base.en | light | Neural Engine (CoreML) | 26.6% | 67 | 280 | 7 | 0.006 | 129 | 208 | 378 |
+| whisperkit-large-v3-turbo | large-v3-v20240930_turbo | heavy | Neural Engine (CoreML) | 21.0% | 31 | 242 | 7 | 0.026 | 52 | 117 | 664 |
+
+What stands out:
+
+- Parakeet through FluidAudio is the most accurate here and also among the fastest, at about 210 to 255 MB of RSS. That makes it the strongest light-tier pick on this clip.
+- whisper.cpp large-v3-turbo fell into a loop and wrote "I'm thinking on my feet" over and over for the second half of the clip. It produced 542 words against 1,311 in the reference. This is a known Whisper failure on long audio, not a scoring bug. The same model through WhisperKit did not loop.
+- Every engine has far more deletions than substitutions. The meeting has four people who talk over each other and say short things like "yeah" and "mm-hmm", and the reference keeps every one of those words. All engines drop many of them, so WER here is higher than the 4 to 11% on the 60 second clip, where one person talks most of the time.
+
+## Diarization
+
+Diarization answers "who spoke when". A diarizer does not know names. It labels turns as speaker 1, speaker 2 and so on, and the scorer pairs those labels with the real speakers before counting errors.
+
+### The diarizers
+
+Each diarizer has a small script in `diarizers/`. They share one interface, like the speech-to-text runners, and write an RTTM file (the standard text format for speaker turns, one turn per line):
+
+```bash
+diarizers/<runner>.sh <setting> <input.wav> <output.rttm>
+```
+
+| Diarizer id | Runner | Runs on | What it does |
+|---|---|---|---|
+| sherpa-onnx-wespeaker | sherpa-onnx 2.0.1 (Python) | CPU (ONNX Runtime) | pyannote segmentation 3.0 finds speech turns, a WeSpeaker ResNet34 model turns each into a voice fingerprint, then clustering groups them into speakers |
+| fluidaudio-offline | FluidAudio v0.18.3 CLI | Neural Engine (CoreML) | the same kind of pipeline, with VBx clustering over the whole file |
+| fluidaudio-streaming | FluidAudio v0.18.3 CLI | Neural Engine (CoreML) | the same models on 10 second chunks, the way a live recorder sees audio |
+
+sherpa-onnx downloads its two models from the k2-fsa GitHub releases into `.cache/models/sherpa-onnx` (about 33 MB). FluidAudio reuses the command line tool that the speech-to-text half builds. Its `process` command has no option for a model folder, so it saves the diarization models in `~/Library/Application Support/FluidAudio`. Delete that folder too if you want the space back.
+
+Every diarizer runs with its default settings and is told nothing about how many people are in the room, because Recall will not know that either.
+
+### How DER is scored
+
+`score_der.py` uses `pyannote.metrics`, the scorer most diarization papers use. It needs no account. It reports DER and its three parts:
+
+- **Miss.** Someone spoke, but the diarizer heard nobody.
+- **False alarm.** The diarizer heard a speaker during silence.
+- **Confusion.** The diarizer heard the speech but gave it to the wrong speaker.
+
+The three add up to DER. We use a 0.25 second collar, the usual setting for AMI. The quarter second on each side of every reference boundary is not scored, because human annotators disagree there too. We print two versions. "With overlap" scores every second. "Without overlap" skips the seconds where two or more people talk at once. On this meeting, overlapped speech is where most misses come from, so the gap between the two numbers is large.
+
+The reference turns come from the AMI segment annotations, one turn per stretch of speech per person. `run_diarization.sh` runs a 10 second warm-up first, then times the run with `measure.py`, the same way the speech-to-text half does.
+
+### What we learned about the diarizers
+
+- sherpa-onnx with the threshold from its own example found 48 speakers in a meeting with four. Nearly all of its error is confusion. A higher clustering threshold would give fewer speakers, but tuning it on the same clip we score would flatter it, so the table shows the default.
+- The 60 second smoke clip is almost all one person. It proves the scripts run but says nothing about telling speakers apart. Use the 10 minute clip for that.
+
+### Diarization results
+
+Full run, 10 minute clip. Apple M5 Max, 64 GB, macOS 26.5.1, on power, with Screenpipe running in the background.
+
+| Diarizer | Setting | Runs on | DER | Miss | False alarm | Confusion | DER without overlap | Speakers (found / real) | RTF | CPU avg % | CPU peak % | Peak RSS MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fluidaudio-offline | offline | Neural Engine (CoreML) | 26.9% | 22.9% | 0.9% | 3.1% | 13.9% | 4 / 4 | 0.003 | 116 | 184 | 267 |
+| fluidaudio-streaming | streaming | Neural Engine (CoreML) | 34.4% | 25.6% | 1.1% | 7.7% | 20.8% | 5 / 4 | 0.005 | 55 | 64 | 323 |
+| sherpa-onnx-wespeaker | wespeaker_en_voxceleb_resnet34_LM.onnx | CPU (ONNX Runtime) | 59.9% | 19.6% | 1.5% | 38.8% | 46.7% | 48 / 4 | 0.098 | 99 | 104 | 326 |
+
+Smoke run, 60 second clip, same machine, on battery:
+
+| Diarizer | Setting | Runs on | DER | Miss | False alarm | Confusion | DER without overlap | Speakers (found / real) | RTF | CPU avg % | CPU peak % | Peak RSS MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fluidaudio-offline | offline | Neural Engine (CoreML) | 2.4% | 1.7% | 0.7% | 0.0% | 2.4% | 1 / 2 | 0.007 | 0 | 0 | 193 |
+| fluidaudio-streaming | streaming | Neural Engine (CoreML) | 4.1% | 2.4% | 1.7% | 0.0% | 4.1% | 1 / 2 | 0.011 | 34 | 68 | 141 |
+| sherpa-onnx-wespeaker | wespeaker_en_voxceleb_resnet34_LM.onnx | CPU (ONNX Runtime) | 3.5% | 1.7% | 1.8% | 0.0% | 3.5% | 1 / 2 | 0.120 | 97 | 102 | 219 |
+
+The second speaker talks for a quarter of a second, so every diarizer found one speaker and still scored well. fluidaudio-offline finished in under half a second, too fast for the five-per-second CPU sampler to catch, so its CPU shows 0.
 
 ## Engines we left out
 
