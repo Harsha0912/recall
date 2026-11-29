@@ -32,21 +32,4 @@ extension AccessibilityNode {
         role == AccessibilityRole.secureTextField || subrole == AccessibilityRole.secureTextField
     }
 
-    /// Finds the first node, in breadth-first order, that passes `test`.
-    /// Stops after `maxNodes` so a huge tree cannot stall the caller.
-    func firstNode(maxNodes: Int, where test: (Self) -> Bool) -> Self? {
-        var queue = [self]
-        var visited = 0
-        while !queue.isEmpty && visited < maxNodes {
-            let node = queue.removeFirst()
-            visited += 1
-            if test(node) {
-                return node
-            }
-            if !node.isSecureTextField {
-                queue.append(contentsOf: node.children)
-            }
-        }
-        return nil
-    }
 }
