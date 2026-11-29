@@ -5,9 +5,11 @@ import RecallCore
 /// Speech to text with NVIDIA's Parakeet TDT 0.6B, run on the Neural Engine
 /// by FluidAudio.
 ///
-/// The light tier gets v2 (English only) and the heavy tier v3 (25 European
-/// languages). bench/ measured both at about 16% word error on a hard
-/// meeting, about 160 times faster than real time, in under 300 MB.
+/// Both tiers get v2 (English only) by default. On 30-second chunks bench/
+/// measured it at 17.8% word error on a hard four-person meeting and 3.6% on
+/// clean speech, 0.18 s from the end of a chunk to its text, in 152 MB.
+/// v3 (25 European languages) is an opt-in: it was worse than v2 on every
+/// chunked test and sometimes returned no text for a chunk with speech.
 ///
 /// The model downloads from Hugging Face on first use (no account) into
 /// FluidAudio's own folder, `~/Library/Application Support/FluidAudio/Models`,
@@ -17,24 +19,33 @@ public actor ParakeetEngine: TranscriptionEngine {
     /// so an offline Mac does not retry on every chunk.
     public static let retryDelay: TimeInterval = 60
 
+    /// Which Parakeet weights to run.
+    public enum Model: Sendable {
+        case english
+        case multilingual
+    }
+
     public nonisolated let tier: HardwareTier
+    public nonisolated let model: Model
     private let progress: ModelProgressHandler?
     private var manager: AsrManager?
     private var loading: Task<AsrManager, Error>?
     private var lastFailure: (date: Date, error: TranscriptionError)?
 
-    public init(tier: HardwareTier, progress: ModelProgressHandler? = nil) {
+    public init(tier: HardwareTier, model: Model = .english, progress: ModelProgressHandler? = nil)
+    {
         self.tier = tier
+        self.model = model
         self.progress = progress
     }
 
     /// The name people see in messages.
     public nonisolated var modelName: String {
-        tier == .light ? "Parakeet v2 (English)" : "Parakeet v3 (multilingual)"
+        model == .english ? "Parakeet v2 (English)" : "Parakeet v3 (multilingual)"
     }
 
     private nonisolated var version: AsrModelVersion {
-        tier == .light ? .v2 : .v3
+        model == .english ? .v2 : .v3
     }
 
     public func prepare() async throws {

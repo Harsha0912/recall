@@ -10,15 +10,21 @@ import RecallStorage
 /// how we check that chunking and speaker names hold up across chunks.
 public struct FileTranscriber: Sendable {
     public let engine: any TranscriptionEngine
-    /// Makes a new diarizer, or nil for no speaker labels.
+    /// Makes a new diarizer, or nil for no speaker labels. For a whole file
+    /// this should be the offline diarizer; for chunks, the live one.
     public let makeDiarizer: @Sendable () -> (any Diarizer)?
+    /// The offline diarizer that labels finished stretches again in the
+    /// chunked run, or nil to keep the live labels.
+    public let makeStretchDiarizer: @Sendable () -> (any Diarizer)?
 
     public init(
         engine: any TranscriptionEngine,
-        makeDiarizer: @escaping @Sendable () -> (any Diarizer)?
+        makeDiarizer: @escaping @Sendable () -> (any Diarizer)?,
+        makeStretchDiarizer: @escaping @Sendable () -> (any Diarizer)? = { nil }
     ) {
         self.engine = engine
         self.makeDiarizer = makeDiarizer
+        self.makeStretchDiarizer = makeStretchDiarizer
     }
 
     /// The whole file in one call to the engine and one to the diarizer.
@@ -57,6 +63,7 @@ public struct FileTranscriber: Sendable {
         let pipeline = TranscriptionPipeline(
             engine: engine,
             makeDiarizer: { _ in makeDiarizer() },
+            makeStretchDiarizer: { _ in makeStretchDiarizer() },
             database: database,
             storedAudio: nil
         )
@@ -71,9 +78,13 @@ public struct FileTranscriber: Sendable {
             )
             try await pipeline.handle(chunk)
         }
-        await pipeline.waitUntilIdle()
+        await pipeline.finishStretches()
 
         let counts = await pipeline.counts()
+        if counts.emptyWithSound > 0 {
+            let warning = "\(counts.emptyWithSound) chunks had sound but no text."
+            FileHandle.standardError.write(Data("\(warning)\n".utf8))
+        }
         if counts.failed > 0 {
             throw FileTranscriberError.chunksFailed(
                 count: counts.failed,

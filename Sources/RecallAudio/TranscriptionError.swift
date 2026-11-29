@@ -8,6 +8,9 @@ public enum TranscriptionError: Error, Equatable, LocalizedError {
     case modelUnavailable(model: String, reason: String)
     /// The audio file could not be read or converted.
     case unreadableAudio(String)
+    /// The engine returned no text for audio that has sound in it. The
+    /// audio stays pending, so it is tried again later.
+    case noTextForSound(level: Float)
 
     public var errorDescription: String? {
         switch self {
@@ -20,6 +23,10 @@ public enum TranscriptionError: Error, Equatable, LocalizedError {
                 """
         case .unreadableAudio(let name):
             return "Could not read the audio in \(name)."
+        case .noTextForSound(let level):
+            let rounded = String(format: "%.3f", level)
+            return "The engine returned no text for audio with sound in it (level \(rounded)). "
+                + "It stays waiting and is tried again later."
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import RecallCore
 import RecallStorage
 
@@ -7,39 +8,49 @@ import RecallStorage
 /// Chunks wait in a short queue. When the queue is full, a chunk whose audio
 /// is already saved is not kept in memory: it stays in the database as a
 /// pending audio segment, and the worker transcribes it from the saved file
-/// once it has caught up. A chunk with no saved audio makes the caller wait
-/// for room instead, so nothing is dropped either way.
+/// once it has caught up (see StreamWorker+CatchUp.swift). A chunk with no
+/// saved audio makes the caller wait for room instead, so nothing is dropped
+/// either way.
 actor StreamWorker {
-    private let stream: AudioStream
-    private let transcriber: ChunkTranscriber
-    private let saver: TranscriptSaver
-    private let storedAudio: (any StoredAudioReader)?
+    let stream: AudioStream
+    let transcriber: ChunkTranscriber
+    let saver: TranscriptSaver
+    let storedAudio: (any StoredAudioReader)?
+    private let relabeler: StretchRelabeler?
     private let capacity: Int
 
-    private var labels: SpeakerLabels
+    var labels: SpeakerLabels
     private var queue: [AudioChunk] = []
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var isRunning = false
+    private var stretch: SpeechStretch?
     /// Saved audio of this stream may still need transcribing. True at
     /// start, so audio left over from the last run is picked up too.
-    private var needsCatchUp = true
-    /// Saved segments that could not be read this session, so the catch-up
-    /// does not try them again and again.
-    private var unreadableSegments: Set<Int64> = []
-    private(set) var counts = TranscriptionCounts()
+    var needsCatchUp = true
+    /// Saved segments the catch-up should not try again this session (the
+    /// file could not be read, or the engine heard nothing in audio with
+    /// sound). They stay pending in the database, so the next launch or
+    /// `recall transcribe --pending` tries them again.
+    var skippedSegments: Set<Int64> = []
+    let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "transcription")
+    var counts = TranscriptionCounts()
 
     init(
         stream: AudioStream,
         transcriber: ChunkTranscriber,
         saver: TranscriptSaver,
         storedAudio: (any StoredAudioReader)?,
+        stretchDiarizer: (any Diarizer)?,
         capacity: Int
     ) {
         self.stream = stream
         self.transcriber = transcriber
         self.saver = saver
         self.storedAudio = storedAudio
+        self.relabeler = stretchDiarizer.map {
+            StretchRelabeler(diarizer: $0, stream: stream, database: saver.database)
+        }
         self.capacity = max(1, capacity)
         self.labels = SpeakerLabels(stream: stream)
     }
@@ -61,19 +72,23 @@ actor StreamWorker {
         startIfIdle()
     }
 
-    /// Starts a catch-up pass over saved audio, if one is not running.
-    func catchUp() {
-        needsCatchUp = true
-        startIfIdle()
-    }
-
     /// Returns once the queue is empty and the catch-up has stopped.
     func waitUntilIdle() async {
         guard isRunning else { return }
         await withCheckedContinuation { idleWaiters.append($0) }
     }
 
-    private func startIfIdle() {
+    /// Waits for the queue to empty, then labels the open stretch again with
+    /// the offline diarizer. The recorder calls this when it stops or pauses.
+    func finishStretch() async {
+        await waitUntilIdle()
+        if let open = stretch {
+            stretch = nil
+            await relabel(open)
+        }
+    }
+
+    func startIfIdle() {
         guard !isRunning else { return }
         isRunning = true
         Task { await run() }
@@ -105,6 +120,7 @@ actor StreamWorker {
             record(failure: "a chunk came at \(chunk.sampleRate) Hz, not 16 kHz")
             return
         }
+        await extendStretch(with: chunk)
         do {
             if let id = chunk.audioSegmentID,
                 try saver.isTranscribed(
@@ -123,6 +139,12 @@ actor StreamWorker {
             )
             counts.transcribed += 1
             counts.lastError = nil
+        } catch TranscriptionError.noTextForSound {
+            // Trying the same audio again with the same model gives the same
+            // result, so leave it pending for `recall transcribe --pending`.
+            if let id = chunk.audioSegmentID {
+                skippedSegments.insert(id)
+            }
         } catch {
             // The saved audio of this chunk stays pending for the catch-up.
             needsCatchUp = needsCatchUp || chunk.audioSegmentID != nil
@@ -130,42 +152,36 @@ actor StreamWorker {
         }
     }
 
-    /// Transcribes the oldest pending segment of this stream. Returns false
-    /// when there is nothing left, or when it should stop for now because the
-    /// model or the database failed (the next chunk tries again).
-    private func catchUpOneSegment() async -> Bool {
-        guard let storedAudio else { return false }
+    /// Adds the chunk to the open stretch, first closing and relabelling the
+    /// stretch if the chunk does not follow on from it.
+    private func extendStretch(with chunk: AudioChunk) async {
+        guard relabeler != nil else { return }
+        if let open = stretch, !open.canTake(chunk) {
+            stretch = nil
+            await relabel(open)
+        }
+        var current = stretch ?? SpeechStretch(startedAt: chunk.startedAt)
+        current.append(chunk)
+        stretch = current
+    }
+
+    /// A failed relabel keeps the live names, so it is logged but does not
+    /// count as a failed chunk.
+    private func relabel(_ finished: SpeechStretch) async {
+        guard let relabeler else { return }
         do {
-            let pending = try saver.database.transcripts.pendingAudioSegments(
-                stream: stream,
-                excluding: unreadableSegments,
-                limit: 1
-            )
-            guard let segment = pending.first, let id = segment.id else { return false }
-            let samples: [Float]
-            do {
-                samples = try storedAudio.samples(of: segment)
-            } catch {
-                // A missing or damaged file will not get better; skip it.
-                unreadableSegments.insert(id)
-                record(failure: error.localizedDescription)
-                return true
-            }
-            try await transcribeAndSave(
-                samples,
-                startedAt: segment.startedAt,
-                endedAt: segment.endedAt,
-                audioSegmentID: id
-            )
-            counts.caughtUp += 1
-            return true
+            let turns = try await relabeler.turns(for: finished)
+            counts.relabeled += try relabeler.apply(turns, to: finished, labels: &labels)
+            counts.relabeledStretches += 1
         } catch {
-            record(failure: error.localizedDescription)
-            return false
+            let reason = error.localizedDescription
+            logger.error(
+                "\(self.stream.rawValue, privacy: .public): relabel: \(reason, privacy: .public)"
+            )
         }
     }
 
-    private func transcribeAndSave(
+    func transcribeAndSave(
         _ samples: [Float],
         startedAt: Date,
         endedAt: Date,
@@ -179,6 +195,17 @@ actor StreamWorker {
             audioSegmentID: audioSegmentID,
             labels: &labels
         )
+        // No text from audio with sound is the engine failing quietly, not
+        // silence. Saving nothing leaves the audio segment pending.
+        if records.isEmpty && AudioLevel.hasSound(samples) {
+            let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))
+            counts.emptyWithSound += 1
+            counts.lastError = error.localizedDescription
+            logger.error(
+                "\(self.stream.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+            throw error
+        }
         try saver.save(
             records,
             stream: stream,
@@ -188,7 +215,8 @@ actor StreamWorker {
         )
     }
 
-    private func record(failure: String) {
+    func record(failure: String) {
+        logger.error("\(self.stream.rawValue, privacy: .public): \(failure, privacy: .public)")
         counts.failed += 1
         counts.lastError = failure
     }

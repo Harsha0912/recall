@@ -4,7 +4,7 @@ import RecallStorage
 /// The chunk handler `AudioRecorder` uses unless a test passes another one.
 ///
 /// It hands every chunk to a `TranscriptionPipeline` built for the context:
-/// the Parakeet engine for the context's tier, FluidAudio speaker labels,
+/// the speech engine for the context's tier, FluidAudio speaker labels,
 /// redaction, and saving through `context.database.transcripts`. Building it
 /// loads nothing; the models load when the first chunk arrives.
 public struct TranscribingChunkHandler: AudioChunkHandler {
@@ -16,5 +16,12 @@ public struct TranscribingChunkHandler: AudioChunkHandler {
 
     public func handle(_ chunk: AudioChunk) async throws {
         try await pipeline.handle(chunk)
+    }
+
+    /// `AudioRecorder` should call this when it stops or pauses, so the last
+    /// stretch of speech gets the more accurate offline speaker labels.
+    /// Without it, that stretch keeps the live labels.
+    public func finishStretches() async {
+        await pipeline.finishStretches()
     }
 }

@@ -26,8 +26,11 @@ struct TranscribeCommand: AsyncParsableCommand {
     @Flag(help: "Also save the transcript, so `recall transcript` can find it.")
     var save = false
 
-    @Option(help: "Model size: auto, light (Parakeet v2, English) or heavy (Parakeet v3).")
+    @Option(help: "Hardware tier: auto, light or heavy. Both run Parakeet v2 today.")
     var tier: TranscriptionTier = .auto
+
+    @Flag(help: "Use Parakeet v3: 25 European languages, but less accurate in English.")
+    var multilingual = false
 
     @Option(help: "Feed the file in chunks of this many seconds, the way the app does.")
     var chunkSeconds: Double?
@@ -37,6 +40,9 @@ struct TranscribeCommand: AsyncParsableCommand {
 
     @Flag(help: "Skip speaker labels.")
     var noSpeakers = false
+
+    @Flag(help: "With --chunk-seconds: keep the live speaker labels, skip the offline pass.")
+    var noRelabel = false
 
     @Flag(help: "Print JSON instead of text.")
     var json = false
@@ -54,15 +60,32 @@ struct TranscribeCommand: AsyncParsableCommand {
         let progress = DownloadProgressPrinter()
         let engine = SpeechModels.engine(
             for: tier.resolved(for: HardwareTier.current()),
+            multilingual: multilingual,
             progress: progress.report
         )
+        // A whole file is labelled in one go by the offline diarizer, which
+        // is more accurate. Chunks use the live one, like the app.
+        let wholeFile = !pending && chunkSeconds == nil
         let makeDiarizer: @Sendable () -> (any Diarizer)? = { [noSpeakers] in
-            noSpeakers ? nil : SpeechModels.diarizer(progress: progress.report)
+            if noSpeakers {
+                return nil
+            }
+            return wholeFile
+                ? SpeechModels.offlineDiarizer(progress: progress.report)
+                : SpeechModels.liveDiarizer(progress: progress.report)
+        }
+        let relabel = !noSpeakers && !noRelabel
+        let makeStretchDiarizer: @Sendable () -> (any Diarizer)? = {
+            relabel ? SpeechModels.offlineDiarizer(progress: progress.report) : nil
         }
         if pending {
             try await transcribePending(engine: engine, makeDiarizer: makeDiarizer)
         } else if let file {
-            let transcriber = FileTranscriber(engine: engine, makeDiarizer: makeDiarizer)
+            let transcriber = FileTranscriber(
+                engine: engine,
+                makeDiarizer: makeDiarizer,
+                makeStretchDiarizer: makeStretchDiarizer
+            )
             try await transcribe(URL(fileURLWithPath: file), with: transcriber)
         }
     }
@@ -133,6 +156,12 @@ struct TranscribeCommand: AsyncParsableCommand {
         await pipeline.waitUntilIdle()
         let counts = await pipeline.counts()
         print("Transcribed \(counts.caughtUp) waiting audio segments.")
+        if counts.emptyWithSound > 0 {
+            print(
+                "\(counts.emptyWithSound) had sound but no text, so they stay waiting. "
+                    + "That is expected for music or noise."
+            )
+        }
         if let lastError = counts.lastError, counts.failed > 0 {
             print("\(counts.failed) failed. The last error: \(lastError)")
             throw ExitCode.failure
