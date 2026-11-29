@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 
 import PackageDescription
 
@@ -16,6 +16,14 @@ let package = Package(
         // SQLite with every page encrypted. Ships as a prebuilt framework, so
         // nobody has to install SQLCipher with Homebrew. See DECISIONS.md.
         .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.20.0"),
+        // Speech to text (Parakeet) and speaker labels on the Neural Engine.
+        // Pinned to the version bench/ measured. Only the Diarizer trait is on,
+        // which leaves out text to speech and a prebuilt text normalizer.
+        .package(
+            url: "https://github.com/FluidInference/FluidAudio.git",
+            exact: "0.18.3",
+            traits: ["Diarizer"]
+        ),
     ],
     targets: [
         // Plain models and rules. No screen capture, no database.
@@ -35,7 +43,15 @@ let package = Package(
         .target(name: "RecallScreen", dependencies: ["RecallCore", "RecallStorage"]),
 
         // Milestone 2: audio capture and transcription. Saves through RecallStorage.
-        .target(name: "RecallAudio", dependencies: ["RecallCore", "RecallStorage"]),
+        // FluidAudio is only imported by the files in RecallAudio/Engines.
+        .target(
+            name: "RecallAudio",
+            dependencies: [
+                "RecallCore",
+                "RecallStorage",
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ]
+        ),
 
         // Glue shared by the app and the CLI.
         .target(

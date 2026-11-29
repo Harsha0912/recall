@@ -3,7 +3,7 @@ import RecallCore
 
 /// The `recall` command. Each subcommand lives in its own file.
 @main
-struct RecallCommand: ParsableCommand {
+struct RecallCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "recall",
         abstract: "Search what you have seen and heard on this Mac.",
@@ -18,6 +18,8 @@ struct RecallCommand: ParsableCommand {
             DeleteCommand.self,
             RetentionCommand.self,
             AudioCommand.self,
+            TranscribeCommand.self,
+            TranscriptCommand.self,
             ConfigCommand.self,
             PermissionsCommand.self,
             LoginItemCommand.self,
