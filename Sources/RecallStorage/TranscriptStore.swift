@@ -7,7 +7,7 @@ import RecallCore
 /// connection, so it is safe to call from any thread. Search works like
 /// `MomentStore.search`: every typed word must match, best matches first.
 public final class TranscriptStore: @unchecked Sendable {
-    private let database: Database
+    let database: Database
 
     init(database: Database) {
         self.database = database

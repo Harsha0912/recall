@@ -1,6 +1,15 @@
 {
-  "originHash" : "609d5ad3a5f683c3629f8a570a74953f0ebe11d9f00551d84a7079bdc14f32eb",
+  "originHash" : "2039365d0cb247f458c753714f3efabb8915cd8d16514f7447e401fe7e68b409",
   "pins" : [
+    {
+      "identity" : "fluidaudio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/FluidInference/FluidAudio.git",
+      "state" : {
+        "revision" : "c8b41f98eae668794dd0083bbe028fe7e6585051",
+        "version" : "0.18.3"
+      }
+    },
     {
       "identity" : "sqlcipher.swift",
       "kind" : "remoteSourceControl",
