@@ -57,6 +57,7 @@ let package = Package(
 
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(name: "RecallStorageTests", dependencies: ["RecallStorage", "RecallCore"]),
+        .testTarget(name: "RecallScreenTests", dependencies: ["RecallScreen", "RecallCore"]),
         .testTarget(name: "RecallAudioTests", dependencies: ["RecallAudio", "RecallCore"]),
     ]
 )

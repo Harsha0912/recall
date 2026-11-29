@@ -42,7 +42,7 @@ Plain data and rules. It does not touch the screen, the microphone or the databa
 
 - `Moment` is one saved screen moment. Search returns these.
 - `RecallConfig` holds the settings: data folder, capture interval, exclusion list, transcription tier.
-- `ExclusionList` decides what must never be saved.
+- `ExclusionList` decides what must never be saved. `exclusionReason` says why (`ExclusionReason`), so the app can show "paused: private window" instead of a silent gap. The starting values live in `ExclusionDefaults.swift`.
 - `Redactor` masks secrets with a list of `RedactionRule`s. Each rule is a regex plus an optional check, such as the Luhn checksum for card numbers. To add a rule, add a `static let` in `RedactionRule+BuiltIn.swift` and put it in the `builtIn` list.
 - `HardwareTier` looks at the Mac's memory and picks `light` (under 16 GB) or `heavy`.
 - `TranscriptionTier` is the user's setting: `auto`, `light` or `heavy`.
@@ -82,7 +82,13 @@ Reading the screen.
 
 - `ScreenSnapshot` is the raw reading, before exclusion and redaction.
 - `ScreenSnapshotProvider` is the protocol for anything that can produce one. Tests use a fake provider, so they never need screen permissions.
-- Coming next: `AccessibilityReader` (reads text through the macOS accessibility API and skips password fields), `BrowserURLReader`, and `ChangeDetector` (skips a snapshot when the text has not changed).
+- `AccessibilityReader` is the real provider. It asks `NSWorkspace` for the app in front, asks the accessibility API for that app's focused window, then hands the window to `TextWalker`. If the app or window is on the exclusion list, it stops before reading any text.
+- `AccessibilityNode` is a protocol for one element in an app's accessibility tree. `AXElementNode` wraps the real macOS element. Tests build a fake tree instead, so all the walking logic runs in CI without permissions.
+- `TextWalker` walks the tree and collects visible text. It never reads a password field, drops repeated strings, and stops at the caps in `TextWalkLimits` (depth, element count, characters, time).
+- `BrowserURLReader` finds the page address in a browser window. It looks at the window's document, then the web area inside it, then the address bar. It needs no extra permission.
+- `ChangeDetector` hashes the app, window title, URL and tidied text. When the hash matches the last saved snapshot, the pipeline can skip it.
+
+To see the reader work on your own Mac, run `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`. It prints what it read from the front app and every open browser. Your terminal app needs the Accessibility permission (System Settings, Privacy & Security, Accessibility).
 
 ### RecallAudio (milestone 2)
 
