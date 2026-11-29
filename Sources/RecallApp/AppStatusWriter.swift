@@ -16,8 +16,8 @@ final class AppStatusWriter {
     private let logger: Logger
     private var lastStatus: AppStatus?
     private var lastCaptureAt: Date?
-    /// The latest "Name: status" lines from `LiveSources`, written with the
-    /// next status.
+    /// The latest "Name: status" lines from `LiveSources`. A change in them
+    /// counts as a change, so `recall status` never shows a stale line.
     var sourceLines: [String]?
 
     init(dataDirectory: URL, logger: Logger) {
@@ -27,13 +27,6 @@ final class AppStatusWriter {
 
     func captured(at date: Date) {
         lastCaptureAt = date
-    }
-
-    /// True when the next heartbeat write is close, so it is worth asking
-    /// the sources for fresh status lines.
-    var wantsSourceLines: Bool {
-        guard let last = lastStatus else { return true }
-        return Date().timeIntervalSince(last.writtenAt) > AppStatus.heartbeat / 2
     }
 
     func write(_ state: AppStatus.State, message: String? = nil) {
@@ -57,6 +50,7 @@ final class AppStatusWriter {
             last.accessibilityTrusted == status.accessibilityTrusted,
             last.screenRecording == status.screenRecording,
             last.microphone == status.microphone,
+            last.sources == status.sources,
             now.timeIntervalSince(last.writtenAt) < AppStatus.heartbeat
         {
             return

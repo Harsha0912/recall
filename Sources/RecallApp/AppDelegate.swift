@@ -106,23 +106,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The log line never includes captured text.
     private func handle(_ report: ScreenTextSource.Report) {
         menu.show(report)
+        let state: AppStatus.State
+        var message: String?
         switch report {
         case .captured(let outcome, let total):
+            state = .recording
             statusWriter.captured(at: Date())
-            statusWriter.write(.recording)
             logger.log(
                 "capture: \(outcome.kind, privacy: .public), total \(total, privacy: .public)"
             )
         case .paused:
-            statusWriter.write(.paused)
+            state = .paused
         case .needsPermission:
-            statusWriter.write(.needsPermission)
-        case .failed(let message):
-            statusWriter.write(.error, message: message)
-            logger.error("capture failed: \(message, privacy: .public)")
+            state = .needsPermission
+        case .failed(let failure):
+            state = .error
+            message = failure
+            logger.error("capture failed: \(failure, privacy: .public)")
         }
-        if let sources, statusWriter.wantsSourceLines {
-            Task { statusWriter.sourceLines = await sources.statusLines() }
+        Task {
+            if let sources {
+                statusWriter.sourceLines = await sources.statusLines()
+            }
+            statusWriter.write(state, message: message)
         }
     }
 
