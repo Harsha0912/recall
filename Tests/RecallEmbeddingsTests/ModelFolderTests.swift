@@ -88,7 +88,7 @@ private func fakeFetch(_ served: [String: String]) -> ModelFolder.Fetch {
     async let second = folder.download(model)
     let urls = try await [first, second]
 
-    #expect(urls[0] == urls[1])
+    #expect(urls[0].path == urls[1].path)
     let leftovers = try FileManager.default.contentsOfDirectory(
         atPath: urls[0].deletingLastPathComponent().path
     )
