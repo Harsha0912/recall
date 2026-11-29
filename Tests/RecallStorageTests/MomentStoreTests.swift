@@ -1,0 +1,187 @@
+import Foundation
+import RecallCore
+import Testing
+
+@testable import RecallStorage
+
+/// A fresh database file in a temp folder, with its own in-memory key.
+struct TempDatabase {
+    let url: URL
+    let keyStore: InMemoryKeyStore
+
+    init() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        url = folder.appendingPathComponent("recall.db")
+        keyStore = InMemoryKeyStore()
+    }
+
+    func open() throws -> MomentStore {
+        try MomentStore(databaseURL: url, keyStore: keyStore)
+    }
+}
+
+func makeMoment(
+    _ text: String,
+    app: String = "Notes",
+    bundleID: String = "com.apple.Notes",
+    title: String = "Untitled",
+    url: String? = nil,
+    at seconds: TimeInterval = 1_800_000_000
+) -> Moment {
+    Moment(
+        timestamp: Date(timeIntervalSince1970: seconds),
+        appName: app,
+        bundleID: bundleID,
+        windowTitle: title,
+        url: url,
+        text: text,
+        source: .accessibility
+    )
+}
+
+@Test func insertedMomentComesBackFromSearch() throws {
+    let store = try TempDatabase().open()
+    let moment = makeMoment("Lunch with Anjali about the recall project", url: "https://a.com")
+
+    try store.insert(moment)
+    let hits = try store.search("anjali")
+
+    #expect(hits.count == 1)
+    #expect(hits.first?.moment == moment)
+    #expect(try store.count() == 1)
+}
+
+@Test func snippetHighlightsTheMatchingWord() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("The quarterly budget review is on Friday"))
+
+    let snippet = try #require(try store.search("budget").first?.snippet)
+
+    #expect(snippet.contains("**budget**"))
+    #expect(snippet.contains("quarterly"))
+}
+
+@Test func searchAlsoMatchesWindowTitleAppNameAndURL() throws {
+    let store = try TempDatabase().open()
+    try store.insert(
+        makeMoment("hello", app: "Safari", title: "Invoice draft", url: "https://github.com/x")
+    )
+
+    #expect(try store.search("invoice").count == 1)
+    #expect(try store.search("safari").count == 1)
+    #expect(try store.search("github").count == 1)
+}
+
+@Test func filtersByAppAndTime() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("standup notes", app: "Notes", at: 1_000))
+    try store.insert(
+        makeMoment("standup notes", app: "Slack", bundleID: "com.tinyspeck", at: 2_000)
+    )
+    try store.insert(makeMoment("standup notes", app: "Notes", at: 3_000))
+
+    #expect(try store.search("standup", app: "slack").count == 1)
+    #expect(try store.search("standup", app: "com.tinyspeck").count == 1)
+    #expect(try store.search("standup", since: Date(timeIntervalSince1970: 2_000)).count == 2)
+    #expect(try store.search("standup", until: Date(timeIntervalSince1970: 2_000)).count == 1)
+    #expect(try store.search("standup", limit: 1).count == 1)
+}
+
+@Test func equalMatchesComeBackNewestFirst() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("deploy finished", at: 1_000))
+    try store.insert(makeMoment("deploy finished", at: 3_000))
+    try store.insert(makeMoment("deploy finished", at: 2_000))
+
+    let times = try store.search("deploy").map(\.moment.timestamp.timeIntervalSince1970)
+
+    #expect(times == [3_000, 2_000, 1_000])
+}
+
+@Test func betterMatchesRankFirst() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("rust rust rust compiler notes", at: 1_000))
+    try store.insert(makeMoment("a long page that mentions rust once among many words", at: 2_000))
+
+    let first = try #require(try store.search("rust").first)
+
+    #expect(first.moment.timestamp.timeIntervalSince1970 == 1_000)
+}
+
+@Test(arguments: [
+    "C++ (draft)", "\"unbalanced", "NEAR(", "title:secret", "a AND OR NOT", "-", "***", "",
+])
+func punctuationInQueriesNeverBreaksSearch(query: String) throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("C++ draft title secret notes"))
+
+    _ = try store.search(query)
+}
+
+@Test func prefixSearchWithStar() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("meeting moved to Tuesday"))
+
+    #expect(try store.search("meet*").count == 1)
+    #expect(try store.search("meet").isEmpty)
+}
+
+@Test func searchQueryQuotesEveryWord() {
+    #expect(SearchQuery.ftsQuery(from: "C++ (draft) meet*") == "\"C\" \"draft\" \"meet\"*")
+    #expect(SearchQuery.ftsQuery(from: " -- ") == nil)
+}
+
+@Test func deleteRemovesRecentMomentsFromTableAndIndex() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("old secret plan", at: 1_000))
+    try store.insert(makeMoment("new secret plan", at: 5_000))
+
+    let deleted = try store.deleteMoments(since: Date(timeIntervalSince1970: 4_000))
+
+    #expect(deleted == 1)
+    #expect(try store.count() == 1)
+    #expect(try store.search("new").isEmpty)
+    #expect(try store.search("old").count == 1)
+}
+
+@Test func reopeningWithTheSameKeyKeepsTheData() throws {
+    let database = try TempDatabase()
+    try database.open().insert(makeMoment("remember the milk"))
+
+    let reopened = try database.open()
+
+    #expect(try reopened.search("milk").count == 1)
+}
+
+@Test func reopeningWithAWrongKeyFails() throws {
+    let database = try TempDatabase()
+    try database.open().insert(makeMoment("remember the milk"))
+
+    let wrongKeys = InMemoryKeyStore(key: DatabaseKey.random())
+    #expect(throws: StorageError.wrongKey) {
+        try MomentStore(databaseURL: database.url, keyStore: wrongKeys)
+    }
+}
+
+@Test func databaseFileIsEncryptedAtRest() throws {
+    let database = try TempDatabase()
+    // The store closes at the end of this block, so everything reaches the
+    // main file and not just the write-ahead log.
+    do {
+        let store = try database.open()
+        for index in 0..<50 {
+            try store.insert(makeMoment("zebrapineapple plaintext marker \(index)"))
+        }
+    }
+
+    for suffix in ["", "-wal"] {
+        let path = database.url.path + suffix
+        guard let bytes = FileManager.default.contents(atPath: path) else { continue }
+        #expect(bytes.range(of: Data("SQLite format 3".utf8)) == nil)
+        #expect(bytes.range(of: Data("zebrapineapple".utf8)) == nil)
+    }
+    let mainFile = try #require(FileManager.default.contents(atPath: database.url.path))
+    #expect(mainFile.count > 4096)
+}

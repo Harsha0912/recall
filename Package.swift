@@ -12,14 +12,23 @@ let package = Package(
         .executable(name: "RecallApp", targets: ["RecallApp"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0")
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
+        // SQLite with every page encrypted. Ships as a prebuilt framework, so
+        // nobody has to install SQLCipher with Homebrew. See DECISIONS.md.
+        .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.20.0"),
     ],
     targets: [
         // Plain models and rules. No screen capture, no database.
         .target(name: "RecallCore"),
 
         // The encrypted database and the key that unlocks it.
-        .target(name: "RecallStorage", dependencies: ["RecallCore"]),
+        .target(
+            name: "RecallStorage",
+            dependencies: [
+                "RecallCore",
+                .product(name: "SQLCipher", package: "SQLCipher.swift"),
+            ]
+        ),
 
         // Reads what is on screen: app, window title, text, browser URL.
         .target(name: "RecallScreen", dependencies: ["RecallCore"]),
@@ -47,7 +56,7 @@ let package = Package(
         .executableTarget(name: "RecallApp", dependencies: ["RecallKit", "RecallCore"]),
 
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
-        .testTarget(name: "RecallStorageTests", dependencies: ["RecallStorage"]),
+        .testTarget(name: "RecallStorageTests", dependencies: ["RecallStorage", "RecallCore"]),
         .testTarget(name: "RecallAudioTests", dependencies: ["RecallAudio", "RecallCore"]),
     ]
 )

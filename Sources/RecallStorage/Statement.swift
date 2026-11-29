@@ -1,0 +1,79 @@
+import Foundation
+import SQLCipher
+
+/// One compiled SQL statement. Bind values by position, then call `step()`
+/// until it returns false.
+///
+/// Positions start at 1 for binding (SQLite's rule) and at 0 for reading
+/// columns (also SQLite's rule).
+final class Statement {
+    private let handle: OpaquePointer
+    // Kept so the connection outlives every statement made from it.
+    private let database: Database
+
+    /// Tells SQLite to copy bound text right away, so our Swift string can go
+    /// away safely. In C this is the `SQLITE_TRANSIENT` macro.
+    private static let copyText = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    init(handle: OpaquePointer, database: Database) {
+        self.handle = handle
+        self.database = database
+    }
+
+    deinit {
+        sqlite3_finalize(handle)
+    }
+
+    func bind(_ value: String?, at position: Int32) throws {
+        let status: Int32
+        if let value {
+            status = sqlite3_bind_text(handle, position, value, -1, Self.copyText)
+        } else {
+            status = sqlite3_bind_null(handle, position)
+        }
+        try check(status)
+    }
+
+    func bind(_ value: Double?, at position: Int32) throws {
+        let status: Int32
+        if let value {
+            status = sqlite3_bind_double(handle, position, value)
+        } else {
+            status = sqlite3_bind_null(handle, position)
+        }
+        try check(status)
+    }
+
+    func bind(_ value: Int, at position: Int32) throws {
+        try check(sqlite3_bind_int64(handle, position, Int64(value)))
+    }
+
+    /// Moves to the next row. Returns false when there are no more rows.
+    func step() throws -> Bool {
+        let status = sqlite3_step(handle)
+        switch status {
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        default: throw StorageError.sqlite(code: status, message: database.lastErrorMessage)
+        }
+    }
+
+    func string(at column: Int32) -> String? {
+        guard let text = sqlite3_column_text(handle, column) else { return nil }
+        return String(cString: text)
+    }
+
+    func double(at column: Int32) -> Double {
+        sqlite3_column_double(handle, column)
+    }
+
+    func int(at column: Int32) -> Int {
+        Int(sqlite3_column_int64(handle, column))
+    }
+
+    private func check(_ status: Int32) throws {
+        if status != SQLITE_OK {
+            throw StorageError.sqlite(code: status, message: database.lastErrorMessage)
+        }
+    }
+}
