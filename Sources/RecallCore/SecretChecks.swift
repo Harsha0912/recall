@@ -2,14 +2,32 @@ import Foundation
 
 /// Small checks that redaction rules use to tell a real secret from a false alarm.
 public enum SecretChecks {
-    /// True when `candidate` holds 13 to 19 digits that pass the Luhn checksum.
+    /// True when `candidate` holds 13 to 19 digits that could be a card number.
+    public static func isCardNumber(_ candidate: String) -> Bool {
+        isCardNumber(digits: candidate.compactMap { $0.wholeNumberValue })
+    }
+
+    /// True for 13 to 19 digits that start like a card and pass the Luhn checksum.
     ///
     /// Every real card number passes Luhn. Most other long numbers, like order
     /// numbers and timestamps, fail it, so they are left alone.
-    public static func isCardNumber(_ candidate: String) -> Bool {
-        let digits = candidate.compactMap { $0.wholeNumberValue }
+    public static func isCardNumber(digits: [Int]) -> Bool {
         guard (13...19).contains(digits.count) else { return false }
-        return passesLuhn(digits)
+        return startsLikeACard(digits) && passesLuhn(digits)
+    }
+
+    /// Card networks only hand out numbers that start with 3 (Amex, Diners,
+    /// JCB), 4 (Visa), 5 (Mastercard, Maestro), 6 (Discover, UnionPay) or
+    /// 2221 to 2720 (newer Mastercard). Checking this skips about half of all
+    /// random numbers that happen to pass Luhn, such as a row of years
+    /// starting with 19 or 20.
+    static func startsLikeACard(_ digits: [Int]) -> Bool {
+        guard let first = digits.first else { return false }
+        if (3...6).contains(first) {
+            return true
+        }
+        let prefix = digits.prefix(4).reduce(0) { $0 * 10 + $1 }
+        return first == 2 && (2221...2720).contains(prefix)
     }
 
     /// The Luhn checksum: from the right, double every second digit, add up all

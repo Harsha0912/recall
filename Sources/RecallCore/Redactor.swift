@@ -39,8 +39,13 @@ public struct Redactor: Sendable {
             let range = match.range(at: rule.secretGroup)
             guard range.location != NSNotFound else { continue }
             let candidate = original.substring(with: range)
-            if rule.isSecret(candidate) {
-                output.replaceCharacters(in: range, with: rule.mask)
+            for part in rule.secretParts(candidate).reversed() {
+                let inCandidate = NSRange(part, in: candidate)
+                let inText = NSRange(
+                    location: range.location + inCandidate.location,
+                    length: inCandidate.length
+                )
+                output.replaceCharacters(in: inText, with: rule.mask)
             }
         }
         return output as String

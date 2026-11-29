@@ -1,0 +1,62 @@
+import Testing
+
+@testable import RecallCore
+
+private let redactor = Redactor()
+
+/// Pieces glued at run time so secret scanners do not flag this file.
+private enum FakeKeys {
+    static let pgpBegin = "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"
+    static let pgpEnd = "-----END " + "PGP PRIVATE KEY BLOCK-----"
+    static let body = "lQOYBGVhbXBsZQEIAL8xGk2rNw5d3c0v8Q1bP9mZQ2sT5vW7yZ9bC1dE3fG5hJ7k"
+    static let lastLine = "AbCd9=="
+}
+
+@Test func masksPGPPrivateKeyBlocks() {
+    let block = [
+        FakeKeys.pgpBegin, "Version: Fake 1.0", "", FakeKeys.body, FakeKeys.body,
+        "=Ab3d", FakeKeys.pgpEnd,
+    ].joined(separator: "\n")
+    #expect(redactor.redact("before\n\(block)\nafter") == "before\n[REDACTED:private-key]\nafter")
+}
+
+@Test func masksPuTTYPrivateLines() {
+    let file = [
+        "PuTTY-User-Key-File-3: ssh-ed25519",
+        "Encryption: none",
+        "Comment: test key",
+        "Public-Lines: 1",
+        FakeKeys.body,
+        "Private-Lines: 2",
+        FakeKeys.body,
+        FakeKeys.lastLine,
+        "Private-MAC: 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "after",
+    ].joined(separator: "\n")
+
+    let result = redactor.redact(file)
+
+    #expect(result.contains("Public-Lines: 1"))
+    #expect(result.contains("[REDACTED:private-key]"))
+    #expect(!result.contains("Private-Lines"))
+    #expect(!result.contains(FakeKeys.lastLine))
+    #expect(!result.contains("Private-MAC"))
+    #expect(result.hasSuffix("\nafter"))
+}
+
+/// The BEGIN line scrolled off the top of the window, so the text starts in
+/// the middle of the key. The lines above the END line are still key material.
+@Test func masksPEMBodyWhenOnlyTheEndLineIsVisible() {
+    let text = [
+        "notes from the terminal", FakeKeys.body, FakeKeys.body, FakeKeys.lastLine,
+        FakeSecrets.pemEnd, "after",
+    ].joined(separator: "\n")
+    #expect(
+        redactor.redact(text) == "notes from the terminal\n[REDACTED:private-key]\nafter"
+    )
+}
+
+@Test func endLineMaskingStopsAtTheFirstLineThatIsNotBase64() {
+    let text = ["keep this line", "", FakeKeys.body, FakeSecrets.pemEnd].joined(separator: "\n")
+    #expect(redactor.redact(text) == "keep this line\n\n[REDACTED:private-key]")
+}
