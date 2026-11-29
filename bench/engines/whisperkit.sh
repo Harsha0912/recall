@@ -35,10 +35,13 @@ whisperkit-cli transcribe \
   "${model_args[@]}" \
   --download-tokenizer-path "$model_dir" \
   --language en \
-  --without-timestamps \
   --skip-special-tokens \
   --report --report-path "$report_dir" > /dev/null
 
+# Timestamps stay on (the WhisperKit default), the same as whisper.cpp, so
+# both Whisper runners decode long audio the way Whisper was trained.
+# --skip-special-tokens keeps the timestamp tokens out of the text.
+#
 # The report is a JSON file named after the audio file. Its "text" field
 # holds the full transcript.
 report="$report_dir/$(basename "${input%.*}").json"
