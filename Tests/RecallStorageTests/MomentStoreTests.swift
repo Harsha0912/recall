@@ -20,6 +20,10 @@ struct TempDatabase {
     func open() throws -> MomentStore {
         try MomentStore(databaseURL: url, keyStore: keyStore)
     }
+
+    func openDatabase() throws -> RecallDatabase {
+        try RecallDatabase(databaseURL: url, keyStore: keyStore)
+    }
 }
 
 func makeMoment(
