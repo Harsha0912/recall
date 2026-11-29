@@ -76,10 +76,10 @@ public final class VideoStore: @unchecked Sendable {
         }
     }
 
-    private static let segmentColumns =
+    static let segmentColumns =
         "id, display_id, file, started_at, ended_at, bytes, width, height"
 
-    private static func segments(from statement: Statement) throws -> [VideoSegment] {
+    static func segments(from statement: Statement) throws -> [VideoSegment] {
         var segments: [VideoSegment] = []
         while try statement.step() {
             segments.append(

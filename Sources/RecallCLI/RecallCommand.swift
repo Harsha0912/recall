@@ -18,6 +18,8 @@ struct RecallCommand: ParsableCommand {
             DeleteCommand.self,
             ConfigCommand.self,
             PermissionsCommand.self,
+            VisualCommand.self,
+            FrameCommand.self,
             VersionCommand.self,
         ]
     )
