@@ -11,7 +11,7 @@ struct VisualCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "visual",
         abstract: "Tools for the visual record.",
-        subcommands: [VisualSpikeCommand.self]
+        subcommands: [VisualSpikeCommand.self, VisualCheckExclusionCommand.self]
     )
 }
 

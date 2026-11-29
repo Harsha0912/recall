@@ -206,7 +206,32 @@ Placeholder. The transcription work describes `TranscribingChunkHandler`, the en
 
 ### Milestone 2: Visual record
 
-Placeholder. The visual record work describes `FrameRecorder` here.
+`FrameRecorder` (RecallScreen) keeps the screen's pixels next to the text. Text stays what search reads; a hit's time leads to the frame.
+
+```
+ ScreenCaptureFrameSource          one SCStream per display, 420v pixels
+   filter = CaptureFilterPlan      only apps that are not excluded, minus private windows
+        |  ScreenFrame
+        v
+ FrameRecorder.handle
+   LumaThumbnail + FrameKeeper     changed enough? not faster than the cap?
+   FrontWindowCheck                private window or blocked site in front? drop
+   OpenSegment -> SegmentEncoder   hardware HEVC, fragmented MP4, in memory
+        |  every 5 minutes, at quit, at text-only
+        v
+ SegmentSaver                      EncryptedFileStore (media/video/*.mp4.enc)
+                                   video_segments row + one frames row per frame
+```
+
+- **Capture.** `ScreenCaptureFrameSource` is an actor with one `DisplayStream` per display. ScreenCaptureKit sends a frame only when the display changed, never faster than `minimumFrameInterval` (1 / the frame rate cap), at the display's pixel size times `resolutionScale`, without the pointer. Frames are `420v`, the format the HEVC encoder takes as is.
+- **Privacy by filter.** `CaptureFilterPlan` is a plain function from the running apps, their windows and the `ExclusionList` to the apps to include and the windows to leave out. Listing the apps to include means a newly launched app is missing until the filter updates, never recorded by mistake. The filter updates when an app launches or quits and every 2 seconds, and `updateContentFilter` swaps it without restarting the stream. Recall's own process is always left out. `recall visual check-exclusion` proves this on the real screen.
+- **Privacy by check.** The filter cannot see URLs. `FrontWindowCheck` asks, for every frame that would be kept, what is in front: `ScreenPrivacy.reason` is the same rule the screen text pipeline uses, including "a browser page with no readable address is blocked". Frames are dropped while it says no. Nothing is ever blurred afterwards.
+- **Change detection.** `LumaThumbnail` shrinks the brightness plane to 160 x 90 with vImage. `FrameKeeper` keeps a frame when at least 0.1% of blocks moved by more than 12 of 255 steps compared with the last *kept* frame, and at most `maxFramesPerSecond`.
+- **Encoding.** `SegmentEncoder` drives AVAssetWriter with the HEVC codec and hands the MP4 pieces to a delegate instead of a file, so the plain video only ever exists in memory. Each segment is one `OpenSegment` per display. It closes after 5 minutes, when the display changes size, at quit and when the visual record is switched off. Pause throws it away.
+- **Saving.** `SegmentSaver` encrypts the MP4 with `EncryptedFileStore` (kind `video`), then adds the `video_segments` row and one `frames` row per frame in one transaction. Each frame links to the moment that started at most 2 seconds after it (`MomentStore.rowID(atOrBefore:)`). If the rows fail, the file is deleted.
+- **Reading.** `FrameReader` finds a frame with `VideoStore.frame(nearest:)`, decrypts its segment to a 0600 temporary file, extracts the exact frame with AVAssetImageGenerator and deletes the file. `recall frame --at <time> --out frame.png` is the CLI for it.
+- **Deleting.** `RecentDeleter` already deletes overlapping segments whole, with their frames and files. `VideoRetention.purgeVideo(olderThan:)` (also `FrameRecorder.purgeVideo(olderThan:)`) deletes segments that ended before a cutoff, for the retention job.
+- **Measuring.** `recall visual spike` runs `VisualSpike` into a throwaway folder with a throwaway key: live when Screen Recording is allowed, otherwise on `SyntheticScreen`. `OCRCostProbe` timed the OCR blur idea.
 
 ### Milestone 2: Meaning search
 

@@ -32,14 +32,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
             throw FrameSourceError.permissionMissing
         }
         exclusions = settings.exclusions
-        let content = try await Self.shareableContent()
+        let content = try await SCShareableContent.everything()
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
-        let plan = plan(for: content)
+        let plan = content.capturePlan(exclusions: exclusions)
         lastPlan = plan
         for display in content.displays {
             let stream = try DisplayStream(
                 display: display,
-                filter: Self.filter(for: display, content: content, plan: plan),
+                filter: content.filter(for: display, plan: plan),
                 settings: settings,
                 onFrame: onFrame
             )
@@ -66,14 +66,16 @@ public actor ScreenCaptureFrameSource: FrameSource {
     /// Re-reads the running apps and windows and updates every stream's
     /// filter if the plan changed.
     func refresh() async {
-        guard !streams.isEmpty, let content = try? await Self.shareableContent() else { return }
-        let plan = plan(for: content)
+        guard !streams.isEmpty, let content = try? await SCShareableContent.everything() else {
+            return
+        }
+        let plan = content.capturePlan(exclusions: exclusions)
         guard plan != lastPlan else { return }
         lastPlan = plan
         for stream in streams {
             guard let display = content.displays.first(where: { $0.displayID == stream.displayID })
             else { continue }
-            stream.update(Self.filter(for: display, content: content, plan: plan))
+            stream.update(content.filter(for: display, plan: plan))
         }
     }
 
@@ -95,45 +97,5 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 await self?.refresh()
             }
         }
-    }
-
-    private func plan(for content: SCShareableContent) -> CaptureFilterPlan {
-        CaptureFilterPlan.make(
-            apps: content.applications.map {
-                ScreenApp(processID: $0.processID, bundleID: $0.bundleIdentifier)
-            },
-            windows: content.windows.compactMap { window in
-                guard let owner = window.owningApplication else { return nil }
-                return ScreenWindow(
-                    windowID: window.windowID,
-                    processID: owner.processID,
-                    title: window.title ?? ""
-                )
-            },
-            exclusions: exclusions,
-            ownProcessID: ProcessInfo.processInfo.processIdentifier
-        )
-    }
-
-    /// Every window, including ones on other Spaces, so a private window is
-    /// already excepted when it is moved onto the screen.
-    private static func shareableContent() async throws -> SCShareableContent {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-    }
-
-    private static func filter(
-        for display: SCDisplay,
-        content: SCShareableContent,
-        plan: CaptureFilterPlan
-    ) -> SCContentFilter {
-        SCContentFilter(
-            display: display,
-            including: content.applications.filter {
-                plan.includedProcessIDs.contains($0.processID)
-            },
-            exceptingWindows: content.windows.filter {
-                plan.exceptedWindowIDs.contains($0.windowID)
-            }
-        )
     }
 }
