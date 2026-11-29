@@ -8,7 +8,10 @@ import Foundation
 ///     {
 ///       "excludedBundleIDs": ["com.example.MyBankApp"],
 ///       "excludedHosts": ["mycreditunion.org"],
-///       "captureIntervalSeconds": 5
+///       "captureIntervalSeconds": 5,
+///       "transcriptionTier": "light",
+///       "visualRecord": {"enabled": true, "retentionDays": 7},
+///       "audio": {"retentionDays": 30}
 ///     }
 public struct UserSettings: Equatable, Codable, Sendable {
     /// The file name inside the data folder.
@@ -20,15 +23,24 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var excludedBundleIDs: [String]
     public var excludedHosts: [String]
     public var captureIntervalSeconds: Double?
+    public var transcriptionTier: TranscriptionTier?
+    public var visualRecord: VisualRecordSettings?
+    public var audio: AudioSettings?
 
     public init(
         excludedBundleIDs: [String] = [],
         excludedHosts: [String] = [],
-        captureIntervalSeconds: Double? = nil
+        captureIntervalSeconds: Double? = nil,
+        transcriptionTier: TranscriptionTier? = nil,
+        visualRecord: VisualRecordSettings? = nil,
+        audio: AudioSettings? = nil
     ) {
         self.excludedBundleIDs = excludedBundleIDs
         self.excludedHosts = excludedHosts
         self.captureIntervalSeconds = captureIntervalSeconds
+        self.transcriptionTier = transcriptionTier
+        self.visualRecord = visualRecord
+        self.audio = audio
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,12 +52,22 @@ public struct UserSettings: Equatable, Codable, Sendable {
             Double.self,
             forKey: .captureIntervalSeconds
         )
+        transcriptionTier = try container.decodeIfPresent(
+            TranscriptionTier.self,
+            forKey: .transcriptionTier
+        )
+        visualRecord = try container.decodeIfPresent(
+            VisualRecordSettings.self,
+            forKey: .visualRecord
+        )
+        audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio)
     }
 
     /// Reads settings from the bytes of a `config.json` file.
     ///
-    /// A misspelled key is an error instead of being ignored. Otherwise a
-    /// typo like `excludedHost` would silently leave your bank unblocked.
+    /// A misspelled key is an error instead of being ignored, at the top
+    /// level and inside `visualRecord` and `audio`. Otherwise a typo like
+    /// `excludedHost` would silently leave your bank unblocked.
     public static func decode(from data: Data) throws -> UserSettings {
         let object: Any
         do {
@@ -56,10 +78,14 @@ public struct UserSettings: Equatable, Codable, Sendable {
         guard let fields = object as? [String: Any] else {
             throw UserSettingsError.notAnObject
         }
-        let known = Set(CodingKeys.allCases.map(\.rawValue))
-        let unknown = fields.keys.filter { !known.contains($0) }.sorted()
-        guard unknown.isEmpty else {
-            throw UserSettingsError.unknownKeys(unknown)
+        try checkKeys(fields, allowed: CodingKeys.allCases.map(\.rawValue), prefix: "")
+        if let visual = fields[CodingKeys.visualRecord.rawValue] as? [String: Any] {
+            let allowed = VisualRecordSettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(visual, allowed: allowed, prefix: "visualRecord.")
+        }
+        if let audio = fields[CodingKeys.audio.rawValue] as? [String: Any] {
+            let allowed = AudioSettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(audio, allowed: allowed, prefix: "audio.")
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
@@ -68,7 +94,20 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
     }
 
-    /// `config` with these settings added on top.
+    private static func checkKeys(_ fields: [String: Any], allowed: [String], prefix: String)
+        throws
+    {
+        let unknown = fields.keys.filter { !allowed.contains($0) }.sorted()
+        guard unknown.isEmpty else {
+            throw UserSettingsError.unknownKeys(
+                unknown.map { prefix + $0 },
+                allowed: allowed.map { prefix + $0 }
+            )
+        }
+    }
+
+    /// `config` with these settings added on top. Throws when a number is
+    /// outside the range in `SettingLimits`.
     public func applied(to config: RecallConfig) throws -> RecallConfig {
         var result = config
         result.exclusions.bundleIDs.formUnion(excludedBundleIDs)
@@ -79,40 +118,62 @@ public struct UserSettings: Equatable, Codable, Sendable {
             }
             result.captureInterval = interval
         }
+        if let transcriptionTier {
+            result.transcriptionTier = transcriptionTier
+        }
+        if let visualRecord {
+            try Self.check(visualRecord)
+            result.visualRecord = visualRecord
+        }
+        if let audio {
+            try Self.check(
+                audio.retentionDays,
+                in: SettingLimits.retentionDays,
+                "audio.retentionDays"
+            )
+            result.audio = audio
+        }
         return result
+    }
+
+    private static func check(_ visual: VisualRecordSettings) throws {
+        try check(
+            visual.resolutionScale,
+            in: SettingLimits.resolutionScale,
+            "visualRecord.resolutionScale"
+        )
+        try check(
+            visual.maxFramesPerSecond,
+            in: SettingLimits.maxFramesPerSecond,
+            "visualRecord.maxFramesPerSecond"
+        )
+        try check(
+            visual.retentionDays,
+            in: SettingLimits.retentionDays,
+            "visualRecord.retentionDays"
+        )
+    }
+
+    private static func check<Number: Comparable & CustomStringConvertible>(
+        _ value: Number?,
+        in range: ClosedRange<Number>,
+        _ key: String
+    ) throws {
+        if let value, !range.contains(value) {
+            throw UserSettingsError.outOfRange(
+                key: key,
+                value: value.description,
+                allowed: "\(range.lowerBound) to \(range.upperBound)"
+            )
+        }
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case excludedBundleIDs
         case excludedHosts
         case captureIntervalSeconds
-    }
-}
-
-/// Why `config.json` could not be used. Recall stops instead of falling back
-/// to the defaults, because a broken file may hold exclusions you rely on.
-public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
-    case notJSON
-    case notAnObject
-    case unknownKeys([String])
-    case wrongType
-    case intervalTooShort(Double)
-
-    public var description: String {
-        switch self {
-        case .notJSON:
-            return "It is not valid JSON."
-        case .notAnObject:
-            return "It must be a JSON object, like {\"excludedHosts\": [\"bank.com\"]}."
-        case .unknownKeys(let keys):
-            let allowed = UserSettings.CodingKeys.allCases.map(\.rawValue).joined(separator: ", ")
-            return "Unknown keys: \(keys.joined(separator: ", ")). Allowed: \(allowed)."
-        case .wrongType:
-            return "excludedBundleIDs and excludedHosts must be lists of strings, "
-                + "and captureIntervalSeconds a number."
-        case .intervalTooShort(let seconds):
-            return "captureIntervalSeconds is \(seconds); it must be at least "
-                + "\(UserSettings.minimumCaptureInterval)."
-        }
+        case transcriptionTier
+        case visualRecord
+        case audio
     }
 }
