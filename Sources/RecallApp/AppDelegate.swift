@@ -35,11 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu.menu
         statusItem = item
 
-        // Without the permission, ask once at launch. macOS shows its own
-        // dialog and adds Recall to the Accessibility list, so the user only
-        // has to flip the switch. The other two wait for "Request permissions…".
+        // Install and start at login: on first launch, or when a permission
+        // went missing, the onboarding window walks through all three. When
+        // it stays closed and Accessibility is missing, ask once: macOS shows
+        // its own dialog and adds Recall to the Accessibility list.
         let trusted = AccessibilityReader.isTrusted
-        if !trusted {
+        let onboardingOpened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
+        if !trusted && !onboardingOpened {
             AccessibilityReader.requestPermission()
         }
         let folder = dataDirectory.path
