@@ -43,6 +43,7 @@ public struct RecordEntry: Codable, Equatable, Sendable {
 
 /// A list of entries in time order, oldest first. When there were more than
 /// `limit`, `hasMore` is true and `nextSince` is the time to ask from next.
+/// Entries that start at exactly that time come back again on the next page.
 public struct RecordPage: Codable, Equatable, Sendable {
     public var entries: [RecordEntry]
     public var hasMore: Bool

@@ -411,7 +411,49 @@ Placeholder. Decisions about the menu bar controls go here.
 
 ## Milestone 2: Server and MCP
 
-Placeholder. Decisions about the server and MCP go here.
+### 2026-11-29: Network framework and a small HTTP parser, no web library
+
+The server needs six GET and POST endpoints for one local client at a time. Hummingbird would bring swift-nio and about ten other packages; swift-nio alone is a large, callback-heavy API. Apple's Network framework ships with macOS, binds to one address with one setting (`requiredLocalEndpoint`), and reports a busy port as `EADDRINUSE`. The price is our own parser, which stays small because it refuses everything a local API does not need: chunked bodies, keep-alive, bodies over 64 KiB, headers over 16 KiB. One request per connection means a beginner can read the whole request path in two files.
+
+### 2026-11-29: A hand-written MCP server instead of the official Swift SDK
+
+We looked at modelcontextprotocol/swift-sdk 0.12.1. It is still before 1.0, and its Package.swift pulls in swift-system, swift-log, mattt/eventsource, swift-nio and swift-docc-plugin, the last one from a branch rather than a version. SwiftPM fetches all of them even when we would use only stdio. Recall uses four MCP methods: `initialize`, `ping`, `tools/list` and `tools/call`. They fit in about 300 lines across `MCPServer`, `MCPTools` and `JSONValue`, with no new dependency, and the stdio transport is a 10-line loop. If MCP grows features we need, such as resources or progress, the SDK is the place to look again.
+
+### 2026-11-29: The token is a 0600 file, not a Keychain item
+
+`<data folder>/server-token` holds 32 random bytes as hex. MCP clients, curl and scripts can read a file; a Keychain item would mean a password prompt for every program that is not signed like Recall. A program that can read files as you can also ask the Keychain as you, so the file adds no real exposure, and the data folder is already 0700. The file is created 0600 under a hidden name and renamed into place, so it is never readable by others, even for an instant. The server reads it on each request, so `recall server rotate-token` locks out the old token at once without restarting anything.
+
+### 2026-11-29: The server is off by default
+
+While the server runs, any program on this Mac that can read the token file can read your history. That is a choice you should make on purpose, so `server.enabled` defaults to false and turning it on means editing `config.json` and reopening Recall. `recall mcp` does not depend on it: Claude Code and Claude Desktop start their own `recall mcp` process. The menu bar controls area owns the menu, so a menu switch for the server is left to it; `LocalServer` already reports its state as a status line.
+
+### 2026-11-29: Host, Origin and token checks on every request
+
+Binding to 127.0.0.1 keeps other machines out, but a web page in your browser runs on this Mac. Three checks close that gap. A page can make its own domain resolve to 127.0.0.1 (DNS rebinding); the browser then sends that domain as Host, so the server only accepts `127.0.0.1:<port>` and `localhost:<port>`. Any request with an Origin header comes from a page, and it is refused unless `server.allowedOrigins` lists it; there are no CORS headers unless you add an origin. Every endpoint except health needs the token, compared in constant time. Health answers without a token so a client can check the port, and it only says `{"status": "ok"}`.
+
+### 2026-11-29: Default port 3939, and a busy port is an error
+
+Screenpipe uses 3030, so 3939 avoids a clash for people who run both. When the port is taken, the server does not try the next one: clients have the port in their settings, and a server on a surprise port would look broken to them. Instead the status line says "Port 3939 on 127.0.0.1 is already in use by another program" and how to change it. Ports below 1024 are rejected in `config.json` because they need root.
+
+### 2026-11-29: Keyword search behind SearchProviding until meaning search merges
+
+`/v1/search` and the `search` tool call a `SearchProviding`. Today that is `KeywordSearch`, which uses the existing FTS5 search of `MomentStore` and `TranscriptStore`. The meaning search work is building a `SearchService` on a sibling branch. After both merge, it conforms to `SearchProviding` (adding `meaning` to `supportedModes`) and the app passes it to `LocalServer(context:control:searcher:)`; the REST and MCP code stays the same. Until then `mode=meaning` is a 400 that says it is not available yet. Screen and audio hits take turns in the results, because the two indexes score separately and their scores cannot be compared.
+
+### 2026-11-29: Limits are capped, unknown parameters are errors
+
+`limit` above the maximum (100 for search, 1000 for the timeline, 2000 for transcripts) is lowered to the maximum, so a client asking for "everything" still gets an answer. An unknown parameter like `lmit` is a 400, because silently ignoring it would return results the caller did not ask for. Screen text in the timeline is cut to 2,000 characters per moment, marked with `"truncated": true`. `nextSince` is the start of the first entry left out; entries that start at that exact second come back again on the next page.
+
+### 2026-11-29: MCP tools only read
+
+The MCP tools are search, get_timeline, get_transcript and get_digest. There is no pause or delete tool: an assistant may read your history when you let it, but changing what Recall records stays with you, through the menu, the CLI or `POST /v1/control` with the token.
+
+### 2026-11-29: MCP over HTTP answers with plain JSON
+
+`POST /mcp` uses the same token and checks as the REST API and answers each message with `application/json`, which Streamable HTTP allows. We skipped server-sent events and sessions because no tool sends progress or server-to-client requests. `GET /mcp` is a 405. Stdio stays the main way in, since that is what Claude Desktop launches.
+
+### 2026-11-29: The CLI commands never create a database
+
+`recall server run` and `recall mcp` open the database with `openExisting`. On a Mac that never recorded they say "No recordings yet" (on standard error for `recall mcp`, because standard output belongs to the MCP client) instead of creating a folder, a file and a Keychain key.
 
 ## Milestone 2: Install and start at login
 
