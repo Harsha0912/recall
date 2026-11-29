@@ -98,3 +98,49 @@ The change detector skips snapshots whose text has not changed, so a short inter
 ## 2026-11-28: The menu bar app hides its Dock icon in code for now
 
 `RecallApp` calls `setActivationPolicy(.accessory)`, which has the same effect as `LSUIElement` in an Info.plist. This works while the app runs as a bare executable from `swift run`. Once `scripts/build-app.sh` packages `Recall.app`, its Info.plist should set `LSUIElement` too, so the Dock icon never flashes at launch.
+
+## 2026-11-28: Screen text comes from the accessibility tree, walked behind a protocol
+
+`AccessibilityReader` reads the focused window's accessibility tree. The walk lives in `TextWalker` and works on an `AccessibilityNode` protocol, not on `AXUIElement` directly. CI has no Accessibility permission and no open windows, so a fake tree is the only way to test that password fields are skipped and that the limits hold. The real wrapper, `AXElementNode`, stays a thin layer of attribute reads.
+
+## 2026-11-28: The walker collects a short list of roles
+
+We keep the value of text elements (`AXStaticText`, `AXTextField`, `AXTextArea`, `AXComboBox`), the title of headings and links, and the description of images. Button titles such as "Close" and "Minimize" show up in every window and would drown out search results, so we skip them. Repeated strings count once.
+
+## 2026-11-28: Password fields are skipped by role and subrole, before any read
+
+A node whose role or subrole is `AXSecureTextField` is skipped along with its children. The walker checks this before it asks for the value, and a test uses a fake node that records reads to prove the value is never touched. Password fields return dots on macOS anyway, but we do not rely on that.
+
+## 2026-11-28: Caps on every walk
+
+`TextWalkLimits.standard` stops at 60 levels deep, 4,000 elements, 50,000 characters or 500 ms, whichever comes first. Each question to another app also has a 0.25 second timeout instead of the six-second default. A huge window or a frozen app then costs at most half a second per snapshot, not a stalled capture loop. On this Mac a busy Chrome page with 276 lines of text took 0.14 seconds. The numbers are starting points. The benchmark on the 8 GB Air may tighten them.
+
+## 2026-11-28: The reader checks exclusions before reading text
+
+The pipeline in RecallKit runs the exclusion check too, but `AccessibilityReader` also checks the app and the window title before it walks the tree. That way a password manager's window or a private browser window is never read into memory at all. The URL check still happens in the pipeline, since we need to read the URL first.
+
+## 2026-11-28: Browser URLs come from Accessibility, not AppleScript
+
+AppleScript would need a separate Automation permission per browser and does not work with Firefox. Accessibility already has what we need. We try the window's `AXDocument`, then the `AXURL` of the first `AXWebArea`, then the address bar's text, and keep only `http` and `https` addresses. URLs are read only for apps on a known browser list, because Electron apps such as Slack also contain web areas whose addresses mean nothing to the user.
+
+Verified on this Mac (2026-11-28): Google Chrome, where all three sources gave the right address. Safari is installed but was not running, and Arc, Edge, Brave and Firefox are not installed, so those are not verified yet. The address bar labels for Safari and Firefox come from memory and need a check on a Mac that has them.
+
+## 2026-11-28: Ask Chromium and Electron apps to build their accessibility tree
+
+Chrome and Electron apps only expose web page text when they think a screen reader is on. `AccessibilityReader` sets `AXManualAccessibility` on the front app, which tells them to build it. Apps that do not know the attribute ignore it. We use this instead of `AXEnhancedUserInterface`, which is known to break window animations and window managers.
+
+## 2026-11-28: `ChangeDetector` hashes with SHA-256 and only remembers saved snapshots
+
+The fingerprint is a SHA-256 of bundle ID, window title, URL and text with whitespace collapsed. Swift's `Hasher` changes its seed every launch, so its values could not be compared after a restart. The detector has separate `hasChanged` and `markSaved` calls, so a snapshot that the exclusion list drops does not count as the last saved one.
+
+## 2026-11-28: `exclusionReason` added next to `shouldExclude`
+
+`ExclusionList.exclusionReason(bundleID:windowTitle:url:)` returns an `ExclusionReason` or nil. `shouldExclude` still returns a `Bool` and now calls it. Changing `shouldExclude` itself to return an optional would have broken callers being written in parallel. The app check runs first, so a password manager is dropped even when its window cannot be read.
+
+## 2026-11-28: Starter exclusion list
+
+The defaults now cover 1Password 7 and 8, Bitwarden, Keychain Access, Passwords, LastPass, Dashlane, KeePassXC, MacPass, Keeper, Enpass and Proton Pass. Only Passwords and Keychain Access bundle IDs were checked on this Mac with `mdls`. The others come from the apps' published IDs and should be checked when someone has the app. The host list has 13 large US banks and payment sites plus healthcare.gov and kp.org. It is a starting point. People add their own bank and doctor's portal to `hosts`.
+
+## 2026-11-28: Private windows are detected by title only
+
+The defaults match "Private Browsing" (Firefox), "Incognito" (Chrome, Arc) and "InPrivate" (Edge), ignoring case. We did not open a private window on this Mac to look for an accessibility attribute that marks it, so there is no extra hint yet. We have not checked what Safari and Brave put in a private window's title, so those may slip through. That is a known gap to close with a real check.
