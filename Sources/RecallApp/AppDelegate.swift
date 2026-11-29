@@ -39,11 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Without the permission, ask once at launch. macOS shows its own
         // dialog and adds Recall to the Accessibility list, so the user only
         // has to flip the switch.
-        if !AccessibilityReader.isTrusted {
+        let trusted = AccessibilityReader.isTrusted
+        if !trusted {
             AccessibilityReader.requestPermission()
         }
-        logger.log("launched, data folder \(self.config.dataDirectory.path, privacy: .public)")
+        let folder = config.dataDirectory.path
+        logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
 
+        showMomentCount()
         timer = Timer.scheduledTimer(withTimeInterval: config.captureInterval, repeats: true) {
             [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -69,6 +72,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch {
                 stateItem.title = "Error: \(error)"
                 logger.error("capture failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Fills in the count at launch, before the first capture, so the menu
+    /// shows it even while the app still waits for the permission.
+    private func showMomentCount() {
+        Task {
+            do {
+                let count = try await worker.momentCount()
+                countItem.title = "\(count) moments saved"
+                logger.log("opened database, \(count, privacy: .public) moments")
+            } catch {
+                stateItem.title = "Error: \(error)"
+                logger.error("open failed: \(String(describing: error), privacy: .public)")
             }
         }
     }
