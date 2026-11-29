@@ -23,6 +23,7 @@ enum MenuModel {
         }
         entries.append(.separator)
         entries += [
+            .loginItem,
             button("Request permissions…", .requestPermissions),
             button("Open Accessibility Settings…", .openAccessibilitySettings),
             button("Open data folder", .openDataFolder),

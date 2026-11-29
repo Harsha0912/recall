@@ -2,10 +2,8 @@ import AppKit
 import RecallKit
 
 /// The "Start at login" menu item, with a checkmark when it is on.
-///
-/// The menu bar controls work places it in the menu:
-///
-///     menu.addItem(LoginItemMenuItem.make())
+/// `MenuModel` puts `.loginItem` in the menu and `StatusItemController`
+/// makes it with `LoginItemMenuItem.make()`.
 ///
 /// The item keeps its controller alive through `representedObject`, because
 /// a menu item holds its target weakly.

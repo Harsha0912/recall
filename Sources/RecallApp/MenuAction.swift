@@ -31,6 +31,9 @@ enum MenuEntry: Equatable {
     case info(String)
     case button(MenuButton)
     case separator
+    /// "Start at login", which reads and changes its own state
+    /// (`LoginItemMenuItem`).
+    case loginItem
 }
 
 /// A clickable menu line.

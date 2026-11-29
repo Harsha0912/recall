@@ -113,3 +113,13 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(state.appStatus.state == .error)
     #expect(state.appStatus.message == "disk full")
 }
+
+@Test func startAtLoginSitsAbovePermissions() throws {
+    let entries = MenuModel.entries(for: MenuState())
+    let login = try #require(entries.firstIndex(of: .loginItem))
+    guard case .button(let next) = entries[login + 1] else {
+        Issue.record("expected a button after Start at login")
+        return
+    }
+    #expect(next.action == .requestPermissions)
+}

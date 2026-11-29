@@ -48,6 +48,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         switch entry {
         case .separator:
             return .separator()
+        case .loginItem:
+            return LoginItemMenuItem.make()
         case .info(let text):
             let line = NSMenuItem(title: text, action: nil, keyEquivalent: "")
             line.isEnabled = false
