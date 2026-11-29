@@ -1,0 +1,12 @@
+Clip: ami_10min.wav (600 s), mode: full, machine: Apple M5 Max, macOS 26.5.1.
+Started 2026-11-29T04:58:43+00:00, power: AC Power (battery 84%; charging), Screenpipe not running. Note: Machine not idle: a Swift build in another worktree may have been running, and a virtual machine used about 40% of one core when the run started.
+
+DER is the share of speech time labelled wrong, with a 0.25 s collar. Miss, false alarm and confusion add up to DER and come from the first timed run. Speed, CPU and memory are the median of three timed runs. RTF is processing time divided by audio length, so lower is faster, and it includes loading the models. RTF without load is an estimate that takes loading out (see README.md). Peak footprint counts GPU memory that RSS misses, but neither counts Neural Engine memory held by the system.
+
+| Diarizer | Setting | Runs on | DER | Miss | False alarm | Confusion | DER without overlap | Speakers (found / real) | RTF | RTF without load | CPU avg % | CPU peak % | Peak RSS MB | Peak footprint MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fluidaudio-offline | offline | Neural Engine (CoreML) | 26.9% | 22.9% | 0.9% | 3.1% | 13.9% | 4 / 4 | 0.003 | 0.002 | 122 | 194 | 267 | 860 |
+| fluidaudio-streaming | streaming | Neural Engine (CoreML) | 34.4% | 25.6% | 1.1% | 7.7% | 20.8% | 5 / 4 | 0.005 | 0.004 | 55 | 63 | 321 | 461 |
+| sherpa-onnx-wespeaker | wespeaker_en_voxceleb_resnet34_LM.onnx | CPU (ONNX Runtime) | 59.9% | 19.6% | 1.5% | 38.8% | 46.7% | 48 / 4 | 0.097 | 0.094 | 99 | 104 | 330 | 301 |
+
+Every engine wrote the same speaker turns in all three timed runs.

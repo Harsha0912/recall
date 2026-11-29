@@ -1,0 +1,136 @@
+{
+  "mode": "full",
+  "clip": "ami_10min.wav",
+  "clip_seconds": 600.0,
+  "machine": "Apple M5 Max, macOS 26.5.1",
+  "conditions": {
+    "started_at": "2026-11-29T04:58:43+00:00",
+    "power_source": "AC Power",
+    "battery": "84%; charging",
+    "screenpipe_running": false,
+    "note": "Machine not idle: a Swift build in another worktree may have been running, and a virtual machine used about 40% of one core when the run started."
+  },
+  "finished_at": "2026-11-29T05:02:26+00:00",
+  "engines": [
+    {
+      "id": "fluidaudio-offline",
+      "runner": "fluidaudio.sh",
+      "setting": "offline",
+      "runs_on": "Neural Engine (CoreML)",
+      "status": "ok",
+      "wall_seconds": 1.487,
+      "cpu_avg_pct": 122.4,
+      "cpu_peak_pct": 193.7,
+      "rss_peak_mb": 266.7,
+      "footprint_peak_mb": 859.8,
+      "timed_runs": 3,
+      "all_runs_ok": true,
+      "wall_seconds_each_run": [
+        1.48,
+        1.487,
+        1.487
+      ],
+      "rtf": 0.0025,
+      "same_output_every_run": true,
+      "short_clip_wall_seconds": 0.427,
+      "rtf_without_load": 0.002,
+      "collar_seconds": 0.25,
+      "reference_speakers": 4,
+      "hypothesis_speakers": 4,
+      "with_overlap": {
+        "der": 0.2689,
+        "miss": 0.2293,
+        "false_alarm": 0.0085,
+        "confusion": 0.0311,
+        "scored_seconds": 470.8
+      },
+      "without_overlap": {
+        "der": 0.1392,
+        "miss": 0.1132,
+        "false_alarm": 0.0128,
+        "confusion": 0.0132,
+        "scored_seconds": 313.74
+      }
+    },
+    {
+      "id": "fluidaudio-streaming",
+      "runner": "fluidaudio.sh",
+      "setting": "streaming",
+      "runs_on": "Neural Engine (CoreML)",
+      "status": "ok",
+      "wall_seconds": 2.967,
+      "cpu_avg_pct": 55.2,
+      "cpu_peak_pct": 63.4,
+      "rss_peak_mb": 320.7,
+      "footprint_peak_mb": 460.9,
+      "timed_runs": 3,
+      "all_runs_ok": true,
+      "wall_seconds_each_run": [
+        2.969,
+        2.967,
+        2.965
+      ],
+      "rtf": 0.0049,
+      "same_output_every_run": true,
+      "short_clip_wall_seconds": 0.635,
+      "rtf_without_load": 0.0043,
+      "collar_seconds": 0.25,
+      "reference_speakers": 4,
+      "hypothesis_speakers": 5,
+      "with_overlap": {
+        "der": 0.3444,
+        "miss": 0.2562,
+        "false_alarm": 0.0111,
+        "confusion": 0.0771,
+        "scored_seconds": 470.8
+      },
+      "without_overlap": {
+        "der": 0.2079,
+        "miss": 0.133,
+        "false_alarm": 0.0167,
+        "confusion": 0.0583,
+        "scored_seconds": 313.74
+      }
+    },
+    {
+      "id": "sherpa-onnx-wespeaker",
+      "runner": "sherpa_onnx.sh",
+      "setting": "wespeaker_en_voxceleb_resnet34_LM.onnx",
+      "runs_on": "CPU (ONNX Runtime)",
+      "status": "ok",
+      "wall_seconds": 58.449,
+      "cpu_avg_pct": 99.4,
+      "cpu_peak_pct": 104.1,
+      "rss_peak_mb": 330.4,
+      "footprint_peak_mb": 301.3,
+      "timed_runs": 3,
+      "all_runs_ok": true,
+      "wall_seconds_each_run": [
+        58.449,
+        58.376,
+        60.566
+      ],
+      "rtf": 0.0974,
+      "same_output_every_run": true,
+      "short_clip_wall_seconds": 7.475,
+      "rtf_without_load": 0.0944,
+      "collar_seconds": 0.25,
+      "reference_speakers": 4,
+      "hypothesis_speakers": 48,
+      "with_overlap": {
+        "der": 0.599,
+        "miss": 0.1956,
+        "false_alarm": 0.015,
+        "confusion": 0.3884,
+        "scored_seconds": 470.8
+      },
+      "without_overlap": {
+        "der": 0.4667,
+        "miss": 0.0921,
+        "false_alarm": 0.0208,
+        "confusion": 0.3538,
+        "scored_seconds": 313.74
+      }
+    }
+  ]
+}

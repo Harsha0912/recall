@@ -3,5 +3,8 @@
 # Python virtual environment made by uv.
 .venv/
 __pycache__/
-# Per-run outputs (hypotheses, timing). The final table is copied into README.md.
-results/
+# Per-engine outputs (hypotheses, timing of each run). The summary files
+# right inside results/ (asr.json, asr.md, diarization.json, diarization.md,
+# conditions.json, RESULTS.md) are small and committed.
+results/asr/
+results/diarization/
