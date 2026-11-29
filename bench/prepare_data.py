@@ -9,6 +9,8 @@ For each clip this writes, into bench/.cache/clips/:
   <name>.wav   16 kHz mono audio, the format every engine accepts
   <name>.txt   reference transcript (what people really said)
   <name>.rttm  reference speaker turns, for the diarization benchmark
+  <name>.words.tsv  one line per reference word with its time, its speaker
+               and whether someone else was talking at the same moment
 
 Run it with:  uv run python prepare_data.py
 """
@@ -75,8 +77,8 @@ def read_annotation(zip_path: Path, member: str) -> ET.Element:
             return ET.parse(handle).getroot()
 
 
-def load_words(zip_path: Path) -> list[tuple[float, str]]:
-    """Return every spoken word in the meeting as (start time, word).
+def load_words(zip_path: Path) -> list[tuple[float, float, str, str]]:
+    """Return every spoken word in the meeting as (start, end, speaker, word).
 
     The XML also holds punctuation (punc="true") and non-speech events such as
     laughter, coughs and pauses. Those are separate tags, not <w>, so keeping
@@ -90,8 +92,11 @@ def load_words(zip_path: Path) -> list[tuple[float, str]]:
                 continue
             text = (element.text or "").strip()
             if text:
-                words.append((float(element.get("starttime")), text))
-    words.sort(key=lambda pair: pair[0])
+                start = float(element.get("starttime"))
+                end = float(element.get("endtime"))
+                words.append((start, end, speaker, text))
+    # Sort by start time only, so words that start together keep speaker order.
+    words.sort(key=lambda word: word[0])
     return words
 
 
@@ -124,9 +129,32 @@ def cut_audio(source: Path, target: Path, start: float, length: float) -> None:
 def write_reference_text(words, target: Path, start: float, length: float) -> int:
     """Keep the words that start inside the window. Returns the word count."""
     end = start + length
-    kept = [text for begin, text in words if start <= begin < end]
+    kept = [text for begin, _, _, text in words if start <= begin < end]
     target.write_text(" ".join(kept) + "\n")
     return len(kept)
+
+
+def write_reference_words(words, target: Path, start: float, length: float) -> int:
+    """Write the clip's words with timing, speaker and an overlap flag.
+
+    A word counts as overlapped when another speaker has a word that is being
+    said at the same moment, by the AMI word timings. score_wer.py uses this
+    file to report WER separately for words said while nobody else talked.
+    Returns how many words are overlapped.
+    """
+    end = start + length
+    kept = [word for word in words if start <= word[0] < end]
+    lines = ["start\tend\tspeaker\toverlapped\tword"]
+    overlapped_count = 0
+    for begin, finish, speaker, text in kept:
+        overlapped = any(
+            other_speaker != speaker and other_begin < finish and begin < other_finish
+            for other_begin, other_finish, other_speaker, _ in kept
+        )
+        overlapped_count += overlapped
+        lines.append(f"{begin - start:.2f}\t{finish - start:.2f}\t{speaker}\t{int(overlapped)}\t{text}")
+    target.write_text("\n".join(lines) + "\n")
+    return overlapped_count
 
 
 def write_reference_rttm(turns, target: Path, start: float, length: float) -> int:
@@ -167,8 +195,10 @@ def main() -> None:
     for name, (start, length) in CLIPS.items():
         cut_audio(audio_path, CLIPS_DIR / f"{name}.wav", start, length)
         word_count = write_reference_text(words, CLIPS_DIR / f"{name}.txt", start, length)
+        overlapped = write_reference_words(words, CLIPS_DIR / f"{name}.words.tsv", start, length)
         turn_count = write_reference_rttm(turns, CLIPS_DIR / f"{name}.rttm", start, length)
-        print(f"{name}: {length:.0f} s, {word_count} reference words, {turn_count} speaker turns")
+        print(f"{name}: {length:.0f} s, {word_count} reference words "
+              f"({overlapped} overlapped), {turn_count} speaker turns")
 
 
 if __name__ == "__main__":
