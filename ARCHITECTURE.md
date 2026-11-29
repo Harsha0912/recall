@@ -27,13 +27,13 @@ Every couple of seconds, Recall runs this chain:
 ```
 
 1. **Snapshot.** RecallScreen asks macOS what is in front: the app, the window title, the text on screen and, for browsers, the URL. The result is a `ScreenSnapshot`.
-2. **Exclusion.** `ExclusionList` checks the snapshot. Password managers, private browser windows and blocked websites stop here. Nothing about them is saved.
-3. **Change check.** `ChangeDetector` compares the snapshot with the last one saved. If nothing changed, the pipeline stops, so a still screen does not fill the database with copies.
+2. **Exclusion.** `ExclusionList` checks the snapshot. Password managers, private browser windows and blocked websites stop here. A browser page whose address cannot be read stops here too, because we cannot tell whether its site is blocked. Nothing about them is saved.
+3. **Change check.** `ChangeDetector` compares the snapshot with the last one saved. If nothing changed, the pipeline stops, so a still screen does not fill the database with copies. If the same window only grew, such as a chat reply streaming in, `MomentMerge` says to update the last saved moment instead of adding a new one.
 4. **Redaction.** `Redactor` replaces card numbers, API keys, private keys and passwords with a mask, in the text, the window title and the URL. It runs before storage, so secrets never reach the disk, not even encrypted.
 5. **Encrypted store.** The cleaned text becomes a `Moment` and goes into a SQLCipher database. SQLCipher is SQLite with encryption. The key is a random 256-bit value kept in the macOS Keychain.
 6. **Search.** An FTS5 index inside the same database lets you search moment text, window titles, app names and URLs.
 
-`CapturePipeline` in RecallKit runs steps 1 to 5 in this order. The app and the CLI both call it, so nobody can save text that skipped redaction. `captureOnce()` returns a `CaptureOutcome` (saved, excluded with a reason, unchanged, or nothing on screen), so every skipped snapshot has a reason you can print.
+`CapturePipeline` in RecallKit runs steps 1 to 5 in this order. The app and the CLI both call it, so nobody can save text that skipped redaction. `captureOnce()` returns a `CaptureOutcome` (saved, updated, excluded with a reason, unchanged, or nothing on screen), so every skipped snapshot has a reason you can print.
 
 ## The modules
 
@@ -43,8 +43,9 @@ Plain data and rules. It does not touch the screen, the microphone or the databa
 
 - `Moment` is one saved screen moment. Search returns these.
 - `RecallConfig` holds the settings: data folder, capture interval, exclusion list, transcription tier.
+- `UserSettings` is what a person can put in `<data folder>/config.json`: extra apps and sites to skip, and the capture interval. It is added on top of the defaults. A misspelled key is an error, so a typo cannot quietly leave a bank unblocked.
 - `ExclusionList` decides what must never be saved. `exclusionReason` says why (`ExclusionReason`), so the app can show "paused: private window" instead of a silent gap. The starting values live in `ExclusionDefaults.swift`.
-- `Redactor` masks secrets with a list of `RedactionRule`s. Each rule is a regex plus an optional check, such as the Luhn checksum for card numbers. To add a rule, add a `static let` in `RedactionRule+BuiltIn.swift` and put it in the `builtIn` list.
+- `Redactor` masks secrets with a list of `RedactionRule`s. Each rule is a regex plus an optional check, such as the Luhn checksum for card numbers. The rules live in `RedactionRule+BuiltIn.swift` (API keys), `+PrivateKeys`, `+URLs`, `+Passwords` and `+Cards`. To add one, write a `static let` in the right file and put it in the `builtIn` list. Every repeat in a regex needs an upper bound or a fixed anchor before it, or a page of odd text can take a minute to redact. `RedactorPerformanceTests` feeds each rule 50,000 characters of hostile text and fails if it takes 2 seconds.
 - `HardwareTier` looks at the Mac's memory and picks `light` (under 16 GB) or `heavy`.
 - `TranscriptionTier` is the user's setting: `auto`, `light` or `heavy`.
 
@@ -55,10 +56,12 @@ Saving and finding moments.
 - `KeyStore` is a protocol: "something that can read and write the database key". A protocol only lists what a type must do, not how.
 - `InMemoryKeyStore` keeps the key in memory, for tests.
 - `KeychainKeyStore` keeps the key in the macOS Keychain as a generic password item (service `io.github.harsha0912.recall`, account `database-key`).
+- If `recall.db` already holds data but the key store has no key, `MomentStore` throws `keyMissingForExistingDatabase` instead of making a new key, because a new key can never open the old file.
 - `MomentStore` saves and searches moments. It is the only type that writes SQL for moments.
 - `Database` and `Statement` are a thin wrapper over the SQLCipher C functions. They are internal, so other modules cannot run SQL directly.
-- `Schema` holds the tables and upgrades old files. The file's `user_version` is the schema version.
-- `SearchQuery` turns typed text into a safe FTS5 query by quoting each word.
+- `Schema` holds the tables and upgrades old files. The file's `user_version` is the schema version. Version 2 added `moments.updated_at`. The doc comment in `Schema.swift` sketches version 3, the `frames` table for the visual record.
+- `SearchQuery` turns typed text into a safe FTS5 query. Each typed word becomes one quoted phrase, with punctuation turned into spaces, so `github.com` searches for `"github com"`, the two tokens the index stores.
+- Each connection waits up to 5 seconds when another one is writing (`sqlite3_busy_timeout`), so the app and `recall capture` can share the file.
 
 How the database works:
 
@@ -88,8 +91,9 @@ Reading the screen.
 - `AccessibilityReader` is the real provider. It asks `NSWorkspace` for the app in front, asks the accessibility API for that app's focused window, then hands the window to `TextWalker`. If the app or window is on the exclusion list, it stops before reading any text.
 - `AccessibilityNode` is a protocol for one element in an app's accessibility tree. `AXElementNode` wraps the real macOS element. Tests build a fake tree instead, so all the walking logic runs in CI without permissions.
 - `TextWalker` walks the tree and collects visible text. It never reads a password field, drops repeated strings, and stops at the caps in `TextWalkLimits` (depth, element count, characters, time).
-- `BrowserURLReader` finds the page address in a browser window. It looks at the window's document, then the web area inside it, then the address bar. It needs no extra permission.
+- `BrowserURLReader` finds the page address in a browser window. It looks at the window's document, then, in one walk, for the web area inside it and the address bar. The walk stops after 2,000 elements or 200 ms. It needs no extra permission. When it finds no address, the reader skips the page text and the pipeline drops the snapshot.
 - `ChangeDetector` hashes the app, window title, URL and tidied text. When the hash matches the last saved snapshot, the pipeline can skip it.
+- `FrameSource` and `CapturedFrame` are an empty sketch for the visual record in milestone 2. Nothing implements them yet.
 
 To see the reader work on your own Mac, run `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`. It prints what it read from the front app and every open browser. Your terminal app needs the Accessibility permission (System Settings, Privacy & Security, Accessibility).
 
@@ -106,7 +110,10 @@ A web server on `127.0.0.1` only, with a REST API and an MCP server so other too
 The wiring shared by the app and the CLI.
 
 - `CapturePipeline` runs the screen path above. `CapturePipeline.live(config:)` builds the real one: `AccessibilityReader`, the database in the data folder, and the key from the Keychain.
-- `MomentStore.open(in:)` creates the data folder (readable by you only) and opens `recall.db` inside it.
+- `MomentStore.open(in:)` creates the data folder (0700) and opens `recall.db` inside it. The database and its `-wal` and `-shm` files are 0600. `openExisting(in:)` returns nil when there is no database, so `recall search` and `recall status` never create files or a Keychain key.
+- `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
+- `MomentMerge` decides when a growing window updates the last moment instead of adding one.
+- `AppStatus` and `AppStatusFile` read and write `app-status.json`, where the menu bar app says what it is doing.
 - `DataDirectory` picks the data folder: the `--data-dir` flag, then the `RECALL_DATA_DIR` environment variable, then `~/Recall`.
 - `SinceParser` reads `--since` values like `2h`, `today` or `2026-11-28`.
 - `SearchResultFormatter` turns search hits into the text or JSON that `recall search` prints.
@@ -115,8 +122,8 @@ The wiring shared by the app and the CLI.
 
 The two programs people run.
 
-- `RecallApp` is the menu bar app. A timer calls `CaptureWorker` every `captureInterval` seconds (2 by default). `CaptureWorker` is an actor, so the capture runs on a background thread and the menu never freezes while another app's accessibility tree is read. The menu shows "Recording" or "Needs Accessibility permission", the moment count, a link to the Accessibility settings, and Quit. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
-- `RecallCLI` builds the `recall` command with Apple's swift-argument-parser library. Each subcommand has its own file: `search`, `capture`, `status`, `permissions` and `version`. Try `recall --help`.
+- `RecallApp` is the menu bar app. A timer calls `CaptureWorker` every `captureInterval` seconds (2 by default). `CaptureWorker` is an actor, so the capture runs on a background thread and the menu never freezes while another app's accessibility tree is read. The worker opens the database once at launch and counts the moments once; after that it adds one per saved moment. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. The timer runs in the common run loop modes, so it keeps firing while the menu is open. The menu shows "Recording" or "Needs Accessibility permission", the moment count, a link to the Accessibility settings, and Quit. The app also writes `app-status.json` in the data folder (pid, version, Accessibility trust, state, last capture) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permission. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
+- `RecallCLI` builds the `recall` command with Apple's swift-argument-parser library. Each subcommand has its own file: `search`, `capture`, `status`, `config`, `permissions` and `version`. Try `recall --help`.
 
 ### Packaging
 
@@ -131,6 +138,18 @@ build/Recall.app/Contents/
 ```
 
 SQLCipher is a dynamic framework, so the script adds `@executable_path/../Frameworks` to both binaries' search paths with `install_name_tool`. Then it signs from the inside out: framework, CLI, app. With a real certificate it turns on the hardened runtime too. The top of the script explains why signing decides whether permissions survive a rebuild.
+
+## Planned: visual record
+
+Milestone 2 adds the exact pixels of a past moment beside the text (GitHub issue #22). Text stays the search source. The plan:
+
+- One ScreenCaptureKit stream per display. A frame is kept only when the screen changed.
+- Excluded apps and private windows are left out by `SCContentFilter`, so their pixels are never captured, not blurred afterwards.
+- Kept frames go into HEVC video segments of about 5 minutes, each encrypted with CryptoKit.
+- A `frames` table (schema version 3) maps a time to a segment file and an offset, and to the text moment captured at that time.
+- Pause and "delete the last 5, 15 or 60 minutes" delete the matching video too.
+
+What exists today is only room for it: the `FrameSource` protocol and the migration sketch in `Schema.swift`. DECISIONS.md has the reasoning.
 
 ## Swift words you will see
 

@@ -234,3 +234,95 @@ It only opens `recall.db` when the file already exists. Otherwise a status check
 ## 2026-11-28: `SearchHit` got a public initializer
 
 Tests in RecallKit and the future server need to build hits without a database. It is a plain value type, so a public memberwise init exposes nothing new.
+
+## 2026-11-28: Every redaction regex has bounded repeats
+
+A review found that 50,000 characters of `a.` took 83 seconds to redact, `word-` took 33 and `eyJ-` took 55. The URL, key-assignment and JWT rules had an unbounded repeat before a fixed piece of text, so the regex engine tried every start position and scanned to the end of the run from each. Each rule now has upper bounds (`{0,40}` around a key name, `{0,31}` for a URL scheme) or a lookbehind that lets a match start only at the beginning of a run. `RedactorPerformanceTests` feeds every rule 16 kinds of hostile text and fails at 2 seconds. On this Mac each takes under 0.1 seconds.
+
+## 2026-11-28: Card numbers allow real separators and are picked group by group
+
+Cards leaked as `4242.4242.4242.4242`, with non-breaking spaces, with ` - ` between groups, glued to a word (`card4242...`) and in a four-box checkout form, which the text walker joins with line breaks. The regex now finds runs of 3 to 19 digit groups joined by up to 3 separator characters (whitespace, line breaks, non-breaking spaces, dots, dashes), with digit lookarounds instead of `\b`. `CardNumberFinder` then masks the longest stretch of whole groups that is 13 to 19 digits, starts like a card (3, 4, 5, 6, or 2221 to 2720) and passes Luhn. Groups are never split, so `4242 4242 4242 4242 123` keeps the `123`. The prefix check halves the false alarms from random numbers that pass Luhn, such as a row of years. A long column of 4-digit numbers can still produce a false mask when four cells in a row happen to look like a card. That costs a few hidden numbers, which is the safer mistake.
+
+## 2026-11-28: Private keys without a BEGIN line
+
+PGP armor (`BEGIN PGP PRIVATE KEY BLOCK`) is matched by the same block rule as PEM. PuTTY key files have no BEGIN line, so a rule masks `Private-Lines: N`, the base64 lines under it and `Private-MAC`. When a PEM key's BEGIN line has scrolled off screen, a rule masks the END line and the contiguous base64 lines above it, up to 400 lines of up to 100 characters. A lookbehind stops a match from starting inside the key, so each key is scanned once.
+
+## 2026-11-28: More password and token shapes
+
+- `password: correct horse battery` masks to the end of the line, up to 64 characters, stopping early at `, ` or `; ` so `password: x, port: 22` keeps the port. It never crosses a line break. Before, `Password:` on a form label masked the first word of the next line.
+- "my password is hunter2" masks the next word or quoted phrase. It also masks the word in "the password is incorrect", which we accept.
+- URL query and fragment values for `pass`, `pw`, `password`, `token`, `code`, `sig`, `signature`, `X-Amz-Signature`, `access_token`, `client_secret` and a few more. Token-like values need at least 6 characters, so `?code=US` survives.
+- `curl -u user:pass`, and `mysql -pPASS` on a line that runs mysql. The mysql rule is case sensitive, because `-P` is the port and a bare `-p` prompts.
+- Slack webhook URLs.
+- URL credentials with an empty user (`redis://:pass@host`) and passwords with `/` or `@`. The match runs to the last `@` before the host, but not past `?` or `#`, so an email address in a query string is not taken for a password.
+- A prefixed API key that wraps at a line break continues onto the next line when that line is nothing but key characters. The cost: a one-word line right under a key, like "Thanks", is masked too. AWS and Google keys have fixed lengths and are not covered by the wrap.
+
+## 2026-11-28: A 5-second busy timeout on every connection
+
+The app and `recall capture` write to the same file. Without `sqlite3_busy_timeout` the second writer failed at once with "database is locked", and the CLI loop exited. A write takes milliseconds, so 5 seconds is plenty and still gives up on a hung connection. The CLI loop also prints a failed tick to stderr and keeps going.
+
+## 2026-11-28: Search turns punctuation into a phrase
+
+This replaces part of "Search quotes every word the user types". The index splits `github.com` into `github` and `com`, but `SearchQuery` dropped the dot and searched for `githubcom`. Now each punctuation mark inside a typed word becomes a space and the pieces stay together as one quoted phrase, `"github com"`. `don't`, `e-mail` and `REDACTED:card` work the same way. `_` is treated as punctuation too, as the tokenizer does.
+
+## 2026-11-28: A missing key next to an existing database is an error
+
+Before, if the Keychain item was gone, `loadOrCreateKey` made a new key, and opening then failed with "wrong key" while the new key replaced nothing. Now `MomentStore` throws `keyMissingForExistingDatabase` with steps for the user. An empty leftover file still gets a new key, since it holds nothing.
+
+## 2026-11-28: The login keychain is backed up
+
+This corrects the earlier claim, in ARCHITECTURE.md and a code comment, that the key "never goes into a backup". Without `kSecUseDataProtectionKeychain` the item is in the file-based login keychain, which ignores `kSecAttrAccessible` and is backed up by Time Machine, encrypted with the login password. We dropped the attribute instead of keeping a setting that does nothing, and the README says this plainly.
+
+## 2026-11-28: Exclusions ignore bundle ID case and trailing host dots
+
+macOS treats bundle IDs as case-insensitive, so `ExclusionList` lowercases both sides. `chase.com.` is the same host as `chase.com`, so trailing dots are dropped on both sides. `shouldExclude` and `excludesURL` are removed: nothing but tests called them, and the pipeline uses `exclusionReason`.
+
+## 2026-11-28: A browser page with no readable address is skipped
+
+When a known browser is in front and `BrowserURLReader` finds no `http` or `https` address, we cannot check the blocked sites. Before, the page was saved anyway. Now the pipeline returns `excluded(.browserURLUnavailable)` and the reader does not read the page text. The cost is that new tabs, settings pages and browsers whose tree we read wrong leave no record. A gap in history is better than a bank page in it.
+
+## 2026-11-28: What we checked about Safari private windows
+
+We did not open a private window. Safari's localized strings on this Mac (macOS 26) include `"%@, Private Browsing"` and a key named `"Private Browsing (window title)"`. That suggests Safari adds "Private Browsing" to the window title, which our existing marker matches, but it is unverified. Brave is unchecked. The title markers stay, and the README lists the gap.
+
+## 2026-11-28: User settings live in config.json
+
+The README and code comments promised that people can add their own bank, but nothing loaded a setting. `<data folder>/config.json` now holds `excludedBundleIDs`, `excludedHosts` and `captureIntervalSeconds`. Lists are added to the defaults, never instead of them, so a short file cannot unblock a password manager. No file means the defaults. A file that is not JSON, has a wrong type or an unknown key is an error that names the file. A misspelled key that was silently ignored could leave a bank unblocked. `recall config path` and `recall config show` help people find and check it. JSON instead of a settings window, because there is no settings window yet.
+
+## 2026-11-28: The app opens the database once and offers Retry
+
+After an open failure the app used to try again every tick. On an ad hoc build that could show a Keychain password prompt every 2 seconds. Now it stops, shows the error and a Retry item. It counts the moments once at open and adds one per saved moment, instead of running `SELECT count(*)` every tick. The state line is set from the capture result only, so it no longer flickers to "Recording" before an error. The timer runs in the common run loop modes so it keeps firing while the menu is open.
+
+## 2026-11-28: Streaming text updates the last moment
+
+While a chat reply is written, the same window changed every 2 seconds and each tick saved a near-copy. Now the pipeline updates the last saved moment in place when the app, window title and URL match, the last save or update was under 60 seconds ago, and every line of the old text is still on screen except at most one line that grew. The start time stays, `updated_at` records the latest change, and the FTS update trigger keeps search in sync. We picked "no old line lost" over a similarity score such as 90% shared lines, because a chat that scrolls would lose its top lines from search under a similarity rule. Schema version 2 adds the `updated_at` column, and a version 1 file upgrades in place.
+
+## 2026-11-28: The app reports its state in app-status.json
+
+`recall status` runs in a terminal, and macOS answers "is this process trusted for Accessibility?" for the terminal, not for Recall.app. The app now writes `app-status.json` (0600) in the data folder with its pid, version, Accessibility trust, state, last error and last capture time. It writes on launch, on each change and at least every 30 seconds. `recall status` prints it, calls it stale when the pid is gone or the file is more than 2 minutes old, and labels the terminal's own trust as "This terminal". The file holds no captured text.
+
+## 2026-11-28: Stricter CLI edges
+
+`--since 2026-02-31` used to roll over to March 3rd. Dates are now built from their parts and checked. `--json` with no hits prints `[]`. `recall search` on a Mac that never recorded prints "No recordings yet." (or `[]` with `--json`) and creates no folder, database or Keychain key. `recall.db` is created 0600 before SQLite opens it, so SQLite gives the `-wal` and `-shm` files the same mode. Opening also tightens an existing folder to 0700 and existing database files to 0600.
+
+## 2026-11-28: Text-first capture stays the search source, and a visual record is added beside it
+
+Harsha wants to see the exact pixels of a past moment. Text alone loses charts, designs and video. So milestone 2 adds a visual record next to the text, and text stays what search reads. This replaces the earlier idea of optional low-resolution keyframes.
+
+The design we evaluated (GitHub issue #22):
+
+- One ScreenCaptureKit stream per display. A frame is kept only when the screen changed.
+- Kept frames go into HEVC segments of about 5 minutes, each file encrypted with CryptoKit.
+- A `frames` table maps a timestamp to a segment file and an offset, and to the `moments` row captured at that time (`id`, `captured_at`, `display_id`, `segment_file`, `offset_ms`, `moment_id` with `ON DELETE SET NULL`). It will be schema version 3. `Schema.swift` sketches it and a test proves the migration slot works. Milestone 1 creates no table.
+
+Privacy rules:
+
+- Excluded apps and private windows are removed from the capture by `SCContentFilter`, so their pixels never exist. They are not blurred afterwards.
+- Pause, and "delete the last 5, 15 or 60 minutes", delete the matching video ranges too.
+- Known limit: a secret visible in an app that is not excluded ends up in the video, because text redaction cannot scrub pixels. Blurring OCR boxes that the redactor flags is to be tested for its CPU cost.
+
+Tier defaults: heavy gets near-native resolution, up to 1 frame per second on change, kept 14 days. Light (the 8 GB M2 Air) gets half resolution, up to 0.5 frames per second, kept 7 days. The visual record is on by default, with a text-only mode. Disk and CPU numbers come from a measured 10-minute spike before the README promises anything.
+
+## 2026-11-28: Transcription engine per tier is chosen from the benchmark in bench/ (PR #21)
+
+Which speech engine runs on the light and the heavy tier is decided by the benchmark in `bench/` from PR #21, not by guesswork. `bench/README.md` holds the table. The numbers are added there once the benchmark runs on both machines.
