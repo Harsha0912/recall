@@ -407,7 +407,41 @@ Placeholder. Decisions about meaning search go here.
 
 ## Milestone 2: Menu bar controls
 
-Placeholder. Decisions about the menu bar controls go here.
+### 2026-11-29: State, menu and icon are plain values
+
+`MenuState`, `MenuModel` and `StatusIconModel` hold no AppKit types. AppKit menus and status items need a running app and a window server, which CI does not have. With plain values, a test checks "paused means a Resume item and a pause icon" in a few lines, and `StatusItemController` stays a thin drawing layer.
+
+### 2026-11-29: Icons differ by shape, not only color
+
+Recording is `record.circle`, paused is `pause.circle`, locked is `lock.circle`, needs permission is `exclamationmark.triangle`, error is `xmark.octagon` and starting is `clock.arrow.circlepath`. They are template images, so macOS tints them for a light or dark menu bar, and someone who cannot tell red from green can still tell them apart. Call mode adds a small `phone.fill` next to the main symbol instead of changing it, so both facts show at once.
+
+### 2026-11-29: Hot keys use Carbon's RegisterEventHotKey
+
+The other choice was an `NSEvent` global monitor. It needs the Accessibility permission (we have it) and it sees every key pressed in every app. `RegisterEventHotKey` needs no permission and macOS hands us only our own shortcut. Carbon is old, but the call registers without an error on macOS 26.5 (checked on this Mac) and is what menu bar apps use for global shortcuts. The default, Control-Option-Command-R, uses three modifiers, which few apps claim. Call mode gets Control-Option-Command-C. Both can be changed or turned off in `config.json` under `hotKeys`, and a typo there is an error like any other setting.
+
+### 2026-11-29: The lock screen pauses everything, including audio
+
+While the screen is locked, the screensaver runs or another user is active, screen text, the microphone, system audio and the visual record all pause. Nobody is at the Mac, so the microphone would record the room, and a call on a locked Mac is rare. The pause lives in the app's memory (`AwayGate`), not in `control.json`, so unlocking resumes only if you had not paused yourself. Lock and screensaver come from the distributed notifications `com.apple.screenIsLocked`, `com.apple.screenIsUnlocked`, `com.apple.screensaver.didstart` and `com.apple.screensaver.didstop`. Apple does not document them, but macOS has posted them for many years and there is no public API for "the screen is locked". If they ever stop, Recall keeps recording while the screen is locked, as milestone 1 did, and the microphone keeps listening too.
+
+### 2026-11-29: Sleep stops the sources and wake starts them again
+
+macOS can cut off an audio engine or a screen stream during sleep. Stopping every source before sleep and starting it on wake means each recorder opens fresh instead of each one handling a broken stream. Starts and stops queue behind each other, so a quick sleep and wake cannot start a source that is still stopping.
+
+### 2026-11-29: Timers compare clock times
+
+The housekeeping timer fires every 5 seconds and asks "is a timed pause over?" and "is retention due?" by comparing dates. `Timer` does not replay missed fires after sleep, and even if it did, each check would find the work already done. So a Mac that sleeps through the end of a timed pause resumes once, on the first check after wake.
+
+### 2026-11-29: A timed pause is kept in memory only
+
+"Pause for 15 minutes" writes `paused: true` to `control.json` and remembers the end time in the app. If Recall quits before then, it starts paused next time. Recording when you did not expect it is worse than a gap. A pause or resume you choose yourself, in the menu or with `recall resume`, cancels the timed resume.
+
+### 2026-11-29: Retention deletes only segments that ended before the cutoff
+
+The stores delete every segment that starts before the end of a range. A 5-minute segment that started 30 days and 1 minute ago would go, though most of it is still inside the 30 days. `RetentionJob` first finds the earliest segment that still ends after the cutoff and stops the delete at its start. The visual record work has no purge function on this branch yet, so the job deletes video through `VideoStore` itself; if that work adds one, the job can call it instead. Text is never deleted, as `RetentionPolicy` says. Empty day folders are removed with their last file. The job runs at launch and every 6 hours, which keeps nothing more than a few hours past its limit.
+
+### 2026-11-29: The menu deletes through RecentDeleter after a confirmation
+
+Each "Delete last N minutes…" item shows an alert first, because deleting cannot be undone, then a second alert with `DeletionReport.summary`. It uses the same `RecentDeleter` as `recall delete`, so the CLI, the menu and the server delete the same rows and files.
 
 ## Milestone 2: Server and MCP
 
