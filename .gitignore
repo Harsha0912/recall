@@ -5,8 +5,8 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 
-# Recall.app is built into dist/ by scripts/build-app.sh
-dist/
+# Recall.app is built into build/ by scripts/build-app.sh
+build/
 *.app
 
 # Git worktrees for parallel branches
