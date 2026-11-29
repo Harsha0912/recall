@@ -179,6 +179,27 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
     }
 }
 
+@Test func missingKeyForExistingDatabaseIsAnErrorAndMakesNoNewKey() throws {
+    let database = try TempDatabase()
+    try database.open().insert(makeMoment("remember the milk"))
+
+    let emptyKeyStore = InMemoryKeyStore()
+    #expect(throws: StorageError.keyMissingForExistingDatabase(path: database.url.path)) {
+        try MomentStore(databaseURL: database.url, keyStore: emptyKeyStore)
+    }
+    #expect(try emptyKeyStore.readKey() == nil)
+}
+
+@Test func emptyLeftoverFileStillGetsANewKey() throws {
+    let database = try TempDatabase()
+    FileManager.default.createFile(atPath: database.url.path, contents: nil)
+
+    let store = try database.open()
+
+    #expect(try store.count() == 0)
+    #expect(try database.keyStore.readKey() != nil)
+}
+
 @Test func databaseFileIsEncryptedAtRest() throws {
     let database = try TempDatabase()
     // The store closes at the end of this block, so everything reaches the

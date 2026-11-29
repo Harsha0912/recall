@@ -15,13 +15,38 @@ public final class MomentStore {
 
     /// Opens the database at `databaseURL`, creating it on first use.
     ///
-    /// The key comes from `keyStore`. If there is no key yet, a new random one
-    /// is made and saved there first.
+    /// The key comes from `keyStore`. If there is no key yet and no database
+    /// yet, a new random key is made and saved there first. If the database
+    /// already holds data but the key is gone, this throws
+    /// `StorageError.keyMissingForExistingDatabase` instead.
     public init(databaseURL: URL, keyStore: KeyStore) throws {
-        let key = try keyStore.loadOrCreateKey()
+        let key = try Self.key(for: databaseURL, from: keyStore)
         database = try Database(url: databaseURL, key: key)
         try database.execute("PRAGMA journal_mode = WAL")
         try Schema.migrate(database)
+    }
+
+    /// The saved key, or a new one when this is a brand new database.
+    ///
+    /// A new key for an existing file would fail with "wrong key" and, worse,
+    /// replace nothing: the old key is still needed to read the old data. So
+    /// a missing key next to a file with data is an error the user must see.
+    private static func key(for databaseURL: URL, from keyStore: KeyStore) throws -> Data {
+        if let key = try keyStore.readKey() {
+            return key
+        }
+        if fileHasData(at: databaseURL) {
+            throw StorageError.keyMissingForExistingDatabase(path: databaseURL.path)
+        }
+        return try keyStore.loadOrCreateKey()
+    }
+
+    /// True when the file exists and is not empty. An empty file can be left
+    /// behind when the very first open failed, and it holds nothing to lose.
+    private static func fileHasData(at url: URL) -> Bool {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+        return size > 0
     }
 
     /// Saves one moment. The text should already be redacted.
