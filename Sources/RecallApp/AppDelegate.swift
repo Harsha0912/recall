@@ -121,9 +121,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let recorders = LiveSources.standard(context: context, screenText: screenText).map {
             AwayAwareSource(wrapping: $0, gate: awayGate) as any CaptureSource
         }
-        return LiveSources(
-            sources: recorders + [LocalServer(context: context, control: controller.control)]
-        )
+        // The server and the indexer record nothing, so they keep running
+        // while the screen is locked.
+        let unwrapped: [any CaptureSource] = [
+            LocalServer(context: context, control: controller.control),
+            EmbeddingIndexer.live(context: context),
+        ]
+        return LiveSources(sources: recorders + unwrapped)
     }
 
     /// Runs `work` on the sources after every start or stop queued before it.

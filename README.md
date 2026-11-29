@@ -284,7 +284,34 @@ Known limits:
 
 ### Milestone 2: Meaning search
 
-Placeholder.
+`recall search` now finds things by meaning as well as by words. "when does my plane leave for New York" finds a flight confirmation that says "SFO to JFK", even though the two share no word.
+
+```sh
+recall search "when does my plane leave for New York"       # hybrid: words and meaning together
+recall search "teeth cleaning" --mode meaning --since 7d     # meaning only
+recall search budget --mode keyword --app Numbers            # the milestone 1 search
+recall search "the launch date" --kind audio --speaker me    # only what you said
+recall search invoice --until yesterday --limit 5 --json
+recall index status                                          # how much is indexed, which model
+recall index run                                             # index everything now
+```
+
+- `--mode` is `hybrid`, `keyword` or `meaning`. Hybrid is the default once the model is downloaded. Before that, search runs keyword only and prints one line saying why.
+- `--kind` is `screen`, `audio` or `all`. `--app` only applies to screen text and `--speaker` only to audio, so either one leaves the other kind out.
+- `--since` and `--until` take the same forms: `30m`, `2h`, `3d`, `today`, `yesterday` or `2026-11-28`.
+- Each result shows its kind, its time, and the app, window and URL (screen) or the speaker (audio).
+
+The first time Recall.app runs, it downloads one small open model from huggingface.co: [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M) (31 MB, MIT) on Macs with less than 16 GB of memory, [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) (134 MB, MIT) on bigger ones. No account, no token. `"transcriptionTier": "light"` in `config.json` picks the small model on any Mac. Models live in `~/Library/Application Support/Recall/models`; delete that folder to remove them. `recall search` never downloads anything. `recall index run` downloads the model if the app has not yet.
+
+The app indexes new screen text and transcripts in the background, about a minute after they stop changing. It waits while your Mac is on battery below 30%. The vectors sit inside the encrypted database, and deleting history deletes them too.
+
+Meaning search needs macOS 15 or newer. On macOS 14 search stays keyword only.
+
+To check the models on your own Mac (this downloads both):
+
+```sh
+RECALL_LIVE_EMBEDDINGS=1 swift test --filter LiveMeaningSearch
+```
 
 ### Milestone 2: Menu bar controls
 

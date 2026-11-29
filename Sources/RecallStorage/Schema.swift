@@ -11,8 +11,8 @@ import Foundation
 /// files, transcript text with its own search index, and frames that point
 /// into a video segment. The SQL is in `Schema+Media.swift`.
 ///
-/// Version 4 is RESERVED for the meaning search work (embeddings). Whoever
-/// builds meaning search adds it as the next step; nobody else should take it.
+/// Version 4 (milestone 2, meaning search) adds the vectors for moments and
+/// transcript segments. The SQL is in `Schema+Embeddings.swift`.
 ///
 /// Foreign keys (`REFERENCES ... ON DELETE`) only work because `Database`
 /// turns on `PRAGMA foreign_keys` for every connection.
@@ -64,7 +64,8 @@ enum Schema {
         "ALTER TABLE moments ADD COLUMN updated_at REAL;",
         // Version 3: audio, transcripts, video segments and frames.
         mediaTables,
-        // Version 4 is reserved for meaning search (embeddings).
+        // Version 4: vectors for meaning search.
+        embeddingTables,
     ]
 
     /// The version a file has after every migration has run.
