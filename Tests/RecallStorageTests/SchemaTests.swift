@@ -48,7 +48,7 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
 
     let upgraded = try database.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 3)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     #expect(try upgraded.moments.search("version").first?.moment.text == "written by version one")
     let segment = try upgraded.video.insertSegment(
         VideoSegment(
