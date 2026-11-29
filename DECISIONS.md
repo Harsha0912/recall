@@ -1,0 +1,100 @@
+# Decisions
+
+A dated log of choices someone might later ask "why?" about. Newest entries go at the bottom. When a decision changes, add a new entry that points back at the old one instead of editing it.
+
+## 2026-11-28: Build fresh in Swift instead of forking Screenpipe
+
+Every feature Recall needs is a native macOS API: accessibility text, screen capture, audio capture, the Keychain. Swift calls those directly. Screenpipe is a large Rust and Tauri codebase, and a beginner would spend her first months learning the build system instead of the product. We borrow ideas from Screenpipe but copy no code. The one exception would be code from an MIT-licensed tag, copied with attribution, and so far we have not needed any.
+
+## 2026-11-28: Screenpipe's license is no longer MIT
+
+Checked with the GitHub API on 2026-11-28 and re-checked while writing this entry.
+
+- The current [LICENSE.md](https://github.com/screenpipe/screenpipe/blob/main/LICENSE.md) is the "Screenpipe Commercial License" from Negentropy Labs, Inc. It is free for personal, non-commercial use. Commercial use needs a paid Enterprise plan. GitHub reports the license as `NOASSERTION`.
+- The switch from MIT happened in commit [81e412ff](https://github.com/screenpipe/screenpipe/commit/81e412ff5315dd7f6e270bed1911fadb2de5dc44) on 2026-06-10 ("license: move core from MIT to Screenpipe Commercial License"). Commit f390fa9d29 followed two minutes later ("single Screenpipe Commercial License for the whole repo").
+- The last tag that is still MIT is [`app-v2.5.27`](https://github.com/screenpipe/screenpipe/tree/app-v2.5.27) (commit 54ecdf8d77, 2026-06-09). Its [LICENSE.md](https://github.com/screenpipe/screenpipe/blob/app-v2.5.27/LICENSE.md) is MIT. The next tag, `app-v2.5.31` (2026-06-11), already has the commercial license.
+- Caveat: since commit 9a837543df (2026-03-05) the `ee/` folder has its own proprietary Enterprise license. So even at `app-v2.5.27`, only code outside `ee/` is MIT.
+- The older plain `v*` tags stop at v2.3.27 (2026-04-06), which is MIT.
+
+Nothing changes for us. We still build fresh and copy no code. If we ever want a snippet, it has to come from outside `ee/` at `app-v2.5.27` or earlier, with attribution.
+
+## 2026-11-28: Two hardware tiers behind one transcription protocol
+
+There is one `TranscriptionEngine` protocol and one setting, `auto`, `light` or `heavy`. The light tier must transcribe in real time on an 8 GB M2 MacBook Air, because that is kanjali17's laptop. The heavy tier targets a 64 GB M5 Max and can use bigger, more accurate models. `auto` picks light under 16 GB of memory and heavy otherwise. We only use open-source models, so nobody needs an account or a paid plan.
+
+## 2026-11-28: SQLCipher with FTS5 inside it, key in the Keychain
+
+The database is SQLCipher, which is SQLite with every page encrypted. The FTS5 full-text index lives inside the same encrypted file, so the search index cannot leak text either. If sqlite-vec works with SQLCipher, the vector index for semantic search goes in the same file later. The key is 256 random bits stored in the macOS Keychain, so there is no password to remember or lose. Audio clips and keyframe images will be separate files, each encrypted with CryptoKit.
+
+## 2026-11-28: No diarization model behind a Hugging Face login
+
+Speaker labels must work without a Hugging Face account or a gated download. That rules out pyannote's gated models. We will compare sherpa-onnx and FluidAudio.
+
+## 2026-11-28: Score speech accuracy on a public dataset
+
+Word error rate (WER) is measured on an excerpt of the AMI meeting corpus, which comes with human-written reference transcripts. Anyone can rerun the numbers. A recording of Harsha's own meetings comes later as a sanity check, not as the main score.
+
+## 2026-11-28: CI on GitHub's free macOS runners, no model downloads
+
+The repo is public, so GitHub's macOS runners cost nothing. CI never downloads multi-gigabyte speech models. Tests that need a model belong in the benchmark scripts, which people run by hand.
+
+## 2026-11-28: Module layout
+
+One SwiftPM package with these modules:
+
+- **RecallCore** has plain models and rules with no OS or database code. It tests fast and is the easiest place for a beginner to start.
+- **RecallStorage** owns the encrypted database and the key. Only this module knows SQL.
+- **RecallScreen** owns everything that talks to the accessibility API. It is the one part that needs macOS permissions, so it sits behind a protocol that tests can fake.
+- **RecallAudio** and **RecallServer** are milestone 2 stubs. They exist now so the layout does not have to change later.
+- **RecallKit** wires the others together. The app and the CLI both use it, so the capture order lives in one place.
+- **RecallApp** (the menu bar app) and **RecallCLI** (the `recall` command) are thin programs on top of RecallKit.
+
+The split follows what each piece depends on. Code that needs a permission or a C library stays out of RecallCore, so most tests run anywhere with no setup.
+
+## 2026-11-28: Lint with swift-format
+
+`swift format` ships inside the Swift 6 toolchain that comes with Xcode. Nobody has to install anything, and CI uses the same tool. We run it with `--strict` so warnings fail the build too.
+
+## 2026-11-28: Four-space indentation and 100-character lines
+
+swift-format defaults to two spaces. Xcode defaults to four. We picked four so that Xcode's own re-indent (Ctrl-I) agrees with the linter and a beginner does not fight her editor. Lines can be 100 characters, which fits side-by-side diffs on a laptop screen.
+
+## 2026-11-28: Swift Testing instead of XCTest
+
+Swift Testing ships with Xcode 16 and newer, runs under `swift test` locally and on the `macos-26` CI runner, and needs less boilerplate. A test is a function marked `@Test` that uses `#expect`. There is no class to subclass and no `XCTAssertEqual` family to learn.
+
+## 2026-11-28: CI runs on `macos-26` with its default Xcode
+
+On 2026-11-28 the `macos-26` image ships Xcode 26.6 by default, and Xcode 26 includes Swift 6 and `swift format`. We use whatever Xcode the image picks instead of pinning one, so we do not have to update the workflow each time GitHub removes an old Xcode. The workflow prints the tool versions at the start of every run in case a lint result ever differs from a local run.
+
+## 2026-11-28: No build cache in CI yet
+
+The only dependency is swift-argument-parser, and a clean CI build takes a couple of minutes. A `.build` cache has to be keyed on the Xcode version, or a runner image update can restore modules built by an older compiler. That is more workflow than the time saved is worth today. We will add a cache when SQLCipher makes clean builds slow.
+
+## 2026-11-28: Commit Package.resolved
+
+Recall ships programs, not a library other packages import. Committing `Package.resolved` pins the exact dependency versions, so CI, Harsha's Mac and kanjali17's Mac all build the same code.
+
+## 2026-11-28: macOS 14 is the minimum
+
+macOS 14 (Sonoma) runs on every Apple Silicon Mac and has the APIs we need. Requiring macOS 15 would only buy small conveniences.
+
+## 2026-11-28: URLs are stored as strings
+
+`Moment.url` and `ScreenSnapshot.url` are `String?`, not `URL?`. The value goes straight into the search index and is shown back to the user. We never fetch it. A string also keeps odd browser addresses, such as `about:blank`, exactly as the browser reported them.
+
+## 2026-11-28: Exclusion rules work on plain values
+
+`ExclusionList.shouldExclude` takes a bundle ID, a window title and a URL string instead of a `ScreenSnapshot`. That keeps it in RecallCore with no dependency on RecallScreen, and tests can call it with three strings. A blocked host also blocks its subdomains, because `www.bank.com` and `login.bank.com` are the same bank. Private window detection matches title words such as "Incognito" and "Private Browsing", ignoring case. It misses browsers that leave those words out of the title, which the README lists as a known limit.
+
+## 2026-11-28: Capture every two seconds by default
+
+The change detector skips snapshots whose text has not changed, so a short interval costs almost nothing while the screen is still. Two seconds is fast enough to catch a message that is only on screen briefly. The benchmark will tell us whether the 8 GB Air needs a longer default.
+
+## 2026-11-28: The server only listens on 127.0.0.1
+
+`RecallServer.bindAddress` is the loopback address. Your screen history is private, so the local API must not be reachable from other machines on the same Wi-Fi.
+
+## 2026-11-28: The menu bar app hides its Dock icon in code for now
+
+`RecallApp` calls `setActivationPolicy(.accessory)`, which has the same effect as `LSUIElement` in an Info.plist. This works while the app runs as a bare executable from `swift run`. Once `scripts/build-app.sh` packages `Recall.app`, its Info.plist should set `LSUIElement` too, so the Dock icon never flashes at launch.
