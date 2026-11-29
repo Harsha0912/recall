@@ -1,14 +1,20 @@
 import ArgumentParser
 import RecallCore
 
-/// The `recall` command. Each subcommand lives in its own type below.
+/// The `recall` command. Each subcommand lives in its own file.
 @main
 struct RecallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "recall",
         abstract: "Search what you have seen and heard on this Mac.",
         version: RecallVersion.current,
-        subcommands: [VersionCommand.self]
+        subcommands: [
+            SearchCommand.self,
+            CaptureCommand.self,
+            StatusCommand.self,
+            PermissionsCommand.self,
+            VersionCommand.self,
+        ]
     )
 }
 
