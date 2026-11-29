@@ -27,6 +27,10 @@ public actor AudioRecorder: CaptureSource {
     private var asleep = false
     private var queue: ChunkQueue?
     private var sleepObserver: SleepWakeObserver?
+    /// The streams that were on after the last `update()`.
+    private var streamsOn: Set<AudioStream> = []
+    /// How long quitting waits for the chunk handler to catch up.
+    static let quitWait: TimeInterval = 5
 
     public init(
         context: CaptureContext,
@@ -84,13 +88,15 @@ public actor AudioRecorder: CaptureSource {
         await update()
     }
 
-    /// Saves the chunks in progress and stops. The chunk handler keeps
-    /// working through its queue; `waitForChunkHandler()` waits for it.
+    /// Saves the chunks in progress and stops. The chunk handler gets up to
+    /// `quitWait` seconds to transcribe them and finish its stretches;
+    /// `waitForChunkHandler()` waits for all of it.
     public func stop() async {
         started = false
         sleepObserver = nil
         await update()
         queue?.finish()
+        await queue?.waitUntilDone(atMost: Self.quitWait)
     }
 
     /// Waits until the chunk handler has had every saved chunk. Call it
@@ -99,15 +105,17 @@ public actor AudioRecorder: CaptureSource {
         await queue?.waitUntilDone()
     }
 
-    /// Forgets all audio held in memory: the chunks in progress and the
-    /// chunks still waiting for the chunk handler. Recording goes on with
-    /// fresh chunks. Call it after "delete the last N minutes", so the
-    /// deleted minutes cannot come back as a clip or a transcript.
-    public func discardBufferedAudio() async {
+    /// Forgets all audio held in memory: the chunks in progress, the chunks
+    /// still waiting for the chunk handler, and what the handler holds (its
+    /// queue and open stretches). Recording goes on with fresh chunks.
+    /// "Delete the last N minutes" calls it first, so the deleted minutes
+    /// cannot come back as a clip or a transcript.
+    public func discardBuffered() async {
         queue?.discardWaiting()
         for recorder in recorders {
             await recorder.discardOpenChunk()
         }
+        await chunkHandler.discardBuffered()
     }
 
     /// True while some recorded audio is in memory and not yet saved.
@@ -140,14 +148,18 @@ public actor AudioRecorder: CaptureSource {
         await update()
     }
 
-    /// Turns each stream on or off to match the switches.
+    /// Turns each stream on or off to match the switches. When a stream
+    /// turns off (stop, pause, call mode off, sleep), the chunk handler is
+    /// asked to finish its stretches after the last chunk.
     private func update() async {
         let active = started && !asleep
+        var nowOn: Set<AudioStream> = []
         for recorder in recorders {
             let wanted =
                 recorder.stream == .mic ? !state.paused : state.recordsSystemAudio
             if active, wanted, let queue {
                 await recorder.turnOn(sendingTo: queue)
+                nowOn.insert(recorder.stream)
             } else {
                 await recorder.turnOff(keepingOpenChunk: !state.paused)
             }
@@ -155,5 +167,9 @@ public actor AudioRecorder: CaptureSource {
         if state.paused {
             queue?.discardWaiting()
         }
+        if !streamsOn.subtracting(nowOn).isEmpty {
+            queue?.finishStretches()
+        }
+        streamsOn = nowOn
     }
 }

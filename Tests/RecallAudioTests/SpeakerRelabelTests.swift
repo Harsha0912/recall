@@ -146,3 +146,25 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
     await pipeline.finishStretches()
     #expect(await pipeline.counts().relabeledStretches == 2)
 }
+
+@Test func discardingDropsTheOpenStretchWithoutRelabelling() async throws {
+    let database = try makeTestDatabase()
+    let engine = ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] }
+    let offline = FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 600, speakerID: "A")])
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in offline },
+        database: database,
+        storedAudio: nil
+    )
+    let chunk = AudioChunk(stream: .mic, startedAt: Date(), samples: loudSecond)
+    try await pipeline.handle(chunk)
+    await pipeline.waitUntilIdle()
+
+    await pipeline.discardBuffered()
+    await pipeline.finishStretches()
+
+    #expect(await pipeline.counts().relabeledStretches == 0)
+    #expect(await pipeline.queuedCount() == 0)
+}

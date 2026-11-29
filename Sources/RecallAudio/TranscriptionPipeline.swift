@@ -97,6 +97,15 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         }
     }
 
+    /// Drops the chunks waiting in memory and the open stretches, on both
+    /// streams. The chunk being transcribed right now still finishes; if its
+    /// audio was deleted, its transcript cannot point at it and is not saved.
+    public func discardBuffered() async {
+        for stream in AudioStream.allCases {
+            await worker(for: stream).discardBuffered()
+        }
+    }
+
     /// Waits until every queued chunk and every pending segment is done.
     public func waitUntilIdle() async {
         for stream in AudioStream.allCases {

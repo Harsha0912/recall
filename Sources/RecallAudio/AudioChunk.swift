@@ -51,4 +51,17 @@ public protocol AudioChunkHandler: Sendable {
     /// Called once per chunk. A slow handler must not block recording, so
     /// the recorder calls this from its own task, never from the audio thread.
     func handle(_ chunk: AudioChunk) async throws
+
+    /// Recording stopped, paused or call mode turned off: finish any work
+    /// that waits for the end of a stretch of audio, such as speaker labels.
+    func finishStretches() async
+
+    /// Drops every chunk still waiting and any audio held for later.
+    /// "Delete the last N minutes" calls it through `AudioRecorder`.
+    func discardBuffered() async
+}
+
+extension AudioChunkHandler {
+    public func finishStretches() async {}
+    public func discardBuffered() async {}
 }

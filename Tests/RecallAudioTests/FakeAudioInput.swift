@@ -77,11 +77,25 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
 final class CollectingHandler: AudioChunkHandler, @unchecked Sendable {
     private let lock = NSLock()
     private var collected: [AudioChunk] = []
+    private var log: [String] = []
 
     var chunks: [AudioChunk] { lock.withLock { collected } }
+    /// "chunk", "finish" and "discard", in the order they arrived.
+    var events: [String] { lock.withLock { log } }
 
     func handle(_ chunk: AudioChunk) async throws {
-        lock.withLock { collected.append(chunk) }
+        lock.withLock {
+            collected.append(chunk)
+            log.append("chunk")
+        }
+    }
+
+    func finishStretches() async {
+        lock.withLock { log.append("finish") }
+    }
+
+    func discardBuffered() async {
+        lock.withLock { log.append("discard") }
     }
 }
 

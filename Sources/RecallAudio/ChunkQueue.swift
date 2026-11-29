@@ -11,9 +11,10 @@ import os
 final class ChunkQueue: Sendable {
     static let capacity = 40
 
-    /// A chunk with the discard count at the time it was queued.
+    /// A chunk, or a request to finish the open stretches (`chunk` nil),
+    /// with the discard count at the time it was queued.
     private struct Entry: Sendable {
-        var chunk: AudioChunk
+        var chunk: AudioChunk?
         var generation: Int
     }
 
@@ -21,6 +22,8 @@ final class ChunkQueue: Sendable {
     private let worker: Task<Void, Never>
     /// Goes up on each `discardWaiting()`. Chunks queued before are skipped.
     private let generation = OSAllocatedUnfairLock(initialState: 0)
+    /// True once the handler has had everything and `finish()` was called.
+    private let done = OSAllocatedUnfairLock(initialState: false)
 
     init(handler: any AudioChunkHandler) {
         let (entries, continuation) = AsyncStream.makeStream(
@@ -29,10 +32,15 @@ final class ChunkQueue: Sendable {
         )
         self.continuation = continuation
         let generation = self.generation
+        let done = self.done
         worker = Task {
+            defer { done.withLock { $0 = true } }
             for await entry in entries {
                 guard entry.generation == generation.withLock({ $0 }) else { continue }
-                let chunk = entry.chunk
+                guard let chunk = entry.chunk else {
+                    await handler.finishStretches()
+                    continue
+                }
                 do {
                     try await handler.handle(chunk)
                 } catch {
@@ -55,6 +63,12 @@ final class ChunkQueue: Sendable {
         return true
     }
 
+    /// Asks the handler to finish its open stretches once it has had every
+    /// chunk queued before this call.
+    func finishStretches() {
+        continuation.yield(Entry(chunk: nil, generation: generation.withLock { $0 }))
+    }
+
     /// Skips every chunk queued so far. The chunk the handler is working on
     /// right now still finishes.
     func discardWaiting() {
@@ -69,6 +83,16 @@ final class ChunkQueue: Sendable {
     /// Waits until the handler has had every queued chunk. Call `finish()` first.
     func waitUntilDone() async {
         await worker.value
+    }
+
+    /// Like `waitUntilDone()`, but gives up after `seconds`. Quitting uses
+    /// it, so a long transcription queue cannot hold the app open. Audio
+    /// that was not transcribed stays saved and is picked up next launch.
+    func waitUntilDone(atMost seconds: TimeInterval) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done.withLock({ $0 }), Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 }
 

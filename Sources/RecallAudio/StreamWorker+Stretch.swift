@@ -14,6 +14,13 @@ extension StreamWorker {
         }
     }
 
+    /// Forgets the queued chunks and the open stretch without labelling it.
+    /// Callers waiting for room carry on.
+    func discardBuffered() {
+        dropQueue()
+        stretch = nil
+    }
+
     /// Adds the chunk to the open stretch, first closing and relabelling the
     /// stretch if the chunk does not follow on from it.
     func extendStretch(with chunk: AudioChunk) async {

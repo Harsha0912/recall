@@ -18,10 +18,14 @@ public struct TranscribingChunkHandler: AudioChunkHandler {
         try await pipeline.handle(chunk)
     }
 
-    /// `AudioRecorder` should call this when it stops or pauses, so the last
-    /// stretch of speech gets the more accurate offline speaker labels.
-    /// Without it, that stretch keeps the live labels.
+    /// `AudioRecorder` calls this when it stops, pauses or call mode turns
+    /// off, so the last stretch of speech gets the more accurate offline
+    /// speaker labels.
     public func finishStretches() async {
         await pipeline.finishStretches()
+    }
+
+    public func discardBuffered() async {
+        await pipeline.discardBuffered()
     }
 }

@@ -73,6 +73,14 @@ actor StreamWorker {
         startIfIdle()
     }
 
+    /// Empties the queue and lets every caller waiting for room go on.
+    func dropQueue() {
+        queue.removeAll()
+        let waiters = roomWaiters
+        roomWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
     /// Returns once the queue is empty and the catch-up has stopped.
     func waitUntilIdle() async {
         guard isRunning else { return }

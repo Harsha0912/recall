@@ -157,7 +157,7 @@ extension RetryTiming {
     rig.mic.push(TestAudio.syllables(seconds: 12), startingAt: Date() - 12)
     #expect(await eventually { await rig.recorder.isHoldingAudio() })
 
-    await rig.recorder.discardBufferedAudio()
+    await rig.recorder.discardBuffered()
 
     #expect(await !rig.recorder.isHoldingAudio())
     // Still recording: new audio makes a new chunk, without the old audio.
@@ -189,7 +189,7 @@ extension RetryTiming {
     #expect(await eventually { handler.chunks.count == 1 })
     #expect(await eventually { await recorder.statusLine() == "mic recording, 2 clips saved" })
 
-    await recorder.discardBufferedAudio()
+    await recorder.discardBuffered()
     handler.release()
     await recorder.stop()
     await recorder.waitForChunkHandler()
@@ -235,4 +235,39 @@ extension RetryTiming {
     let chunk = try #require(rig.handler.chunks.first)
     #expect(rig.handler.chunks.count == 1)
     #expect(abs(chunk.duration - 10) < 0.1)
+}
+
+@Test func stoppingFinishesStretchesAfterTheLastChunk() async throws {
+    let rig = try Rig()
+    try await rig.recorder.start()
+    rig.mic.push(TestAudio.syllables(seconds: 4), startingAt: Date())
+    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+
+    await rig.recorder.stop()
+
+    #expect(rig.handler.events == ["chunk", "finish"])
+}
+
+@Test func callModeOffAndPauseFinishStretches() async throws {
+    let rig = try Rig()
+    await rig.recorder.apply(RecordingState(callMode: true))
+    try await rig.recorder.start()
+    #expect(rig.system.isRunning)
+
+    await rig.recorder.apply(RecordingState(callMode: false))
+    #expect(await eventually { rig.handler.events == ["finish"] })
+
+    await rig.recorder.apply(RecordingState(paused: true))
+    #expect(await eventually { rig.handler.events == ["finish", "finish"] })
+    await rig.recorder.stop()
+    // Nothing was on after the pause, so stopping asks for nothing more.
+    #expect(rig.handler.events == ["finish", "finish"])
+}
+
+@Test func discardingReachesTheChunkHandler() async throws {
+    let rig = try Rig()
+    try await rig.recorder.start()
+    await rig.recorder.discardBuffered()
+    #expect(rig.handler.events == ["discard"])
+    await rig.recorder.stop()
 }
