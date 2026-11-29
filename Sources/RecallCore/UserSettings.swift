@@ -11,7 +11,8 @@ import Foundation
 ///       "captureIntervalSeconds": 5,
 ///       "transcriptionTier": "light",
 ///       "visualRecord": {"enabled": true, "retentionDays": 7},
-///       "audio": {"retentionDays": 30}
+///       "audio": {"retentionDays": 30},
+///       "server": {"enabled": true, "port": 3939}
 ///     }
 public struct UserSettings: Equatable, Codable, Sendable {
     /// The file name inside the data folder.
@@ -26,6 +27,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var transcriptionTier: TranscriptionTier?
     public var visualRecord: VisualRecordSettings?
     public var audio: AudioSettings?
+    public var server: ServerSettings?
 
     public init(
         excludedBundleIDs: [String] = [],
@@ -33,7 +35,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         captureIntervalSeconds: Double? = nil,
         transcriptionTier: TranscriptionTier? = nil,
         visualRecord: VisualRecordSettings? = nil,
-        audio: AudioSettings? = nil
+        audio: AudioSettings? = nil,
+        server: ServerSettings? = nil
     ) {
         self.excludedBundleIDs = excludedBundleIDs
         self.excludedHosts = excludedHosts
@@ -41,6 +44,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         self.transcriptionTier = transcriptionTier
         self.visualRecord = visualRecord
         self.audio = audio
+        self.server = server
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +65,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
             forKey: .visualRecord
         )
         audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio)
+        server = try container.decodeIfPresent(ServerSettings.self, forKey: .server)
     }
 
     /// Reads settings from the bytes of a `config.json` file.
@@ -86,6 +91,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         if let audio = fields[CodingKeys.audio.rawValue] as? [String: Any] {
             let allowed = AudioSettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(audio, allowed: allowed, prefix: "audio.")
+        }
+        if let server = fields[CodingKeys.server.rawValue] as? [String: Any] {
+            let allowed = ServerSettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(server, allowed: allowed, prefix: "server.")
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
@@ -133,6 +142,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
             )
             result.audio = audio
         }
+        if let server {
+            try Self.check(server.port, in: ServerSettings.portRange, "server.port")
+            result.server = server
+        }
         return result
     }
 
@@ -175,5 +188,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case transcriptionTier
         case visualRecord
         case audio
+        case server
     }
 }

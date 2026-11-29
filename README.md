@@ -208,7 +208,77 @@ Placeholder.
 
 ### Milestone 2: Server and MCP
 
-Placeholder.
+Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording.
+
+The server in the menu bar app is off until you turn it on in `config.json`:
+
+```json
+{"server": {"enabled": true, "port": 3939}}
+```
+
+Quit and reopen Recall after changing it. `recall status` shows `Local server: listening on 127.0.0.1:3939`, or why it could not start (for example, another program already uses the port). To try it without changing settings, run it in a terminal instead:
+
+```sh
+recall server run              # until Control-C
+recall server token            # where the token file is
+recall server token --show     # the token itself
+recall server rotate-token     # a new token; the old one stops working at once
+```
+
+Every request except `/v1/health` needs the token from `<data folder>/server-token`:
+
+```sh
+TOKEN=$(cat ~/Recall/server-token)
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:3939/v1/search?q=budget&since=today"
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:3939/v1/timeline?since=2h"
+curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.0.0.1:3939/v1/control
+```
+
+| Endpoint | Parameters |
+| --- | --- |
+| `GET /v1/health` | none, and no token. Returns `{"status": "ok"}` |
+| `GET /v1/search` | `q` (required), `mode` (`keyword`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
+| `GET /v1/timeline` | `since`, `until`, `limit` (200, at most 1000). Screen text and speech in time order |
+| `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
+| `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; 404 until digests exist |
+| `POST /v1/control` | body `{"paused": true}`, `{"callMode": false}` or both |
+| `POST /mcp` | MCP over HTTP, same token |
+
+Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`, `2h`, `3d` ago. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, the answer has `"hasMore": true` and `nextSince`, the time to ask from next. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
+
+Requests from web pages are refused, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
+
+#### Use Recall from Claude Code or Claude Desktop
+
+The MCP server has four tools: `search`, `get_timeline`, `get_transcript` and `get_digest`. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `/Applications`. If you run it from `build/`, use that path instead.
+
+Claude Code:
+
+```sh
+claude mcp add --scope user recall -- /Applications/Recall.app/Contents/MacOS/recall mcp
+```
+
+Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`. Restart Claude Desktop afterwards.
+
+```json
+{
+  "mcpServers": {
+    "recall": {
+      "command": "/Applications/Recall.app/Contents/MacOS/recall",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+With a data folder other than `~/Recall`, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
+
+If the menu bar server is on, Claude Code can also reach it over HTTP. This copies the token into Claude Code's settings, so run it again after `recall server rotate-token`:
+
+```sh
+claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/mcp \
+  --header "Authorization: Bearer $(cat ~/Recall/server-token)"
+```
 
 ### Milestone 2: Install and start at login
 
