@@ -6,6 +6,26 @@ import Foundation
 /// as the schema version. Version 0 means a brand new, empty file.
 /// To change the schema later, add a new step to `migrations` and never edit
 /// an old one, because people already have files made by the old steps.
+///
+/// Planned version 2 (milestone 2, GitHub issue #22): the visual record. It
+/// will be one new string at the end of `migrations`, roughly:
+///
+///     CREATE TABLE frames (
+///         id           INTEGER PRIMARY KEY,
+///         captured_at  REAL NOT NULL,
+///         display_id   INTEGER NOT NULL,
+///         segment_file TEXT NOT NULL,     -- encrypted HEVC segment, ~5 minutes
+///         offset_ms    INTEGER NOT NULL,  -- where the frame sits in that segment
+///         moment_id    INTEGER REFERENCES moments(rowid) ON DELETE SET NULL
+///     );
+///     CREATE INDEX frames_by_time ON frames(captured_at);
+///
+/// `moment_id` points at the text moment captured at the same time, and
+/// becomes NULL when that moment is deleted. It uses the integer `rowid`
+/// instead of the `id` UUID text, which is smaller to store and index.
+/// SQLite only acts on `ON DELETE SET NULL` after `PRAGMA foreign_keys = ON`,
+/// which `Database` must turn on when this lands. The table is not created yet.
+/// `migrationSlotTakesAnExtraStep` in the tests proves a step like this runs.
 enum Schema {
     static let migrations: [String] = [
         // Version 1: moments plus a full-text index over them.
@@ -54,16 +74,19 @@ enum Schema {
     /// The version a file has after every migration has run.
     static var latestVersion: Int { migrations.count }
 
-    /// Brings the file up to `latestVersion`, one step at a time.
-    static func migrate(_ database: Database) throws {
+    /// Brings the file up to date, one step at a time.
+    ///
+    /// `steps` is always `migrations` in the app. Tests pass a longer list to
+    /// prove that adding a step upgrades an existing file.
+    static func migrate(_ database: Database, steps: [String] = migrations) throws {
         var current = try version(of: database)
-        guard current <= latestVersion else {
+        guard current <= steps.count else {
             throw StorageError.unknownSchemaVersion(current)
         }
-        while current < latestVersion {
+        while current < steps.count {
             let next = current + 1
             try database.inTransaction {
-                try database.execute(migrations[next - 1])
+                try database.execute(steps[next - 1])
                 try database.execute("PRAGMA user_version = \(next)")
             }
             current = next
