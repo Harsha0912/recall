@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let list =
             LiveSources.standard(context: context, screenText: screenText)
             + [LocalServer(context: context, control: control)]
+            + [EmbeddingIndexer.live(context: context)]
         return LiveSources(sources: list)
     }
 
