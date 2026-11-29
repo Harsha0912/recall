@@ -179,7 +179,51 @@ Placeholder.
 
 ### Milestone 2: Visual record
 
-Placeholder.
+Recall keeps the screen's pixels next to the text, so you can see exactly what a past moment looked like. Text is still what search reads. The video is a record you look up by time.
+
+It needs the Screen Recording permission for Recall (System Settings, Privacy & Security, Screen & System Audio Recording). Without it, `recall status` shows "Visual record: needs Screen Recording permission" and screen text keeps working.
+
+To see the screen at the time of a search hit, copy the hit's time into `recall frame`:
+
+```sh
+recall search invoice               # 2026-11-28 14:03:05  Safari | ...
+recall frame --at "2026-11-28 14:03:05" --out frame.png
+recall frame --at 10m --out frame.png       # ten minutes ago
+recall frame --moment 4211 --out frame.png  # the first frame linked to a moment id
+```
+
+The PNG is written readable by you only. To turn the visual record off and keep only text, set `"visualRecord": {"enabled": false}` in `config.json`.
+
+What it records:
+
+- One video per display, in files of 5 minutes, encoded with the Mac's hardware HEVC encoder and encrypted with the media key before they touch the disk.
+- A frame only when the picture changed (at least 0.1% of the screen), at most 1 frame a second on the heavy tier and 1 every 2 seconds on the light tier. A blinking cursor or the menu bar clock does not count.
+- Never the pointer, never Recall's own menus, never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks that the filter removes it.
+- No frames while a private window, a blocked site, or a browser page whose address Recall cannot read is in front.
+
+Pause throws away the 5-minute file in progress. Quitting, or switching to text only, saves it. Video older than the retention period (14 days heavy, 7 days light) is deleted by the retention job.
+
+Measured on Harsha's M5 Max (4112 x 2658 display) with `recall visual spike`, 10 minutes each, on 2026-11-29. Disk use depends almost entirely on how much the screen changes:
+
+| Run | Frames kept | Disk per hour | Recorder CPU, average (peak 1 s) | Energy |
+| --- | --- | --- | --- | --- |
+| Heavy, real screen, busy | 442 of 603 | 155 MB | 2.1% of one core (9.0%) | 36 mW |
+| Heavy, real screen, nearly idle | 2 of 611 | 4 MB | 1.6% (7.6%) | 57 mW |
+| Light, real screen, busy | 293 of 304 | 49 MB | 1.4% (9.9%) | 19 mW |
+| Light, real screen, light use | 21 of 307 | 5 MB | 1.1% (7.1%) | 38 mW |
+| Heavy, synthetic typing and scrolling | 199 of 600 | 149 MB | 0.4% | not measured |
+| Light, synthetic typing and scrolling | 149 of 300 | 69 MB | 0.1% | not measured |
+
+So a busy 8-hour day is about 1.2 GB on the heavy tier (17 GB for 14 days) and 0.4 GB on the light tier (2.8 GB for 7 days). If every frame changes, as with a video playing full screen, the cap allows about 450 MB an hour on heavy and 140 MB on light. The light-tier numbers come from this Mac at half resolution; nobody has measured the 8 GB Air yet. CPU counts only the Recall process, not the work macOS itself does to capture the screen.
+
+Known limits:
+
+- A secret visible on screen in an app that is not excluded ends up in the video. Text redaction cannot scrub pixels. Blurring text that Vision reads and the redactor flags cost 77 ms per frame in fast mode and 324 ms in accurate mode, which we did not adopt (DECISIONS.md).
+- A blocked site in a browser window that is visible but not in front is recorded, because Recall only reads the address of the front window.
+- A private window opened in the background can appear for up to 2 seconds, until the filter catches up. A private window in front is never recorded.
+- The 5-minute file in progress lives in memory, never on disk, so a crash loses up to 5 minutes of video.
+- `recall delete --last` deletes saved video, but not the file still in progress. Pause first (`recall pause`), then delete, then resume.
+- A display plugged in after recording started is recorded only after the next pause and resume, or a restart.
 
 ### Milestone 2: Meaning search
 
