@@ -53,6 +53,26 @@ cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 # -R keeps the framework's internal symlinks (Versions/Current and friends).
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
 
+# SwiftPM resource bundles. The code SwiftPM generates looks for them at
+# Recall.app/<name>.bundle or in .build, never in Contents/Resources, and a
+# file at the bundle root breaks the signature. The ones we get today are not
+# read at run time: swift-crypto's holds only a privacy manifest, and
+# swift-transformers' holds fallback tokenizer settings that the pinned
+# embedding models never need (they ship their own tokenizer_config.json).
+# A new bundle stops the build so someone checks whether the app needs it.
+for bundle in "$BIN"/*.bundle; do
+    [[ -e "$bundle" ]] || continue
+    case "$(basename "$bundle")" in
+        swift-crypto_Crypto.bundle | swift-crypto_CryptoExtras.bundle | \
+            swift-transformers_Hub.bundle) ;;
+        *)
+            echo "error: new resource bundle $(basename "$bundle"). Check whether"
+            echo "Recall.app reads it at run time before shipping, then list it here."
+            exit 1
+            ;;
+    esac
+done
+
 # SwiftPM's binaries look for SQLCipher next to themselves. Inside the app
 # the framework sits in Contents/Frameworks, so add that to the search path.
 for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"; do
