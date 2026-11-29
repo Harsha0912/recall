@@ -24,7 +24,8 @@ func makeSnapshot(
     app: String = "Notes",
     bundleID: String = "com.apple.Notes",
     title: String = "Shopping list",
-    url: String? = nil
+    url: String? = nil,
+    at seconds: TimeInterval = 1_800_000_000
 ) -> ScreenSnapshot {
     ScreenSnapshot(
         appName: app,
@@ -32,30 +33,34 @@ func makeSnapshot(
         windowTitle: title,
         url: url,
         text: text,
-        capturedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        capturedAt: Date(timeIntervalSince1970: seconds)
     )
 }
 
-/// A pipeline over a fresh encrypted database in a temp folder. The key
-/// lives in memory, so tests never touch the Keychain.
-func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> CapturePipeline {
+/// A pipeline over a fresh encrypted database in a temp folder, plus that
+/// database so a test can look inside. The key lives in memory, so tests
+/// never touch the Keychain.
+func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, MomentStore) {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")
     let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
-    return CapturePipeline(
+    let pipeline = CapturePipeline(
         provider: FakeSnapshotProvider(snapshots),
         store: store,
         exclusions: .defaults
     )
+    return (pipeline, store)
 }
 
 @Test func secretInTextIsStoredRedacted() throws {
     let card = ["4242", "4242", "4242", "4242"].joined(separator: " ")
-    let pipeline = try makePipeline([makeSnapshot("Pay with \(card) today, password: hunter2")])
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("Pay with \(card) today, password: hunter2")
+    ])
 
     try pipeline.captureOnce()
 
-    let stored = try #require(try pipeline.store.search("pay").first?.moment)
+    let stored = try #require(try store.search("pay").first?.moment)
     #expect(!stored.text.contains("4242"))
     #expect(!stored.text.contains("hunter2"))
     #expect(stored.text.contains("[REDACTED:card]"))
@@ -70,7 +75,7 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> CapturePipeline {
         title: "password: hunter2",
         url: "https://admin:hunter2@example.com/notes"
     )
-    let pipeline = try makePipeline([snapshot])
+    let (pipeline, store) = try makePipeline([snapshot])
 
     let outcome = try pipeline.captureOnce()
 
@@ -80,55 +85,57 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> CapturePipeline {
     }
     #expect(!moment.windowTitle.contains("hunter2"))
     #expect(moment.url?.contains("hunter2") == false)
-    #expect(try pipeline.store.search("release").first?.moment == moment)
+    #expect(try store.search("release").first?.moment == moment)
 }
 
 @Test func excludedAppStoresNothing() throws {
-    let pipeline = try makePipeline([
+    let (pipeline, store) = try makePipeline([
         makeSnapshot("vault items", app: "1Password", bundleID: "com.1password.1password")
     ])
 
     let outcome = try pipeline.captureOnce()
 
     #expect(outcome == .excluded(.blockedApp(bundleID: "com.1password.1password")))
-    #expect(try pipeline.store.count() == 0)
+    #expect(try store.count() == 0)
 }
 
 @Test func privateWindowAndBlockedSiteStoreNothing() throws {
-    let pipeline = try makePipeline([
+    let (pipeline, store) = try makePipeline([
         makeSnapshot("secret tab", app: "Chrome", title: "New Tab - Incognito"),
         makeSnapshot("balance", app: "Chrome", url: "https://www.chase.com/accounts"),
     ])
 
     #expect(try pipeline.captureOnce() == .excluded(.privateWindow))
     #expect(try pipeline.captureOnce() == .excluded(.blockedHost("chase.com")))
-    #expect(try pipeline.store.count() == 0)
+    #expect(try store.count() == 0)
 }
 
 @Test func unchangedSnapshotIsStoredOnce() throws {
-    let pipeline = try makePipeline([makeSnapshot("same text"), makeSnapshot("same text")])
+    let (pipeline, store) = try makePipeline([makeSnapshot("same text"), makeSnapshot("same text")])
 
     try pipeline.captureOnce()
     let second = try pipeline.captureOnce()
 
     #expect(second == .unchanged)
-    #expect(try pipeline.store.count() == 1)
+    #expect(try store.count() == 1)
 }
 
 @Test func changedSnapshotIsStoredTwice() throws {
-    let pipeline = try makePipeline([makeSnapshot("first draft"), makeSnapshot("second draft")])
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("first draft"), makeSnapshot("second draft"),
+    ])
 
     try pipeline.captureOnce()
     try pipeline.captureOnce()
 
-    #expect(try pipeline.store.count() == 2)
+    #expect(try store.count() == 2)
 }
 
 @Test func searchFindsTheStoredMoment() throws {
-    let pipeline = try makePipeline([makeSnapshot("Flight to Hyderabad leaves at nine")])
+    let (pipeline, store) = try makePipeline([makeSnapshot("Flight to Hyderabad leaves at nine")])
 
     try pipeline.captureOnce()
-    let hits = try pipeline.store.search("hyderabad")
+    let hits = try store.search("hyderabad")
 
     #expect(hits.count == 1)
     #expect(hits.first?.moment.appName == "Notes")
@@ -137,9 +144,52 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> CapturePipeline {
 }
 
 @Test func emptyScreenStoresNothing() throws {
-    let pipeline = try makePipeline([makeSnapshot("", title: "")])
+    let (pipeline, store) = try makePipeline([makeSnapshot("", title: "")])
 
     #expect(try pipeline.captureOnce() == .nothingOnScreen)
     #expect(try pipeline.captureOnce() == .nothingOnScreen)
-    #expect(try pipeline.store.count() == 0)
+    #expect(try store.count() == 0)
+}
+
+@Test func browserPageWithNoReadableURLIsNotStored() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("balance $1,234", app: "Safari", bundleID: "com.apple.Safari", url: nil),
+        makeSnapshot("balance $1,234", app: "Chrome", bundleID: "COM.GOOGLE.CHROME", url: nil),
+    ])
+
+    #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
+    #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
+    #expect(try store.count() == 0)
+}
+
+@Test func browserPageOnBlockedHostWithTrailingDotIsNotStored() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot(
+            "balance",
+            app: "Safari",
+            bundleID: "com.apple.Safari",
+            url: "https://chase.com./login"
+        )
+    ])
+
+    #expect(try pipeline.captureOnce() == .excluded(.blockedHost("chase.com")))
+    #expect(try store.count() == 0)
+}
+
+@Test func excludedAppIsMatchedIgnoringCase() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("vault", app: "1Password", bundleID: "COM.1PASSWORD.1PASSWORD")
+    ])
+
+    #expect(
+        try pipeline.captureOnce() == .excluded(.blockedApp(bundleID: "COM.1PASSWORD.1PASSWORD"))
+    )
+    #expect(try store.count() == 0)
+}
+
+@Test func momentCountMatchesTheStore() throws {
+    let (pipeline, _) = try makePipeline([makeSnapshot("one"), makeSnapshot("two")])
+    try pipeline.captureOnce()
+    try pipeline.captureOnce()
+    #expect(try pipeline.momentCount() == 2)
 }

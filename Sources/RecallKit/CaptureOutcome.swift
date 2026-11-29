@@ -7,6 +7,9 @@ import RecallCore
 public enum CaptureOutcome: Equatable, Sendable {
     /// The moment was redacted and saved. Holds the saved, redacted moment.
     case saved(Moment)
+    /// The window grew a little, such as a chat reply streaming in, so the
+    /// last saved moment was updated in place. Holds the updated moment.
+    case updated(Moment)
     /// The exclusion list blocked it. Nothing was stored.
     case excluded(ExclusionReason)
     /// The screen looks the same as the last saved moment.

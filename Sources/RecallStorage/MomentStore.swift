@@ -54,8 +54,8 @@ public final class MomentStore {
         let statement = try database.prepare(
             """
             INSERT INTO moments
-                (id, timestamp, app_name, bundle_id, window_title, url, text, source)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (id, timestamp, app_name, bundle_id, window_title, url, text, source, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         )
         try statement.bind(moment.id.uuidString, at: 1)
@@ -66,6 +66,24 @@ public final class MomentStore {
         try statement.bind(moment.url, at: 6)
         try statement.bind(moment.text, at: 7)
         try statement.bind(moment.source.rawValue, at: 8)
+        try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 9)
+        _ = try statement.step()
+    }
+
+    /// Replaces the text, title, URL and `updatedAt` of a saved moment, found
+    /// by its `id`. The start time stays. The text should already be redacted.
+    public func update(_ moment: Moment) throws {
+        let statement = try database.prepare(
+            """
+            UPDATE moments SET window_title = ?, url = ?, text = ?, updated_at = ?
+            WHERE id = ?
+            """
+        )
+        try statement.bind(moment.windowTitle, at: 1)
+        try statement.bind(moment.url, at: 2)
+        try statement.bind(moment.text, at: 3)
+        try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 4)
+        try statement.bind(moment.id.uuidString, at: 5)
         _ = try statement.step()
     }
 
@@ -91,7 +109,7 @@ public final class MomentStore {
         let statement = try database.prepare(
             """
             SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
-                   m.url, m.text, m.source,
+                   m.url, m.text, m.source, m.updated_at,
                    snippet(moments_fts, -1, ?1, ?2, '…', 12)
             FROM moments_fts
             JOIN moments AS m ON m.rowid = moments_fts.rowid
@@ -114,7 +132,7 @@ public final class MomentStore {
         var hits: [SearchHit] = []
         while try statement.step() {
             let moment = try Self.moment(from: statement)
-            hits.append(SearchHit(moment: moment, snippet: statement.string(at: 8) ?? ""))
+            hits.append(SearchHit(moment: moment, snippet: statement.string(at: 9) ?? ""))
         }
         return hits
     }
@@ -136,7 +154,7 @@ public final class MomentStore {
         return database.changes
     }
 
-    /// Reads columns 0 to 7 of a row back into a `Moment`.
+    /// Reads columns 0 to 8 of a row back into a `Moment`.
     private static func moment(from row: Statement) throws -> Moment {
         guard
             let idText = row.string(at: 0),
@@ -154,7 +172,8 @@ public final class MomentStore {
             windowTitle: row.string(at: 4) ?? "",
             url: row.string(at: 5),
             text: row.string(at: 6) ?? "",
-            source: source
+            source: source,
+            updatedAt: row.isNull(at: 8) ? nil : Date(timeIntervalSince1970: row.double(at: 8))
         )
     }
 }

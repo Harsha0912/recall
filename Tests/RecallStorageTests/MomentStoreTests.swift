@@ -220,3 +220,19 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
     let mainFile = try #require(FileManager.default.contents(atPath: database.url.path))
     #expect(mainFile.count > 4096)
 }
+
+@Test func updateReplacesTextKeepsStartTimeAndKeepsSearchInSync() throws {
+    let store = try TempDatabase().open()
+    var moment = makeMoment("The reply begins", at: 1_000)
+    try store.insert(moment)
+
+    moment.text = "The reply begins and then finishes with pineapple"
+    moment.updatedAt = Date(timeIntervalSince1970: 1_004)
+    try store.update(moment)
+
+    #expect(try store.count() == 1)
+    let hit = try #require(try store.search("pineapple").first)
+    #expect(hit.moment == moment)
+    #expect(hit.moment.timestamp.timeIntervalSince1970 == 1_000)
+    #expect(try store.search("begins").count == 1)
+}

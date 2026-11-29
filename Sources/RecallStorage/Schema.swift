@@ -7,7 +7,7 @@ import Foundation
 /// To change the schema later, add a new step to `migrations` and never edit
 /// an old one, because people already have files made by the old steps.
 ///
-/// Planned version 2 (milestone 2, GitHub issue #22): the visual record. It
+/// Planned version 3 (milestone 2, GitHub issue #22): the visual record. It
 /// will be one new string at the end of `migrations`, roughly:
 ///
 ///     CREATE TABLE frames (
@@ -68,7 +68,10 @@ enum Schema {
             INSERT INTO moments_fts(rowid, text, window_title, app_name, url)
             VALUES (new.rowid, new.text, new.window_title, new.app_name, new.url);
         END;
-        """
+        """,
+        // Version 2: when a moment last grew. The update trigger above keeps
+        // the search index in sync when the text of a row changes.
+        "ALTER TABLE moments ADD COLUMN updated_at REAL;",
     ]
 
     /// The version a file has after every migration has run.

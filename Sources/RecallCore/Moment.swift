@@ -23,6 +23,10 @@ public struct Moment: Identifiable, Equatable, Codable, Sendable {
     public var url: String?
     public var text: String
     public var source: Source
+    /// When this moment last grew. Text that streams in, such as a chat reply
+    /// being written, updates one moment instead of adding a row every tick.
+    /// Nil when the moment was saved once and never updated.
+    public var updatedAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -32,7 +36,8 @@ public struct Moment: Identifiable, Equatable, Codable, Sendable {
         windowTitle: String,
         url: String? = nil,
         text: String,
-        source: Source
+        source: Source,
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -42,5 +47,6 @@ public struct Moment: Identifiable, Equatable, Codable, Sendable {
         self.url = url
         self.text = text
         self.source = source
+        self.updatedAt = updatedAt
     }
 }

@@ -67,6 +67,10 @@ final class Statement {
         sqlite3_column_double(handle, column)
     }
 
+    func isNull(at column: Int32) -> Bool {
+        sqlite3_column_type(handle, column) == SQLITE_NULL
+    }
+
     func int(at column: Int32) -> Int {
         Int(sqlite3_column_int64(handle, column))
     }
