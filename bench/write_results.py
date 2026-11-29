@@ -5,12 +5,16 @@ Usage:
 
 run_all.sh calls this last. It reads results/asr.md and
 results/diarization.md, which run_asr.sh and run_diarization.sh write, and
-adds a short note on how to read them. A missing table is reported as "not
+results/conditions.json, which run_all.sh writes when it starts (power source
+and whether Screenpipe was running). It adds a short note on how to read them. A missing table is reported as "not
 run" instead of failing, so a half-finished run still gives a useful file.
 """
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
+
+from conditions import describe
 
 RESULTS_DIR = Path(__file__).parent / "results"
 
@@ -22,11 +26,16 @@ HOW_TO_READ = """\
   speech in silence. Lower is better for both.
 - RTF is processing time divided by audio length. 0.05 means 10 minutes of
   audio took 30 seconds. Lower is faster. It includes loading the model,
-  which Recall would do only once.
+  which Recall would do only once. "RTF without load" estimates the speed
+  with loading taken out. Speed, CPU and memory are the median of three runs.
 - CPU 100% means one core fully busy. Other apps running at the same time,
   Screenpipe in particular, push these numbers up.
 - Peak RSS is a lower bound for engines on the GPU or Neural Engine, because
-  memory used there is not always counted.
+  memory used there is not always counted. Peak footprint (what Activity
+  Monitor shows) counts GPU memory too, but not Neural Engine memory that
+  the system holds.
+- WER in overlap is the error rate on words said while someone else was
+  talking. Most of every engine's deletions are there.
 - Tier says which Recall setting an engine is a candidate for. Light means
   an 8 GB MacBook Air. Heavy means a Mac with plenty of memory.
 - Results come from one machine and one 10 minute meeting. Treat small gaps
@@ -40,11 +49,20 @@ def section(title: str, table_file: str, command: str) -> str:
     return f"## {title}\n\n{body}\n"
 
 
+def run_conditions() -> str:
+    """The power and Screenpipe line run_all.sh recorded when it started."""
+    path = RESULTS_DIR / "conditions.json"
+    if not path.exists():
+        return "Power source and background apps were not recorded for this run."
+    return "When run_all.sh started: " + describe(json.loads(path.read_text()))
+
+
 def main() -> None:
     finished = datetime.now(timezone.utc).isoformat(timespec="seconds")
     text = (
         "# Recall benchmark results\n\n"
         f"Written {finished}. See README.md for how these numbers are made.\n\n"
+        f"{run_conditions()}\n\n"
         + section("Speech to text", "asr.md", "./run_asr.sh")
         + section("Who spoke when (diarization)", "diarization.md", "./run_diarization.sh")
         + HOW_TO_READ

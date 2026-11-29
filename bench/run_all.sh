@@ -24,6 +24,10 @@ fi
 
 uv sync --all-groups --quiet
 
+echo "==== power source and background apps"
+mkdir -p results
+uv run python conditions.py --out results/conditions.json
+
 echo "==== data"
 uv run python prepare_data.py
 
