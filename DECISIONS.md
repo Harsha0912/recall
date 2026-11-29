@@ -69,7 +69,7 @@ On 2026-11-28 the `macos-26` image ships Xcode 26.6 by default, and Xcode 26 inc
 
 ## 2026-11-28: No build cache in CI yet
 
-The only dependency is swift-argument-parser, and a clean CI build takes a couple of minutes. A `.build` cache has to be keyed on the Xcode version, or a runner image update can restore modules built by an older compiler. That is more workflow than the time saved is worth today. We will add a cache when SQLCipher makes clean builds slow.
+The only dependency is swift-argument-parser, and the first CI run took 58 seconds from checkout to passing tests. A `.build` cache has to be keyed on the Xcode version, or a runner image update can restore modules built by an older compiler. That is more workflow than the time saved is worth today. We will add a cache when SQLCipher makes clean builds slow.
 
 ## 2026-11-28: Commit Package.resolved
 
