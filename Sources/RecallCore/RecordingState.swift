@@ -7,7 +7,17 @@ import Foundation
 /// missing key in the file takes the default below, so older files still load.
 public struct RecordingState: Equatable, Codable, Sendable {
     /// True stops every recorder. Nothing is captured while paused.
-    public var paused: Bool
+    ///
+    /// Setting it, from any program, ends a timed pause: a pause or resume
+    /// you choose yourself must never be undone later by an old timer. So
+    /// "pause for 15 minutes" sets `paused` first and `pausedUntil` after.
+    public var paused: Bool {
+        didSet { pausedUntil = nil }
+    }
+    /// When a timed pause ("pause for 15 minutes") ends, or nil for a pause
+    /// with no end. It lives in `control.json`, so `recall pause`, the
+    /// local server and a restart of the app all see it.
+    public var pausedUntil: Date?
     /// System audio (the other side of a call) records only while this is
     /// true. The microphone does not depend on it.
     public var callMode: Bool
@@ -28,9 +38,11 @@ public struct RecordingState: Equatable, Codable, Sendable {
         paused: Bool = false,
         callMode: Bool = false,
         visualRecordEnabled: Bool = true,
-        discardBuffersRequestedAt: Date? = nil
+        discardBuffersRequestedAt: Date? = nil,
+        pausedUntil: Date? = nil
     ) {
         self.paused = paused
+        self.pausedUntil = pausedUntil
         self.callMode = callMode
         self.visualRecordEnabled = visualRecordEnabled
         self.discardBuffersRequestedAt = discardBuffersRequestedAt
@@ -48,12 +60,19 @@ public struct RecordingState: Equatable, Codable, Sendable {
             Date.self,
             forKey: .discardBuffersRequestedAt
         )
+        pausedUntil = try container.decodeIfPresent(Date.self, forKey: .pausedUntil)
     }
 
     /// What a recorder does when `control.json` cannot be read: stop. If the
     /// user had paused and the file broke, recording again would be worse
     /// than a gap.
     public static let unreadable = RecordingState(paused: true)
+
+    /// True when a timed pause has run its time at `now`.
+    public func timedPauseIsOver(at now: Date) -> Bool {
+        guard paused, let pausedUntil else { return false }
+        return now >= pausedUntil
+    }
 
     /// True when nothing should be captured right now: paused by the user,
     /// or nobody at the Mac. Only `paused` also throws away what recorders
@@ -67,6 +86,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var recordsScreenPixels: Bool { !isStopped && visualRecordEnabled }
 
     private enum CodingKeys: String, CodingKey {
-        case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt
+        case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
     }
 }

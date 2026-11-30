@@ -13,7 +13,6 @@ import RecallKit
 final class AppController {
     let control: RecordingControl
     private(set) var state = MenuState()
-    private var timedPause = TimedPause()
 
     /// Called after every change, on the main thread.
     var onChange: (MenuState) -> Void = { _ in }
@@ -21,28 +20,28 @@ final class AppController {
     init(control: RecordingControl) {
         self.control = control
         state.control = control.currentOrPaused()
+        state.pausedUntil = state.control.pausedUntil
     }
 
     /// Runs one switch change and saves it to `control.json`.
     ///
     /// `now` is a parameter so tests can use a made-up clock for timed
-    /// pauses. Any pause or resume you choose yourself cancels a timed
-    /// pause, so it can never resume behind your back later.
+    /// pauses. Any pause or resume you choose yourself, here or from the
+    /// CLI or the server, cancels a timed pause (`RecordingState.paused`
+    /// clears `pausedUntil`), so it can never resume behind your back later.
     func perform(_ action: ControlAction, now: Date = Date()) throws {
         switch action {
         case .pause:
-            timedPause.cancel()
             try save { $0.paused = true }
         case .resume:
-            timedPause.cancel()
             try save { $0.paused = false }
         case .togglePause:
             try perform(state.control.paused ? .resume : .pause, now: now)
         case .pauseFor(let minutes):
-            try save { $0.paused = true }
-            timedPause.start(minutes: minutes, now: now)
-            state.pausedUntil = timedPause.resumeAt
-            onChange(state)
+            try save {
+                $0.paused = true
+                $0.pausedUntil = now.addingTimeInterval(Double(minutes) * 60)
+            }
         case .toggleCallMode:
             try save { $0.callMode.toggle() }
         case .toggleVisualRecord:
@@ -52,18 +51,22 @@ final class AppController {
 
     /// Resumes recording when a timed pause has run its time. The app calls
     /// this every few seconds and right after the Mac wakes.
+    ///
+    /// It reads `control.json` itself, so a timed pause that someone ended
+    /// or replaced from the CLI or the server is never resumed.
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
-        guard timedPause.isDue(now: now) else { return }
-        try perform(.resume, now: now)
+        guard try control.read().timedPauseIsOver(at: now) else { return }
+        try save { saved in
+            if saved.timedPauseIsOver(at: now) {
+                saved.paused = false
+            }
+        }
     }
 
     /// `control.json` changed, maybe from `recall resume` in a terminal.
     func controlChanged(_ newState: RecordingState) {
-        if !newState.paused {
-            timedPause.cancel()
-        }
         state.control = newState
-        state.pausedUntil = timedPause.resumeAt
+        state.pausedUntil = newState.pausedUntil
         onChange(state)
     }
 
