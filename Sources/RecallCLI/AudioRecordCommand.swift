@@ -59,7 +59,7 @@ struct AudioRecordCommand: ParsableCommand {
             chunkHandler: ChunkPrinter(),
             options: AudioRecorderOptions(streams: stream.streams, keepsSilence: keepSilence),
             silencedApps: { [exclusions = context.config.exclusions] in
-                await AudioPrivacySurvey.appsToSilence(exclusions: exclusions)
+                await SystemAudioPrivacy.silence(exclusions: exclusions)
             }
         )
         let state = RecordingState(callMode: stream.streams.contains(.system))

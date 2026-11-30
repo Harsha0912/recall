@@ -48,7 +48,7 @@ public actor LiveSources {
                 context: context,
                 chunkHandler: transcription,
                 silencedApps: { [exclusions = context.config.exclusions] in
-                    await AudioPrivacySurvey.appsToSilence(exclusions: exclusions)
+                    await SystemAudioPrivacy.silence(exclusions: exclusions)
                 },
                 watchesSleep: false
             ),

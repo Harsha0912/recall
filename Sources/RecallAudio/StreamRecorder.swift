@@ -95,7 +95,7 @@ actor StreamRecorder {
         let text: String
         switch phase {
         case .off: text = "off"
-        case .recording: text = "recording"
+        case .recording: text = input.statusNote().map { "recording (\($0))" } ?? "recording"
         case .needsPermission(let name): text = "needs \(name) permission"
         case .waiting(let reason): text = "waiting to retry (\(reason))"
         }

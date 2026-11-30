@@ -39,6 +39,14 @@ protocol AudioInput: AnyObject, Sendable {
 
     /// Stops delivering audio. Safe to call when already stopped.
     func stop() async
+
+    /// A short note for the status line while recording, such as why the
+    /// input hears nothing right now. Nil when there is nothing to say.
+    func statusNote() -> String?
+}
+
+extension AudioInput {
+    func statusNote() -> String? { nil }
 }
 
 /// Why an input could not start.

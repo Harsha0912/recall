@@ -21,3 +21,22 @@ import Testing
     #expect(excluded == [2, 3])
     #expect(SystemAudioExclusions.processIDs(running: running, silenced: []).isEmpty)
 }
+
+/// An excluded app that plays with no window is not in ScreenCaptureKit's
+/// list, so it cannot be left out by itself: system audio then hears
+/// nothing. A browser's helper processes never count.
+@Test func anExcludedAppWithNoWindowSilencesSystemAudio() {
+    let unlisted = SystemAudioExclusions.unlistedSilencedApps(
+        running: ["com.spotify.client", "com.google.Chrome.helper", "us.zoom.xos"],
+        listed: ["us.zoom.xos"],
+        silenced: ["com.spotify.client", "com.google.Chrome"]
+    )
+    #expect(unlisted == ["com.spotify.client"])
+
+    let none = SystemAudioExclusions.unlistedSilencedApps(
+        running: ["com.spotify.client"],
+        listed: ["com.spotify.client"],
+        silenced: ["com.spotify.client"]
+    )
+    #expect(none.isEmpty)
+}
