@@ -170,3 +170,44 @@ private struct FakeTitledWindow: WindowAddressSource {
     #expect(reads.addresses.isEmpty)
     #expect(reads.unreadable == [7, 8])
 }
+
+@Test func aTitleThatChangedToAnUnlistedTwinsTitleDoesNotLendItsAddress() {
+    let blockedOnAnotherSpace = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Bank",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, blockedOnAnotherSpace],
+        inTime: { true },
+        candidates: { _ in
+            [FakeTitledWindow(frame: window.frame, title: "Bank", url: "https://docs.com")]
+        }
+    )
+    #expect(reads.addresses.isEmpty)
+    #expect(reads.unreadable == [7, 8])
+}
+
+@Test func twinsWhoseTitlesPairOneToOneAreStillRead() {
+    let otherSpace = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Mail",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, otherSpace],
+        inTime: { true },
+        candidates: { _ in
+            [
+                FakeTitledWindow(frame: window.frame, title: "Mail", url: "https://mail.com"),
+                FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://docs.com"),
+            ]
+        }
+    )
+    #expect(reads.addresses == [7: "https://docs.com", 8: "https://mail.com"])
+    #expect(reads.unreadable.isEmpty)
+}
