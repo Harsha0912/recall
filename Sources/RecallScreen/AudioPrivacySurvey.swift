@@ -48,10 +48,12 @@ public enum AudioPrivacySurvey {
         let inDoubt = windows.contains { window in
             guard let bundleID = browsers[window.processID] else { return false }
             if reads.unreadable.contains(window.windowID) { return true }
+            let address = reads.addresses[window.windowID]
+            if address == nil && window.isNormal { return true }
             return exclusions.exclusionReason(
                 bundleID: bundleID,
                 windowTitle: window.title,
-                url: reads.addresses[window.windowID]
+                url: address
             ) != nil
         }
         return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, browserInDoubt: inDoubt)

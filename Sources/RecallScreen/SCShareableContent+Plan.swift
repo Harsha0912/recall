@@ -38,7 +38,8 @@ extension SCShareableContent {
                 processID: owner.processID,
                 title: window.title ?? "",
                 frame: window.frame,
-                isOnScreen: window.isOnScreen
+                isOnScreen: window.isOnScreen,
+                layer: window.windowLayer
             )
         }
     }

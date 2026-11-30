@@ -1,3 +1,4 @@
+import CoreGraphics
 import RecallCore
 import Testing
 
@@ -68,6 +69,26 @@ private let windows = [
     #expect(plan.exceptedWindowIDs == [201, 202])
     #expect(plan.clearedBrowserWindows == [200: "Docs", 203: "Docs"])
     #expect(plan.browserProcessIDs == [12])
+}
+
+@Test func aBrowserWindowWithNoMatchingReadIsLeftOutOfTheVideo() {
+    let otherSpace = ScreenWindow(
+        windowID: 204,
+        processID: 12,
+        title: "Docs",
+        frame: CGRect(x: 0, y: 0, width: 800, height: 600),
+        isOnScreen: false
+    )
+    let plan = CaptureFilterPlan.make(
+        apps: apps,
+        windows: [otherSpace],
+        exclusions: .defaults,
+        ownProcessID: 13,
+        browserURLs: [:]
+    )
+    #expect(plan.includedProcessIDs.contains(12))
+    #expect(plan.exceptedWindowIDs == [204])
+    #expect(plan.clearedBrowserWindows.isEmpty)
 }
 
 @Test func userExclusionsFromConfigAreLeftOutToo() {

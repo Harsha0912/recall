@@ -12,7 +12,7 @@ public enum SystemAudioPrivacy {
             bundleIDs: privacy.excludedBundleIDs,
             everything: privacy.browserInDoubt,
             reason: privacy.browserInDoubt
-                ? "a browser window is private, blocked or unreadable" : nil
+                ? "a browser window is private, blocked or not read" : nil
         )
     }
 }

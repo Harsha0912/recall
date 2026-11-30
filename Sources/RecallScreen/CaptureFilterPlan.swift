@@ -114,18 +114,28 @@ public struct ScreenWindow: Equatable, Sendable {
     /// main display, the same space Accessibility uses.
     public var frame: CGRect
     public var isOnScreen: Bool
+    public var layer: Int
 
     public init(
         windowID: UInt32,
         processID: Int32,
         title: String,
         frame: CGRect = .zero,
-        isOnScreen: Bool = true
+        isOnScreen: Bool = true,
+        layer: Int = 0
     ) {
         self.windowID = windowID
         self.processID = processID
         self.title = title
         self.frame = frame
         self.isOnScreen = isOnScreen
+        self.layer = layer
+    }
+
+    static let normalMinimumSide: CGFloat = 100
+
+    var isNormal: Bool {
+        layer == 0 && frame.width >= Self.normalMinimumSide
+            && frame.height >= Self.normalMinimumSide
     }
 }

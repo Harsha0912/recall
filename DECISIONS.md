@@ -940,6 +940,10 @@ For sound the rule is narrower than for pixels, because ScreenCaptureKit leaves 
 
 A silent probe from a terminal (counts only, no window opened or focused) could not settle what Accessibility returns for minimized windows and windows on other Spaces: Chrome answered every window request from that process, including the focused window, with its application element, with no position and no address, with or without `AXManualAccessibility`. The rule above follows Apple's documented behavior, and the real-run check is left to the lead.
 
+### 2026-11-30: A browser window that was not read silences system audio
+
+This replaces the part of "Every browser window is read, and only a window that fails silences system audio" that judged a window Accessibility does not list by its title alone. That let a blocked site playing on another Space, or in any window of a browser whose Accessibility answer had no usable windows, reach the recording, and Recall fails closed on privacy. Now a normal browser window (layer 0, at least 100 by 100 points) silences system audio unless it was read as an allowed site; smaller windows and windows above layer 0, such as tooltips and helper windows, are still judged by their title, and the video already leaves every unread browser window out.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

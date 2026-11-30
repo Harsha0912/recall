@@ -1,3 +1,4 @@
+import CoreGraphics
 import RecallCore
 import Testing
 
@@ -59,10 +60,49 @@ private let docs = ScreenWindow(windowID: 2, processID: 12, title: "Docs")
     #expect(!clear.browserInDoubt)
 }
 
-@Test func aWindowAccessibilityNeverListedIsJudgedByItsTitle() {
-    let otherSpace = ScreenWindow(windowID: 3, processID: 12, title: "Docs", isOnScreen: false)
+private let normalFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
+
+@Test func aNormalWindowAccessibilityNeverListedSilencesTheBrowser() {
+    let otherSpace = ScreenWindow(
+        windowID: 3,
+        processID: 12,
+        title: "Docs",
+        frame: normalFrame,
+        isOnScreen: false
+    )
     #expect(
-        !privacy(chromeWindows: [docs, otherSpace], urls: [2: "https://docs.example.com"])
+        privacy(chromeWindows: [docs, otherSpace], urls: [2: "https://docs.example.com"])
+            .browserInDoubt
+    )
+}
+
+@Test func aRunningBrowserWithNoWindowsFromAccessibilityIsSilenced() {
+    let onlyWindow = ScreenWindow(windowID: 2, processID: 12, title: "Docs", frame: normalFrame)
+    let reads = BrowserWindowAddresses.reads(
+        windows: [onlyWindow],
+        inTime: { true },
+        candidates: { _ in [AXBrowserWindow]() }
+    )
+    #expect(reads == BrowserWindowReads())
+    #expect(privacy(chromeWindows: [onlyWindow], urls: reads.addresses).browserInDoubt)
+}
+
+@Test func smallAndRaisedHelperWindowsDoNotSilenceTheBrowser() {
+    let tooltip = ScreenWindow(
+        windowID: 3,
+        processID: 12,
+        title: "",
+        frame: CGRect(x: 10, y: 10, width: 240, height: 24)
+    )
+    let raised = ScreenWindow(
+        windowID: 4,
+        processID: 12,
+        title: "",
+        frame: normalFrame,
+        layer: 3
+    )
+    #expect(
+        !privacy(chromeWindows: [docs, tooltip, raised], urls: [2: "https://docs.example.com"])
             .browserInDoubt
     )
 }
