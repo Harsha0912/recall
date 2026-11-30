@@ -38,11 +38,18 @@ public actor FrameRecorder: CaptureSource {
     let saver: SegmentSaver
     let segmentDuration: TimeInterval
     let now: @Sendable () -> Date
+    let makeEncoder: MakeVideoEncoder
 
     var keeper: FrameKeeper
     var openSegments: [UInt32: OpenSegment] = [:]
     var counts = FrameCounts()
     var problem: String?
+    /// Frames captured at or before this time were in memory when a delete
+    /// asked to drop them, so they are never saved.
+    var discardedUntil = Date.distantPast
+    /// Goes up each time open segments are thrown away. A save or an append
+    /// that was waiting when it changed belongs to what was thrown away.
+    var discardCount = 0
 
     private var state = RecordingState()
     private var started = false
@@ -71,6 +78,26 @@ public actor FrameRecorder: CaptureSource {
         segmentDuration: TimeInterval = defaultSegmentDuration,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.init(
+            context: context,
+            source: source,
+            frontWindow: frontWindow,
+            segmentDuration: segmentDuration,
+            now: now,
+            makeEncoder: makeHEVCEncoder
+        )
+    }
+
+    /// Tests also pass a fake encoder, so they encode no video.
+    init(
+        context: CaptureContext,
+        source: any FrameSource,
+        frontWindow: any FrontWindowCheck,
+        segmentDuration: TimeInterval,
+        now: @escaping @Sendable () -> Date,
+        makeEncoder: @escaping MakeVideoEncoder
+    ) {
+        self.makeEncoder = makeEncoder
         self.context = context
         self.source = source
         self.frontWindow = frontWindow
@@ -111,7 +138,10 @@ public actor FrameRecorder: CaptureSource {
 
     /// Throws away the open segments, which live only in memory, and keeps
     /// capturing into new ones. "Delete the last N minutes" calls it.
+    /// Frames captured before now that are still on their way are dropped
+    /// too, so none of the deleted minutes can be saved a moment later.
     public func discardBuffered() async {
+        discardedUntil = max(discardedUntil, now())
         discardOpenSegments()
         keeper.reset()
     }
