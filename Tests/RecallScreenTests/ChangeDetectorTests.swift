@@ -62,3 +62,44 @@ private func snapshot(
     #expect(fingerprint.count == 64)
     #expect(fingerprint == ChangeDetector.fingerprint(of: snapshot(at: 99)))
 }
+
+@Test func emptyTextIsSavedOnceThenSkipped() {
+    var detector = ChangeDetector()
+    #expect(detector.hasChanged(snapshot(text: "")))
+    detector.markSaved(snapshot(text: ""))
+    #expect(!detector.hasChanged(snapshot(text: "")))
+}
+
+@Test func whitespaceOnlyTextMatchesEmptyText() {
+    var detector = ChangeDetector()
+    detector.markSaved(snapshot(text: ""))
+    #expect(!detector.hasChanged(snapshot(text: "   \n\t  ")))
+    #expect(ChangeDetector.normalize(" \n\t ") == "")
+}
+
+@Test func textAppearingOrDisappearingCounts() {
+    var detector = ChangeDetector()
+    detector.markSaved(snapshot(text: ""))
+    #expect(detector.hasChanged(snapshot(text: "milk")))
+    detector.markSaved(snapshot(text: "milk"))
+    #expect(detector.hasChanged(snapshot(text: "  ")))
+}
+
+@Test func removingSpaceBetweenWordsCounts() {
+    var detector = ChangeDetector()
+    detector.markSaved(snapshot(text: "milk eggs"))
+    #expect(detector.hasChanged(snapshot(text: "milkeggs")))
+}
+
+@Test func sameTextInAnotherWindowCounts() {
+    var detector = ChangeDetector()
+    detector.markSaved(snapshot(title: "Groceries", text: "milk"))
+    #expect(detector.hasChanged(snapshot(title: "Party", text: "milk")))
+}
+
+@Test func switchingBackToAWindowCounts() {
+    var detector = ChangeDetector()
+    detector.markSaved(snapshot(title: "Groceries", text: "milk"))
+    detector.markSaved(snapshot(title: "Party", text: "milk"))
+    #expect(detector.hasChanged(snapshot(title: "Groceries", text: "milk")))
+}
