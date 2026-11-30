@@ -117,13 +117,13 @@ The menu has:
 
 Every switch goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
 
-When the screen locks, the screensaver starts, or another user switches in, Recall pauses screen text, audio and video, and starts again when you come back. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
+When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
 
 ## Pause
 
-Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
+Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
 
-"Pause for 15 minutes" and "Pause for 1 hour" start recording again on their own when the time is up. If Recall quits during a timed pause, it starts paused next time. Quitting Recall from its menu stops everything too.
+"Pause for 15 minutes" and "Pause for 1 hour" start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
 
 ```sh
 recall pause                 # stop all recording
@@ -266,6 +266,7 @@ What it records:
 - A frame only when the picture changed (at least 0.1% of the screen), at most 1 frame a second on the heavy tier and 1 every 2 seconds on the light tier. A blinking cursor or the menu bar clock does not count.
 - Never the pointer, never Recall's own menus, never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks that the filter removes it.
 - No frames while a private window, a blocked site, or a browser page whose address Recall cannot read is in front.
+- A browser window stays in the video only when Recall read its address and the site is allowed. Every other browser window is left out on every display, in front or not: private windows, blocked sites, pages whose address it could not read, and windows on another Space.
 
 Pause and delete throw away the 5-minute file in progress. Quitting, or switching to text only, saves it. Without the Screen Recording permission, `recall status` shows "Visual record: needs Screen Recording permission" and screen text keeps working.
 
@@ -541,7 +542,11 @@ Not measured yet. See issue #11.
 - Private window detection reads the window title only. It catches "Private Browsing", "Incognito" and "InPrivate". Safari's own strings suggest it adds "Private Browsing" to the title, but nobody has opened a Safari or Brave private window to check. A private window without those words in its title is recorded. If you use one, add that browser's bundle ID to `excludedBundleIDs` in `config.json`.
 - A private window opened in the background can appear in the video for up to 2 seconds, until the filter catches up. A private window in front is never recorded.
 - When a browser is in front and Recall cannot read the page address, it skips the page instead of saving it, because it cannot check the blocked sites. New tabs, settings pages and some browsers we have not tested are skipped this way.
-- A blocked site in a browser window that is visible but not in front is recorded in the video, because Recall only reads the address of the front window.
+- A browser window that is not in front is checked when the video filter refreshes. If its page turns into a blocked site without changing the window title, it stays in the video until the next refresh, at most about 2 seconds plus the time to read the addresses. The front window is checked on every frame.
+- Browser windows on another Space are left out of the video until you switch to them and the next refresh checks them. Frames are dropped for a moment whenever a browser window's title changes.
+- In call mode, system audio records silence while any browser window cannot be checked (private, blocked, unreadable, or on another Space) or an excluded app runs with no window. macOS can leave out apps with a window one by one, but it cannot leave out a single browser window or an app with no window, so Recall leaves out everything. The status line then says "silenced". With a browser window on another Space, this means call mode records nothing from the other side of a call.
+- An app on the exclusion list that starts playing just before call mode turns on can be heard for a few seconds, until the next filter refresh lists it.
+- Pausing throws away audio still waiting for transcription. Locking the screen, sleep and quitting save it instead.
 - The redactor works on text. It catches common secrets (cards, API keys, private keys, passwords, tokens in URLs) but not every format, and it masks a little too much sometimes, such as a word after "password is".
 - A secret visible on screen in an app that is not excluded ends up in the video. Text redaction cannot scrub pixels. Blurring text that Vision reads and the redactor flags cost 77 ms per frame in fast mode and 324 ms in accurate mode, which we did not adopt (DECISIONS.md). Add the app to `excludedBundleIDs`, or pause first.
 - When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
