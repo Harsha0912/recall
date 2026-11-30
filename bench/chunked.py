@@ -56,6 +56,7 @@ import time
 import wave
 from pathlib import Path
 
+from prepare_data import download
 from score_wer import score, score_by_overlap
 
 BENCH_DIR = Path(__file__).resolve().parent
@@ -106,9 +107,7 @@ def vad_chunks(wav_path: Path) -> list[tuple[float, float]]:
     seconds. A piece shorter than a second joins the next one, because the
     engines do badly on tiny pieces. Silence between chunks is never sent.
     """
-    if not VAD_MODEL.exists():
-        subprocess.run(["curl", "--fail", "--location", "--silent", "--output",
-                        str(VAD_MODEL), VAD_MODEL_URL], check=True)
+    download(VAD_MODEL_URL, VAD_MODEL)
     output = subprocess.run(
         ["whisper-vad-speech-segments", "--vad-model", str(VAD_MODEL), "--file", str(wav_path),
          "--vad-min-silence-duration-ms", "500",
