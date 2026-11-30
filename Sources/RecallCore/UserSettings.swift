@@ -11,7 +11,7 @@ import Foundation
 ///       "captureIntervalSeconds": 5,
 ///       "transcriptionTier": "light",
 ///       "visualRecord": {"enabled": true, "retentionDays": 7},
-///       "audio": {"retentionDays": 30},
+///       "audio": {"retentionDays": 30, "multilingual": false},
 ///       "server": {"enabled": true, "port": 3939},
 ///       "hotKeys": {"pause": "ctrl+opt+cmd+R"}
 ///     }
@@ -76,8 +76,9 @@ public struct UserSettings: Equatable, Codable, Sendable {
     /// Reads settings from the bytes of a `config.json` file.
     ///
     /// A misspelled key is an error instead of being ignored, at the top
-    /// level and inside `visualRecord` and `audio`. Otherwise a typo like
-    /// `excludedHost` would silently leave your bank unblocked.
+    /// level and inside `visualRecord`, `audio`, `server` and `hotKeys`.
+    /// Otherwise a typo like `excludedHost` would silently leave your bank
+    /// unblocked.
     public static func decode(from data: Data) throws -> UserSettings {
         let object: Any
         do {
