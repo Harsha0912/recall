@@ -80,13 +80,62 @@ public struct TextWalker {
         state.seen.insert(text)
 
         let room = limits.maxCharacters - state.characterCount
-        if text.count >= room {
-            state.lines.append(String(text.prefix(room)))
+        if text.count > room {
+            if let cut = Self.cutAtWordBoundary(text, maxLength: room) {
+                state.lines.append(cut)
+            }
             state.characterCount = limits.maxCharacters
-            state.isFull = true
-            return
+        } else {
+            state.lines.append(text)
+            state.characterCount += text.count
         }
-        state.lines.append(text)
-        state.characterCount += text.count
+        // The next line, which the cap leaves out, could hold the rest of a
+        // card number, so trim a number left at the end.
+        if state.characterCount >= limits.maxCharacters {
+            Self.dropTrailingDigits(from: &state.lines)
+            state.isFull = true
+        }
+    }
+
+    /// The longest start of `text` that fits in `maxLength` and ends at a space
+    /// or line break, or nil if no space falls inside that length.
+    ///
+    /// Cutting mid-word could split a card number or key in half, and the
+    /// redactor would then miss both halves, so the partial word is dropped.
+    static func cutAtWordBoundary(_ text: String, maxLength: Int) -> String? {
+        guard maxLength > 0 else {
+            return nil
+        }
+        // The character right after the cut tells whether the cut is between
+        // words, so look one character past the room.
+        let window = text.prefix(maxLength + 1)
+        guard let space = window.lastIndex(where: \.isWhitespace) else {
+            return nil
+        }
+        let kept = text[..<space].trimmingCharacters(in: .whitespacesAndNewlines)
+        return kept.isEmpty ? nil : kept
+    }
+
+    /// Removes digits, spaces, dots and dashes from the end of the text, even
+    /// across lines, after the text was cut at the cap.
+    ///
+    /// The card redactor joins digit groups split by those separators, so a cut
+    /// between groups can still leave 12 digits of a 16-digit card, too few for
+    /// the redactor to catch. A checkout form with one box per line has the
+    /// same problem when the last box does not fit.
+    static func dropTrailingDigits(from lines: inout [String]) {
+        while let last = lines.last {
+            let kept = String(last.reversed().drop(while: isDigitOrSeparator).reversed())
+            if !kept.isEmpty {
+                lines[lines.count - 1] = kept
+                return
+            }
+            lines.removeLast()
+        }
+    }
+
+    private static func isDigitOrSeparator(_ character: Character) -> Bool {
+        character.isWhitespace || character == "." || character == "-"
+            || ("0"..."9").contains(character)
     }
 }
