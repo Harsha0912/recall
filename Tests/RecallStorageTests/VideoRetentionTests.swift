@@ -71,3 +71,17 @@ private func saveSegment(
     ).purgeVideo(olderThan: Date())
     #expect(purged.isEmpty)
 }
+
+@Test func purgeLeavesNoOldPageCopiesInTheWAL() throws {
+    let temp = try TempDatabase()
+    let folder = temp.url.deletingLastPathComponent()
+    let database = try temp.openDatabase()
+    let files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+    _ = try saveSegment(0, 300, in: database, files: files)
+
+    try VideoRetention(database: database, mediaFolder: MediaFolder(dataDirectory: folder))
+        .purgeVideo(olderThan: Date(timeIntervalSince1970: 1_000))
+
+    let wal = try FileManager.default.attributesOfItem(atPath: temp.url.path + "-wal")
+    #expect((wal[.size] as? NSNumber)?.intValue == 0)
+}

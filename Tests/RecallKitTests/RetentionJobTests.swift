@@ -175,3 +175,15 @@ private struct RetentionFixture {
     // A clock set backwards does not stop the job for hours.
     #expect(schedule.isDue(now: wake.addingTimeInterval(-60)))
 }
+
+@Test func retentionLeavesNoOldPageCopiesInTheWAL() throws {
+    let fixture = try RetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    _ = try fixture.audio(from: fixture.daysAgo(31), to: fixture.daysAgo(30.9))
+
+    _ = try fixture.job().run(now: fixture.now)
+
+    let wal = fixture.folder.appendingPathComponent(RecallDatabase.fileName + "-wal")
+    let size = try FileManager.default.attributesOfItem(atPath: wal.path)[.size] as? NSNumber
+    #expect(size?.intValue == 0)
+}

@@ -18,7 +18,7 @@ public final class RecallDatabase: @unchecked Sendable {
     /// Vectors for meaning search.
     public let embeddings: EmbeddingStore
 
-    private let database: Database
+    let database: Database
 
     /// Opens the database at `databaseURL`, creating it on first use, and
     /// upgrades it to the latest schema.

@@ -47,6 +47,10 @@ final class Database {
             // SQLite ignores REFERENCES ... ON DELETE unless this is on, and
             // it is off by default on every new connection.
             try execute("PRAGMA foreign_keys = ON")
+            // Zero the bytes of deleted rows and freed pages, so a delete
+            // leaves no copy behind inside the file. FAST would leave old
+            // content on free pages. See DECISIONS.md.
+            try execute("PRAGMA secure_delete = ON")
         } catch {
             sqlite3_close(handle)
             throw error

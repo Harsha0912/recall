@@ -58,6 +58,8 @@ public struct RetentionJob: Sendable {
             )
         }
         if !dryRun {
+            // Retention deletes no text, so only the WAL needs clearing.
+            _ = try? database.purgeDeletedContent(textDeleted: false)
             deleteFiles(of: &report)
         }
         return report
