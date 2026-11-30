@@ -48,12 +48,19 @@ public final class RecallDatabase: @unchecked Sendable {
     }
 
     /// Opens, unlocks and migrates one connection.
+    ///
+    /// Two processes can open the same old file at once, for example the app
+    /// and `recall mcp` at login. `ProcessLock.schema` makes the second wait
+    /// until the first has switched the file to WAL and upgraded it, and
+    /// `Schema.migrate` re-reads the version inside its transaction too.
     static func connect(databaseURL: URL, keyStore: KeyStore) throws -> Database {
         let key = try key(for: databaseURL, from: keyStore)
-        let database = try Database(url: databaseURL, key: key)
-        try database.execute("PRAGMA journal_mode = WAL")
-        try Schema.migrate(database)
-        return database
+        return try ProcessLock.schema.held(in: databaseURL.deletingLastPathComponent()) {
+            let database = try Database(url: databaseURL, key: key)
+            try database.execute("PRAGMA journal_mode = WAL")
+            try Schema.migrate(database)
+            return database
+        }
     }
 
     /// The saved key, or a new one when this is a brand new database.

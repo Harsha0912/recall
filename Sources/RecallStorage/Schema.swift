@@ -73,6 +73,11 @@ enum Schema {
 
     /// Brings the file up to date, one step at a time.
     ///
+    /// Each step reads the version again after BEGIN IMMEDIATE, which holds
+    /// the write lock. If another connection already ran that step while we
+    /// waited, we see its new version and skip the step instead of failing
+    /// with "table already exists".
+    ///
     /// `steps` is always `migrations` in the app. Tests pass a longer list to
     /// prove that adding a step upgrades an existing file.
     static func migrate(_ database: Database, steps: [String] = migrations) throws {
@@ -81,12 +86,16 @@ enum Schema {
             throw StorageError.unknownSchemaVersion(current)
         }
         while current < steps.count {
-            let next = current + 1
-            try database.inTransaction {
-                try database.execute(steps[next - 1])
-                try database.execute("PRAGMA user_version = \(next)")
+            current = try database.inTransaction {
+                let found = try version(of: database)
+                guard found <= steps.count else {
+                    throw StorageError.unknownSchemaVersion(found)
+                }
+                guard found < steps.count else { return found }
+                try database.execute(steps[found])
+                try database.execute("PRAGMA user_version = \(found + 1)")
+                return found + 1
             }
-            current = next
         }
     }
 
