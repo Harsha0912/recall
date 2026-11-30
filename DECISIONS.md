@@ -404,6 +404,23 @@ Without `--yes` it prints what it would delete and exits with an error, so a pas
 
 RecallServer, RecallCLI and RecallApp got test targets. The two programs keep their logic in RecallKit, so their tests only check wiring that has to live in the program: the command list and which settings page "Request permissions…" opens.
 
+### 2026-11-29: Integration corrections
+
+The branches merged into one app, and some entries above no longer match the code. This file is append-only, so the old entries stay as they were and this entry says what is true now. Each line names the old entry.
+
+- "Module layout": RecallAudio and RecallServer are no longer stubs. They hold audio capture, transcription and the server. Two targets were added since: RecallEmbeddings (meaning search) and RecallTestHelper, a tests-only program in `Tests/RecallTestHelper` that the storage tests start several times at once to race processes on one data folder. It is never shipped in Recall.app. ARCHITECTURE.md lists every target with its dependencies.
+- "No build cache in CI yet": swift-argument-parser is no longer the only dependency. `Package.swift` lists four: swift-argument-parser, SQLCipher.swift, FluidAudio and swift-embeddings. They pull in more packages, which `Package.resolved` pins, such as swift-transformers and swift-crypto. CI still has no build cache.
+- "macOS 14 is the minimum": still true for running Recall. Building needs Xcode 26 or newer, because the manifest moved to `swift-tools-version: 6.2` ("FluidAudio pinned exactly, with only the Diarizer trait"), and Xcode 26 needs a newer macOS than 14. Meaning search needs macOS 15 to run ("Models run through swift-embeddings").
+- "The app captures on an actor, not the main thread": there is no `CaptureWorker`. `ScreenTextSource` is the actor that runs the screen text pipeline, as one of the sources in `LiveSources`. The app opens the database once at launch, off the main thread, before it starts the sources, not on the first capture.
+- "Schema version 3 and the reserved version 4": version 4 is taken. It adds the meaning search vectors (`Schema+Embeddings.swift`).
+- "No text from audio with sound stays pending": the attempt counter it mentions would now need a schema version after 4, not "version 4 is reserved".
+- "Parakeet v2 on both tiers, v3 only when asked": the app has a switch now. `"audio": {"multilingual": true}` in `config.json` runs Parakeet v3 in the app. `recall transcribe --pending` does not read `config.json` yet, so it uses its own `--tier` and `--multilingual` flags. The README lists this as a known limit.
+- "Speaker names come from two passes" and "The offline diarizer lets go of its models after each stretch": the second, offline pass runs on the heavy tier only. `TierDefaults.relabelsSpeakers` is off for light. See "The offline speaker relabel pass runs on the heavy tier only".
+- "discardBufferedAudio() exists, but the delete path does not call it yet" and the last sentence of "Range delete and retention": every delete now drops what the recorders hold in memory first, through `CaptureSource.discardBuffered()`. `recall delete` asks a running app through `control.json` and `BufferDiscardRequest`. If the app does not answer within 3 seconds, the command deletes what is saved anyway and tells the user to pause first. See "Every delete drops what the recorders hold in memory first".
+- "Retention deletes only segments that ended before the cutoff": `VideoRetention.purgeVideo(olderThan:)` exists now. `RetentionJob` still deletes video itself, with `VideoStore.deleteSegments(endedBefore:)` inside its own transaction, which is the same rule `purgeVideo` runs.
+- "uninstall.sh keeps data unless told, and protects the real keys": the app no longer always uses one Keychain service. The app, every `recall` command and `scripts/uninstall.sh` read `RECALL_KEYCHAIN_SERVICE`. Without it, every data folder shares the standard service `io.github.harsha0912.recall`, so the script's rule of keeping the keys when only `RECALL_DATA_DIR` is set is still right.
+- "Keyword search behind SearchProviding until meaning search merges": the app, `recall server run` and `recall mcp` pass `ServiceSearch`, which runs the same `SearchService` as `recall search`. `mode` defaults to `hybrid`. Until the meaning model is on disk, hybrid runs as keyword with a note and `mode=meaning` is a 400. `KeywordSearch` is used only by the server tests.
+
 ## Milestone 2: Audio capture
 
 ### 2026-11-29: Chunks of about 30 seconds, never trimmed inside
@@ -820,3 +837,48 @@ Recall.app had no Microphone permission for most of the integration run, and nob
 
 `RECALL_VIDEO_SEGMENT_SECONDS` shortens the 5-minute video segment, so a test run saves a segment in 30 seconds instead of 5 minutes. It is read only from the environment and not from `config.json`, because nobody should run short segments for real: each segment has a fixed cost in keyframes and rows.
 
+
+## Milestone 2: Storage fixes
+
+### 2026-11-29: Keys are made add-only, under a lock shared by every process
+
+Two Recall programs opening a new data folder together (the app and `recall mcp` at login, say) could each make a key, and `KeychainKeyStore.writeKey` turned SecItemAdd's errSecDuplicateItem into SecItemUpdate. The second key replaced the first, and whatever the first process had written could never be read again. A six-process test lost five of six databases this way.
+
+`KeyStore` now has `readKey` and `addKey` only, and there is no way to replace a saved key. `addKey` returns false when a key is already there. `loadOrCreateKey` always returns the key it reads back after adding, so the loser of a race uses the winner's key. Deciding to make a key (including the "the file has data but the key is gone" check) runs under an exclusive `flock` on `recall.db-keys.lock` in the data folder. The kernel drops an `flock` when the process dies, so a crash cannot leave it stuck.
+
+The lock and the create-if-absent logic do not care where keys live, so the two-process tests (`Tests/RecallTestHelper`) race against a file-backed key store that overwrites, the way the old Keychain code did. That store is in the test helper only; no shipped program can select it.
+
+### 2026-11-29: No test touches the real Keychain
+
+This replaces "The Keychain test runs locally and is skipped in CI" above. That test read and wrote throwaway Keychain items from the unsigned `swift test` binary, and such a binary can raise a Keychain password dialog for the person running the tests. `KeychainKeyStore` moved to its own module, `RecallKeychain`, and calls SecItemCopyMatching, SecItemAdd and SecItemDelete through `KeychainCalls`. Its tests pass fakes that return codes such as errSecDuplicateItem. RecallStorage has no default key store any more, so storage code and its tests cannot reach the Keychain by leaving out an argument; RecallKit adds the Keychain shortcuts the app and CLI use. The real-Keychain race is left for a manual run from the signed app bundle's `recall`.
+
+### 2026-11-29: Opening the database holds a schema lock
+
+The schema version was read outside the write transaction, so a second process opening an old file at the same moment ran the same step again and failed with "table already exists". Opening now holds an `flock` on `recall.db-schema.lock` while it switches to WAL and migrates, and `Schema.migrate` re-reads `user_version` after BEGIN IMMEDIATE and skips a step another connection already ran. Either one alone fixes the race the test found; the lock also keeps two brand-new opens from tripping over each other's switch to WAL, which a test hit as "database is locked".
+
+### 2026-11-29: What delete scrubs, and how
+
+A delete used to leave the words readable to anyone with the key: FTS5's `delete` for an external-content table only adds a tombstone, so the old index segment kept the words, and the WAL kept old copies of the changed pages. Now:
+
+- Every connection runs `PRAGMA secure_delete = ON`, which overwrites deleted content with zeros. FAST would be cheaper, but SQLite says it leaves "forensic traces on freelist pages" (https://www.sqlite.org/pragma.html#pragma_secure_delete). FAST happened to pass our small test, which is not a reason to trust it.
+- After `deleteRecords` commits, both FTS tables run `optimize`, which merges every index segment into one (https://www.sqlite.org/fts5.html#the_optimize_command). The merge drops tombstoned entries, and secure_delete zeroes the old segment pages.
+- Then `PRAGMA wal_checkpoint(TRUNCATE)` copies the pages back and cuts the WAL to zero bytes (https://www.sqlite.org/pragma.html#pragma_wal_checkpoint). It reports busy when another connection is reading; the delete still counts, `DeletedRecords.purged` is false, and the copies go at a later checkpoint.
+- Retention deletes no text, so it only checkpoints. Meaning-search vectors go with their rows (`ON DELETE CASCADE`) and secure_delete zeroes them.
+
+Each step was proven needed by removing it: without `optimize` one page of `recall.db` still held the word, with secure_delete OFF two did, and without the checkpoint three WAL frames did. The test decrypts every page of both files with the raw key (SQLCipher's page layout: AES-256-CBC, a per-page IV at the end of each page, https://www.zetetic.net/sqlcipher/design/) and looks for the bytes.
+
+Cost, measured on a synthetic database of 100,000 moments of 150 words plus 20,000 transcript segments (221 MB), on battery: deleting 5 minutes took 0.21 s and `optimize` 1.2 s. FTS5's `secure-delete` option (https://www.sqlite.org/fts5.html#the_secure_delete_configuration_option) also passed the test with no `optimize`, and its purge was free, but it doubled the delete (0.43 s) and would add that cost to every moment update, which happens every few seconds while a window's text grows. It also changes the index format so FTS5 before 3.42 cannot read it. Deletes are rare and updates are constant, so `optimize` on delete wins. A full `VACUUM` took 1.5 s and is not needed: secure_delete already zeroes freed pages, and VACUUM only shrinks the file.
+
+What this does not do: it cannot reach older copies of pages that the SSD keeps until it reuses the blocks, APFS snapshots, or Time Machine backups of the data folder. Those are encrypted pages, so reading them needs the key. README "Known limits" says this to users.
+
+### 2026-11-29: One sweep for leftover files
+
+Three findings had the same shape: a file nothing points at and nothing removes (a failed unlink after a delete, a crash mid-write leaving `.<name>.enc.partial`, a crash during playback leaving a plain copy in `$TMPDIR/recall-playback`). `MediaSweep` removes media files with no audio or video row, hidden files under `media`, and playback copies, but only files unchanged for 15 minutes, because a younger file may still be written or its row not saved yet. The app runs it at launch on a background queue, and the retention job runs it every time. We chose a sweep over a `pending_file_deletes` table because it also catches crash leftovers and needs no migration. Hidden files no longer count as saved media, so a leftover `.partial` cannot block making a new media key.
+
+### 2026-11-29: Timeline and transcript pages are cut in SQL
+
+`/v1/timeline` and `/v1/transcript` (and `get_timeline`, `get_transcript`) read every row in the range, then kept `limit`. The stores now take a `limit`, and the transcript store a speaker filter, in SQL. The server reads `limit + 1` rows from each table, merges them and cuts the page; one more than the limit from each is enough to fill the page and know whether more follow. `limit=1` since 2000 over 60,000 moments of 2 KB went from 0.97 s and 301 MB to 0.01 s and 2 MB. The speaker filter compares ASCII case only (`COLLATE NOCASE`); the old Swift filter also folded other scripts.
+
+### 2026-11-29: Server token writes and slow handlers
+
+Every token write uses its own temp file name, and first creation links the file into place, which keeps a token another process saved first. Rotation still renames over the old one. The 10 s connection deadline now covers reading the request only; the handler gets 120 s and answers 503 after that, so a first search that waits on the embedding model is no longer cut off with 408 while it keeps running.
