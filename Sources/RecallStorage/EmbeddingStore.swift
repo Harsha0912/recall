@@ -72,8 +72,11 @@ public final class EmbeddingStore: @unchecked Sendable {
         try database.locked {
             var deleted = 0
             for kind in EmbeddedKind.allCases {
-                let statement = try database.prepare("DELETE FROM \(kind.table) WHERE model != ?")
+                let statement = try database.prepare(
+                    "DELETE FROM \(kind.table) WHERE model NOT IN (?, ?)"
+                )
                 try statement.bind(model, at: 1)
+                try statement.bind(Self.failureModel(for: model), at: 2)
                 _ = try statement.step()
                 deleted += database.changes
             }

@@ -58,11 +58,11 @@ public actor EmbeddingIndexer: CaptureSource {
     /// The indexer the app runs: the tier's model from the standard model
     /// folder, downloaded on first start.
     public static func live(context: CaptureContext) -> EmbeddingIndexer {
-        let folder = ModelFolder.standard()
+        let meaning = MeaningSetup(tier: context.tier)
         return EmbeddingIndexer(
             database: context.database,
-            engine: EmbeddingEngines.engine(for: context.tier, folder: folder),
-            unavailableReason: EmbeddingEngines.unavailableReason(for: context.tier, folder: folder)
+            engine: meaning.engine(),
+            unavailableReason: meaning.unavailableReason
         )
     }
 
@@ -87,20 +87,20 @@ public actor EmbeddingIndexer: CaptureSource {
         lastLine
     }
 
-    /// Embeds rows until none are waiting, and returns how many it embedded.
-    /// `recall index run` and tests call this directly.
+    public static let attemptsPerRow = 3
+
     @discardableResult
     public func indexAll(now: @Sendable () -> Date = Date.init) async throws -> Int {
         guard let engine else { throw SearchError.meaningUnavailable(unavailableReason) }
         try await engine.prepare()
         try database.embeddings.deleteVectors(notFrom: engine.modelID)
-        var total = 0
+        var embedded = 0
         while true {
-            let embedded = try await indexBatch(engine: engine, now: now())
-            if embedded == 0 {
-                return total
+            let round = try await indexRound(engine: engine, now: now())
+            embedded += round.embedded
+            if round.isEmpty {
+                return embedded
             }
-            total += embedded
         }
     }
 
@@ -113,20 +113,19 @@ public actor EmbeddingIndexer: CaptureSource {
                 continue
             }
             do {
-                let embedded = try await indexBatch(engine: engine, now: Date())
+                let round = try await indexRound(engine: engine, now: Date())
                 lastLine = try statusText(engine: engine)
-                if embedded == 0 {
+                if round.isEmpty {
                     try? await Task.sleep(for: idleSleep)
                 }
             } catch {
                 lastLine = "error: \(error)"
                 try? await Task.sleep(for: idleSleep)
+                guard await loadModel(engine) else { return }
             }
         }
     }
 
-    /// Loads the model, trying again after a failure with a wait that
-    /// doubles each time, up to 30 minutes. Returns false when cancelled.
     private func loadModel(_ engine: any EmbeddingEngine) async -> Bool {
         var wait = modelRetry
         while !Task.isCancelled {
@@ -144,50 +143,82 @@ public actor EmbeddingIndexer: CaptureSource {
         return false
     }
 
-    /// One round: embeds up to `batchSize` moments and as many transcript
-    /// segments. Returns how many rows got vectors.
-    private func indexBatch(engine: any EmbeddingEngine, now: Date) async throws -> Int {
+    private func indexRound(engine: any EmbeddingEngine, now: Date) async throws -> IndexRound {
         let settled = now.addingTimeInterval(-Self.settleDelay)
         let store = database.embeddings
-        var saved = 0
-        for pending in try store.pendingMoments(
-            model: engine.modelID,
-            settledBefore: settled,
-            limit: batchSize
-        ) {
-            let chunks = EmbeddingText.chunks(
-                of: pending.moment,
-                maxCharacters: engine.maxCharacters
-            )
-            guard !chunks.isEmpty else { continue }
-            let vectors = try await engine.embed(chunks, as: .document)
-            if try store.save(vectors, for: pending, model: engine.modelID) {
-                saved += 1
+        let model = engine.modelID
+        let moments = try await index(
+            try store.pendingMoments(model: model, settledBefore: settled, limit: batchSize),
+            engine: engine,
+            chunks: { EmbeddingText.chunks(of: $0.moment, maxCharacters: engine.maxCharacters) },
+            save: { try store.save($0, for: $1, model: model) },
+            markFailed: { try store.markFailed($0, model: model) }
+        )
+        let transcripts = try await index(
+            try store.pendingTranscripts(model: model, settledBefore: settled, limit: batchSize),
+            engine: engine,
+            chunks: { EmbeddingText.chunks(of: $0.record, maxCharacters: engine.maxCharacters) },
+            save: { try store.save($0, for: $1, model: model) },
+            markFailed: { try store.markFailed($0, model: model) }
+        )
+        return moments + transcripts
+    }
+
+    private func index<Pending>(
+        _ rows: [Pending],
+        engine: any EmbeddingEngine,
+        chunks: (Pending) -> [String],
+        save: ([[Float]], Pending) throws -> Bool,
+        markFailed: (Pending) throws -> Bool
+    ) async throws -> IndexRound {
+        var round = IndexRound()
+        for row in rows {
+            let pieces = chunks(row)
+            guard !pieces.isEmpty else { continue }
+            if let vectors = try await vectors(for: pieces, engine: engine) {
+                round.embedded += try save(vectors, row) ? 1 : 0
+            } else {
+                round.failed += try markFailed(row) ? 1 : 0
             }
         }
-        for pending in try store.pendingTranscripts(
-            model: engine.modelID,
-            settledBefore: settled,
-            limit: batchSize
-        ) {
-            let chunks = EmbeddingText.chunks(
-                of: pending.record,
-                maxCharacters: engine.maxCharacters
-            )
-            // Text of only line breaks has nothing to embed. It stays
-            // waiting, but is never counted, so `indexAll` still ends.
-            guard !chunks.isEmpty else { continue }
-            let vectors = try await engine.embed(chunks, as: .document)
-            if try store.save(vectors, for: pending, model: engine.modelID) {
-                saved += 1
+        return round
+    }
+
+    private func vectors(for chunks: [String], engine: any EmbeddingEngine) async throws
+        -> [[Float]]?
+    {
+        for _ in 0..<Self.attemptsPerRow {
+            try Task.checkCancellation()
+            try await engine.prepare()
+            do {
+                let vectors = try await engine.embed(chunks, as: .document)
+                if vectors.count == chunks.count {
+                    return vectors
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                continue
             }
         }
-        return saved
+        try Task.checkCancellation()
+        return nil
     }
 
     private func statusText(engine: any EmbeddingEngine) throws -> String {
         let counts = try database.embeddings.counts(model: engine.modelID)
         let indexed = counts.indexedMoments + counts.indexedTranscripts
-        return "\(indexed) indexed, \(counts.pendingTotal) waiting"
+        return "\(indexed) indexed, \(counts.pendingTotal) waiting, \(counts.failedTotal) failed"
+    }
+}
+
+struct IndexRound {
+    var embedded = 0
+    var failed = 0
+
+    var isEmpty: Bool { embedded + failed == 0 }
+
+    static func + (left: IndexRound, right: IndexRound) -> IndexRound {
+        IndexRound(embedded: left.embedded + right.embedded, failed: left.failed + right.failed)
     }
 }

@@ -952,6 +952,36 @@ A model download that failed at login (no Wi-Fi yet) used to stop indexing until
 
 SQLite keeps writing to a deleted file, so after `rm -rf ~/Recall` the app went on "recording" into nothing. `DatabaseFileWatch` remembers the device and inode of `recall.db`, and the 5-second housekeeping compares them. When the file is gone or replaced, the app drops what the recorders hold, stops every source and shows the error with Retry.
 
+## Milestone 2: Review fixes, meaning search
+
+### 2026-11-30: The model runs in a child process
+
+A verification run saw RecallApp die with SIGSEGV inside BNNS, under the BERT attention layer, while the meaning indexer embedded a saved screen-text row. Swift cannot catch a native crash, so the recorder died with it, and it died again about 4 seconds after every relaunch on the same data. `recall index run` exited 139 the same way.
+
+I could not reproduce the fault from synthetic input (see "What the fault-finding runs ruled out" below). So the fix does not depend on knowing the cause. Embedding now runs out of process: `WorkerEmbeddingEngine` starts the bundled `recall` in a hidden `recall index worker --tier <tier>` mode, writes one JSON line per text to its standard input and reads one JSON line back. The worker loads the model and nothing else. It never opens the database or the Keychain, and it gets only `HOME`, `TMPDIR` and `RECALL_MODELS_DIR` from the parent's environment. A child that crashes, quits or gives no answer in 120 s is killed and the call fails; the next call starts a fresh child. It is a plain `Process` with pipes: no XPC service, no new entitlement, no new permission prompt.
+
+The cost, measured on this Mac with the release `recall` from `scripts/build-app.sh`, at background priority on battery in low power mode, 1,200-character texts. The heavy tier (bge-small) was ready in 0.48 s, gave its first vector at 0.71 s, then took 320 ms per text and held 207 MB resident. The light tier (potion-base-8M) was ready in 0.18 s, gave its first vector at 0.19 s, then took 2.6 ms per text and held 66 MB. That memory is the model the app used to hold itself, now in a second process. The app no longer loads it, so the total stays about the same. The pipe and JSON add well under a millisecond per text, which is small next to either model. The app and `recall index run` pay the model load once per worker. `recall search` and the local server pay it once per process, which adds the load time to the first meaning search.
+
+In process was the other choice. It is cheaper, but one bad row stops the recording for good, and a recorder that must not die from a model bug cannot accept that.
+
+### 2026-11-30: A row that fails to embed is marked and skipped
+
+The indexer embeds one row at a time, and the worker embeds one text at a time, so a bad row cannot poison the others in its round. A row that fails 3 times in a row (an error, a timeout or a crashed worker) gets a marker in the embeddings table it already has: model `failed:<model id>`, chunk 0, an empty vector. The pending query skips rows with a marker, so a failed row is not tried again on every launch. No schema change was needed, and the marker goes away on its own when the row's text changes (the existing triggers), when the row is deleted (the cascade) or when the model changes. `recall index status` and the app's status line count failed rows, and `recall index retry-failed` clears the markers so a later model fix can try them again. Keyword search still finds failed rows.
+
+Hybrid search falls back to keyword search, with a note, when the model throws or the worker crashes. Meaning-only search still reports the error.
+
+### 2026-11-30: The model sees one text at a time, cut to its own limit
+
+The engine used to send all chunks of a row to `batchEncode` as one padded batch with a fixed 512-token limit. It now encodes each text on its own, cut to `max_position_embeddings` from the model's `config.json` (512 for bge-small-en-v1.5; potion-base-8M is a static model with no limit), and one call at a time per model, because an actor lets a second call in while the first waits for its tensor. A 1,200-character chunk is not a token limit: CJK text or long runs of symbols can tokenize to well over 512 tokens, and the library cut those silently. Both engines run on the CPU only (`MLComputePolicy(.cpuOnly)`).
+
+### 2026-11-30: What the fault-finding runs ruled out
+
+`RECALL_LIVE_EMBEDDINGS=1 RECALL_LIVE_FAULT_CASE=<case> swift test --filter LiveEngineFaultTests` runs one input shape through the library's own batch path with the old options, one case per process so a native crash cannot hide the next. None of these faulted: empty and whitespace-only text; 1, 10, 511, 512, 513, 2,000 and 50,000 characters; 510 to 513 and 2,000 tokens; emoji with joiners, stacked combining marks, 1,200 CJK characters, a 10,000-character line with no spaces; padded batches of 2 and 16 mixed lengths, 16 full-length texts; four concurrent calls on one loaded model; every sequence length from 1 to 520 tokens of short and of 5-letter words; and short ASCII lines with a long URL-like run, the shape of the rows near the crash. The lead reruns `recall index run` on the kept data from the verification run to see whether the worker now marks the row failed.
+
+### 2026-11-30: `recall visual check-exclusion` hops to the main actor
+
+The command was a plain `ParsableCommand` under an async root command, so its `run()` ran on a cooperative thread and `MainActor.assumeIsolated` trapped at once. It is now an `AsyncParsableCommand` whose logic is a `@MainActor` function, so the call hops to the main thread before it draws the window. No other CLI command uses `assumeIsolated`.
+
 ## Milestone 2: Storage fixes
 
 ### 2026-11-29: Keys are made add-only, under a lock shared by every process

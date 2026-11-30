@@ -50,10 +50,13 @@ public struct EmbeddingCounts: Equatable, Sendable {
     public var pendingMoments = 0
     public var indexedTranscripts = 0
     public var pendingTranscripts = 0
+    public var failedMoments = 0
+    public var failedTranscripts = 0
 
     public init() {}
 
     public var pendingTotal: Int { pendingMoments + pendingTranscripts }
+    public var failedTotal: Int { failedMoments + failedTranscripts }
 }
 
 /// Which rows a vector search looks at. Nil means "no limit".
