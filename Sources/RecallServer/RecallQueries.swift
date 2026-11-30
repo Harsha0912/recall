@@ -13,17 +13,23 @@ public struct RecallQueries: Sendable {
     let searcher: any SearchProviding
     let recordingControl: RecordingControl
     let dataDirectory: URL
+    /// The encrypted video files, for `GET /v1/frame`. Opened only when a
+    /// frame is asked for, so a server that never shows one never reads
+    /// the media key.
+    let mediaFiles: LazyMediaFiles?
 
     public init(
         database: RecallDatabase,
         searcher: any SearchProviding,
         control: RecordingControl,
-        dataDirectory: URL
+        dataDirectory: URL,
+        mediaFiles: LazyMediaFiles? = nil
     ) {
         self.database = database
         self.searcher = searcher
         self.recordingControl = control
         self.dataDirectory = dataDirectory
+        self.mediaFiles = mediaFiles
     }
 
     /// Without `since`, the timeline and transcript show the last hour.

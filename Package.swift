@@ -80,9 +80,14 @@ let package = Package(
 
         // Milestone 2: localhost REST and MCP server. It sits on top of
         // RecallKit so it can pause recording and delete recent history.
+        // The search page's HTML, CSS and JavaScript ship as plain files in a
+        // resource bundle. SearchPageFiles explains how the server finds it.
         .target(
             name: "RecallServer",
-            dependencies: ["RecallCore", "RecallStorage", "RecallKit", "RecallEmbeddings"]
+            dependencies: [
+                "RecallCore", "RecallStorage", "RecallScreen", "RecallKit", "RecallEmbeddings",
+            ],
+            resources: [.copy("SearchPage")]
         ),
 
         .executableTarget(
@@ -142,7 +147,8 @@ let package = Package(
         .testTarget(
             name: "RecallServerTests",
             dependencies: [
-                "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallEmbeddings",
+                "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallScreen",
+                "RecallEmbeddings",
             ]
         ),
         // The two programs keep their logic in RecallKit, so these only
