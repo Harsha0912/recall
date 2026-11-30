@@ -7,7 +7,7 @@ extension FrameRecorder {
         counts.seen += 1
         guard frame.capturedAt > discardedUntil else { return }
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
-            problem = "unexpected pixel format"
+            lastFailure = "unexpected pixel format"
             return
         }
         guard keeper.shouldKeep(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
@@ -26,8 +26,9 @@ extension FrameRecorder {
             guard try await append(frame), discardCount == discardsBefore else { return }
             keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
             counts.kept += 1
+            failuresInARow = 0
         } catch {
-            problem = "could not encode a frame: \(error)"
+            lastFailure = "could not encode a frame: \(error)"
         }
     }
 
@@ -79,12 +80,14 @@ extension FrameRecorder {
             // Thrown away while it was being finished: never save it.
             guard discardCount == discardsBefore else { return }
             let saved = try saver.save(closed)
+            // A save that works clears an earlier save or encode failure.
+            lastFailure = nil
             counts.segmentsSaved += 1
             counts.bytesWritten += saved.bytes
         } catch is CancellationError {
             return
         } catch {
-            problem = "could not save video: \(error)"
+            lastFailure = "could not save video: \(error)"
         }
     }
 }

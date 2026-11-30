@@ -26,7 +26,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     public func start(
         settings: FrameSourceSettings,
-        onFrame: @escaping @Sendable (ScreenFrame) -> Void
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
     ) async throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw FrameSourceError.permissionMissing
@@ -42,7 +43,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     display: display,
                     filter: content.filter(for: display, plan: plan),
                     settings: settings,
-                    onFrame: onFrame
+                    onFrame: onFrame,
+                    onStop: onStop
                 )
                 try await stream.start()
                 streams.append(stream)
@@ -52,7 +54,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await stop()
             throw error
         }
-        watchForChanges()
+        watchForChanges(onStop: onStop)
     }
 
     public func stop() async {
@@ -60,6 +62,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         refreshTask = nil
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            NotificationCenter.default.removeObserver(observer)
         }
         observers = []
         for stream in streams {
@@ -85,7 +88,16 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
     }
 
-    private func watchForChanges() {
+    private func watchForChanges(onStop: @escaping @Sendable (String) -> Void) {
+        // A display plugged in, unplugged or resized: the streams were made
+        // for the old set, so the recorder starts them again.
+        observers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: nil
+            ) { _ in onStop("the displays changed") }
+        )
         let center = NSWorkspace.shared.notificationCenter
         for name in [
             NSWorkspace.didLaunchApplicationNotification,

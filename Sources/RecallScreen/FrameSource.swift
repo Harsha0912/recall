@@ -11,9 +11,13 @@ import RecallCore
 public protocol FrameSource: AnyObject, Sendable {
     /// Starts capturing every display. `onFrame` gets each new picture,
     /// possibly on a background thread, in the order they were captured.
+    /// `onStop` is called, with a reason, when capture stopped by itself
+    /// (ScreenCaptureKit ended a stream, or the displays changed). The
+    /// recorder then calls `stop()` and starts again.
     func start(
         settings: FrameSourceSettings,
-        onFrame: @escaping @Sendable (ScreenFrame) -> Void
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
     ) async throws
 
     /// Stops capturing. No `onFrame` calls happen after this returns.

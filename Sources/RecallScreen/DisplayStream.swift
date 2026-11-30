@@ -8,9 +8,10 @@ import ScreenCaptureKit
 /// changed, and never faster than `minimumFrameInterval`, so a still screen
 /// costs almost nothing. Frames arrive on a private queue and go straight
 /// to `onFrame`.
-final class DisplayStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     let displayID: UInt32
     private let stream: SCStream
+    private let stopWatcher: StreamStopWatcher
     private let onFrame: @Sendable (ScreenFrame) -> Void
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.frames")
 
@@ -18,12 +19,14 @@ final class DisplayStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         display: SCDisplay,
         filter: SCContentFilter,
         settings: FrameSourceSettings,
-        onFrame: @escaping @Sendable (ScreenFrame) -> Void
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
     ) throws {
         displayID = display.displayID
         self.onFrame = onFrame
         let configuration = Self.configuration(for: display, filter: filter, settings: settings)
-        stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        stopWatcher = StreamStopWatcher(displayID: display.displayID, onStop: onStop)
+        stream = SCStream(filter: filter, configuration: configuration, delegate: stopWatcher)
         super.init()
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
     }
@@ -91,5 +94,23 @@ final class DisplayStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         configuration.showsCursor = false
         configuration.queueDepth = 4
         return configuration
+    }
+}
+
+/// Hears when ScreenCaptureKit stops a stream by itself: the user clicked
+/// stop in the screen sharing menu, the display went away, or the
+/// permission was taken back. The stream needs its delegate before
+/// `DisplayStream` exists, so this is a separate small object.
+private final class StreamStopWatcher: NSObject, SCStreamDelegate, Sendable {
+    let displayID: UInt32
+    let onStop: @Sendable (String) -> Void
+
+    init(displayID: UInt32, onStop: @escaping @Sendable (String) -> Void) {
+        self.displayID = displayID
+        self.onStop = onStop
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        onStop("display \(displayID): \(error.localizedDescription)")
     }
 }

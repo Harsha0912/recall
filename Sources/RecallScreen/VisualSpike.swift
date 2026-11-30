@@ -45,7 +45,7 @@ public enum VisualSpike {
             mode: "synthetic \(screen.width)x\(screen.height)",
             recordedSeconds: minutes * 60,
             counts: await recorder.frameCounts(),
-            problem: await recorder.problem,
+            problem: await recorder.problemLine(),
             recorderCPUSeconds: after.cpuSeconds - before.cpuSeconds - drawingSeconds,
             peakCPUPercent: nil,
             energyJoules: nil,
@@ -82,7 +82,7 @@ public enum VisualSpike {
             mode: "live",
             recordedSeconds: Double(seconds),
             counts: await recorder.frameCounts(),
-            problem: await recorder.problem,
+            problem: await recorder.problemLine(),
             recorderCPUSeconds: after.cpuSeconds - before.cpuSeconds,
             peakCPUPercent: peak,
             energyJoules: energy,
@@ -166,7 +166,8 @@ private final class SpikeClock: @unchecked Sendable {
 private final class IdleFrameSource: FrameSource {
     func start(
         settings: FrameSourceSettings,
-        onFrame: @escaping @Sendable (ScreenFrame) -> Void
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
     ) async throws {}
     func stop() async {}
 }

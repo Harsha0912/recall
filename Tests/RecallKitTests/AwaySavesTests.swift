@@ -14,7 +14,8 @@ private actor HandFrameSource: FrameSource {
 
     func start(
         settings: FrameSourceSettings,
-        onFrame: @escaping @Sendable (ScreenFrame) -> Void
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
     ) async throws {
         self.onFrame = onFrame
     }
