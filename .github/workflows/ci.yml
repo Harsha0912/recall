@@ -31,6 +31,9 @@ jobs:
       - name: Lint
         run: swift format lint --strict --recursive Sources Tests Package.swift
 
+      - name: No comments
+        run: scripts/check-no-comments.sh
+
       - name: Test
         run: swift test
 
