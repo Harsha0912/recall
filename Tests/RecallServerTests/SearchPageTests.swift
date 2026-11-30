@@ -15,6 +15,21 @@ import Testing
     }
 }
 
+@Test func theCLIInsideRecallAppFindsTheBundleInResources() throws {
+    let app = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-bundle-test-\(UUID().uuidString)/Recall.app")
+    defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+    let page = app.appendingPathComponent(
+        "Contents/Resources/\(SearchPageFiles.bundleName)/\(SearchPageFiles.folderName)"
+    )
+    try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
+    let binary = app.appendingPathComponent("Contents/MacOS/recall")
+
+    let found = SearchPageFiles.findFolder(near: SearchPageFiles.searchPlaces(binary: binary))
+
+    #expect(found?.standardizedFileURL == page.standardizedFileURL)
+}
+
 @Test func everyFileThePageLoadsExists() throws {
     let folder = try #require(SearchPageFiles.folder)
     let names = Set(SearchPageFiles.allNames(in: folder))
@@ -142,4 +157,14 @@ func onlyThePageFilesCanBeFetched(path: String) async throws {
         let text = String(decoding: file.body, as: UTF8.self)
         #expect(!text.contains("quarterly budget"), "\(name) holds captured text")
     }
+}
+
+@Test func theBrowsersIconRequestGetsAnEmptyAnswer() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let response = try await test.fetch("/favicon.ico")
+
+    #expect(response.status == 204)
+    #expect(response.body.isEmpty)
 }

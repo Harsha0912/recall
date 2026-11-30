@@ -397,10 +397,18 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; 404 until digests exist |
 | `POST /v1/control` | body `{"paused": true}`, `{"callMode": false}` or both |
 | `POST /mcp` | MCP over HTTP, same token |
+| `GET /v1/apps` | `limit` (100, at most 500). Names of apps with screen text, most recent first |
+| `GET /v1/speakers` | `limit` (100, at most 500). Speaker labels, most recent first |
+| `GET /v1/search/modes` | none. The search modes that work now, and why meaning search is off |
+| `GET /v1/frames` | `since`, `until` (the last hour by default), `display`, `limit` (300, at most 1000). Frame ids and times, no pictures |
+| `GET /v1/frame` | `id`, or `at` for the closest frame within 10 minutes, and `display`. One frame as a JPEG |
+| `GET /v1/context` | `at` (required), `span` in seconds (60, at most 600). The screen text on screen at `at` and what was said `span` seconds either side |
+| `POST /v1/ui/ticket` | none. A one-time link to the search page |
+| `POST /v1/ui/session` | body `{"ticket": "..."}`, no token. Trades a ticket for the token, once |
 
 Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`, `2h`, `3d` ago. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, the answer has `"hasMore": true` and `nextSince`, the time to ask from next. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
 
-Requests from web pages are refused, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
+Requests from web pages are refused, except from the search page this server serves itself, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
 
 #### Use Recall from Claude Code or Claude Desktop
 
@@ -433,6 +441,52 @@ If the menu bar server is on, Claude Code can also reach it over HTTP. This copi
 claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/mcp \
   --header "Authorization: Bearer $(cat ~/Recall/server-token)"
 ```
+
+### Milestone 2: Search page
+
+Recall has a search page that opens in your browser. The local server serves it, so the server has to be on (see "Server and MCP" above), or you start one in a terminal:
+
+```sh
+recall ui              # open the page from the server in Recall.app
+recall ui --serve      # run a server in this terminal and open the page; Control-C stops it
+recall ui --no-open    # print the link instead of opening the browser
+```
+
+With the server off, `recall ui` starts nothing and prints how to turn it on.
+
+The page has one search box and these filters:
+
+- Mode: words and meaning, exact words, or meaning only. Meaning only is greyed out, with the reason, until a meaning model is downloaded.
+- When: any time, the last hour, today, yesterday, the last 7 days, or a custom from and to.
+- Kind (screen, audio or both), app, and speaker. The app and speaker lists hold what Recall has seen.
+
+Results come grouped by day. Each shows the time, the app or speaker, the window title and page address when there is one, and a few words with the match marked. Use the up and down arrows to move between results and Enter to open one.
+
+An open result shows:
+
+- The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a visual record for that time, the page says so.
+- What was said a minute either side, with speaker labels. For an audio result, its own line is highlighted.
+
+Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.
+
+How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for the server token, keeps the token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link shows "Run `recall ui` again", and so does an open page after `recall server rotate-token`.
+
+How frames are shown: the server decrypts that 5-minute video file into a private temporary file, reads one frame, deletes the file and sends the picture. Nothing is cached, on disk or in the browser.
+
+To try the page on made-up history, without your recordings or the Keychain:
+
+```sh
+RECALL_UI_DEMO_PORT=3940 swift test --filter serveASearchPageDemo
+```
+
+It prints a one-time link to open within two minutes, serves five moments, a short conversation and an 8-frame video for ten minutes, then deletes it all. Its keys live only in memory.
+
+Known limits:
+
+- Screen text that itself contains `**` is highlighted in the wrong place, because the server marks matches with `**`.
+- Every frame decrypts its whole 5-minute file, so the slider fetches a frame only once you stop dragging.
+- Times use the browser's clock and time zone.
+- The menu has no item for the page yet. `AppDelegate.openSearchPage()` is ready for one.
 
 ### Milestone 2: Install and start at login
 

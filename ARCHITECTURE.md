@@ -379,6 +379,33 @@ RecallServer answers other programs: a REST API and an MCP server. It has no out
 - **MCP.** `MCPServer` is a small JSON-RPC 2.0 handler: `initialize`, `ping`, `tools/list`, `tools/call`, and notifications. `MCPStdio` reads one message per line from standard input and writes one reply per line. `POST /mcp` hands the body to the same `MCPServer` and answers with JSON (Streamable HTTP without server-sent events); a notification gets 202.
 - **Who runs it.** `LocalServer` is the app's `CaptureSource`. It starts the HTTP server only when `server.enabled` is true and shows the port or the start error as its status line. `recall server run` starts the same `HTTPServer` in a terminal, and `recall mcp` runs `MCPStdio`. Both CLI commands open the database with `openExisting`, so they never create one.
 
+### Milestone 2: Search page
+
+The search page is a few static files that the local server serves, and the JSON endpoints they call. There is no build step and no framework.
+
+```
+ recall ui / AppDelegate.openSearchPage()
+      |  POST /v1/ui/ticket (token)        or HTTPServer.searchPageURL() in process
+      v
+ browser opens /ui/#ticket=T   (the part after # never reaches the server)
+      |  GET /ui/, /ui/app.js ...  (no token, no data)
+      |  POST /v1/ui/session {"ticket": T}  -> {"token": ...}, once
+      v
+ app.js keeps the token in sessionStorage and sends it as Authorization: Bearer
+      |-- /v1/search, /v1/apps, /v1/speakers, /v1/search/modes
+      |-- /v1/frames  -> frame ids and times
+      |-- /v1/frame   -> FrameReader decrypts the segment to a 0600 temp file,
+      |                  reads one frame, deletes the file, answers a JPEG
+      `-- /v1/context -> the moment on screen then, and the speech around it
+```
+
+- **Files.** `Sources/RecallServer/SearchPage/` holds `index.html`, `style.css` and small ES modules: `api.js` (ticket trade, token, fetch), `dom.js` (builds elements, only ever with text), `filters.js`, `results.js`, `scrubber.js`, `transcript.js` and `app.js`, which wires them up. SwiftPM copies the folder into `Recall_RecallServer.bundle`.
+- **Finding the files.** `SearchPageFiles` looks for that bundle next to the binary (`swift run`), in `../Resources` from the binary (Recall.app, where `scripts/build-app.sh` copies it), and next to the test bundle (`swift test`). It serves only plain names ending in `.html`, `.css` or `.js`, so no path reaches outside the folder.
+- **Routes.** `SearchPageRoutes` answers `/`, `/ui` (both redirect to `/ui/`), the files, and the ticket trade. `Router` runs it before the JSON endpoints. `RequestGuard` still checks Host on every request and Origin on every request that has one; the only new allowed Origin is the server's own, `http://` plus the Host that passed.
+- **Tickets.** `SearchPageTickets` keeps at most 20 unused tickets in memory, each 256 random bits, good once for two minutes.
+- **Headers.** `HTTPResponse.securityHeaders` goes on every response, files and JSON alike: a strict Content-Security-Policy, `nosniff`, `no-referrer`, `no-store` and `Cross-Origin-Resource-Policy: same-origin`.
+- **New queries.** `RecallQueries+Filters.swift` (apps, speakers, modes), `RecallQueries+Frames.swift` (frame list and one frame) and `RecallQueries+Context.swift`. They read through `MomentStore.appNames`, `TranscriptStore.speakerNames` (`FilterOptions.swift`) and `VideoStore.frame(id:)`. `RecallQueries` opens the media key lazily through `LazyMediaFiles`, only when a frame is asked for.
+
 ### Milestone 2: Install and start at login
 
 The scripts and app pieces that put Recall on a Mac and start it.

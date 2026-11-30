@@ -99,5 +99,10 @@ document.getElementById("detail-close").addEventListener("click", closeDetail);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !detail.hidden) closeDetail();
 });
+// A new `recall ui` link opened in this same tab only changes the part
+// after #, which does not reload the page. Reload so it trades the ticket.
+window.addEventListener("hashchange", () => {
+  if (location.hash.includes("ticket=")) location.reload();
+});
 enableArrowKeys(results);
 start();

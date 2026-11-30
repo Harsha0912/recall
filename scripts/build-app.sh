@@ -60,11 +60,21 @@ cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
 # swift-transformers' holds fallback tokenizer settings that the pinned
 # embedding models never need (they ship their own tokenizer_config.json).
 # A new bundle stops the build so someone checks whether the app needs it.
+#
+# Our own Recall_RecallServer.bundle holds the search page (HTML, CSS and
+# JavaScript), which the server does read at run time. It goes in
+# Contents/Resources, where codesign seals it with the app, and
+# SearchPageFiles.swift looks there (../Resources from Contents/MacOS)
+# instead of using SwiftPM's lookup.
+mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do
     [[ -e "$bundle" ]] || continue
     case "$(basename "$bundle")" in
         swift-crypto_Crypto.bundle | swift-crypto_CryptoExtras.bundle | \
             swift-transformers_Hub.bundle) ;;
+        Recall_RecallServer.bundle)
+            cp -R "$bundle" "$CONTENTS/Resources/"
+            ;;
         *)
             echo "error: new resource bundle $(basename "$bundle"). Check whether"
             echo "Recall.app reads it at run time before shipping, then list it here."
@@ -72,6 +82,11 @@ for bundle in "$BIN"/*.bundle; do
             ;;
     esac
 done
+
+if [[ ! -d "$CONTENTS/Resources/Recall_RecallServer.bundle/SearchPage" ]]; then
+    echo "error: the search page bundle is missing from $BIN."
+    exit 1
+fi
 
 # SwiftPM's binaries look for SQLCipher next to themselves. Inside the app
 # the framework sits in Contents/Frameworks, so add that to the search path.

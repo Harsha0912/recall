@@ -750,6 +750,40 @@ The MCP tools are search, get_timeline, get_transcript and get_digest. There is 
 
 `recall server run` and `recall mcp` open the database with `openExisting`. On a Mac that never recorded they say "No recordings yet" (on standard error for `recall mcp`, because standard output belongs to the MCP client) instead of creating a folder, a file and a Keychain key.
 
+## Milestone 2: Search page
+
+### 2026-11-29: A local web page, not a SwiftUI window
+
+Issue #6 asked for a decision first. A page served by the existing localhost server reuses its token, Host and Origin checks and every query it already has, works the same from `recall ui --serve` and from the app, and needs no new window code in the menu bar app. The cost is a browser tab instead of a native window, and the page has to defend against the browser itself, which the entries below cover.
+
+### 2026-11-29: One-time tickets in the address, the token in sessionStorage
+
+A browser cannot send an `Authorization` header when it opens a page, so the page has to get the token another way. Putting the token in the address, even after `#` where it never reaches the server, would put it in the browser's history file, and Chrome and Safari can sync history to their clouds. So `recall ui` asks the server for a ticket (`POST /v1/ui/ticket`, with the token) and opens `/ui/#ticket=<ticket>`. The page trades the ticket once for the token (`POST /v1/ui/session`), removes it from the address bar and keeps the token in sessionStorage, which lives only as long as that tab. A ticket is 256 random bits, works once and expires after two minutes; at most 20 wait at a time. History then holds only a dead ticket. In the app and with `--serve`, the ticket comes straight from `HTTPServer.searchPageURL()`. The browser is opened with `NSWorkspace`, not `open <url>`, so the link never shows in a process list.
+
+### 2026-11-29: The page's own files need no token
+
+`/ui/` and its CSS and JavaScript are served without a token, because the browser cannot send one when it loads a page. They are the same bytes for everyone and hold no captured data; a test fetches each one and checks that seeded text is not in it. Everything with data is behind the token, including frames.
+
+### 2026-11-29: The server's own origin is allowed
+
+Browsers send `Origin` on a POST even to the same site, so the ticket trade would hit the "requests from web pages are refused" rule. The guard now also accepts an `Origin` of exactly `http://` plus the request's `Host`, which has already been checked to be `127.0.0.1:<port>` or `localhost:<port>`. A page on any other site, or a DNS rebinding page, has another origin and is still refused. Only this server's own files can run on its origin.
+
+### 2026-11-29: Nothing from outside, and a strict policy on every response
+
+No fonts, CDN scripts or analytics: the page uses system fonts and plain JavaScript modules, and a test fails if any file contains `://`. Every response, JSON included, carries `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, plus `nosniff`, `no-referrer`, `no-store` and `Cross-Origin-Resource-Policy: same-origin`. Putting them on every response is simpler than deciding which responses are "page" responses, and they cost nothing on JSON.
+
+### 2026-11-29: Captured text only ever goes in as text
+
+Screen text can contain `<script>` or `"><img onerror=...>`. The page builds every element with `document.createElement` and puts data in with `textContent` or as a text child; match marks come from splitting the snippet on `**` and wrapping the odd pieces in `<mark>`. Only `http:` and `https:` addresses become links. A test greps every page file for `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(` and friends, and for inline scripts, styles or event handlers, which the policy above would block anyway. The server never builds HTML from data, only JSON.
+
+### 2026-11-29: Frames are decrypted per request and sent as JPEG
+
+`GET /v1/frame` reuses `FrameReader`: the segment is decrypted into a 0600 file in a 0700 temporary folder, one frame is read with `AVAssetImageGenerator`, and the file is deleted before the answer goes out. Nothing is cached, on disk or in memory, and `no-store` keeps the browser from caching it either. JPEG at quality 0.85 keeps screen text readable at a fraction of PNG's size. The page fetches frames with the token header and shows them through `blob:` URLs, because a plain `<img src>` cannot send the header and a token in the query string would end up in logs. `at=` only answers with a frame within 10 minutes of the time, so an hour with no video never shows a picture from another day. The cost is one decrypt of a 5-minute file per frame, so the slider waits until it stops moving.
+
+### 2026-11-29: The page's files ship in a resource bundle we look up ourselves
+
+The HTML, CSS and JavaScript stay plain files in `Sources/RecallServer/SearchPage/`, so they can be read and edited as files, instead of Swift strings. SwiftPM copies them into `Recall_RecallServer.bundle`. Its generated `Bundle.module` only looks at `Recall.app/<name>.bundle` (a file at the app's top level breaks the signature) or in this checkout's `.build`, and stops the program when both are missing, so `SearchPageFiles` looks in the three places we know instead. `scripts/build-app.sh` copies the bundle into `Contents/Resources`, lists it as a known bundle, and stops if it is missing.
+
 ## Milestone 2: Install and start at login
 
 ### 2026-11-28: Install into ~/Applications by default

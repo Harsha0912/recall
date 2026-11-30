@@ -8,6 +8,7 @@
   --muted: #5f5f66;
   --border: #d4d4da;
   --accent: #0a5fd1;
+  --on-accent: #ffffff;
   --mark: #ffe58a;
   --mark-text: #1c1c1e;
   --error: #b3261e;
@@ -22,6 +23,7 @@
     --muted: #a5a5ae;
     --border: #3a3a40;
     --accent: #6aa8ff;
+    --on-accent: #0b1a33;
     --mark: #7a5d00;
     --mark-text: #fff6d6;
     --error: #ff8a80;
@@ -31,6 +33,11 @@
 
 * {
   box-sizing: border-box;
+}
+
+/* The hidden attribute must win over display rules below. */
+[hidden] {
+  display: none !important;
 }
 
 body {
@@ -114,7 +121,7 @@ button {
 button[type="submit"] {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 select:disabled,

@@ -27,7 +27,9 @@ enum SearchPageFiles {
     ]
 
     /// The folder with the page's files, or nil when the bundle is missing.
-    static let folder: URL? = findFolder(near: searchPlaces())
+    static let folder: URL? = findFolder(
+        near: searchPlaces(binary: Bundle.main.executableURL?.resolvingSymlinksInPath())
+    )
 
     /// The bytes and content type of one file, such as `app.js`. Nil for a
     /// name that is not a plain file name of a served kind, so a path like
@@ -68,10 +70,11 @@ enum SearchPageFiles {
         return nil
     }
 
-    /// The folders that may hold the bundle, in the order we try them.
-    private static func searchPlaces() -> [URL] {
+    /// The folders that may hold the bundle, in the order we try them, for
+    /// the program at `binary`.
+    static func searchPlaces(binary: URL?) -> [URL] {
         var places: [URL] = []
-        if let binary = Bundle.main.executableURL?.resolvingSymlinksInPath() {
+        if let binary {
             let folder = binary.deletingLastPathComponent()
             places.append(folder)
             places.append(folder.deletingLastPathComponent().appendingPathComponent("Resources"))

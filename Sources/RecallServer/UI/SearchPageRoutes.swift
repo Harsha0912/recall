@@ -5,6 +5,7 @@ import Foundation
 ///
 ///     GET  /ui/                 the page (index.html), no token
 ///     GET  /ui/<file>           style.css, app.js and so on, no token
+///     GET  /favicon.ico         204, no token; there is no icon
 ///     POST /v1/ui/ticket        token needed; a one-time ticket for the page
 ///     POST /v1/ui/session       {"ticket": "..."}, no token; answers the token
 ///
@@ -19,6 +20,7 @@ struct SearchPageRoutes: Sendable {
     /// Paths these routes answer without a token.
     static func isPublic(_ request: HTTPRequest) -> Bool {
         request.path == "/" || request.path == "/ui" || request.path.hasPrefix("/ui/")
+            || request.path == "/favicon.ico"
             || (request.method == "POST" && request.path == "/v1/ui/session")
     }
 
@@ -27,6 +29,10 @@ struct SearchPageRoutes: Sendable {
         switch (request.method, request.path) {
         case ("GET", "/"), ("GET", "/ui"):
             return HTTPResponse(status: 308, headers: ["Location": "/ui/"])
+        case ("GET", "/favicon.ico"):
+            // Browsers ask for an icon on their own. There is none; say so
+            // without an error in the browser's console.
+            return HTTPResponse(status: 204)
         case ("GET", let path) where path.hasPrefix("/ui/"):
             return try staticFile(String(path.dropFirst("/ui/".count)))
         case ("POST", "/v1/ui/ticket"):
