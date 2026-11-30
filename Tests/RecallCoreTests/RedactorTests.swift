@@ -51,6 +51,10 @@ func masksPrefixedAPIKeys(key: String) {
     "run npm_install first",
     "the SG.short note",
     "npm_" + "tooShort123",
+    "npm_package_name",
+    "npm_config_registry",
+    FakeSecrets.npm + "X",
+    FakeSecrets.sendGrid + "X",
 ])
 func keepsTextThatOnlyLooksLikeSendGridOrNpmKeys(text: String) {
     #expect(redactor.redact(text) == text)

@@ -109,8 +109,8 @@ extension RedactionRule {
     )
 
     /// SendGrid API keys: `SG.`, 22 characters, a dot, then 43 characters.
-    /// The length is fixed, so there is no line-wrap case. The lookahead means
-    /// a longer run of key characters is not a match, so it is never half masked.
+    /// The lookahead means a longer run of key characters is not a match, so a
+    /// key is never half masked. A key split over two lines is not masked.
     public static let sendGridKey = RedactionRule(
         name: "SendGrid API key",
         label: "api-key",
