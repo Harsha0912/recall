@@ -30,11 +30,18 @@ public struct ServerToken: Sendable {
     }
 
     /// The saved token, making and saving a new one the first time.
+    ///
+    /// The app and `recall server run` can both get here first. Creating is
+    /// add-only, so one token wins and everyone returns the one on disk.
     public func loadOrCreate() throws -> String {
         if let token = try read() {
             return token
         }
-        return try rotate()
+        try save(try Self.randomToken(), replacing: false)
+        guard let saved = try read() else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: fileURL.path])
+        }
+        return saved
     }
 
     /// Replaces the token with a new random one and returns it. Clients that
@@ -42,7 +49,7 @@ public struct ServerToken: Sendable {
     @discardableResult
     public func rotate() throws -> String {
         let token = try Self.randomToken()
-        try save(token)
+        try save(token, replacing: true)
         return token
     }
 
@@ -58,17 +65,23 @@ public struct ServerToken: Sendable {
     }
 
     /// Writes a hidden file that is 0600 from the moment it exists, then
-    /// renames it over the real one, so the token is never readable by
-    /// others, not even for an instant, and never half written.
-    private func save(_ token: String) throws {
+    /// moves it into place, so the token is never readable by others, not
+    /// even for an instant, and never half written. Each call uses its own
+    /// hidden file, so two writers at once cannot take each other's.
+    ///
+    /// `replacing` renames over any existing token. Without it the file is
+    /// linked into place, which fails when a token is already there, and
+    /// that token is kept.
+    private func save(_ token: String, replacing: Bool) throws {
         let fileManager = FileManager.default
         try fileManager.createDirectory(
             at: dataDirectory,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        let partial = dataDirectory.appendingPathComponent(".\(Self.fileName).partial")
-        try? fileManager.removeItem(at: partial)
+        let partial = dataDirectory.appendingPathComponent(
+            ".\(Self.fileName).\(UUID().uuidString).partial"
+        )
         let created = fileManager.createFile(
             atPath: partial.path,
             contents: Data((token + "\n").utf8),
@@ -77,7 +90,12 @@ public struct ServerToken: Sendable {
         guard created else {
             throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: partial.path])
         }
-        guard rename(partial.path, fileURL.path) == 0 else {
+        defer { unlink(partial.path) }
+        let moved =
+            replacing
+            ? rename(partial.path, fileURL.path) == 0
+            : link(partial.path, fileURL.path) == 0 || errno == EEXIST
+        guard moved else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }

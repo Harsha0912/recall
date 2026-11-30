@@ -84,18 +84,13 @@ public struct MediaFolder: Equatable, Sendable {
         }
     }
 
-    /// True when at least one file sits anywhere under `media`.
+    /// True when at least one saved media file sits anywhere under `media`.
+    ///
+    /// Hidden files do not count: a `.partial` file is a write a crash cut
+    /// short, never something a key is needed for.
     public func hasFiles() -> Bool {
-        guard let walker = FileManager.default.enumerator(atPath: root.path) else { return false }
-        while let path = walker.nextObject() as? String {
-            var isFolder: ObjCBool = false
-            let full = root.appendingPathComponent(path).path
-            if FileManager.default.fileExists(atPath: full, isDirectory: &isFolder),
-                !isFolder.boolValue
-            {
-                return true
-            }
+        MediaSweep.files(under: root).contains { path in
+            !(path as NSString).lastPathComponent.hasPrefix(".")
         }
-        return false
     }
 }

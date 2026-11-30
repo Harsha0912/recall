@@ -13,6 +13,8 @@ public struct RetentionReport: Equatable, Sendable {
     public var filesDeleted = 0
     /// Files whose rows are gone but that could not be removed from disk.
     public var fileErrors: [String] = []
+    /// Leftover files no row pointed at, removed by `MediaSweep`.
+    public var sweptFiles = 0
 
     public init(
         policy: RetentionPolicy,

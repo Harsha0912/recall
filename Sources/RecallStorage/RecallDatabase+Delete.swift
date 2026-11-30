@@ -10,19 +10,25 @@ public struct DeletedRecords: Equatable, Sendable {
     public var frames: Int
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
+    /// True when the deleted text was also purged from the search indexes
+    /// and the WAL. False means another connection was reading and the
+    /// last copies go at the next checkpoint. See `purgeDeletedContent`.
+    public var purged: Bool
 
     public init(
         moments: Int = 0,
         transcriptSegments: Int = 0,
         frames: Int = 0,
         audioSegments: [AudioSegment] = [],
-        videoSegments: [VideoSegment] = []
+        videoSegments: [VideoSegment] = [],
+        purged: Bool = false
     ) {
         self.moments = moments
         self.transcriptSegments = transcriptSegments
         self.frames = frames
         self.audioSegments = audioSegments
         self.videoSegments = videoSegments
+        self.purged = purged
     }
 }
 
@@ -33,8 +39,12 @@ extension RecallDatabase {
     /// A segment that only partly overlaps the range is deleted whole. Cutting
     /// an encrypted audio or video file in two would mean decoding and
     /// re-encoding it, and deleting a little too much is the safer mistake.
+    ///
+    /// After the rows are gone, `purgeDeletedContent` removes the words from
+    /// the search indexes and the WAL. The rows are deleted either way, so a
+    /// failed purge only shows as `purged == false`.
     public func deleteRecords(from start: Date, to end: Date) throws -> DeletedRecords {
-        try inTransaction {
+        var deleted = try inTransaction {
             var deleted = DeletedRecords()
             // Deleting a video segment also deletes its frames (ON DELETE
             // CASCADE), so count all frames before and after.
@@ -47,5 +57,7 @@ extension RecallDatabase {
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
             return deleted
         }
+        deleted.purged = (try? purgeDeletedContent()) ?? false
+        return deleted
     }
 }

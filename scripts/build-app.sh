@@ -53,7 +53,7 @@ cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 # -R keeps the framework's internal symlinks (Versions/Current and friends).
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
 
-# SwiftPM resource bundles are left out of the app on purpose.
+# Other SwiftPM resource bundles are left out of the app on purpose.
 #
 # The code SwiftPM generates looks for a bundle at Recall.app/<name>.bundle,
 # then at the absolute .build path of the machine that built it, and stops
@@ -69,11 +69,21 @@ cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
 # bundles moved out of .build: the app indexed with bge-small and transcribed
 # with FluidAudio (DECISIONS.md, "Integration"). A new bundle stops the build
 # so someone checks whether the app reads it.
+#
+# The one exception is our own Recall_RecallServer.bundle, which holds the
+# search page (HTML, CSS and JavaScript) that the server reads at run time.
+# It goes in Contents/Resources, where codesign seals it with the app, and
+# SearchPageFiles.swift looks there (../Resources from Contents/MacOS)
+# itself instead of using SwiftPM's lookup.
+mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do
     [[ -e "$bundle" ]] || continue
     case "$(basename "$bundle")" in
         swift-crypto_Crypto.bundle | swift-crypto_CryptoExtras.bundle | \
             swift-transformers_Hub.bundle) ;;
+        Recall_RecallServer.bundle)
+            cp -R "$bundle" "$CONTENTS/Resources/"
+            ;;
         *)
             echo "error: new resource bundle $(basename "$bundle"). Check whether"
             echo "Recall.app reads it at run time before shipping, then list it here."
@@ -81,6 +91,11 @@ for bundle in "$BIN"/*.bundle; do
             ;;
     esac
 done
+
+if [[ ! -d "$CONTENTS/Resources/Recall_RecallServer.bundle/SearchPage" ]]; then
+    echo "error: the search page bundle is missing from $BIN."
+    exit 1
+fi
 
 # SwiftPM's binaries look for SQLCipher next to themselves. Inside the app
 # the framework sits in Contents/Frameworks, so add that to the search path.

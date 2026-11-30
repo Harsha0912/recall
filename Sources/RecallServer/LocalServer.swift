@@ -27,7 +27,8 @@ public actor LocalServer: CaptureSource {
             database: context.database,
             searcher: searcher ?? ServiceSearch(database: context.database, engine: nil),
             control: control,
-            dataDirectory: context.dataDirectory
+            dataDirectory: context.dataDirectory,
+            mediaFiles: context.mediaFiles
         )
         server = HTTPServer(
             queries: queries,
@@ -57,5 +58,12 @@ public actor LocalServer: CaptureSource {
 
     public func statusLine() async -> String {
         status
+    }
+
+    /// The address that opens the search page with a one-time ticket, for
+    /// a menu item to pass to `NSWorkspace.shared.open`. Nil while the
+    /// server is off.
+    public func searchPageURL() throws -> URL? {
+        try server.searchPageURL()
     }
 }

@@ -9,7 +9,15 @@ public protocol SearchProviding: Sendable {
     /// The modes this provider can run now. The first one is the default.
     var supportedModes: [SearchMode] { get }
 
+    /// Why meaning search is off right now, or nil when it works or the
+    /// provider never offers it. The search page shows it next to the mode.
+    var meaningNote: String? { get }
+
     func search(_ request: SearchRequest) async throws -> SearchResponse
+}
+
+extension SearchProviding {
+    public var meaningNote: String? { nil }
 }
 
 /// How to match the words.

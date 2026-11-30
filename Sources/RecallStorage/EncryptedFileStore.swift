@@ -8,7 +8,7 @@ import Foundation
 /// database key. Files are 0600 and folders 0700. Store the relative path
 /// that `write` returns in the database, for example in `AudioSegment.file`.
 ///
-///     let files = try EncryptedFileStore.open(in: dataDirectory)
+///     let files = try EncryptedFileStore.open(in: dataDirectory, keyStore: keyStore)
 ///     let path = try files.write(contentsOf: recordingURL, kind: .audio, startedAt: start,
 ///                                fileExtension: "m4a")
 public struct EncryptedFileStore: Sendable {
@@ -36,18 +36,24 @@ public struct EncryptedFileStore: Sendable {
     /// Makes the media key on first use. If media files already exist but
     /// the key is gone, throws `keyMissingForExistingMedia` instead, for the
     /// same reason as the database key: a new key cannot open old files.
+    /// Making the key happens under `ProcessLock.keyCreation`, like the database key.
     public static func open(
         in dataDirectory: URL,
-        keyStore: KeyStore = KeychainKeyStore()
+        keyStore: KeyStore
     ) throws -> EncryptedFileStore {
         let folder = MediaFolder(dataDirectory: dataDirectory)
         if let key = try keyStore.readKey(named: .media) {
             return try EncryptedFileStore(dataDirectory: dataDirectory, key: key)
         }
-        if folder.hasFiles() {
-            throw EncryptedFileError.keyMissingForExistingMedia(path: folder.root.path)
+        let key = try ProcessLock.keyCreation.held(in: dataDirectory) {
+            if let key = try keyStore.readKey(named: .media) {
+                return key
+            }
+            if folder.hasFiles() {
+                throw EncryptedFileError.keyMissingForExistingMedia(path: folder.root.path)
+            }
+            return try keyStore.loadOrCreateKey(named: .media)
         }
-        let key = try keyStore.loadOrCreateKey(named: .media)
         return try EncryptedFileStore(dataDirectory: dataDirectory, key: key)
     }
 

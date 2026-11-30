@@ -13,17 +13,23 @@ public struct RecallQueries: Sendable {
     let searcher: any SearchProviding
     let recordingControl: RecordingControl
     let dataDirectory: URL
+    /// The encrypted video files, for `GET /v1/frame`. Opened only when a
+    /// frame is asked for, so a server that never shows one never reads
+    /// the media key.
+    let mediaFiles: LazyMediaFiles?
 
     public init(
         database: RecallDatabase,
         searcher: any SearchProviding,
         control: RecordingControl,
-        dataDirectory: URL
+        dataDirectory: URL,
+        mediaFiles: LazyMediaFiles? = nil
     ) {
         self.database = database
         self.searcher = searcher
         self.recordingControl = control
         self.dataDirectory = dataDirectory
+        self.mediaFiles = mediaFiles
     }
 
     /// Without `since`, the timeline and transcript show the last hour.
@@ -64,8 +70,18 @@ public struct RecallQueries: Sendable {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let limit = try parameters.limit(default: 200, max: 1_000)
-        let moments = try database.moments.moments(from: range.since, to: range.until)
-        let transcripts = try database.transcripts.segments(from: range.since, to: range.until)
+        // One more than the limit from each table is enough to fill the
+        // page and know whether more follow, whatever the merged order.
+        let moments = try database.moments.moments(
+            from: range.since,
+            to: range.until,
+            limit: limit + 1
+        )
+        let transcripts = try database.transcripts.segments(
+            from: range.since,
+            to: range.until,
+            limit: limit + 1
+        )
         let entries =
             moments.map(RecordEntry.init(moment:))
             + transcripts.map(RecordEntry.init(transcript:))
@@ -78,12 +94,13 @@ public struct RecallQueries: Sendable {
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
-        let segments = try database.transcripts.segments(from: range.since, to: range.until)
-        let matching = segments.filter { segment in
-            guard let speaker else { return true }
-            return segment.speaker?.caseInsensitiveCompare(speaker) == .orderedSame
-        }
-        return RecordPage(sorted: matching.map(RecordEntry.init(transcript:)), limit: limit)
+        let segments = try database.transcripts.segments(
+            from: range.since,
+            to: range.until,
+            speaker: speaker,
+            limit: limit + 1
+        )
+        return RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
     }
 
     /// The day's digest, read from `<data folder>/digests/<date>.md`.

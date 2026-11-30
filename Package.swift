@@ -41,6 +41,10 @@ let package = Package(
             ]
         ),
 
+        // Keeps the two keys in the macOS Keychain. Its own module, so the
+        // storage code and its tests cannot reach the Keychain by accident.
+        .target(name: "RecallKeychain", dependencies: ["RecallStorage"]),
+
         // Reads what is on screen: app, window title, text, browser URL.
         // Milestone 2 adds the visual record, which saves through RecallStorage.
         .target(name: "RecallScreen", dependencies: ["RecallCore", "RecallStorage"]),
@@ -69,15 +73,21 @@ let package = Package(
         .target(
             name: "RecallKit",
             dependencies: [
-                "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio", "RecallEmbeddings",
+                "RecallCore", "RecallStorage", "RecallKeychain", "RecallScreen", "RecallAudio",
+                "RecallEmbeddings",
             ]
         ),
 
         // Milestone 2: localhost REST and MCP server. It sits on top of
         // RecallKit so it can pause recording and delete recent history.
+        // The search page's HTML, CSS and JavaScript ship as plain files in a
+        // resource bundle. SearchPageFiles explains how the server finds it.
         .target(
             name: "RecallServer",
-            dependencies: ["RecallCore", "RecallStorage", "RecallKit", "RecallEmbeddings"]
+            dependencies: [
+                "RecallCore", "RecallStorage", "RecallScreen", "RecallKit", "RecallEmbeddings",
+            ],
+            resources: [.copy("SearchPage")]
         ),
 
         .executableTarget(
@@ -88,6 +98,7 @@ let package = Package(
                 "RecallServer",
                 "RecallAudio",
                 "RecallStorage",
+                "RecallKeychain",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -98,8 +109,25 @@ let package = Package(
             ]
         ),
 
+        // A small program the storage tests start several times at once, to
+        // race two processes on one data folder. Tests only: no product
+        // includes it, build-app.sh never copies it, and it cannot reach
+        // the Keychain because it does not depend on RecallKeychain.
+        .executableTarget(
+            name: "RecallTestHelper",
+            dependencies: ["RecallStorage", "RecallCore"],
+            path: "Tests/RecallTestHelper"
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
-        .testTarget(name: "RecallStorageTests", dependencies: ["RecallStorage", "RecallCore"]),
+        .testTarget(
+            name: "RecallKeychainTests",
+            dependencies: ["RecallKeychain", "RecallStorage"]
+        ),
+        .testTarget(
+            name: "RecallStorageTests",
+            dependencies: ["RecallStorage", "RecallCore", "RecallTestHelper"]
+        ),
         .testTarget(
             name: "RecallScreenTests",
             dependencies: ["RecallScreen", "RecallCore", "RecallStorage"]
@@ -119,7 +147,8 @@ let package = Package(
         .testTarget(
             name: "RecallServerTests",
             dependencies: [
-                "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallEmbeddings",
+                "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallScreen",
+                "RecallEmbeddings",
             ]
         ),
         // The two programs keep their logic in RecallKit, so these only

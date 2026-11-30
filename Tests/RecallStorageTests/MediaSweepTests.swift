@@ -1,0 +1,118 @@
+import Foundation
+import RecallCore
+import Testing
+
+@testable import RecallStorage
+
+/// Files that no row points at can be left behind by a crash mid-write, a
+/// failed unlink after a delete, or a crash during playback. The sweep
+/// removes them, but never a file young enough to still be in use.
+
+private struct SweepFixture {
+    let folder: URL
+    let database: RecallDatabase
+    let files: EncryptedFileStore
+    let playback: URL
+    let now = Date()
+
+    init() throws {
+        folder = try makeTemporaryFolder("media-sweep")
+        database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+        playback = folder.appendingPathComponent("playback")
+        try FileManager.default.createDirectory(at: playback, withIntermediateDirectories: true)
+    }
+
+    var sweep: MediaSweep {
+        MediaSweep(
+            database: database,
+            mediaFolder: MediaFolder(dataDirectory: folder),
+            playbackFolder: playback
+        )
+    }
+
+    /// A finished media file, with a row when `withRow` is true.
+    func mediaFile(withRow: Bool) throws -> String {
+        let path = try files.write(
+            Data("audio".utf8),
+            kind: .audio,
+            startedAt: now,
+            fileExtension: "m4a"
+        )
+        if withRow {
+            _ = try database.audioSegments.insert(
+                AudioSegment(stream: .mic, file: path, startedAt: now, endedAt: now, bytes: 5)
+            )
+        }
+        return path
+    }
+
+    /// Writes a loose file at `url`.
+    func looseFile(_ url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("x".utf8).write(to: url)
+    }
+
+    func age(_ url: URL, by seconds: TimeInterval) throws {
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-seconds)],
+            ofItemAtPath: url.path
+        )
+    }
+
+    func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+}
+
+@Test func sweepRemovesOldOrphansPartialsAndPlaybackCopies() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let kept = fixture.folder.appendingPathComponent(try fixture.mediaFile(withRow: true))
+    let orphan = fixture.folder.appendingPathComponent(try fixture.mediaFile(withRow: false))
+    let partial = orphan.deletingLastPathComponent().appendingPathComponent(".x.m4a.enc.partial")
+    let plain = fixture.playback.appendingPathComponent("old.m4a")
+    try fixture.looseFile(partial)
+    try fixture.looseFile(plain)
+    for url in [kept, orphan, partial, plain] {
+        try fixture.age(url, by: 3_600)
+    }
+
+    let report = try fixture.sweep.run(now: fixture.now)
+
+    #expect(fixture.exists(kept))
+    #expect(!fixture.exists(orphan))
+    #expect(!fixture.exists(partial))
+    #expect(!fixture.exists(plain))
+    #expect(report.removed == 3)
+    #expect(report.errors.isEmpty)
+}
+
+@Test func sweepLeavesYoungFilesThatMayStillBeInUse() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let orphan = fixture.folder.appendingPathComponent(try fixture.mediaFile(withRow: false))
+    let partial = orphan.deletingLastPathComponent().appendingPathComponent(".y.m4a.enc.partial")
+    let plain = fixture.playback.appendingPathComponent("now.mov")
+    try fixture.looseFile(partial)
+    try fixture.looseFile(plain)
+
+    let report = try fixture.sweep.run(now: fixture.now)
+
+    #expect(fixture.exists(orphan))
+    #expect(fixture.exists(partial))
+    #expect(fixture.exists(plain))
+    #expect(report.removed == 0)
+}
+
+@Test func aLeftoverPartialFileDoesNotCountAsSavedMedia() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let media = MediaFolder(dataDirectory: fixture.folder)
+    try fixture.looseFile(media.root.appendingPathComponent("audio/2026-11-29/.z.m4a.enc.partial"))
+
+    #expect(media.hasFiles() == false)
+}

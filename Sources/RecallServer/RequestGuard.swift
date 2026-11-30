@@ -7,7 +7,9 @@ import Foundation
 ///   then sends that domain as Host, and this check turns it away.
 /// - A request with an Origin header comes from a web page. It is refused
 ///   unless `allowedOrigins` lists that page, so a site you visit cannot
-///   reach the server from your browser.
+///   reach the server from your browser. The one page always allowed is
+///   the server's own search page: an Origin of `http://` plus the Host
+///   that already passed the check above.
 /// - Every endpoint except health needs `Authorization: Bearer <token>`.
 struct RequestGuard: Sendable {
     /// The port the server listens on, read when a request arrives.
@@ -28,7 +30,9 @@ struct RequestGuard: Sendable {
                 message: "The Host header must be 127.0.0.1:\(port) or localhost:\(port)."
             )
         }
-        if let origin = request.headers["origin"], !allowedOrigins.contains(origin) {
+        if let origin = request.headers["origin"], origin != "http://\(host)",
+            !allowedOrigins.contains(origin)
+        {
             return APIError(
                 status: 403,
                 code: "origin_not_allowed",

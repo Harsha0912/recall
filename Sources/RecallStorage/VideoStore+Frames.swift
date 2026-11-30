@@ -33,6 +33,11 @@ extension VideoStore {
         )
     }
 
+    /// The frame with this `id`, or nil.
+    public func frame(id: Int64) throws -> FrameRecord? {
+        try frames(where: "id = ?1", binding: { try $0.bind(id, at: 1) }).first
+    }
+
     /// Frames linked to one text moment, oldest first.
     public func frames(forMomentRowID rowID: Int64) throws -> [FrameRecord] {
         try frames(

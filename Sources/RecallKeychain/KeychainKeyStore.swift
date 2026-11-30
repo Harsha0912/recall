@@ -1,4 +1,5 @@
 import Foundation
+import RecallStorage
 import Security
 
 /// Keeps Recall's keys in the macOS Keychain, one generic password item per
@@ -43,9 +44,17 @@ public struct KeychainKeyStore: KeyStore, Sendable {
     public static let defaultAccount = KeyName.database.rawValue
 
     public let service: String
+    /// The Keychain functions this store calls. Tests pass fakes, so no
+    /// test ever reaches the real Keychain.
+    let calls: KeychainCalls
 
     public init(service: String = defaultService) {
+        self.init(service: service, calls: .system)
+    }
+
+    init(service: String, calls: KeychainCalls) {
         self.service = service
+        self.calls = calls
     }
 
     public func readKey(named name: KeyName) throws -> Data? {
@@ -54,7 +63,7 @@ public struct KeychainKeyStore: KeyStore, Sendable {
         query[kSecMatchLimit] = kSecMatchLimitOne
 
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = calls.copyMatching(query as CFDictionary, &result)
         switch status {
         case errSecSuccess:
             return result as? Data
@@ -65,19 +74,22 @@ public struct KeychainKeyStore: KeyStore, Sendable {
         }
     }
 
-    public func writeKey(_ key: Data, named name: KeyName) throws {
+    /// Adds the key with SecItemAdd only. If the item already exists the
+    /// Keychain says errSecDuplicateItem: another process saved its key
+    /// first, so we return false and leave that key alone. There is no
+    /// update path on purpose; replacing a key loses data.
+    public func addKey(_ key: Data, named name: KeyName) throws -> Bool {
         var newItem = baseQuery(name)
         newItem[kSecValueData] = key
         newItem[kSecAttrLabel] = Self.label(for: name)
 
-        let status = SecItemAdd(newItem as CFDictionary, nil)
-        if status == errSecDuplicateItem {
-            let changes = [kSecValueData: key] as CFDictionary
-            let updateStatus = SecItemUpdate(baseQuery(name) as CFDictionary, changes)
-            guard updateStatus == errSecSuccess else {
-                throw StorageError.keychain(status: updateStatus)
-            }
-        } else if status != errSecSuccess {
+        let status = calls.add(newItem as CFDictionary)
+        switch status {
+        case errSecSuccess:
+            return true
+        case errSecDuplicateItem:
+            return false
+        default:
             throw StorageError.keychain(status: status)
         }
     }
@@ -85,7 +97,7 @@ public struct KeychainKeyStore: KeyStore, Sendable {
     /// Removes one key. Without it the database or the media files can never
     /// be opened again, so only call this when they are being deleted too.
     public func deleteKey(named name: KeyName = .database) throws {
-        let status = SecItemDelete(baseQuery(name) as CFDictionary)
+        let status = calls.delete(baseQuery(name) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw StorageError.keychain(status: status)
         }
