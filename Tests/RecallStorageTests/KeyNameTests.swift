@@ -17,6 +17,5 @@ import Testing
 @Test func theDatabaseKeyKeepsItsKeychainAccount() {
     // The live database opens only while this account name stays the same.
     #expect(KeyName.database.rawValue == "database-key")
-    #expect(KeychainKeyStore.defaultAccount == "database-key")
     #expect(KeyName.media.rawValue == "media-key")
 }

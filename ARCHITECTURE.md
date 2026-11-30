@@ -6,7 +6,7 @@ This is a tour of the code for someone new to Swift. Read it once before your fi
 
 Recall is one Swift package. A package is a folder with a `Package.swift` file that lists its modules. Each module is a folder under `Sources/` and compiles on its own. A module can only use another module if `Package.swift` says it depends on it. That rule keeps the pieces apart, so a change to screen reading cannot break the database by accident.
 
-Tests live under `Tests/`, one folder per module, named `<Module>Tests`.
+Tests live under `Tests/`, one folder per module, named `<Module>Tests`. `Tests/RecallTestHelper` is a small program the storage tests run, not a test folder.
 
 ## The screen path
 
@@ -37,30 +37,36 @@ Every couple of seconds, Recall runs this chain:
 
 ## The modules
 
+`Package.swift` lists one target per folder. Each entry below names the target, what it holds and what it depends on. A target can only import the ones it lists.
+
 ### RecallCore
 
-Plain data and rules. It does not touch the screen, the microphone or the database, which makes it the easiest module to test and the best place to start reading.
+Depends on nothing. Plain data and rules. It does not touch the screen, the microphone or the database, which makes it the easiest module to test and the best place to start reading.
 
 - `Moment` is one saved screen moment. Search returns these.
-- `RecallConfig` holds the settings: data folder, capture interval, exclusion list, transcription tier.
-- `UserSettings` is what a person can put in `<data folder>/config.json`: extra apps and sites to skip, and the capture interval. It is added on top of the defaults. A misspelled key is an error, so a typo cannot quietly leave a bank unblocked.
+- `RecallConfig` holds the settings: data folder, capture interval, exclusion list, transcription tier, visual record, audio, server and shortcuts.
+- `UserSettings` is what a person can put in `<data folder>/config.json`. It is added on top of the defaults. A misspelled key is an error, so a typo cannot quietly leave a bank unblocked. `MediaSettings.swift`, `ServerSettings` and `HotKeySettings` hold the nested parts.
 - `ExclusionList` decides what must never be saved. `exclusionReason` says why (`ExclusionReason`), so the app can show "paused: private window" instead of a silent gap. The starting values live in `ExclusionDefaults.swift`.
 - `Redactor` masks secrets with a list of `RedactionRule`s. Each rule is a regex plus an optional check, such as the Luhn checksum for card numbers. The rules live in `RedactionRule+BuiltIn.swift` (API keys), `+PrivateKeys`, `+URLs`, `+Passwords` and `+Cards`. To add one, write a `static let` in the right file and put it in the `builtIn` list. Every repeat in a regex needs an upper bound or a fixed anchor before it, or a page of odd text can take a minute to redact. `RedactorPerformanceTests` feeds each rule 50,000 characters of hostile text and fails if it takes 2 seconds.
-- `HardwareTier` looks at the Mac's memory and picks `light` (under 16 GB) or `heavy`.
-- `TranscriptionTier` is the user's setting: `auto`, `light` or `heavy`.
+- `HardwareTier` looks at the Mac's memory and picks `light` (under 16 GB) or `heavy`. `TranscriptionTier` is the user's setting: `auto`, `light` or `heavy`. `TierDefaults` holds every per-tier number in one table.
+- `RecordingState` holds the switches in `control.json`, and `CaptureSource` is the protocol every recorder follows. "Shared pieces" below explains both.
 
 ### RecallStorage
 
-Saving and finding moments.
+Depends on RecallCore and SQLCipher (the `SQLCipher.swift` package). The encrypted database, the encrypted media files and the keys that unlock them.
 
-- `KeyStore` is a protocol: "something that can read and write the database key". A protocol only lists what a type must do, not how.
-- `InMemoryKeyStore` keeps the key in memory, for tests.
-- `KeychainKeyStore` keeps the key in the macOS Keychain as a generic password item (service `io.github.harsha0912.recall`, account `database-key`).
-- If `recall.db` already holds data but the key store has no key, `MomentStore` throws `keyMissingForExistingDatabase` instead of making a new key, because a new key can never open the old file.
-- `MomentStore` saves and searches moments. It is the only type that writes SQL for moments.
+- `KeyStore` is a protocol: "something that can read a key and add one that is not there yet". A protocol only lists what a type must do, not how. There is no way to replace a saved key, because data written with the old key would become unreadable.
+- `InMemoryKeyStore` keeps keys in memory, for tests. The Keychain store lives in its own module, RecallKeychain, so nothing in RecallStorage or its tests can reach the Keychain.
+- `ProcessLock` is an exclusive `flock` on a small file in the data folder. Making a key holds `recall.db-keys.lock`, and opening the database holds `recall.db-schema.lock`, so two programs starting together never make two keys or run a schema step twice.
+- `RecallDatabase` opens `recall.db` once and hands out the stores: `moments`, `audioSegments`, `transcripts`, `video` and `embeddings`. `RecallDatabase.open(in:)` creates the data folder (0700) and opens `recall.db` inside it. The database and its `-wal` and `-shm` files are 0600. `openExisting(in:)` returns nil when there is no database, so `recall search` and `recall status` never create files or a Keychain key.
+- If `recall.db` already holds data but the key store has no key, opening throws `keyMissingForExistingDatabase` instead of making a new key, because a new key can never open the old file.
+- Every connection runs `PRAGMA secure_delete = ON`. After a delete, `purgeDeletedContent` runs FTS5 `optimize` on both indexes and a TRUNCATE checkpoint, so the deleted words are gone from every page of `recall.db` and its WAL. DECISIONS.md has the measurements.
+- `MediaSweep` removes media files no row points at, crash leftovers (`.partial` files) and old playback copies, never a file changed in the last 15 minutes.
+- `MomentStore` saves and searches moments. It is the only type that writes SQL for moments. `AudioSegmentStore`, `TranscriptStore`, `VideoStore` and `EmbeddingStore` do the same for their tables.
 - `Database` and `Statement` are a thin wrapper over the SQLCipher C functions. They are internal, so other modules cannot run SQL directly.
-- `Schema` holds the tables and upgrades old files. The file's `user_version` is the schema version. Version 2 added `moments.updated_at`. Version 3 added the media tables (see "Milestone 2: Shared contracts" below). Version 4 is reserved for meaning search.
+- `Schema` holds the tables and upgrades old files. The file's `user_version` is the schema version. Version 1 is the `moments` table and its search index. Version 2 added `moments.updated_at`. Version 3 added the media tables (`Schema+Media.swift`). Version 4 added the meaning search vectors (`Schema+Embeddings.swift`).
 - `SearchQuery` turns typed text into a safe FTS5 query. Each typed word becomes one quoted phrase, with punctuation turned into spaces, so `github.com` searches for `"github com"`, the two tokens the index stores.
+- `EncryptedFileStore` writes and reads encrypted audio and video files, and `MediaFolder` deletes them without needing the key. `CaptureContext` is what every recorder gets at start. "Shared pieces" below describes both.
 - Each connection waits up to 5 seconds when another one is writing (`sqlite3_busy_timeout`), so the app and `recall capture` can share the file.
 
 How the database works:
@@ -70,21 +76,13 @@ How the database works:
 - The key is 32 random bytes passed as a raw key (`PRAGMA key = "x'...'"`), so SQLCipher skips its slow password-stretching step. A wrong key fails with `StorageError.wrongKey` when the store opens.
 - On open, `Database` checks `PRAGMA cipher_version`. Plain SQLite ignores `PRAGMA key` without an error, so this check stops us from writing an unencrypted file by mistake.
 
-### Two programs, one Keychain item
+### RecallKeychain
 
-The menu bar app and the `recall` CLI both need the key. macOS decides who may read a Keychain item without asking, and the rules are easy to get wrong:
-
-- `KeychainKeyStore` uses the classic "file-based" login keychain, the default for `SecItem` calls on macOS. Each item there has an access list of trusted programs. The program that creates the item is on the list. Any other program gets a password prompt.
-- The access list does not store a file path. It stores the program's "designated requirement", a rule from its code signature. For a program signed with a certificate, that rule is roughly "this identifier, signed by this certificate". It survives rebuilds. For an ad hoc signed or unsigned program, the rule is the exact hash of the binary, so every rebuild looks like a new program and triggers a prompt.
-- So a stable signing identity matters more than anything else. `scripts/build-app.sh` signs `Recall.app` and the `recall` binary inside it with the same Apple Development certificate and the same identifier, `io.github.harsha0912.recall`. Their designated requirements are then identical, and the Keychain treats them as one program. We checked this on a real Mac: the CLI created the key, the app read it 14 ms after launch, and after a rebuild with a new binary hash the app read it again. No prompt appeared at any step.
-- A free Apple ID is enough for an Apple Development certificate (Xcode, Settings, Accounts, Manage Certificates). Without one the script signs ad hoc and prints a warning, and the Keychain asks for your password after every rebuild.
-- `swift run recall` and `swift test` run unsigned debug binaries. Tests use `InMemoryKeyStore`, so they never touch the Keychain. Running `swift run recall search ...` against the real data does read the Keychain, and macOS asks for your password because that binary is not on the access list. Use `build/Recall.app/Contents/MacOS/recall` instead.
-- The newer "data protection" keychain (`kSecUseDataProtectionKeychain`) shares items through keychain access groups instead. Those need a `keychain-access-groups` entitlement with an Apple team ID, which means a paid developer account and provisioning profiles. That rules it out for a free project.
-- Because the item is in the file-based login keychain, `kSecAttrAccessible` does nothing there, so we do not set it. The item never syncs to iCloud. It does sit in `~/Library/Keychains/login.keychain-db`, an ordinary file that Time Machine backs up, encrypted with your login password. Someone with your backup and your login password could read the key, and with it the backed up `recall.db`.
+Depends on RecallStorage. `KeychainKeyStore` keeps each key in the macOS Keychain as a generic password item: service `io.github.harsha0912.recall`, account `database-key` for the database and `media-key` for media files. `RECALL_KEYCHAIN_SERVICE` changes the service name in every program, for tests with throwaway keys. Adding a key uses SecItemAdd only, and errSecDuplicateItem means another process saved its key first, so that key is kept. The SecItem calls go through `KeychainCalls`, so tests pass fakes and never touch the real Keychain.
 
 ### RecallScreen
 
-Reading the screen.
+Depends on RecallCore and RecallStorage. Reading the screen, and the visual record.
 
 - `ScreenSnapshot` is the raw reading, before exclusion and redaction.
 - `ScreenSnapshotProvider` is the protocol for anything that can produce one. Tests use a fake provider, so they never need screen permissions.
@@ -92,40 +90,71 @@ Reading the screen.
 - `AccessibilityNode` is a protocol for one element in an app's accessibility tree. `AXElementNode` wraps the real macOS element. Tests build a fake tree instead, so all the walking logic runs in CI without permissions.
 - `TextWalker` walks the tree and collects visible text. It never reads a password field, drops repeated strings, and stops at the caps in `TextWalkLimits` (depth, element count, characters, time).
 - `BrowserURLReader` finds the page address in a browser window. It looks at the window's document, then, in one walk, for the web area inside it and the address bar. The walk stops after 2,000 elements or 200 ms. It needs no extra permission. When it finds no address, the reader skips the page text and the pipeline drops the snapshot.
+- `ScreenPrivacy.reason` is the privacy rule the screen text pipeline and the visual record share.
 - `ChangeDetector` hashes the app, window title, URL and tidied text. When the hash matches the last saved snapshot, the pipeline can skip it.
-- `FrameRecorder` keeps the visual record. "Milestone 2: Visual record" below describes it.
+- `FrameRecorder` keeps the visual record. "Visual record" below describes it.
 
 To see the reader work on your own Mac, run `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`. It prints what it read from the front app and every open browser. Your terminal app needs the Accessibility permission (System Settings, Privacy & Security, Accessibility).
 
-### RecallAudio (milestone 2)
+### RecallAudio
 
-Audio capture and speech to text. `AudioRecorder` records the microphone and system audio, and `TranscriptionPipeline` turns each saved chunk into transcript rows. "Milestone 2: Audio capture" and "Milestone 2: Transcription and speaker labels" below describe them.
+Depends on RecallCore, RecallStorage and FluidAudio (only its `Diarizer` trait). Audio capture and speech to text. `AudioRecorder` records the microphone and system audio, and `TranscriptionPipeline` turns each saved chunk into transcript rows. Only the files in `RecallAudio/Engines` import FluidAudio. "Audio capture" and "Transcription and speaker labels" below describe them.
 
-### RecallServer (milestone 2)
+### RecallEmbeddings
 
-A web server on `127.0.0.1` only, with a REST API and an MCP server so other tools can search your history. "Milestone 2: Server and MCP" below describes it.
+Depends on RecallCore and swift-embeddings (its `Embeddings` product). Turns text into vectors with a local model, for meaning search. It knows nothing about the database. "Meaning search" below describes it.
 
 ### RecallKit
 
-The wiring shared by the app and the CLI.
+Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio and RecallEmbeddings. The wiring shared by the app and the CLI. `KeychainDefaults.swift` adds `RecallDatabase.open(in:)` and friends with the Keychain as the key store, for the app and the CLI.
 
 - `CapturePipeline` runs the screen path above. `CapturePipeline.live(config:)` builds the real one: `AccessibilityReader`, the database in the data folder, and the key from the Keychain.
-- `MomentStore.open(in:)` creates the data folder (0700) and opens `recall.db` inside it. The database and its `-wal` and `-shm` files are 0600. `openExisting(in:)` returns nil when there is no database, so `recall search` and `recall status` never create files or a Keychain key.
+- `CaptureContext.live(config:)` builds the context the app runs with. `MomentStore.open(in:)` and `openExisting(in:)` are shortcuts to the `RecallDatabase` openers for code that only needs moments.
+- `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
+- `RecentDeleter` deletes the last N minutes, and `RetentionJob` deletes old audio and video.
+- `SearchService` runs keyword and meaning search together, and `EmbeddingIndexer` fills in the vectors.
 - `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
 - `MomentMerge` decides when a growing window updates the last moment instead of adding one.
 - `AppStatus` and `AppStatusFile` read and write `app-status.json`, where the menu bar app says what it is doing.
 - `DataDirectory` picks the data folder: the `--data-dir` flag, then the `RECALL_DATA_DIR` environment variable, then `~/Recall`.
-- `SinceParser` reads `--since` values like `2h`, `today` or `2026-11-28`.
-- `SearchResultFormatter` turns search hits into the text or JSON that `recall search` prints.
+- `Permissions` checks Accessibility, Screen Recording and Microphone, and `LoginItem` turns Start at login on and off.
+- `SinceParser` reads `--since` values like `2h`, `today` or `2026-11-28`. `SearchResultFormatter`, `SearchItemFormatter` and `TranscriptFormatter` turn results into the text or JSON the CLI prints.
 
-### RecallApp and RecallCLI
+### RecallServer
 
-The two programs people run.
+Depends on RecallCore, RecallStorage, RecallKit and RecallEmbeddings. A web server on `127.0.0.1` only, with a REST API and an MCP server so other tools can search your history. It uses Apple's Network framework and its own small HTTP code, with no web library. "Server and MCP" below describes it.
 
-- `RecallApp` is the menu bar app. At launch it opens the database once (off the main thread, because that reads the Keychain), builds a `LiveSources` list and starts it. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. `AppDelegate` owns the lifecycle, `StatusMenu` the menu, `AppStatusWriter` the `app-status.json` file and `PermissionRequester` the "Request permissions…" item. At quit the app stops every source before it exits. The app writes `app-status.json` in the data folder (pid, version, the three permissions, state, last capture, one line per source) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permissions. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
-- `RecallCLI` builds the `recall` command with Apple's swift-argument-parser library. Each subcommand has its own file: `search`, `capture`, `status`, `config`, `permissions` and `version`. Try `recall --help`.
+### RecallCLI
 
-### Packaging
+The `recall` command. Depends on RecallKit, RecallCore, RecallServer, RecallAudio, RecallStorage, RecallKeychain and swift-argument-parser. Each subcommand has its own file: `search`, `index`, `capture`, `status`, `pause`, `resume`, `call-mode`, `delete`, `retention`, `audio`, `transcribe`, `transcript`, `config`, `permissions`, `login-item`, `server`, `mcp`, `visual`, `frame` and `version`. `RecallCommand.swift` lists them. Try `recall --help`.
+
+### RecallApp
+
+The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer and RecallEmbeddings.
+
+At launch it reads `config.json`, opens the database once (off the main thread, because that reads the Keychain), builds a `LiveSources` list and starts it. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. `AppDelegate` owns the lifecycle, `StatusItemController` draws the menu, `AppStatusWriter` writes the `app-status.json` file and `PermissionRequester` runs the "Request permissions…" item. At quit the app stops every source before it exits. The app writes `app-status.json` in the data folder (pid, version, the three permissions, state, last capture, one line per source) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permissions. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
+
+### RecallTestHelper
+
+Depends on RecallStorage and RecallCore. Its folder is `Tests/RecallTestHelper`, not `Sources/`. It is a small program for tests only: the storage tests start several copies at once to race them on one data folder, with keys in a file-backed key store. It does not depend on RecallKeychain, so it cannot touch the Keychain, and it is never shipped in Recall.app.
+
+### Test targets
+
+Every module has a `<Module>Tests` target under `Tests/`. `RecallStorageTests` also depends on RecallTestHelper so that SwiftPM builds the helper before the tests run. `RecallCLITests` and `RecallAppTests` only check the wiring that has to live in the programs, because the programs keep their logic in RecallKit.
+
+## Two programs, one Keychain item
+
+The menu bar app and the `recall` CLI both need the key. macOS decides who may read a Keychain item without asking, and the rules are easy to get wrong:
+
+- `KeychainKeyStore` uses the classic "file-based" login keychain, the default for `SecItem` calls on macOS. Each item there has an access list of trusted programs. The program that creates the item is on the list. Any other program gets a password prompt.
+- The access list does not store a file path. It stores the program's "designated requirement", a rule from its code signature. For a program signed with a certificate, that rule is roughly "this identifier, signed by this certificate". It survives rebuilds. For an ad hoc signed or unsigned program, the rule is the exact hash of the binary, so every rebuild looks like a new program and triggers a prompt.
+- So a stable signing identity matters more than anything else. `scripts/build-app.sh` signs `Recall.app` and the `recall` binary inside it with the same Apple Development certificate and the same identifier, `io.github.harsha0912.recall`. Their designated requirements are then identical, and the Keychain treats them as one program. We checked this on a real Mac: the CLI created the key, the app read it 14 ms after launch, and after a rebuild with a new binary hash the app read it again. No prompt appeared at any step.
+- A free Apple ID is enough for an Apple Development certificate (Xcode, Settings, Accounts, Manage Certificates). Without one the script signs ad hoc and prints a warning, and the Keychain asks for your password after every rebuild.
+- `swift run recall` and `swift test` run unsigned debug binaries. Tests use `InMemoryKeyStore`, a file-backed store in the race helper, or fake SecItem calls, so they never touch the Keychain. Running `swift run recall search ...` against the real data does read the Keychain, and macOS asks for your password because that binary is not on the access list. Use `build/Recall.app/Contents/MacOS/recall` instead.
+- The newer "data protection" keychain (`kSecUseDataProtectionKeychain`) shares items through keychain access groups instead. Those need a `keychain-access-groups` entitlement with an Apple team ID, which means a paid developer account and provisioning profiles. That rules it out for a free project.
+- Because the item is in the file-based login keychain, `kSecAttrAccessible` does nothing there, so we do not set it. The item never syncs to iCloud. It does sit in `~/Library/Keychains/login.keychain-db`, an ordinary file that Time Machine backs up, encrypted with your login password. Someone with your backup and your login password could read the key, and with it the backed up `recall.db`.
+
+## Packaging
 
 `scripts/build-app.sh` builds release binaries and puts them together:
 
@@ -141,9 +170,9 @@ SQLCipher is a dynamic framework, so the script adds `@executable_path/../Framew
 
 SwiftPM also builds two resource bundles, one for swift-crypto and one for swift-transformers. The app ships neither, because nothing reads them at run time, and the script stops when a new one appears so someone checks. The comment above that loop in the script says why, and DECISIONS.md says how it was tested.
 
-## Milestone 2 in one picture
+## How the recorders run together
 
-Milestone 2 runs four recorders and two helpers inside the menu bar app. Each one is a `CaptureSource` in the `LiveSources` list, and all of them follow the same switches in `control.json`.
+The menu bar app runs four recorders and two helpers. Each one is a `CaptureSource` in the `LiveSources` list, and all of them follow the same switches in `control.json`.
 
 ```
  control.json  <-- recall pause / resume / call-mode / delete, the menu, POST /v1/control
@@ -170,42 +199,41 @@ Milestone 2 runs four recorders and two helpers inside the menu bar app. Each on
 - **`Codable`**: can be turned into JSON and back.
 - **`throws`**: the function can fail. Callers write `try` in front of the call.
 
-## Milestone 2
+## The parts in detail
 
-Each milestone 2 area has its own section below. Edit only your own section, so branches merge without conflicts.
+### Shared pieces
 
-### Milestone 2: Shared contracts
-
-The pieces every milestone 2 area builds on. They exist so seven people can work at once without editing the same files.
+The pieces every recorder builds on. They were written first, so seven people could work at once without editing the same files.
 
 ```
    control.json  <-- recall pause / resume / call-mode, the server, the menu
         |
         v  RecordingControl.observe (checks twice a second)
    LiveSources  (RecallKit, started by the app)
-        |-- ScreenTextSource  (RecallKit)  screen text, milestone 1
+        |-- ScreenTextSource  (RecallKit)  screen text
         |-- AudioRecorder     (RecallAudio) -> AudioChunkHandler -> TranscribingChunkHandler
         |-- FrameRecorder     (RecallScreen)
-        `-- LocalServer       (RecallServer, added by the app)
+        |-- LocalServer       (RecallServer, added by the app)
+        `-- EmbeddingIndexer  (RecallKit, added by the app)
                  |
                  v  each gets one CaptureContext
    RecallDatabase (one SQLCipher connection)      EncryptedFileStore
      moments, audioSegments, transcripts, video     media/<kind>/<day>/*.enc
 ```
 
-- **One database, many stores.** `RecallDatabase` opens `recall.db` once and hands out `moments`, `audioSegments`, `transcripts` and `video`. They share the connection, and each call locks it, so recorders on different threads can share them and "delete the last 5 minutes" can change every table in one transaction. `MomentStore(databaseURL:keyStore:)` still works for old code.
-- **Schema version 3** adds `audio_segments`, `transcript_segments` with its FTS5 index `transcripts_fts`, `video_segments` and `frames`. Times are seconds since 1970. File paths are relative to the data folder. `Database` turns on `PRAGMA foreign_keys` for every connection, so deleting a video segment deletes its frames, deleting audio clears `transcript_segments.audio_segment_id`, and deleting a moment clears `frames.moment_rowid`. Version 4 is reserved for meaning search.
+- **One database, many stores.** `RecallDatabase` opens `recall.db` once and hands out `moments`, `audioSegments`, `transcripts`, `video` and `embeddings`. They share the connection, and each call locks it, so recorders on different threads can share them and "delete the last 5 minutes" can change every table in one transaction. `MomentStore(databaseURL:keyStore:)` still works for code that only needs moments.
+- **Schema version 3** adds `audio_segments`, `transcript_segments` with its FTS5 index `transcripts_fts`, `video_segments` and `frames`. Times are seconds since 1970. File paths are relative to the data folder. `Database` turns on `PRAGMA foreign_keys` for every connection, so deleting a video segment deletes its frames, deleting audio clears `transcript_segments.audio_segment_id`, and deleting a moment clears `frames.moment_rowid`. Schema version 4 is described under "Meaning search".
 - **One overlap rule.** Every store's "from, to" methods use `TimeRange`: a row with a start and an end overlaps `start..<end` when it starts before `end` and ends after `start`. A moment counts from its `timestamp` to its `updatedAt`.
 - **Encrypted media files.** `EncryptedFileStore` writes audio and video under `<data folder>/media/<kind>/<yyyy-mm-dd>/`, 0600 files in 0700 folders. The plaintext is cut into 1 MiB chunks, each sealed with AES-GCM and its own random nonce. Each seal also authenticates the file header, the chunk number and a "last chunk" flag, so moved, cut or swapped chunks fail to decrypt. The media key is a second random 256-bit key in the Keychain (account `media-key`), separate from the database key. `LazyMediaFiles` reads it the first time a recorder writes, so a launch that records no media never touches it. `MediaFolder` deletes files without needing the key.
-- **Switches.** `RecordingState` (RecallCore) holds `paused`, `callMode` and `visualRecordEnabled`. `RecordingControl` (RecallKit) keeps it in `control.json` and checks the file twice a second, so the app notices `recall pause` within about a second. A broken file reads as paused.
-- **Capture sources.** `CaptureSource` (RecallCore) is anything the app starts at launch and stops at quit. `LiveSources` hands every source the switches, starts them, follows changes and stops them in reverse order. A source that fails to start is reported and the others keep running. Each area filled in its own source inside its own module. A source that holds audio or video in memory also implements `discardBuffered()`, which a delete calls first.
+- **Switches.** `RecordingState` (RecallCore) holds `paused`, `callMode`, `visualRecordEnabled` and `discardBuffersRequestedAt`, the last delete request from `recall delete`. `RecordingControl` (RecallKit) keeps it in `control.json` and checks the file twice a second, so the app notices `recall pause` within about a second. A broken file reads as paused.
+- **Capture sources.** `CaptureSource` (RecallCore) is anything the app starts at launch and stops at quit. `LiveSources` hands every source the switches, starts them, follows changes and stops them in reverse order. A source that fails to start is reported and the others keep running. Each recorder lives in its own module. A source that holds something in memory also implements `discardBuffered()`, which a delete calls first: `AudioRecorder`, `FrameRecorder` and `ScreenTextSource` do.
 - **Context.** Every recorder takes a `CaptureContext` (RecallStorage): the settings, the hardware tier, the database and the media files. Adding something a recorder needs means adding a field there, not changing the app's list.
-- **Deleting recent history.** `RecentDeleter` deletes the rows of every table in one transaction, then the encrypted files. A segment that only partly overlaps the range goes whole.
+- **Deleting recent history.** `RecentDeleter` deletes the rows of every table in one transaction, then the encrypted files. A segment that only partly overlaps the range goes whole. Before it runs, the sources drop what they hold in memory. The menu calls `LiveSources.discardBuffered()` directly. `recall delete` runs in another process, so `BufferDiscardRequest` writes `discardBuffersRequestedAt` into `control.json`, and the app answers by writing the same time as `buffersDiscardedAt` in `app-status.json`. The CLI waits up to 3 seconds. Its answer is `confirmed`, `appNotRunning` (no fresh `app-status.json`, so nothing is in memory) or `noAnswer`, in which case the CLI deletes anyway and tells the user to pause first.
 - **Audio contracts.** `AudioChunk` is a finished piece of 16 kHz mono audio from one stream. The recorder hands each chunk to an `AudioChunkHandler`. `TranscriptionEngine.transcribe(samples:)` and `Diarizer.speakerTurns(samples:)` both take one chunk's samples and return times relative to the chunk. Both have `prepare()` to load the model once.
-- **Settings.** `config.json` takes `transcriptionTier`, `visualRecord {enabled, resolutionScale, maxFramesPerSecond, retentionDays}` and `audio {retentionDays}`. Unknown keys inside them are errors too. `TierDefaults` holds every per-tier number in one table. `VisualRecordPolicy` and `RetentionPolicy` combine the file with the tier.
-- **Permissions.** `Permissions` (RecallKit) checks Accessibility, Screen Recording and Microphone without a dialog, and `Permissions.request` asks for one. Only the app requests. `scripts/build-app.sh` signs the app with `scripts/Recall.entitlements` (the microphone entitlement the hardened runtime needs) and adds `NSMicrophoneUsageDescription` to its Info.plist.
+- **Settings.** `config.json` takes `excludedBundleIDs`, `excludedHosts`, `captureIntervalSeconds`, `transcriptionTier`, `visualRecord {enabled, resolutionScale, maxFramesPerSecond, retentionDays}`, `audio {retentionDays, multilingual}`, `server {enabled, port, allowedOrigins}` and `hotKeys {pause, callMode}`. Unknown keys inside them are errors too. `TierDefaults` holds every per-tier number in one table, including `relabelsSpeakers`, which is off on the light tier. `VisualRecordPolicy` and `RetentionPolicy` combine the file with the tier.
+- **Permissions.** `Permissions` (RecallKit) checks Accessibility, Screen Recording and Microphone without a dialog, and `Permissions.request` asks for one. Only the app requests. `scripts/build-app.sh` signs the app and the bundled `recall` with `scripts/Recall.entitlements` (the microphone entitlement the hardened runtime needs, because `recall audio record` records too) and adds `NSMicrophoneUsageDescription` to its Info.plist.
 
-### Milestone 2: Audio capture
+### Audio capture
 
 `AudioRecorder` (RecallAudio) is the audio `CaptureSource`. It owns one `StreamRecorder` per stream and turns each on or off when the switches change: the microphone runs unless `paused`, system audio runs only while `recordsSystemAudio`.
 
@@ -228,11 +256,11 @@ MicrophoneInput (AVAudioEngine tap)        SystemAudioInput (ScreenCaptureKit)
 - **Chunking.** `AudioChunker` is a plain value with no threads or files. It judges every 30 ms frame with a `VoiceActivityDetector` (`EnergyVoiceDetector`, which tracks the room's noise floor) only to find a pause to cut at. Every sample lands in exactly one chunk. The numbers live in `ChunkingRules`.
 - **Saving.** `AudioSegmentSaver` writes the AAC file to `$TMPDIR/recall-audio/<id>/` (0700, one folder per data folder), encrypts it into `media/audio/`, deletes the plain file whether or not that worked, and inserts the `AudioSegment`. It deletes leftovers from a crash at start.
 - **Handing over.** `ChunkQueue` passes saved chunks, with their `audioSegmentID`, to the `AudioChunkHandler` on its own task, so a slow model never holds up recording. It holds at most 40 chunks. Past that, chunks are still saved but not handed over.
-- **Keeping going.** A `StreamRecorder` retries a failed start (for example, another app holds the microphone) after 5 s, doubling to at most 60 s. A device change (`AVAudioEngineConfigurationChange`) saves the open chunk and starts a fresh engine a second later. A missing permission is checked again every 30 s. In the app, sleep stops every source and wake starts it again; `recall audio record` uses `SleepWakeObserver` for the same.
-- **Forgetting.** Pause drops the open chunks and every saved chunk still waiting for transcription, and deletes those clips (`ChunkQueue.dropWaiting`). `AudioRecorder.discardBuffered()` drops what is in memory without stopping, for "delete the last N minutes". Locking the screen saves instead.
+- **Keeping going.** A `StreamRecorder` retries a failed start (for example, another app holds the microphone) after 5 s, doubling to at most 60 s. A device change (`AVAudioEngineConfigurationChange`) saves the open chunk and starts a fresh engine a second later. A missing permission is checked again every 30 s. In the app, sleep stops every source and wake starts it again. `recall audio record` uses `SleepWakeObserver`, which saves the open chunks before sleep and starts again on wake.
+- **Forgetting.** Pause drops the open chunks and every saved chunk still waiting for transcription, and deletes those clips (`ChunkQueue.dropWaiting`). `AudioRecorder.discardBuffered()` drops what is in memory without stopping, and also drops what the transcription handler holds (its queue and open stretches), for "delete the last N minutes". The chunk being transcribed at that moment still finishes; if its audio was deleted, its transcript is not saved. Locking the screen saves instead.
 - **CLI.** `recall audio record` runs the same `AudioRecorder` with a handler that prints each chunk. `recall audio export` decrypts one clip with `EncryptedFileStore.forEachChunk`. `AudioSegmentStore.segment(id:)` finds the row.
 
-### Milestone 2: Transcription and speaker labels
+### Transcription and speaker labels
 
 Everything lives in RecallAudio, except the CLI commands and two helpers in RecallKit. Only `RecallAudio/Engines` imports FluidAudio.
 
@@ -257,18 +285,18 @@ AudioRecorder --AudioChunk--> TranscribingChunkHandler --> TranscriptionPipeline
 - `StreamWorker` takes chunks one at a time, in order. When its queue is full, a chunk with saved audio stays pending and the catch-up (`StreamWorker+CatchUp.swift`) transcribes it from the encrypted file later. A chunk without saved audio waits for room. Live chunks always go first.
 - `ChunkTranscriber` is the one place that turns samples into rows, so the live path, the catch-up and `recall transcribe` save the same thing. A diarizer failure keeps the text without speakers.
 - `SpeakerLabels` turns diarizer IDs into "Me", "Speaker 2" and so on, stable for the session. `SpeakerAssignment` gives each segment the speaker who talked longest during it.
-- `SpeechStretch` keeps the audio since the last break (at most 10 minutes, about 38 MB). `StretchRelabeler` runs the offline diarizer over it and `SpeakerRelabel` renames the saved rows while keeping the names already shown. `TranscriptionPipeline.finishStretches()` closes the open stretches; the recorder should call it through `TranscribingChunkHandler.finishStretches()` when it stops or pauses.
+- `SpeechStretch` keeps the audio since the last break (at most 10 minutes, about 38 MB). `StretchRelabeler` runs the offline diarizer over it and `SpeakerRelabel` renames the saved rows while keeping the names already shown. `TranscriptionPipeline.finishStretches()` closes the open stretches. `AudioRecorder` calls it through `ChunkQueue` and `TranscribingChunkHandler.finishStretches()` when a stream turns off. The offline pass runs only when `TierDefaults.relabelsSpeakers` is on, which is the heavy tier.
 - If the engine returns no text for audio louder than `AudioLevel.soundThreshold`, nothing is saved and the segment stays pending. Silence gets one empty row that marks it done. `TranscriptStore.pendingAudioSegments` finds the segments no row points at.
 - `TranscriptSegmentBuilder` cuts the engine's timed words into segments at a pause of 0.6 s, a sentence end, or 15 s.
 - `TranscriptRedactor` runs the screen-text `Redactor` and also masks card numbers read out as digit words.
-- `Engines/ParakeetEngine` (Parakeet TDT 0.6B, v2 by default, v3 with `multilingual`), `Engines/FluidDiarizer` (live) and `Engines/FluidOfflineDiarizer` (whole files and stretches). `SpeechModels` is the one place that picks them.
+- `Engines/ParakeetEngine` (Parakeet TDT 0.6B, v2 by default, v3 with `audio.multilingual` in `config.json` or `recall transcribe --multilingual`), `Engines/FluidDiarizer` (live) and `Engines/FluidOfflineDiarizer` (whole files and stretches). `SpeechModels` is the one place that picks them.
 - `EncryptedAudioReader` decrypts a saved segment to a private temporary file and reads it with `AudioFileReader`, which turns anything AVFoundation reads into 16 kHz mono.
 - RecallKit: `FileTranscriber` runs a file whole or in chunks through the pipeline, and `TranscriptFormatter` prints rows as text or JSON.
 - CLI: `TranscribeCommand` and `TranscriptCommand`. `ModelOutputGuard` keeps CoreML's messages off standard output while models run.
 
 To run the real model locally: `RECALL_LIVE_ASR=1 swift test --filter "LiveTranscription|LiveDiarizerMemory"`. It reads `../bench/bench/.cache/clips/ami_60s.wav` unless `RECALL_LIVE_ASR_FILE` names another file, with the reference text in a `.txt` next to it.
 
-### Milestone 2: Visual record
+### Visual record
 
 `FrameRecorder` (RecallScreen) keeps the screen's pixels next to the text. Text stays what search reads; a hit's time leads to the frame.
 
@@ -294,10 +322,10 @@ To run the real model locally: `RECALL_LIVE_ASR=1 swift test --filter "LiveTrans
 - **Encoding.** `SegmentEncoder` drives AVAssetWriter with the HEVC codec and hands the MP4 pieces to a delegate instead of a file, so the plain video only ever exists in memory. Each segment is one `OpenSegment` per display. It closes after 5 minutes, when the display changes size, at quit and when the visual record is switched off. Pause throws it away.
 - **Saving.** `SegmentSaver` encrypts the MP4 with `EncryptedFileStore` (kind `video`), then adds the `video_segments` row and one `frames` row per frame in one transaction. Each frame links to the moment that started at most 2 seconds after it (`MomentStore.rowID(atOrBefore:)`). If the rows fail, the file is deleted.
 - **Reading.** `FrameReader` finds a frame with `VideoStore.frame(nearest:)`, decrypts its segment to a 0600 temporary file, extracts the exact frame with AVAssetImageGenerator and deletes the file. `recall frame --at <time> --out frame.png` is the CLI for it.
-- **Deleting.** `RecentDeleter` already deletes overlapping segments whole, with their frames and files. `VideoRetention.purgeVideo(olderThan:)` (also `FrameRecorder.purgeVideo(olderThan:)`) deletes segments that ended before a cutoff, for the retention job.
+- **Deleting.** `FrameRecorder.discardBuffered()` throws away the open segments before a delete. `RecentDeleter` deletes overlapping segments whole, with their frames and files. `VideoRetention.purgeVideo(olderThan:)` (also `FrameRecorder.purgeVideo(olderThan:)`) deletes segments that ended before a cutoff, for the retention job.
 - **Measuring.** `recall visual spike` runs `VisualSpike` into a throwaway folder with a throwaway key: live when Screen Recording is allowed, otherwise on `SyntheticScreen`. `OCRCostProbe` timed the OCR blur idea.
 
-### Milestone 2: Meaning search
+### Meaning search
 
 Meaning search turns text into vectors, lists of numbers whose direction says what the text is about, and finds the saved vectors that point closest to the query's.
 
@@ -315,17 +343,17 @@ Meaning search turns text into vectors, lists of numbers whose direction says wh
    SearchService (RecallKit) --------------------------+
            |  reciprocal rank fusion                    |
            v                                            v
-   recall search, later the server             moments_fts, transcripts_fts
+   recall search, the server, MCP              moments_fts, transcripts_fts
 ```
 
-- **RecallEmbeddings** is a new module. `EmbeddingEngine` is the protocol: `prepare()` loads the model, `embed(_:as:)` returns one vector of length 1 per text, so a dot product is the cosine similarity. `HashingEmbeddingEngine` is the fake every test uses: it hashes words into slots, so texts that share words point the same way, and it needs no model.
+- **RecallEmbeddings** `EmbeddingEngine` is the protocol: `prepare()` loads the model, `embed(_:as:)` returns one vector of length 1 per text, so a dot product is the cosine similarity. `HashingEmbeddingEngine` is the fake every test uses: it hashes words into slots, so texts that share words point the same way, and it needs no model.
 - `EmbeddingModel` describes each real model: the Hugging Face repository, the exact commit and the SHA-256 of every file. `EmbeddingModel.forTier` picks one per hardware tier. `ModelFolder` downloads a model into a hidden folder, checks every file, then renames the folder into place, so a model folder that exists is complete. `HuggingFaceEmbeddingEngine` runs the model with the [swift-embeddings](https://github.com/jkrukowski/swift-embeddings) library on CoreML's `MLTensor`, on the CPU. `EmbeddingEngines` hands out the engine, or nil on macOS 14.
 - `TextChunker` cuts long text into pieces of 1,200 characters that overlap by 200, at most 16 per row. `EmbeddingText` (RecallKit) adds the app and window title to the front of every moment chunk, so the window title helps a match too.
 - **Schema version 4** adds `moment_embeddings` and `transcript_embeddings`: one row per chunk, with the model's name and the vector as 16-bit floats in a BLOB. `ON DELETE CASCADE` deletes the vectors with their row, so `RecentDeleter` leaves none behind. Two triggers delete a row's vectors when its text changes, so a moment that grew looks new to the indexer. `EmbeddingStore` (`RecallDatabase.embeddings`) is the only code that writes this SQL.
 - `EmbeddingIndexer` asks for rows with no vectors from the current model, oldest change at least a minute ago, newest first, 16 at a time. It embeds them and saves the vectors only if the row still has the text it embedded. When nothing is waiting it sleeps 30 seconds. It runs at background priority, waits on low battery (`BatteryCheck`), and keeps running while recording is paused, because it records nothing. When the model changes, it deletes the old model's vectors first.
-- `SearchService.search(_:)` runs up to four searches: keyword (the milestone 1 FTS5 search) and meaning, over screen text and over transcripts. `MeaningSearch` compares the query vector with every stored vector that passes the filters, one at a time, and keeps each row's best chunk. `RankFusion` merges the ranked lists by position, not by score. `ResultLists` makes sure a row found by both searches appears once. `SearchItemFormatter` prints the result.
+- `SearchService.search(_:)` runs up to four searches: keyword (the FTS5 search) and meaning, over screen text and over transcripts. `MeaningSearch` compares the query vector with every stored vector that passes the filters, one at a time, and keeps each row's best chunk. `RankFusion` merges the ranked lists by position, not by score. `ResultLists` makes sure a row found by both searches appears once. `SearchItemFormatter` prints the result.
 
-### Milestone 2: Menu bar controls
+### Menu bar controls
 
 The app keeps its state in plain values, and AppKit only draws them:
 
@@ -348,7 +376,7 @@ The app keeps its state in plain values, and AppKit only draws them:
 - `MenuModel.entries(for:)` turns a state into menu lines (`MenuEntry`), and `StatusIconModel(state:)` picks the SF Symbol and the tooltip. Both are plain Swift, so `RecallAppTests` checks them without a window.
 - `AppController` runs the switch changes (`ControlAction`) through `RecordingControl`. A timed pause is `pausedUntil` in `control.json`. Tests drive it with a temporary data folder and a made-up clock.
 - `StatusItemController` rebuilds the `NSMenu` from `MenuModel` each time the menu opens, so it never shows stale items.
-- `AppDelegate` connects them. Menu actions live in `AppDelegate+Actions.swift`, and sleep, wake and the lock screen in `AppDelegate+Session.swift`. `showOnboardingIfNeeded()` is the one place the install work adds its onboarding window.
+- `AppDelegate` connects them. Menu actions live in `AppDelegate+Actions.swift`, and sleep, wake and the lock screen in `AppDelegate+Session.swift`. `AppDelegate` opens the onboarding window at launch.
 - `GlobalHotKeys` registers shortcuts with Carbon's `RegisterEventHotKey`. `HotKeyCombo` (RecallCore) reads `"ctrl+opt+cmd+R"` and knows the key codes, so `config.json` is checked in tests.
 - `SessionWatcher` listens for sleep and wake (`NSWorkspace`) and for lock, screensaver and user switching. `AwayGate` (RecallKit) remembers why nobody is at the Mac, and `AwayAwareSource` wraps each recorder so it gets `isAway` while away, which stops it and saves what it holds. `control.json` is never touched for this, so unlocking cannot undo a pause you chose.
 - Sleep stops every source and wake starts them again. Starts and stops queue behind each other (`queueLifecycle`), so a quick sleep and wake cannot run them out of order.
@@ -356,9 +384,9 @@ The app keeps its state in plain values, and AppKit only draws them:
 - `RetentionJob` (RecallKit) deletes audio segments and video segments, with their frames and files, that ended before the cutoff. A segment that started before the cutoff but ends after it stays. It never deletes moments or transcripts. `recall retention run` runs the same job.
 - `app-status.json` gained `pausedUntil`, `hotKeys` and `retention`, all optional.
 
-### Milestone 2: Server and MCP
+### Server and MCP
 
-RecallServer answers other programs: a REST API and an MCP server. It has no outside dependencies; it uses Apple's Network framework and about 400 lines of HTTP code of its own, in `HTTP/`.
+RecallServer answers other programs: a REST API and an MCP server. It uses Apple's Network framework and about 400 lines of HTTP code of its own, in `HTTP/`, with no web library. Its only package dependency outside Recall is swift-embeddings, through RecallEmbeddings, because search can run the meaning model.
 
 ```
  curl, scripts                Claude Code / Claude Desktop
@@ -374,7 +402,7 @@ RecallServer answers other programs: a REST API and an MCP server. It has no out
       `-- /mcp --> MCPServer -+-----+
                    MCPTools   |
                               v
-                        RecallQueries  --> SearchProviding (KeywordSearch today)
+                        RecallQueries  --> SearchProviding (ServiceSearch -> SearchService)
                               |        --> RecallDatabase (moments, transcripts)
                               |        --> RecordingControl (POST /v1/control only)
                               `------> <data folder>/digests/<date>.md
@@ -384,11 +412,11 @@ RecallServer answers other programs: a REST API and an MCP server. It has no out
 - **HTTP.** `HTTPListener` wraps an `NWListener` whose local endpoint is pinned to `127.0.0.1`. `HTTPConnection` reads one request, sends one response and closes, so there is no keep-alive to get wrong. `HTTPRequestParser` accepts only `Content-Length` bodies up to 64 KiB and headers up to 16 KiB, and rejects duplicate `Host`, `Authorization`, `Origin` and `Content-Length` headers.
 - **Checks on every request.** `RequestGuard` runs before any endpoint. It refuses a `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding), any `Origin` not in `server.allowedOrigins` (web pages), and a missing or wrong token (401). It compares the token in constant time and reads the token file on each request, so `recall server rotate-token` applies at once.
 - **Token.** `ServerToken` keeps 32 random bytes as 64 hex characters in `<data folder>/server-token`, created 0600 under a hidden name and renamed into place.
-- **Search seam.** `SearchProviding` is the one thing the server needs from search. `KeywordSearch` uses the FTS5 indexes of `MomentStore` and `TranscriptStore` and takes turns between screen and audio hits, because their scores are not comparable. Meaning search plugs in its own provider through `LocalServer(context:control:searcher:)`.
+- **Search seam.** `SearchProviding` is the one thing the server needs from search. `ServiceSearch` is the real one: it runs the same `SearchService` as `recall search` and turns the server's request and result types into RecallKit's. Its first supported mode is the default, so `mode` defaults to `hybrid`. Until the meaning model is on disk, it offers only `hybrid` and `keyword`, hybrid runs as keyword with a note, and `mode=meaning` is a 400. The app passes a `ServiceSearch` that shares the indexer's engine to `LocalServer(context:control:searcher:)`. `recall server run` and `recall mcp` use `ServiceSearch.installed`, which uses a model only if it is already downloaded. `KeywordSearch` is a keyword-only provider that only the server tests use.
 - **MCP.** `MCPServer` is a small JSON-RPC 2.0 handler: `initialize`, `ping`, `tools/list`, `tools/call`, and notifications. `MCPStdio` reads one message per line from standard input and writes one reply per line. `POST /mcp` hands the body to the same `MCPServer` and answers with JSON (Streamable HTTP without server-sent events); a notification gets 202.
 - **Who runs it.** `LocalServer` is the app's `CaptureSource`. It starts the HTTP server only when `server.enabled` is true and shows the port or the start error as its status line. `recall server run` starts the same `HTTPServer` in a terminal, and `recall mcp` runs `MCPStdio`. Both CLI commands open the database with `openExisting`, so they never create one.
 
-### Milestone 2: Install and start at login
+### Install and start at login
 
 The scripts and app pieces that put Recall on a Mac and start it.
 
@@ -396,7 +424,7 @@ The scripts and app pieces that put Recall on a Mac and start it.
 - `scripts/uninstall.sh` quits the app, runs the bundled `recall login-item disable`, removes the app and the link, and deletes the data folder and Keychain keys only when asked. `RECALL_DATA_DIR` and `RECALL_KEYCHAIN_SERVICE` point it somewhere else, and `--dry-run` only prints.
 - `scripts/lib/app-process.sh` finds, quits and opens the Recall.app at one exact path. It matches the process by its binary path and quits it by process ID through `NSRunningApplication.terminate`, so a Recall running from another folder is never touched.
 - `LoginItem` (RecallKit) turns Start at login on and off through the `LoginItemService` protocol. `SystemLoginItemService` is the real one on `SMAppService.mainApp`; tests use a fake. Both the menu and `recall login-item` use it.
-- `LoginItemMenuItem.make()` (RecallApp) builds the "Start at login" menu item with its checkmark. The menu bar controls work places it in the menu.
+- `LoginItemMenuItem.make()` (RecallApp) builds the "Start at login" menu item with its checkmark.
 - The onboarding window is five small files in RecallApp. `OnboardingStep` turns a `PermissionReport` into one row per permission. `OnboardingRecord` decides whether the window opens and saves what was skipped in `onboarding.json`. `OnboardingModel` checks the permissions once a second while the window is open. `OnboardingView` is the SwiftUI layout, and `OnboardingWindow` opens and closes it. `AppDelegate` calls `OnboardingWindow.shared(for:).showIfNeeded()` once at launch.
 - The tests in `Tests/RecallAppTests/InstallScriptTests.swift` run both scripts with `/bin/bash` against a fake Recall.app in a temporary folder, with HOME, the data folder and a fake `security` command all inside it.
 

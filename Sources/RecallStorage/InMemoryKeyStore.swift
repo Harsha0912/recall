@@ -15,7 +15,9 @@ public final class InMemoryKeyStore: KeyStore {
         keys[name]
     }
 
-    public func writeKey(_ key: Data, named name: KeyName) throws {
+    public func addKey(_ key: Data, named name: KeyName) throws -> Bool {
+        guard keys[name] == nil else { return false }
         keys[name] = key
+        return true
     }
 }

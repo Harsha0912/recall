@@ -41,6 +41,10 @@ let package = Package(
             ]
         ),
 
+        // Keeps the two keys in the macOS Keychain. Its own module, so the
+        // storage code and its tests cannot reach the Keychain by accident.
+        .target(name: "RecallKeychain", dependencies: ["RecallStorage"]),
+
         // Reads what is on screen: app, window title, text, browser URL.
         // Milestone 2 adds the visual record, which saves through RecallStorage.
         .target(name: "RecallScreen", dependencies: ["RecallCore", "RecallStorage"]),
@@ -69,7 +73,8 @@ let package = Package(
         .target(
             name: "RecallKit",
             dependencies: [
-                "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio", "RecallEmbeddings",
+                "RecallCore", "RecallStorage", "RecallKeychain", "RecallScreen", "RecallAudio",
+                "RecallEmbeddings",
             ]
         ),
 
@@ -88,6 +93,7 @@ let package = Package(
                 "RecallServer",
                 "RecallAudio",
                 "RecallStorage",
+                "RecallKeychain",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -98,8 +104,25 @@ let package = Package(
             ]
         ),
 
+        // A small program the storage tests start several times at once, to
+        // race two processes on one data folder. Tests only: no product
+        // includes it, build-app.sh never copies it, and it cannot reach
+        // the Keychain because it does not depend on RecallKeychain.
+        .executableTarget(
+            name: "RecallTestHelper",
+            dependencies: ["RecallStorage", "RecallCore"],
+            path: "Tests/RecallTestHelper"
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
-        .testTarget(name: "RecallStorageTests", dependencies: ["RecallStorage", "RecallCore"]),
+        .testTarget(
+            name: "RecallKeychainTests",
+            dependencies: ["RecallKeychain", "RecallStorage"]
+        ),
+        .testTarget(
+            name: "RecallStorageTests",
+            dependencies: ["RecallStorage", "RecallCore", "RecallTestHelper"]
+        ),
         .testTarget(
             name: "RecallScreenTests",
             dependencies: ["RecallScreen", "RecallCore", "RecallStorage"]

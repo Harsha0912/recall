@@ -6,26 +6,29 @@ import Network
 /// One request per connection keeps the code simple, and local clients
 /// open a new connection in well under a millisecond.
 final class HTTPConnection: @unchecked Sendable {
-    /// A client that sends nothing for this long is dropped, so a stuck
-    /// program cannot hold connections open forever.
-    static let timeoutSeconds: TimeInterval = 10
-
     private let connection: NWConnection
+    private let timeouts: HTTPTimeouts
     private let handler: HTTPListener.Handler
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server.connection")
     // Only touched on `queue`.
     private var buffer = Data()
     private var finished = false
+    private var deadline: DispatchWorkItem?
 
-    init(connection: NWConnection, handler: @escaping HTTPListener.Handler) {
+    init(
+        connection: NWConnection,
+        timeouts: HTTPTimeouts,
+        handler: @escaping HTTPListener.Handler
+    ) {
         self.connection = connection
+        self.timeouts = timeouts
         self.handler = handler
     }
 
     func start() {
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + Self.timeoutSeconds) { [self] in
-            respond(.error(APIError(status: 408, code: "timeout", message: "Request timed out.")))
+        startDeadline(after: timeouts.read) {
+            .error(APIError(status: 408, code: "timeout", message: "Request timed out."))
         }
         receive()
     }
@@ -38,8 +41,19 @@ final class HTTPConnection: @unchecked Sendable {
             }
             switch HTTPRequestParser.parse(buffer) {
             case .complete(let request):
-                // A search may wait on the embedding model, so the answer
-                // is worked out off this queue and sent back on it.
+                // The request is in, so the read deadline is done. The
+                // handler gets its own, longer one: a search may wait on
+                // the embedding model. Its answer is worked out off this
+                // queue and sent back on it.
+                startDeadline(after: timeouts.handler) {
+                    .error(
+                        APIError(
+                            status: 503,
+                            code: "busy",
+                            message: "Recall took too long to answer. Try again shortly."
+                        )
+                    )
+                }
                 Task { [self] in
                     let response = await handler(request)
                     queue.async { self.respond(response) }
@@ -56,9 +70,22 @@ final class HTTPConnection: @unchecked Sendable {
         }
     }
 
+    /// Replaces any running deadline with one that sends `response` after
+    /// `seconds`, unless an answer went out first. Runs on `queue`.
+    private func startDeadline(
+        after seconds: TimeInterval,
+        _ response: @escaping () -> HTTPResponse
+    ) {
+        deadline?.cancel()
+        let item = DispatchWorkItem { [self] in respond(response()) }
+        deadline = item
+        queue.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
     private func respond(_ response: HTTPResponse) {
         guard !finished else { return }
         finished = true
+        deadline?.cancel()
         connection.send(
             content: response.serialized(),
             completion: .contentProcessed { [self] _ in connection.cancel() }
@@ -67,6 +94,7 @@ final class HTTPConnection: @unchecked Sendable {
 
     private func close() {
         finished = true
+        deadline?.cancel()
         connection.cancel()
     }
 }

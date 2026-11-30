@@ -25,6 +25,9 @@ public struct VideoRetention: Sendable {
         let deleted = try database.inTransaction {
             try database.video.deleteSegments(endedBefore: cutoff)
         }
+        // No text went, but the WAL still holds the old pages until a
+        // checkpoint. A reader in another process can delay it; that is fine.
+        _ = try? database.purgeDeletedContent(textDeleted: false)
         var firstError: Error?
         for segment in deleted {
             do {

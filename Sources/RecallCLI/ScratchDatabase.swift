@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 import RecallStorage
 
 /// The database `recall transcribe --chunk-seconds` saves into.

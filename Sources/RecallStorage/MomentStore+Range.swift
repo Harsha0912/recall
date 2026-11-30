@@ -6,16 +6,20 @@ extension MomentStore {
     ///
     /// A moment counts when it started before `end` and was last seen
     /// (`updatedAt`, or `timestamp` when it never grew) at or after `start`.
-    public func moments(from start: Date, to end: Date) throws -> [Moment] {
+    /// With `limit`, only the first that many are read, so a wide range
+    /// never loads all of history into memory.
+    public func moments(from start: Date, to end: Date, limit: Int? = nil) throws -> [Moment] {
         try database.locked {
             let statement = try database.prepare(
                 """
                 SELECT id, timestamp, app_name, bundle_id, window_title,
                        url, text, source, updated_at
-                FROM moments WHERE \(Self.overlapsSQL) ORDER BY timestamp
+                FROM moments WHERE \(Self.overlapsSQL) ORDER BY timestamp LIMIT ?3
                 """
             )
             try TimeRange.bind(start, end, to: statement)
+            // SQLite reads a negative LIMIT as "no limit".
+            try statement.bind(limit ?? -1, at: 3)
             var moments: [Moment] = []
             while try statement.step() {
                 moments.append(try Self.moment(from: statement))

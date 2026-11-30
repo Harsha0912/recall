@@ -10,11 +10,13 @@ final class HTTPListener: @unchecked Sendable {
     typealias Handler = @Sendable (HTTPRequest) async -> HTTPResponse
 
     private let handler: Handler
+    private let timeouts: HTTPTimeouts
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server")
     // Only touched on `queue`.
     private var listener: NWListener?
 
-    init(handler: @escaping Handler) {
+    init(timeouts: HTTPTimeouts = .standard, handler: @escaping Handler) {
+        self.timeouts = timeouts
         self.handler = handler
     }
 
@@ -35,8 +37,8 @@ final class HTTPListener: @unchecked Sendable {
     /// free port, which is what the tests do.
     func start(port: UInt16) async throws -> UInt16 {
         let listener = try NWListener(using: Self.parameters(port: port))
-        listener.newConnectionHandler = { [handler] connection in
-            HTTPConnection(connection: connection, handler: handler).start()
+        listener.newConnectionHandler = { [handler, timeouts] connection in
+            HTTPConnection(connection: connection, timeouts: timeouts, handler: handler).start()
         }
         return try await withCheckedThrowingContinuation { continuation in
             let reply = OnceReply(continuation)

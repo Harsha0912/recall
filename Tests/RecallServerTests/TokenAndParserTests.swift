@@ -75,3 +75,51 @@ func theParserRejectsWhatItDoesNotSupport(text: String) {
             == .invalid(status: 431, reason: "The request headers are too large.")
     )
 }
+
+@Test func processesCreatingTheTokenTogetherAllGetTheSavedOne() async throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-token-race-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let token = ServerToken(dataDirectory: folder)
+
+    let tokens = try await withThrowingTaskGroup(of: String.self) { group in
+        for _ in 0..<8 {
+            group.addTask {
+                try await withCheckedThrowingContinuation { continuation in
+                    DispatchQueue.global().async {
+                        continuation.resume(with: Result { try token.loadOrCreate() })
+                    }
+                }
+            }
+        }
+        return try await group.reduce(into: []) { $0.append($1) }
+    }
+
+    let saved = try #require(try token.read())
+    #expect(tokens == Array(repeating: saved, count: 8))
+}
+
+@Test func rotatingTogetherNeverFailsAndLeavesOneOfTheNewTokens() async throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-token-rotate-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let token = ServerToken(dataDirectory: folder)
+
+    let tokens = try await withThrowingTaskGroup(of: String.self) { group in
+        for _ in 0..<8 {
+            group.addTask {
+                try await withCheckedThrowingContinuation { continuation in
+                    DispatchQueue.global().async {
+                        continuation.resume(with: Result { try token.rotate() })
+                    }
+                }
+            }
+        }
+        return try await group.reduce(into: []) { $0.append($1) }
+    }
+
+    #expect(tokens.contains(try #require(try token.read())))
+    let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        .filter { $0.hasSuffix(".partial") }
+    #expect(leftovers.isEmpty)
+}

@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallKeychain
 import RecallStorage
 
 /// `recall audio record` and `recall audio export`: manual checks of audio

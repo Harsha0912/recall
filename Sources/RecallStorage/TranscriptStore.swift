@@ -39,13 +39,27 @@ public final class TranscriptStore: @unchecked Sendable {
     }
 
     /// Segments that overlap `start..<end`, oldest first.
-    public func segments(from start: Date, to end: Date) throws -> [TranscriptRecord] {
+    ///
+    /// `speaker` keeps only that speaker's segments (ignoring ASCII case).
+    /// With `limit`, only the first that many are read, so a wide range
+    /// never loads every segment into memory.
+    public func segments(
+        from start: Date,
+        to end: Date,
+        speaker: String? = nil,
+        limit: Int? = nil
+    ) throws -> [TranscriptRecord] {
         try database.locked {
             let statement = try database.prepare(
                 "SELECT \(Self.columns) FROM transcript_segments "
-                    + "WHERE \(TimeRange.overlapsSQL) ORDER BY started_at"
+                    + "WHERE \(TimeRange.overlapsSQL) "
+                    + "AND (?3 IS NULL OR speaker = ?3 COLLATE NOCASE) "
+                    + "ORDER BY started_at LIMIT ?4"
             )
             try TimeRange.bind(start, end, to: statement)
+            try statement.bind(speaker, at: 3)
+            // SQLite reads a negative LIMIT as "no limit".
+            try statement.bind(limit ?? -1, at: 4)
             var records: [TranscriptRecord] = []
             while try statement.step() {
                 records.append(try Self.record(from: statement))
