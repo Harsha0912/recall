@@ -153,6 +153,38 @@ func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {
     }
 }
 
+@Test(arguments: [
+    // Chrome
+    "Neuer Tab (anonym)",
+    "Nueva pestaña (Incógnito)",
+    "Nouvel onglet (Navigation privée)",
+    "新しいタブ（シークレット モード）",
+    "新标签页（无痕）",
+    "새 탭 (시크릿 모드)",
+    "Новая вкладка (инкогнито)",
+    // Firefox
+    "Neuer Tab — Privater Modus",
+    "Nuova scheda — Navigazione anonima",
+    "Nowa karta — Tryb prywatny",
+    "新しいタブ — プライベートブラウジング",
+    // Brave
+    "New Tab (Private)",
+    "Neuer Tab (Privat)",
+    "Nueva pestaña (Privado)",
+])
+func defaultsDetectTranslatedPrivateWindow(title: String) {
+    #expect(ExclusionList.defaults.isPrivateWindow(title: title))
+}
+
+@Test(arguments: [
+    "Privacy policy - Google Chrome",
+    "Datenschutz und anonyme Umfragen - Google Chrome",
+    "Private equity firms - Wikipedia - Mozilla Firefox",
+])
+func defaultsKeepOrdinaryWindowsWithPrivacyWords(title: String) {
+    #expect(!ExclusionList.defaults.isPrivateWindow(title: title))
+}
+
 @Test func userAddedHostIsBlocked() {
     var custom = ExclusionList.defaults
     custom.hosts.append("mycreditunion.org")
