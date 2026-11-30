@@ -88,7 +88,7 @@ public enum AudioPrivacySurvey {
         case nil: break
         }
         let unread =
-            reads.unreadable.contains(window.windowID) || (address == nil && window.isNormal)
+            reads.unreadable.contains(window.windowID) || (address == nil && window.mayShowAPage)
         guard unread else { return nil }
         return reads.trusted ? .unreadWindow(app: name) : .noAccessibility
     }

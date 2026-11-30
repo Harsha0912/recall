@@ -100,7 +100,7 @@ private let normalFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
         processID: 12,
         title: "",
         frame: normalFrame,
-        layer: 3
+        layer: 101
     )
     #expect(
         !privacy(chromeWindows: [docs, tooltip, raised], urls: [2: "https://docs.example.com"])
@@ -129,5 +129,29 @@ private let normalFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
     }
     #expect(
         privacy(chromeWindows: [docs], urls: [2: "https://docs.example.com"]).doubt == nil
+    )
+}
+
+@Test func anUnreadPictureInPictureOrPopupWindowSilencesTheBrowser() {
+    let pictureInPicture = ScreenWindow(
+        windowID: 3,
+        processID: 12,
+        title: "",
+        frame: CGRect(x: 900, y: 600, width: 400, height: 225),
+        layer: 3
+    )
+    #expect(
+        privacy(chromeWindows: [docs, pictureInPicture], urls: [2: "https://docs.example.com"])
+            .browserInDoubt
+    )
+    let smallPopup = ScreenWindow(
+        windowID: 4,
+        processID: 12,
+        title: "Sign in",
+        frame: CGRect(x: 10, y: 10, width: 90, height: 90)
+    )
+    #expect(
+        privacy(chromeWindows: [docs, smallPopup], urls: [2: "https://docs.example.com"])
+            .browserInDoubt
     )
 }

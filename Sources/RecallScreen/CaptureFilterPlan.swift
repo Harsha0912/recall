@@ -100,8 +100,11 @@ public struct ScreenWindow: Equatable, Sendable {
 
     static let normalMinimumSide: CGFloat = 100
 
-    var isNormal: Bool {
-        layer == 0 && frame.width >= Self.normalMinimumSide
+    static let floatingLayer = 3
+
+    var mayShowAPage: Bool {
+        guard title.isEmpty else { return true }
+        return (0...Self.floatingLayer).contains(layer) && frame.width >= Self.normalMinimumSide
             && frame.height >= Self.normalMinimumSide
     }
 }

@@ -968,6 +968,10 @@ A survey only sees the windows that exist when it runs. A private window opened 
 
 What is left: only new windows are watched, not title changes, because a title changes on every tab switch and page load and would drop sound around each one. A page in an existing window that goes to a blocked site and back between two surveys without opening a window is still kept. Without Accessibility nothing is watched, but then every browser window is unread and system audio is silenced anyway.
 
+### 2026-11-30: Unread picture in picture and popups count
+
+The sound rule judged an unread browser window by its title alone unless it was on layer 0 and at least 100 by 100 points. A picture-in-picture video floats on layer 3, and a sign-in popup can be smaller than 100 points, so a blocked site playing in either was heard. Now an unread browser window is in doubt when it has a title, or when it is on layer 0 to 3 and at least 100 by 100 points (`ScreenWindow.mayShowAPage`). Only untitled windows that are small or above the floating layer, such as tooltips and menus, are still cleared. The cost: playing picture in picture from any site silences system audio while the window cannot be read.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".
