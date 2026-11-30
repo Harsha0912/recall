@@ -16,6 +16,13 @@ import Testing
     #expect(DataDirectory.resolve(environment: [:]) == RecallConfig.defaultDataDirectory)
 }
 
+@Test func dataDirectoryBlankFlagFallsBackToEnvironment() {
+    let environment = ["RECALL_DATA_DIR": "/tmp/b"]
+    #expect(DataDirectory.resolve(flag: "", environment: environment).path == "/tmp/b")
+    #expect(DataDirectory.resolve(flag: "  ", environment: environment).path == "/tmp/b")
+    #expect(DataDirectory.resolve(flag: "", environment: [:]) == RecallConfig.defaultDataDirectory)
+}
+
 @Test func dataDirectoryExpandsTilde() {
     let url = DataDirectory.resolve(flag: "~/RecallTest", environment: [:])
     #expect(!url.path.contains("~"))
