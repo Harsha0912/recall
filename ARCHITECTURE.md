@@ -93,13 +93,13 @@ Reading the screen.
 - `TextWalker` walks the tree and collects visible text. It never reads a password field, drops repeated strings, and stops at the caps in `TextWalkLimits` (depth, element count, characters, time).
 - `BrowserURLReader` finds the page address in a browser window. It looks at the window's document, then, in one walk, for the web area inside it and the address bar. The walk stops after 2,000 elements or 200 ms. It needs no extra permission. When it finds no address, the reader skips the page text and the pipeline drops the snapshot.
 - `ChangeDetector` hashes the app, window title, URL and tidied text. When the hash matches the last saved snapshot, the pipeline can skip it.
-- `FrameSource` and `CapturedFrame` are an empty sketch for the visual record in milestone 2. Nothing implements them yet.
+- `FrameRecorder` keeps the visual record. "Milestone 2: Visual record" below describes it.
 
 To see the reader work on your own Mac, run `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`. It prints what it read from the front app and every open browser. Your terminal app needs the Accessibility permission (System Settings, Privacy & Security, Accessibility).
 
 ### RecallAudio (milestone 2)
 
-Audio capture and speech-to-text. For now it holds the `TranscriptionEngine` protocol and `chooseEngineTier`, which turns the user's setting and the Mac's tier into the engine to run.
+Audio capture and speech to text. `AudioRecorder` records the microphone and system audio, and `TranscriptionPipeline` turns each saved chunk into transcript rows. "Milestone 2: Audio capture" and "Milestone 2: Transcription and speaker labels" below describe them.
 
 ### RecallServer (milestone 2)
 
@@ -139,17 +139,26 @@ build/Recall.app/Contents/
 
 SQLCipher is a dynamic framework, so the script adds `@executable_path/../Frameworks` to both binaries' search paths with `install_name_tool`. Then it signs from the inside out: framework, CLI, app. With a real certificate it turns on the hardened runtime too. The top of the script explains why signing decides whether permissions survive a rebuild.
 
-## Planned: visual record
+SwiftPM also builds two resource bundles, one for swift-crypto and one for swift-transformers. The app ships neither, because nothing reads them at run time, and the script stops when a new one appears so someone checks. The comment above that loop in the script says why, and DECISIONS.md says how it was tested.
 
-Milestone 2 adds the exact pixels of a past moment beside the text (GitHub issue #22). Text stays the search source. The plan:
+## Milestone 2 in one picture
 
-- One ScreenCaptureKit stream per display. A frame is kept only when the screen changed.
-- Excluded apps and private windows are left out by `SCContentFilter`, so their pixels are never captured, not blurred afterwards.
-- Kept frames go into HEVC video segments of about 5 minutes, each encrypted with CryptoKit.
-- A `frames` table (schema version 3) maps a time to a segment file and an offset, and to the text moment captured at that time.
-- Pause and "delete the last 5, 15 or 60 minutes" delete the matching video too.
+Milestone 2 runs four recorders and two helpers inside the menu bar app. Each one is a `CaptureSource` in the `LiveSources` list, and all of them follow the same switches in `control.json`.
 
-What exists today is only room for it: the `FrameSource` protocol, the `frames` and `video_segments` tables, `VideoStore` and the `FrameRecorder` placeholder. DECISIONS.md has the reasoning.
+```
+ control.json  <-- recall pause / resume / call-mode / delete, the menu, POST /v1/control
+      |
+      v
+ LiveSources (RecallKit)
+   |-- Screen text     ScreenTextSource -> CapturePipeline -> moments
+   |-- Audio           AudioRecorder -> AudioSegmentSaver -> TranscriptionPipeline -> transcripts
+   |-- Visual record   FrameRecorder -> SegmentEncoder -> SegmentSaver -> video_segments, frames
+   |-- Transcription   status line only
+   |-- Local server    LocalServer -> ServiceSearch -> SearchService
+   `-- Meaning index   EmbeddingIndexer -> moment_embeddings, transcript_embeddings
+```
+
+"Delete the last N minutes" first asks every source to drop what it holds in memory (`discardBuffered()`), then `RecentDeleter` deletes the rows in one transaction and the files after. The vectors go with their rows (`ON DELETE CASCADE`). A delete from the menu calls the sources directly. `recall delete` runs in another process, so it writes a request into `control.json` and waits for the app to confirm in `app-status.json`.
 
 ## Swift words you will see
 
@@ -189,7 +198,7 @@ The pieces every milestone 2 area builds on. They exist so seven people can work
 - **One overlap rule.** Every store's "from, to" methods use `TimeRange`: a row with a start and an end overlaps `start..<end` when it starts before `end` and ends after `start`. A moment counts from its `timestamp` to its `updatedAt`.
 - **Encrypted media files.** `EncryptedFileStore` writes audio and video under `<data folder>/media/<kind>/<yyyy-mm-dd>/`, 0600 files in 0700 folders. The plaintext is cut into 1 MiB chunks, each sealed with AES-GCM and its own random nonce. Each seal also authenticates the file header, the chunk number and a "last chunk" flag, so moved, cut or swapped chunks fail to decrypt. The media key is a second random 256-bit key in the Keychain (account `media-key`), separate from the database key. `LazyMediaFiles` reads it the first time a recorder writes, so a launch that records no media never touches it. `MediaFolder` deletes files without needing the key.
 - **Switches.** `RecordingState` (RecallCore) holds `paused`, `callMode` and `visualRecordEnabled`. `RecordingControl` (RecallKit) keeps it in `control.json` and checks the file twice a second, so the app notices `recall pause` within about a second. A broken file reads as paused.
-- **Capture sources.** `CaptureSource` (RecallCore) is anything the app starts at launch and stops at quit. `LiveSources` hands every source the switches, starts them, follows changes and stops them in reverse order. A source that fails to start is reported and the others keep running. `AudioRecorder`, `TranscribingChunkHandler`, `FrameRecorder` and `LocalServer` are placeholders that do nothing yet; their areas fill them in inside their own modules.
+- **Capture sources.** `CaptureSource` (RecallCore) is anything the app starts at launch and stops at quit. `LiveSources` hands every source the switches, starts them, follows changes and stops them in reverse order. A source that fails to start is reported and the others keep running. Each area filled in its own source inside its own module. A source that holds audio or video in memory also implements `discardBuffered()`, which a delete calls first.
 - **Context.** Every recorder takes a `CaptureContext` (RecallStorage): the settings, the hardware tier, the database and the media files. Adding something a recorder needs means adding a field there, not changing the app's list.
 - **Deleting recent history.** `RecentDeleter` deletes the rows of every table in one transaction, then the encrypted files. A segment that only partly overlaps the range goes whole.
 - **Audio contracts.** `AudioChunk` is a finished piece of 16 kHz mono audio from one stream. The recorder hands each chunk to an `AudioChunkHandler`. `TranscriptionEngine.transcribe(samples:)` and `Diarizer.speakerTurns(samples:)` both take one chunk's samples and return times relative to the chunk. Both have `prepare()` to load the model once.

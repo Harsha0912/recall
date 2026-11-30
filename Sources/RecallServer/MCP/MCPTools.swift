@@ -60,11 +60,12 @@ struct MCPTools: Sendable {
     static let definitions: [JSONValue] = [
         tool(
             "search",
-            "Find moments of screen text and speech by words. Best matches first.",
+            "Find moments of screen text and speech by words and by meaning. Best matches first.",
             properties: [
-                "q": text("The words to look for. Every word must match."),
+                "q": text("What to look for, in words or as a question."),
                 "mode": choice(
-                    "keyword (the default) finds the exact words. meaning needs meaning search.",
+                    "hybrid (the default) mixes exact words and meaning. keyword finds only "
+                        + "the exact words. meaning finds related ideas once the model is ready.",
                     SearchMode.allCases.map(\.rawValue)
                 ),
                 "kind": choice("screen, audio, or all (the default).", ["screen", "audio", "all"]),

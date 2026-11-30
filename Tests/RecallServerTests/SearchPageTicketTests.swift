@@ -94,7 +94,7 @@ func aBadTicketGetsNoToken(body: String) async throws {
     let ticket = fragment.dropFirst("ticket=".count)
 
     let body = #"{"ticket": "\#(ticket)"}"#
-    let response = try RawHTTP.send(
+    let response = try await RawHTTP.send(
         "POST /v1/ui/session HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n"
             + "Origin: https://evil.example\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)",
         port: test.port
@@ -109,12 +109,12 @@ func aBadTicketGetsNoToken(body: String) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let mismatched = try RawHTTP.send(
+    let mismatched = try await RawHTTP.send(
         "GET /v1/apps HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n"
             + "Origin: http://localhost:\(test.port)\r\nAuthorization: Bearer \(test.token)\r\n\r\n",
         port: test.port
     )
-    let matched = try RawHTTP.send(
+    let matched = try await RawHTTP.send(
         "GET /v1/apps HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n"
             + "Origin: http://127.0.0.1:\(test.port)\r\nAuthorization: Bearer \(test.token)\r\n\r\n",
         port: test.port

@@ -8,7 +8,22 @@ enum RawHTTP {
         var code: Int32
     }
 
-    static func send(_ request: String, to address: String = "127.0.0.1", port: UInt16) throws
+    /// Runs on a GCD thread, not in the test's task. A blocking `recv` on
+    /// one of the few threads Swift concurrency shares between all tests
+    /// can starve the server under test on a small CI runner.
+    static func send(_ request: String, to address: String = "127.0.0.1", port: UInt16)
+        async throws -> String
+    {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(
+                    with: Result { try sendBlocking(request, to: address, port: port) }
+                )
+            }
+        }
+    }
+
+    private static func sendBlocking(_ request: String, to address: String, port: UInt16) throws
         -> String
     {
         let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)

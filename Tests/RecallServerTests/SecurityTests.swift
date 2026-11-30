@@ -26,11 +26,11 @@ import Testing
     }
     let request = "GET /v1/health HTTP/1.1\r\nHost: \(lan):\(test.port)\r\n\r\n"
 
-    #expect(throws: RawHTTP.ConnectFailed.self) {
-        try RawHTTP.send(request, to: lan, port: test.port)
+    await #expect(throws: RawHTTP.ConnectFailed.self) {
+        try await RawHTTP.send(request, to: lan, port: test.port)
     }
     // The same request on loopback works, so the refusal is the binding.
-    let loopback = try RawHTTP.send(
+    let loopback = try await RawHTTP.send(
         "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n\r\n",
         port: test.port
     )
@@ -45,7 +45,7 @@ func aForeignHostHeaderIsRefused(host: String) async throws {
         host.isEmpty
         ? "" : "Host: \(host.replacingOccurrences(of: "PORT", with: "\(test.port)"))\r\n"
 
-    let response = try RawHTTP.send(
+    let response = try await RawHTTP.send(
         "GET /v1/search?q=budget HTTP/1.1\r\n\(hostLine)Authorization: Bearer \(test.token)\r\n\r\n",
         port: test.port
     )
@@ -58,7 +58,7 @@ func aForeignHostHeaderIsRefused(host: String) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let response = try RawHTTP.send(
+    let response = try await RawHTTP.send(
         "GET /v1/health HTTP/1.1\r\nHost: localhost:\(test.port)\r\n\r\n",
         port: test.port
     )
@@ -70,7 +70,7 @@ func aForeignHostHeaderIsRefused(host: String) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let response = try RawHTTP.send(
+    let response = try await RawHTTP.send(
         "GET /v1/search?q=budget HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n"
             + "Origin: https://evil.example\r\nAuthorization: Bearer \(test.token)\r\n\r\n",
         port: test.port
@@ -86,8 +86,11 @@ func aForeignHostHeaderIsRefused(host: String) async throws {
     defer { test.stop() }
     let head = "Host: 127.0.0.1:\(test.port)\r\nOrigin: http://localhost:5173\r\n"
 
-    let preflight = try RawHTTP.send("OPTIONS /v1/search HTTP/1.1\r\n\(head)\r\n", port: test.port)
-    let search = try RawHTTP.send(
+    let preflight = try await RawHTTP.send(
+        "OPTIONS /v1/search HTTP/1.1\r\n\(head)\r\n",
+        port: test.port
+    )
+    let search = try await RawHTTP.send(
         "GET /v1/search?q=budget HTTP/1.1\r\n\(head)Authorization: Bearer \(test.token)\r\n\r\n",
         port: test.port
     )

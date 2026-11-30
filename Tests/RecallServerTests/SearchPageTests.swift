@@ -139,7 +139,7 @@ func onlyThePageFilesCanBeFetched(path: String) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let response = try RawHTTP.send(
+    let response = try await RawHTTP.send(
         "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n\r\n",
         port: test.port
     )
