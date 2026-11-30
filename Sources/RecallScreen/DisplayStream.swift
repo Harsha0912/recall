@@ -39,10 +39,10 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         try? await stream.stopCapture()
     }
 
-    /// Swaps in a new filter without restarting the stream. It returns
-    /// right away; ScreenCaptureKit applies the filter on its own queue.
-    func update(_ filter: SCContentFilter) {
-        stream.updateContentFilter(filter) { _ in }
+    /// Swaps in a new filter without restarting the stream, and returns
+    /// once ScreenCaptureKit has it in place.
+    func update(_ filter: SCContentFilter) async {
+        try? await stream.updateContentFilter(filter)
     }
 
     func stream(

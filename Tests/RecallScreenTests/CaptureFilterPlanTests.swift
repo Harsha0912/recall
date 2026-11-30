@@ -1,6 +1,7 @@
 import RecallCore
-import RecallScreen
 import Testing
+
+@testable import RecallScreen
 
 private let apps = [
     ScreenApp(processID: 10, bundleID: "com.apple.Notes"),
@@ -33,9 +34,40 @@ private let windows = [
         apps: apps,
         windows: windows,
         exclusions: .defaults,
-        ownProcessID: 13
+        ownProcessID: 13,
+        browserURLs: [102: "https://github.com/Harsha0912/recall", 103: "https://example.com"]
     )
     #expect(plan.exceptedWindowIDs == [103])
+    #expect(plan.clearedBrowserWindows == [102: "Recall - GitHub"])
+}
+
+/// A browser window stays in the video only when its address was read and
+/// the site is allowed, whether or not it is the front window.
+@Test func browserWindowsStayOnlyWithAnAllowedAddress() {
+    var exclusions = ExclusionList.defaults
+    exclusions.hosts.append("127.0.0.1")
+    let chrome = [
+        ScreenWindow(windowID: 200, processID: 12, title: "Docs"),
+        ScreenWindow(windowID: 201, processID: 12, title: "Local page"),
+        ScreenWindow(windowID: 202, processID: 12, title: "Settings"),
+        ScreenWindow(windowID: 203, processID: 12, title: "Docs", isOnScreen: false),
+    ]
+    let plan = CaptureFilterPlan.make(
+        apps: apps,
+        windows: chrome,
+        exclusions: exclusions,
+        ownProcessID: 13,
+        browserURLs: [
+            200: "https://docs.example.com",
+            201: "http://127.0.0.1:8765/magenta.html",
+            // 202: no address could be read.
+            203: "https://docs.example.com",
+        ]
+    )
+    #expect(plan.includedProcessIDs.contains(12))
+    #expect(plan.exceptedWindowIDs == [201, 202, 203])
+    #expect(plan.clearedBrowserWindows == [200: "Docs"])
+    #expect(plan.browserProcessIDs == [12])
 }
 
 @Test func userExclusionsFromConfigAreLeftOutToo() {
