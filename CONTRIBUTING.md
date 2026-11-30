@@ -7,7 +7,7 @@ Two people work on Recall: Harsha and his sister ([@kanjali17](https://github.co
 - Every change gets its own branch and its own pull request. Never commit straight to `main`.
 - Keep pull requests small. One idea per PR. If the description needs the word "also", it is probably two PRs.
 - The other person reviews. Harsha reviews kanjali17's PRs and kanjali17 reviews Harsha's. Reviewing is how you learn the parts of the code you did not write, so ask questions in the review, even ones that feel basic.
-- The author merges after approval and green CI.
+- Either of us (Harsha or kanjali17) can merge a pull request once CI passes and the other person, or a review you asked for, has looked at it. kanjali17 does not need Harsha's approval to merge her own reviewed work.
 - When a PR depends on another open PR, branch from that PR's branch and set it as the base. CI runs on these stacked PRs too.
 
 ## Run it locally
@@ -17,6 +17,7 @@ You need an Apple Silicon Mac with Xcode 26 or newer. The package needs Swift 6.
 ```sh
 swift build                                                        # compile everything
 swift format lint --strict --recursive Sources Tests Package.swift # check style
+scripts/check-no-comments.sh                                       # check for code comments
 swift test                                                         # run the tests
 RECALL_SIGN_IDENTITY=- scripts/build-app.sh                        # build Recall.app, signed ad hoc
 ```
@@ -27,7 +28,7 @@ If lint complains, this fixes most problems for you:
 swift format format --in-place --recursive Sources Tests Package.swift
 ```
 
-Run all four before you push. CI (`.github/workflows/ci.yml`) runs the same four steps on every pull request, in this order: Build, Lint, Test, and Build Recall.app. A PR cannot merge until they pass. The last step checks that the app bundle assembles and passes code signature checks. CI has no certificate, so it signs ad hoc with `RECALL_SIGN_IDENTITY=-`.
+Run all five before you push. CI (`.github/workflows/ci.yml`) runs the same five steps on every pull request, in this order: Build, Lint, No comments, Test, and Build Recall.app. A PR cannot merge until they pass. The last step checks that the app bundle assembles and passes code signature checks. CI has no certificate, so it signs ad hoc with `RECALL_SIGN_IDENTITY=-`.
 
 `swift test` never touches the Keychain or your real data. Tests use in-memory keys and temporary folders.
 
@@ -70,9 +71,26 @@ Add a screenshot for anything you can see in the menu bar. Keep the description 
 
 - Small files with one main type each.
 - Names that say what a thing is. `captureInterval`, not `ci`.
-- A short doc comment on each type that says why it exists. Skip comments that only repeat the code.
+- No code comments. See the next section.
 - No clever tricks. If you had to think hard to write it, rewrite it so the next person does not have to think hard to read it.
 - Write docs in plain words. Sentence-case headings, active voice, no em dashes.
+
+## No code comments
+
+The code has no comments at all. Good names and tests should tell you what the code does. When you want to explain why, write it down where everyone looks first:
+
+- How a part works goes in ARCHITECTURE.md.
+- Why we chose something goes in DECISIONS.md, as a dated entry.
+
+A few lines stay because a tool needs them: the `#!` line at the top of a script, `// swift-tools-version` in Package.swift, `// swift-format-ignore` lines, and `# shellcheck` lines. Text inside strings is fine too, like a URL with `//` or a colour like `#fff`.
+
+To check your branch, run:
+
+```sh
+scripts/check-no-comments.sh
+```
+
+It prints the file and line of every comment it finds. CI runs it too. `scripts/check-no-comments.sh --self-test` shows the cases it is meant to catch and the ones it must leave alone.
 
 ## Decisions
 

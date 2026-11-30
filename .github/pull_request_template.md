@@ -13,12 +13,14 @@
 ```sh
 swift build
 swift format lint --strict --recursive Sources Tests Package.swift
+scripts/check-no-comments.sh
 swift test
 ```
 
 ## Checklist
 
 - [ ] Build, lint and tests pass on my Mac
+- [ ] No code comments: `scripts/check-no-comments.sh` passes, and any "why" went into ARCHITECTURE.md or DECISIONS.md
 - [ ] New logic has a test
 - [ ] DECISIONS.md has an entry if I made a choice someone might ask "why?" about
 - [ ] Docs updated if behavior changed
