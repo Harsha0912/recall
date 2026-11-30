@@ -132,3 +132,36 @@ private func holdingRecorder(
     let saved = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
     #expect(saved.isEmpty)
 }
+
+/// The privacy answer is taken when a frame is captured. A frame captured
+/// while a private window was in front is dropped even if the user has
+/// switched away by the time the recorder gets to it.
+@Test func thePrivacyCheckUsesTheMomentOfCapture() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let gate = EncoderGate()
+    let frontWindow = FakeFrontWindow()
+    let frames = FrameRecorder(
+        context: test.context,
+        source: source,
+        frontWindow: frontWindow,
+        segmentDuration: 300,
+        now: { moment(0) },
+        makeEncoder: { HoldingEncoder(width: $0, height: $1, gate: gate) }
+    )
+    try await frames.start()
+
+    // The first frame keeps the recorder busy in the encoder.
+    await source.send(squareFrame(x: 0, at: 1))
+    try await waitUntil { gate.isHolding }
+    frontWindow.set(.privateWindow)
+    await source.send(squareFrame(x: 100, at: 2))
+    frontWindow.set(nil)
+    gate.open()
+    try await waitUntil { await frames.frameCounts().seen == 2 }
+    await frames.stop()
+
+    let counts = await frames.frameCounts()
+    #expect(counts.droppedForPrivacy == 1)
+    #expect(counts.kept == 1)
+}

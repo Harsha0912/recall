@@ -1,11 +1,16 @@
 import Foundation
 
 extension FrameRecorder {
-    /// One frame from the source, in order: change check, privacy check,
-    /// then into the display's open segment.
-    func handle(_ frame: ScreenFrame) async {
+    /// One frame from the source, in order: privacy (decided when it was
+    /// captured), change check, then into the display's open segment.
+    func handle(_ checked: CheckedFrame) async {
+        let frame = checked.frame
         counts.seen += 1
         guard frame.capturedAt > discardedUntil else { return }
+        if checked.blockedBy != nil {
+            counts.droppedForPrivacy += 1
+            return
+        }
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
             lastFailure = "unexpected pixel format"
             return
@@ -13,12 +18,6 @@ extension FrameRecorder {
         guard keeper.shouldKeep(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
         else {
             counts.countSkipped(keeper.changedFraction(thumbnail, displayID: frame.displayID))
-            return
-        }
-        // Asked only for frames we would keep, because it reads the front
-        // window through Accessibility.
-        if frontWindow.blockingReason() != nil {
-            counts.droppedForPrivacy += 1
             return
         }
         let discardsBefore = discardCount

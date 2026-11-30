@@ -57,7 +57,7 @@ public actor FrameRecorder: CaptureSource {
     var state = RecordingState()
     var started = false
     var capturing = false
-    var continuation: AsyncStream<ScreenFrame>.Continuation?
+    var continuation: AsyncStream<CheckedFrame>.Continuation?
     var consumer: Task<Void, Never>?
     var lastChange: Task<Void, Never>?
     /// Goes up on every start, so a stop reported by an older start is

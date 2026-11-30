@@ -105,9 +105,7 @@ private func name(_ source: any CaptureSource) -> String { source.name }
 
     await frames.handle(squareFrame(x: 0, at: 0))
     await frames.handle(squareFrame(x: 0, at: 1))
-    frontWindow.set(.privateWindow)
-    await frames.handle(squareFrame(x: 150, at: 2))
-    frontWindow.set(nil)
+    await frames.handle(squareFrame(x: 150, at: 2), blockedBy: .privateWindow)
     await frames.handle(squareFrame(x: 150, at: 3))
 
     let counts = await frames.frameCounts()

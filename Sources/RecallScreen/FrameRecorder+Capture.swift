@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 
 // Starting and stopping the frame source to match the switches, and
 // starting it again when it stops by itself.
@@ -43,7 +44,7 @@ extension FrameRecorder {
         captureCount += 1
         let current = captureCount
         let (frames, continuation) = AsyncStream.makeStream(
-            of: ScreenFrame.self,
+            of: CheckedFrame.self,
             // If saving falls behind, drop old frames instead of holding
             // ScreenCaptureKit's buffers.
             bufferingPolicy: .bufferingNewest(2)
@@ -53,10 +54,20 @@ extension FrameRecorder {
             maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
             exclusions: context.config.exclusions
         )
+        let frontWindow = self.frontWindow
         do {
             try await source.start(
                 settings: settings,
-                onFrame: { continuation.yield($0) },
+                // The privacy check runs here, when the frame is captured,
+                // not later when it is handled: by then the user may have
+                // switched away from a blocked site. It reads the front
+                // window through Accessibility, a few milliseconds, for each
+                // changed frame (at most one or two a second per display).
+                onFrame: { frame in
+                    continuation.yield(
+                        CheckedFrame(frame: frame, blockedBy: frontWindow.blockingReason())
+                    )
+                },
                 onStop: { [weak self] reason in
                     Task { await self?.sourceStopped(reason, capture: current) }
                 }
@@ -125,4 +136,11 @@ struct RestartTiming: Sendable {
         let doublings = Double(max(0, min(failures - 1, 10)))
         return min(longest, first * pow(2, doublings))
     }
+}
+
+/// A captured frame, with the privacy answer at the time it was captured.
+struct CheckedFrame: Sendable {
+    var frame: ScreenFrame
+    /// Why the front window must not be recorded, or nil.
+    var blockedBy: ExclusionReason?
 }

@@ -35,7 +35,7 @@ public enum VisualSpike {
             drawingSeconds += ProcessUsage.threadCPUSeconds() - drawStart
             clock.time = frame.capturedAt
             let handleStart = Date()
-            await recorder.handle(frame)
+            await recorder.handle(CheckedFrame(frame: frame, blockedBy: nil))
             frameMilliseconds.append(Date().timeIntervalSince(handleStart) * 1_000)
         }
         let end = start.addingTimeInterval(minutes * 60)
