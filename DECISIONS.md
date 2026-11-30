@@ -972,6 +972,10 @@ What is left: only new windows are watched, not title changes, because a title c
 
 The sound rule judged an unread browser window by its title alone unless it was on layer 0 and at least 100 by 100 points. A picture-in-picture video floats on layer 3, and a sign-in popup can be smaller than 100 points, so a blocked site playing in either was heard. Now an unread browser window is in doubt when it has a title, or when it is on layer 0 to 3 and at least 100 by 100 points (`ScreenWindow.mayShowAPage`). Only untitled windows that are small or above the floating layer, such as tooltips and menus, are still cleared. The cost: playing picture in picture from any site silences system audio while the window cannot be read.
 
+### 2026-11-30: A privacy survey has 5 seconds
+
+A survey that threw returned without a word, and one that hung (a ScreenCaptureKit list or an Accessibility read that never answered) held the one-at-a-time survey line forever. Either way held audio aged out of the 10-second hold while the status said "recording". Now every survey, the first one at start included, runs against a 5-second deadline (`SurveyDeadline`). A survey that throws or runs out of time drops what is held and sets the status to "silenced: the privacy check failed" or "silenced: the privacy check did not finish" until a survey succeeds. A hung survey's task is cancelled and left behind, so the next survey can run. At start, a failed or late survey fails the start like any other error. Tests drive the deadline with a timer they fire themselves, so no test sleeps.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

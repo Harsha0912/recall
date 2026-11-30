@@ -33,6 +33,63 @@ final class FakeSurvey: @unchecked Sendable {
     func current() -> AudioSilence {
         lock.withLock { silence }
     }
+
+    private var hanging = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func hang() {
+        lock.withLock { hanging = true }
+    }
+
+    func stopHanging() {
+        let resumed = lock.withLock {
+            defer {
+                hanging = false
+                waiting = []
+            }
+            return waiting
+        }
+        resumed.forEach { $0.resume() }
+    }
+
+    func answer() async -> AudioSilence {
+        await withCheckedContinuation { continuation in
+            let hangs = lock.withLock {
+                if hanging { waiting.append(continuation) }
+                return hanging
+            }
+            if !hangs { continuation.resume() }
+        }
+        return current()
+    }
+}
+
+final class TestTimer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var firesAtOnce = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func setFiresAtOnce(_ value: Bool) {
+        lock.withLock { firesAtOnce = value }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let now = lock.withLock {
+                if !firesAtOnce { waiting.append(continuation) }
+                return firesAtOnce
+            }
+            if now { continuation.resume() }
+        }
+    }
+
+    func releaseAll() {
+        let resumed = lock.withLock {
+            defer { waiting = [] }
+            return waiting
+        }
+        resumed.forEach { $0.resume() }
+    }
 }
 
 final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
@@ -43,6 +100,11 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     private var onStop: (@Sendable (String) -> Void)?
     private(set) var startCount = 0
     private(set) var filters: [SystemAudioFilter] = []
+    private var listingFails = false
+
+    func setListingFails(_ value: Bool) {
+        lock.withLock { listingFails = value }
+    }
 
     init(apps: [ListedApp]) {
         self.apps = apps
@@ -59,7 +121,10 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     func permission() -> AudioPermission { .granted }
 
     func listedApps() async throws -> [ListedApp] {
-        lock.withLock { apps }
+        try lock.withLock {
+            if listingFails { throw CocoaError(.featureUnsupported) }
+            return apps
+        }
     }
 
     func start(

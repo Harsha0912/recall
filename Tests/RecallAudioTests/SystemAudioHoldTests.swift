@@ -15,6 +15,7 @@ struct SystemAudioRig {
     let source: FakeSystemAudioSource
     let input: SystemAudioInput
     let windowEvents: FakeWindowEvents
+    let timer: TestTimer
     let handler: CollectingHandler
     let recorder: AudioRecorder
     let mic: FakeAudioInput?
@@ -27,13 +28,16 @@ struct SystemAudioRig {
         let source = FakeSystemAudioSource(apps: [callApp])
         let windowEvents = FakeWindowEvents()
         self.windowEvents = windowEvents
+        let timer = TestTimer()
+        self.timer = timer
         input = SystemAudioInput(
-            silencedApps: { survey.current() },
+            silencedApps: { await survey.answer() },
             source: source,
             windowEvents: windowEvents,
             runningBundleIDs: { source.bundleIDs },
             clock: { clock.now },
-            refreshInterval: nil
+            refreshInterval: nil,
+            deadline: SurveyDeadline(sleep: { _ in await timer.wait() })
         )
         self.clock = clock
         self.survey = survey
@@ -71,6 +75,8 @@ struct SystemAudioRig {
     }
 
     func finish() async -> [AudioChunk] {
+        survey.stopHanging()
+        timer.releaseAll()
         await recorder.stop()
         await recorder.waitForChunkHandler()
         return handler.chunks.filter { $0.stream == .system }
@@ -252,5 +258,36 @@ private let perSecond = AudioChunk.transcriptionSampleRate
     let chunks = await rig.finish()
     #expect(count(of: callLevel, in: chunks) == perSecond)
     #expect(count(of: playerLevel, in: chunks) == 0)
+    #expect(count(of: 0.3, in: chunks) == 2 * perSecond)
+}
+
+@Test func aSurveyThatHangsOrFailsDropsTheHoldAndSaysSo() async throws {
+    let rig = try SystemAudioRig()
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.play([callApp.processID: callLevel], seconds: 2, from: rig.at(0))
+    rig.survey.hang()
+    rig.timer.setFiresAtOnce(true)
+    await rig.survey(at: 2)
+    #expect(rig.input.heldSeconds == 0)
+    #expect(rig.input.statusNote() == "silenced: the privacy check did not finish")
+    #expect(await rig.recorder.statusLine().contains("the privacy check did not finish"))
+
+    rig.survey.stopHanging()
+    rig.timer.setFiresAtOnce(false)
+    rig.source.setListingFails(true)
+    rig.source.play([callApp.processID: callLevel], seconds: 2, from: rig.at(2))
+    await rig.survey(at: 4)
+    #expect(rig.input.heldSeconds == 0)
+    #expect(rig.input.statusNote() == "silenced: the privacy check failed")
+
+    rig.source.setListingFails(false)
+    rig.source.play([callApp.processID: 0.3], seconds: 2, from: rig.at(4))
+    await rig.survey(at: 6)
+    #expect(rig.input.statusNote() == nil)
+
+    let chunks = await rig.finish()
+    #expect(count(of: callLevel, in: chunks) == 0)
     #expect(count(of: 0.3, in: chunks) == 2 * perSecond)
 }

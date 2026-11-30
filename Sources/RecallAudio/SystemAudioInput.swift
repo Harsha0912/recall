@@ -10,6 +10,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let clock: @Sendable () -> Date
     let refreshInterval: Duration?
     let windowEvents: (any WindowEventWatch)?
+    let deadline: SurveyDeadline
     var windowEventTimes: [Date] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var filter: SystemAudioFilter?
@@ -29,7 +30,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         },
         clock: @escaping @Sendable () -> Date = { Date() },
-        refreshInterval: Duration? = .seconds(2)
+        refreshInterval: Duration? = .seconds(2),
+        deadline: SurveyDeadline = SurveyDeadline()
     ) {
         self.silencedApps = silencedApps
         self.source = source
@@ -37,6 +39,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.clock = clock
         self.refreshInterval = refreshInterval
         self.windowEvents = windowEvents
+        self.deadline = deadline
     }
 
     func statusNote() -> String? {
@@ -53,10 +56,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     ) async throws {
         await stop()
         let surveyedAt = clock()
-        let apps = try await source.listedApps()
-        let filter = await filter(for: apps)
+        let (filter, note) = try await surveyedFilter().get()
         let current = lock.withLock {
             session += 1
+            self.note = note
             self.onSamples = onSamples
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
