@@ -444,6 +444,8 @@ Pause means "stop recording now", so the chunk in progress and the chunks waitin
 
 ### 2026-11-29: discardBufferedAudio() exists, but the delete path does not call it yet
 
+Superseded at integration: every delete now calls `discardBuffered()` first. See "Milestone 2: Integration".
+
 "Delete the last N minutes" must not leave audio in memory that later becomes a clip or a transcript. `AudioRecorder.discardBufferedAudio()` drops the open chunks, audio still on its way from the device, and the chunks waiting for the handler, and keeps recording. The shared contracts give no clean place to call it: `RecentDeleter` knows only the database and the media folder, and `recall delete` runs in a different process from the app. The hook it needs is a `discardBuffered()` on `CaptureSource` that `LiveSources` calls after an in-app delete, plus a request in `control.json` (for example a "discard before" time) so a delete from the CLI reaches the app. Until then, `recall pause` before deleting does the same job. The chunk the handler is working on at that moment still finishes.
 
 ### 2026-11-29: Retries are slow on purpose
@@ -732,6 +734,8 @@ Screenpipe uses 3030, so 3939 avoids a clash for people who run both. When the p
 
 ### 2026-11-29: Keyword search behind SearchProviding until meaning search merges
 
+Superseded at integration: the app, `recall server run` and `recall mcp` pass `ServiceSearch`, which runs `SearchService`. `KeywordSearch` is left for the server tests. See "Milestone 2: Integration".
+
 `/v1/search` and the `search` tool call a `SearchProviding`. Today that is `KeywordSearch`, which uses the existing FTS5 search of `MomentStore` and `TranscriptStore`. The meaning search work is building a `SearchService` on a sibling branch. After both merge, it conforms to `SearchProviding` (adding `meaning` to `supportedModes`) and the app passes it to `LocalServer(context:control:searcher:)`; the REST and MCP code stays the same. Until then `mode=meaning` is a 400 that says it is not available yet. Screen and audio hits take turns in the results, because the two indexes score separately and their scores cannot be compared.
 
 ### 2026-11-29: Limits are capped, unknown parameters are errors
@@ -791,3 +795,28 @@ It deletes history only after someone types `yes`, or with `--delete-data`. With
 ### 2026-11-28: Script tests run inside swift test
 
 The install and uninstall tests are Swift tests that run the scripts with `/bin/bash`, the old bash 3.2 every Mac has. CI runs them with no workflow change, and they catch bash 4 features that would fail on a stock Mac. Each test gets its own folder with HOME, the data folder, the install folder and a fake `security` command inside it. shellcheck runs when it is installed and is skipped otherwise, because CI must not download tools.
+
+## Milestone 2: Integration
+
+### 2026-11-29: SwiftPM resource bundles stay out of Recall.app
+
+SwiftPM builds `swift-crypto_Crypto.bundle` (a privacy manifest) and `swift-transformers_Hub.bundle` (fallback tokenizer settings). The code SwiftPM generates looks for a bundle next to `Recall.app/Contents`, at the bundle root, then at the absolute `.build` path of the machine that built it, and stops the program when both are missing. A file at the bundle root breaks the code signature, so there is no good place to ship one.
+
+Neither is read at run time. No swift-crypto code loads its bundle. swift-transformers reads its fallback only when a model's `tokenizer_config.json` has no `tokenizer_class`, and both pinned embedding models have one, pinned by SHA-256. To test it, I copied the signed Recall.app to a temp folder, moved both bundles out of `.build` so the absolute path failed too, and ran the copy with a throwaway data folder and Keychain service. The app indexed screen text and transcripts with bge-small-en-v1.5, transcribed system audio with FluidAudio Parakeet and diarized it, and `recall search` from the copied bundle ran hybrid and meaning searches. So `scripts/build-app.sh` ships no bundle and stops the build when a new one appears, so a person checks it before it ships.
+
+### 2026-11-29: Every delete drops what the recorders hold in memory first
+
+`CaptureSource.discardBuffered()` defaults to doing nothing. `AudioRecorder` drops its open chunks, the chunks waiting for transcription and the transcription workers' open stretches. `FrameRecorder` drops its open video segments. `ScreenTextSource` forgets the last snapshot, so the next tick saves a fresh moment. The menu's delete calls `LiveSources.discardBuffered()` and then `RecentDeleter`. `recall delete` runs in another process, so it writes `discardBuffersRequestedAt` into `control.json` and waits up to 3 seconds for the app to write the same time back as `buffersDiscardedAt` in `app-status.json`. Without an answer it deletes anyway and tells you to pause first. The server has no delete endpoint: MCP and REST only read, apart from pause and call mode.
+
+### 2026-11-29: The offline speaker relabel pass runs on the heavy tier only
+
+`TierDefaults.relabelsSpeakers` is off for light. The pass peaked at 1,177 MB on the M5 Max for a 10-minute stretch, against 356 MB without it. On an 8 GB Air that is too much for a background helper, and the live names are good enough to read. Nobody has measured the Air yet, so this is a guess on the safe side.
+
+### 2026-11-29: The mic path is proven with a WAV file, not the microphone
+
+Recall.app has no Microphone permission on the integration Mac, and nobody may click that dialog for it. `recordedAudioGoesFromTheMicPathToASearchableTranscript` feeds a recorded WAV file through a fake microphone input into the real `AudioRecorder`, chunker, encrypted saver and `TranscriptionPipeline`, with a scripted engine in place of Parakeet. It checks that the transcript row points at the saved audio segment and that FTS finds it. System audio, which uses the same recorder with a different input, was proven live in the app.
+
+### 2026-11-29: A hidden video segment length for test runs
+
+`RECALL_VIDEO_SEGMENT_SECONDS` shortens the 5-minute video segment, so a test run saves a segment in 30 seconds instead of 5 minutes. It is read only from the environment and not from `config.json`, because nobody should run short segments for real: each segment has a fixed cost in keyframes and rows.
+

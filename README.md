@@ -6,9 +6,9 @@ It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/sc
 
 ## Status
 
-Early. Milestone 1 works end to end on screen text: a menu bar app reads the front window through Accessibility, skips excluded apps and private windows, masks secrets, saves to an encrypted database, and `recall search` finds it again. The menu is bare and there is no search window yet.
+Early. Milestone 1 records screen text: a menu bar app reads the front window through Accessibility, skips excluded apps and private windows, masks secrets, saves to an encrypted database, and `recall search` finds it again.
 
-Milestone 2 adds audio, transcription and a local API.
+Milestone 2 adds the rest: a visual record of the screen, microphone and call audio turned into text with speaker names, search by meaning, menu bar controls, a local REST and MCP server, and install scripts. Each area has its own section under "Milestone 2" below. There is no search window yet; search runs in a terminal or through the server.
 
 ## Build from source
 
@@ -84,11 +84,17 @@ Run `recall config show` to see the full list in effect. If the file has a typo 
 
 ## Pause recording
 
-Run `recall pause`. The app stops capturing within about two seconds, and `recall resume` starts it again. Quitting Recall from its menu also stops everything. See "Milestone 2: Shared contracts" below for the other switches.
+Click the menu bar icon and pick "Pause recording", or press Control-Option-Command-R in any app, or run `recall pause`. Screen text, audio and the visual record all stop within about a second. "Resume recording", the same shortcut or `recall resume` starts them again. The menu also has "Pause for 15 minutes" and "Pause for 1 hour". Quitting Recall from its menu stops everything too.
 
 ## Where your data lives
 
-Everything is in `~/Recall/recall.db`, a SQLCipher database. Every page of the file is encrypted with a random 256-bit key. The key is in your login Keychain as "Recall database key" (service `io.github.harsha0912.recall`, account `database-key`). Nothing is sent anywhere. The folder is readable by you only, and so are the database files.
+Everything is in `~/Recall`, readable by you only:
+
+- `recall.db` is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key. The key is in your login Keychain as "Recall database key" (service `io.github.harsha0912.recall`, account `database-key`).
+- `media/audio` and `media/video` hold the recordings, encrypted with a second key ("Recall media key", account `media-key`).
+- `config.json` is your settings, `control.json` the pause and call mode switches, `app-status.json` what the app last reported, and `server-token` the local server's token.
+
+Nothing is sent anywhere. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed.
 
 One catch about backups: the login keychain is an ordinary file, and Time Machine backs it up, encrypted with your login password. So a Time Machine backup holds both `recall.db` and its key, and someone with the backup and your login password could read your history.
 
@@ -100,11 +106,15 @@ To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI
 
 ## Uninstall
 
+Run `scripts/uninstall.sh`. "Milestone 2: Install and start at login" below explains its options. To do it by hand:
+
 1. Quit Recall from its menu.
-2. Delete `build/Recall.app`, or wherever you moved it, and the `recall` link if you made one.
-3. Delete your history: `rm -rf ~/Recall`.
-4. Delete the key: open Keychain Access, search for "Recall database key", and delete it. Or run `security delete-generic-password -s io.github.harsha0912.recall -a database-key`. Without the key, an old database can never be opened again, so delete both together.
-5. In System Settings, Privacy & Security, Accessibility, select Recall and click the minus button.
+2. Run `recall login-item disable` if you turned on Start at login.
+3. Delete Recall.app and the `recall` link.
+4. Delete your history: `rm -rf ~/Recall`.
+5. Delete both keys: `security delete-generic-password -s io.github.harsha0912.recall -a database-key` and the same with `-a media-key`. Without the keys, old files can never be opened again, so delete them together with the folder.
+6. Delete the downloaded models if you like: `~/Library/Application Support/Recall/models` and `~/Library/Application Support/FluidAudio/Models`.
+7. In System Settings, Privacy & Security, remove Recall from Accessibility, Screen & System Audio Recording and Microphone, or run `tccutil reset All io.github.harsha0912.recall`.
 
 ## Benchmarks
 
@@ -139,9 +149,14 @@ Not measured yet. See issue #11.
 - When a browser is in front and Recall cannot read the page address, it skips the page instead of saving it, because it cannot check the blocked sites. New tabs, settings pages and some browsers we have not tested are skipped this way.
 - The redactor works on text. It catches common secrets (cards, API keys, private keys, passwords, tokens in URLs) but not every format, and it masks a little too much sometimes, such as a word after "password is".
 - When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
-- No OCR yet. Apps that do not expose their text to Accessibility are saved with only their window title.
-- No Pause item in the menu and no search window yet. Use `recall pause` and `recall resume`.
-- No visual record yet. Milestone 2 plans to keep the screen's pixels next to the text (issue #22). When it lands, a secret that shows on screen in an app that is not excluded will be in the video, because text redaction cannot scrub pixels.
+- No OCR yet. Apps that do not expose their text to Accessibility are saved with only their window title. The visual record still has their pixels.
+- A secret visible on screen in an app that is not excluded ends up in the video. Text redaction cannot scrub pixels. Add the app to `excludedBundleIDs`, or pause first.
+- Speaker names can change for up to 10 minutes after the words were said, when the slower offline pass labels the stretch again (heavy tier only), and they start over when the app restarts. "Speaker 2" today and "Speaker 2" tomorrow are not the same person.
+- Meaning search needs macOS 15 or newer. On macOS 14 search is keyword only.
+- The light tier has not been measured on the 8 GB M2 Air it is meant for. Every number here comes from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off.
+- Safari and Brave private windows are unverified, see the private window line above.
+- The microphone inside the app is unverified until someone grants Recall.app the Microphone permission and records a call. The same code path is tested with a recorded WAV file in place of the microphone.
+- No search window yet.
 
 ## Milestone 2
 
@@ -157,10 +172,10 @@ recall resume                # start again
 recall call-mode on          # also record system audio, the other side of a call
 recall call-mode off         # microphone only (the default)
 recall delete --last 15m     # says what it would delete
-recall delete --last 15m --yes   # deletes screen text, transcripts, audio and video
+recall delete --last 15m --yes   # deletes screen text, transcripts, audio, video and vectors
 ```
 
-`--last` takes `5m`, `15m`, `60m`, or any number of minutes (`m`) or hours (`h`) up to a week. A recording that only partly falls in the range is deleted whole. `recall status` shows the switches, all three permissions of the app, and one line per recorder.
+`--last` takes `5m`, `15m`, `60m`, or any number of minutes (`m`) or hours (`h`) up to a week. A recording that only partly falls in the range is deleted whole. If Recall.app is running, `recall delete` first asks it to drop the audio and video it still holds in memory and waits up to 3 seconds for an answer, so the deleted minutes cannot be saved a moment later. `recall status` shows the switches, all three permissions of the app, and one line per recorder.
 
 Audio and the visual record need two more permissions. Click the Recall icon and pick "Request permissions…". Recall asks for each missing permission and opens the right page of System Settings. Screen Recording takes effect after macOS quits and reopens Recall. `recall permissions` lists the steps.
 
@@ -170,7 +185,7 @@ Audio and the visual record need two more permissions. Click the Recall icon and
 {
   "transcriptionTier": "auto",
   "visualRecord": {"enabled": true, "resolutionScale": 0.5, "maxFramesPerSecond": 0.5, "retentionDays": 7},
-  "audio": {"retentionDays": 30}
+  "audio": {"retentionDays": 30, "multilingual": false}
 }
 ```
 
@@ -219,7 +234,7 @@ recall transcript --since 2h --speaker Me         # only what you said
 recall transcript search budget                   # find words in everything said
 ```
 
-On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names stay the same for one run of the app. A few minutes after people speak, Recall labels the whole stretch again with a slower, more accurate pass, so a name can change then.
+On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names start over when the app restarts. On the heavy tier, Recall labels each stretch of speech again with a slower, more accurate pass when the stretch ends (a pause, 10 minutes, or recording stops), so a name can change up to 10 minutes after it was said. The light tier skips that pass, because it peaked near 1.1 GB of memory on the M5 Max.
 
 Measured on this Mac (M5 Max), 10-minute clips:
 
@@ -279,7 +294,7 @@ Known limits:
 - A blocked site in a browser window that is visible but not in front is recorded, because Recall only reads the address of the front window.
 - A private window opened in the background can appear for up to 2 seconds, until the filter catches up. A private window in front is never recorded.
 - The 5-minute file in progress lives in memory, never on disk, so a crash loses up to 5 minutes of video.
-- `recall delete --last` deletes saved video, but not the file still in progress. Pause first (`recall pause`), then delete, then resume.
+- `recall delete --last` also throws away the 5-minute file in progress, but only if Recall.app answers within 3 seconds. If it prints that the app did not confirm, pause first, then delete.
 - A display plugged in after recording started is recorded only after the next pause and resume, or a restart.
 
 ### Milestone 2: Meaning search
@@ -391,7 +406,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | Endpoint | Parameters |
 | --- | --- |
 | `GET /v1/health` | none, and no token. Returns `{"status": "ok"}` |
-| `GET /v1/search` | `q` (required), `mode` (`keyword`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
+| `GET /v1/search` | `q` (required), `mode` (`hybrid`, `keyword`, `meaning`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
 | `GET /v1/timeline` | `since`, `until`, `limit` (200, at most 1000). Screen text and speech in time order |
 | `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
 | `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; 404 until digests exist |
