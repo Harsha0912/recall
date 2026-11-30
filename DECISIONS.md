@@ -916,6 +916,16 @@ The system audio filter leaves out the apps on the exclusion list. A live run pr
 
 So the filter fails closed. While a browser has any window the video leaves out (private, blocked, unreadable, or not on screen), or an excluded app runs without a window, the filter includes no app and system audio records silence. The status line says "system recording (silenced: ...)" so it is not silent about being silent. The other choice was to leave out only the browser, and the live run showed that does not work. The cost is real: with a browser window on another Space, call mode records nothing from the other side of a call. Core Audio process taps could leave out single processes, but they need a new permission prompt, which this work may not add.
 
+### 2026-11-30: System audio waits for the privacy survey before it is kept
+
+A verification run with call mode on and an Incognito window playing in Chrome saved one transcript row before the filter left the sound out. The filter was right at start, but a source that appears later is heard until the next survey notices it, about 2 seconds plus the survey itself, and that audio went straight to the chunker.
+
+Now nothing from system audio reaches the chunker until a survey has cleared it. `SystemAudioInput` still surveys once before it starts the stream, so the first buffer already has a filter. Every buffer then waits in memory (`HeldSystemAudio`). A survey that starts at time T and finds nothing new releases every held buffer that ended by T. A survey that finds a new excluded app, or a reason to hear nothing, applies the new filter and drops every held buffer that started before the new filter was applied plus 2 seconds, because the live run saw ScreenCaptureKit take up to 2 seconds to silence an app. If the filter update fails, the held audio is dropped anyway. Surveys run one at a time, and one that was asked for while another ran runs right after it, so an older survey can never release audio a newer one would drop.
+
+Surveys run every 2 seconds and take up to about 1.5 seconds (the browser address reads), so audio waits 2 to 4 seconds. The hold is capped at 10 seconds (640 KB); past that, the oldest audio is dropped, so a stalled survey loses sound instead of keeping it. Pause, delete, lock, call mode off and quit drop what is held. The microphone path does not wait.
+
+What is left: an app that starts playing and quits again between two surveys, so that neither sees it, is kept. Turning call mode off, locking the screen and quitting lose the last 2 to 4 seconds of system audio, because no survey has cleared them yet. The SCStream code moved to `ScreenCaptureAudioSource`, so tests drive `SystemAudioInput` with a fake source and a fake survey.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

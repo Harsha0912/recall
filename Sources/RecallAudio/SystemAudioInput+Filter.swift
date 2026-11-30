@@ -1,20 +1,15 @@
 import AppKit
-import ScreenCaptureKit
-
-// Keeping the system audio filter up to date: which apps to leave out, and
-// a new filter when that changes.
+import Foundation
 
 extension SystemAudioInput {
-    /// Every two seconds, works out again which apps to leave out, and
-    /// gives the stream a new filter when that changed.
     func startRefreshing() {
+        guard let refreshInterval else { return }
         let task = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: refreshInterval)
                 await self?.refreshFilter()
             }
         }
-        // An app that just launched may be one to leave out: check at once.
         let observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
             object: nil,
@@ -29,47 +24,78 @@ extension SystemAudioInput {
     }
 
     func refreshFilter() async {
-        guard
-            let content = try? await SCShareableContent.excludingDesktopWindows(
-                false,
-                onScreenWindowsOnly: false
-            ), let display = content.displays.first
+        let first = lock.withLock {
+            guard !surveying else {
+                surveyAgain = true
+                return false
+            }
+            surveying = true
+            return true
+        }
+        guard first else { return }
+        var again = true
+        while again {
+            await surveyOnce()
+            again = lock.withLock {
+                let more = surveyAgain
+                surveyAgain = false
+                surveying = more
+                return more
+            }
+        }
+    }
+
+    private func surveyOnce() async {
+        let surveyedAt = clock()
+        guard let current = lock.withLock({ filter == nil ? nil : session }),
+            let apps = try? await source.listedApps()
         else { return }
-        let excluded = await processIDsToExclude(content)
-        let stream = lock.withLock { () -> SCStream? in
-            guard self.stream != nil, excluded != excludedProcessIDs else { return nil }
-            excludedProcessIDs = excluded
-            return self.stream
+        let next = await filter(for: apps)
+        guard let previous = lock.withLock({ session == current ? filter : nil }) else { return }
+        if next.leavesOutMore(than: previous) {
+            await tighten(to: next, session: current)
+            return
         }
-        guard let stream else { return }
-        let filter = Self.filter(display: display, content: content, excluding: excluded)
+        if next != previous {
+            do {
+                try await source.update(filter: next)
+                lock.withLock {
+                    if session == current { filter = next }
+                }
+                Self.log(next)
+            } catch {
+                Self.logFailure(error)
+            }
+        }
+        let (released, deliver) = lock.withLock {
+            session == current ? (held.release(surveyedAt: surveyedAt), onSamples) : ([], nil)
+        }
+        if let deliver {
+            released.forEach(deliver)
+        }
+    }
+
+    private func tighten(to next: SystemAudioFilter, session current: Int) async {
         do {
-            try await stream.updateContentFilter(filter)
-            Self.log(excluded)
+            try await source.update(filter: next)
+            Self.log(next)
+            lock.withLock {
+                if session == current { filter = next }
+            }
         } catch {
-            AudioLog.logger.error(
-                "system audio filter not updated: \(String(describing: error), privacy: .public)"
-            )
+            Self.logFailure(error)
+        }
+        let settled = clock().addingTimeInterval(HeldSystemAudio.filterSettleTime)
+        lock.withLock {
+            if session == current { held.drop(capturedBefore: settled) }
         }
     }
 
-    /// One log line per filter, with counts only, never app names.
-    static func log(_ excluded: Set<Int32>?) {
-        if let excluded {
-            AudioLog.logger.log("system audio filter: leaving out \(excluded.count) apps")
-        } else {
-            AudioLog.logger.log("system audio filter: leaving out every app")
-        }
-    }
-
-    /// The listed apps to leave out, or nil to leave out every app: a
-    /// browser has a window we must not record, or an excluded app plays
-    /// with no window. Sets the status note to say which.
-    func processIDsToExclude(_ content: SCShareableContent) async -> Set<Int32>? {
+    func filter(for apps: [ListedApp]) async -> SystemAudioFilter {
         let silence = await silencedApps()
         let unlisted = SystemAudioExclusions.unlistedSilencedApps(
-            running: NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier),
-            listed: content.applications.map(\.bundleIdentifier),
+            running: runningBundleIDs(),
+            listed: apps.map(\.bundleID),
             silenced: silence.bundleIDs
         )
         let note =
@@ -77,29 +103,27 @@ extension SystemAudioInput {
             ? "silenced: \(silence.reason ?? "privacy")"
             : unlisted.isEmpty ? nil : "silenced: an excluded app plays with no window"
         lock.withLock { self.note = note }
-        guard note == nil else { return nil }
-        return SystemAudioExclusions.processIDs(
-            running: content.applications.map { ($0.processID, $0.bundleIdentifier) },
-            silenced: silence.bundleIDs
+        guard note == nil else { return .hearingNothing }
+        return .leavingOut(
+            SystemAudioExclusions.processIDs(
+                running: apps.map { ($0.processID, $0.bundleID) },
+                silenced: silence.bundleIDs
+            )
         )
     }
 
-    /// The whole display, minus the excluded apps: their windows and their
-    /// sound. With nil, no app at all, so nothing is heard.
-    static func filter(
-        display: SCDisplay,
-        content: SCShareableContent,
-        excluding excluded: Set<Int32>?
-    ) -> SCContentFilter {
-        guard let excluded else {
-            return SCContentFilter(display: display, including: [], exceptingWindows: [])
+    static func log(_ filter: SystemAudioFilter) {
+        switch filter {
+        case .leavingOut(let excluded):
+            AudioLog.logger.log("system audio filter: leaving out \(excluded.count) apps")
+        case .hearingNothing:
+            AudioLog.logger.log("system audio filter: leaving out every app")
         }
-        return SCContentFilter(
-            display: display,
-            excludingApplications: content.applications.filter {
-                excluded.contains($0.processID)
-            },
-            exceptingWindows: []
+    }
+
+    static func logFailure(_ error: any Error) {
+        AudioLog.logger.error(
+            "system audio filter not updated: \(String(describing: error), privacy: .public)"
         )
     }
 }

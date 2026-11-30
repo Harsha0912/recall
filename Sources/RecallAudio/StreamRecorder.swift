@@ -87,6 +87,7 @@ actor StreamRecorder {
     /// the input, but keeps recording.
     func discardOpenChunk() {
         chunker.discard()
+        input.discardHeld()
         discardedUntil = Date()
     }
 

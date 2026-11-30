@@ -116,7 +116,7 @@ func readResampled(_ url: URL) throws -> [Float] {
 }
 
 @Test func systemAudioDoesNotSilenceAppsStartedNextToRecall() {
-    let configuration = SystemAudioInput.configuration
+    let configuration = ScreenCaptureAudioSource.configuration
 
     // With this on, sound from apps launched by the same terminal or app
     // arrived as zeros. Recall plays no sound, so nothing needs excluding.

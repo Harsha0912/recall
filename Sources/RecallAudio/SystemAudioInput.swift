@@ -1,39 +1,37 @@
-import AVFoundation
 import AppKit
-import CoreGraphics
-import ScreenCaptureKit
+import Foundation
 
-/// What the Mac plays (the other side of a call), through ScreenCaptureKit.
-///
-/// An `SCStream` with `capturesAudio` gets the mix of every app's sound,
-/// minus the apps its filter excludes: the apps `silencedApps` names (the
-/// exclusion list, and browsers with a window we must not record). While
-/// a silenced app runs that ScreenCaptureKit does not list (it has no
-/// window), the filter leaves out every app, so nothing is heard. The
-/// filter is checked again every two seconds and when an app launches.
-/// It keeps `excludesCurrentProcessAudio` off: Recall plays no sound, and
-/// with it on, macOS also silenced apps started from the same terminal as
-/// `recall audio record`, so the clip was all zeros. The stream has to
-/// name a display even for audio only, so it asks for a 2 by 2 pixel picture
-/// once a second and ignores it. It needs the Screen Recording permission,
-/// which the visual record needs too. DECISIONS.md says why we picked this
-/// over Core Audio process taps.
-final class SystemAudioInput: NSObject, AudioInput, @unchecked Sendable {
+final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let lock = NSLock()
-    private let queue = DispatchQueue(label: "io.github.harsha0912.recall.system-audio")
-    var stream: SCStream?
-    private var resampler: AudioResampler?
-    private var onSamples: (@Sendable (AudioSamples) -> Void)?
-    private var onStop: (@Sendable (String) -> Void)?
-    var excludedProcessIDs: Set<Int32>?
+    let source: any SystemAudioSource
+    let silencedApps: SilencedApps
+    let runningBundleIDs: @Sendable () -> [String]
+    let clock: @Sendable () -> Date
+    let refreshInterval: Duration?
+    var onSamples: (@Sendable (AudioSamples) -> Void)?
+    var filter: SystemAudioFilter?
+    var held = HeldSystemAudio(keptFrom: .distantFuture)
+    var session = 0
+    var surveying = false
+    var surveyAgain = false
     var refreshTask: Task<Void, Never>?
     var launchObserver: NSObjectProtocol?
-    /// Why the filter hears nothing right now, or nil.
     var note: String?
-    let silencedApps: SilencedApps
 
-    init(silencedApps: @escaping SilencedApps) {
+    init(
+        silencedApps: @escaping SilencedApps,
+        source: any SystemAudioSource = ScreenCaptureAudioSource(),
+        runningBundleIDs: @escaping @Sendable () -> [String] = {
+            NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        },
+        clock: @escaping @Sendable () -> Date = { Date() },
+        refreshInterval: Duration? = .seconds(2)
+    ) {
         self.silencedApps = silencedApps
+        self.source = source
+        self.runningBundleIDs = runningBundleIDs
+        self.clock = clock
+        self.refreshInterval = refreshInterval
     }
 
     func statusNote() -> String? {
@@ -41,9 +39,7 @@ final class SystemAudioInput: NSObject, AudioInput, @unchecked Sendable {
     }
 
     func permission() -> AudioPermission {
-        // Preflight only reads the setting. Touching ScreenCaptureKit without
-        // the permission would show a dialog, so start() never runs without it.
-        CGPreflightScreenCaptureAccess() ? .granted : .missing("Screen Recording")
+        source.permission()
     }
 
     func start(
@@ -51,117 +47,64 @@ final class SystemAudioInput: NSObject, AudioInput, @unchecked Sendable {
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
         await stop()
-        // Every app, not only those with a window on screen, so an excluded
-        // app playing sound from a hidden window is still left out.
-        let content = try await SCShareableContent.excludingDesktopWindows(
-            false,
-            onScreenWindowsOnly: false
-        )
-        guard let display = content.displays.first else {
-            throw AudioInputError.noDevice("display")
-        }
-        let excluded = await processIDsToExclude(content)
-        let filter = Self.filter(display: display, content: content, excluding: excluded)
-        let stream = SCStream(filter: filter, configuration: Self.configuration, delegate: self)
-        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
-        // Without a screen output, ScreenCaptureKit logs a warning per frame.
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        lock.withLock {
+        let surveyedAt = clock()
+        let apps = try await source.listedApps()
+        let filter = await filter(for: apps)
+        let current = lock.withLock {
+            session += 1
             self.onSamples = onSamples
-            self.onStop = onStop
-            self.resampler = nil
-            self.stream = stream
-            self.excludedProcessIDs = excluded
+            self.filter = filter
+            held = HeldSystemAudio(keptFrom: surveyedAt)
+            return session
         }
-        try await stream.startCapture()
-        Self.log(excluded)
+        do {
+            try await source.start(
+                filter: filter,
+                onSamples: { [weak self] in self?.received($0, session: current) },
+                onStop: onStop
+            )
+        } catch {
+            lock.withLock {
+                self.onSamples = nil
+                self.filter = nil
+            }
+            throw error
+        }
+        Self.log(filter)
         startRefreshing()
     }
 
     func stop() async {
-        let (running, refresh, observer) = lock.withLock {
+        let (refresh, observer) = lock.withLock {
             defer {
-                stream = nil
+                session += 1
                 onSamples = nil
-                onStop = nil
+                filter = nil
+                held.dropAll()
                 refreshTask = nil
                 launchObserver = nil
-                excludedProcessIDs = nil
             }
-            return (stream, refreshTask, launchObserver)
+            return (refreshTask, launchObserver)
         }
         refresh?.cancel()
         if let observer {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
-        try? await running?.stopCapture()
+        await source.stop()
     }
 
-    /// Audio only: mono at 16 kHz, so the resampler has little to do.
-    static var configuration: SCStreamConfiguration {
-        let configuration = SCStreamConfiguration()
-        configuration.capturesAudio = true
-        configuration.excludesCurrentProcessAudio = false
-        configuration.sampleRate = AudioChunk.transcriptionSampleRate
-        configuration.channelCount = 1
-        configuration.width = 2
-        configuration.height = 2
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-        return configuration
-    }
-}
-
-extension SystemAudioInput: SCStreamOutput, SCStreamDelegate {
-    func stream(
-        _ stream: SCStream,
-        didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
-        of type: SCStreamOutputType
-    ) {
-        guard type == .audio, let buffer = sampleBuffer.pcmBuffer() else { return }
-        let (resampler, onSamples) = lock.withLock {
-            if self.resampler?.inputFormat != buffer.format {
-                self.resampler = try? AudioResampler(from: buffer.format)
-            }
-            return (self.resampler, self.onSamples)
-        }
-        guard let resampler, let onSamples else { return }
-        let duration = Double(buffer.frameLength) / buffer.format.sampleRate
-        let samples = resampler.convert(buffer)
-        if !samples.isEmpty {
-            onSamples(AudioSamples(samples: samples, startedAt: Date() - duration))
-        }
+    func discardHeld() {
+        lock.withLock { held.dropAll() }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        let onStop = lock.withLock {
-            defer { self.stream = nil }
-            return self.onStop
-        }
-        onStop?("system audio stopped: \(error.localizedDescription)")
+    var heldSeconds: TimeInterval {
+        lock.withLock { held.heldSeconds }
     }
-}
 
-extension CMSampleBuffer {
-    /// Copies this sample buffer's audio into an `AVAudioPCMBuffer`.
-    fileprivate func pcmBuffer() -> AVAudioPCMBuffer? {
-        guard let description = formatDescription,
-            var streamDescription = description.audioStreamBasicDescription,
-            let format = AVAudioFormat(streamDescription: &streamDescription)
-        else {
-            return nil
+    private func received(_ piece: AudioSamples, session current: Int) {
+        lock.withLock {
+            guard current == session, filter != nil else { return }
+            held.hold(piece)
         }
-        let frames = AVAudioFrameCount(numSamples)
-        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)
-        else {
-            return nil
-        }
-        buffer.frameLength = frames
-        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
-            self,
-            at: 0,
-            frameCount: Int32(frames),
-            into: buffer.mutableAudioBufferList
-        )
-        return status == noErr ? buffer : nil
     }
 }

@@ -43,10 +43,14 @@ protocol AudioInput: AnyObject, Sendable {
     /// A short note for the status line while recording, such as why the
     /// input hears nothing right now. Nil when there is nothing to say.
     func statusNote() -> String?
+
+    func discardHeld()
 }
 
 extension AudioInput {
     func statusNote() -> String? { nil }
+
+    func discardHeld() {}
 }
 
 /// Why an input could not start.
