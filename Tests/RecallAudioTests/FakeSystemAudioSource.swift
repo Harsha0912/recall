@@ -115,6 +115,18 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         }
     }
 
+    func push(_ samples: [Float], startingAt start: Date) {
+        guard let onSamples = lock.withLock({ filter == nil ? nil : self.onSamples }) else {
+            return
+        }
+        let piece = AudioChunk.transcriptionSampleRate / 10
+        for offset in stride(from: 0, to: samples.count, by: piece) {
+            let end = min(offset + piece, samples.count)
+            let date = start.addingTimeInterval(Double(offset) / TestAudio.rate)
+            onSamples(AudioSamples(samples: Array(samples[offset..<end]), startedAt: date))
+        }
+    }
+
     func interrupt() {
         let onStop = lock.withLock {
             defer {

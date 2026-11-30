@@ -926,6 +926,10 @@ Surveys run every 2 seconds and take up to about 1.5 seconds (the browser addres
 
 What is left: an app that starts playing and quits again between two surveys, so that neither sees it, is kept. Turning call mode off, locking the screen and quitting lose the last 2 to 4 seconds of system audio, because no survey has cleared them yet. The SCStream code moved to `ScreenCaptureAudioSource`, so tests drive `SystemAudioInput` with a fake source and a fake survey.
 
+### 2026-11-30: The repeated system audio rows were repeated sound, not a chunk saved twice
+
+A verification run on 91ef991 read the system rows of one call as a 30-second chunk saved twice, the second copy one chunk later. The rows do not fit that. Parakeet gets a fresh decoder state per chunk, so the same samples give the same rows with the same offsets. Here the later rows split the words differently, only one of 14 rows matches another exactly, and the repeats come 35 to 38 seconds after the first copy, not one chunk length (about 28 seconds there). That fits a clip of about 36 seconds playing twice. No code path hands one chunk over twice: a stream restart, a device change, lock and call mode off save the open chunk once and empty the chunker; pause and delete empty it without saving; the catch-up transcribes a saved segment only when it has no transcript rows, and a live chunk whose segment already has rows is skipped. Two guard tests number every sample and check that none lands in two chunks: one replays the 84-second call from that run with a survey every 2 seconds, the other goes through a filter change, a device change, call mode off and on, lock, pause and delete with both streams.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".
