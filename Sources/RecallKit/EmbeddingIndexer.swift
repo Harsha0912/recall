@@ -57,6 +57,7 @@ public actor EmbeddingIndexer: CaptureSource {
     public func stop() async {
         task?.cancel()
         task = nil
+        await engine?.stop()
         lastLine = "stopped"
     }
 

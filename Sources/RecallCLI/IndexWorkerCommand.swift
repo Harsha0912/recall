@@ -21,9 +21,11 @@ struct IndexWorkerCommand: AsyncParsableCommand {
                 EmbeddingEngines.unavailableReason(for: tier, folder: .standard())
             )
         }
+        let parentWatch = ParentWatch(parent: getppid()) { Foundation.exit(0) }
         try await EmbeddingWorker(engine: engine).serve(FileHandle.standardInput.bytes.lines) {
             print($0)
             fflush(stdout)
         }
+        withExtendedLifetime(parentWatch) {}
     }
 }

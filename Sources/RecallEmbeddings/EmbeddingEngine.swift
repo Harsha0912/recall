@@ -13,4 +13,10 @@ public protocol EmbeddingEngine: Sendable {
     func prepare() async throws
 
     func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]]
+
+    func stop() async
+}
+
+extension EmbeddingEngine {
+    public func stop() async {}
 }

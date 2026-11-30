@@ -988,6 +988,12 @@ Both savers now run the insert through `BusyRetry`, 6 tries in all, each with SQ
 
 Now an unfinished purge leaves an empty marker file, `recall.db-purge-pending`, next to the database. The summary starts with "Removed" and says the text is gone from search and the scrub will finish later. `RecallDatabase.finishPendingPurge()` runs the full purge when the marker is there and removes the marker when it finishes; the app calls it from its 5-second housekeeping, off the main thread and never twice at once. Retention's purge and the next delete's purge include the text indexes while the marker is there. A file, not a table, so no schema change was needed, and a second program sees the marker too.
 
+### 2026-11-30: The embedding worker leaves with its parent
+
+The worker quit only when its standard input closed. A worker stuck inside the model never read again, so it outlived a quit or a crash of the app and kept its model and its CPU. `recall index worker` now watches its parent with a dispatch source on the parent's process ID (`ParentWatch`) and exits as soon as the parent does, from a thread of its own, even while another thread is inside the model. If the parent is already gone when the worker starts (its parent ID is 1, or the process no longer exists), it exits at once.
+
+`EmbeddingEngine` got a `stop()`, which does nothing for in-process engines, and `EmbeddingIndexer.stop()` calls it, so sleep, lock and quit end the worker and free its 66 to 207 MB. The next round starts a fresh worker.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

@@ -198,3 +198,17 @@ private struct CrashedEngine: EmbeddingEngine {
             .search(SearchRequest(query: "dentist", mode: .meaning))
     }
 }
+
+@Test func stoppingTheIndexerStopsTheWorker() async throws {
+    let (fixture, _) = try fixtureWithACrashingRow()
+    let worker = try CrashingWorker()
+    let engine = worker.engine()
+    let indexer = EmbeddingIndexer(database: fixture.database, engine: engine, battery: .never)
+    try await indexer.indexAll(now: dayLater)
+    #expect(await engine.workerProcessIdentifier != nil)
+
+    await indexer.stop()
+
+    #expect(await engine.workerProcessIdentifier == nil)
+    await engine.stop()
+}
