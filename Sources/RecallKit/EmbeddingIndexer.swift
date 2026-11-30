@@ -17,6 +17,7 @@ public actor EmbeddingIndexer: CaptureSource {
     private let modelRetry: Duration
     private var task: Task<Void, Never>?
     private var lastLine = "starting"
+    private var faultWait: Duration
 
     public init(
         database: RecallDatabase,
@@ -34,6 +35,7 @@ public actor EmbeddingIndexer: CaptureSource {
         self.battery = battery
         self.batchSize = batchSize
         self.idleSleep = idleSleep
+        faultWait = idleSleep
     }
 
     public static func live(context: CaptureContext) -> EmbeddingIndexer {
@@ -68,6 +70,7 @@ public actor EmbeddingIndexer: CaptureSource {
     }
 
     public static let attemptsPerRow = 3
+    public static let faultStreak = 3
 
     @discardableResult
     public func indexAll(now: @Sendable () -> Date = Date.init) async throws -> Int {
@@ -100,9 +103,12 @@ public actor EmbeddingIndexer: CaptureSource {
                 }
             } catch {
                 lastLine = "error: \(error)"
-                try? await Task.sleep(for: idleSleep)
+                try? await Task.sleep(for: faultWait)
+                faultWait = min(faultWait * 2, .seconds(30 * 60))
                 guard await loadModel(engine) else { return }
+                continue
             }
+            faultWait = idleSleep
         }
     }
 
@@ -152,14 +158,26 @@ public actor EmbeddingIndexer: CaptureSource {
         markFailed: (Pending) throws -> Bool
     ) async throws -> IndexRound {
         var round = IndexRound()
+        var streak: [Pending] = []
         for row in rows {
             let pieces = chunks(row)
             guard !pieces.isEmpty else { continue }
-            if let vectors = try await vectors(for: pieces, engine: engine) {
-                round.embedded += try save(vectors, row) ? 1 : 0
-            } else {
-                round.failed += try markFailed(row) ? 1 : 0
+            guard let vectors = try await vectors(for: pieces, engine: engine) else {
+                streak.append(row)
+                if streak.count >= Self.faultStreak {
+                    await engine.stop()
+                    throw EmbeddingIndexerFault.manyRowsFailed(streak.count)
+                }
+                continue
             }
+            for failed in streak {
+                round.failed += try markFailed(failed) ? 1 : 0
+            }
+            streak = []
+            round.embedded += try save(vectors, row) ? 1 : 0
+        }
+        for failed in streak {
+            round.failed += try markFailed(failed) ? 1 : 0
         }
         return round
     }
@@ -200,5 +218,17 @@ struct IndexRound {
 
     static func + (left: IndexRound, right: IndexRound) -> IndexRound {
         IndexRound(embedded: left.embedded + right.embedded, failed: left.failed + right.failed)
+    }
+}
+
+public enum EmbeddingIndexerFault: Error, Equatable, CustomStringConvertible {
+    case manyRowsFailed(Int)
+
+    public var description: String {
+        switch self {
+        case .manyRowsFailed(let count):
+            "\(count) rows in a row failed to embed, so the model is at fault, not the rows. "
+                + "None were marked failed; the worker restarts and tries again later."
+        }
     }
 }

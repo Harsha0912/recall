@@ -212,3 +212,41 @@ private struct CrashedEngine: EmbeddingEngine {
     #expect(await engine.workerProcessIdentifier == nil)
     await engine.stop()
 }
+
+private final class CountingCrashedEngine: EmbeddingEngine, @unchecked Sendable {
+    let modelID = "crashed"
+    let dimensions = 2
+    let maxCharacters = 200
+    private let lock = NSLock()
+    private var stops = 0
+
+    var stopCount: Int { lock.withLock { stops } }
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        throw EmbeddingWorkerError.crashed(signal: SIGSEGV)
+    }
+
+    func stop() async {
+        lock.withLock { stops += 1 }
+    }
+}
+
+@Test func manyRowsFailingInARowIsASystemFaultAndMarksNothing() async throws {
+    let fixture = try MeaningFixture()
+    for index in 0..<5 {
+        try fixture.addMoment("ordinary note number \(index)", minutes: Double(index))
+    }
+    let engine = CountingCrashedEngine()
+    let indexer = EmbeddingIndexer(database: fixture.database, engine: engine, battery: .never)
+
+    await #expect(throws: EmbeddingIndexerFault.self) {
+        try await indexer.indexAll(now: dayLater)
+    }
+
+    let counts = try fixture.database.embeddings.counts(model: engine.modelID)
+    #expect(counts.failedTotal == 0)
+    #expect(counts.pendingMoments == 5)
+    #expect(engine.stopCount >= 1)
+}

@@ -994,6 +994,12 @@ The worker quit only when its standard input closed. A worker stuck inside the m
 
 `EmbeddingEngine` got a `stop()`, which does nothing for in-process engines, and `EmbeddingIndexer.stop()` calls it, so sleep, lock and quit end the worker and free its 66 to 207 MB. The next round starts a fresh worker.
 
+### 2026-11-30: Rows failing one after another are the model's fault
+
+A row that failed 3 times got a failed marker, whatever the cause. When the worker could not run at all (a broken model file, a library that crashes on every input, no memory), every pending row failed and was marked, and only `recall index retry-failed` brought them back.
+
+Now `EmbeddingIndexer` holds back the marker. A failed row joins a streak; the next row that embeds proves the model works, so the rows in the streak are marked then, and a streak at the end of a batch is marked too. When 3 rows fail one after another (`faultStreak`), the indexer marks none of them, stops the worker so the next try starts a fresh one, and throws `EmbeddingIndexerFault`. The running indexer then waits 30 seconds, doubling after each fault to at most 30 minutes, and resets the wait after a round that works. `recall index run` reports the fault and exits.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".
