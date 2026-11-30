@@ -1,6 +1,6 @@
 import RecallCore
 
-/// Wraps a recorder so it also pauses while `AwayGate` says nobody is at
+/// Wraps a recorder so it also stops while `AwayGate` says nobody is at
 /// the Mac. Everything else passes straight through.
 ///
 /// The app wraps screen text, audio and the visual record, not the local

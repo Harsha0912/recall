@@ -11,10 +11,11 @@ import RecallStorage
 /// AAC file with a row in `audio_segments`, and hands it to `chunkHandler`
 /// for transcription.
 ///
-/// The switches: the microphone records unless `paused`. System audio
-/// records only while `state.recordsSystemAudio`. Pausing stops both and
-/// throws away the chunks in progress and those waiting for the handler.
-/// Turning call mode off, sleep and quitting save them instead.
+/// The switches: the microphone records unless `paused` or away (screen
+/// locked). System audio records only while `state.recordsSystemAudio`.
+/// Pausing stops both and throws away the chunks in progress and those
+/// waiting for the handler. Locking the screen, turning call mode off,
+/// sleep and quitting save them instead.
 public actor AudioRecorder: CaptureSource {
     public nonisolated let name = "Audio"
 
@@ -171,7 +172,7 @@ public actor AudioRecorder: CaptureSource {
         var nowOn: Set<AudioStream> = []
         for recorder in recorders {
             let wanted =
-                recorder.stream == .mic ? !state.paused : state.recordsSystemAudio
+                recorder.stream == .mic ? !state.isStopped : state.recordsSystemAudio
             if active, wanted, let queue {
                 await recorder.turnOn(sendingTo: queue)
                 nowOn.insert(recorder.stream)

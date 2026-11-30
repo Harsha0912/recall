@@ -11,9 +11,8 @@ import RecallStorage
 /// stop, the segment is encrypted and saved with its rows.
 ///
 /// - Pause stops the stream and throws away the open segment.
-/// - Turning the visual record off (text-only mode) stops the stream and
-///   saves the open segment.
-/// - Quit saves the open segment.
+/// - Locking the screen, turning the visual record off (text-only mode)
+///   and quitting stop the stream and save the open segment.
 public actor FrameRecorder: CaptureSource {
     public nonisolated let name = "Visual record"
 
@@ -129,6 +128,9 @@ public actor FrameRecorder: CaptureSource {
         if state.paused {
             return "paused"
         }
+        if state.isAway {
+            return "paused while away"
+        }
         if let problem {
             return problem
         }
@@ -170,7 +172,8 @@ public actor FrameRecorder: CaptureSource {
         if wanted && !capturing {
             await startCapture()
         } else if !wanted && capturing {
-            // Pause throws the open segment away; text-only mode and quit save it.
+            // Pause throws the open segment away; locking the screen,
+            // text-only mode and quit save it.
             await stopCapture(keepOpenSegments: !state.paused)
         } else if state.paused {
             discardOpenSegments()

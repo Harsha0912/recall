@@ -25,7 +25,7 @@ private actor SwitchRecorder: CaptureSource {
     #expect(!gate.isAway)
 }
 
-@Test func whileAwayRecordersArePausedAndTheirOtherSwitchesStay() async {
+@Test func whileAwayRecordersStopAndTheirSwitchesStay() async {
     let gate = AwayGate()
     let recorder = SwitchRecorder()
     let source = AwayAwareSource(wrapping: recorder, gate: gate)
@@ -36,12 +36,12 @@ private actor SwitchRecorder: CaptureSource {
     gate.set(.screenLocked, active: false)
     await source.apply(saved)
 
+    var away = saved
+    away.isAway = true
     let applied = await recorder.applied
-    #expect(
-        applied == [
-            RecordingState(paused: true, callMode: true, visualRecordEnabled: false), saved,
-        ]
-    )
+    #expect(applied == [away, saved])
+    #expect(applied.map(\.isStopped) == [true, false])
+    #expect(applied.map(\.paused) == [false, false])
     #expect(source.name == "Recorder")
 }
 

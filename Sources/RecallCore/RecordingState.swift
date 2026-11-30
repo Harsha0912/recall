@@ -17,6 +17,12 @@ public struct RecordingState: Equatable, Codable, Sendable {
     /// time, and the running app then drops the audio and video it holds in
     /// memory (`CaptureSource.discardBuffered`). Nil when never asked.
     public var discardBuffersRequestedAt: Date?
+    /// Nobody is at the Mac: the screen is locked, the screensaver runs or
+    /// another user took over. Recorders stop like for a pause, but save
+    /// what they hold instead of throwing it away, because locking the
+    /// screen is not a request to forget. The app sets this in memory only
+    /// (`AwayGate`); it is never saved in `control.json`.
+    public var isAway = false
 
     public init(
         paused: Bool = false,
@@ -49,11 +55,16 @@ public struct RecordingState: Equatable, Codable, Sendable {
     /// than a gap.
     public static let unreadable = RecordingState(paused: true)
 
+    /// True when nothing should be captured right now: paused by the user,
+    /// or nobody at the Mac. Only `paused` also throws away what recorders
+    /// hold in memory.
+    public var isStopped: Bool { paused || isAway }
+
     /// Whether system audio should record right now.
-    public var recordsSystemAudio: Bool { !paused && callMode }
+    public var recordsSystemAudio: Bool { !isStopped && callMode }
 
     /// Whether the visual record should capture right now.
-    public var recordsScreenPixels: Bool { !paused && visualRecordEnabled }
+    public var recordsScreenPixels: Bool { !isStopped && visualRecordEnabled }
 
     private enum CodingKeys: String, CodingKey {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt

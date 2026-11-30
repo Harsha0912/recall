@@ -59,7 +59,7 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public func apply(_ state: RecordingState) async {
-        paused = state.paused
+        paused = state.isStopped
     }
 
     public func statusLine() async -> String {
