@@ -1,19 +1,9 @@
 #!/usr/bin/env bash
-# Run the whole benchmark: data prep, speech to text, diarization, then
-# write results/RESULTS.md with both tables.
-#
-# Usage:
-#   ./run_all.sh            the full benchmark on the 10 minute clip
-#   ./run_all.sh --smoke    the quick version on the 60 second clip
-#
-# Plug the laptop in for the full run. It downloads about 7 GB the first
-# time and keeps the CPU and GPU busy for several minutes.
 set -euo pipefail
 
 bench_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$bench_dir"
 
-# Left unquoted below on purpose, so an empty value passes no argument at all.
 smoke_flag=""
 if [[ "${1:-}" == "--smoke" ]]; then
   smoke_flag="--smoke"
@@ -31,7 +21,6 @@ uv run python conditions.py --out results/conditions.json
 echo "==== data"
 uv run python prepare_data.py
 
-# Keep going if one half fails, so the other half's table still gets written.
 asr_status=0
 diarization_status=0
 

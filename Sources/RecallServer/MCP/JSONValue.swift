@@ -1,8 +1,5 @@
 import Foundation
 
-/// Any JSON value. MCP messages carry free-form parts (request ids, tool
-/// arguments, schemas), and this lets Swift read and write them with
-/// `Codable` like everything else.
 public enum JSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
@@ -14,8 +11,6 @@ public enum JSONValue: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
-        // Order matters: a whole number must stay an integer, so a request
-        // id of 1 is answered as 1, not 1.0.
         if container.decodeNil() {
             self = .null
         } else if let value = try? container.decode(Bool.self) {
@@ -46,13 +41,11 @@ public enum JSONValue: Codable, Equatable, Sendable {
         }
     }
 
-    /// The fields when this is an object, else nil.
     public var objectValue: [String: JSONValue]? {
         if case .object(let fields) = self { return fields }
         return nil
     }
 
-    /// The text when this is a string, else nil.
     public var stringValue: String? {
         if case .string(let text) = self { return text }
         return nil

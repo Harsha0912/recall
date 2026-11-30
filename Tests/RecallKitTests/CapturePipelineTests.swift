@@ -5,8 +5,6 @@ import RecallScreen
 import RecallStorage
 import Testing
 
-/// Hands out snapshots from a list, one per call, like a screen that changes
-/// on cue. Returns nil once the list runs out.
 final class FakeSnapshotProvider: ScreenSnapshotProvider {
     private var snapshots: [ScreenSnapshot]
 
@@ -37,9 +35,6 @@ func makeSnapshot(
     )
 }
 
-/// A pipeline over a fresh encrypted database in a temp folder, plus that
-/// database so a test can look inside. The key lives in memory, so tests
-/// never touch the Keychain.
 func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, MomentStore) {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")

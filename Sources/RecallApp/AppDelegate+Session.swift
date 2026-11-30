@@ -1,13 +1,6 @@
 import AppKit
 import RecallKit
 
-/// Sleep, wake and the lock screen.
-///
-/// Sleep stops every source and wake starts them again, so a microphone or
-/// screen stream that macOS cut off during sleep is opened fresh. While the
-/// screen is locked, the screensaver runs or another user is active, screen
-/// text, audio and video all pause. Audio stops too: nobody is at the Mac,
-/// so the microphone would only pick up the room.
 extension AppDelegate {
     func makeSessionWatcher() -> SessionWatcher {
         SessionWatcher(
@@ -22,16 +15,12 @@ extension AppDelegate {
         queueLifecycle { await $0.stop() }
     }
 
-    /// Starts the sources again and runs the checks that were due during
-    /// sleep, once each.
     private func didWake() {
         logger.log("woke: starting sources again")
         queueLifecycle { [control = controller.control] in await $0.start(control: control) }
         doHousekeeping()
     }
 
-    /// Ends a timed pause that has run its time and runs the retention job
-    /// when it is due. The housekeeping timer calls this every 5 seconds.
     func doHousekeeping() {
         stopIfDatabaseIsGone()
         do {
@@ -42,15 +31,10 @@ extension AppDelegate {
         runRetentionIfDue()
     }
 
-    /// The data folder or recall.db was deleted (or replaced) while open.
-    /// SQLite would keep writing into the deleted file, so stop everything
-    /// and show the error with Retry, which opens a fresh database.
     private func stopIfDatabaseIsGone() {
         guard let watch = databaseWatch, !watch.isStillThere() else { return }
         databaseWatch = nil
         logger.error("recall.db was deleted or replaced: stopping every source")
-        // What the recorders hold would go into the deleted file, and would
-        // make the deleted folder again, so drop it before stopping.
         queueLifecycle {
             await $0.discardBuffered()
             await $0.stop()

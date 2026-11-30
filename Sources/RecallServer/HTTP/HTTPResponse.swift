@@ -1,6 +1,5 @@
 import Foundation
 
-/// One HTTP response, turned into bytes with `serialized()`.
 public struct HTTPResponse: Equatable, Sendable {
     public var status: Int
     public var headers: [String: String]
@@ -12,8 +11,6 @@ public struct HTTPResponse: Equatable, Sendable {
         self.body = body
     }
 
-    /// A JSON response. Encoding our own result types cannot fail in
-    /// practice, so a failure becomes a plain 500 instead of a crash.
     public static func json(_ value: some Encodable, status: Int = 200) -> HTTPResponse {
         guard let body = try? ServerJSON.encoder.encode(value) else {
             return HTTPResponse(status: 500, body: Data("{}".utf8))
@@ -25,7 +22,6 @@ public struct HTTPResponse: Equatable, Sendable {
         )
     }
 
-    /// The error shape every endpoint uses: `{"error": {"code", "message"}}`.
     public static func error(_ error: APIError) -> HTTPResponse {
         var response = json(ErrorBody(error: error), status: error.status)
         if error.status == 401 {
@@ -34,8 +30,6 @@ public struct HTTPResponse: Equatable, Sendable {
         return response
     }
 
-    /// The bytes to send. Every response closes the connection, so a client
-    /// never has to guess where one response ends and the next begins.
     func serialized() -> Data {
         var lines = ["HTTP/1.1 \(status) \(Self.reason(for: status))"]
         var all = headers
@@ -48,15 +42,6 @@ public struct HTTPResponse: Equatable, Sendable {
         return Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + body
     }
 
-    /// Sent on every response, the search page's files included.
-    ///
-    /// - The policy lets a page run only scripts and styles from this
-    ///   server, show images only from blob URLs it made itself, fetch only
-    ///   from this server, and never sit inside a frame on another site.
-    /// - `no-store` keeps history and frames out of the browser's disk cache.
-    /// - `nosniff` stops a browser from running a JSON answer as a script.
-    /// - `no-referrer` keeps the page address out of any link it opens.
-    /// - `same-origin` stops other sites from loading these bytes as an image.
     static let securityHeaders = [
         "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src blob: 'self'; connect-src 'self'; frame-ancestors 'none'; "

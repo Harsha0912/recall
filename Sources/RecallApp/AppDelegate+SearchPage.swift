@@ -1,11 +1,7 @@
 import AppKit
 import RecallServer
 
-/// Opens the search page from the app. Not in the menu yet: the menu work
-/// adds an item whose action calls `openSearchPage()`.
 extension AppDelegate {
-    /// Opens the search page in the default browser with a one-time link.
-    /// When the server is off, says how to turn it on instead.
     func openSearchPage() {
         let server = sources?.sources.lazy.compactMap { $0 as? LocalServer }.first
         Task {

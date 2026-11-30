@@ -1,15 +1,5 @@
-// Talks to the Recall server: gets the token once, then sends it with
-// every request.
-//
-// `recall ui` opens this page as /ui/#ticket=<one-time ticket>. The part
-// after # is never sent to the server or written to its log. The page
-// trades the ticket for the token, keeps the token in sessionStorage
-// (this tab only, gone when the tab closes) and removes the ticket from
-// the address bar. The token itself never appears in an address.
-
 const TOKEN_KEY = "recall-token";
 
-// Thrown with a message to show on the page instead of results.
 export class PageError extends Error {
   constructor(kind, text) {
     super(text);
@@ -21,7 +11,6 @@ const unreachable = () =>
   new PageError("unreachable",
     "Cannot reach the Recall server. Is Recall.app, or `recall ui --serve`, still running?");
 
-// Returns the token, trading a ticket from the address for it first.
 export async function startSession() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
   if (location.hash) {
@@ -54,7 +43,6 @@ export async function startSession() {
   return token;
 }
 
-// GET with the token. Returns the Response, or throws a PageError.
 async function send(path, params, signal) {
   const query = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -89,8 +77,6 @@ export async function getJSON(path, params = {}, signal) {
   return (await send(path, params, signal)).json();
 }
 
-// An image as a blob: URL, which the page's security policy allows. A
-// plain <img src> could not send the token header.
 export async function getImageURL(path, params = {}, signal) {
   const blob = await (await send(path, params, signal)).blob();
   return URL.createObjectURL(blob);

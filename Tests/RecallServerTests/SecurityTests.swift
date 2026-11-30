@@ -21,7 +21,6 @@ import Testing
     let test = try await TestServer.start()
     defer { test.stop() }
     guard let lan = RawHTTP.lanAddress() else {
-        // A machine with no network has no LAN address to try.
         return
     }
     let request = "GET /v1/health HTTP/1.1\r\nHost: \(lan):\(test.port)\r\n\r\n"
@@ -29,7 +28,6 @@ import Testing
     await #expect(throws: RawHTTP.ConnectFailed.self) {
         try await RawHTTP.send(request, to: lan, port: test.port)
     }
-    // The same request on loopback works, so the refusal is the binding.
     let loopback = try await RawHTTP.send(
         "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n\r\n",
         port: test.port

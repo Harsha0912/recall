@@ -1,7 +1,5 @@
 import RecallCore
 
-/// The settings in effect, one line per area, for `recall config show`.
-/// The skip lists (apps, sites, private window words) are printed after.
 public enum ConfigSummary {
     public static func lines(config: RecallConfig, hardware: HardwareTier) -> [String] {
         let tier = config.transcriptionTier.resolved(for: hardware)

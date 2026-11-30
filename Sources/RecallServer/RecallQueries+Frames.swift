@@ -4,12 +4,8 @@ import RecallScreen
 import RecallStorage
 
 extension RecallQueries {
-    /// `GET /v1/frame?at=` only answers with a frame this close to `at`, so
-    /// a time with no video never shows a picture from days away.
     static let nearestFrameWindow: TimeInterval = 600
 
-    /// The times and ids of kept frames in a time range, oldest first. The
-    /// search page lists these, then fetches each picture by id.
     public func frames(_ parameters: QueryParameters) throws -> FrameList {
         try parameters.requireOnly(["since", "until", "display", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
@@ -23,11 +19,6 @@ extension RecallQueries {
         )
     }
 
-    /// One frame as a JPEG: the one with `id`, or the one closest to `at`.
-    ///
-    /// The segment is decrypted to a 0600 temporary file only while the
-    /// picture is read, and `FrameReader` deletes it before returning.
-    /// Nothing is cached, on disk or in memory.
     public func frameImage(_ parameters: QueryParameters) async throws -> FrameImage {
         try parameters.requireOnly(["at", "id", "display"])
         let frame = try findFrame(parameters)
@@ -93,14 +84,11 @@ extension RecallQueries {
     }
 }
 
-/// The answer of `GET /v1/frames`.
 public struct FrameList: Codable, Equatable, Sendable {
     public var frames: [FrameEntry]
-    /// True when `limit` cut the list.
     public var hasMore: Bool
 }
 
-/// One kept frame, without its picture.
 public struct FrameEntry: Codable, Equatable, Sendable {
     public var id: Int64
     public var capturedAt: Date

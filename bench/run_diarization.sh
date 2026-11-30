@@ -1,29 +1,9 @@
 #!/usr/bin/env bash
-# Run the speaker diarization benchmark and write results/diarization.json
-# and results/diarization.md.
-#
-# Usage:
-#   ./run_diarization.sh                  every diarizer on the 10 minute clip
-#   ./run_diarization.sh --smoke          every diarizer on the 60 second clip
-#   ./run_diarization.sh --engines a,b    only the diarizers with these ids
-#   ./run_diarization.sh --list           print the diarizer ids and stop
-#
-# See README.md for what each step does and how to read the numbers.
 set -euo pipefail
 
 bench_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$bench_dir"
 
-# One line per diarizer: id | runner script | setting | runs on
-# Every diarizer is small and fast, so smoke mode runs all of them on the
-# short clip instead of picking a subset.
-#
-# sherpa-onnx's clustering threshold of 1.0 comes from tune_sherpa.py, which
-# picked it on a different AMI meeting (ES2002a), never on the scored clip.
-# The "oracle" row is told the real number of speakers. Recall will never
-# know that, so that row only shows how good the clustering could get.
-# Diarization runs on AMI only. The LibriSpeech clip has one person reading
-# at a time with pauses we added, so there is no "who spoke when" to get wrong.
 DIARIZERS=(
   "sherpa-onnx-wespeaker|sherpa_onnx.sh|threshold=1.0|CPU (ONNX Runtime)"
   "sherpa-onnx-wespeaker-oracle|sherpa_onnx.sh|speakers=4|CPU (ONNX Runtime)"
@@ -63,7 +43,6 @@ uv sync --all-groups --quiet
 echo "== preparing data"
 uv run python prepare_data.py
 
-# Start from an empty results folder so old diarizers never mix into this table.
 rm -rf "$engines_dir"
 mkdir -p "$engines_dir"
 
@@ -86,8 +65,6 @@ for line in "${DIARIZERS[@]}"; do
     continue
   fi
 
-  # Three timed runs, then three on the 60 second clip in the full run. See
-  # run_asr.sh for why.
   failed="no"
   for run in 1 2 3; do
     echo "== $id: timed run $run of 3 on $clip"

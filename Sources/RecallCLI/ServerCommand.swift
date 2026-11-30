@@ -6,7 +6,6 @@ import RecallKit
 import RecallServer
 import RecallStorage
 
-/// `recall server run`, `recall server token` and `recall server rotate-token`.
 struct ServerCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "server",
@@ -14,8 +13,6 @@ struct ServerCommand: ParsableCommand {
         subcommands: [RunCommand.self, TokenCommand.self, RotateTokenCommand.self]
     )
 
-    /// Runs the server in the foreground until Control-C, even when
-    /// `server.enabled` is off, so you can try it without changing settings.
     struct RunCommand: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "run",
@@ -44,13 +41,10 @@ struct ServerCommand: ParsableCommand {
                 }
                 fflush(stdout)
             }
-            // The server answers on background queues; this keeps the
-            // process alive until Control-C.
             dispatchMain()
         }
     }
 
-    /// Prints where the token file is, and with `--show` the token itself.
     struct TokenCommand: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "token",
@@ -72,7 +66,6 @@ struct ServerCommand: ParsableCommand {
         }
     }
 
-    /// Makes a new token. Clients that used the old one get 401 at once.
     struct RotateTokenCommand: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "rotate-token",
@@ -90,9 +83,7 @@ struct ServerCommand: ParsableCommand {
     }
 }
 
-/// The parts `recall server run`, `recall ui` and `recall mcp` share.
 enum ServerSetup {
-    /// `--port`, or `server.port` from config.json, then 3939.
     static func port(_ flag: Int?, config: RecallConfig) throws -> Int {
         let chosen = flag ?? config.server.resolvedPort
         guard ServerSettings.portRange.contains(chosen) else {
@@ -101,7 +92,6 @@ enum ServerSetup {
         return chosen
     }
 
-    /// The HTTP server over the existing database, not yet started.
     static func server(dataDirectory: URL, config: RecallConfig) throws -> HTTPServer {
         HTTPServer(
             queries: try queries(dataDirectory: dataDirectory),
@@ -110,9 +100,6 @@ enum ServerSetup {
         )
     }
 
-    /// The same search as `recall search` over the existing database. Never
-    /// creates a database: a server with nothing to serve is a mistake worth
-    /// saying out loud. Never downloads a model either.
     static func queries(dataDirectory: URL) throws -> RecallQueries {
         guard let database = try RecallDatabase.openExisting(in: dataDirectory) else {
             throw ValidationError(

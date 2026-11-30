@@ -1,24 +1,7 @@
 import Foundation
 
-/// The database tables and how to upgrade old files.
-///
-/// SQLite keeps a number called `user_version` in the file header. We use it
-/// as the schema version. Version 0 means a brand new, empty file.
-/// To change the schema later, add a new step to `migrations` and never edit
-/// an old one, because people already have files made by the old steps.
-///
-/// Version 3 (milestone 2) adds the media tables: audio and video segment
-/// files, transcript text with its own search index, and frames that point
-/// into a video segment. The SQL is in `Schema+Media.swift`.
-///
-/// Version 4 (milestone 2, meaning search) adds the vectors for moments and
-/// transcript segments. The SQL is in `Schema+Embeddings.swift`.
-///
-/// Foreign keys (`REFERENCES ... ON DELETE`) only work because `Database`
-/// turns on `PRAGMA foreign_keys` for every connection.
 enum Schema {
     static let migrations: [String] = [
-        // Version 1: moments plus a full-text index over them.
         """
         CREATE TABLE moments (
             rowid        INTEGER PRIMARY KEY,
@@ -59,27 +42,13 @@ enum Schema {
             VALUES (new.rowid, new.text, new.window_title, new.app_name, new.url);
         END;
         """,
-        // Version 2: when a moment last grew. The update trigger above keeps
-        // the search index in sync when the text of a row changes.
         "ALTER TABLE moments ADD COLUMN updated_at REAL;",
-        // Version 3: audio, transcripts, video segments and frames.
         mediaTables,
-        // Version 4: vectors for meaning search.
         embeddingTables,
     ]
 
-    /// The version a file has after every migration has run.
     static var latestVersion: Int { migrations.count }
 
-    /// Brings the file up to date, one step at a time.
-    ///
-    /// Each step reads the version again after BEGIN IMMEDIATE, which holds
-    /// the write lock. If another connection already ran that step while we
-    /// waited, we see its new version and skip the step instead of failing
-    /// with "table already exists".
-    ///
-    /// `steps` is always `migrations` in the app. Tests pass a longer list to
-    /// prove that adding a step upgrades an existing file.
     static func migrate(_ database: Database, steps: [String] = migrations) throws {
         var current = try version(of: database)
         guard current <= steps.count else {

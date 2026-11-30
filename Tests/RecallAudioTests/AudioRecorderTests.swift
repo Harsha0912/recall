@@ -6,7 +6,6 @@ import Testing
 
 @testable import RecallAudio
 
-/// One recorder wired to fake inputs, with its own data and work folders.
 private struct Rig {
     let context: CaptureContext
     let mic: FakeAudioInput
@@ -37,7 +36,6 @@ private struct Rig {
 }
 
 extension RetryTiming {
-    /// Waits short enough for tests.
     static let fast = RetryTiming(
         afterInterruption: 0.05,
         afterFailure: 0.05,
@@ -60,7 +58,6 @@ extension RetryTiming {
     #expect(abs(segment.endedAt.timeIntervalSince(segment.startedAt) - 30) < 0.1)
     #expect(segment.file.hasPrefix("media/audio/") && segment.file.hasSuffix(".m4a.enc"))
 
-    // The file on disk is not readable audio; decrypted, it is a 30 s m4a.
     let store = try rig.context.mediaFiles.store()
     let encryptedURL = try store.folder.url(for: segment.file)
     #expect((try? AVAudioFile(forReading: encryptedURL)) == nil)
@@ -84,7 +81,6 @@ extension RetryTiming {
     #expect(leftovers.isEmpty)
     let attributes = try FileManager.default.attributesOfItem(atPath: rig.workFolder.path)
     #expect(attributes[.posixPermissions] as? Int == 0o700)
-    // Nothing under the data folder is a plain .m4a.
     let enumerator = FileManager.default.enumerator(atPath: rig.context.dataDirectory.path)
     let files = enumerator?.compactMap { $0 as? String } ?? []
     #expect(!files.contains { $0.hasSuffix(".m4a") })
@@ -122,7 +118,6 @@ extension RetryTiming {
     #expect(rig.system.isRunning)
     rig.system.push(TestAudio.syllables(seconds: 5), startingAt: Date())
 
-    // Turning call mode off saves the open system chunk and stops the stream.
     await rig.recorder.apply(RecordingState(callMode: false))
     #expect(!rig.system.isRunning)
     #expect(rig.mic.isRunning)
@@ -152,15 +147,12 @@ extension RetryTiming {
 @Test func discardingBufferedAudioLeavesNothingInMemory() async throws {
     let rig = try Rig()
     try await rig.recorder.start()
-    // Stamped in the past, like a real device, so pieces still on their way
-    // when the discard happens are recognised as old and skipped.
     rig.mic.push(TestAudio.syllables(seconds: 12), startingAt: Date() - 12)
     #expect(await eventually { await rig.recorder.isHoldingAudio() })
 
     await rig.recorder.discardBuffered()
 
     #expect(await !rig.recorder.isHoldingAudio())
-    // Still recording: new audio makes a new chunk, without the old audio.
     #expect(rig.mic.isRunning)
     rig.mic.push(TestAudio.syllables(seconds: 4), startingAt: Date())
     await rig.recorder.stop()
@@ -184,7 +176,6 @@ extension RetryTiming {
     )
     try await recorder.start()
 
-    // Two 30 s chunks: the handler holds the first, the second waits.
     mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
     #expect(await eventually { handler.chunks.count == 1 })
     #expect(await eventually { await recorder.statusLine() == "mic recording, 2 clips saved" })
@@ -231,7 +222,6 @@ extension RetryTiming {
     await rig.recorder.stop()
     await rig.recorder.waitForChunkHandler()
 
-    // 10 s of audio with speech in it is one chunk, kept whole.
     let chunk = try #require(rig.handler.chunks.first)
     #expect(rig.handler.chunks.count == 1)
     #expect(abs(chunk.duration - 10) < 0.1)
@@ -260,7 +250,6 @@ extension RetryTiming {
     await rig.recorder.apply(RecordingState(paused: true))
     #expect(await eventually { rig.handler.events == ["finish", "finish"] })
     await rig.recorder.stop()
-    // Nothing was on after the pause, so stopping asks for nothing more.
     #expect(rig.handler.events == ["finish", "finish"])
 }
 

@@ -2,17 +2,11 @@ import AppKit
 import Observation
 import RecallKit
 
-/// Keeps the onboarding steps up to date while the window is open.
-///
-/// macOS sends no event when a permission switch flips, so the model checks
-/// once a second. Checking never shows a dialog. The three closures are the
-/// real system calls by default; tests pass fakes.
 @MainActor
 @Observable
 final class OnboardingModel {
     private(set) var steps: [OnboardingStep]
     private(set) var startsAtLogin: Bool
-    /// Shown under the toggle when macOS needs approval or says no.
     private(set) var loginItemMessage: String?
 
     @ObservationIgnored private let check: () -> PermissionReport
@@ -35,8 +29,6 @@ final class OnboardingModel {
         self.startsAtLogin = loginItem.isOn
     }
 
-    /// The permissions still missing. Finishing or skipping remembers them,
-    /// so the window does not come back for them.
     var missing: [Permission] {
         steps.filter { !$0.isDone }.map(\.permission)
     }
@@ -60,9 +52,6 @@ final class OnboardingModel {
         polling = nil
     }
 
-    /// The step's button. Asks macOS first, which shows its dialog the
-    /// first time and does nothing after. If the permission still reads as
-    /// denied, opens its page in System Settings, where the switch is.
     func allow(_ permission: Permission) async {
         let before = check().state(of: permission)
         await ask(permission)
@@ -73,7 +62,6 @@ final class OnboardingModel {
         }
     }
 
-    /// The "Start Recall when I log in" toggle.
     func setStartsAtLogin(_ enabled: Bool) {
         do {
             let status = try loginItem.setEnabled(enabled)

@@ -5,8 +5,6 @@ import Testing
 
 @testable import RecallAudio
 
-/// The app stops every source before sleep and starts it again on wake.
-/// The microphone must come back after that, every time.
 @Test func theMicrophoneRecordsAgainAfterSleepAndWake() async throws {
     let context = try makeTestContext()
     let mic = FakeAudioInput()
@@ -23,14 +21,12 @@ import Testing
     try await recorder.start()
     #expect(mic.isRunning)
 
-    // What macOS and the app do around sleep, in that order.
     let center = NSWorkspace.shared.notificationCenter
     center.post(name: NSWorkspace.willSleepNotification, object: nil)
     await recorder.stop()
     center.post(name: NSWorkspace.didWakeNotification, object: nil)
     await recorder.apply(RecordingState())
     try await recorder.start()
-    // Gives a late sleep notice from before the stop time to arrive.
     try await Task.sleep(for: .milliseconds(200))
 
     #expect(mic.isRunning)

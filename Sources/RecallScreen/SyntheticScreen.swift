@@ -2,16 +2,6 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// A made-up screen of text for the spike, used when Screen Recording is
-/// not available. It repeats a one-minute script that looks like real work:
-///
-/// - 0 to 20 s: typing about six characters a second, with a blinking cursor
-/// - 20 to 30 s: scrolling three lines a second
-/// - 30 to 50 s: nothing but the blinking cursor
-/// - 50 to 60 s: a new page every two seconds, like switching tabs
-///
-/// Text is drawn at the size of 13-point type on a Retina screen, scaled
-/// with the frame, so bytes per frame are close to a real text editor.
 public struct SyntheticScreen: Sendable {
     public var width: Int
     public var height: Int
@@ -26,7 +16,6 @@ public struct SyntheticScreen: Sendable {
         self.displayID = displayID
     }
 
-    /// The screen `seconds` into the script, stamped `start + seconds`.
     public func frame(at seconds: Double, start: Date) -> ScreenFrame? {
         let phase = seconds.truncatingRemainder(dividingBy: 60)
         let cycle = Int(seconds / 60)
@@ -87,7 +76,6 @@ public struct SyntheticScreen: Sendable {
         }
     }
 
-    /// A line of made-up words that is the same every time for `number`.
     static func line(number: Int) -> String {
         var generator = SplitMix(seed: UInt64(truncatingIfNeeded: number))
         var words: [String] = []
@@ -105,8 +93,6 @@ public struct SyntheticScreen: Sendable {
     ]
 }
 
-/// A tiny random number generator with a fixed seed, so the synthetic
-/// screen draws the same words on every run.
 struct SplitMix {
     private var state: UInt64
 

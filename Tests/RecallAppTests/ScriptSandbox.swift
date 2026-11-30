@@ -1,12 +1,5 @@
 import Foundation
 
-/// A throwaway folder for running install.sh and uninstall.sh against a
-/// fake Recall.app.
-///
-/// HOME, the data folder, the install folder and the link folder all point
-/// inside it, and a fake `security` command comes first on PATH. So a test
-/// can never touch ~/Applications, ~/Recall or a real Keychain item, even if
-/// a script has a bug.
 struct ScriptSandbox {
     static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
@@ -23,7 +16,6 @@ struct ScriptSandbox {
     var fakeApp: URL { root.appendingPathComponent("build/Recall.app") }
     var installedApp: URL { prefix.appendingPathComponent("Recall.app") }
     var link: URL { binDir.appendingPathComponent("recall") }
-    /// Every call to the fake `recall` and the fake `security`, one per line.
     var callLog: URL { root.appendingPathComponent("calls.log") }
     private var fakeTools: URL { root.appendingPathComponent("fake-tools") }
 
@@ -42,8 +34,6 @@ struct ScriptSandbox {
         try? FileManager.default.removeItem(at: root)
     }
 
-    /// Runs a script from scripts/ with the system's /bin/bash, the old
-    /// bash 3.2 every Mac has, so the scripts work without Homebrew.
     func run(
         _ script: String,
         _ arguments: [String],
@@ -74,7 +64,6 @@ struct ScriptSandbox {
         }
     }
 
-    /// The common install: the fake app into the sandbox.
     func install(_ extra: [String] = []) async throws -> (status: Int32, output: String) {
         try await run(
             "install.sh",
@@ -102,8 +91,6 @@ struct ScriptSandbox {
         FileManager.default.fileExists(atPath: url.path)
     }
 
-    /// A folder shaped like Recall.app whose two programs are tiny shell
-    /// scripts. It is not signed, which install.sh warns about.
     private func makeFakeApp() throws {
         let macOS = fakeApp.appendingPathComponent("Contents/MacOS")
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)

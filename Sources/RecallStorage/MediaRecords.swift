@@ -1,20 +1,12 @@
 import Foundation
 import RecallCore
 
-// The rows of the schema version 3 tables, as Swift values.
-//
-// `id` is nil for a value you are about to insert. The store's insert method
-// returns a copy with the `id` the database gave it. `file` is a path
-// relative to the data folder, as returned by `EncryptedFileStore.write`.
-
-/// One encrypted audio file of one stream.
 public struct AudioSegment: Equatable, Sendable {
     public var id: Int64?
     public var stream: AudioStream
     public var file: String
     public var startedAt: Date
     public var endedAt: Date
-    /// Size of the encrypted file on disk.
     public var bytes: Int
 
     public init(
@@ -34,15 +26,12 @@ public struct AudioSegment: Equatable, Sendable {
     }
 }
 
-/// One stretch of speech, with absolute times (not relative to a chunk).
 public struct TranscriptRecord: Equatable, Sendable {
     public var id: Int64?
-    /// The audio file it came from. Nil once that file is deleted.
     public var audioSegmentID: Int64?
     public var stream: AudioStream
     public var startedAt: Date
     public var endedAt: Date
-    /// A speaker label such as "me" or "speaker 2". Nil when unknown.
     public var speaker: String?
     public var text: String
 
@@ -65,10 +54,8 @@ public struct TranscriptRecord: Equatable, Sendable {
     }
 }
 
-/// One encrypted video file of one display.
 public struct VideoSegment: Equatable, Sendable {
     public var id: Int64?
-    /// The display it shows (a `CGDirectDisplayID`).
     public var displayID: UInt32
     public var file: String
     public var startedAt: Date
@@ -98,15 +85,12 @@ public struct VideoSegment: Equatable, Sendable {
     }
 }
 
-/// One kept frame: which video segment holds it, and where.
 public struct FrameRecord: Equatable, Sendable {
     public var id: Int64?
     public var capturedAt: Date
     public var displayID: UInt32
     public var videoSegmentID: Int64
-    /// Milliseconds from the start of the video segment.
     public var offsetMilliseconds: Int
-    /// The `moments` row on screen at that time (see `MomentStore.rowID(atOrBefore:)`).
     public var momentRowID: Int64?
 
     public init(
@@ -126,10 +110,8 @@ public struct FrameRecord: Equatable, Sendable {
     }
 }
 
-/// One transcript search result, with a few words around the match.
 public struct TranscriptHit: Equatable, Sendable {
     public var record: TranscriptRecord
-    /// Matching words sit between `MomentStore.highlightStart` and `highlightEnd`.
     public var snippet: String
 
     public init(record: TranscriptRecord, snippet: String) {

@@ -3,23 +3,12 @@ import RecallEmbeddings
 import RecallKit
 import RecallStorage
 
-/// The server's search: the same `SearchService` that `recall search` runs,
-/// so the REST endpoint, the MCP tool and the CLI find the same things.
-///
-/// RecallServer has its own request and result types, which are its JSON
-/// shape, so this file turns them into RecallKit's and back.
 public struct ServiceSearch: SearchProviding {
     private let database: RecallDatabase
     private let engine: (any EmbeddingEngine)?
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
 
-    /// - Parameters:
-    ///   - engine: The tier's embedding engine, or nil without one.
-    ///   - isReady: Whether the engine's model is on disk. The app shares one
-    ///     engine with the indexer, which downloads the model; until it has,
-    ///     searches run as keyword instead of waiting for the download.
-    ///   - unavailableReason: The note shown when meaning search is off.
     public init(
         database: RecallDatabase,
         engine: (any EmbeddingEngine)?,
@@ -100,8 +89,6 @@ public struct ServiceSearch: SearchProviding {
 }
 
 extension ServiceSearch {
-    /// The search `recall server run` and `recall mcp` use: the model only
-    /// if it is already downloaded, so a search never starts a download.
     public static func installed(database: RecallDatabase, dataDirectory: URL) -> ServiceSearch {
         let setup = try? MeaningSetup.load(dataDirectory: dataDirectory)
         return ServiceSearch(

@@ -1,10 +1,7 @@
 import Foundation
 
-/// What one `MediaSweep.run` removed.
 public struct MediaSweepReport: Equatable, Sendable {
-    /// Files deleted.
     public var removed = 0
-    /// Files that should have gone but could not be removed.
     public var errors: [String] = []
 
     public init(removed: Int = 0, errors: [String] = []) {
@@ -13,18 +10,7 @@ public struct MediaSweepReport: Equatable, Sendable {
     }
 }
 
-/// Removes files that nothing will ever use again:
-/// - media files that no audio or video row points at, for example when
-///   deleting the file failed after its row was deleted;
-/// - hidden `.partial` files a crash left in the middle of a write;
-/// - plain playback copies in the temp folder that a crash left behind.
-///
-/// It is careful: a file changed in the last `minimumAge` is never touched,
-/// because it may be mid-write or its row may not be saved yet. The app runs
-/// it at launch and the retention job runs it every few hours.
 public struct MediaSweep: Sendable {
-    /// Fifteen minutes: longer than any write, playback copy or the gap
-    /// between saving a file and saving its row.
     public static let minimumAge: TimeInterval = 15 * 60
 
     let database: RecallDatabase
@@ -70,7 +56,6 @@ public struct MediaSweep: Sendable {
         }
     }
 
-    /// Every regular file under `root`, as paths relative to it.
     static func files(under root: URL) -> [String] {
         guard let walker = FileManager.default.enumerator(atPath: root.path) else { return [] }
         var paths: [String] = []
@@ -84,7 +69,6 @@ public struct MediaSweep: Sendable {
 }
 
 extension RecallDatabase {
-    /// Every media file path an audio or video row points at.
     func mediaFilePaths() throws -> Set<String> {
         try database.locked {
             let statement = try database.prepare(

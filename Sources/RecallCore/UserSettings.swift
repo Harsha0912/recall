@@ -1,25 +1,8 @@
 import Foundation
 
-/// What a person can change in `<data folder>/config.json`.
-///
-/// Every field is optional in the file. Apps and hosts listed here are added
-/// on top of the defaults; they never remove a default. A file looks like:
-///
-///     {
-///       "excludedBundleIDs": ["com.example.MyBankApp"],
-///       "excludedHosts": ["mycreditunion.org"],
-///       "captureIntervalSeconds": 5,
-///       "transcriptionTier": "light",
-///       "visualRecord": {"enabled": true, "retentionDays": 7},
-///       "audio": {"retentionDays": 30, "multilingual": false},
-///       "server": {"enabled": true, "port": 3939},
-///       "hotKeys": {"pause": "ctrl+opt+cmd+R"}
-///     }
 public struct UserSettings: Equatable, Codable, Sendable {
-    /// The file name inside the data folder.
     public static let fileName = "config.json"
 
-    /// The shortest capture interval we accept, the same as `recall capture`.
     public static let minimumCaptureInterval: Double = 0.5
 
     public var excludedBundleIDs: [String]
@@ -73,12 +56,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
     }
 
-    /// Reads settings from the bytes of a `config.json` file.
-    ///
-    /// A misspelled key is an error instead of being ignored, at the top
-    /// level and inside `visualRecord`, `audio`, `server` and `hotKeys`.
-    /// Otherwise a typo like `excludedHost` would silently leave your bank
-    /// unblocked.
     public static func decode(from data: Data) throws -> UserSettings {
         let object: Any
         do {
@@ -125,8 +102,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
     }
 
-    /// `config` with these settings added on top. Throws when a number is
-    /// outside the range in `SettingLimits`.
     public func applied(to config: RecallConfig) throws -> RecallConfig {
         var result = config
         result.exclusions.bundleIDs.formUnion(excludedBundleIDs)

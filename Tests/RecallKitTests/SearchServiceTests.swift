@@ -8,8 +8,6 @@ import Testing
 @Test func fusionRewardsItemsNearTheTopOfBothLists() {
     let fused = RankFusion.fuse([["a", "b", "c"], ["d", "b", "e"]])
 
-    // b is second in both lists, which beats being first in only one.
-    // a and d tie, and a came first.
     #expect(fused.map(\.key) == ["b", "a", "d", "c", "e"])
     #expect(fused[0].score == 2 / (RankFusion.k + 2))
 }
@@ -42,8 +40,6 @@ import Testing
     try fixture.addMoment("banana bread recipe")
     try await fixture.indexEverything()
 
-    // "dentist" alone matches by keyword, but "dentist friday" needs every
-    // word. Meaning search still ranks the closest moment first.
     let keyword = try await fixture.service().search(
         SearchRequest(query: "dentist friday", mode: .keyword)
     )

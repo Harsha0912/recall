@@ -1,10 +1,5 @@
 import AppKit
 
-/// Tells the recorder when the Mac goes to sleep and wakes up.
-///
-/// Audio devices usually stop during sleep, and a chunk that spanned a
-/// night of sleep would have wrong times. So the recorder saves its open
-/// chunks and stops before sleep, then starts fresh on wake.
 final class SleepWakeObserver: @unchecked Sendable {
     private var observers: [NSObjectProtocol] = []
 

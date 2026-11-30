@@ -1,22 +1,9 @@
 #!/usr/bin/env bash
-# Run the speech-to-text benchmark and write results/asr.json and results/asr.md.
-#
-# Usage:
-#   ./run_asr.sh                    every engine on both 10 minute clips, then
-#                                   the chunked (live-like) test
-#   ./run_asr.sh --smoke            60 second clip, smallest model of each engine
-#   ./run_asr.sh --engines a,b      only the engines with these ids
-#   ./run_asr.sh --list             print the engine ids and stop
-#
-# See README.md for what each step does and how to read the numbers.
 set -euo pipefail
 
 bench_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$bench_dir"
 
-# One line per engine: id | runner script | model | tier | runs on | in smoke run
-# "tier" is the Recall transcription tier the option is a candidate for:
-# heavy for Macs with plenty of memory, light for an 8 GB MacBook Air.
 ENGINES=(
   "whispercpp-large-v3-turbo|whisper_cpp.sh|large-v3-turbo|heavy|GPU (Metal)|no"
   "whispercpp-small.en|whisper_cpp.sh|small.en|light|GPU (Metal)|no"
@@ -43,9 +30,6 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-# The full run scores every engine on two clips: the four-person AMI meeting
-# (people talk over each other) and the LibriSpeech clip (one person reads
-# clearly). The smoke run uses the 60 second AMI clip only.
 if [[ "$mode" == "smoke" ]]; then
   clips=(ami_60s)
 else
@@ -54,9 +38,6 @@ fi
 clips_dir="$bench_dir/.cache/clips"
 asr_dir="$bench_dir/results/asr"
 
-# The chunked (live-like) test, full run only. One line per engine:
-# engine id | chunkings to run. "builtin" is FluidAudio's own streaming mode.
-# See chunked.py.
 CHUNKED=(
   "fluidaudio-parakeet-v2|fixed15 fixed30 vad builtin"
   "fluidaudio-parakeet-v3|fixed15 fixed30 vad builtin"
@@ -64,7 +45,6 @@ CHUNKED=(
   "whispercpp-large-v3-turbo|fixed15 fixed30 vad"
 )
 
-# Returns success if this engine should run, given --smoke and --engines.
 should_run() {
   local id="$1" in_smoke="$2"
   if [[ -n "$only_engines" ]]; then
@@ -85,7 +65,6 @@ uv sync --all-groups --quiet
 echo "== preparing data"
 uv run python prepare_data.py
 
-# Start from an empty results folder so old engines never mix into this table.
 rm -rf "$asr_dir"
 mkdir -p "$asr_dir"
 
@@ -108,8 +87,6 @@ for line in "${ENGINES[@]}"; do
     printf '{"id": "%s", "runner": "%s", "model": "%s", "tier": "%s", "runs_on": "%s"}\n' \
       "$id" "$runner" "$model" "$tier" "$runs_on" > "$out/meta.json"
 
-    # Three timed runs. summarize.py reports the median of each number, so one
-    # run slowed down by something else on the Mac does not decide the result.
     failed="no"
     for run in 1 2 3; do
       echo "== $id: timed run $run of 3 on $clip"
@@ -124,9 +101,6 @@ for line in "${ENGINES[@]}"; do
       continue
     fi
 
-    # In the full run, also time the 60 second clip three times. The model
-    # takes about as long to load for any clip, so summarize.py can use the
-    # gap between the two times to estimate the speed without loading.
     if [[ "$mode" == "full" ]]; then
       for run in 1 2 3; do
         echo "== $id: short run $run of 3 on ami_60s, for the load-free estimate"
@@ -136,9 +110,6 @@ for line in "${ENGINES[@]}"; do
       done
     fi
 
-    # WER comes from the first run. summarize.py checks whether runs 2 and 3
-    # wrote the same text and says so in the table if not. Only AMI clips have
-    # the word timings needed to split WER by overlap.
     cp "$out/hypothesis-1.txt" "$out/hypothesis.txt"
     if [[ -f "$clips_dir/$clip.words.tsv" ]]; then
       uv run python score_wer.py "$clips_dir/$clip.txt" "$out/hypothesis.txt" \

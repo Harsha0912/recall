@@ -4,8 +4,6 @@ import RecallEmbeddings
 import RecallKit
 import Testing
 
-/// The hashing engine, except that the first model load fails, like a
-/// download at login before Wi-Fi is up.
 private final class OfflineAtFirstEngine: EmbeddingEngine, @unchecked Sendable {
     private let wrapped = HashingEmbeddingEngine()
     private let lock = NSLock()
@@ -29,7 +27,6 @@ private final class OfflineAtFirstEngine: EmbeddingEngine, @unchecked Sendable {
     }
 }
 
-/// A failed first model load is tried again, and indexing then starts.
 @Test func theIndexerTriesTheModelAgainAfterAFailedLoad() async throws {
     let fixture = try MeaningFixture()
     let indexer = EmbeddingIndexer(

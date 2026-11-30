@@ -1,11 +1,7 @@
 import Foundation
 import RecallCore
 
-// Meaning search finds rows by their integer IDs. These read the rows back.
-
 extension MomentStore {
-    /// The moments with these `rowid`s, keyed by `rowid`. IDs with no row
-    /// (deleted since) are missing from the result.
     public func moments(rowIDs: [Int64]) throws -> [Int64: Moment] {
         guard !rowIDs.isEmpty else { return [:] }
         return try database.locked {
@@ -30,7 +26,6 @@ extension MomentStore {
 }
 
 extension TranscriptStore {
-    /// The segments with these `id`s, keyed by `id`.
     public func segments(ids: [Int64]) throws -> [Int64: TranscriptRecord] {
         guard !ids.isEmpty else { return [:] }
         return try database.locked {

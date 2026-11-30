@@ -6,8 +6,6 @@ import Testing
 
 @testable import RecallScreen
 
-/// The brightness (0 to 255) of one pixel of `image`, with (0, 0) at the
-/// top-left corner.
 private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
     var pixel = [UInt8](repeating: 0, count: 1)
     let context = try #require(
@@ -21,7 +19,6 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
             bitmapInfo: CGImageAlphaInfo.none.rawValue
         )
     )
-    // Draw the image shifted so the wanted pixel lands on our one pixel.
     context.draw(
         image,
         in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height)
@@ -37,7 +34,6 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
         source: FakeFrameSource(),
         frontWindow: FakeFrontWindow()
     )
-    // The square sits at x 0, 100 and 200 in three frames, two seconds apart.
     for step in 0..<3 {
         await frames.handle(squareFrame(x: step * 100, at: Double(step) * 2))
     }
@@ -49,12 +45,10 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
 
     let image = try await reader.image(of: frame)
     #expect(image.width == 320 && image.height == 192)
-    // In the middle frame the square covers x 100 to 196; y 56 to 152 from the top.
     #expect(try brightness(of: image, x: 150, y: 100) < 60)
     #expect(try brightness(of: image, x: 30, y: 100) > 190)
     #expect(try brightness(of: image, x: 250, y: 100) > 190)
 
-    // The decrypted copy is gone once the image is back.
     let playback = try test.files().playbackFolder
     #expect(playback.path.hasPrefix(test.folder.path))
     let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []

@@ -6,7 +6,6 @@ import RecallKit
 import RecallStorage
 import Testing
 
-/// Counts the samples it is given and says how many.
 private actor SampleCountingEngine: TranscriptionEngine {
     nonisolated let tier = HardwareTier.light
     private(set) var sampleCounts: [Int] = []
@@ -17,7 +16,6 @@ private actor SampleCountingEngine: TranscriptionEngine {
     }
 }
 
-/// Writes two seconds of a 440 Hz tone as a 48 kHz stereo WAV file.
 private func writeTone(to url: URL) throws {
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
     let frames = AVAudioFrameCount(96_000)
@@ -72,7 +70,6 @@ private func writeTone(to url: URL) throws {
     await pipeline.catchUp()
     await pipeline.waitUntilIdle()
 
-    // Two seconds at 16 kHz mono, give or take the converter's edges.
     let counts = await engine.sampleCounts
     #expect(counts.count == 1)
     #expect(abs((counts.first ?? 0) - 32_000) < 200)

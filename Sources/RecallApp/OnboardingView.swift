@@ -1,8 +1,6 @@
 import RecallKit
 import SwiftUI
 
-/// The onboarding window's content: one row per permission, what stays
-/// private, and the two ways out.
 struct OnboardingView: View {
     let model: OnboardingModel
     let onSkip: () -> Void
@@ -58,7 +56,6 @@ struct OnboardingView: View {
             Text("Delete everything: run `scripts/uninstall.sh --delete-data`.")
         }
         .font(.callout)
-        // Wrap long lines instead of cutting them off with "…".
         .fixedSize(horizontal: false, vertical: true)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,7 +63,6 @@ struct OnboardingView: View {
     }
 }
 
-/// One permission: a status dot that turns green, the reason, and a button.
 struct OnboardingStepRow: View {
     let step: OnboardingStep
     let onAllow: () -> Void

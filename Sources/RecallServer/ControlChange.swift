@@ -1,8 +1,5 @@
 import Foundation
 
-/// The body of `POST /v1/control`: `{"paused": true}`, `{"callMode": false}`
-/// or both. Anything else is a clear error, so a typo never silently
-/// leaves recording on.
 struct ControlChange: Equatable {
     var paused: Bool?
     var callMode: Bool?
@@ -29,8 +26,6 @@ struct ControlChange: Equatable {
         return change
     }
 
-    /// JSONSerialization turns `true` and `1` into the same NSNumber, so we
-    /// check the number's real type to accept only true and false.
     private static func boolean(_ value: Any?, name: String) throws -> Bool? {
         guard let value else { return nil }
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {

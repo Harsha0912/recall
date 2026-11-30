@@ -1,12 +1,6 @@
 import Foundation
 import RecallStorage
 
-/// The chunk handler `AudioRecorder` uses unless a test passes another one.
-///
-/// It hands every chunk to a `TranscriptionPipeline` built for the context:
-/// the speech engine for the context's tier, FluidAudio speaker labels,
-/// redaction, and saving through `context.database.transcripts`. Building it
-/// loads nothing; the models load when the first chunk arrives.
 public struct TranscribingChunkHandler: AudioChunkHandler {
     public let pipeline: TranscriptionPipeline
 
@@ -18,9 +12,6 @@ public struct TranscribingChunkHandler: AudioChunkHandler {
         try await pipeline.handle(chunk)
     }
 
-    /// `AudioRecorder` calls this when it stops, pauses or call mode turns
-    /// off, so the last stretch of speech gets the more accurate offline
-    /// speaker labels.
     public func finishStretches() async {
         await pipeline.finishStretches()
     }

@@ -37,9 +37,7 @@ def power_state() -> dict:
         ).stdout
     except (OSError, subprocess.CalledProcessError):
         return {"power_source": "unknown", "battery": "unknown"}
-    # First line: Now drawing from 'AC Power'
     source = re.search(r"drawing from '([^']+)'", output)
-    # Battery line: -InternalBattery-0 (id=1234)	74%; charging; 0:52 remaining present: true
     battery = re.search(r"(\d+%; [^;]+)", output)
     return {
         "power_source": source.group(1) if source else "unknown",

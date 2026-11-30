@@ -1,14 +1,7 @@
 import CoreGraphics
 import CoreVideo
 
-/// Makes `420v` frames out of grey drawings, for the synthetic spike and the
-/// tests, which have no real screen to capture.
-///
-/// Drawing straight into the brightness plane with a grey CGContext gives a
-/// real-looking frame without any colour conversion. The colour plane is
-/// set to neutral, so the frame is black and white.
 public enum PixelBuffers {
-    /// A new `420v` buffer backed by an IOSurface, like ScreenCaptureKit's.
     public static func make(width: Int, height: Int) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         let attributes: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:]]
@@ -23,8 +16,6 @@ public enum PixelBuffers {
         return status == kCVReturnSuccess ? buffer : nil
     }
 
-    /// A frame with `draw` painted in grey on white. In the context, (0, 0)
-    /// is the bottom-left corner, as usual for Core Graphics.
     public static func make(
         width: Int,
         height: Int,
@@ -51,7 +42,6 @@ public enum PixelBuffers {
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         draw(context)
-        // 128 in both colour channels means "no colour".
         let chromaBytes =
             CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
             * CVPixelBufferGetHeightOfPlane(buffer, 1)

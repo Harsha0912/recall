@@ -1,13 +1,6 @@
 import Foundation
 import RecallCore
 
-/// Records one stream (the microphone or system audio): runs its input,
-/// cuts the audio into chunks, saves each chunk and queues it for the
-/// chunk handler.
-///
-/// `AudioRecorder` turns it on and off. While on, it keeps trying: a missing
-/// permission is checked again every 30 seconds, and a failed or interrupted
-/// input is started again after a wait that grows with each failure.
 actor StreamRecorder {
     enum Phase: Equatable {
         case off
@@ -26,18 +19,11 @@ actor StreamRecorder {
     private(set) var phase = Phase.off
     private(set) var savedCount = 0
     private var lastSaveError: String?
-    /// True while the user wants this stream recorded.
     private var wanted = false
-    /// True while the input is delivering audio.
     private var running = false
-    /// True while a start or stop is in progress, so they cannot overlap.
     private var busy = false
-    /// Goes up each time the input starts or audio is discarded, so audio
-    /// that arrives late from an older start is ignored.
     private var session = 0
     private var runningSince = Date.distantPast
-    /// Audio that started playing before this time was discarded and is
-    /// skipped if it is still on its way from the input.
     private var discardedUntil = Date.distantPast
     private var failuresInARow = 0
     private var samplesIn: AsyncStream<AudioSamples>.Continuation?
@@ -57,7 +43,6 @@ actor StreamRecorder {
         self.timing = timing
     }
 
-    /// Starts recording, or keeps trying to, until `turnOff`.
     func turnOn(sendingTo queue: ChunkQueue) async {
         self.queue = queue
         wanted = true
@@ -65,33 +50,26 @@ actor StreamRecorder {
         await tryStart()
     }
 
-    /// Stops recording. With `keepingOpenChunk` the chunk in progress is
-    /// saved; without it (pause) it is thrown away.
     func turnOff(keepingOpenChunk keep: Bool) async {
         wanted = false
         retryTask?.cancel()
         retryTask = nil
         await stopInput(keepingOpenChunk: keep)
         if wanted {
-            // Turned on again while we were stopping.
             await tryStart()
         } else {
             phase = .off
         }
     }
 
-    /// True while audio is in memory and not yet in a saved chunk.
     var isHoldingAudio: Bool { chunker.isHoldingAudio }
 
-    /// Forgets the chunk in progress and any audio still on its way from
-    /// the input, but keeps recording.
     func discardOpenChunk() {
         chunker.discard()
         input.discardHeld()
         discardedUntil = Date()
     }
 
-    /// One short status, such as "recording" or "needs Microphone permission".
     func status() -> String {
         let text: String
         switch phase {
@@ -132,7 +110,6 @@ actor StreamRecorder {
             return
         }
         guard wanted else {
-            // Turned off while the input was starting.
             await input.stop()
             continuation.finish()
             return
@@ -155,7 +132,6 @@ actor StreamRecorder {
         let drain = drainTask
         drainTask = nil
         if keep {
-            // Let the audio already received reach the chunker first.
             await drain?.value
             if let chunk = chunker.finish() {
                 save(chunk)
@@ -167,7 +143,6 @@ actor StreamRecorder {
         }
     }
 
-    /// The input stopped by itself. Save what we have and start it again soon.
     private func inputStopped(_ reason: String, session stopped: Int) async {
         guard stopped == session, running else { return }
         await stopInput(keepingOpenChunk: true)
@@ -188,7 +163,6 @@ actor StreamRecorder {
         }
     }
 
-    /// Feeds audio from the input to the chunker until the input stops.
     private func drain(_ pieces: AsyncStream<AudioSamples>, session drained: Int) async {
         for await piece in pieces {
             guard drained == session else { return }

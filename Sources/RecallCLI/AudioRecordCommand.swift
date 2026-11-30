@@ -6,9 +6,6 @@ import RecallKit
 import RecallScreen
 import RecallStorage
 
-/// `recall audio record --seconds 10 --stream mic` records through the same
-/// `AudioRecorder` the app uses, into the data folder, then prints the rows
-/// it saved. It ignores `recall pause`, because you asked for it directly.
 struct AudioRecordCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "record",
@@ -85,7 +82,6 @@ struct AudioRecordCommand: ParsableCommand {
         }
     }
 
-    /// One saved row, for example "id 3  mic  12.4 s  37 KB  media/audio/…".
     static func line(for segment: AudioSegment) -> String {
         let seconds = segment.endedAt.timeIntervalSince(segment.startedAt)
         return [
@@ -99,7 +95,6 @@ struct AudioRecordCommand: ParsableCommand {
     }
 }
 
-/// Prints one line per chunk the recorder hands over. Never prints audio.
 private struct ChunkPrinter: AudioChunkHandler {
     func handle(_ chunk: AudioChunk) async throws {
         let seconds = String(format: "%.1f", chunk.duration)

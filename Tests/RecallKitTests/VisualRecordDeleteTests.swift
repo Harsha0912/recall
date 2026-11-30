@@ -23,8 +23,6 @@ import Testing
     let now = Date()
     let segmentStart = now.addingTimeInterval(-120)
 
-    // One segment as the visual record saves it: an encrypted file in
-    // media/video and its rows.
     let file = try context.mediaFiles.store().write(
         Data(repeating: 7, count: 4_096),
         kind: .video,
@@ -58,7 +56,6 @@ import Testing
         mediaFolder: MediaFolder(dataDirectory: folder)
     ).deleteLast(minutes: 1, now: now)
 
-    // The segment only overlaps the last minute by half, and goes whole.
     #expect(report.records.videoSegments.count == 1)
     #expect(report.records.frames == 1)
     #expect(report.filesDeleted == 1)

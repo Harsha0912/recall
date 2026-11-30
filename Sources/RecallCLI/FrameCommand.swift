@@ -4,11 +4,6 @@ import RecallKit
 import RecallScreen
 import RecallStorage
 
-/// `recall frame --at "2026-11-28 14:03:05" --out frame.png` saves the
-/// screen as it looked at that time.
-///
-/// A search hit prints its time in this same format, so copying the time
-/// from `recall search` into `--at` shows the frame for that hit.
 struct FrameCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "frame",
@@ -36,7 +31,6 @@ struct FrameCommand: ParsableCommand {
     }
 
     func run() throws {
-        // openExisting never creates a folder, a file or a Keychain key.
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
             print("No recordings yet.")
             return
@@ -67,7 +61,6 @@ struct FrameCommand: ParsableCommand {
     }
 }
 
-/// Reads and prints times the way `recall search` prints them.
 enum FrameTime {
     static func date(from text: String) -> Date? {
         formatter.date(from: text) ?? SinceParser.date(from: text)

@@ -1,6 +1,3 @@
-// What was said about a minute either side of a result, with speaker
-// labels. For an audio result, its own segment is highlighted.
-
 import { el, formatTime, message } from "./dom.js";
 import { getJSON } from "./api.js";
 

@@ -1,12 +1,7 @@
 import AppKit
 
-/// The two alerts around "Delete last N minutes…": one to confirm, and one
-/// to say what was removed.
-///
-/// Deleting cannot be undone, so the menu never deletes on a single click.
 @MainActor
 enum DeleteDialogs {
-    /// Asks before deleting. Returns true only when the user clicks Delete.
     static func confirm(minutes: Int) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -20,7 +15,6 @@ enum DeleteDialogs {
         return show(alert) == .alertFirstButtonReturn
     }
 
-    /// Says what was deleted, or why it failed.
     static func showResult(_ text: String, failed: Bool) {
         let alert = NSAlert()
         alert.alertStyle = failed ? .critical : .informational
@@ -30,8 +24,6 @@ enum DeleteDialogs {
         show(alert)
     }
 
-    /// A menu bar app is never the front app, so its alert would open behind
-    /// other windows. Bringing Recall forward first puts the alert on top.
     @discardableResult
     private static func show(_ alert: NSAlert) -> NSApplication.ModalResponse {
         NSApp.activate()

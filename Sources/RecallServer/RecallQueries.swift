@@ -3,19 +3,11 @@ import RecallCore
 import RecallKit
 import RecallStorage
 
-/// What the REST API and the MCP tools can ask. Both call these same
-/// methods, so they check inputs and answer in exactly the same way.
-///
-/// Everything here only reads, except `control`, which flips the pause and
-/// call mode switches through `RecordingControl`.
 public struct RecallQueries: Sendable {
     let database: RecallDatabase
     let searcher: any SearchProviding
     let recordingControl: RecordingControl
     let dataDirectory: URL
-    /// The encrypted video files, for `GET /v1/frame`. Opened only when a
-    /// frame is asked for, so a server that never shows one never reads
-    /// the media key.
     let mediaFiles: LazyMediaFiles?
 
     public init(
@@ -32,7 +24,6 @@ public struct RecallQueries: Sendable {
         self.mediaFiles = mediaFiles
     }
 
-    /// Without `since`, the timeline and transcript show the last hour.
     static let defaultSpan: TimeInterval = 3_600
 
     public func search(_ parameters: QueryParameters) async throws -> SearchResponse {
@@ -65,13 +56,10 @@ public struct RecallQueries: Sendable {
         return try await searcher.search(request)
     }
 
-    /// Screen text and transcripts merged in time order.
     public func timeline(_ parameters: QueryParameters) throws -> RecordPage {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let limit = try parameters.limit(default: 200, max: 1_000)
-        // One more than the limit from each table is enough to fill the
-        // page and know whether more follow, whatever the merged order.
         let moments = try database.moments.moments(
             from: range.since,
             to: range.until,
@@ -88,7 +76,6 @@ public struct RecallQueries: Sendable {
         return RecordPage(sorted: entries.sorted { $0.startedAt < $1.startedAt }, limit: limit)
     }
 
-    /// Transcript segments in time order, optionally for one speaker.
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
         try parameters.requireOnly(["since", "until", "speaker", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
@@ -103,14 +90,11 @@ public struct RecallQueries: Sendable {
         return RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
     }
 
-    /// The day's digest, read from `<data folder>/digests/<date>.md`.
-    /// Writing digests comes in a later milestone; this only reads them.
     public func digest(_ parameters: QueryParameters) throws -> DigestResponse {
         try parameters.requireOnly(["date"])
         guard let date = try parameters.string("date") else {
             throw APIError.badRequest("date is required, like 2026-11-28.")
         }
-        // Checking the exact shape also stops a path like ../../secret.
         guard date.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else {
             throw APIError.badRequest("date must look like 2026-11-28.")
         }
@@ -124,8 +108,6 @@ public struct RecallQueries: Sendable {
         return DigestResponse(date: date, markdown: markdown)
     }
 
-    /// Pauses or resumes recording, or turns call mode on or off. Returns
-    /// the switches after the change.
     public func control(body: Data) throws -> RecordingState {
         let change = try ControlChange.decode(body)
         do {

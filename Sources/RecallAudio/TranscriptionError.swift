@@ -1,15 +1,8 @@
 import Foundation
 
-/// Why audio could not be turned into text.
 public enum TranscriptionError: Error, Equatable, LocalizedError {
-    /// The model is not on disk and could not be downloaded or loaded, for
-    /// example because the Mac is offline. The audio stays saved, so
-    /// `recall transcribe --pending` can catch up later.
     case modelUnavailable(model: String, reason: String)
-    /// The audio file could not be read or converted.
     case unreadableAudio(String)
-    /// The engine returned no text for audio that has sound in it. The
-    /// audio stays pending, so it is tried again later.
     case noTextForSound(level: Float)
 
     public var errorDescription: String? {

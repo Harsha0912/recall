@@ -1,12 +1,6 @@
 import ArgumentParser
 import RecallKit
 
-/// `recall login-item status|enable|disable`: whether Recall.app opens when
-/// you log in.
-///
-/// It only works for the `recall` inside Recall.app (the one install.sh
-/// links into ~/.local/bin), because macOS ties the login item to the app
-/// bundle the program sits in.
 struct LoginItemCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "login-item",

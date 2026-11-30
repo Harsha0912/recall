@@ -1,21 +1,7 @@
 import Foundation
 import RecallCore
 
-// Finding audio that still needs transcribing.
-//
-// Recorded audio is saved before it is transcribed. When transcription falls
-// behind, or the model cannot load, the audio waits in `audio_segments` and
-// is transcribed later. A segment counts as done once any transcript row
-// points at it. Audio with no speech gets one row with empty text, so it is
-// not tried again; readers skip rows whose text is empty.
-
 extension TranscriptStore {
-    /// Audio segments that no transcript row points at yet, oldest first.
-    ///
-    /// - Parameters:
-    ///   - stream: Only this stream, or both when nil.
-    ///   - excluding: Segment IDs to leave out, such as ones that failed to
-    ///     read earlier in this session.
     public func pendingAudioSegments(
         stream: AudioStream? = nil,
         excluding: Set<Int64> = [],
@@ -47,9 +33,6 @@ extension TranscriptStore {
         }
     }
 
-    /// True when a transcript row of `audioSegmentID` overlaps `start..<end`.
-    /// The live pipeline checks this so a chunk the catch-up already
-    /// transcribed is not transcribed twice.
     public func hasTranscript(audioSegmentID: Int64, from start: Date, to end: Date) throws
         -> Bool
     {

@@ -18,7 +18,6 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
 
     #expect(chunks.map { Int($0.duration.rounded()) } == [30, 30, 10])
     #expect(chunks.map(\.samples.count).reduce(0, +) == 70 * 16_000)
-    // Each chunk starts where the last one ended.
     #expect(abs(chunks[1].startedAt.timeIntervalSince(chunks[0].endedAt)) < 0.001)
 }
 
@@ -31,8 +30,6 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
 
     let chunks = chunker.append(audio, startingAt: start)
 
-    // Pauses start at 4, 8.6, 13.2, 17.8 and 22.4 s. The first one after
-    // 20 s of audio ends the chunk 0.3 s into it.
     let first = try #require(chunks.first)
     #expect(abs(first.duration - 22.7) < 0.05)
 }
@@ -50,7 +47,6 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
 
 @Test func quietSpeechInsideAChunkIsKept() throws {
     var chunker = makeChunker()
-    // Speech, a stretch so quiet the detector calls it silence, then speech.
     let quiet = TestAudio.tone(seconds: 5, level: 0.004)
     let audio = TestAudio.tone(seconds: 5) + quiet + TestAudio.tone(seconds: 5)
 
@@ -83,7 +79,6 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
 
     let chunks = chunker.append(audio, startingAt: start)
 
-    // Cut at 20 s, inside the quiet. The silent rest is skipped.
     #expect(chunks.map { Int($0.duration.rounded()) } == [20])
     #expect(chunker.finish() == nil)
 }

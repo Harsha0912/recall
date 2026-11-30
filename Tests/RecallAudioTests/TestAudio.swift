@@ -4,11 +4,9 @@ import RecallStorage
 
 @testable import RecallAudio
 
-/// Generated sounds for tests, all 16 kHz mono unless a rate is given.
 enum TestAudio {
     static let rate = Double(AudioChunk.transcriptionSampleRate)
 
-    /// A steady tone. Loud enough that every detector calls it speech.
     static func tone(
         seconds: Double,
         frequency: Double = 440,
@@ -24,7 +22,6 @@ enum TestAudio {
         Array(repeating: 0, count: Int(seconds * rate))
     }
 
-    /// Quiet white noise, like a fan. Seeded so every run is the same.
     static func noise(seconds: Double, level: Float = 0.01) -> [Float] {
         var generator = SeededGenerator(seed: 42)
         return (0..<Int(seconds * rate)).map { _ in
@@ -32,8 +29,6 @@ enum TestAudio {
         }
     }
 
-    /// Speech-like sound: a tone switched on and off four times a second,
-    /// the rhythm of syllables, on top of `noise`.
     static func syllables(seconds: Double) -> [Float] {
         let tone = tone(seconds: seconds, frequency: 220, level: 0.2)
         let background = noise(seconds: seconds)
@@ -44,7 +39,6 @@ enum TestAudio {
     }
 }
 
-/// A tiny repeatable random number generator (xorshift).
 struct SeededGenerator: RandomNumberGenerator {
     private var state: UInt64
 
@@ -60,8 +54,6 @@ struct SeededGenerator: RandomNumberGenerator {
     }
 }
 
-/// The test detector: speech is anything louder than a fixed level. Unlike
-/// `EnergyVoiceDetector` it does not adapt, so chunking tests are exact.
 struct ThresholdDetector: VoiceActivityDetector {
     var threshold: Float = -40
 
@@ -70,9 +62,6 @@ struct ThresholdDetector: VoiceActivityDetector {
     }
 }
 
-/// Gives every test its own data folder, database and media key in memory.
-/// The folders share one parent in the temp folder, so a person can clear
-/// them all at once.
 func makeTestContext() throws -> CaptureContext {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-audio-tests", isDirectory: true)

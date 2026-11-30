@@ -3,7 +3,6 @@ import Testing
 
 @testable import RecallScreen
 
-/// An Accessibility window the test describes.
 private struct FakeAXWindow: WindowAddressSource {
     var frame: CGRect?
     var url: String?

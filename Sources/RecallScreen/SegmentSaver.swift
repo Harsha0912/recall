@@ -1,16 +1,7 @@
 import Foundation
 import RecallStorage
 
-/// Saves a finished segment: encrypts the MP4 into the media folder, then
-/// adds one `video_segments` row and one `frames` row per kept frame.
-///
-/// The file is written first and the rows second, in one transaction. If
-/// the rows fail, the file is deleted again, so there is never a row
-/// without a file or a file without rows.
 public struct SegmentSaver: Sendable {
-    /// A frame links to the text moment that started at most this long
-    /// after it. Screen text is read every two seconds, so the moment that
-    /// describes a frame is often saved a second or two after the pixels.
     public static let momentLinkAllowance: TimeInterval = 2
 
     private let database: RecallDatabase
@@ -71,7 +62,6 @@ public struct SegmentSaver: Sendable {
 }
 
 extension URL {
-    /// The size of the file on disk, in bytes.
     func fileSize() throws -> Int {
         let attributes = try FileManager.default.attributesOfItem(atPath: path)
         return (attributes[.size] as? NSNumber)?.intValue ?? 0

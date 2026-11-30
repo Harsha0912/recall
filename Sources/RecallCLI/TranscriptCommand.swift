@@ -3,8 +3,6 @@ import Foundation
 import RecallKit
 import RecallStorage
 
-/// `recall transcript --since 30m` prints what was said recently.
-/// `recall transcript search budget` finds words in everything said.
 struct TranscriptCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "transcript",
@@ -14,7 +12,6 @@ struct TranscriptCommand: ParsableCommand {
     )
 }
 
-/// The options both transcript commands share.
 struct TranscriptFilters: ParsableArguments {
     @Option(help: "Only speech after this time: 30m, 2h, 3d, today, yesterday or 2026-11-28.")
     var since: String?

@@ -26,8 +26,6 @@ import Testing
 
     try await fixture.indexEverything()
 
-    // The fake engine takes 200 characters at a time, so 1,500 characters
-    // of text needs several chunks, each its own vector.
     #expect(try fixture.database.embeddings.vectorCount() > 5)
 }
 

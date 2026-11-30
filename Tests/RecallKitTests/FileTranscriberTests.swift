@@ -5,7 +5,6 @@ import RecallKit
 import RecallStorage
 import Testing
 
-/// Says "chunk" once per call, over the first half second.
 private struct HalfSecondEngine: TranscriptionEngine {
     let tier = HardwareTier.light
     func prepare() async throws {}
@@ -14,7 +13,6 @@ private struct HalfSecondEngine: TranscriptionEngine {
     }
 }
 
-/// Hears a new voice in every call, like a live diarizer that splits people.
 private actor NewVoiceEachTime: Diarizer {
     var calls = 0
     func prepare() async throws {}
@@ -24,7 +22,6 @@ private actor NewVoiceEachTime: Diarizer {
     }
 }
 
-/// One voice for the whole audio it is given.
 private struct OneVoice: Diarizer {
     let id: String
     func prepare() async throws {}

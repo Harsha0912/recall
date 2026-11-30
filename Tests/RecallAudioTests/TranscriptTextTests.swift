@@ -31,7 +31,6 @@ private let card = RedactionRule.cardNumber.mask
 }
 
 @Test func longSpokenNumbersThatAreNotCardsAreKept() {
-    // Thirteen ones fail the card checksum.
     let text = Array(repeating: "one", count: 13).joined(separator: " ")
 
     #expect(TranscriptRedactor().redact(text) == text)

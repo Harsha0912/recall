@@ -1,27 +1,4 @@
 #!/usr/bin/env bash
-# Installs Recall.app and puts the `recall` command on your PATH. No sudo.
-#
-# Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
-#
-#   --app PATH     Install this Recall.app instead of building one.
-#   --prefix DIR   Folder to copy Recall.app into. Default: ~/Applications.
-#                  /Applications works too if you can write to it.
-#   --bin-dir DIR  Folder for the `recall` link. Default: ~/.local/bin.
-#   --force        If the installed copy is running, quit it, replace it and
-#                  open it again. Also replaces a `recall` file that is not
-#                  our link.
-#
-# Running it again is safe: it replaces the app and the link.
-#
-# Why upgrading keeps your permissions
-# ------------------------------------
-# macOS ties the Accessibility, Screen Recording and Microphone switches,
-# and the Keychain's list of programs allowed to read Recall's keys, to the
-# bundle ID (io.github.harsha0912.recall) and the signing certificate. It
-# does not care about the file. So replacing Recall.app with a newer build
-# signed by the same "Apple Development" certificate keeps every grant.
-# An ad hoc build has no certificate, so every new build looks like a
-# different app to macOS. This script warns loudly about that.
 
 set -euo pipefail
 
@@ -89,8 +66,6 @@ if [[ -e "$link" && ! -L "$link" && "$force" != true ]]; then
     exit 1
 fi
 
-# Only the copy at $dest counts. Another Recall running from somewhere
-# else, such as build/Recall.app, is left alone.
 was_running=false
 if [[ -n "$(app_pids "$dest")" ]]; then
     if [[ "$force" != true ]]; then
@@ -102,8 +77,6 @@ if [[ -n "$(app_pids "$dest")" ]]; then
 fi
 
 echo "==> Copying Recall.app to $dest"
-# Copy next to the old app, then swap, so a failed copy never leaves a
-# half-installed app behind.
 rm -rf "$dest.new"
 ditto "$app" "$dest.new"
 rm -rf "$dest"

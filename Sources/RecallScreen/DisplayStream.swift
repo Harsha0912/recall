@@ -2,12 +2,6 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
-/// One ScreenCaptureKit stream for one display.
-///
-/// ScreenCaptureKit only sends a frame when something on the display
-/// changed, and never faster than `minimumFrameInterval`, so a still screen
-/// costs almost nothing. Frames arrive on a private queue and go straight
-/// to `onFrame`.
 final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     let displayID: UInt32
     private let stream: SCStream
@@ -39,8 +33,6 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         try? await stream.stopCapture()
     }
 
-    /// Swaps in a new filter without restarting the stream, and returns
-    /// once ScreenCaptureKit has it in place.
     func update(_ filter: SCContentFilter) async {
         try? await stream.updateContentFilter(filter)
     }
@@ -58,8 +50,6 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         onFrame(ScreenFrame(pixelBuffer: pixelBuffer, capturedAt: Date(), displayID: displayID))
     }
 
-    /// ScreenCaptureKit also sends "idle" and "blank" buffers with no new
-    /// picture. Only `complete` ones hold a new frame.
     private static func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
         guard
             let attachments = CMSampleBufferGetSampleAttachmentsArray(
@@ -74,8 +64,6 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         return status == .complete
     }
 
-    /// The display's pixel size times `resolutionScale`, rounded down to even
-    /// numbers because the YUV format and HEVC need them.
     private static func configuration(
         for display: SCDisplay,
         filter: SCContentFilter,
@@ -90,17 +78,12 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             seconds: 1 / settings.maxFramesPerSecond,
             preferredTimescale: 600
         )
-        // The pointer moving would count as a change on every frame.
         configuration.showsCursor = false
         configuration.queueDepth = 4
         return configuration
     }
 }
 
-/// Hears when ScreenCaptureKit stops a stream by itself: the user clicked
-/// stop in the screen sharing menu, the display went away, or the
-/// permission was taken back. The stream needs its delegate before
-/// `DisplayStream` exists, so this is a separate small object.
 private final class StreamStopWatcher: NSObject, SCStreamDelegate, Sendable {
     let displayID: UInt32
     let onStop: @Sendable (String) -> Void

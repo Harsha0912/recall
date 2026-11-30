@@ -3,7 +3,6 @@ import Foundation
 import RecallKit
 import RecallStorage
 
-/// `recall index status` and `recall index run`: the meaning search index.
 struct IndexCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "index",
@@ -14,7 +13,6 @@ struct IndexCommand: AsyncParsableCommand {
         ]
     )
 
-    /// How many rows have vectors, how many wait, and which model.
     struct IndexStatusCommand: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "status",
@@ -42,7 +40,6 @@ struct IndexCommand: AsyncParsableCommand {
         }
     }
 
-    /// Embeds every waiting row now, downloading the model first if needed.
     struct IndexRunCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "run",

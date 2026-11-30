@@ -5,7 +5,6 @@ import Testing
 
 @testable import RecallScreen
 
-/// An encoder that encodes nothing. `finish` fails as many times as asked.
 private final class FlakyEncoder: VideoSegmentEncoder, @unchecked Sendable {
     let width: Int
     let height: Int
@@ -86,9 +85,6 @@ private func recorder(
     )
 }
 
-/// ScreenCaptureKit ends the stream on its own: the status line says so
-/// instead of "recording", the open segment is saved, and the recorder
-/// starts the source again.
 @Test func aStreamThatStopsByItselfShowsInTheStatusAndStartsAgain() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()
@@ -111,15 +107,12 @@ private func recorder(
     await frames.stop()
 }
 
-/// One failed save shows in the status line, and the next good save
-/// clears it.
 @Test func aSaveThatWorksClearsTheLastFailure() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()
     let frames = recorder(test, source: source, failingSaves: 1)
     try await frames.start()
 
-    // Each frame lands in a new segment, which saves the one before.
     await source.send(squareFrame(x: 0, at: 1))
     await source.send(squareFrame(x: 100, at: 400))
     try await waitUntil { await frames.frameCounts().seen == 2 }

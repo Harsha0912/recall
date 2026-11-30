@@ -1,11 +1,7 @@
 import Foundation
 import RecallStorage
 
-/// Turns a `SearchResponse` into what `recall search` prints.
 public enum SearchItemFormatter {
-    /// One block per result. The first line has the time, the kind, and the
-    /// app and window (screen) or the speaker (audio). Then the URL, if any,
-    /// then the snippet.
     public static func text(_ response: SearchResponse, timeZone: TimeZone = .current) -> String {
         var blocks: [String] = []
         if let note = response.note {
@@ -38,8 +34,6 @@ public enum SearchItemFormatter {
         return blocks.joined(separator: "\n\n")
     }
 
-    /// A JSON array, for scripts. The note is left out so the output always
-    /// parses; `recall search --json` prints it on standard error instead.
     public static func json(_ response: SearchResponse) throws -> String {
         guard !response.items.isEmpty else { return "[]" }
         let rows = response.items.map(JSONRow.init)

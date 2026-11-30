@@ -7,8 +7,6 @@ import Testing
 
 @testable import RecallServer
 
-/// A database with one moment and one transcript that share no words with
-/// the query "trip", so only meaning search can link them.
 private func seededDatabase() throws -> RecallDatabase {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-service-search-\(UUID().uuidString)")

@@ -3,7 +3,6 @@ import RecallCore
 import RecallStorage
 import Testing
 
-/// Saves an encrypted file and a segment row that runs from `start` to `end`.
 private func saveSegment(
     _ start: TimeInterval,
     _ end: TimeInterval,
@@ -56,8 +55,6 @@ private func saveSegment(
         mediaFolder: MediaFolder(dataDirectory: folder)
     ).purgeVideo(olderThan: Date(timeIntervalSince1970: 1_000))
 
-    // Only a segment that ended before the cutoff goes; one that is still
-    // running at the cutoff stays whole.
     #expect(purged.map(\.id) == [old.id])
     let left = try database.video.segments(from: .distantPast, to: .distantFuture)
     #expect(left.map(\.id) == [straddling.id, recent.id])

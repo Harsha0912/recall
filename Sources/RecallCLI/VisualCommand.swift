@@ -6,7 +6,6 @@ import RecallKit
 import RecallScreen
 import RecallStorage
 
-/// `recall visual spike` measures what the visual record costs.
 struct VisualCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "visual",
@@ -15,12 +14,6 @@ struct VisualCommand: ParsableCommand {
     )
 }
 
-/// Records for a few minutes into a throwaway folder with a throwaway key,
-/// prints frames, bytes and CPU, reads one frame back, then deletes it all.
-///
-/// It never touches ~/Recall or the Keychain. Without the Screen Recording
-/// permission (or with `--synthetic`) it records `SyntheticScreen` instead
-/// and says so.
 struct VisualSpikeCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "spike",
@@ -105,7 +98,6 @@ struct VisualSpikeCommand: ParsableCommand {
         )
     }
 
-    /// Proves the read path: decrypt a segment and pull out one frame.
     private func readOneFrameBack(context: CaptureContext, key: Data, folder: URL) throws {
         let reader = FrameReader(
             database: context.database,
@@ -136,7 +128,6 @@ struct VisualSpikeCommand: ParsableCommand {
         }
     }
 
-    /// The main display's pixel size times `scale`.
     static func syntheticScreen(scale: Double) -> SyntheticScreen {
         let mode = CGDisplayCopyDisplayMode(CGMainDisplayID())
         let width = Double(mode?.pixelWidth ?? 3_456) * scale

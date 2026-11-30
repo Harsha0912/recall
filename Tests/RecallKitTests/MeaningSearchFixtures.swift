@@ -4,8 +4,6 @@ import RecallEmbeddings
 import RecallKit
 import RecallStorage
 
-/// A throwaway encrypted database for meaning search tests, with helpers to
-/// add rows and index them with the hashing fake.
 struct MeaningFixture {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -54,13 +52,10 @@ struct MeaningFixture {
         )
     }
 
-    /// An indexer with the fake engine that never waits for the battery.
     func indexer() -> EmbeddingIndexer {
         EmbeddingIndexer(database: database, engine: engine, battery: .never)
     }
 
-    /// Indexes every row, pretending it is a day after `start`, so every row
-    /// has settled.
     @discardableResult
     func indexEverything() async throws -> Int {
         try await indexer().indexAll(now: { Self.start.addingTimeInterval(86_400) })
@@ -76,7 +71,6 @@ struct MeaningFixture {
 }
 
 extension SearchItem {
-    /// The moment text or transcript text, for short assertions.
     var text: String {
         switch source {
         case .screen(let moment): moment.text

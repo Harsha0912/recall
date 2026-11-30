@@ -3,11 +3,6 @@ import RecallAudio
 import RecallCore
 import RecallStorage
 
-/// Stand-ins for the real models, so CI can test the pipeline without
-/// downloading anything.
-
-/// Returns the segments `script` gives for each call, and remembers what
-/// happened in `log` so tests can check the order.
 actor ScriptedEngine: TranscriptionEngine {
     nonisolated let tier = HardwareTier.light
     private let script: @Sendable ([Float]) throws -> [TranscriptSegment]
@@ -31,8 +26,6 @@ actor ScriptedEngine: TranscriptionEngine {
     }
 }
 
-/// An engine that waits at a gate before every chunk, so a test can let
-/// the queue fill up and then release chunks one at a time.
 actor GatedEngine: TranscriptionEngine {
     nonisolated let tier = HardwareTier.light
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -51,7 +44,6 @@ actor GatedEngine: TranscriptionEngine {
 
     var waitingCount: Int { waiting.count }
 
-    /// Lets every chunk through from now on.
     func openGate() {
         open = true
         let all = waiting
@@ -60,7 +52,6 @@ actor GatedEngine: TranscriptionEngine {
     }
 }
 
-/// Returns fixed turns, the same for every chunk.
 struct FixedDiarizer: Diarizer {
     let turns: [SpeakerTurn]
     var log = CallLog()
@@ -79,7 +70,6 @@ struct FailingDiarizer: Diarizer {
     func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] { [] }
 }
 
-/// Reads "saved" audio from memory: each segment gets one second of `level`.
 struct FakeStoredAudio: StoredAudioReader {
     var level: Float = 0.2
 
@@ -88,7 +78,6 @@ struct FakeStoredAudio: StoredAudioReader {
     }
 }
 
-/// Collects named events in order.
 actor CallLog {
     private(set) var events: [String] = []
     func add(_ event: String) { events.append(event) }
@@ -96,9 +85,7 @@ actor CallLog {
 
 struct EngineFailed: Error {}
 
-/// One second of audio loud enough to count as sound.
 let loudSecond = [Float](repeating: 0.2, count: AudioChunk.transcriptionSampleRate)
-/// One second of digital silence.
 let silentSecond = [Float](repeating: 0, count: AudioChunk.transcriptionSampleRate)
 
 func makeTestDatabase() throws -> RecallDatabase {
@@ -111,7 +98,6 @@ func makeTestDatabase() throws -> RecallDatabase {
     )
 }
 
-/// Saves an audio segment row (no real file) and returns it with its ID.
 func insertAudioSegment(
     _ database: RecallDatabase,
     stream: AudioStream = .system,

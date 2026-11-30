@@ -30,8 +30,6 @@ import Testing
             TranscriptSegment(start: 0.5, end: 0.9, text: "second"),
         ]
     }
-    // The live diarizer gives the same IDs in every chunk, the way FluidAudio
-    // matches a known voice.
     let diarizer = FixedDiarizer(turns: [
         SpeakerTurn(start: 0, end: 0.45, speakerID: "voice-b"),
         SpeakerTurn(start: 0.45, end: 1, speakerID: "voice-a"),

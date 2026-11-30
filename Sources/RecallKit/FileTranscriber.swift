@@ -3,18 +3,9 @@ import RecallAudio
 import RecallCore
 import RecallStorage
 
-/// Transcribes an audio file for `recall transcribe <file>`.
-///
-/// Two ways: the whole file in one go, or cut into chunks and fed through
-/// `TranscriptionPipeline` the way the app feeds live audio. The second is
-/// how we check that chunking and speaker names hold up across chunks.
 public struct FileTranscriber: Sendable {
     public let engine: any TranscriptionEngine
-    /// Makes a new diarizer, or nil for no speaker labels. For a whole file
-    /// this should be the offline diarizer; for chunks, the live one.
     public let makeDiarizer: @Sendable () -> (any Diarizer)?
-    /// The offline diarizer that labels finished stretches again in the
-    /// chunked run, or nil to keep the live labels.
     public let makeStretchDiarizer: @Sendable () -> (any Diarizer)?
 
     public init(
@@ -27,7 +18,6 @@ public struct FileTranscriber: Sendable {
         self.makeStretchDiarizer = makeStretchDiarizer
     }
 
-    /// The whole file in one call to the engine and one to the diarizer.
     public func transcribeWhole(
         _ samples: [Float],
         stream: AudioStream,
@@ -48,11 +38,6 @@ public struct FileTranscriber: Sendable {
         )
     }
 
-    /// Cuts `samples` into chunks of `chunkSeconds` and hands them to a
-    /// pipeline that saves into `database`. Returns the saved records.
-    ///
-    /// Throws the last error when any chunk failed, so a run full of errors
-    /// does not look like a run full of silence.
     public func transcribeInChunks(
         _ samples: [Float],
         chunkSeconds: Double,

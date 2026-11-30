@@ -1,22 +1,10 @@
 import AppKit
 import RecallKit
 
-/// Tells the app when the Mac sleeps and wakes, and when the screen locks,
-/// the screensaver starts, or another user takes over the screen.
-///
-/// Sleep and wake come from `NSWorkspace`. Lock and screensaver come from
-/// distributed notifications that macOS has posted for many years
-/// (`com.apple.screenIsLocked` and friends). Apple does not document them,
-/// but there is no public API for "the screen is locked", and every lock
-/// screen aware Mac app listens for these same names.
 @MainActor
 final class SessionWatcher {
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
 
-    /// - Parameters:
-    ///   - onSleep: The Mac is about to sleep.
-    ///   - onWake: The Mac woke up.
-    ///   - onAway: A reason to count as away turned on (true) or off (false).
     init(
         onSleep: @escaping @MainActor () -> Void,
         onWake: @escaping @MainActor () -> Void,
@@ -43,7 +31,6 @@ final class SessionWatcher {
         }
     }
 
-    /// Stops watching. The app calls this when it quits.
     func stop() {
         for (center, token) in tokens {
             center.removeObserver(token)

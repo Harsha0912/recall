@@ -4,11 +4,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// The app and `recall capture` open the same file at the same time. These
-/// tests open two connections to one file, the way those two programs do.
-
-/// Lets a test hand a connection to another thread. Only that thread uses it
-/// while the test waits, so sharing it is safe here.
 private final class Shared<Value>: @unchecked Sendable {
     let value: Value
     init(_ value: Value) { self.value = value }
@@ -34,9 +29,6 @@ private let insertSQL = """
         committed.signal()
     }
 
-    // Without a busy timeout this fails at once with "database is locked".
-    // The waiting insert and the wait for the commit block their thread, so
-    // they run on GCD, not on the threads Swift concurrency shares.
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
         DispatchQueue.global().async {
             continuation.resume(

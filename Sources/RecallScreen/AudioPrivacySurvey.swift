@@ -3,14 +3,8 @@ import Foundation
 import RecallCore
 import ScreenCaptureKit
 
-/// What system audio may hear, judged with the same window checks as the
-/// visual record.
 public struct AudioPrivacy: Equatable, Sendable {
-    /// Apps on the exclusion list, left out one by one.
     public var excludedBundleIDs: Set<String>
-    /// A browser has a window the visual record leaves out: a private
-    /// window, a blocked site, or a page whose address cannot be read
-    /// (including windows that are not on screen).
     public var browserInDoubt: Bool
 }
 

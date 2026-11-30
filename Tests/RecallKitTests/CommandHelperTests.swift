@@ -4,8 +4,6 @@ import RecallKit
 import RecallStorage
 import Testing
 
-// MARK: - DataDirectory
-
 @Test func dataDirectoryFlagBeatsEnvironment() {
     let url = DataDirectory.resolve(flag: "/tmp/a", environment: ["RECALL_DATA_DIR": "/tmp/b"])
     #expect(url.path == "/tmp/a")
@@ -22,8 +20,6 @@ import Testing
     #expect(url.path.hasSuffix("/RecallTest"))
 }
 
-// MARK: - SinceParser
-
 private var utcCalendar: Calendar {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
@@ -39,7 +35,7 @@ private var utcCalendar: Calendar {
 
 @Test func sinceParserReadsDayNamesAndDates() {
     let calendar = utcCalendar
-    let now = Date(timeIntervalSince1970: 86_400 * 10 + 3_600)  // day 10, 01:00 UTC
+    let now = Date(timeIntervalSince1970: 86_400 * 10 + 3_600)
     let midnight = Date(timeIntervalSince1970: 86_400 * 10)
 
     #expect(SinceParser.date(from: "today", now: now, calendar: calendar) == midnight)
@@ -66,8 +62,6 @@ func sinceParserRejectsImpossibleDates(text: String) {
 @Test func sinceParserAcceptsLeapDay() {
     #expect(SinceParser.date(from: "2028-02-29", calendar: utcCalendar) != nil)
 }
-
-// MARK: - SearchResultFormatter
 
 private func hit(url: String?) -> SearchHit {
     SearchHit(

@@ -3,15 +3,6 @@ import OSLog
 import RecallCore
 import RecallStorage
 
-/// Transcribes the chunks of one stream, one at a time and in order.
-///
-/// Chunks wait in a short queue. When the queue is full, a chunk whose audio
-/// is already saved is not kept in memory: it stays in the database as a
-/// pending audio segment, and the worker transcribes it from the saved file
-/// once it has caught up (see StreamWorker+CatchUp.swift). A chunk with no
-/// saved audio makes the caller wait for room instead, so nothing is dropped
-/// either way. Speaker relabelling of finished stretches is in
-/// StreamWorker+Stretch.swift.
 actor StreamWorker {
     let stream: AudioStream
     let transcriber: ChunkTranscriber
@@ -26,19 +17,9 @@ actor StreamWorker {
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var isRunning = false
     var stretch: SpeechStretch?
-    /// Saved audio of this stream may still need transcribing. True at
-    /// start, so audio left over from the last run is picked up too.
     var needsCatchUp = true
-    /// Saved segments the catch-up should not try again this session (the
-    /// file could not be read, or the engine heard nothing in audio with
-    /// sound). They stay pending in the database, so the next launch or
-    /// `recall transcribe --pending` tries them again.
     var skippedSegments: Set<Int64> = []
-    /// Saved segments left on disk for the catch-up because the queue was
-    /// full. Pause drops them like the queued chunks.
     var deferredSegments: Set<Int64> = []
-    /// The segment being transcribed right now, from the queue or the
-    /// catch-up. A pause lets it finish.
     var segmentInProgress: Int64?
     let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "transcription")
     var counts = TranscriptionCounts()
@@ -64,8 +45,6 @@ actor StreamWorker {
 
     var queuedCount: Int { queue.count }
 
-    /// Adds a chunk to the queue. Returns as soon as it is queued or left
-    /// for the catch-up; waits only when it has no saved audio and the queue is full.
     func submit(_ chunk: AudioChunk) async {
         while queue.count >= capacity {
             if let id = chunk.audioSegmentID {
@@ -80,9 +59,6 @@ actor StreamWorker {
         startIfIdle()
     }
 
-    /// Drops the queued chunks and the segments left for the catch-up, and
-    /// returns their audio segment IDs. The catch-up skips them from now
-    /// on, even if deleting them fails.
     func dropWaiting() -> [Int64] {
         var dropped = Set(queue.compactMap(\.audioSegmentID)).union(deferredSegments)
         if let segmentInProgress {
@@ -94,7 +70,6 @@ actor StreamWorker {
         return dropped.sorted()
     }
 
-    /// Empties the queue and lets every caller waiting for room go on.
     func dropQueue() {
         queue.removeAll()
         let waiters = roomWaiters
@@ -102,7 +77,6 @@ actor StreamWorker {
         waiters.forEach { $0.resume() }
     }
 
-    /// Returns once the queue is empty and the catch-up has stopped.
     func waitUntilIdle() async {
         guard isRunning else { return }
         await withCheckedContinuation { idleWaiters.append($0) }
@@ -114,7 +88,6 @@ actor StreamWorker {
         Task { await run() }
     }
 
-    /// Live chunks first; saved audio only when no live chunk is waiting.
     private func run() async {
         while true {
             if !queue.isEmpty {
@@ -162,13 +135,10 @@ actor StreamWorker {
             counts.transcribed += 1
             counts.lastError = nil
         } catch TranscriptionError.noTextForSound {
-            // Trying the same audio again with the same model gives the same
-            // result, so leave it pending for `recall transcribe --pending`.
             if let id = chunk.audioSegmentID {
                 skippedSegments.insert(id)
             }
         } catch {
-            // The saved audio of this chunk stays pending for the catch-up.
             needsCatchUp = needsCatchUp || chunk.audioSegmentID != nil
             record(failure: error.localizedDescription)
         }
@@ -188,8 +158,6 @@ actor StreamWorker {
             audioSegmentID: audioSegmentID,
             labels: &labels
         )
-        // No text from audio with sound is the engine failing quietly, not
-        // silence. Saving nothing leaves the audio segment pending.
         if records.isEmpty && AudioLevel.hasSound(samples) {
             let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))
             counts.emptyWithSound += 1

@@ -33,7 +33,6 @@ private func context(server: ServerSettings) throws -> CaptureContext {
 }
 
 @Test func anEnabledServerListensAndReportsItsPort() async throws {
-    // Port 0 asks macOS for any free port, so the test never collides.
     let context = try context(server: ServerSettings(enabled: true, port: 0))
     defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
     let server = LocalServer(

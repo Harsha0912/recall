@@ -3,27 +3,13 @@ import RecallCore
 import RecallEmbeddings
 import RecallStorage
 
-/// The one search the CLI, and later the server, call.
-///
-/// It runs up to four searches, keyword and meaning over screen text and
-/// over transcripts, and fuses their rankings with `RankFusion`. Keyword
-/// search is the milestone 1 FTS5 search, unchanged.
-///
-///     let service = SearchService(database: database, engine: engine)
-///     let response = try await service.search(SearchRequest(query: "flight to New York"))
 public struct SearchService: Sendable {
-    /// Each search fetches more than the final limit, so an item ranked
-    /// fifth by keyword and fifth by meaning can still win the fusion.
     static let candidateFactor = 3
 
     private let database: RecallDatabase
     private let engine: (any EmbeddingEngine)?
     private let unavailableReason: String
 
-    /// - Parameters:
-    ///   - engine: The tier's embedding engine, or nil when there is none.
-    ///     Hybrid requests then run as keyword searches.
-    ///   - unavailableReason: The note shown when `engine` is nil.
     public init(
         database: RecallDatabase,
         engine: (any EmbeddingEngine)?,
@@ -122,8 +108,6 @@ public struct SearchService: Sendable {
         }
     }
 
-    /// The start of the chunk that matched, without the app and title line
-    /// (the result already shows those).
     static func snippet(_ chunks: [String], _ index: Int) -> String {
         guard chunks.indices.contains(index) else { return "" }
         let lines = chunks[index].split(separator: "\n", maxSplits: 1)
@@ -132,7 +116,6 @@ public struct SearchService: Sendable {
     }
 }
 
-/// Why a search could not run.
 public enum SearchError: Error, Equatable, CustomStringConvertible {
     case meaningUnavailable(String)
 

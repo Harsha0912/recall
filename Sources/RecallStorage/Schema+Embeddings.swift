@@ -1,17 +1,4 @@
 extension Schema {
-    /// Schema version 4: the vectors meaning search compares.
-    ///
-    /// One row per chunk of text. `vector` holds the numbers as 16-bit
-    /// floats, which halves the file size and does not change which results
-    /// come first. `model` names the model that made the vector, because
-    /// vectors from two models cannot be compared.
-    ///
-    /// The vectors sit inside the SQLCipher file, so they are encrypted like
-    /// the text they came from. The database keeps them in step on its own:
-    /// - deleting a moment or a transcript segment deletes its vectors
-    ///   (`ON DELETE CASCADE`), so "delete the last 5 minutes" leaves none;
-    /// - changing the text of a row deletes its vectors (the triggers), so
-    ///   the indexer sees the row as new and embeds the new text.
     static let embeddingTables = """
         CREATE TABLE moment_embeddings (
             moment_rowid INTEGER NOT NULL REFERENCES moments(rowid) ON DELETE CASCADE,

@@ -3,7 +3,6 @@ import Foundation
 import RecallKit
 import RecallStorage
 
-/// `recall search "flight to new york" --kind screen --since 2d`
 struct SearchCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "search",
@@ -54,13 +53,10 @@ struct SearchCommand: AsyncParsableCommand {
             until: try Self.date(until, flag: "--until"),
             limit: limit
         )
-        // On a Mac that never recorded, say so instead of creating a folder,
-        // a database and a Keychain key just to search an empty file.
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
             print(json ? "[]" : "No recordings yet.")
             return
         }
-        // Never downloads: a search uses the model only if it is already here.
         let setup = try MeaningSetup.load(dataDirectory: data.directory)
         let service = SearchService(
             database: database,

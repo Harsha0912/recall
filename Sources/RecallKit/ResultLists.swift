@@ -1,13 +1,7 @@
-/// Collects the ranked lists of one search and fuses them.
-///
-/// The same moment can come back from keyword and from meaning search. A
-/// key per row ("screen" plus the moment ID, or "audio" plus the segment ID)
-/// lets `RankFusion` see that it is one item found twice.
 struct ResultLists {
     private var lists: [[String]] = []
     private var items: [String: SearchItem] = [:]
 
-    /// Adds one ranked list, best first.
     mutating func add(_ results: [(SearchItem.Source, String)], foundBy mode: SearchMode) {
         var keys: [String] = []
         for (source, snippet) in results {
@@ -15,7 +9,6 @@ struct ResultLists {
             keys.append(key)
             if var existing = items[key] {
                 existing.foundBy.insert(mode)
-                // Keep the keyword snippet: it shows the matching words.
                 if mode == .keyword {
                     existing.snippet = snippet
                 }
@@ -27,7 +20,6 @@ struct ResultLists {
         lists.append(keys)
     }
 
-    /// Every item once, best first, at most `limit`.
     func fused(limit: Int) -> [SearchItem] {
         RankFusion.fuse(lists).prefix(limit).compactMap { entry in
             guard var item = items[entry.key] else { return nil }

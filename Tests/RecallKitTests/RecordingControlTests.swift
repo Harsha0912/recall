@@ -8,7 +8,6 @@ private func tempFolder() -> URL {
         .appendingPathComponent("recall-control-tests-\(UUID().uuidString)")
 }
 
-/// Thread-safe box the observer callback can write into.
 private final class Seen: @unchecked Sendable {
     private let lock = NSLock()
     private var states: [RecordingState] = []
@@ -58,7 +57,6 @@ private final class Seen: @unchecked Sendable {
     let observation = control.observe(every: 0.1) { seen.add($0) }
     defer { observation.cancel() }
 
-    // A second value, like the CLI writing while the app watches.
     try RecordingControl(dataDirectory: control.dataDirectory).update { $0.paused = true }
     try await waitFor { !seen.all.isEmpty }
 
@@ -85,7 +83,6 @@ private final class Seen: @unchecked Sendable {
     #expect(try control.read().pausedUntil == end)
     #expect(try control.read().timedPauseIsOver(at: end))
 
-    // What `recall pause` and POST /v1/control write.
     try control.update { $0.paused = true }
     #expect(try control.read().pausedUntil == nil)
     #expect(try !control.read().timedPauseIsOver(at: end))

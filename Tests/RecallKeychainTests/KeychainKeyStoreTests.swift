@@ -5,10 +5,6 @@ import Testing
 
 @testable import RecallKeychain
 
-/// These tests never call the real Keychain. A test binary is unsigned, so
-/// touching the Keychain from it can raise a password dialog for the person
-/// running the tests. `FakeKeychain` stands in for the three SecItem calls.
-
 @Test func addingAKeyThatIsNotThereSavesIt() throws {
     let keychain = FakeKeychain()
     let store = keychain.store()
@@ -32,8 +28,6 @@ import Testing
 }
 
 @Test func losingTheRaceToAddReturnsTheWinnersKey() throws {
-    // Another process adds its key between our read (nothing there) and
-    // our add, so SecItemAdd says errSecDuplicateItem.
     let keychain = FakeKeychain()
     let winner = DatabaseKey.random()
     keychain.beforeAdd = { keychain.items["database-key"] = winner }
@@ -71,7 +65,6 @@ import Testing
 }
 
 @Test func theDatabaseKeyKeepsItsKeychainAccount() {
-    // The live database opens only while this account name stays the same.
     #expect(KeychainKeyStore.defaultAccount == "database-key")
 }
 

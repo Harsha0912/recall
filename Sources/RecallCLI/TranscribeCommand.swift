@@ -6,10 +6,6 @@ import RecallKeychain
 import RecallKit
 import RecallStorage
 
-/// `recall transcribe meeting.m4a` prints who said what in an audio file.
-/// `recall transcribe --pending` transcribes recorded audio that has no
-/// transcript yet, for example because the Mac was offline when the model
-/// had to download.
 struct TranscribeCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "transcribe",
@@ -64,8 +60,6 @@ struct TranscribeCommand: AsyncParsableCommand {
             multilingual: multilingual,
             progress: progress.report
         )
-        // A whole file is labelled in one go by the offline diarizer, which
-        // is more accurate. Chunks use the live one, like the app.
         let wholeFile = !pending && chunkSeconds == nil
         let makeDiarizer: @Sendable () -> (any Diarizer)? = { [noSpeakers] in
             if noSpeakers {
@@ -114,8 +108,6 @@ struct TranscribeCommand: AsyncParsableCommand {
     ) async throws -> [TranscriptRecord] {
         let records: [TranscriptRecord]
         if let chunkSeconds {
-            // The pipeline always saves. Without --save it saves into a
-            // throwaway database that is deleted afterwards.
             let scratch = try ScratchDatabase(saveTo: save ? data.directory : nil)
             defer { scratch.remove() }
             records = try await transcriber.transcribeInChunks(
@@ -182,8 +174,6 @@ struct TranscribeCommand: AsyncParsableCommand {
         }
     }
 
-    /// When the recording started: the file's creation date, which is
-    /// usually when recording began, or now if the file system does not say.
     private static func recordingStart(of url: URL) -> Date {
         let values = try? url.resourceValues(forKeys: [.creationDateKey])
         return values?.creationDate ?? Date()

@@ -1,10 +1,5 @@
 import RecallKit
 
-/// One row of the onboarding window: a permission, why Recall wants it, and
-/// where it stands right now.
-///
-/// This is plain data built from a `PermissionReport`, so tests can check
-/// what the window shows without the window or real permissions.
 struct OnboardingStep: Identifiable, Equatable {
     let permission: Permission
     let state: PermissionState
@@ -15,7 +10,6 @@ struct OnboardingStep: Identifiable, Equatable {
 
     var title: String { permission.title }
 
-    /// What Recall does with the permission, in plain words.
     var why: String {
         switch permission {
         case .accessibility:
@@ -27,7 +21,6 @@ struct OnboardingStep: Identifiable, Equatable {
         }
     }
 
-    /// Something the user must know before granting, if anything.
     var note: String? {
         switch permission {
         case .screenRecording:
@@ -37,9 +30,6 @@ struct OnboardingStep: Identifiable, Equatable {
         }
     }
 
-    /// The button text. macOS shows its own dialog only the first time, and
-    /// only the microphone can say it has not asked yet, so every other
-    /// missing permission ends in System Settings.
     var buttonTitle: String {
         switch state {
         case .granted: "Allowed"
@@ -48,7 +38,6 @@ struct OnboardingStep: Identifiable, Equatable {
         }
     }
 
-    /// One step per permission, in the order the window shows them.
     static func steps(for report: PermissionReport) -> [OnboardingStep] {
         Permission.allCases.map { OnboardingStep(permission: $0, state: report.state(of: $0)) }
     }

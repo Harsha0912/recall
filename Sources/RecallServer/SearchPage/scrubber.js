@@ -1,14 +1,8 @@
-// The screen as it looked around a result: the nearest frame of the
-// visual record, previous and next buttons, a slider over the frames five
-// minutes either side, and the screen text saved nearest each frame.
-
 import { debounce, el, formatTime, message } from "./dom.js";
 import { getImageURL, getJSON } from "./api.js";
 
 const WINDOW_MS = 5 * 60_000;
 
-// Fills `area` for the moment at `time`. Returns a function that stops it,
-// so a newer result can take over the area.
 export async function showFrames(area, time) {
   area.replaceChildren(message("Looking for the screen at this time…"));
   const list = await getJSON("/v1/frames", {
@@ -25,7 +19,6 @@ export async function showFrames(area, time) {
   return new Scrubber(area, list.frames, nearestIndex(list.frames, time)).stop;
 }
 
-// The index of the frame captured closest to `time`.
 export function nearestIndex(frames, time) {
   let best = 0;
   frames.forEach((frame, index) => {
@@ -57,7 +50,6 @@ class Scrubber {
       el("h4", { text: "Screen text saved nearest this frame" }),
       this.text,
     );
-    // A slider drag fires many events; wait until it rests to fetch.
     this.showSoon = debounce(() => this.show(), 150);
     this.stop = () => this.release();
     this.show();
@@ -81,7 +73,6 @@ class Scrubber {
         getImageURL("/v1/frame", { id: frame.id }),
         getJSON("/v1/context", { at: frame.capturedAt, span: 1 }),
       ]);
-      // A slower answer for an older frame must not replace a newer one.
       if (request !== this.request) {
         URL.revokeObjectURL(url);
         return;
@@ -95,7 +86,6 @@ class Scrubber {
     }
   }
 
-  // Frees the decoded picture held by the blob URL.
   release() {
     if (this.objectURL) URL.revokeObjectURL(this.objectURL);
     this.objectURL = null;

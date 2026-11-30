@@ -1,19 +1,6 @@
 import CommonCrypto
 import Foundation
 
-/// Decrypts every page of a SQLCipher 4 database file and its `-wal` file
-/// with the raw key, the way someone holding the key and a copy of the
-/// files could, and searches the plain pages for some bytes.
-///
-/// This reads the files directly, not through SQL, so it also sees free
-/// pages, old index segments and old page copies in the WAL.
-///
-/// SQLCipher 4 page layout with a raw key (https://www.zetetic.net/sqlcipher/design/):
-/// AES-256-CBC with the key itself, a random IV per page stored in the
-/// page's reserved tail (16 bytes IV, then 64 bytes HMAC-SHA512), and page 1
-/// starting with the 16-byte salt, which stays plain. The WAL is a 32-byte
-/// header, then frames of a 24-byte header plus one page
-/// (https://www.sqlite.org/fileformat2.html#walformat).
 struct PageScanner {
     static let pageSize = 4096
     static let reserve = 80
@@ -21,12 +8,10 @@ struct PageScanner {
 
     let key: Data
 
-    /// How many pages of the database and of the WAL contain `needle`.
     func pagesContaining(_ needle: String, databaseURL: URL) throws -> (database: Int, wal: Int) {
         try pagesContaining(Data(needle.utf8), databaseURL: databaseURL)
     }
 
-    /// How many pages of the database and of the WAL contain `bytes`.
     func pagesContaining(_ bytes: Data, databaseURL: URL) throws -> (database: Int, wal: Int) {
         let main = try Data(contentsOf: databaseURL)
         let databaseHits = pages(in: main, offset: 0, stride: Self.pageSize)
@@ -66,7 +51,6 @@ struct PageScanner {
         return result
     }
 
-    /// The plain bytes of one page. Page 1 keeps its salt in the clear.
     private func decrypt(_ page: Data, pageNumber: UInt32) -> Data {
         let skip = pageNumber == 1 ? Self.saltSize : 0
         let encrypted = page.subdata(in: skip..<(Self.pageSize - Self.reserve))

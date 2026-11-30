@@ -1,20 +1,12 @@
 import Foundation
 
 extension EncryptedFileStore {
-    /// Decrypts a whole media file into memory. Fine for short audio; use
-    /// `forEachChunk` or `decryptToTemporaryFile` for long video.
     public func read(_ relativePath: String) throws -> Data {
         var plaintext = Data()
         try forEachChunk(of: relativePath) { plaintext.append($0) }
         return plaintext
     }
 
-    /// Decrypts a media file one chunk at a time and hands each plaintext
-    /// chunk to `body`, in order. Only one chunk is in memory at a time.
-    ///
-    /// Throws, possibly after some chunks were handed out, when the file is
-    /// damaged, cut short or encrypted with another key. Treat everything
-    /// already handed out as untrusted when that happens.
     public func forEachChunk(of relativePath: String, _ body: (Data) throws -> Void) throws {
         let url = try folder.url(for: relativePath)
         let fileSize = try Self.size(of: url)
@@ -46,14 +38,6 @@ extension EncryptedFileStore {
         } while offset < fileSize
     }
 
-    /// Decrypts a media file into a new temporary file for playback, for
-    /// example to hand to AVPlayer, which needs a plain file.
-    ///
-    /// The file is 0600 in a 0700 folder under the system temp folder and
-    /// keeps the original extension (such as `.mov`). The caller must delete
-    /// it when playback ends, because it holds the plain media.
-    ///
-    /// A crash can leave such a file behind; `MediaSweep` removes old ones.
     public func decryptToTemporaryFile(_ relativePath: String) throws -> URL {
         let folderURL = playbackFolder
         try FileManager.default.createDirectory(
@@ -61,7 +45,6 @@ extension EncryptedFileStore {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        // An older folder may have looser permissions, so tighten it each time.
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o700],
             ofItemAtPath: folderURL.path
@@ -79,13 +62,11 @@ extension EncryptedFileStore {
         return outputURL
     }
 
-    /// Where plain playback copies go: `recall-playback` in the temp folder.
     public static var defaultPlaybackFolder: URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-playback", isDirectory: true)
     }
 
-    /// `media/audio/2026-11-28/ID.m4a.enc` gives `m4a`.
     static func plainExtension(of relativePath: String) -> String {
         let name = URL(fileURLWithPath: relativePath).deletingPathExtension()
         return name.pathExtension.isEmpty ? "bin" : name.pathExtension

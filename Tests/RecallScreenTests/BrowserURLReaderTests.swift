@@ -59,7 +59,6 @@ private let reader = BrowserURLReader()
     #expect(!BrowserURLReader.isBrowser(bundleID: "com.tinyspeck.slackmacgap"))
 }
 
-/// A window whose web area sits after `fillerCount` plain elements.
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
     let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
     let webArea = FakeNode(role: "AXWebArea", url: "https://example.com/")
@@ -76,15 +75,12 @@ private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
 @Test func stopsSearchingWhenTimeRunsOut() {
     var limited = BrowserURLReader()
     limited.maxDuration = .milliseconds(35)
-    // Moves 10 ms per read: one read sets the deadline, then one per element,
-    // so only the window and two children are visited.
     limited.now = SteppingClock().tick
     #expect(limited.url(in: windowWithWebAreaAfter(1)) == "https://example.com/")
     limited.now = SteppingClock().tick
     #expect(limited.url(in: windowWithWebAreaAfter(5)) == nil)
 }
 
-/// A clock that moves forward 10 milliseconds every time it is read.
 private final class SteppingClock: @unchecked Sendable {
     private var current = ContinuousClock.now
 

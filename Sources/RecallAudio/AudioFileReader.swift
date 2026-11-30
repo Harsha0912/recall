@@ -1,8 +1,6 @@
 import AVFoundation
 import Foundation
 
-/// Reads any audio file AVFoundation can open (WAV, M4A, CAF, MP3, ...) as
-/// 16 kHz mono samples, the format every engine and diarizer expects.
 public enum AudioFileReader {
     public static func samples(from url: URL) throws -> [Float] {
         let file: AVAudioFile
@@ -31,8 +29,6 @@ public enum AudioFileReader {
         return try convert(inputBuffer, with: converter, to: output)
     }
 
-    /// Converts the whole buffer in one call. The converter mixes stereo down
-    /// to mono and resamples at the same time.
     private static func convert(
         _ inputBuffer: AVAudioPCMBuffer,
         with converter: AVAudioConverter,
@@ -43,10 +39,6 @@ public enum AudioFileReader {
         guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: capacity) else {
             throw TranscriptionError.unreadableAudio("conversion buffer")
         }
-        // The converter asks for input until we say there is no more. We hand
-        // it the one buffer, then report the end of the stream. It calls the
-        // block on this thread before `convert` returns, so sharing these two
-        // variables with the block is safe.
         nonisolated(unsafe) let input = inputBuffer
         nonisolated(unsafe) var handedOver = false
         var conversionError: NSError?

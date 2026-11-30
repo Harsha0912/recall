@@ -5,15 +5,6 @@ import RecallCore
 import RecallKit
 import RecallServer
 
-/// `recall ui` opens the search page in your browser.
-///
-/// With the server on in config.json, it asks the running server (the one
-/// in Recall.app) for a one-time link and opens it. With the server off it
-/// starts nothing and says how to turn it on. `--serve` runs a server in
-/// this terminal instead, like `recall server run`, and opens the page.
-///
-/// The link carries a ticket that works once, for two minutes, never the
-/// token itself, because browsers keep every address in their history.
 struct UICommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "ui",
@@ -59,7 +50,6 @@ struct UICommand: AsyncParsableCommand {
         a server in this terminal until you press Control-C.
         """
 
-    /// Starts a server here, opens the page, and runs until Control-C.
     private func serveAndOpen(config: RecallConfig) async throws -> Never {
         let chosen = try ServerSetup.port(port, config: config)
         let server = try ServerSetup.server(dataDirectory: data.directory, config: config)
@@ -70,15 +60,11 @@ struct UICommand: AsyncParsableCommand {
         }
         print("Control-C stops.")
         fflush(stdout)
-        // The server answers on its own queues; this keeps the process alive.
         while true {
             try await Task.sleep(for: .seconds(3_600))
         }
     }
 
-    /// Opens `link` in the default browser, or prints it with `--no-open`.
-    /// NSWorkspace hands the address to the browser directly, so it never
-    /// shows up in a process list the way `open <url>` arguments would.
     private func show(_ link: URL) {
         if noOpen {
             print("Open this within two minutes; it works once:")

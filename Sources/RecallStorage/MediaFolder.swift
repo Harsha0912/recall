@@ -1,17 +1,10 @@
 import Foundation
 
-/// The kinds of media file Recall keeps. The raw value is the folder name.
 public enum MediaKind: String, CaseIterable, Sendable {
     case audio
     case video
 }
 
-/// Where encrypted media files live: `<data folder>/media/<kind>/<yyyy-mm-dd>/`.
-///
-/// Paths stored in the database are relative to the data folder, such as
-/// `media/audio/2026-11-28/5F1C….m4a.enc`, so moving the whole data folder
-/// keeps them valid. This type needs no key, so deleting files works even
-/// when the media key cannot be read.
 public struct MediaFolder: Equatable, Sendable {
     public static let folderName = "media"
 
@@ -21,16 +14,10 @@ public struct MediaFolder: Equatable, Sendable {
         self.dataDirectory = dataDirectory
     }
 
-    /// `<data folder>/media`.
     public var root: URL {
         dataDirectory.appendingPathComponent(Self.folderName, isDirectory: true)
     }
 
-    /// The full location of a stored relative path.
-    ///
-    /// Throws when the path tries to leave the media folder (an absolute
-    /// path or a `..` part), so a damaged database row can never make us
-    /// read or delete some other file.
     public func url(for relativePath: String) throws -> URL {
         let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.first == Substring(Self.folderName), parts.count > 1,
@@ -41,8 +28,6 @@ public struct MediaFolder: Equatable, Sendable {
         return dataDirectory.appendingPathComponent(relativePath)
     }
 
-    /// A new, unused relative path for a file of `kind` that starts at `date`.
-    /// The day folder uses local time, the way people think about days.
     public func newRelativePath(kind: MediaKind, date: Date, fileExtension: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -52,8 +37,6 @@ public struct MediaFolder: Equatable, Sendable {
         return [Self.folderName, kind.rawValue, day, name].joined(separator: "/")
     }
 
-    /// Makes every folder from `media` down to the file's day folder, each
-    /// readable by this user only (0700).
     func createFolders(for fileURL: URL) throws {
         var folder = fileURL.deletingLastPathComponent()
         var missing: [URL] = []
@@ -74,7 +57,6 @@ public struct MediaFolder: Equatable, Sendable {
         }
     }
 
-    /// Deletes one file. A file that is already gone is not an error.
     public func delete(_ relativePath: String) throws {
         let url = try url(for: relativePath)
         do {
@@ -84,10 +66,6 @@ public struct MediaFolder: Equatable, Sendable {
         }
     }
 
-    /// True when at least one saved media file sits anywhere under `media`.
-    ///
-    /// Hidden files do not count: a `.partial` file is a write a crash cut
-    /// short, never something a key is needed for.
     public func hasFiles() -> Bool {
         MediaSweep.files(under: root).contains { path in
             !(path as NSString).lastPathComponent.hasPrefix(".")

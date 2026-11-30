@@ -1,23 +1,12 @@
 import Foundation
 
-/// One keyboard shortcut, such as Control-Option-Command-R, read from text
-/// like `"ctrl+opt+cmd+R"`.
-///
-/// It lives in RecallCore, away from AppKit and Carbon, so `config.json` can
-/// be checked and tested anywhere. The app turns it into a real hot key.
 public struct HotKeyCombo: Equatable, Hashable, Sendable {
-    /// One uppercase letter or digit.
     public var key: String
     public var control: Bool
     public var option: Bool
     public var command: Bool
     public var shift: Bool
 
-    /// Reads text like `"ctrl+opt+cmd+R"`. Case and spaces do not matter.
-    ///
-    /// Returns nil unless the text ends with one letter or digit and has at
-    /// least one of Control, Option or Command. Shift alone is not enough,
-    /// because Shift-R is just a capital R and would stop you typing it.
     public init?(parsing text: String) {
         let parts = text.split(separator: "+").map {
             $0.trimmingCharacters(in: .whitespaces).lowercased()
@@ -40,19 +29,15 @@ public struct HotKeyCombo: Equatable, Hashable, Sendable {
         guard Self.keyCodes[key] != nil, control || option || command else { return nil }
     }
 
-    /// The macOS virtual key code for `key` (the `kVK_ANSI_` numbers from
-    /// Carbon's Events.h). Codes follow the keyboard layout, not the alphabet.
     public var keyCode: UInt32 {
         Self.keyCodes[key] ?? 0
     }
 
-    /// The way macOS menus show it, such as "⌃⌥⌘R".
     public var symbols: String {
         (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
             + key
     }
 
-    /// The way `config.json` writes it, such as "ctrl+opt+cmd+R".
     public var text: String {
         let modifiers = [
             control ? "ctrl" : nil, option ? "opt" : nil, shift ? "shift" : nil,

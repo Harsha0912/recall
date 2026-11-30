@@ -1,19 +1,13 @@
 import AppKit
 import RecallCore
 
-/// Draws the menu bar icon and the menu from a `MenuState`.
-///
-/// It holds no state of its own beyond the last `MenuState`. The menu is
-/// rebuilt from `MenuModel` each time it opens, so it is never out of date.
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
-    /// Kept as a property because macOS removes the icon once nothing holds it.
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
     private let onAction: (MenuAction) -> Void
     private var state = MenuState()
     private var lastIcon: StatusIconModel?
-    /// The action of each clickable item, looked up by the item's tag.
     private var actions: [MenuAction] = []
 
     init(onAction: @escaping (MenuAction) -> Void) {
@@ -25,7 +19,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         show(state)
     }
 
-    /// Redraws the icon now. The menu catches up the next time it opens.
     func show(_ newState: MenuState) {
         state = newState
         let icon = StatusIconModel(state: newState)
@@ -88,8 +81,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 }
 
-/// Builds the menu bar picture: one SF Symbol, plus a small phone while
-/// call mode is on.
 @MainActor
 enum StatusIconImage {
     static func make(_ icon: StatusIconModel) -> NSImage? {

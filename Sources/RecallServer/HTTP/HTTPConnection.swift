@@ -1,16 +1,11 @@
 import Foundation
 import Network
 
-/// Reads one request from one connection, sends one response, then closes.
-///
-/// One request per connection keeps the code simple, and local clients
-/// open a new connection in well under a millisecond.
 final class HTTPConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let timeouts: HTTPTimeouts
     private let handler: HTTPListener.Handler
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server.connection")
-    // Only touched on `queue`.
     private var buffer = Data()
     private var finished = false
     private var deadline: DispatchWorkItem?
@@ -41,10 +36,6 @@ final class HTTPConnection: @unchecked Sendable {
             }
             switch HTTPRequestParser.parse(buffer) {
             case .complete(let request):
-                // The request is in, so the read deadline is done. The
-                // handler gets its own, longer one: a search may wait on
-                // the embedding model. Its answer is worked out off this
-                // queue and sent back on it.
                 startDeadline(after: timeouts.handler) {
                     .error(
                         APIError(
@@ -70,8 +61,6 @@ final class HTTPConnection: @unchecked Sendable {
         }
     }
 
-    /// Replaces any running deadline with one that sends `response` after
-    /// `seconds`, unless an answer went out first. Runs on `queue`.
     private func startDeadline(
         after seconds: TimeInterval,
         _ response: @escaping () -> HTTPResponse

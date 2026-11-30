@@ -2,9 +2,6 @@ import Foundation
 import RecallKit
 import Testing
 
-/// A login item that lives in memory, so tests never touch the Mac's real
-/// login items. It counts calls and acts like macOS: registering moves to
-/// `afterRegister`, unregistering moves to `.disabled`.
 private final class FakeLoginItemService: LoginItemService, @unchecked Sendable {
     private let lock = NSLock()
     private var current: LoginItemStatus
@@ -72,7 +69,6 @@ private struct Refused: Error {}
     #expect(fake.settingsOpened == 1)
     #expect(loginItem.isOn)
 
-    // Turning it off while it waits for approval removes the request.
     #expect(try loginItem.setEnabled(false) == .disabled)
     #expect(fake.unregisterCalls == 1)
 }

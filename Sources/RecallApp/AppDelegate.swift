@@ -6,16 +6,8 @@ import RecallScreen
 import RecallServer
 import RecallStorage
 
-/// Starts the capture sources at launch, stops them at quit, and connects
-/// the pieces: `AppController` holds the state, `StatusItemController`
-/// draws it, and `AppStatusWriter` reports it to `recall status`.
-///
-/// Menu actions are in `AppDelegate+Actions.swift`, and sleep, wake and the
-/// lock screen in `AppDelegate+Session.swift`.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Writes to the system log. Read it with
-    /// `log show --last 5m --predicate 'subsystem == "io.github.harsha0912.recall"'`.
     let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "capture")
 
     let dataDirectory = DataDirectory.resolve()
@@ -26,11 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hotKeys = GlobalHotKeys()
     var context: CaptureContext?
     var sources: LiveSources?
-    /// Start and stop calls queue up here, so a quick sleep and wake can
-    /// never run "start" before "stop" has finished.
     var lifecycle: Task<Void, Never>?
     var retention = RetentionSchedule()
-    /// Notices when recall.db is deleted or replaced while it is open.
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
     private var controlObservation: RecordingObservation?
@@ -52,10 +41,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         start()
     }
 
-    /// On first launch, or when a permission went missing, the onboarding
-    /// window walks through all three. When it stays closed and
-    /// Accessibility is missing, ask once: macOS shows its own dialog and
-    /// adds Recall to the Accessibility list.
     private func showOnboardingIfNeeded() {
         let opened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
         if !opened && !AccessibilityReader.isTrusted {
@@ -63,7 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Stops every source before quitting, so files in progress are finished.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         housekeeping?.invalidate()
         sessionWatcher?.stop()
@@ -78,17 +62,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    /// Opens the database once, then starts every source.
-    ///
-    /// If opening fails we stop and wait for Retry. Trying again on every
-    /// tick could show a Keychain password prompt every two seconds.
     func start() {
         let directory = dataDirectory
         Task {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)
-                // Opening reads the Keychain, so keep it off the main thread.
                 let context = try await Task.detached { try CaptureContext.live(config: config) }
                     .value
                 let live = try makeSources(context: context)
@@ -107,7 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Runs `work` on the sources after every start or stop queued before it.
     func queueLifecycle(_ work: @escaping @Sendable (LiveSources) async -> Void) {
         guard let sources else { return }
         let previous = lifecycle
@@ -117,8 +95,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Shows one screen text tick in the menu, the status file and the log.
-    /// The log line never includes captured text.
     func handle(_ report: ScreenTextSource.Report) {
         if case .failed(let failure) = report {
             logger.error("capture failed: \(failure, privacy: .public)")
@@ -133,7 +109,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshSourceLines()
     }
 
-    /// Asks every source for its status line, for the menu and `recall status`.
     func refreshSourceLines() {
         guard let sources else { return }
         Task {
@@ -149,8 +124,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusWriter.write(state)
     }
 
-    /// Follows `control.json`, so `recall pause` in a terminal changes the
-    /// icon and `app-status.json` within about half a second.
     private func watchControlFile() {
         controlObservation = controller.control.observe { [weak self] state in
             Task { @MainActor in
@@ -163,9 +136,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Every 5 seconds: end a timed pause that has run its time, and run the
-    /// retention job when it is due. Both compare clock times, so a timer
-    /// that was asleep for hours fires once on wake, not in a burst.
     private func startHousekeeping() {
         let timer = Timer(timeInterval: 5, repeats: true) { _ in
             MainActor.assumeIsolated { [weak self] in self?.doHousekeeping() }

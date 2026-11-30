@@ -1,9 +1,5 @@
 import Foundation
 
-/// An error the REST API and the MCP tools show to the caller.
-///
-/// `code` is a short word a program can check, and `message` says in plain
-/// words what went wrong and how to fix it.
 public struct APIError: Error, Equatable, Encodable, Sendable {
     public var status: Int
     public var code: String
@@ -30,7 +26,6 @@ public struct APIError: Error, Equatable, Encodable, Sendable {
             + "Run `recall server token` to find it."
     )
 
-    /// Status is left out of the JSON body because the HTTP status says it.
     private enum CodingKeys: String, CodingKey {
         case code, message
     }

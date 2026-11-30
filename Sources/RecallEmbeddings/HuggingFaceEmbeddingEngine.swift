@@ -2,17 +2,6 @@ import CoreML
 import Embeddings
 import Foundation
 
-/// The real engine: runs one of the models in `EmbeddingModel` with the
-/// swift-embeddings library, which builds the network on CoreML's
-/// `MLTensor`.
-///
-/// `prepare()` downloads the model the first time and loads it. Everything
-/// runs on the CPU. The GPU was three times faster for the BERT model but
-/// held over 3 GB of memory, which is too much for a background job (see
-/// DECISIONS.md).
-///
-/// `MLTensor` needs macOS 15. On macOS 14, `EmbeddingEngines` returns no
-/// engine and search stays keyword only.
 @available(macOS 15.0, *)
 public actor HuggingFaceEmbeddingEngine: EmbeddingEngine {
     public nonisolated let model: EmbeddingModel

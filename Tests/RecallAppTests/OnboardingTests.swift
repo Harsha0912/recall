@@ -16,7 +16,6 @@ private func report(
     )
 }
 
-/// A login item that never changes, so the model never touches the real one.
 private struct StubLoginItemService: LoginItemService {
     func status() -> LoginItemStatus { .disabled }
     func register() throws {}
@@ -88,7 +87,6 @@ private struct StubLoginItemService: LoginItemService {
     #expect(asked == [.accessibility])
     #expect(opened == [Permission.accessibility.settingsURL].compactMap { $0 })
 
-    // The microphone was never asked, so macOS's own dialog is enough.
     await model.allow(.microphone)
     #expect(opened.count == 1)
     #expect(model.missing == [.accessibility, .screenRecording, .microphone])

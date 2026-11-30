@@ -4,16 +4,7 @@ import RecallKit
 import RecallServer
 import RecallStorage
 
-/// Builds the list of sources the app runs, and handles a request from
-/// `recall delete` to drop what they hold in memory.
 extension AppDelegate {
-    /// Every source the app runs. The recorders are wrapped so they also
-    /// pause while the screen is locked. The server and the meaning index
-    /// record nothing, so they keep running.
-    ///
-    /// The index and the server share one embedding engine, so the model's
-    /// memory is held once. The server uses it only once the index has
-    /// downloaded the model; until then its searches run as keyword.
     func makeSources(context: CaptureContext) throws -> LiveSources {
         let pipeline = try CapturePipeline.live(
             config: context.config,
@@ -50,8 +41,6 @@ extension AppDelegate {
         }
     }
 
-    /// `recall delete` asked, and every source dropped what it held. Tell
-    /// the CLI through `app-status.json`.
     private func buffersDiscarded(at request: Date) {
         logger.log("delete request: dropped buffered audio, video and screen text state")
         statusWriter.buffersDiscardedAt = request

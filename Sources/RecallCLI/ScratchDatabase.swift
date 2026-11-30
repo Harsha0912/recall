@@ -2,12 +2,6 @@ import Foundation
 import RecallKit
 import RecallStorage
 
-/// The database `recall transcribe --chunk-seconds` saves into.
-///
-/// With `--save` it is the real database in the data folder. Without it, it
-/// is a new database in a temporary folder with a key that only lives in
-/// memory, so trying the chunked path touches neither your recordings nor
-/// the Keychain. `remove()` deletes that temporary folder.
 struct ScratchDatabase {
     let database: RecallDatabase
     private let temporaryFolder: URL?

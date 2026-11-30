@@ -3,8 +3,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// A made-up next version, shaped like the planned `frames` table, used only
-/// to prove that a new step upgrades a file that is already up to date.
 private let testOnlyNextStep = """
     CREATE TABLE frames_test (
         id          INTEGER PRIMARY KEY,
@@ -13,8 +11,6 @@ private let testOnlyNextStep = """
     );
     """
 
-/// A connection to a fresh file that has been migrated to `version`, with one
-/// moment written by hand, the way an older Recall would have left it.
 private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     let database = try TempDatabase()
     let key = try database.keyStore.loadOrCreateKey()
@@ -108,8 +104,6 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     }
 }
 
-/// A file the milestone 2 contracts build wrote (version 3, with media rows)
-/// gains the meaning search tables and keeps every row.
 @Test func versionThreeFileUpgradesToVersionFourAndKeepsItsMedia() throws {
     let (database, connection) = try fileAtVersion(3)
     try connection.execute(
@@ -135,7 +129,6 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     )
     #expect(try upgraded.embeddings.save([[1, 0, 0]], for: pending, model: "test"))
     #expect(try upgraded.embeddings.vectorCount() == 1)
-    // Vectors go with their row.
     _ = try upgraded.transcripts.delete(from: .distantPast, to: .distantFuture)
     #expect(try upgraded.embeddings.vectorCount() == 0)
 }

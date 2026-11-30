@@ -6,7 +6,6 @@ import RecallScreen
 import RecallStorage
 import Testing
 
-/// A source that remembers every call, in order.
 private actor RecordingSource: CaptureSource {
     nonisolated let name: String
     private let failsToStart: Bool

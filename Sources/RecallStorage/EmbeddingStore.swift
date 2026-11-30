@@ -1,13 +1,6 @@
 import Foundation
 import RecallCore
 
-/// Saves the vectors meaning search compares, and finds the rows that still
-/// need them.
-///
-/// Get one from `RecallDatabase.embeddings`. It shares that database's
-/// connection. Deleting a moment or a transcript segment deletes its vectors
-/// in the database itself (see `Schema.embeddingTables`), so no Swift code
-/// has to remember to.
 public final class EmbeddingStore: @unchecked Sendable {
     let database: Database
 
@@ -15,12 +8,6 @@ public final class EmbeddingStore: @unchecked Sendable {
         self.database = database
     }
 
-    /// Saves the vectors of one moment, replacing any it had.
-    ///
-    /// Embedding takes time, and the moment can grow or be deleted while the
-    /// model runs. So this only saves when the moment still has the text and
-    /// title that were embedded, and returns false otherwise. The moment then
-    /// stays pending and the next round embeds its new text.
     @discardableResult
     public func save(_ vectors: [[Float]], for pending: PendingMoment, model: String) throws -> Bool
     {
@@ -40,9 +27,6 @@ public final class EmbeddingStore: @unchecked Sendable {
         }
     }
 
-    /// Saves the vectors of one transcript segment, replacing any it had.
-    /// Like the moment version, it saves nothing and returns false when the
-    /// segment changed or went away while the model ran.
     @discardableResult
     public func save(_ vectors: [[Float]], for pending: PendingTranscript, model: String) throws
         -> Bool
@@ -64,9 +48,6 @@ public final class EmbeddingStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes vectors made by any model other than `model`. Run when the
-    /// model changes, because old vectors cannot be compared with new ones.
-    /// Returns how many rows went.
     @discardableResult
     public func deleteVectors(notFrom model: String) throws -> Int {
         try database.locked {
@@ -84,8 +65,6 @@ public final class EmbeddingStore: @unchecked Sendable {
         }
     }
 
-    /// How many vector rows exist, from every model. Tests use it to check
-    /// that deleting history leaves no vector behind.
     public func vectorCount() throws -> Int {
         try database.locked {
             let statement = try database.prepare(

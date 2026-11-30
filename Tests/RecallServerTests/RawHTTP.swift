@@ -1,16 +1,10 @@
 import Foundation
 
-/// Sends hand-written request bytes over a plain socket and returns the
-/// response text. URLSession always sets its own Host header, so the Host
-/// and Origin tests need this to send what an attacker's browser would.
 enum RawHTTP {
     struct ConnectFailed: Error {
         var code: Int32
     }
 
-    /// Runs on a GCD thread, not in the test's task. A blocking `recv` on
-    /// one of the few threads Swift concurrency shares between all tests
-    /// can starve the server under test on a small CI runner.
     static func send(_ request: String, to address: String = "127.0.0.1", port: UInt16)
         async throws -> String
     {
@@ -54,8 +48,6 @@ enum RawHTTP {
         return String(decoding: response, as: UTF8.self)
     }
 
-    /// The first IPv4 address of this Mac that is not loopback, such as its
-    /// Wi-Fi address. Nil when the Mac has none.
     static func lanAddress() -> String? {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0 else { return nil }

@@ -3,13 +3,11 @@ import Testing
 
 @testable import RecallServer
 
-/// Sends one JSON-RPC message and decodes the reply.
 private func call(_ server: MCPServer, _ message: String) async throws -> [String: Any] {
     let reply = try #require(await server.handle(Data(message.utf8)))
     return try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
 }
 
-/// The text of the first content block of a tools/call result.
 private func toolText(_ reply: [String: Any]) -> String {
     let result = reply["result"] as? [String: Any]
     let content = result?["content"] as? [[String: Any]]

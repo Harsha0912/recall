@@ -1,14 +1,7 @@
 import Foundation
 import RecallCore
 
-// Starting and stopping the frame source to match the switches, and
-// starting it again when it stops by itself.
-
 extension FrameRecorder {
-    /// Starts or stops capture to match the switches.
-    ///
-    /// Switch changes can arrive while an earlier start or stop is still
-    /// waiting on ScreenCaptureKit, so each change waits for the one before.
     func followState() async {
         let previous = lastChange
         let change = Task {
@@ -24,8 +17,6 @@ extension FrameRecorder {
         if wanted && !capturing {
             await startCapture()
         } else if !wanted && capturing {
-            // Pause throws the open segment away; locking the screen,
-            // text-only mode and quit save it.
             await stopCapture(keepOpenSegments: !state.paused)
         } else if state.paused {
             discardOpenSegments()
@@ -45,8 +36,6 @@ extension FrameRecorder {
         let current = captureCount
         let (frames, continuation) = AsyncStream.makeStream(
             of: CheckedFrame.self,
-            // If saving falls behind, drop old frames instead of holding
-            // ScreenCaptureKit's buffers.
             bufferingPolicy: .bufferingNewest(2)
         )
         let settings = FrameSourceSettings(
@@ -58,11 +47,6 @@ extension FrameRecorder {
         do {
             try await source.start(
                 settings: settings,
-                // The privacy check runs here, when the frame is captured,
-                // not later when it is handled: by then the user may have
-                // switched away from a blocked site. It reads the front
-                // window through Accessibility, a few milliseconds, for each
-                // changed frame (at most one or two a second per display).
                 onFrame: { frame in
                     continuation.yield(
                         CheckedFrame(frame: frame, blockedBy: frontWindow.blockingReason())
@@ -101,10 +85,6 @@ extension FrameRecorder {
         }
     }
 
-    /// The source stopped by itself: ScreenCaptureKit ended a stream (the
-    /// user clicked stop in the screen sharing menu, a display went away,
-    /// the permission was taken back) or the displays changed. Save what
-    /// is open, say so in the status line, and start again after a wait.
     private func sourceStopped(_ reason: String, capture: Int) async {
         guard capture == captureCount, capturing else { return }
         problem = "stopped (\(reason))"
@@ -112,8 +92,6 @@ extension FrameRecorder {
         scheduleRestart(because: reason)
     }
 
-    /// Tries to start again after a wait that doubles with each failure in
-    /// a row. The status line says why, until a start works.
     private func scheduleRestart(because reason: String) {
         failuresInARow += 1
         let delay = restartTiming.delay(afterFailures: failuresInARow)
@@ -128,8 +106,6 @@ extension FrameRecorder {
     }
 }
 
-/// How long the visual record waits before it starts again after its
-/// source stopped: `first`, doubling each time, at most `longest`.
 struct RestartTiming: Sendable {
     var first: TimeInterval = 2
     var longest: TimeInterval = 60
@@ -143,9 +119,7 @@ struct RestartTiming: Sendable {
     }
 }
 
-/// A captured frame, with the privacy answer at the time it was captured.
 struct CheckedFrame: Sendable {
     var frame: ScreenFrame
-    /// Why the front window must not be recorded, or nil.
     var blockedBy: ExclusionReason?
 }

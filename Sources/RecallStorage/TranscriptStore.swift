@@ -1,11 +1,6 @@
 import Foundation
 import RecallCore
 
-/// Saves transcript segments and finds them again with full-text search.
-///
-/// Get one from `RecallDatabase.transcripts`. It shares that database's
-/// connection, so it is safe to call from any thread. Search works like
-/// `MomentStore.search`: every typed word must match, best matches first.
 public final class TranscriptStore: @unchecked Sendable {
     let database: Database
 
@@ -13,8 +8,6 @@ public final class TranscriptStore: @unchecked Sendable {
         self.database = database
     }
 
-    /// Saves `record` and returns it with its new `id`. The text should
-    /// already be redacted.
     @discardableResult
     public func insert(_ record: TranscriptRecord) throws -> TranscriptRecord {
         try database.locked {
@@ -38,11 +31,6 @@ public final class TranscriptStore: @unchecked Sendable {
         }
     }
 
-    /// Segments that overlap `start..<end`, oldest first.
-    ///
-    /// `speaker` keeps only that speaker's segments (ignoring ASCII case).
-    /// With `limit`, only the first that many are read, so a wide range
-    /// never loads every segment into memory.
     public func segments(
         from start: Date,
         to end: Date,
@@ -58,7 +46,6 @@ public final class TranscriptStore: @unchecked Sendable {
             )
             try TimeRange.bind(start, end, to: statement)
             try statement.bind(speaker, at: 3)
-            // SQLite reads a negative LIMIT as "no limit".
             try statement.bind(limit ?? -1, at: 4)
             var records: [TranscriptRecord] = []
             while try statement.step() {
@@ -68,8 +55,6 @@ public final class TranscriptStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes every segment that overlaps `start..<end`. Returns how many.
-    /// The search index follows through the delete trigger.
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> Int {
         try database.locked {
@@ -82,12 +67,6 @@ public final class TranscriptStore: @unchecked Sendable {
         }
     }
 
-    /// Finds segments whose text or speaker contain every word in `query`.
-    ///
-    /// - Parameters:
-    ///   - since: Only segments that start at or after this time.
-    ///   - until: Only segments that start before this time.
-    ///   - speaker: Only this speaker label, ignoring case.
     public func search(
         _ query: String,
         limit: Int = 20,
@@ -97,8 +76,6 @@ public final class TranscriptStore: @unchecked Sendable {
     ) throws -> [TranscriptHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query) else { return [] }
         return try database.locked {
-            // Same shape as MomentStore.search: bm25() is lower for better
-            // matches, and newer segments win a tie.
             let statement = try database.prepare(
                 """
                 SELECT t.id, t.audio_segment_id, t.stream, t.started_at, t.ended_at,
@@ -131,7 +108,6 @@ public final class TranscriptStore: @unchecked Sendable {
         }
     }
 
-    /// How many transcript segments are saved.
     public func count() throws -> Int {
         try database.locked {
             let statement = try database.prepare("SELECT count(*) FROM transcript_segments")
@@ -141,7 +117,6 @@ public final class TranscriptStore: @unchecked Sendable {
 
     static let columns = "id, audio_segment_id, stream, started_at, ended_at, speaker, text"
 
-    /// Reads columns 0 to 6, in the order of `columns`.
     static func record(from row: Statement) throws -> TranscriptRecord {
         guard let stream = AudioStream(rawValue: row.string(at: 2) ?? "") else {
             throw StorageError.corruptRow("transcript segment \(row.int64(at: 0))")

@@ -1,18 +1,10 @@
 import Foundation
 import SQLCipher
 
-/// One compiled SQL statement. Bind values by position, then call `step()`
-/// until it returns false.
-///
-/// Positions start at 1 for binding (SQLite's rule) and at 0 for reading
-/// columns (also SQLite's rule).
 final class Statement {
     private let handle: OpaquePointer
-    // Kept so the connection outlives every statement made from it.
     private let database: Database
 
-    /// Tells SQLite to copy bound text right away, so our Swift string can go
-    /// away safely. In C this is the `SQLITE_TRANSIENT` macro.
     private static let copyText = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     init(handle: OpaquePointer, database: Database) {
@@ -64,7 +56,6 @@ final class Statement {
         }
     }
 
-    /// Binds raw bytes, such as a vector.
     func bind(_ value: Data, at position: Int32) throws {
         let status = value.withUnsafeBytes { bytes in
             sqlite3_bind_blob(
@@ -78,12 +69,10 @@ final class Statement {
         try check(status)
     }
 
-    /// Binds a `Date` as seconds since 1970, the way every time column is stored.
     func bind(_ value: Date?, at position: Int32) throws {
         try bind(value?.timeIntervalSince1970, at: position)
     }
 
-    /// Moves to the next row. Returns false when there are no more rows.
     func step() throws -> Bool {
         let status = sqlite3_step(handle)
         switch status {
@@ -98,7 +87,6 @@ final class Statement {
         return String(cString: text)
     }
 
-    /// The bytes of a BLOB column. Empty for NULL or a zero-length value.
     func data(at column: Int32) -> Data {
         let count = Int(sqlite3_column_bytes(handle, column))
         guard count > 0, let bytes = sqlite3_column_blob(handle, column) else { return Data() }

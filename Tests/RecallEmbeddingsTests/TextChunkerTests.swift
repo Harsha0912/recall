@@ -17,12 +17,10 @@ import Testing
 
     #expect(chunks.count > 1)
     #expect(chunks.allSatisfy { $0.count <= 100 })
-    // No word is cut in half.
     let allWords = Set(words.split(separator: " ").map(String.init))
     for chunk in chunks {
         #expect(chunk.split(separator: " ").allSatisfy { allWords.contains(String($0)) })
     }
-    // Neighbours share text, and together they cover every word.
     let lastWordOfFirst = String(chunks[0].split(separator: " ").last ?? "")
     #expect(chunks[1].split(separator: " ").contains { $0 == lastWordOfFirst })
     #expect(Set(chunks.flatMap { $0.split(separator: " ").map(String.init) }) == allWords)

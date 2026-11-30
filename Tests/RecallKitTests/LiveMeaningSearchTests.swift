@@ -5,20 +5,10 @@ import RecallKit
 import RecallStorage
 import Testing
 
-// Opt-in tests that download and run the real models. CI never sets these.
-//
-//     RECALL_LIVE_EMBEDDINGS=1 swift test --filter LiveMeaningSearch
-//     RECALL_LIVE_BENCH=1 swift test --filter LiveMeaningSearch
-//
-// Models go to ~/Library/Application Support/Recall/models unless
-// RECALL_MODELS_DIR says otherwise. The databases are throwaway files in the
-// temporary folder, keyed with an in-memory key, so the Keychain is never used.
-
 private let environment = ProcessInfo.processInfo.environment
 private let liveModels = environment["RECALL_LIVE_EMBEDDINGS"] == "1"
 private let liveBench = environment["RECALL_LIVE_BENCH"] == "1"
 
-/// The labelled passages saved as moments, an hour apart, all settled.
 private func labelledFixture() throws -> MeaningFixture {
     let fixture = try MeaningFixture()
     for (index, passage) in MeaningSearchSamples.passages.enumerated() {
@@ -32,7 +22,6 @@ private func labelledFixture() throws -> MeaningFixture {
     return fixture
 }
 
-/// Where the expected passage landed in a response, counting from 1.
 private func rank(of expected: Int, in response: SearchResponse) -> Int? {
     let text = MeaningSearchSamples.passages[expected].text
     return response.items.firstIndex { $0.text == text }.map { $0 + 1 }

@@ -73,7 +73,6 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     let saved = try test.context.database.video.frames(from: .distantPast, to: .distantFuture)
     #expect(saved.map(\.offsetMilliseconds) == [0, 2_000, 4_000])
 
-    // Only the database and encrypted media are on disk: no plain video.
     let files = test.allFiles()
     #expect(files.allSatisfy { $0.hasPrefix("recall.db") || $0.hasSuffix(".mp4.enc") })
     let path = try #require(segments.first?.file)
@@ -125,7 +124,6 @@ private func name(_ source: any CaptureSource) -> String { source.name }
 
     let segments = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
     #expect(segments.map(\.startedAt) == [moment(0), moment(12), moment(24)])
-    // A closed segment ends where the next one starts.
     #expect(segments.map(\.endedAt) == [moment(12), moment(24), moment(27)])
     #expect(try test.context.database.video.frameCount() == 9)
 }
@@ -160,7 +158,6 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     await source.send(squareFrame(x: 0, at: 0))
     try await waitUntil { await frames.frameCounts().kept == 1 }
 
-    // The recorder's clock says moment(100), so the next frame comes after.
     await frames.discardBuffered()
     await source.send(squareFrame(x: 100, at: 101))
     try await waitUntil { await frames.frameCounts().kept == 2 }

@@ -1,19 +1,11 @@
-/// Finds the address of the page shown in a browser window.
-///
-/// It reads the accessibility tree instead of asking the browser through
-/// AppleScript. AppleScript would need a separate Automation permission for
-/// every browser, and Firefox does not support it at all.
 public struct BrowserURLReader: Sendable {
-    /// Bundle IDs of the browsers we read addresses from. Other apps can hold
-    /// web views too (Slack, Notion), but their web addresses are internal and
-    /// not useful to search.
     public static let browserBundleIDs: Set<String> = [
         "com.apple.Safari",
         "com.apple.SafariTechnologyPreview",
         "com.google.Chrome",
         "com.google.Chrome.canary",
         "org.chromium.Chromium",
-        "company.thebrowser.Browser",  // Arc
+        "company.thebrowser.Browser",
         "company.thebrowser.dia",
         "com.microsoft.edgemac",
         "com.brave.Browser",
@@ -21,40 +13,26 @@ public struct BrowserURLReader: Sendable {
         "com.operasoftware.Opera",
         "org.mozilla.firefox",
         "app.zen-browser.zen",
-        "com.kagi.kagimacOS",  // Orion
+        "com.kagi.kagimacOS",
     ]
 
-    /// Labels browsers give their address bar. Used only when the page itself
-    /// does not report an address.
     static let addressBarLabels: Set<String> = [
-        "Address and search bar",  // Chrome, Edge, Brave and other Chromium browsers
-        "Smart Search Field",  // Safari
-        "Search or enter address",  // Firefox
+        "Address and search bar",
+        "Smart Search Field",
+        "Search or enter address",
     ]
 
-    /// How many elements we look at while searching for the page or the
-    /// address bar. The page is usually a few levels below the window.
     public var maxNodes = 2000
-    /// How long the search may take. Each element read is a message to the
-    /// browser, so a huge page or a frozen browser must not stall capture.
     public var maxDuration: Duration = .milliseconds(200)
-    /// Returns the current time. Tests pass a fake clock to test the deadline.
     var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
 
     public init() {}
 
-    /// Bundle IDs ignore case on macOS, so `com.Google.Chrome` counts too.
     public static func isBrowser(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
         return browserBundleIDs.contains { $0.lowercased() == wanted }
     }
 
-    /// The address of the page in `window`, or nil if we cannot find one.
-    ///
-    /// We try three places, from most to least exact: the window's document,
-    /// the web area inside it, and the text in the address bar. The web area
-    /// and the address bar are found in one walk, which stops at the first
-    /// web area with an address, after `maxNodes` elements, or at `maxDuration`.
     public func url<Node: AccessibilityNode>(in window: Node) -> String? {
         if let address = webAddress(window.document) {
             return address
@@ -88,12 +66,9 @@ public struct BrowserURLReader: Sendable {
         guard let text = addressBar.value, !text.isEmpty, !text.contains(" ") else {
             return nil
         }
-        // Browsers often hide the scheme in the address bar ("github.com/...").
         return text.contains("://") ? text : "https://" + text
     }
 
-    /// Keeps web addresses and drops everything else, such as a window
-    /// document that points at a local file.
     private func webAddress(_ candidate: String?) -> String? {
         guard let candidate else {
             return nil

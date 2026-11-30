@@ -70,7 +70,6 @@ WHISPER_SERVER_PORT = 8178
 MAX_CHUNK_SECONDS = 30.0
 SHORTEST_VAD_CHUNK_SECONDS = 1.0
 
-# engine id: (how to run it, name passed to the Swift tool, model location)
 ENGINES = {
     "fluidaudio-parakeet-v2": ("swift", "fluidaudio-v2", MODELS_DIR / "fluidaudio/parakeet-tdt-0.6b-v2"),
     "fluidaudio-parakeet-v3": ("swift", "fluidaudio-v3", MODELS_DIR / "fluidaudio/parakeet-tdt-0.6b-v3"),
@@ -114,8 +113,6 @@ def vad_chunks(wav_path: Path) -> list[tuple[float, float]]:
          "--vad-speech-pad-ms", "100"],
         capture_output=True, text=True, check=True,
     ).stdout
-    # The tool prints times in hundredths of a second:
-    # "Speech segment 0: start = 16.00, end = 121.00"
     segments = [(float(start) / 100, float(end) / 100)
                 for start, end in re.findall(r"start = ([\d.]+), end = ([\d.]+)", output)]
     chunks: list[tuple[float, float]] = []
@@ -179,7 +176,7 @@ def run_whisper_server(model: Path, wav: Path, chunks: list[tuple[float, float]]
                     capture_output=True, text=True, check=True,
                 ).stdout.strip()
 
-            transcribe(*chunks[0])  # untimed warm-up, like the Swift tool
+            transcribe(*chunks[0])
             results = []
             for start, end in chunks:
                 begin = time.monotonic()

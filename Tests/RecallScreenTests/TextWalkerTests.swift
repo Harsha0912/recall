@@ -65,7 +65,6 @@ private let roomyLimits = TextWalkLimits(
 @Test func stopsAtMaxDepth() {
     var limits = roomyLimits
     limits.maxDepth = 2
-    // Depth 0 is the root group, so text at depth 3 is too deep.
     let window = FakeNode.group([
         .text("level 1"),
         .group([.text("level 2"), .group([.text("level 3")])]),
@@ -77,7 +76,6 @@ private let roomyLimits = TextWalkLimits(
     var limits = roomyLimits
     limits.maxNodes = 3
     let window = FakeNode.group((1...10).map { .text("line \($0)") })
-    // The root group counts as one node, leaving room for two text nodes.
     #expect(TextWalker(limits: limits).collectText(from: window) == "line 1\nline 2")
 }
 
@@ -91,14 +89,11 @@ private let roomyLimits = TextWalkLimits(
 @Test func stopsWhenTimeRunsOut() {
     var limits = roomyLimits
     limits.maxDuration = .milliseconds(35)
-    // The clock moves 10 ms on every read. The walker reads it once to set the
-    // deadline and once per node, so it has time for the root and two lines.
     let walker = TextWalker(limits: limits, now: FakeClock().tick)
     let window = FakeNode.group((1...10).map { .text("line \($0)") })
     #expect(walker.collectText(from: window) == "line 1\nline 2")
 }
 
-/// A clock that moves forward 10 milliseconds every time it is read.
 private final class FakeClock {
     private var current = ContinuousClock.now
 

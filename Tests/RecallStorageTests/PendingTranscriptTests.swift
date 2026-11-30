@@ -36,7 +36,6 @@ private func transcript(of segment: AudioSegment, text: String = "hi") -> Transc
     let waiting = try database.audioSegments.insert(audio(60))
     let other = try database.audioSegments.insert(audio(90, stream: .system))
     try database.transcripts.insert(transcript(of: done))
-    // An empty row marks audio with no speech as done.
     try database.transcripts.insert(transcript(of: silent, text: ""))
 
     #expect(try database.transcripts.pendingAudioSegments() == [waiting, other])

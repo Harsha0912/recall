@@ -100,8 +100,6 @@ private func echoEngine() -> ScriptedEngine {
         queueCapacity: 2
     )
 
-    // The first chunk is taken by the engine and waits at the gate, two fill
-    // the queue, and the last two have to wait on disk.
     for index in 0..<5 {
         let at = start.addingTimeInterval(Double(index))
         let segment = try insertAudioSegment(database, startedAt: at)
@@ -152,7 +150,6 @@ private func echoEngine() -> ScriptedEngine {
     }
     try await pipeline.handle(chunk(1))
     let third = Task { try await pipeline.handle(chunk(2)) }
-    // The third chunk cannot be queued while the queue is full.
     try await Task.sleep(for: .milliseconds(50))
     #expect(await pipeline.queuedCount() == 1)
 

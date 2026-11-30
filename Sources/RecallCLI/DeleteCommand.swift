@@ -3,8 +3,6 @@ import Foundation
 import RecallKit
 import RecallStorage
 
-/// `recall delete --last 15m --yes` deletes everything Recall saved in the
-/// last 15 minutes: screen text, transcripts, audio and video.
 struct DeleteCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete",
@@ -32,8 +30,6 @@ struct DeleteCommand: ParsableCommand {
             print("No recordings yet.")
             return
         }
-        // First the running app drops what it holds in memory, then the
-        // saved rows and files go, so nothing saved in between survives.
         switch try BufferDiscardRequest(dataDirectory: data.directory).send() {
         case .confirmed:
             print("Recall.app dropped the audio and video it held in memory.")

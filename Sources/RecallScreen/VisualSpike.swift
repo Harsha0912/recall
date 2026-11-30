@@ -2,13 +2,6 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-/// Measures what the visual record costs before the README promises
-/// anything: frames kept, bytes on disk and CPU.
-///
-/// `runLive` records the real screen (needs Screen Recording). `runSynthetic`
-/// feeds `SyntheticScreen` through the same recorder as fast as it can and
-/// stamps frames with made-up times, so ten minutes of screen take seconds.
-/// Both write only into the throwaway data folder of `context`.
 public enum VisualSpike {
     public static func runSynthetic(
         context: CaptureContext,
@@ -53,9 +46,6 @@ public enum VisualSpike {
         )
     }
 
-    /// Records the real screen for `minutes`, sampling this process's CPU
-    /// once a second. `wait` must let the main run loop run (the CLI pumps
-    /// it), because the front-window check depends on it.
     public static func runLive(
         context: CaptureContext,
         minutes: Double
@@ -91,21 +81,16 @@ public enum VisualSpike {
     }
 }
 
-/// What one spike run measured.
 public struct VisualSpikeReport: Sendable {
     public var mode: String
     public var recordedSeconds: Double
     public var counts: FrameCounts
     public var problem: String?
-    /// CPU time the recorder used. For a synthetic run, drawing the fake
-    /// screen is already taken out.
     public var recorderCPUSeconds: Double
     public var peakCPUPercent: Double?
     public var energyJoules: Double?
-    /// How long each frame took from arrival to encoder, in milliseconds.
     public var frameMilliseconds: [Double]
 
-    /// A plain text report for the terminal. Holds no screen content.
     public var lines: [String] {
         let hours = recordedSeconds / 3_600
         let perHour = Double(counts.bytesWritten) / max(hours, 0.000_1)
@@ -155,14 +140,11 @@ public struct VisualSpikeReport: Sendable {
     }
 }
 
-/// The spike's clock: the time of the frame being handled.
 private final class SpikeClock: @unchecked Sendable {
     var time: Date
     init(_ time: Date) { self.time = time }
 }
 
-/// A source that never sends a frame. The synthetic spike hands frames to
-/// the recorder itself.
 private final class IdleFrameSource: FrameSource {
     func start(
         settings: FrameSourceSettings,

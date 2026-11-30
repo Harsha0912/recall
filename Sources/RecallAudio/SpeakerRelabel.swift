@@ -1,23 +1,7 @@
 import Foundation
 import RecallStorage
 
-/// Picks new speaker names for a finished stretch from the offline
-/// diarizer, while keeping the names people already saw.
-///
-/// Live chunks get names right away from the live diarizer. When a longer
-/// stretch ends, the offline diarizer groups every voice of the stretch at
-/// once, which bench/ found more accurate. This moves the names over to that
-/// grouping: each offline speaker takes the live name it shares the most
-/// speech with, and the speaker with the most speech chooses first. An
-/// offline speaker whose best name is already taken gets a new name. A row
-/// the offline diarizer did not cover keeps its live name.
 public enum SpeakerRelabel {
-    /// The rows whose speaker changes, with the new name set.
-    ///
-    /// - Parameters:
-    ///   - records: The saved rows of the stretch, in any order.
-    ///   - turns: The offline diarizer's turns, in seconds from `stretchStart`.
-    ///   - labels: The stream's names, which hand out any new name.
     public static func changedRecords(
         _ records: [TranscriptRecord],
         turns: [SpeakerTurn],
@@ -50,7 +34,6 @@ public enum SpeakerRelabel {
         return changed
     }
 
-    /// The name each offline speaker gets.
     private static func newNames(
         records: [TranscriptRecord],
         offlineIDs: [String?],
@@ -67,7 +50,6 @@ public enum SpeakerRelabel {
                 shared[offlineID, default: [:]][live, default: 0] += seconds
             }
         }
-        // Most speech first. Ties go by ID, so the result is always the same.
         let order = speech.keys.sorted {
             speech[$0] == speech[$1] ? $0 < $1 : speech[$0, default: 0] > speech[$1, default: 0]
         }
@@ -80,8 +62,6 @@ public enum SpeakerRelabel {
             var name = candidates.first { !taken.contains($0.key) }?.key ?? ""
             var attempt = 0
             while name.isEmpty || taken.contains(name) {
-                // A fresh ID per stretch and attempt, so `labels` hands out a
-                // name nobody in this stretch has.
                 let freshID =
                     "stretch \(stretchStart.timeIntervalSince1970) \(offlineID) \(attempt)"
                 name = labels.label(for: freshID) ?? ""

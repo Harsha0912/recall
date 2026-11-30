@@ -3,10 +3,6 @@ import Testing
 
 @testable import RecallServer
 
-/// The read deadline is for clients that never finish sending a request.
-/// Once a request is in, a slow handler (a first search waiting on the
-/// embedding model) gets its own, longer budget.
-
 private let request = "GET /slow HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
 
 private func listener(handlerSeconds: Double, timeouts: HTTPTimeouts) -> HTTPListener {

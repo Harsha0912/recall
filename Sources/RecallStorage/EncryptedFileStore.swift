@@ -1,19 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Writes and reads encrypted audio and video files under `<data folder>/media`.
-///
-/// Files are encrypted with AES-GCM in fixed-size chunks (see
-/// `EncryptedFileFormat`), with the media key, which is separate from the
-/// database key. Files are 0600 and folders 0700. Store the relative path
-/// that `write` returns in the database, for example in `AudioSegment.file`.
-///
-///     let files = try EncryptedFileStore.open(in: dataDirectory, keyStore: keyStore)
-///     let path = try files.write(contentsOf: recordingURL, kind: .audio, startedAt: start,
-///                                fileExtension: "m4a")
 public struct EncryptedFileStore: Sendable {
-    /// One mebibyte. Big enough that the 28 bytes of nonce and tag per chunk
-    /// do not matter, small enough to keep memory use flat.
     public static let defaultChunkSize = 1024 * 1024
 
     public let folder: MediaFolder
@@ -21,7 +9,6 @@ public struct EncryptedFileStore: Sendable {
     let chunkSize: Int
     public let playbackFolder: URL
 
-    /// `key` must be 32 bytes. Tests pass a small `chunkSize` to get many chunks.
     public init(
         dataDirectory: URL,
         key: Data,
@@ -38,12 +25,6 @@ public struct EncryptedFileStore: Sendable {
         self.playbackFolder = playbackFolder
     }
 
-    /// The store for `dataDirectory` with the media key from `keyStore`.
-    ///
-    /// Makes the media key on first use. If media files already exist but
-    /// the key is gone, throws `keyMissingForExistingMedia` instead, for the
-    /// same reason as the database key: a new key cannot open old files.
-    /// Making the key happens under `ProcessLock.keyCreation`, like the database key.
     public static func open(
         in dataDirectory: URL,
         keyStore: KeyStore
@@ -64,9 +45,6 @@ public struct EncryptedFileStore: Sendable {
         return try EncryptedFileStore(dataDirectory: dataDirectory, key: key)
     }
 
-    /// Encrypts the plain file at `plainURL` into a new media file, reading
-    /// it one chunk at a time. Returns the new file's relative path. The
-    /// plain file is left alone; delete it yourself once this returns.
     public func write(
         contentsOf plainURL: URL,
         kind: MediaKind,
@@ -80,7 +58,6 @@ public struct EncryptedFileStore: Sendable {
         }
     }
 
-    /// Encrypts `data` into a new media file. Returns its relative path.
     public func write(
         _ data: Data,
         kind: MediaKind,
@@ -96,15 +73,10 @@ public struct EncryptedFileStore: Sendable {
         }
     }
 
-    /// Deletes one media file. A file that is already gone is not an error.
     public func delete(_ relativePath: String) throws {
         try folder.delete(relativePath)
     }
 
-    /// Writes chunks from `nextPiece` until it returns nil.
-    ///
-    /// It writes to a hidden `.partial` file first and renames it at the
-    /// end, so a crash never leaves a half-written file at the final path.
     private func write(
         kind: MediaKind,
         startedAt: Date,
@@ -125,7 +97,6 @@ public struct EncryptedFileStore: Sendable {
             defer { try? output.close() }
             let header = EncryptedFileFormat.makeHeader(chunkSize: chunkSize)
             try output.write(contentsOf: header)
-            // Read one piece ahead, so we know which piece is the last.
             var current = try nextPiece() ?? Data()
             var index: UInt64 = 0
             while true {
@@ -151,7 +122,6 @@ public struct EncryptedFileStore: Sendable {
         return relativePath
     }
 
-    /// Creates an empty file that only this user can read (0600), and opens it.
     static func createPrivateFile(at url: URL) throws -> FileHandle {
         guard
             FileManager.default.createFile(
@@ -165,7 +135,6 @@ public struct EncryptedFileStore: Sendable {
         return try FileHandle(forWritingTo: url)
     }
 
-    /// Reads up to `count` bytes. Returns nil at the end of the file.
     static func read(upTo count: Int, from handle: FileHandle) throws -> Data? {
         var result = Data()
         while result.count < count {

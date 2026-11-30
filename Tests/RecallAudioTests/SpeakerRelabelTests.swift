@@ -20,7 +20,6 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
 }
 
 @Test func twoLiveNamesForOneVoiceBecomeOneName() {
-    // The live diarizer split one person into Speaker 1 and Speaker 3.
     var labels = SpeakerLabels(stream: .system)
     _ = labels.label(for: "1")
     _ = labels.label(for: "2")
@@ -63,7 +62,6 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
         labels: &labels
     )
 
-    // The voice with more speech keeps the name; the other gets the next one.
     #expect(changed.map(\.id) == [2])
     #expect(changed.first?.speaker == "Speaker 2")
 }
@@ -84,7 +82,6 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
 }
 
 @Test func onTheMicANewVoiceNeverBecomesASecondMe() {
-    // The live diarizer failed, so every row is "Me" and no ID is known yet.
     var labels = SpeakerLabels(stream: .mic)
     let rows = [row(1, 0, 5, "Me"), row(2, 5, 7, "Me")]
     let turns = [
@@ -107,7 +104,6 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
 @Test func aBreakBetweenChunksRelabelsTheStretchBeforeIt() async throws {
     let database = try makeTestDatabase()
     let engine = ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] }
-    // The live diarizer hears a new voice in every chunk.
     actor CountingDiarizer: Diarizer {
         var calls = 0
         func prepare() async throws {}
@@ -116,7 +112,6 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
             return [SpeakerTurn(start: 0, end: 1, speakerID: "live-\(calls)")]
         }
     }
-    // The offline diarizer hears one voice for the whole stretch.
     let offline = FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 600, speakerID: "A")])
     let pipeline = TranscriptionPipeline(
         engine: engine,
@@ -127,7 +122,6 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
     )
     let base = Date(timeIntervalSince1970: 0)
 
-    // Two chunks back to back, then one after a one-minute break.
     for seconds in [0.0, 1.0, 62.0] {
         let chunk = AudioChunk(
             stream: .system,

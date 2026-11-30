@@ -1,18 +1,12 @@
 import Foundation
 import Network
 
-/// Accepts TCP connections on 127.0.0.1 and answers each one with `handler`.
-///
-/// Built on Apple's Network framework, so the server needs no outside
-/// library. It never advertises itself with Bonjour, because it never sets
-/// a `service`.
 final class HTTPListener: @unchecked Sendable {
     typealias Handler = @Sendable (HTTPRequest) async -> HTTPResponse
 
     private let handler: Handler
     private let timeouts: HTTPTimeouts
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server")
-    // Only touched on `queue`.
     private var listener: NWListener?
 
     init(timeouts: HTTPTimeouts = .standard, handler: @escaping Handler) {
@@ -20,9 +14,6 @@ final class HTTPListener: @unchecked Sendable {
         self.handler = handler
     }
 
-    /// The listener settings. Pinning the local endpoint to 127.0.0.1 means
-    /// the socket is bound to loopback only, so other machines cannot even
-    /// open a connection. Kept separate so a test can check it.
     static func parameters(port: UInt16) -> NWParameters {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(
@@ -33,8 +24,6 @@ final class HTTPListener: @unchecked Sendable {
         return parameters
     }
 
-    /// Starts listening and returns the port. Pass 0 to let macOS pick a
-    /// free port, which is what the tests do.
     func start(port: UInt16) async throws -> UInt16 {
         let listener = try NWListener(using: Self.parameters(port: port))
         listener.newConnectionHandler = { [handler, timeouts] connection in
@@ -60,7 +49,6 @@ final class HTTPListener: @unchecked Sendable {
         }
     }
 
-    /// Stops accepting connections. Requests already being answered finish.
     func stop() {
         queue.sync {
             listener?.cancel()
@@ -69,7 +57,6 @@ final class HTTPListener: @unchecked Sendable {
     }
 }
 
-/// The server could not start. The message says why in plain words.
 public struct ServerStartError: Error, CustomStringConvertible {
     public var port: UInt16
     var underlying: NWError
@@ -84,8 +71,6 @@ public struct ServerStartError: Error, CustomStringConvertible {
     }
 }
 
-/// Resumes a continuation once. The listener can report several states,
-/// and resuming twice would crash.
 private final class OnceReply: @unchecked Sendable {
     private var continuation: CheckedContinuation<UInt16, Error>?
     private let lock = NSLock()

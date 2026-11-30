@@ -3,11 +3,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// After an update that adds a schema step, the app and a CLI process
-/// (for example `recall mcp`, started at login) can open the old file at
-/// the same moment. Both must end up on the latest schema. Real processes,
-/// with keys in a file-backed key store, never the Keychain.
-
 private let copies = 3
 
 extension ProcessRaceTests {
@@ -46,7 +41,6 @@ extension ProcessRaceTests {
     }
 }
 
-/// A file the way an older Recall left it: migrated to `version` only.
 private func makeDatabase(atVersion version: Int, in data: URL, key: Data) throws {
     try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
     let connection = try Database(
@@ -57,9 +51,6 @@ private func makeDatabase(atVersion version: Int, in data: URL, key: Data) throw
     try Schema.migrate(connection, steps: Array(Schema.migrations.prefix(version)))
 }
 
-/// Without the process lock: two connections in one process migrating the
-/// same version 2 file together. The re-read inside the transaction alone
-/// must keep the second from running a step twice.
 @Test func twoConnectionsMigratingTogetherBothSucceed() async throws {
     let root = try makeTemporaryFolder("migrate-two-connections")
     defer { try? FileManager.default.removeItem(at: root) }

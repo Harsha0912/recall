@@ -3,8 +3,6 @@ import Foundation
 import RecallScreen
 import Testing
 
-/// A 1600 x 900 frame of grey text-like bars, with an optional cursor and
-/// an optional extra line, drawn the size real text would be.
 private func textScreen(cursor: Bool = false, extraLine: Bool = false) -> LumaThumbnail {
     let buffer = PixelBuffers.make(width: 1_600, height: 900) { context in
         context.setFillColor(gray: 0.1, alpha: 1)
@@ -25,7 +23,6 @@ private func textScreen(cursor: Bool = false, extraLine: Bool = false) -> LumaTh
 @Test func thumbnailIsSmallAndGrey() throws {
     let thumbnail = try #require(LumaThumbnail(pixelBuffer: squareFrame(x: 0, at: 0).pixelBuffer))
     #expect(thumbnail.pixels.count == LumaThumbnail.width * LumaThumbnail.height)
-    // The top-left corner is white, the square is dark.
     #expect(thumbnail.pixels[0] > 200)
     #expect(thumbnail.pixels.contains { $0 < 50 })
 }

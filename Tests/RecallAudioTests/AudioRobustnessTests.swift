@@ -29,8 +29,6 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
 
     #expect(await recorder.statusLine() == "mic needs Microphone permission, 0 clips saved")
     #expect(mic.startCount == 0)
-    // Checked every 0.1 s in this test (every 30 s in the app), not in a
-    // loop: never more often than the wait allows.
     #expect(Double(mic.permissionChecks) <= seconds / 0.1 + 1)
     await recorder.stop()
 }
@@ -42,7 +40,6 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
     try await recorder.start()
     #expect(await recorder.statusLine().hasPrefix("mic waiting to retry"))
 
-    // Waits of 0.05, 0.1 and 0.2 s, then the fourth start works.
     #expect(await eventually { mic.isRunning })
     #expect(mic.startCount == 4)
     #expect(await recorder.statusLine() == "mic recording, 0 clips saved")

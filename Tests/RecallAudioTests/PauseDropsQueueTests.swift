@@ -5,9 +5,6 @@ import Testing
 
 @testable import RecallAudio
 
-/// Pause drops audio that is still waiting to be transcribed: the chunk
-/// queued behind a slow model is not transcribed after the pause, its saved
-/// clip and row are deleted, and the catch-up cannot bring it back.
 @Test func pauseDropsTheChunksWaitingForTranscription() async throws {
     let context = try makeTestContext()
     let engine = GatedEngine()
@@ -30,7 +27,6 @@ import Testing
     let audio = context.database.audioSegments
     try await recorder.start()
 
-    // Two 30 s chunks: the model holds the first, the second waits.
     mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
     #expect(await eventually { await engine.waitingCount == 1 })
     #expect(

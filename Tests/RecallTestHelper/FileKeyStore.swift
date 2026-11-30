@@ -1,18 +1,6 @@
 import Foundation
 import RecallStorage
 
-/// A key store that keeps each key in a file, so several processes can
-/// share it the way they share the Keychain. Tests only. It never touches
-/// the Keychain.
-///
-/// It has the same check-then-act hazard as the Keychain: reading and
-/// saving are two separate steps that another process can run between.
-/// `pauseAfterMissingRead` widens that gap on purpose, the way a slow
-/// Keychain call would.
-///
-/// With `overwrites` set, saving replaces a key that is already there, the
-/// way the old Keychain code did. Then only the cross-process lock keeps
-/// racing processes on one key, which is what the race tests prove.
 struct FileKeyStore: KeyStore {
     let folder: URL
     let pauseAfterMissingRead: TimeInterval
@@ -32,8 +20,6 @@ struct FileKeyStore: KeyStore {
         if overwrites {
             return rename(temporary.path, url(for: name).path) == 0
         }
-        // link() fails when the name already exists, so only one adder wins,
-        // the same as SecItemAdd and errSecDuplicateItem.
         if link(temporary.path, url(for: name).path) == 0 {
             return true
         }

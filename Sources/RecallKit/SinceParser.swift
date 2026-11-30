@@ -1,12 +1,5 @@
 import Foundation
 
-/// Reads the `--since` value of `recall search`.
-///
-/// People think in "the last 2 hours" more than in timestamps, so short
-/// relative forms come first. Accepted forms:
-/// - `30m`, `2h`, `3d`: minutes, hours or days ago
-/// - `today`, `yesterday`: midnight at the start of that day
-/// - `2026-11-28`: midnight at the start of that date, local time
 public enum SinceParser {
     public static func date(
         from text: String,
@@ -34,10 +27,6 @@ public enum SinceParser {
         return now.addingTimeInterval(-amount * seconds)
     }
 
-    /// Reads `YYYY-MM-DD` strictly. `2026-02-31` is an error, not March 3rd.
-    ///
-    /// A date formatter rolls impossible days over into the next month, so we
-    /// build the date from its parts and check that the parts come back the same.
     private static func calendarDate(from input: String, _ calendar: Calendar) -> Date? {
         let parts = input.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,

@@ -4,10 +4,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// Files that no row points at can be left behind by a crash mid-write, a
-/// failed unlink after a delete, or a crash during playback. The sweep
-/// removes them, but never a file young enough to still be in use.
-
 private struct SweepFixture {
     let folder: URL
     let database: RecallDatabase
@@ -35,7 +31,6 @@ private struct SweepFixture {
         )
     }
 
-    /// A finished media file, with a row when `withRow` is true.
     func mediaFile(withRow: Bool) throws -> String {
         let path = try files.write(
             Data("audio".utf8),
@@ -51,7 +46,6 @@ private struct SweepFixture {
         return path
     }
 
-    /// Writes a loose file at `url`.
     func looseFile(_ url: URL) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),

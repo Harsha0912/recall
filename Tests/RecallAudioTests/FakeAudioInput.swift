@@ -2,8 +2,6 @@ import Foundation
 
 @testable import RecallAudio
 
-/// An input the test drives by hand: `push` hands over samples as if a
-/// device had played them, and `interrupt` acts like a device change.
 final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private let lock = NSLock()
     private var onSamples: (@Sendable (AudioSamples) -> Void)?
@@ -49,7 +47,6 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
-    /// Hands over `samples` in 0.1 second pieces, like a real device.
     func push(_ samples: [Float], startingAt start: Date) {
         guard let onSamples = lock.withLock({ self.onSamples }) else { return }
         let piece = AudioChunk.transcriptionSampleRate / 10
@@ -60,7 +57,6 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
-    /// Acts like headphones being plugged in: the input stops by itself.
     func interrupt() {
         let onStop = lock.withLock {
             defer {
@@ -73,14 +69,12 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     }
 }
 
-/// A chunk handler that only remembers what it got.
 final class CollectingHandler: AudioChunkHandler, @unchecked Sendable {
     private let lock = NSLock()
     private var collected: [AudioChunk] = []
     private var log: [String] = []
 
     var chunks: [AudioChunk] { lock.withLock { collected } }
-    /// "chunk", "finish" and "discard", in the order they arrived.
     var events: [String] { lock.withLock { log } }
 
     func handle(_ chunk: AudioChunk) async throws {
@@ -99,8 +93,6 @@ final class CollectingHandler: AudioChunkHandler, @unchecked Sendable {
     }
 }
 
-/// A chunk handler that holds on to the first chunk until `release()`,
-/// like a slow transcription model, so later chunks wait in the queue.
 final class SlowHandler: AudioChunkHandler, @unchecked Sendable {
     private let lock = NSLock()
     private var collected: [AudioChunk] = []
@@ -120,7 +112,6 @@ final class SlowHandler: AudioChunkHandler, @unchecked Sendable {
     }
 }
 
-/// Waits up to `seconds` for `condition` to become true.
 func eventually(
     within seconds: Double = 60,
     _ condition: @Sendable () async -> Bool

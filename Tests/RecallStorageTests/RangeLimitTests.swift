@@ -4,10 +4,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// The server asks for a page of a time range. The stores must read only
-/// that page from SQLite, not the whole range, so asking for one entry
-/// since 2000 stays cheap on years of history.
-
 @Test func momentsInARangeStopAtTheLimitOldestFirst() throws {
     let database = try TempDatabase().openDatabase()
     for index in 0..<500 {

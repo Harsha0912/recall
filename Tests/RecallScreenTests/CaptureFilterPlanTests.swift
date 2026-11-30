@@ -26,7 +26,6 @@ private let windows = [
         exclusions: .defaults,
         ownProcessID: 13
     )
-    // A system process with no bundle ID still shows, such as the menu bar.
     #expect(plan.includedProcessIDs == [10, 12, 14])
 }
 
@@ -42,8 +41,6 @@ private let windows = [
     #expect(plan.clearedBrowserWindows == [102: "Recall - GitHub"])
 }
 
-/// A browser window stays in the video only when its address was read and
-/// the site is allowed, whether or not it is the front window.
 @Test func browserWindowsStayOnlyWithAnAllowedAddress() {
     var exclusions = ExclusionList.defaults
     exclusions.hosts.append("127.0.0.1")
@@ -61,7 +58,6 @@ private let windows = [
         browserURLs: [
             200: "https://docs.example.com",
             201: "http://127.0.0.1:8765/magenta.html",
-            // 202: no address could be read.
             203: "https://docs.example.com",
         ]
     )
@@ -101,7 +97,6 @@ private let windows = [
         ownProcessID: 13
     )
     #expect(!plan.includedProcessIDs.contains(10))
-    // Windows of an app that is already left out need no exception.
     #expect(!plan.exceptedWindowIDs.contains(100))
 }
 

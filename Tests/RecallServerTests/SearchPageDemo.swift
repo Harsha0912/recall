@@ -6,16 +6,6 @@ import Testing
 
 @testable import RecallServer
 
-/// Runs the server on made-up history, so you can try the search page
-/// without your real recordings. Skipped unless you ask for it:
-///
-///     RECALL_UI_DEMO_PORT=3940 swift test --filter serveASearchPageDemo
-///
-/// It prints a one-time link to open within two minutes. The history lives
-/// in a temporary folder with keys that exist only in memory, so it never
-/// touches ~/Recall or the Keychain. It stops after RECALL_UI_DEMO_SECONDS
-/// (600 by default) and deletes the folder. For another link, send
-/// `POST /v1/ui/ticket` with the token from the `server-token` file it prints.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_UI_DEMO_PORT"] != nil))
 func serveASearchPageDemo() async throws {
     let environment = ProcessInfo.processInfo.environment
@@ -51,8 +41,6 @@ func serveASearchPageDemo() async throws {
     )
     let bound = try await server.start(port: port)
     defer { server.stop() }
-    // Standard error, because `swift test` holds back what a test prints
-    // on standard output until the test ends.
     let link = try #require(try server.searchPageURL())
     FileHandle.standardError.write(
         Data(
@@ -67,10 +55,7 @@ func serveASearchPageDemo() async throws {
     try await Task.sleep(for: .seconds(seconds))
 }
 
-/// The made-up history: a few apps over three days, a short conversation,
-/// and one moment whose text is an attempt to inject HTML into the page.
 private enum DemoHistory {
-    /// Saves the moments, the speech and an 8-frame video around them.
     static func save(
         in database: RecallDatabase,
         mediaFiles: LazyMediaFiles,

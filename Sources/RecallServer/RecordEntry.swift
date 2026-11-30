@@ -2,11 +2,7 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-/// One moment of screen text or one transcript segment, as the timeline
-/// and transcript endpoints return it. Unset fields are left out of the JSON.
 public struct RecordEntry: Codable, Equatable, Sendable {
-    /// Long screen text is cut to this many characters, so one busy page
-    /// cannot make a response huge. `truncated` says when that happened.
     public static let maxTextLength = 2_000
 
     public var kind: SearchResult.Kind
@@ -41,9 +37,6 @@ public struct RecordEntry: Codable, Equatable, Sendable {
     }
 }
 
-/// A list of entries in time order, oldest first. When there were more than
-/// `limit`, `hasMore` is true and `nextSince` is the time to ask from next.
-/// Entries that start at exactly that time come back again on the next page.
 public struct RecordPage: Codable, Equatable, Sendable {
     public var entries: [RecordEntry]
     public var hasMore: Bool
@@ -56,12 +49,9 @@ public struct RecordPage: Codable, Equatable, Sendable {
     }
 }
 
-/// The response of `GET /v1/search` and the `search` tool.
 public struct SearchResponse: Codable, Equatable, Sendable {
-    /// The mode that really ran. A hybrid search without a model is keyword.
     public var mode: SearchMode
     public var results: [SearchResult]
-    /// Why the search ran differently than asked, such as no model yet.
     public var note: String?
 
     public init(mode: SearchMode, results: [SearchResult], note: String? = nil) {
@@ -71,7 +61,6 @@ public struct SearchResponse: Codable, Equatable, Sendable {
     }
 }
 
-/// The response of `GET /v1/digest` and the `get_digest` tool.
 public struct DigestResponse: Codable, Equatable, Sendable {
     public var date: String
     public var markdown: String

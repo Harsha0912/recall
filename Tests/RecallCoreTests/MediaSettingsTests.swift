@@ -15,7 +15,6 @@ private func config(from json: String) throws -> RecallConfig {
     #expect(TierDefaults.light.maxFramesPerSecond == 0.5)
     #expect(TierDefaults.light.videoRetentionDays == 7)
     #expect(TierDefaults.light.audioRetentionDays == 30)
-    // The offline relabel pass peaked near 1.1 GB, so the 8 GB tier skips it.
     #expect(TierDefaults.heavy.relabelsSpeakers)
     #expect(!TierDefaults.light.relabelsSpeakers)
 }
@@ -76,7 +75,6 @@ func badMediaSettingsAreClearErrors(json: String, expectedText: String) {
     }
 }
 
-/// Every section of config.json in one file, as README shows it.
 @Test func oneFileHoldsEverySetting() throws {
     let config = try config(
         from: """

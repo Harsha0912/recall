@@ -2,11 +2,6 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-/// Saves the transcript of one piece of audio in one transaction.
-///
-/// When the audio came from a saved audio segment and held no speech, it
-/// saves one row with empty text instead, which marks the segment as done
-/// so the catch-up does not transcribe it again.
 public struct TranscriptSaver: Sendable {
     public let database: RecallDatabase
 
@@ -14,7 +9,6 @@ public struct TranscriptSaver: Sendable {
         self.database = database
     }
 
-    /// Saves `records`, or the empty marker row when there are none.
     public func save(
         _ records: [TranscriptRecord],
         stream: AudioStream,
@@ -42,7 +36,6 @@ public struct TranscriptSaver: Sendable {
         }
     }
 
-    /// True when this part of a saved segment already has a transcript.
     public func isTranscribed(audioSegmentID: Int64, from start: Date, to end: Date) throws
         -> Bool
     {

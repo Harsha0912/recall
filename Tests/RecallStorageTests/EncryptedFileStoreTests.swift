@@ -3,8 +3,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// A store over a fresh temp data folder. A 16-byte chunk size makes even a
-/// short test string span several chunks.
 private func makeStore(chunkSize: Int = 16, key: Data = DatabaseKey.random()) throws
     -> EncryptedFileStore
 {
@@ -26,7 +24,6 @@ private func permissions(of url: URL) throws -> Int {
     return (mode as? NSNumber)?.intValue ?? -1
 }
 
-/// Overwrites the encrypted file with `change` applied to its bytes.
 private func tamper(_ store: EncryptedFileStore, _ path: String, _ change: (inout Data) -> Void)
     throws
 {
@@ -110,8 +107,6 @@ func roundTripsSmallAndMultiChunkData(length: Int) throws {
     let path = try store.write(sample, kind: .audio, startedAt: day, fileExtension: "m4a")
     let record = 16 + EncryptedFileFormat.nonceSize + EncryptedFileFormat.tagSize
 
-    // Cut exactly after the first chunk: every byte left is genuine, but
-    // that chunk was not sealed as the last one.
     try tamper(store, path) { $0 = $0.prefix(EncryptedFileFormat.headerSize + record) }
     #expect(throws: EncryptedFileError.damaged) { try store.read(path) }
 

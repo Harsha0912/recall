@@ -8,7 +8,6 @@ private let list = ExclusionList(
     privateWindowMarkers: ["Private Browsing", "Incognito"]
 )
 
-/// The reason `list` gives for a page in an ordinary browser window.
 private func reason(url: String?, in exclusions: ExclusionList = list) -> ExclusionReason? {
     exclusions.exclusionReason(bundleID: "com.apple.Safari", windowTitle: "Page", url: url)
 }

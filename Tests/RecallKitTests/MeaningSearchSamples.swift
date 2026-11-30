@@ -1,7 +1,3 @@
-/// The labelled set behind the model choice in DECISIONS.md: 40 short
-/// screen-text passages and 20 questions a person might type, each with the
-/// passage it should find. Most questions share no word with their passage,
-/// which is exactly where keyword search fails and meaning search helps.
 enum MeaningSearchSamples {
     struct Passage {
         let app: String
@@ -11,7 +7,6 @@ enum MeaningSearchSamples {
 
     struct Question {
         let query: String
-        /// The index in `passages` of the passage that answers it.
         let expected: Int
     }
 

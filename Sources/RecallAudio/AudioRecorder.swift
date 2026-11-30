@@ -2,20 +2,6 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-/// Records the microphone, and system audio while call mode is on.
-///
-/// Each stream has its own `StreamRecorder`, so the two are never mixed:
-/// the microphone is you, system audio is everyone else on a call. Each one
-/// cuts its audio into back-to-back chunks of about 30 seconds, skips a
-/// chunk only when it is plainly silent, saves every chunk as an encrypted
-/// AAC file with a row in `audio_segments`, and hands it to `chunkHandler`
-/// for transcription.
-///
-/// The switches: the microphone records unless `paused` or away (screen
-/// locked). System audio records only while `state.recordsSystemAudio`.
-/// Pausing stops both and throws away the chunks in progress and those
-/// waiting for the handler. Locking the screen, turning call mode off,
-/// sleep and quitting save them instead.
 public actor AudioRecorder: CaptureSource {
     public nonisolated let name = "Audio"
 
@@ -28,21 +14,10 @@ public actor AudioRecorder: CaptureSource {
     private var asleep = false
     private var queue: ChunkQueue?
     private var sleepObserver: SleepWakeObserver?
-    /// Goes up on every start, so a sleep notice meant for an earlier start
-    /// cannot switch this one off.
     private var startCount = 0
-    /// The streams that were on after the last `update()`.
     private var streamsOn: Set<AudioStream> = []
-    /// How long quitting waits for the chunk handler to catch up.
     static let quitWait: TimeInterval = 5
 
-    /// - Parameters:
-    ///   - silencedApps: What system audio must not hear. Without it, only
-    ///     the apps on the exclusion list are left out; the app and the CLI
-    ///     pass `SystemAudioPrivacy`, which also checks browser windows.
-    ///   - watchesSleep: Save and stop before the Mac sleeps and start again
-    ///     on wake. The CLI wants this. The app passes false, because it
-    ///     already stops and starts every source around sleep.
     public init(
         context: CaptureContext,
         chunkHandler: (any AudioChunkHandler)? = nil,
@@ -61,7 +36,6 @@ public actor AudioRecorder: CaptureSource {
         )
     }
 
-    /// Tests pass fake inputs, short retry waits and their own work folder.
     init(
         context: CaptureContext,
         chunkHandler: (any AudioChunkHandler)?,
@@ -95,8 +69,6 @@ public actor AudioRecorder: CaptureSource {
         saver.removeLeftovers()
         queue = ChunkQueue(handler: chunkHandler)
         started = true
-        // A start always means awake. The wake notice may have come while
-        // stopped, when nobody was listening.
         asleep = false
         startCount += 1
         if watchesSleep {
@@ -109,9 +81,6 @@ public actor AudioRecorder: CaptureSource {
         await update()
     }
 
-    /// Saves the chunks in progress and stops. The chunk handler gets up to
-    /// `quitWait` seconds to transcribe them and finish its stretches;
-    /// `waitForChunkHandler()` waits for all of it.
     public func stop() async {
         started = false
         sleepObserver = nil
@@ -120,17 +89,10 @@ public actor AudioRecorder: CaptureSource {
         await queue?.waitUntilDone(atMost: Self.quitWait)
     }
 
-    /// Waits until the chunk handler has had every saved chunk. Call it
-    /// after `stop()`. The CLI and tests use it; the app does not wait.
     public func waitForChunkHandler() async {
         await queue?.waitUntilDone()
     }
 
-    /// Forgets all audio held in memory: the chunks in progress, the chunks
-    /// still waiting for the chunk handler, and what the handler holds (its
-    /// queue and open stretches). Recording goes on with fresh chunks.
-    /// "Delete the last N minutes" calls it first, so the deleted minutes
-    /// cannot come back as a clip or a transcript.
     public func discardBuffered() async {
         queue?.discardWaiting()
         for recorder in recorders {
@@ -139,7 +101,6 @@ public actor AudioRecorder: CaptureSource {
         await chunkHandler.discardBuffered()
     }
 
-    /// True while some recorded audio is in memory and not yet saved.
     public func isHoldingAudio() async -> Bool {
         for recorder in recorders where await recorder.isHoldingAudio {
             return true
@@ -152,7 +113,6 @@ public actor AudioRecorder: CaptureSource {
         await update()
     }
 
-    /// For example "mic recording, system off, 3 clips saved".
     public func statusLine() async -> String {
         var parts: [String] = []
         var saved = 0
@@ -171,9 +131,6 @@ public actor AudioRecorder: CaptureSource {
         await update()
     }
 
-    /// Turns each stream on or off to match the switches. When a stream
-    /// turns off (stop, pause, call mode off, sleep), the chunk handler is
-    /// asked to finish its stretches after the last chunk.
     private func update() async {
         let active = started && !asleep
         var nowOn: Set<AudioStream> = []

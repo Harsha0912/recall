@@ -1,14 +1,7 @@
 import RecallCore
 
-/// Turns a `MenuState` into the lines of the menu, top to bottom.
-///
-/// This is plain Swift with no AppKit, so a test can say "when paused, the
-/// menu offers Resume" in a few lines. `StatusItemController` draws the
-/// result.
 enum MenuModel {
-    /// The choices under "Delete last…", in minutes.
     static let deleteChoices = [5, 15, 60]
-    /// The choices for a timed pause, in minutes, with their titles.
     static let pauseChoices = [(15, "Pause for 15 minutes"), (60, "Pause for 1 hour")]
 
     static func entries(for state: MenuState) -> [MenuEntry] {

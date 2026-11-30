@@ -1,11 +1,8 @@
-// The filter controls: time range, mode, kind, app and speaker.
-
 import { el } from "./dom.js";
 import { getJSON } from "./api.js";
 
 const HOUR = 3_600_000;
 
-// The since and until times (ISO strings, or undefined) for a "When" choice.
 export function timeRange(choice, fromValue, toValue, now = new Date()) {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const iso = (date) => date.toISOString();
@@ -19,7 +16,6 @@ export function timeRange(choice, fromValue, toValue, now = new Date()) {
     case "week":
       return { since: iso(new Date(now - 7 * 24 * HOUR)) };
     case "custom":
-      // datetime-local values are local times; Date reads them that way.
       return {
         since: fromValue ? iso(new Date(fromValue)) : undefined,
         until: toValue ? iso(new Date(toValue)) : undefined,
@@ -29,7 +25,6 @@ export function timeRange(choice, fromValue, toValue, now = new Date()) {
   }
 }
 
-// Reads the form into the parameters of GET /v1/search.
 export function searchParameters(form) {
   const field = (name) => form.elements[name].value.trim();
   const kind = field("kind");
@@ -37,7 +32,6 @@ export function searchParameters(form) {
     q: field("q"),
     mode: field("mode"),
     kind,
-    // An app only applies to screen text and a speaker only to audio.
     app: kind === "audio" ? "" : field("app"),
     speaker: kind === "screen" ? "" : field("speaker"),
     ...timeRange(field("when"), field("from"), field("to")),
@@ -45,7 +39,6 @@ export function searchParameters(form) {
   };
 }
 
-// Fills the app and speaker lists and turns off modes that cannot run.
 export async function loadFilterChoices(form) {
   const [apps, speakers, modes] = await Promise.all([
     getJSON("/v1/apps"),
@@ -70,8 +63,6 @@ function fillSelect(select, names) {
   }
 }
 
-// Shows the From and To boxes only for a custom range, and turns off the
-// app or speaker filter that the chosen kind leaves out.
 export function syncControls(form) {
   const custom = form.elements.when.value === "custom";
   for (const label of form.querySelectorAll(".custom-time")) label.hidden = !custom;

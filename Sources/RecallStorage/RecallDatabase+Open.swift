@@ -1,15 +1,8 @@
 import Foundation
 
 extension RecallDatabase {
-    /// The database file name inside the data folder.
     public static let fileName = "recall.db"
 
-    /// Opens the database inside `directory`, creating both on first use.
-    ///
-    /// The folder is made readable by this user only (0700), and so are the
-    /// database and its `-wal` and `-shm` side files (0600). The database is
-    /// encrypted anyway, but other accounts on the Mac have no reason to even
-    /// list it. A folder that already exists is tightened too.
     public static func open(
         in directory: URL,
         keyStore: KeyStore
@@ -23,8 +16,6 @@ extension RecallDatabase {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
 
         let databaseURL = directory.appendingPathComponent(fileName)
-        // SQLite gives the -wal and -shm files the same permissions as the
-        // main file, so making the main file 0600 first covers all three.
         if !fileManager.fileExists(atPath: databaseURL.path) {
             fileManager.createFile(
                 atPath: databaseURL.path,
@@ -42,10 +33,6 @@ extension RecallDatabase {
         return database
     }
 
-    /// Opens the database only if it already exists. Returns nil otherwise.
-    ///
-    /// `recall search` and `recall status` use this, so looking around on a
-    /// Mac that never recorded creates no folder, no file and no Keychain key.
     public static func openExisting(
         in directory: URL,
         keyStore: KeyStore

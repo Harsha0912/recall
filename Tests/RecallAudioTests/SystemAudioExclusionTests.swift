@@ -1,8 +1,6 @@
 import RecallAudio
 import Testing
 
-/// An app on the exclusion list is left out of system audio, with its
-/// helper processes, which is where browsers and Electron apps play sound.
 @Test func systemAudioLeavesOutSilencedAppsAndTheirHelpers() {
     let running: [(processID: Int32, bundleID: String)] = [
         (1, "com.apple.QuickTimePlayerX"),
@@ -22,9 +20,6 @@ import Testing
     #expect(SystemAudioExclusions.processIDs(running: running, silenced: []).isEmpty)
 }
 
-/// An excluded app that plays with no window is not in ScreenCaptureKit's
-/// list, so it cannot be left out by itself: system audio then hears
-/// nothing. A browser's helper processes never count.
 @Test func anExcludedAppWithNoWindowSilencesSystemAudio() {
     let unlisted = SystemAudioExclusions.unlistedSilencedApps(
         running: ["com.spotify.client", "com.google.Chrome.helper", "us.zoom.xos"],

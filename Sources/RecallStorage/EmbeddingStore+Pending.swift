@@ -2,13 +2,6 @@ import Foundation
 import RecallCore
 
 extension EmbeddingStore {
-    /// Moments with no vectors from `model`, newest first, so the most
-    /// recent history becomes searchable first.
-    ///
-    /// Only moments last changed before `settledBefore` count. A chat reply
-    /// that is still streaming in updates its moment every few seconds, and
-    /// embedding each version would waste work on text that is about to
-    /// change again.
     public func pendingMoments(model: String, settledBefore: Date, limit: Int) throws
         -> [PendingMoment]
     {
@@ -39,8 +32,6 @@ extension EmbeddingStore {
         }
     }
 
-    /// Transcript segments with no vectors from `model`, newest first.
-    /// Segments with no words are skipped: they have nothing to find.
     public func pendingTranscripts(model: String, settledBefore: Date, limit: Int) throws
         -> [PendingTranscript]
     {
@@ -70,8 +61,6 @@ extension EmbeddingStore {
         }
     }
 
-    /// How many rows have vectors from `model` and how many still wait.
-    /// Rows that have not settled yet count as waiting.
     public func counts(model: String) throws -> EmbeddingCounts {
         try database.locked {
             let statement = try database.prepare(

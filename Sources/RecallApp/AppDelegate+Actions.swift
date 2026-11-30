@@ -3,7 +3,6 @@ import RecallCore
 import RecallKit
 import RecallStorage
 
-/// What happens when you click a menu item or press a hot key.
 extension AppDelegate {
     func handle(_ action: MenuAction) {
         switch action {
@@ -30,8 +29,6 @@ extension AppDelegate {
         }
     }
 
-    /// Changes a switch and logs it. A failure to save `control.json` shows
-    /// in an alert, because the switch you clicked did not change.
     func perform(_ change: ControlAction) {
         do {
             try controller.perform(change)
@@ -42,8 +39,6 @@ extension AppDelegate {
         }
     }
 
-    /// Registers the hot keys from `config.json` once. A shortcut another
-    /// app already owns is skipped and reported, and the menu items still work.
     func registerHotKeys(_ settings: HotKeySettings) {
         guard statusWriter.hotKeys == nil else { return }
         var lines: [String] = []
@@ -78,9 +73,6 @@ extension AppDelegate {
         statusWriter.write(controller.state)
     }
 
-    /// Asks first, then drops what the sources hold in memory, deletes the
-    /// last `minutes` from every table and the media folder, and says what
-    /// went. Dropping comes first, so nothing saved in between survives.
     func deleteLast(minutes: Int) {
         guard let context, DeleteDialogs.confirm(minutes: minutes) else { return }
         let deleter = RecentDeleter(
@@ -106,8 +98,6 @@ extension AppDelegate {
         }
     }
 
-    /// Runs `RetentionJob` off the main thread when `retention` says it is
-    /// due, and reports the result in the log and `app-status.json`.
     func runRetentionIfDue(now: Date = Date()) {
         guard let context, !isRetentionRunning, retention.isDue(now: now) else { return }
         retention.markRun(at: now)

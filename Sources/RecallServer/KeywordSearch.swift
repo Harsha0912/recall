@@ -1,8 +1,6 @@
 import Foundation
 import RecallStorage
 
-/// Search by exact words, using the full-text indexes that `recall search`
-/// already uses for screen text and transcripts.
 public struct KeywordSearch: SearchProviding {
     private let database: RecallDatabase
 
@@ -13,8 +11,6 @@ public struct KeywordSearch: SearchProviding {
     public var supportedModes: [SearchMode] { [.keyword] }
 
     public func search(_ request: SearchRequest) throws -> SearchResponse {
-        // A speaker filter only makes sense for transcripts, and an app filter
-        // only for screen text, so each one leaves the other kind out.
         let wantsScreen = request.kind != .audio && request.speaker == nil
         let wantsAudio = request.kind != .screen && request.app == nil
         let screen = wantsScreen ? try screenResults(request) : []
@@ -66,9 +62,6 @@ public struct KeywordSearch: SearchProviding {
         }
     }
 
-    /// Takes the best screen match, then the best audio match, and so on.
-    /// The two indexes score separately, so their scores cannot be compared;
-    /// taking turns keeps the best of each near the top.
     static func interleave(_ first: [SearchResult], _ second: [SearchResult], limit: Int)
         -> [SearchResult]
     {

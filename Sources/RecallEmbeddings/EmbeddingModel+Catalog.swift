@@ -1,9 +1,4 @@
 extension EmbeddingModel {
-    /// minishlab/potion-base-8M, MIT licence, 31 MB. The light tier's model.
-    ///
-    /// A Model2Vec static model distilled from bge-base. It looks up and
-    /// averages token vectors instead of running a network, so it embeds
-    /// thousands of chunks a second in about 50 MB of memory.
     public static let potionBase8M = EmbeddingModel(
         kind: .model2Vec,
         repository: "minishlab/potion-base-8M",
@@ -35,10 +30,6 @@ extension EmbeddingModel {
         queryPrefix: ""
     )
 
-    /// BAAI/bge-small-en-v1.5, MIT licence, 134 MB. The heavy tier's model.
-    ///
-    /// A 33-million-parameter BERT trained for search. It reads up to 512
-    /// tokens; 1,200 characters of screen text is about 300.
     public static let bgeSmallEnglish = EmbeddingModel(
         kind: .bert,
         repository: "BAAI/bge-small-en-v1.5",

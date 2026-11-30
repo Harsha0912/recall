@@ -1,20 +1,6 @@
 import FluidAudio
 import Foundation
 
-/// Speaker labels with FluidAudio's diarizer: pyannote segmentation finds
-/// who speaks when inside 10-second windows, and WeSpeaker embeddings (a
-/// voice fingerprint per speaker) are matched against the voices heard
-/// before.
-///
-/// FluidAudio's `SpeakerManager` keeps those fingerprints for as long as
-/// this object lives, so a voice keeps its ID from one chunk to the next.
-/// That is why each stream gets its own diarizer: mic voices and call voices
-/// are never mixed up. bench/ measured this streaming setup at 34% diarization
-/// error on a hard 4-person meeting, finding 5 speakers instead of 4. Speech
-/// where two people talk at once is the biggest part of that error.
-///
-/// The models (about 35 MB) download on first use into FluidAudio's folder,
-/// like `ParakeetEngine`.
 public actor FluidDiarizer: Diarizer {
     private let progress: ModelProgressHandler?
     private var manager: DiarizerManager?
@@ -61,8 +47,6 @@ public actor FluidDiarizer: Diarizer {
             let models = try await DiarizerModels.downloadIfNeeded(
                 progressHandler: fluidProgress(progress, model: Self.modelName)
             )
-            // Actor reentrancy: another call may have finished loading while
-            // this one waited for the download.
             if let manager {
                 return manager
             }

@@ -4,9 +4,6 @@ import RecallCore
 import RecallKit
 import RecallStorage
 
-/// `recall retention run` deletes audio and video older than the retention
-/// settings, the same job the app runs every few hours. Text is never
-/// deleted.
 struct RetentionCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "retention",
@@ -15,7 +12,6 @@ struct RetentionCommand: ParsableCommand {
     )
 }
 
-/// `recall retention run [--dry-run]`.
 struct RetentionRunCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "run",

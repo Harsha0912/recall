@@ -132,7 +132,6 @@ private func chunk(
     let counts = await pipeline.counts()
     #expect(counts.emptyWithSound == 1)
     #expect(counts.failed == 0)
-    // The catch-up does not try the same audio again in this session.
     #expect(await engine.calls == 1)
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == [segment.id])
     #expect(await pipeline.statusLine().contains("1 empty with sound"))

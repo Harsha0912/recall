@@ -1,16 +1,7 @@
 import AVFoundation
 
-/// Turns audio in whatever format a device gives (often 48 kHz stereo) into
-/// the 16 kHz mono `Float` samples that chunking and transcription use.
-///
-/// It wraps `AVAudioConverter`, which filters properly instead of just
-/// dropping samples. Make one per input format and feed it buffers in order:
-/// the converter keeps a little audio between calls so the joins are clean.
-/// Only one thread may use an instance at a time (each input calls it from
-/// its own audio queue), which is why it is marked `@unchecked Sendable`.
 final class AudioResampler: @unchecked Sendable {
     let inputFormat: AVAudioFormat
-    /// 16 kHz, one channel, 32-bit float.
     private let outputFormat: AVAudioFormat
     private let converter: AVAudioConverter
 
@@ -26,15 +17,12 @@ final class AudioResampler: @unchecked Sendable {
         else {
             throw AudioInputError.unsupportedFormat("\(inputFormat)")
         }
-        // Mix every channel into one instead of keeping only the first.
         converter.downmix = true
         self.inputFormat = inputFormat
         self.outputFormat = outputFormat
         self.converter = converter
     }
 
-    /// The buffer's audio at 16 kHz mono. Can be a few samples shorter or
-    /// longer than an exact third of a 48 kHz buffer; it evens out over time.
     func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
         let ratio = outputFormat.sampleRate / inputFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
@@ -55,8 +43,6 @@ final class AudioResampler: @unchecked Sendable {
     }
 }
 
-/// Hands the converter one buffer, then says "no more for now", which tells
-/// it to keep its state for the next call instead of ending the stream.
 private final class OneBufferFeeder: @unchecked Sendable {
     private var buffer: AVAudioPCMBuffer?
 

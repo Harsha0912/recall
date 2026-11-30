@@ -1,11 +1,5 @@
 import Foundation
 
-/// The four MCP tools and their JSON schemas. Each tool calls the same
-/// `RecallQueries` method as its REST endpoint, with the same parameter
-/// names, so the two can never drift apart.
-///
-/// There is no tool to pause or delete. An AI assistant may read your
-/// history when you allow it, but changing what Recall records stays with you.
 struct MCPTools: Sendable {
     let queries: RecallQueries
 
@@ -27,8 +21,6 @@ struct MCPTools: Sendable {
         }
     }
 
-    /// Tool arguments arrive as typed JSON; REST parameters are strings. We
-    /// turn each argument into the string REST would have received.
     static func strings(from arguments: [String: JSONValue]) throws -> [String: String] {
         try arguments.mapValues { value in
             switch value {
@@ -41,15 +33,12 @@ struct MCPTools: Sendable {
         }
     }
 
-    /// The result as JSON text, which every MCP client can show.
     private static func result(_ value: some Encodable) throws -> JSONValue {
         let data = try ServerJSON.prettyEncoder.encode(value)
         let text = String(data: data, encoding: .utf8) ?? "{}"
         return .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
     }
 
-    /// A failed call is still a successful JSON-RPC answer, with `isError`
-    /// set, so the assistant reads the message and can try again.
     private static func errorResult(_ message: String) -> JSONValue {
         .object([
             "content": .array([.object(["type": "text", "text": .string(message)])]),

@@ -3,7 +3,6 @@ import RecallCore
 import RecallKit
 import Testing
 
-/// A source that remembers the switches it was handed.
 private actor SwitchRecorder: CaptureSource {
     nonisolated let name = "Recorder"
     private(set) var applied: [RecordingState] = []

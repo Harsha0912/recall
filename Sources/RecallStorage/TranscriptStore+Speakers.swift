@@ -1,10 +1,6 @@
 import Foundation
 
 extension TranscriptStore {
-    /// Saves the `speaker` of each record, matched by `id`, in one
-    /// transaction. Transcription uses it to rename speakers once a longer
-    /// stretch of audio has been labelled again. Records without an `id` are
-    /// skipped. The search index follows through the update trigger.
     public func updateSpeakers(of records: [TranscriptRecord]) throws {
         guard !records.isEmpty else { return }
         try database.inTransaction {

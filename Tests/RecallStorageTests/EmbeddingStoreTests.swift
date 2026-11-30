@@ -7,7 +7,6 @@ import Testing
 private let model = "test-model"
 private let later = Date(timeIntervalSince1970: 1_900_000_000)
 
-/// A database with one moment, and that moment as the indexer sees it.
 private func databaseWithOneMoment(_ text: String = "flight to new york") throws -> (
     RecallDatabase, PendingMoment
 ) {

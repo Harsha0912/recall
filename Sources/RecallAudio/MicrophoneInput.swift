@@ -1,24 +1,11 @@
 import AVFoundation
 
-/// The microphone, through `AVAudioEngine`.
-///
-/// A tap on the engine's input node gets a buffer about every 85 ms in the
-/// device's own format, and `AudioResampler` turns it into 16 kHz mono.
-/// When the input device changes (headphones plugged in, AirPods connect),
-/// macOS stops the engine and posts `AVAudioEngineConfigurationChange`. We
-/// then report `onStop`, and `StreamRecorder` starts a fresh engine on the
-/// new device a moment later.
-///
-/// The engine is not thread-safe, so every change happens under `lock`. It
-/// is recursive because macOS can post the change notice from inside `start`.
 final class MicrophoneInput: AudioInput, @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
 
     func permission() -> AudioPermission {
-        // Only reads the setting. Asking is left to "Request permissions…"
-        // in the menu, so recording can never pop up a dialog.
         AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
             ? .granted : .missing("Microphone")
     }
@@ -55,7 +42,6 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             do {
                 try engine.start()
             } catch {
-                // For example when another app holds the microphone.
                 input.removeTap(onBus: 0)
                 removeObserver()
                 throw error

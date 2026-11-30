@@ -1,5 +1,3 @@
-// The search page: starts the session, runs searches and opens results.
-
 import { message, formatDay, formatTime } from "./dom.js";
 import { PageError, getJSON, startSession } from "./api.js";
 import { loadFilterChoices, searchParameters, syncControls } from "./filters.js";
@@ -16,8 +14,6 @@ let searchAbort = null;
 let stopFrames = () => {};
 let openedFrom = null;
 
-// Shows a problem in place of the results and turns the form off when the
-// page cannot do anything until you run `recall ui` again.
 function showProblem(error) {
   status.textContent = "";
   results.replaceChildren(message(error.message, "error"));
@@ -99,8 +95,6 @@ document.getElementById("detail-close").addEventListener("click", closeDetail);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !detail.hidden) closeDetail();
 });
-// A new `recall ui` link opened in this same tab only changes the part
-// after #, which does not reload the page. Reload so it trades the ticket.
 window.addEventListener("hashchange", () => {
   if (location.hash.includes("ticket=")) location.reload();
 });

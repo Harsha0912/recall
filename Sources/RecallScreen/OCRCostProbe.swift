@@ -2,13 +2,7 @@ import Foundation
 import RecallCore
 import Vision
 
-/// Measures what it would cost to blur secrets in the video: run Vision's
-/// text recognition on a kept frame and check each line with `Redactor`.
-///
-/// This only measures. Recall does not blur frames; DECISIONS.md has the
-/// numbers and the reason.
 public enum OCRCostProbe {
-    /// Vision's two speeds: `fast` reads less well, `accurate` costs more.
     public enum Level: String, CaseIterable, Sendable {
         case fast, accurate
     }
@@ -16,7 +10,6 @@ public enum OCRCostProbe {
     public struct Result: Sendable {
         public var milliseconds: [Double]
         public var linesFound: Int
-        /// Lines the redactor would mask, so their boxes would be blurred.
         public var linesToBlur: Int
     }
 

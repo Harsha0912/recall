@@ -2,11 +2,6 @@ import Foundation
 import RecallCore
 import RecallEmbeddings
 
-/// Which embedding model this data folder uses, and where it lives.
-///
-/// The tier comes from `config.json` (`transcriptionTier`) and the Mac's
-/// memory, the same as every other per-tier choice, so the CLI and the app
-/// always pick the same model.
 public struct MeaningSetup: Sendable {
     public var tier: HardwareTier
     public var folder: ModelFolder

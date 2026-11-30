@@ -4,9 +4,6 @@ import RecallKit
 import RecallScreen
 import RecallStorage
 
-/// `recall status` shows where the data lives, how much there is, the
-/// recording switches, what the menu bar app is doing, and whether this
-/// terminal has the Accessibility permission.
 struct StatusCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "status",
@@ -19,7 +16,6 @@ struct StatusCommand: ParsableCommand {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
 
-        // openExisting never creates a folder, a file or a Keychain key.
         if let database = try RecallDatabase.openExisting(in: directory) {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")
@@ -38,8 +34,6 @@ struct StatusCommand: ParsableCommand {
             print(line)
         }
 
-        // macOS answers this for the process asking, which is the terminal
-        // app here, not Recall.app. Hence the separate label.
         let trusted = AccessibilityReader.isTrusted
         print("This terminal: Accessibility \(trusted ? "yes" : "no")")
         if !trusted {

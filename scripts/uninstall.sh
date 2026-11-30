@@ -1,25 +1,4 @@
 #!/usr/bin/env bash
-# Removes Recall.app, its login item and the `recall` link. Keeps your
-# recorded history unless you say otherwise. No sudo.
-#
-# Usage: scripts/uninstall.sh [--prefix DIR] [--bin-dir DIR]
-#                             [--delete-data | --keep-data] [--dry-run]
-#
-#   --prefix DIR   Folder Recall.app was installed into. Default: ~/Applications.
-#   --bin-dir DIR  Folder that holds the `recall` link. Default: ~/.local/bin.
-#   --delete-data  Also delete the data folder and Recall's Keychain keys,
-#                  without asking. This cannot be undone.
-#   --keep-data    Keep them without asking.
-#   --dry-run      Print what would happen and change nothing.
-#
-# Without --delete-data or --keep-data it asks in a terminal, and keeps the
-# data when nobody can answer.
-#
-# Environment:
-#   RECALL_DATA_DIR          The data folder. Default: ~/Recall.
-#   RECALL_KEYCHAIN_SERVICE  The Keychain service whose keys to delete.
-#                            Default: io.github.harsha0912.recall. Tests set
-#                            it so they never delete the real keys.
 
 set -euo pipefail
 
@@ -50,7 +29,6 @@ done
 # shellcheck source=scripts/lib/app-process.sh
 source "$REPO/scripts/lib/app-process.sh"
 
-# Runs a command, or only prints it with --dry-run.
 run() {
     if [[ "$dry_run" == true ]]; then
         echo "    would run: $*"
@@ -73,8 +51,6 @@ if [[ -d "$dest" ]]; then
         fi
     fi
 
-    # The login item belongs to this copy of the app, so remove it before
-    # the app is gone. The bundled recall command can do that.
     echo "==> Turning off Start at login"
     if ! run "$dest/Contents/MacOS/recall" login-item disable; then
         echo "    Could not turn it off. Remove Recall in System Settings > General > Login Items."
@@ -86,8 +62,6 @@ else
     echo "==> No Recall.app in $prefix"
 fi
 
-# Remove the link only if it points into the app we removed, so a recall
-# command from somewhere else stays.
 if [[ -L "$link" && "$(readlink "$link")" == "$dest/Contents/MacOS/recall" ]]; then
     echo "==> Removing $link"
     run rm -f "$link"
@@ -107,8 +81,6 @@ fi
 if [[ "$data_choice" == "delete" ]]; then
     echo "==> Deleting $data_dir"
     run rm -rf "$data_dir"
-    # With RECALL_DATA_DIR alone, the keys still belong to ~/Recall too,
-    # because the app uses one Keychain service for every data folder.
     if [[ -n "${RECALL_DATA_DIR:-}" && -z "${RECALL_KEYCHAIN_SERVICE:-}" ]]; then
         echo "    Keeping the Keychain keys: RECALL_DATA_DIR is set, and the keys"
         echo "    also unlock ~/Recall. Set RECALL_KEYCHAIN_SERVICE to delete them."

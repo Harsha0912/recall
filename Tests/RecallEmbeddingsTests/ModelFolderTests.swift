@@ -9,7 +9,6 @@ func temporaryFolder() -> URL {
         .appendingPathComponent("recall-models-tests-\(UUID().uuidString)")
 }
 
-/// A small made-up model whose files the fake network serves from memory.
 private func fakeModel(files: [String: String]) -> EmbeddingModel {
     EmbeddingModel(
         kind: .model2Vec,
@@ -26,7 +25,6 @@ private func fakeModel(files: [String: String]) -> EmbeddingModel {
     )
 }
 
-/// A fetch that "downloads" from a dictionary of URL path suffixes to text.
 private func fakeFetch(_ served: [String: String]) -> ModelFolder.Fetch {
     { url in
         let match = served.first { url.path.hasSuffix("/" + $0.key) }

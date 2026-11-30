@@ -2,20 +2,6 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-// A small program the tests start several times at once, to prove that
-// two Recall processes opening the same data folder never lose data.
-// Tests only: nothing ships it, and it never touches the Keychain.
-//
-//     RecallTestHelper open-database <data folder> <keys folder> <go file>
-//     RecallTestHelper open-media    <data folder> <keys folder> <go file>
-//
-// <keys folder> holds a FileKeyStore. Every copy waits until <go file>
-// exists, so they all start together. Each prints `ok` or `error: ...`.
-//
-// RECALL_TEST_KEY_PAUSE (seconds) makes every copy wait after it finds no
-// key, so all of them reach the "make a new key" step before any saves one.
-// RECALL_TEST_KEY_OVERWRITE=1 makes saving replace an existing key.
-
 let arguments = CommandLine.arguments
 guard arguments.count == 5 else {
     print("usage: RecallTestHelper <command> <data folder> <keys folder> <go file>")
@@ -37,7 +23,6 @@ while !FileManager.default.fileExists(atPath: goFile) {
 do {
     switch arguments[1] {
     case "open-database":
-        // Open the way the app does, then save one moment with this key.
         let database = try RecallDatabase.open(in: dataDirectory, keyStore: keyStore)
         try database.moments.insert(
             Moment(
@@ -51,7 +36,6 @@ do {
             )
         )
     case "open-media":
-        // Encrypt one small file with the key this process ended up with.
         let files = try EncryptedFileStore.open(in: dataDirectory, keyStore: keyStore)
         _ = try files.write(
             Data("written by \(getpid())".utf8),

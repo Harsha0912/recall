@@ -36,7 +36,6 @@ import Testing
     var wanted: [String] = []
     for name in names {
         let text = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
-        // src="app.js", href="style.css" and import ... from "./api.js"
         for match in text.matches(of: /(?:src|href)="([a-z0-9-]+\.(?:js|css))"/) {
             wanted.append(String(match.1))
         }
@@ -50,9 +49,6 @@ import Testing
     }
 }
 
-/// The page shows text captured from your screen, which can contain HTML
-/// or script. These checks make sure no file of the page can turn data
-/// into markup or code, and that the page loads nothing from other sites.
 @Test func thePageNeverTurnsDataIntoMarkupOrCode() throws {
     let folder = try #require(SearchPageFiles.folder)
     let banned = [
@@ -70,7 +66,6 @@ import Testing
         contentsOf: folder.appendingPathComponent("index.html"),
         encoding: .utf8
     )
-    // The security policy blocks inline code and styles, so there must be none.
     #expect(html.firstMatch(of: /<script(?![^>]*\bsrc=)/) == nil, "inline <script>")
     #expect(html.firstMatch(of: /\son[a-z]+=/) == nil, "inline event handler")
     #expect(html.firstMatch(of: /\sstyle=/) == nil, "inline style")

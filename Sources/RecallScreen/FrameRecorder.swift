@@ -2,28 +2,12 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-/// Keeps the screen's pixels next to the text: the visual record.
-///
-/// It runs a `FrameSource` (ScreenCaptureKit in the app) while
-/// `RecordingState.recordsScreenPixels` is true and the visual record is on
-/// in `config.json`. Each frame goes through `FrameRecorder+Frames.swift`:
-/// change check, privacy check, HEVC encoder. Every five minutes, and at
-/// stop, the segment is encrypted and saved with its rows.
-///
-/// - Pause stops the stream and throws away the open segment.
-/// - Locking the screen, turning the visual record off (text-only mode)
-///   and quitting stop the stream and save the open segment.
 public actor FrameRecorder: CaptureSource {
     public nonisolated let name = "Visual record"
 
-    /// How long one video file is.
     public static let defaultSegmentDuration: TimeInterval = 300
-    /// A hidden setting for testing: `RECALL_VIDEO_SEGMENT_SECONDS=30` makes
-    /// the app save a segment every 30 seconds, so a test run does not wait
-    /// five minutes. It accepts 10 to 300 seconds and is not in config.json.
     public static let segmentSecondsKey = "RECALL_VIDEO_SEGMENT_SECONDS"
 
-    /// The segment length for these environment variables.
     public static func segmentDuration(environment: [String: String]) -> TimeInterval {
         guard let text = environment[segmentSecondsKey], let seconds = TimeInterval(text),
             (10...defaultSegmentDuration).contains(seconds)
@@ -42,16 +26,9 @@ public actor FrameRecorder: CaptureSource {
     var keeper: FrameKeeper
     var openSegments: [UInt32: OpenSegment] = [:]
     var counts = FrameCounts()
-    /// Why capture is not running, such as a stopped stream waiting to
-    /// start again. Cleared when a start works.
     var problem: String?
-    /// The last frame or save that failed. Cleared by the next good save.
     var lastFailure: String?
-    /// Frames captured at or before this time were in memory when a delete
-    /// asked to drop them, so they are never saved.
     var discardedUntil = Date.distantPast
-    /// Goes up each time open segments are thrown away. A save or an append
-    /// that was waiting when it changed belongs to what was thrown away.
     var discardCount = 0
 
     var state = RecordingState()
@@ -60,16 +37,11 @@ public actor FrameRecorder: CaptureSource {
     var continuation: AsyncStream<CheckedFrame>.Continuation?
     var consumer: Task<Void, Never>?
     var lastChange: Task<Void, Never>?
-    /// Goes up on every start, so a stop reported by an older start is
-    /// ignored.
     var captureCount = 0
-    /// Starts that failed, or streams that stopped by themselves, in a row.
     var failuresInARow = 0
     var restartTask: Task<Void, Never>?
     let restartTiming: RestartTiming
 
-    /// The app's recorder: ScreenCaptureKit, checked against the front
-    /// window through Accessibility.
     public init(context: CaptureContext) {
         self.init(
             context: context,
@@ -79,8 +51,6 @@ public actor FrameRecorder: CaptureSource {
         )
     }
 
-    /// Tests and the spike pass their own source, front window check and
-    /// clock.
     public init(
         context: CaptureContext,
         source: any FrameSource,
@@ -99,7 +69,6 @@ public actor FrameRecorder: CaptureSource {
         )
     }
 
-    /// Tests also pass a fake encoder, so they encode no video.
     init(
         context: CaptureContext,
         source: any FrameSource,
@@ -156,28 +125,20 @@ public actor FrameRecorder: CaptureSource {
         return line + ", last failure: \(lastFailure)"
     }
 
-    /// Throws away the open segments, which live only in memory, and keeps
-    /// capturing into new ones. "Delete the last N minutes" calls it.
-    /// Frames captured before now that are still on their way are dropped
-    /// too, so none of the deleted minutes can be saved a moment later.
     public func discardBuffered() async {
         discardedUntil = max(discardedUntil, now())
         discardOpenSegments()
         keeper.reset()
     }
 
-    /// The current problem or the last failure, or nil. The spike prints it.
     func problemLine() -> String? {
         problem ?? lastFailure
     }
 
-    /// What the recorder has done since launch. The spike reads this.
     public func frameCounts() -> FrameCounts {
         counts
     }
 
-    /// Deletes video segments that ended before `cutoff`, rows and files.
-    /// The retention job calls it with now minus `context.retention.videoDays`.
     @discardableResult
     public func purgeVideo(olderThan cutoff: Date) throws -> [VideoSegment] {
         try VideoRetention(

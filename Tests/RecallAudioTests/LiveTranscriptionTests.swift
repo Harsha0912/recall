@@ -3,13 +3,6 @@ import RecallAudio
 import RecallCore
 import Testing
 
-/// Runs the real Parakeet model on a real recording. Off by default, because
-/// it downloads the model; CI never runs it. Run it with:
-///
-///     RECALL_LIVE_ASR=1 swift test --filter LiveTranscription
-///
-/// `RECALL_LIVE_ASR_FILE` picks the recording (16 kHz or anything
-/// AVFoundation reads), with its reference text in a `.txt` file next to it.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["RECALL_LIVE_ASR"] == "1"))
 struct LiveTranscriptionTests {
     let audio = URL(
@@ -49,8 +42,6 @@ struct LiveTranscriptionTests {
     }
 }
 
-/// Prints how much memory the offline diarizer holds while it runs and after
-/// it lets its models go. Off by default, like the tests above.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["RECALL_LIVE_ASR"] == "1"))
 struct LiveDiarizerMemoryTests {
     @Test func theOfflineDiarizerGivesItsMemoryBack() async throws {
@@ -70,7 +61,6 @@ struct LiveDiarizerMemoryTests {
         print(
             "footprint MB before \(before), after one run \(afterFirst), after two \(afterSecond)"
         )
-        // A second run must not add a second copy of the models.
         #expect(afterSecond - afterFirst < 200)
     }
 

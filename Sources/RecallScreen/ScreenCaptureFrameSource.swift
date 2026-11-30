@@ -4,19 +4,7 @@ import OSLog
 import RecallCore
 import ScreenCaptureKit
 
-/// The real frame source: one ScreenCaptureKit stream per display, with a
-/// filter that leaves out excluded apps, private windows, browser windows
-/// we cannot clear, and Recall itself.
-///
-/// The filter is rebuilt when an app launches or quits, every two seconds,
-/// and whenever `CaptureGate` sees a window it does not know. Each stream
-/// gets the new filter only when it differs, which is a cheap call that does
-/// not restart it. While a new filter is applied, frames are dropped.
-///
-/// Needs the Screen Recording permission. Without it, `start` throws
-/// `FrameSourceError.permissionMissing` and never shows a dialog.
 public actor ScreenCaptureFrameSource: FrameSource {
-    /// How often the window list and browser addresses are checked.
     public static let refreshInterval: Duration = .seconds(2)
 
     private var streams: [DisplayStream] = []
@@ -57,7 +45,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 streams.append(stream)
             }
         } catch {
-            // Never leave one display recording when the start failed.
             await stop()
             throw error
         }
@@ -81,13 +68,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         gate.reset()
     }
 
-    /// Asks for a refresh: now, or right after the one in progress.
     func refresh() async {
         await refresher?.request()
     }
 
-    /// Passes a frame on only when `CaptureGate` says the filter still
-    /// matches the screen; otherwise drops it and asks for a refresh.
     private func gated(
         _ onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         displayFrame: CGRect
@@ -102,7 +86,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
     }
 
-    /// Reads the apps, windows and browser addresses, and plans the filter.
     private func survey() async throws -> (SCShareableContent, CaptureFilterPlan) {
         let content = try await SCShareableContent.everything()
         let windows = content.screenWindows()
@@ -115,8 +98,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
         return (content, content.capturePlan(exclusions: exclusions, browserURLs: urls))
     }
 
-    /// One refresh: a new survey, and a new filter on every stream if the
-    /// plan changed. Frames wait until every stream has the new filter.
     private func refreshOnce() async {
         guard !streams.isEmpty, let (content, plan) = try? await survey(), !streams.isEmpty
         else { return }
@@ -125,8 +106,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
         for stream in streams {
             guard let display = content.displays.first(where: { $0.displayID == stream.displayID })
             else { continue }
-            // A filter is a value ScreenCaptureKit only reads; it is not
-            // marked Sendable, so we tell the compiler handing it over is fine.
             nonisolated(unsafe) let filter = content.filter(for: display, plan: plan)
             await stream.update(filter)
         }
@@ -135,7 +114,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
         Self.log(plan)
     }
 
-    /// One log line per new filter, with counts only, never names.
     private static func log(_ plan: CaptureFilterPlan) {
         let leftOut = plan.exceptedWindowIDs.count
         Logger(subsystem: "io.github.harsha0912.recall", category: "visual").log(
@@ -148,8 +126,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private func watchForChanges(onStop: @escaping @Sendable (String) -> Void) {
         refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
-        // A display plugged in, unplugged or resized: the streams were made
-        // for the old set, so the recorder starts them again.
         observers.append(
             NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,

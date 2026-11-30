@@ -1,8 +1,6 @@
 import Foundation
 
 extension VideoStore {
-    /// Saves `frame` and returns it with its new `id`. Its video segment
-    /// must already be saved, or SQLite refuses the row.
     @discardableResult
     public func insertFrame(_ frame: FrameRecord) throws -> FrameRecord {
         try database.locked {
@@ -25,7 +23,6 @@ extension VideoStore {
         }
     }
 
-    /// Frames captured in `start..<end`, oldest first.
     public func frames(from start: Date, to end: Date) throws -> [FrameRecord] {
         try frames(
             where: "captured_at >= ?1 AND captured_at < ?2 ORDER BY captured_at",
@@ -33,12 +30,10 @@ extension VideoStore {
         )
     }
 
-    /// The frame with this `id`, or nil.
     public func frame(id: Int64) throws -> FrameRecord? {
         try frames(where: "id = ?1", binding: { try $0.bind(id, at: 1) }).first
     }
 
-    /// Frames linked to one text moment, oldest first.
     public func frames(forMomentRowID rowID: Int64) throws -> [FrameRecord] {
         try frames(
             where: "moment_rowid = ?1 ORDER BY captured_at",
@@ -46,11 +41,7 @@ extension VideoStore {
         )
     }
 
-    /// The frame captured closest to `date`, on one display or any display.
-    /// Nil when there are no frames.
     public func frame(nearest date: Date, displayID: UInt32? = nil) throws -> FrameRecord? {
-        // Two cheap indexed lookups, one each side of `date`, instead of
-        // sorting every frame by distance.
         let display = displayID.map { Int($0) }
         let before = try frames(
             where: "captured_at <= ?1 AND (?2 IS NULL OR display_id = ?2) "
@@ -72,9 +63,6 @@ extension VideoStore {
         return beforeGap <= afterGap ? before : after
     }
 
-    /// Deletes frames captured in `start..<end`. Returns how many. The video
-    /// file keeps those pixels until its segment is deleted, so "delete the
-    /// last N minutes" deletes whole segments instead (see `RecentDeleter`).
     @discardableResult
     public func deleteFrames(from start: Date, to end: Date) throws -> Int {
         try database.locked {
@@ -87,7 +75,6 @@ extension VideoStore {
         }
     }
 
-    /// How many frames are saved.
     public func frameCount() throws -> Int {
         try database.locked {
             let statement = try database.prepare("SELECT count(*) FROM frames")
@@ -95,7 +82,6 @@ extension VideoStore {
         }
     }
 
-    /// Runs `SELECT ... FROM frames WHERE <condition>` and reads the rows.
     private func frames(
         where condition: String,
         binding bind: (Statement) throws -> Void

@@ -1,13 +1,6 @@
 import Foundation
 
 extension EmbeddingStore {
-    /// Hands every vector from `model` whose moment passes `filter` to
-    /// `body`, one at a time.
-    ///
-    /// Meaning search compares the query with each one. Reading them one by
-    /// one, instead of into one big array, keeps memory flat however long the
-    /// history is. The filter runs in SQL, so `--app` or `--since` also makes
-    /// the search faster.
     public func forEachMomentVector(
         model: String,
         filter: VectorFilter,
@@ -33,8 +26,6 @@ extension EmbeddingStore {
         }
     }
 
-    /// The same for transcript segments. `filter.speaker` limits it to one
-    /// speaker label, and the times apply to when the segment started.
     public func forEachTranscriptVector(
         model: String,
         filter: VectorFilter,
@@ -60,7 +51,6 @@ extension EmbeddingStore {
         }
     }
 
-    /// Reads rows of (owner, chunk, vector) and hands each to `body`.
     private func readVectors(from statement: Statement, into body: (StoredVector) throws -> Void)
         throws
     {

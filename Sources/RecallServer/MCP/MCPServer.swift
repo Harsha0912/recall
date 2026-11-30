@@ -1,14 +1,6 @@
 import Foundation
 
-/// Answers MCP messages: JSON-RPC 2.0 requests from an AI assistant such as
-/// Claude Code or Claude Desktop.
-///
-/// It only does the parts of MCP that Recall needs: `initialize`, `ping`,
-/// `tools/list` and `tools/call`. The transport (stdio or HTTP) hands each
-/// message in as bytes and sends back what `handle` returns.
 public struct MCPServer: Sendable {
-    /// Protocol versions we can speak, newest first. The client asks for one
-    /// in `initialize`; we agree to it when we know it, else offer the newest.
     static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     let tools: MCPTools
@@ -17,7 +9,6 @@ public struct MCPServer: Sendable {
         tools = MCPTools(queries: queries)
     }
 
-    /// Answers one message. Returns nil for a notification, which gets no reply.
     public func handle(_ message: Data) async -> Data? {
         guard let value = try? JSONDecoder().decode(JSONValue.self, from: message) else {
             return encode(.failure(id: .null, code: -32_700, message: "Not valid JSON."))
@@ -79,7 +70,6 @@ public struct MCPServer: Sendable {
     }
 }
 
-/// The two shapes of a JSON-RPC answer.
 enum JSONRPCReply {
     case success(id: JSONValue, result: JSONValue)
     case failure(id: JSONValue, code: Int, message: String)

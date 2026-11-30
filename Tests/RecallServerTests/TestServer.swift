@@ -6,10 +6,6 @@ import Testing
 
 @testable import RecallServer
 
-/// A real server on a free loopback port, with a throwaway data folder and
-/// a database that holds a few seeded moments and transcript segments.
-///
-/// Every test gets its own, so tests can run at the same time.
 struct TestServer {
     let folder: URL
     let database: RecallDatabase
@@ -17,7 +13,6 @@ struct TestServer {
     let server: HTTPServer
     let port: UInt16
     let token: String
-    /// The media key, kept in memory only, never in the Keychain.
     let mediaKey: Data
     let now = Date()
 
@@ -59,7 +54,6 @@ struct TestServer {
         return test
     }
 
-    /// Two moments and two transcript segments in the last half hour.
     private func seed() throws {
         try database.moments.insert(
             Moment(
@@ -98,8 +92,6 @@ struct TestServer {
         }
     }
 
-    /// Sends a request with URLSession and returns the status and the
-    /// decoded JSON body (nil when the body is empty or not JSON).
     func send(
         _ path: String,
         method: String = "GET",
@@ -119,8 +111,6 @@ struct TestServer {
         return (status, json)
     }
 
-    /// Saves a short synthetic video whose first frame is at `start`, with
-    /// the same media key the server reads. Returns the frame times.
     @discardableResult
     func seedVideo(start: Date) async -> [Date] {
         let folder = folder
@@ -139,8 +129,6 @@ struct TestServer {
         )
     }
 
-    /// Like `send`, but returns the raw body and the response headers, for
-    /// images and the page's files.
     func fetch(
         _ path: String,
         method: String = "GET",
@@ -172,7 +160,6 @@ struct TestServer {
         return (http?.statusCode ?? 0, data, fields)
     }
 
-    /// `send` with the right token.
     func get(_ path: String) async throws -> (status: Int, json: [String: Any]?) {
         try await send(path, token: token)
     }
@@ -183,7 +170,6 @@ struct TestServer {
     }
 }
 
-/// Lets a test see a redirect instead of following it.
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession,

@@ -1,5 +1,3 @@
-/// Why `config.json` could not be used. Recall stops instead of falling back
-/// to the defaults, because a broken file may hold exclusions you rely on.
 public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
     case notJSON
     case notAnObject

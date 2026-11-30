@@ -5,8 +5,6 @@ import RecallKit
 import RecallStorage
 import Testing
 
-/// Text, a transcript, an audio file, a video segment with a frame, and the
-/// meaning-search vectors of the text and transcript: all of it goes.
 @Test func deletingTheLastMinutesRemovesRowsFilesVectorsAndSearch() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
@@ -65,7 +63,6 @@ import Testing
             text: "the surprise is on friday"
         )
     )
-    // A video segment that started before the range and runs into it.
     let videoStart = now.addingTimeInterval(-400)
     let videoPath = try files.write(
         Data("video bytes".utf8),
@@ -113,8 +110,6 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: audioPath).path))
     #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: videoPath).path))
     #expect(try database.video.frameCount() == 0)
-    // Only the hour-old moment keeps its vectors, and meaning search finds
-    // nothing from the deleted minutes.
     let counts = try database.embeddings.counts(model: engine.modelID)
     #expect(counts.indexedMoments == 1)
     #expect(counts.indexedTranscripts == 0)

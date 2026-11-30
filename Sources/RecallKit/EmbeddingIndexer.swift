@@ -3,21 +3,9 @@ import RecallCore
 import RecallEmbeddings
 import RecallStorage
 
-/// Gives every saved moment and transcript segment its vectors, in the
-/// background, so meaning search can find it.
-///
-/// The app runs it as one of its capture sources. Each round it asks the
-/// database for rows without vectors, embeds a small batch and saves it.
-/// When nothing is waiting it sleeps. New rows, rows whose text changed
-/// (the database dropped their old vectors) and rows from a different model
-/// all look the same to it: rows without vectors.
-///
-/// It runs at background priority and waits while the Mac is on low
-/// battery. Pausing recording does not stop it, because it records nothing.
 public actor EmbeddingIndexer: CaptureSource {
     public nonisolated let name = "Meaning index"
 
-    /// How long a row must stay unchanged before it is embedded.
     public static let settleDelay: TimeInterval = 60
 
     private let database: RecallDatabase
@@ -30,13 +18,6 @@ public actor EmbeddingIndexer: CaptureSource {
     private var task: Task<Void, Never>?
     private var lastLine = "starting"
 
-    /// - Parameters:
-    ///   - engine: The tier's engine. Nil leaves the indexer idle, with
-    ///     `unavailableReason` as its status.
-    ///   - batchSize: Rows per round. Small rounds keep each database write
-    ///     short, so screen capture never waits long for the connection.
-    ///   - modelRetry: The first wait after the model failed to load (for
-    ///     example offline at login). It doubles each time, up to 30 minutes.
     public init(
         database: RecallDatabase,
         engine: (any EmbeddingEngine)?,
@@ -55,8 +36,6 @@ public actor EmbeddingIndexer: CaptureSource {
         self.idleSleep = idleSleep
     }
 
-    /// The indexer the app runs: the tier's model from the standard model
-    /// folder, downloaded on first start.
     public static func live(context: CaptureContext) -> EmbeddingIndexer {
         let meaning = MeaningSetup(tier: context.tier)
         return EmbeddingIndexer(

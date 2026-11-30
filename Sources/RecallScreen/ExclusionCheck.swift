@@ -2,19 +2,9 @@ import CoreGraphics
 import RecallCore
 import ScreenCaptureKit
 
-/// Proves on a real screen that the capture filter removes a window: the
-/// caller shows a bright magenta window from its own process, then this
-/// takes two screenshots of the main display.
-///
-/// The first includes every app, so the magenta must be there. The second
-/// goes through Recall's own filter, which leaves out Recall's process the
-/// same way it leaves out a password manager, so the magenta must be gone.
-/// Needs the Screen Recording permission.
 public enum ExclusionCheck {
     public struct Result: Sendable {
-        /// Share of magenta pixels with nothing left out.
         public var unfiltered: Double
-        /// Share of magenta pixels through Recall's filter. Should be 0.
         public var filtered: Double
     }
 
@@ -50,8 +40,6 @@ public enum ExclusionCheck {
         )
     }
 
-    /// The share of pixels that are clearly magenta (lots of red and blue,
-    /// little green), counted on a quarter-size copy.
     static func magentaShare(of image: CGImage) -> Double {
         let width = max(1, image.width / 4)
         let height = max(1, image.height / 4)

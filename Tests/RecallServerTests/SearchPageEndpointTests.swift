@@ -45,7 +45,6 @@ func theSearchPageEndpointsNeedTheToken(path: String) async throws {
 @Test func contextGivesTheScreenTextThenAndTheSpeechAround() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    // The Safari moment is at -1200 s, speech at -900 s and -300 s.
     let at = ISO8601DateFormatter().string(from: test.now.addingTimeInterval(-1_000))
 
     let later = ISO8601DateFormatter().string(from: test.now.addingTimeInterval(-600))
@@ -124,7 +123,6 @@ func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
     expectSecurityHeaders(byID.headers)
     #expect(byTime.status == 200)
     #expect(byTime.headers["x-recall-frame-id"] == "\(frames[0]["id"] as? Int ?? 0)")
-    // The decrypted segment is deleted once the picture is made.
     let playback = try #require(test.queries.mediaFiles).store().playbackFolder
     #expect(playback.path.hasPrefix(test.folder.path))
     let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
@@ -156,10 +154,6 @@ func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
     #expect(status == 404)
 }
 
-/// Captured text can hold anything, including HTML and script. The server
-/// sends it only as JSON, exactly as captured, and never builds HTML from
-/// it; the page puts it into the document only as text (see
-/// `thePageNeverTurnsDataIntoMarkupOrCode`).
 @Test func capturedHTMLComesBackAsPlainJSONText() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

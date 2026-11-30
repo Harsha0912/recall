@@ -56,9 +56,9 @@ func masksSecretsInURLQueries(parameter: String) {
 }
 
 @Test(arguments: [
-    "mysql -h db -u root -p shop",  // -p alone asks for the password
-    "mysql -P 3306 -h db.local",  // capital P is the port
-    "tar -pcf backup.tar notes/",  // -p in another command
+    "mysql -h db -u root -p shop",
+    "mysql -P 3306 -h db.local",
+    "tar -pcf backup.tar notes/",
 ])
 func leavesOtherFlagsAlone(command: String) {
     #expect(redactor.redact(command) == command)
@@ -82,7 +82,6 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
     #expect(redactor.redact(url) == url)
 }
 
-/// A long key that wrapped at the edge of a narrow terminal.
 @Test func masksAPIKeyThatWrapsOntoTheNextLine() {
     let key = FakeSecrets.openAI
     let splitAt = key.index(key.startIndex, offsetBy: 24)

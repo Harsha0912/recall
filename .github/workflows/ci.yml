@@ -1,13 +1,10 @@
 name: CI
 
-# Run on every push to main and on every pull request, whatever branch it
-# targets, so stacked pull requests get checked too.
 on:
   push:
     branches: [main]
   pull_request:
 
-# A new push to the same branch cancels the run that is still going.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -17,7 +14,6 @@ permissions:
 
 jobs:
   build-lint-test:
-    # macos-26 runs on Apple Silicon and ships Xcode 26 with Swift 6.
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -38,7 +34,5 @@ jobs:
       - name: Test
         run: swift test
 
-      # The runner has no certificate, so this checks that the app bundle
-      # assembles and passes codesign verification with ad hoc signing.
       - name: Build Recall.app
         run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh

@@ -3,14 +3,10 @@ import Security
 
 @testable import RecallKeychain
 
-/// Generic password items in a dictionary keyed by account, behaving like
-/// SecItemCopyMatching, SecItemAdd and SecItemDelete. Never the real Keychain.
 final class FakeKeychain: @unchecked Sendable {
     var items: [String: Data] = [:]
     var addedLabels: [String] = []
-    /// Runs at the start of every add, to let a test play another process.
     var beforeAdd: () -> Void = {}
-    /// Set to make every add fail with this status.
     var addStatus: OSStatus?
     private let lock = NSRecursiveLock()
 

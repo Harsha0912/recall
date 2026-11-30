@@ -8,7 +8,6 @@ import Testing
 @testable import RecallAudio
 @testable import RecallScreen
 
-/// A frame source the test drives by hand.
 private actor HandFrameSource: FrameSource {
     private var onFrame: (@Sendable (ScreenFrame) -> Void)?
 
@@ -25,7 +24,6 @@ private actor HandFrameSource: FrameSource {
     func send(_ frame: ScreenFrame) { onFrame?(frame) }
 }
 
-/// An encoder that encodes nothing, so the test needs no video hardware.
 private final class EmptyEncoder: VideoSegmentEncoder, @unchecked Sendable {
     let width: Int
     let height: Int
@@ -40,7 +38,6 @@ private final class EmptyEncoder: VideoSegmentEncoder, @unchecked Sendable {
     func cancel() {}
 }
 
-/// A microphone the test feeds by hand.
 private final class HandMicrophone: AudioInput, @unchecked Sendable {
     private let lock = NSLock()
     private var onSamples: (@Sendable (AudioSamples) -> Void)?
@@ -56,7 +53,6 @@ private final class HandMicrophone: AudioInput, @unchecked Sendable {
 
     func stop() async { lock.withLock { onSamples = nil } }
 
-    /// A tone loud enough to count as sound, so the chunk is not skipped.
     func playTone(seconds: Double, startingAt start: Date) {
         let samples = (0..<Int(seconds * 16_000)).map { Float(sin(Double($0) * 0.2) * 0.3) }
         let deliver = lock.withLock { onSamples }
@@ -64,7 +60,6 @@ private final class HandMicrophone: AudioInput, @unchecked Sendable {
     }
 }
 
-/// Takes chunks and does nothing, so no speech model ever loads.
 private struct IgnoringHandler: AudioChunkHandler {
     func handle(_ chunk: AudioChunk) async throws {}
 }
@@ -87,7 +82,6 @@ private func makeContext() throws -> CaptureContext {
     )
 }
 
-/// Locking the screen stops the visual record and saves the open segment.
 @Test func lockingTheScreenSavesTheOpenVideoSegment() async throws {
     let context = try makeContext()
     let source = HandFrameSource()
@@ -115,7 +109,6 @@ private func makeContext() throws -> CaptureContext {
     await wrapped.stop()
 }
 
-/// Locking the screen stops the microphone and saves the open chunk.
 @Test func lockingTheScreenSavesTheOpenAudioChunk() async throws {
     let context = try makeContext()
     let mic = HandMicrophone()

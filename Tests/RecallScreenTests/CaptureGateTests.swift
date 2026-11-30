@@ -5,7 +5,6 @@ import Testing
 
 @testable import RecallScreen
 
-/// The window list a test controls.
 private final class WindowList: @unchecked Sendable {
     private let lock = NSLock()
     private var windows: [OnScreenWindow] = []
@@ -47,8 +46,6 @@ private func gate(_ list: WindowList) -> CaptureGate {
     #expect(gate(list).allowsFrame(onDisplayAt: display))
 }
 
-/// A tab switch changes the window title. Until the address is checked
-/// again, frames of that display are dropped.
 @Test func aBrowserWindowWithANewTitleHoldsFramesBack() {
     let list = WindowList()
     list.set([chromeWindow(200, "Chase - Sign in")])

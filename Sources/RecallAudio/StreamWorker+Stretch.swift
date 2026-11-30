@@ -1,11 +1,6 @@
 import Foundation
 
-// Relabelling finished stretches: the audio since the last break is kept,
-// and when the stretch closes the offline diarizer labels all of it at once.
-
 extension StreamWorker {
-    /// Waits for the queue to empty, then labels the open stretch again with
-    /// the offline diarizer. The recorder calls this when it stops or pauses.
     func finishStretch() async {
         await waitUntilIdle()
         if let open = stretch {
@@ -14,15 +9,11 @@ extension StreamWorker {
         }
     }
 
-    /// Forgets the queued chunks and the open stretch without labelling it.
-    /// Callers waiting for room carry on.
     func discardBuffered() {
         dropQueue()
         stretch = nil
     }
 
-    /// Adds the chunk to the open stretch, first closing and relabelling the
-    /// stretch if the chunk does not follow on from it.
     func extendStretch(with chunk: AudioChunk) async {
         guard relabeler != nil else { return }
         if let open = stretch, !open.canTake(chunk) {
@@ -34,8 +25,6 @@ extension StreamWorker {
         stretch = current
     }
 
-    /// A failed relabel keeps the live names, so it is logged but does not
-    /// count as a failed chunk.
     func relabel(_ finished: SpeechStretch) async {
         guard let relabeler else { return }
         do {

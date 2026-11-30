@@ -3,7 +3,6 @@ import Foundation
 import RecallCore
 import RecallKit
 
-/// `recall config path` and `recall config show`.
 struct ConfigCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "config",
@@ -11,7 +10,6 @@ struct ConfigCommand: ParsableCommand {
         subcommands: [PathCommand.self, ShowCommand.self]
     )
 
-    /// Prints where `config.json` lives, whether or not it exists yet.
     struct PathCommand: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "path",
@@ -25,7 +23,6 @@ struct ConfigCommand: ParsableCommand {
         }
     }
 
-    /// Prints the settings Recall runs with: the defaults plus the file.
     struct ShowCommand: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "show",

@@ -5,10 +5,6 @@ import Testing
 
 @testable import RecallScreen
 
-/// An encoder that encodes nothing. Its first append waits until the test
-/// lets it go, like the real encoder waiting to be ready for a frame, and
-/// it remembers whether a frame went in after it was cancelled (the real
-/// AVAssetWriter crashes then).
 final class HoldingEncoder: VideoSegmentEncoder, @unchecked Sendable {
     let width: Int
     let height: Int
@@ -39,7 +35,6 @@ final class HoldingEncoder: VideoSegmentEncoder, @unchecked Sendable {
     }
 }
 
-/// Holds the first append until `open()`, and counts misuse.
 final class EncoderGate: @unchecked Sendable {
     private let lock = NSLock()
     private var waiting: CheckedContinuation<Void, Never>?
@@ -91,8 +86,6 @@ private func holdingRecorder(
     )
 }
 
-/// "Delete the last N minutes" while a frame is waiting in the encoder must
-/// not cancel the encoder under that frame.
 @Test func aDeleteWhileAFrameIsEncodingNeverCancelsUnderIt() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()
@@ -111,8 +104,6 @@ private func holdingRecorder(
     #expect(gate.appendsAfterCancel == 0)
 }
 
-/// Frames captured before a delete, still waiting to be handled, are never
-/// saved after it.
 @Test func framesCapturedBeforeADeleteAreNeverSavedAfterIt() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()
@@ -123,7 +114,6 @@ private func holdingRecorder(
     await source.send(squareFrame(x: 0, at: 1))
     try await waitUntil { gate.isHolding }
     await source.send(squareFrame(x: 100, at: 2))
-    // The delete comes at moment(100), after both frames were captured.
     await frames.discardBuffered()
     gate.open()
     try await waitUntil { await frames.frameCounts().seen == 2 }
@@ -133,9 +123,6 @@ private func holdingRecorder(
     #expect(saved.isEmpty)
 }
 
-/// The privacy answer is taken when a frame is captured. A frame captured
-/// while a private window was in front is dropped even if the user has
-/// switched away by the time the recorder gets to it.
 @Test func thePrivacyCheckUsesTheMomentOfCapture() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()
@@ -151,7 +138,6 @@ private func holdingRecorder(
     )
     try await frames.start()
 
-    // The first frame keeps the recorder busy in the encoder.
     await source.send(squareFrame(x: 0, at: 1))
     try await waitUntil { gate.isHolding }
     frontWindow.set(.privateWindow)

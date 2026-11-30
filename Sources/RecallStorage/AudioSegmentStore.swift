@@ -1,10 +1,6 @@
 import Foundation
 import RecallCore
 
-/// Saves and finds rows of `audio_segments`, one per encrypted audio file.
-///
-/// Get one from `RecallDatabase.audioSegments`. It shares that database's
-/// connection, so it is safe to call from any thread.
 public final class AudioSegmentStore: @unchecked Sendable {
     private let database: Database
 
@@ -12,7 +8,6 @@ public final class AudioSegmentStore: @unchecked Sendable {
         self.database = database
     }
 
-    /// Saves `segment` and returns it with its new `id`.
     @discardableResult
     public func insert(_ segment: AudioSegment) throws -> AudioSegment {
         try database.locked {
@@ -34,7 +29,6 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
-    /// The segment with this `id`, or nil if there is none.
     public func segment(id: Int64) throws -> AudioSegment? {
         try database.locked {
             let statement = try database.prepare(
@@ -45,7 +39,6 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
-    /// Segments that overlap `start..<end`, oldest first.
     public func segments(from start: Date, to end: Date) throws -> [AudioSegment] {
         try database.locked {
             let statement = try database.prepare(
@@ -57,9 +50,6 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes every segment that overlaps `start..<end`, even one that only
-    /// partly overlaps, and returns them so the caller can delete their files.
-    /// Transcripts keep their text; their `audioSegmentID` becomes nil.
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> [AudioSegment] {
         try database.locked {
@@ -72,9 +62,6 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes the segment with this `id` and returns it, so the caller can
-    /// delete its file. Nil when there is none. Pause uses it for audio that
-    /// was saved but dropped before it was transcribed.
     @discardableResult
     public func delete(id: Int64) throws -> AudioSegment? {
         try database.locked {

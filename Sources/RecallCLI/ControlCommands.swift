@@ -3,7 +3,6 @@ import Foundation
 import RecallCore
 import RecallKit
 
-/// `recall pause`: every recorder stops until `recall resume`.
 struct PauseCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "pause",
@@ -18,7 +17,6 @@ struct PauseCommand: ParsableCommand {
     }
 }
 
-/// `recall resume`: recording starts again.
 struct ResumeCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "resume",
@@ -33,8 +31,6 @@ struct ResumeCommand: ParsableCommand {
     }
 }
 
-/// `recall call-mode on` records system audio (the other side of a call)
-/// as well as the microphone. `off` stops system audio.
 struct CallModeCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "call-mode",
@@ -57,7 +53,6 @@ struct CallModeCommand: ParsableCommand {
     }
 }
 
-/// The switches as one line, shared by these commands and `recall status`.
 enum ControlLine {
     static func text(for state: RecordingState) -> String {
         [

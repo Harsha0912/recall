@@ -5,10 +5,6 @@ import Testing
 
 @testable import RecallAudio
 
-/// The microphone path the app runs, end to end, with a recorded WAV file in
-/// place of the microphone: recorder, chunker, encrypted saver, then the real
-/// transcription pipeline with a scripted engine. Only the input and the
-/// model are fakes, so CI proves the wiring without a permission or a model.
 @Test func recordedAudioGoesFromTheMicPathToASearchableTranscript() async throws {
     let context = try makeTestContext()
     let wav = context.dataDirectory.appendingPathComponent("fixture.wav")
@@ -45,9 +41,7 @@ import Testing
             .first
     )
     #expect(segment.stream == .mic)
-    // The engine got the whole 10 s chunk, resampled to 16 kHz.
     #expect(abs(heard.total - 10 * AudioChunk.transcriptionSampleRate) < 1_600)
-    // The saved file is encrypted and reads back as the same 10 s.
     let stored = try EncryptedAudioReader(mediaFiles: context.mediaFiles).samples(of: segment)
     #expect(abs(stored.count - 10 * AudioChunk.transcriptionSampleRate) < 3_200)
 
@@ -58,7 +52,6 @@ import Testing
     #expect(try context.database.transcripts.search("budget").count == 1)
 }
 
-/// Adds up how many samples the scripted engine was given.
 private final class SampleCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0

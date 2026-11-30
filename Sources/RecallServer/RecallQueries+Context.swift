@@ -2,17 +2,10 @@ import Foundation
 import RecallScreen
 
 extension RecallQueries {
-    /// Without `span`, the speech a minute either side of `at`.
     static let defaultContextSpan: TimeInterval = 60
     static let maxContextSpan: TimeInterval = 600
     static let maxContextSegments = 200
 
-    /// What was going on at one time: the screen text on screen then, and
-    /// what was said `span` seconds either side of it, in time order.
-    ///
-    /// The screen text is the last moment that started at most two seconds
-    /// after `at`, because the visual record keeps a frame a second or two
-    /// before the text read of the same screen is saved (`SegmentSaver`).
     public func context(_ parameters: QueryParameters) throws -> ContextResponse {
         try parameters.requireOnly(["at", "span"])
         guard let at = try parameters.time("at") else {
@@ -37,7 +30,6 @@ extension RecallQueries {
         )
     }
 
-    /// `span` in whole seconds, from 1 up to ten minutes.
     private func contextSpan(_ parameters: QueryParameters) throws -> TimeInterval {
         guard let text = try parameters.string("span") else { return Self.defaultContextSpan }
         guard let seconds = Int(text), seconds >= 1 else {
@@ -47,11 +39,8 @@ extension RecallQueries {
     }
 }
 
-/// The answer of `GET /v1/context`.
 public struct ContextResponse: Codable, Equatable, Sendable {
     public var at: Date
-    /// The screen text on screen at `at`, or nil when there is none before it.
     public var moment: RecordEntry?
-    /// What was said around `at`, oldest first.
     public var transcript: RecordPage
 }

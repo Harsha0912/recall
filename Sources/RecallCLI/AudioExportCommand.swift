@@ -3,8 +3,6 @@ import Foundation
 import RecallKit
 import RecallStorage
 
-/// `recall audio export 3 --out clip.m4a` decrypts one saved clip so you
-/// can listen to it. The copy is NOT encrypted, so delete it afterwards.
 struct AudioExportCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "export",

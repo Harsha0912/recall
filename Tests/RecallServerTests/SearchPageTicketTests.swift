@@ -40,7 +40,6 @@ import Testing
     let ticketText = try #require(ticket.json?["ticket"] as? String)
     #expect(ticket.json?["path"] as? String == "/ui/#ticket=\(ticketText)")
 
-    // The page sends Origin, as a browser does on every POST.
     let body = try JSONSerialization.data(withJSONObject: ["ticket": ticketText])
     let origin = ["Origin": "http://127.0.0.1:\(test.port)", "Content-Type": "application/json"]
     let session = try await test.fetch(

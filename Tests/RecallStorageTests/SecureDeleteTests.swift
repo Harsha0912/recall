@@ -4,11 +4,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// "Delete the last 5 minutes" must leave no readable copy of the deleted
-/// words anywhere in the database files, not just make search miss them.
-/// The scan decrypts every page of `recall.db` and `recall.db-wal` with the
-/// key, so it sees the FTS index segments, free pages and old WAL frames.
-
 private let screenMarker = "zqvorbexlumnatic"
 private let speechMarker = "ploxtravendiquor"
 
@@ -61,8 +56,6 @@ private let speechMarker = "ploxtravendiquor"
     #expect(try database.moments.count() == 50)
 }
 
-/// A meaning-search vector for the marker moment with an odd value no
-/// other row has, stored as 16-bit floats, so the scan can look for it.
 private let markerVector = [Float](repeating: 0.4271, count: 32)
 private let markerVectorBytes = markerVector.map { Float16($0) }.withUnsafeBytes { Data($0) }
 
@@ -76,8 +69,6 @@ private func saveMarkerVector(_ database: RecallDatabase) throws {
     _ = try database.embeddings.save([markerVector], for: marker, model: "test-model")
 }
 
-/// Rows that stay, so the deleted words share index segments and pages
-/// with text that is kept, the way they would in a real history.
 private func seedOtherHistory(_ database: RecallDatabase, around start: Date) throws {
     for index in 0..<50 {
         let at = start.addingTimeInterval(Double(index))

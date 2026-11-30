@@ -5,12 +5,7 @@ import RecallStorage
 
 @testable import RecallScreen
 
-/// Records a short made-up video through the real `FrameRecorder`: a white
-/// screen with a black square that moves right in each frame. A few small
-/// frames encode in well under a second on the hardware encoder.
 enum SyntheticVideo {
-    /// Saves one segment of `count` frames, `spacing` seconds apart, the
-    /// first at `start`. Returns the frames' times.
     @discardableResult
     static func record(
         database: RecallDatabase,
@@ -67,7 +62,6 @@ enum SyntheticVideo {
     }
 }
 
-/// A frame source that never sends anything; the test hands frames over.
 private final class SilentFrameSource: FrameSource {
     func start(
         settings: FrameSourceSettings,

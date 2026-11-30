@@ -5,7 +5,6 @@ import Testing
 
 @testable import RecallKit
 
-/// A fresh database and media folder, with a made-up "now".
 private struct RetentionFixture {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-retention-tests-\(UUID().uuidString)")
@@ -132,7 +131,6 @@ private struct RetentionFixture {
 @Test func aSegmentThatEndsInsideTheWindowIsKept() throws {
     let fixture = try RetentionFixture()
     let old = try fixture.audio(from: fixture.daysAgo(40), to: fixture.daysAgo(39))
-    // Started before the 30-day cutoff, but its last minutes are newer.
     let straddling = try fixture.audio(from: fixture.daysAgo(30.01), to: fixture.daysAgo(29.99))
 
     let report = try fixture.job().run(now: fixture.now)
@@ -171,12 +169,10 @@ private struct RetentionFixture {
     #expect(!schedule.isDue(now: launch.addingTimeInterval(5 * 3_600)))
     #expect(schedule.isDue(now: launch.addingTimeInterval(6 * 3_600)))
 
-    // Two days asleep: due once on wake, then not again right away.
     let wake = launch.addingTimeInterval(2 * 24 * 3_600)
     #expect(schedule.isDue(now: wake))
     schedule.markRun(at: wake)
     #expect(!schedule.isDue(now: wake.addingTimeInterval(5)))
-    // A clock set backwards does not stop the job for hours.
     #expect(schedule.isDue(now: wake.addingTimeInterval(-60)))
 }
 

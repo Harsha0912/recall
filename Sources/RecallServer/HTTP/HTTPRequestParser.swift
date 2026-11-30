@@ -1,27 +1,15 @@
 import Foundation
 
-/// Reads an HTTP/1.1 request out of the bytes received so far.
-///
-/// This is a deliberately small parser. It only understands what curl, URLSession
-/// and MCP clients send to a local API: one request per connection, a body
-/// sized by `Content-Length`, and no chunked encoding. Anything else is
-/// rejected instead of guessed at, which keeps the code short and safe.
 enum HTTPRequestParser {
-    /// The most header bytes we wait for. Real requests here are under 1 KiB.
     static let maxHeaderBytes = 16 * 1_024
-    /// The largest body we accept. Control and MCP bodies are tiny.
     static let maxBodyBytes = 64 * 1_024
 
     enum Result: Equatable {
-        /// More bytes are needed.
         case incomplete
         case complete(HTTPRequest)
-        /// The bytes are not a request we accept. The text says why.
         case invalid(status: Int, reason: String)
     }
 
-    /// Headers that must not appear twice. Two `Host` or two `Content-Length`
-    /// headers are a classic way to confuse a server about what was sent.
     private static let singleHeaders: Set<String> = [
         "host", "authorization", "origin", "content-length",
     ]
@@ -72,7 +60,6 @@ enum HTTPRequestParser {
         }
     }
 
-    /// Reads `GET /v1/search?q=budget HTTP/1.1`.
     private static func parseRequestLine(_ line: String) -> Swift.Result<HTTPRequest, ParseError> {
         let parts = line.split(separator: " ", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[2] == "HTTP/1.1" || parts[2] == "HTTP/1.0" else {
@@ -84,7 +71,6 @@ enum HTTPRequestParser {
         }
         var query: [String: String] = [:]
         for item in components.percentEncodedQueryItems ?? [] {
-            // Forms write a space as "+", so turn it back before decoding.
             let raw = (item.value ?? "").replacingOccurrences(of: "+", with: " ")
             guard let value = raw.removingPercentEncoding,
                 let name = item.name.removingPercentEncoding
