@@ -103,7 +103,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     private func received(_ piece: AudioSamples, session current: Int) {
         lock.withLock {
-            guard current == session, filter != nil else { return }
+            guard current == session, let filter, filter != .hearingNothing else { return }
             held.hold(piece)
         }
     }

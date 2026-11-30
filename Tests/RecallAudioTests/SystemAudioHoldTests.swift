@@ -214,3 +214,19 @@ private let perSecond = AudioChunk.transcriptionSampleRate
     #expect(!SystemAudioFilter.leavingOut([1]).leavesOutMore(than: .hearingNothing))
     #expect(!SystemAudioFilter.hearingNothing.leavesOutMore(than: .hearingNothing))
 }
+
+@Test func soundThatLeaksThroughWhileHearingNothingIsDroppedNotReleased() async throws {
+    let rig = try SystemAudioRig()
+    rig.survey.set(AudioSilence(bundleIDs: [], everything: true, reason: "a test"))
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+    #expect(rig.source.filters.last == .hearingNothing)
+
+    rig.source.push(Array(repeating: callLevel, count: 2 * perSecond), startingAt: rig.at(0))
+    await rig.survey(at: 2)
+    #expect(rig.input.heldSeconds == 0)
+    await rig.survey(at: 4)
+
+    let chunks = await rig.finish()
+    #expect(count(of: callLevel, in: chunks) == 0)
+}

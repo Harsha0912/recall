@@ -956,6 +956,10 @@ What we could establish about Accessibility and other Spaces: Apple's documentat
 
 "silenced: a browser window is private, blocked or not read" did not tell you what to fix. `AudioPrivacySurvey` now returns an `AudioDoubt`: Accessibility not granted, a private window, a blocked site, a window that could not be read, or a window list that could not be read. The first four name the browser by its app name (`SCRunningApplication.applicationName`), never a window title or an address. When several windows are in doubt, the status shows the one with the clearest fix: a private window first, then a blocked site, then missing Accessibility, then an unread window.
 
+### 2026-11-30: Audio heard while the filter hears nothing is dropped
+
+A survey that kept the "hear nothing" filter used to release the held audio like any other survey, trusting the empty filter to have delivered silence. Now `SystemAudioInput` holds nothing while its filter is `.hearingNothing`, and a survey that ends with that filter drops what is held instead of releasing it. If ScreenCaptureKit ever lets sound through an empty filter, it never reaches a transcript.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".
