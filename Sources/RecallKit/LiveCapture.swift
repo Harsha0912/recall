@@ -45,10 +45,18 @@ extension CaptureContext {
     /// database in the data folder, and the Keychain for both keys.
     public static func live(config: RecallConfig) throws -> CaptureContext {
         let keyStore = KeychainKeyStore()
+        let database = try RecallDatabase.open(in: config.dataDirectory, keyStore: keyStore)
+        // Clear files a crash or a failed delete left behind, off the
+        // launch path. It needs no key and skips anything recent.
+        let sweep = MediaSweep(
+            database: database,
+            mediaFolder: MediaFolder(dataDirectory: config.dataDirectory)
+        )
+        DispatchQueue.global(qos: .utility).async { _ = try? sweep.run() }
         return CaptureContext(
             config: config,
             hardware: HardwareTier.current(),
-            database: try RecallDatabase.open(in: config.dataDirectory, keyStore: keyStore),
+            database: database,
             mediaFiles: LazyMediaFiles(dataDirectory: config.dataDirectory, keyStore: keyStore)
         )
     }

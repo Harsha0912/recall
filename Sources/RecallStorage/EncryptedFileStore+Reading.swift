@@ -52,13 +52,19 @@ extension EncryptedFileStore {
     /// The file is 0600 in a 0700 folder under the system temp folder and
     /// keeps the original extension (such as `.mov`). The caller must delete
     /// it when playback ends, because it holds the plain media.
+    ///
+    /// A crash can leave such a file behind; `MediaSweep` removes old ones.
     public func decryptToTemporaryFile(_ relativePath: String) throws -> URL {
-        let folderURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recall-playback", isDirectory: true)
+        let folderURL = Self.playbackFolder
         try FileManager.default.createDirectory(
             at: folderURL,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
+        )
+        // An older folder may have looser permissions, so tighten it each time.
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: folderURL.path
         )
         let plainExtension = Self.plainExtension(of: relativePath)
         let outputURL = folderURL.appendingPathComponent("\(UUID().uuidString).\(plainExtension)")
@@ -71,6 +77,12 @@ extension EncryptedFileStore {
             throw error
         }
         return outputURL
+    }
+
+    /// Where plain playback copies go: `recall-playback` in the temp folder.
+    public static var playbackFolder: URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-playback", isDirectory: true)
     }
 
     /// `media/audio/2026-11-28/ID.m4a.enc` gives `m4a`.

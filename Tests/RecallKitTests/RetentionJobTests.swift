@@ -187,3 +187,24 @@ private struct RetentionFixture {
     let size = try FileManager.default.attributesOfItem(atPath: wal.path)[.size] as? NSNumber
     #expect(size?.intValue == 0)
 }
+
+@Test func retentionAlsoSweepsOldMediaFilesWithNoRow() throws {
+    let fixture = try RetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let path = try fixture.files.write(
+        Data("orphan".utf8),
+        kind: .audio,
+        startedAt: fixture.now,
+        fileExtension: "m4a"
+    )
+    let url = fixture.folder.appendingPathComponent(path)
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date().addingTimeInterval(-3_600)],
+        ofItemAtPath: url.path
+    )
+
+    let report = try fixture.job().run(now: fixture.now)
+
+    #expect(!fixture.exists(path))
+    #expect(report.sweptFiles == 1)
+}

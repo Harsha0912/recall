@@ -61,6 +61,7 @@ public struct RetentionJob: Sendable {
             // Retention deletes no text, so only the WAL needs clearing.
             _ = try? database.purgeDeletedContent(textDeleted: false)
             deleteFiles(of: &report)
+            sweepLeftovers(into: &report)
         }
         return report
     }
@@ -94,6 +95,18 @@ public struct RetentionJob: Sendable {
             } catch {
                 report.fileErrors.append("\(file): \(error)")
             }
+        }
+    }
+
+    /// Removes old files that no row points at. Its file clock is the real
+    /// one, not `now`, because it compares against file change times.
+    private func sweepLeftovers(into report: inout RetentionReport) {
+        do {
+            let sweep = try MediaSweep(database: database, mediaFolder: mediaFolder).run()
+            report.sweptFiles = sweep.removed
+            report.fileErrors += sweep.errors
+        } catch {
+            report.fileErrors.append("sweep: \(error)")
         }
     }
 
