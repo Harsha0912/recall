@@ -35,14 +35,79 @@ swift run recall --help
 swift run RecallApp
 ```
 
-## Pick a good first issue
+## Pick an issue
 
-1. Open the [issues labeled `good first issue`](https://github.com/Harsha0912/recall/labels/good%20first%20issue).
+1. Open the [issues labeled `good first issue`](https://github.com/Harsha0912/recall/labels/good%20first%20issue). Once you know the code, you can pick any open issue.
 2. Pick one nobody is assigned to, and assign yourself so we do not both do it.
 3. If anything in the issue is unclear, ask in a comment before you write code.
-4. Make a branch named after the issue, for example `fix-12-exclusion-case`.
+4. If the issue has a task list, pick one unticked item. That item is your whole PR.
 
 Good first issues touch one module, come with a test to write, and have a clear "done".
+
+## Make a branch
+
+Start from an up-to-date `main`:
+
+```sh
+git switch main
+git pull
+git switch -c fix-12-exclusion-case
+```
+
+Name the branch so the other person can guess what is in it without opening it:
+
+- For an issue, use a short verb, the issue number and a few words: `fix-14-sendgrid-npm-redaction`, `docs-12-contributing-guide`, `add-40-pause-shortcut`.
+- For a bigger piece of work with no single issue, a short topic is fine: `install`, `search-ui`, `audio-capture`.
+- Lowercase words joined by hyphens. No spaces and no people's names.
+
+If your work needs code from another open PR, branch from that PR's branch instead of `main` (see "How we split the work" above).
+
+## Commit
+
+Commit in small steps that each leave the build working. A reviewer reads the commits one by one, so each one should make sense on its own.
+
+Write the first line of the message like this:
+
+- Say what the commit does, as an instruction: "Add", "Fix", "Show", "Match", "Document".
+- Start with a capital letter and leave off the full stop.
+- Keep it short, ideally under 70 characters.
+- Use plain words a user could follow. No `feat:` or `fix:` prefixes, no emoji.
+
+Real examples from this repo:
+
+```text
+Redact SendGrid API keys and npm tokens
+Search punctuated words as phrases so github.com finds github.com
+Wait up to 5 s for a locked database and keep the capture loop running
+```
+
+Before each commit, run build, lint and tests (see "Run it locally").
+
+Then add your changed files and commit:
+
+```sh
+git add CONTRIBUTING.md
+git commit -m "Fix typo in the install steps"
+```
+
+If the reason for the change is not obvious, leave out `-m`. Git then opens an editor. Write the first line, leave a blank line, and add a short body that says why. Save and close the editor to finish the commit.
+
+## Open a pull request
+
+1. Push your branch. `HEAD` means the branch you are on, so you do not have to type its name:
+
+   ```sh
+   git push -u origin HEAD
+   ```
+
+2. GitHub prints a link. Open it, or go to the repo page and click **Compare & pull request**.
+3. Check the base branch. It is `main`, unless you branched from another PR's branch.
+4. Give the PR a title in the same style as a commit's first line, for example "Redact SendGrid API keys and npm tokens".
+5. Fill in the template (see the next section) and tick the checklist items that are true. In **Why**, write `Closes #12` only if the PR finishes the whole issue. If it does one item of an issue's task list, write `Part of #12` instead, and tick that item in the issue after the merge.
+6. Ask the other person to review: click **Reviewers** on the right and pick them.
+7. Wait for CI. If a check goes red, click **Details**, fix the problem on the same branch and push again. The PR updates by itself.
+8. Answer every review comment, either with a change or a reply. Push fixes as new commits so the reviewer can see what changed.
+9. After approval and green CI, click **Merge pull request** and then **Delete branch**.
 
 ## Write a good PR description
 
