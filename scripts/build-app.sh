@@ -53,13 +53,22 @@ cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 # -R keeps the framework's internal symlinks (Versions/Current and friends).
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
 
-# SwiftPM resource bundles. The code SwiftPM generates looks for them at
-# Recall.app/<name>.bundle or in .build, never in Contents/Resources, and a
-# file at the bundle root breaks the signature. The ones we get today are not
-# read at run time: swift-crypto's holds only a privacy manifest, and
-# swift-transformers' holds fallback tokenizer settings that the pinned
-# embedding models never need (they ship their own tokenizer_config.json).
-# A new bundle stops the build so someone checks whether the app needs it.
+# SwiftPM resource bundles are left out of the app on purpose.
+#
+# The code SwiftPM generates looks for a bundle at Recall.app/<name>.bundle,
+# then at the absolute .build path of the machine that built it, and stops
+# the program if neither exists. It never looks in Contents/Resources, and a
+# file at the bundle root breaks the signature, so there is nowhere to put
+# one. The two we get today are never read at run time:
+#   - swift-crypto's holds only a privacy manifest. No code loads it.
+#   - swift-transformers' holds fallback tokenizer settings, read only when a
+#     model's tokenizer_config.json has no tokenizer_class. Both pinned
+#     embedding models have one, and EmbeddingModel+Catalog.swift pins those
+#     files by SHA-256, so the fallback cannot run.
+# Tested by running a copy of Recall.app from a temp folder with these
+# bundles moved out of .build: the app indexed with bge-small and transcribed
+# with FluidAudio (DECISIONS.md, "Integration"). A new bundle stops the build
+# so someone checks whether the app reads it.
 for bundle in "$BIN"/*.bundle; do
     [[ -e "$bundle" ]] || continue
     case "$(basename "$bundle")" in
