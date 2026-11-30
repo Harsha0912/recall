@@ -8,7 +8,10 @@ struct IndexCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "index",
         abstract: "Show or build the meaning search index.",
-        subcommands: [IndexStatusCommand.self, IndexRunCommand.self]
+        subcommands: [
+            IndexStatusCommand.self, IndexRunCommand.self, IndexRetryFailedCommand.self,
+            IndexWorkerCommand.self,
+        ]
     )
 
     /// How many rows have vectors, how many wait, and which model.
@@ -33,11 +36,9 @@ struct IndexCommand: AsyncParsableCommand {
                 return
             }
             let counts = try database.embeddings.counts(model: setup.model.id)
-            print("Screen text: \(counts.indexedMoments) indexed, \(counts.pendingMoments) waiting")
-            print(
-                "Transcripts: \(counts.indexedTranscripts) indexed, "
-                    + "\(counts.pendingTranscripts) waiting"
-            )
+            for line in IndexStatusLines.lines(for: counts) {
+                print(line)
+            }
         }
     }
 
@@ -73,6 +74,9 @@ struct IndexCommand: AsyncParsableCommand {
             let seconds = Date().timeIntervalSince(started)
             print("Indexed \(embedded) rows in \(String(format: "%.1f", seconds)) s.")
             let counts = try database.embeddings.counts(model: setup.model.id)
+            if counts.failedTotal > 0 {
+                print(IndexStatusLines.failedNote(counts.failedTotal))
+            }
             if counts.pendingTotal > 0 {
                 print(
                     "\(counts.pendingTotal) rows still wait: they changed in the last "

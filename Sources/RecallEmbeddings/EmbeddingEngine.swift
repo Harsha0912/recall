@@ -1,7 +1,7 @@
 /// Whether a text is something a person typed into search or something we
 /// saved. Some models want a different prefix on each side, so the engine
 /// needs to know.
-public enum EmbeddingPurpose: Sendable {
+public enum EmbeddingPurpose: String, Codable, Sendable {
     case query
     case document
 }

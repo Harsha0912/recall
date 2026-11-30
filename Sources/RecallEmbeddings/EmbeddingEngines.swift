@@ -7,6 +7,11 @@ import RecallCore
 /// `installedEngine(for:folder:)`, which never downloads, so a search is
 /// never slowed by a 134 MB download.
 public enum EmbeddingEngines {
+    public static var isSupported: Bool {
+        guard #available(macOS 15.0, *) else { return false }
+        return true
+    }
+
     /// The tier's engine, downloading its model when first prepared. Nil on
     /// macOS 14, where the library's `MLTensor` does not exist.
     public static func engine(for tier: HardwareTier, folder: ModelFolder) -> (any EmbeddingEngine)?
