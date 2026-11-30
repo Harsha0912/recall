@@ -26,6 +26,7 @@ public actor EmbeddingIndexer: CaptureSource {
     private let battery: BatteryCheck
     private let batchSize: Int
     private let idleSleep: Duration
+    private let modelRetry: Duration
     private var task: Task<Void, Never>?
     private var lastLine = "starting"
 
@@ -34,14 +35,18 @@ public actor EmbeddingIndexer: CaptureSource {
     ///     `unavailableReason` as its status.
     ///   - batchSize: Rows per round. Small rounds keep each database write
     ///     short, so screen capture never waits long for the connection.
+    ///   - modelRetry: The first wait after the model failed to load (for
+    ///     example offline at login). It doubles each time, up to 30 minutes.
     public init(
         database: RecallDatabase,
         engine: (any EmbeddingEngine)?,
         unavailableReason: String = "no embedding engine",
         battery: BatteryCheck = .live,
         batchSize: Int = 16,
-        idleSleep: Duration = .seconds(30)
+        idleSleep: Duration = .seconds(30),
+        modelRetry: Duration = .seconds(60)
     ) {
+        self.modelRetry = modelRetry
         self.database = database
         self.engine = engine
         self.unavailableReason = unavailableReason
@@ -100,14 +105,7 @@ public actor EmbeddingIndexer: CaptureSource {
     }
 
     private func runLoop(engine: any EmbeddingEngine) async {
-        do {
-            lastLine = "loading \(engine.modelID)"
-            try await engine.prepare()
-            try database.embeddings.deleteVectors(notFrom: engine.modelID)
-        } catch {
-            lastLine = "error: \(error)"
-            return
-        }
+        guard await loadModel(engine) else { return }
         while !Task.isCancelled {
             if battery.shouldWait {
                 lastLine = "waiting: on battery below \(Int(BatteryCheck.threshold * 100))%"
@@ -125,6 +123,25 @@ public actor EmbeddingIndexer: CaptureSource {
                 try? await Task.sleep(for: idleSleep)
             }
         }
+    }
+
+    /// Loads the model, trying again after a failure with a wait that
+    /// doubles each time, up to 30 minutes. Returns false when cancelled.
+    private func loadModel(_ engine: any EmbeddingEngine) async -> Bool {
+        var wait = modelRetry
+        while !Task.isCancelled {
+            do {
+                lastLine = "loading \(engine.modelID)"
+                try await engine.prepare()
+                try database.embeddings.deleteVectors(notFrom: engine.modelID)
+                return true
+            } catch {
+                lastLine = "waiting for the model (\(error)), trying again in \(wait)"
+                try? await Task.sleep(for: wait)
+                wait = min(wait * 2, .seconds(30 * 60))
+            }
+        }
+        return false
     }
 
     /// One round: embeds up to `batchSize` moments and as many transcript
