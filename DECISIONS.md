@@ -952,6 +952,10 @@ A review of PR 32 found two ways the sound rule fired in ordinary use. Two brows
 
 What we could establish about Accessibility and other Spaces: Apple's documentation for `kAXWindowsAttribute` says nothing about Spaces. Window managers that need every window (Hammerspoon, AltTab) document that the public API lists only windows on the current Space plus minimized ones, and reach other Spaces through private calls Recall will not use. A silent probe on this Mac (counts only) could not check it: the screen was locked, and while it is locked every app, not only Chrome, answered the windows request with copies of its own application element (`CFEqual` to it, no position, no size, no minimized flag), and the system-wide focused-application request failed with `kAXErrorCannotComplete`. `AXManualAccessibility` was unsupported at that moment and `AXEnhancedUserInterface` was already on, set by another assistive app. That fits the earlier terminal probe that got application elements back from Chrome, which may also have run with the screen locked. Whether an unlocked Chrome lists windows on other Spaces is still unknown, and the code works either way: listed windows are read, unlisted ones fail closed.
 
+### 2026-11-30: The silenced status says why
+
+"silenced: a browser window is private, blocked or not read" did not tell you what to fix. `AudioPrivacySurvey` now returns an `AudioDoubt`: Accessibility not granted, a private window, a blocked site, a window that could not be read, or a window list that could not be read. The first four name the browser by its app name (`SCRunningApplication.applicationName`), never a window title or an address. When several windows are in doubt, the status shows the one with the clearest fix: a private window first, then a blocked site, then missing Accessibility, then an unread window.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

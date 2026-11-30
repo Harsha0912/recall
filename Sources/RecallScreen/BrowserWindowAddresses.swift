@@ -12,7 +12,10 @@ struct BrowserWindowAddresses: Sendable {
     func reads(windows: [ScreenWindow], browserPIDs: Set<Int32>) -> BrowserWindowReads {
         let browserWindows = windows.filter { browserPIDs.contains($0.processID) }
         guard AccessibilityReader.isTrusted else {
-            return BrowserWindowReads(unreadable: Set(browserWindows.map(\.windowID)))
+            return BrowserWindowReads(
+                unreadable: Set(browserWindows.map(\.windowID)),
+                trusted: false
+            )
         }
         let deadline = ContinuousClock.now + budget
         return Self.reads(
@@ -91,6 +94,7 @@ enum WindowRead: Equatable, Sendable {
 struct BrowserWindowReads: Equatable, Sendable {
     var addresses: [UInt32: String] = [:]
     var unreadable: Set<UInt32> = []
+    var trusted = true
 }
 
 protocol WindowAddressSource {

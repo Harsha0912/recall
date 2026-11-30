@@ -65,10 +65,12 @@ public struct CaptureFilterPlan: Equatable, Sendable {
 public struct ScreenApp: Equatable, Sendable {
     public var processID: Int32
     public var bundleID: String
+    public var name: String
 
-    public init(processID: Int32, bundleID: String) {
+    public init(processID: Int32, bundleID: String, name: String = "") {
         self.processID = processID
         self.bundleID = bundleID
+        self.name = name
     }
 }
 

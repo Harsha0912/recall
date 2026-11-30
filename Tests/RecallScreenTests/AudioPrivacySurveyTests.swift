@@ -6,13 +6,14 @@ import Testing
 
 private let apps = [
     ScreenApp(processID: 10, bundleID: "com.apple.Notes"),
-    ScreenApp(processID: 12, bundleID: "com.google.Chrome"),
+    ScreenApp(processID: 12, bundleID: "com.google.Chrome", name: "Google Chrome"),
 ]
 
 private func privacy(
     chromeWindows: [ScreenWindow],
     urls: [UInt32: String],
-    unreadable: Set<UInt32> = []
+    unreadable: Set<UInt32> = [],
+    trusted: Bool = true
 ) -> AudioPrivacy {
     var exclusions = ExclusionList.defaults
     exclusions.bundleIDs.insert("com.example.Telehealth")
@@ -21,7 +22,7 @@ private func privacy(
     return AudioPrivacySurvey.privacy(
         apps: apps,
         windows: windows,
-        reads: BrowserWindowReads(addresses: urls, unreadable: unreadable),
+        reads: BrowserWindowReads(addresses: urls, unreadable: unreadable, trusted: trusted),
         exclusions: exclusions
     )
 }
@@ -104,5 +105,29 @@ private let normalFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
     #expect(
         !privacy(chromeWindows: [docs, tooltip, raised], urls: [2: "https://docs.example.com"])
             .browserInDoubt
+    )
+}
+
+@Test func theSilenceSaysWhyAndNamesTheAppButNeverTheTitleOrAddress() {
+    let incognito = privacy(
+        chromeWindows: [ScreenWindow(windowID: 3, processID: 12, title: "New Incognito Tab")],
+        urls: [:]
+    )
+    #expect(incognito.doubt?.reason == "a private window in Google Chrome")
+    let blocked = privacy(
+        chromeWindows: [ScreenWindow(windowID: 3, processID: 12, title: "Account")],
+        urls: [3: "https://bank.example.com/home"]
+    )
+    #expect(blocked.doubt?.reason == "a blocked site in Google Chrome")
+    let unread = privacy(chromeWindows: [docs], urls: [:], unreadable: [2])
+    #expect(unread.doubt?.reason == "a Google Chrome window that could not be read")
+    let untrusted = privacy(chromeWindows: [docs], urls: [:], unreadable: [2], trusted: false)
+    #expect(untrusted.doubt?.reason == "Accessibility is not granted")
+    for reason in [incognito, blocked, unread, untrusted].compactMap(\.doubt?.reason) {
+        #expect(!reason.contains("Incognito") && !reason.contains("Account"))
+        #expect(!reason.contains("bank") && !reason.contains("Docs"))
+    }
+    #expect(
+        privacy(chromeWindows: [docs], urls: [2: "https://docs.example.com"]).doubt == nil
     )
 }
