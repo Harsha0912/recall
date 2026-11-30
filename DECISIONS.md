@@ -358,3 +358,9 @@ Issues #11 and #18 ask for real CPU, memory, battery and disk numbers for the RE
 - **Default interval 10 s.** Every sample runs `pmset` twice, `ioreg` twice, `du` and `pgrep`. At 10 s that costs well under 1% of one core, measured and printed in every summary, against a 10% target for the app.
 - **Nearest-rank p95, time-weighted average.** The average equals total CPU seconds over total time even if a sample runs late. Nearest-rank is the simplest percentile to check by hand.
 - **CI runs the math test only.** It reads a made-up run with hand-worked answers and takes under a second. The live sampler test starts busy processes for about 30 seconds, so it runs only with `--self-test`.
+
+# Terminal output
+
+## 2026-11-30: `recall search` strips control and bidi characters
+
+Window titles, URLs and screen text come from other apps, so a web page title can hold `ESC [ 2 J` or an OSC sequence that clears the terminal or renames its window. `TerminalText.clean` removes C0 and C1 controls, DEL and the bidi marks, embeddings, overrides and isolates before text output prints them. Tabs and line breaks become a space so words stay apart. Characters are removed rather than shown as `\u{1B}`, because the text is for reading and the visible leftovers (`[31m`) are harmless. JSON output is not cleaned: it is for scripts, which should get the text as captured, and the encoder escapes ESC. It does not escape C1 controls or bidi marks, so a script that prints JSON fields to a terminal should clean them itself.
