@@ -1030,3 +1030,30 @@ Three findings had the same shape: a file nothing points at and nothing removes 
 ### 2026-11-29: Server token writes and slow handlers
 
 Every token write uses its own temp file name, and first creation links the file into place, which keeps a token another process saved first. Rotation still renames over the old one. The 10 s connection deadline now covers reading the request only; the handler gets 120 s and answers 503 after that, so a first search that waits on the embedding model is no longer cut off with 408 while it keeps running.
+
+## Reasons that used to be code comments
+
+### 2026-11-30: Why these pieces are shaped the way they are
+
+The comment strip moved these reasons out of the code. ARCHITECTURE.md, "Details that used to be code comments", has the matching facts about how things work.
+
+- **Separate database and media keys.** A bug in the media file code can never weaken the database, and the other way round.
+- **1 MiB media chunks.** At that size the 28 bytes of nonce and tag per chunk do not matter, and memory use stays flat.
+- **Retention deletes video first.** Video is by far the largest data Recall keeps. The text moments its frames pointed at stay, because they are small and are what search reads.
+- **Frame rows alone are not a delete.** Deleting `frames` rows leaves the pixels in the video file, which is why "delete the last N minutes" deletes whole segments.
+- **A deleted database stops the recorders without saving.** A normal stop saves buffers, which would write into the deleted file and make the deleted data folder again, so the app drops what the recorders hold first.
+- **A delete clears the merge state.** `CapturePipeline` keeps the last moment and its unredacted snapshot to merge growing text. After a delete it forgets both, so a deleted moment is never updated again and its unredacted text leaves memory.
+- **Password managers are excluded as whole apps.** Their windows are full of secrets, and the redactor cannot be trusted to catch all of them.
+- **A bad redaction regex stops the program.** It is a bug in our code, and skipping the rule would let secrets through.
+- **The entropy threshold is 3.5 bits per character.** English words score about 2 to 3 and random base64 above 4.
+- **A broken `config.json` stops Recall.** Falling back to the defaults would drop exclusions the user relies on.
+- **The data folder is `~/Recall`.** A plain folder in the home directory is easy to find, back up or delete.
+- **`ScreenSnapshot` and `Moment` are separate types.** Exclusion and redaction must happen before a snapshot becomes a saved moment, and two types make that order hard to skip.
+- **Change detection on a 160 by 90 thumbnail.** Comparing two full 5K frames would cost more than encoding them.
+- **The recorder keeps only the newest 2 frames in its queue.** When saving falls behind, old frames are dropped instead of holding ScreenCaptureKit's buffers.
+- **Save before sleep.** Devices stop during sleep, and a chunk that spanned a night would also carry wrong times.
+- **The sound threshold is RMS 0.01, about -40 dBFS.** Quiet speech is louder, and a quiet room on a laptop microphone usually sits around -50 to -60 dB.
+- **Speech stretches are capped at 10 minutes.** bench/ measured the offline diarizer on 10-minute recordings.
+- **RRF uses k = 60.** The value comes from Cormack, Clarke and Büttcher (2009). A larger k flattens the difference between ranks.
+- **Dependencies.** SQLCipher comes as a prebuilt framework, so nobody installs it with Homebrew. FluidAudio is pinned to the version bench/ measured with only the Diarizer trait, which leaves out text to speech and a prebuilt text normalizer, and only `RecallAudio/Engines` imports it. Embedding models download on first use, never at build time. `RecallKeychain` is its own module so storage code and its tests cannot reach the Keychain by accident.
+- **CI runs on every pull request, whatever its base.** Stacked pull requests get checked too. A new push to the same branch cancels the run still going.

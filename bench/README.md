@@ -426,3 +426,15 @@ Everything the picks use allows commercial use. CC-BY-4.0 needs attribution, so 
 
 - **Moonshine.** Its models are built for short segments, so a 10 minute file needs a separate voice activity detection and chunking step. That is more code than the other engines need, and Parakeet through FluidAudio already covers the small-memory case.
 - **Distil-Whisper.** WhisperKit publishes a distil-large-v3 turbo model. It is a large model, so it would not help the light tier, and large-v3-turbo already covers the heavy tier.
+
+## Notes from the scripts
+
+- The chunked Swift tool pins FluidAudio v0.18.3 and WhisperKit v1.1.1, the version behind Homebrew's whisperkit-cli. A chunk an engine fails on counts as no text, and the reason is printed, so a run full of errors does not pass for a run full of silence.
+- Network and launcher time stay out of the timings. parakeet-mlx runs with Hugging Face offline after the first download and is called from `.venv` directly, not through `uv run`. WhisperKit gets the model folder on disk, or its CLI checks Hugging Face on every run.
+- `--skip-special-tokens` keeps WhisperKit's timestamp tokens out of the text. whisper.cpp's `-otxt` writes plain text even with timestamps on.
+- The k2-fsa release tag really is spelled `speaker-recongition-models` upstream. Do not fix it.
+- `measure.py` drops its first sample, which is always 0.
+- The AMI windows start at 2:00, because the first two minutes are mostly people settling in. The 10 s clip is only for the warm-up run.
+- `prepare_data.py` sorts reference words by start time with a stable sort, so words that start together keep speaker order. Downloads retry on every curl error, resume with `--continue-at -`, and are renamed into place only when complete.
+- `score_der.py` scores from the clip start to the last turn in either file and says so, so pyannote does not guess the region or warn.
+- `run_all.sh` keeps going if one half fails, so the other table is still written. Smoke mode runs every diarizer, since all are small. parakeet-mlx is in its own uv group so the scoring tools stay small, but `run_asr.sh` installs it by default.

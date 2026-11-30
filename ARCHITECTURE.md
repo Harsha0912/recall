@@ -166,9 +166,9 @@ build/Recall.app/Contents/
   Frameworks/SQLCipher.framework
 ```
 
-SQLCipher is a dynamic framework, so the script adds `@executable_path/../Frameworks` to both binaries' search paths with `install_name_tool`. Then it signs from the inside out: framework, CLI, app. With a real certificate it turns on the hardened runtime too. The top of the script explains why signing decides whether permissions survive a rebuild.
+SQLCipher is a dynamic framework, so the script adds `@executable_path/../Frameworks` to both binaries' search paths with `install_name_tool`. Then it signs from the inside out: framework, CLI, app. With a real certificate it turns on the hardened runtime too. "Signing and the app bundle" below explains why signing decides whether permissions survive a rebuild.
 
-SwiftPM also builds two resource bundles, one for swift-crypto and one for swift-transformers. The app ships neither, because nothing reads them at run time, and the script stops when a new one appears so someone checks. The comment above that loop in the script says why, and DECISIONS.md says how it was tested.
+SwiftPM also builds two resource bundles, one for swift-crypto and one for swift-transformers. The app ships neither, because nothing reads them at run time, and the script stops when a new one appears so someone checks. DECISIONS.md says why and how it was tested.
 
 ## How the recorders run together
 
@@ -468,3 +468,107 @@ DECISIONS.md has the why for each of these.
 - **System audio.** `SystemAudioInput` leaves out the apps `SystemAudioPrivacy` names, and hears nothing (`AudioSilence.everything`) while a browser window is in doubt or an excluded app runs without a window. A normal browser window is in doubt unless it was read as an allowed site (`ScreenWindow.isNormal`). `AudioPrivacySurvey` in RecallScreen makes that call with the same window checks as the video. `HeldSystemAudio` keeps system audio in memory until a survey that started after it clears it, and drops it when a survey tightens the filter. `ScreenCaptureAudioSource` owns the `SCStream`, so tests use a fake source.
 - **Pause and transcription.** `ChunkQueue.dropWaiting` asks the handler, in turn, to drop its waiting work (`AudioChunkHandler.discardWaiting`) and deletes those clips with `AudioSegmentSaver.delete(segmentIDs:)`.
 - **Housekeeping.** `DatabaseFileWatch` notices a deleted `recall.db`. `EmbeddingIndexer` retries a failed model load.
+
+## Details that used to be code comments
+
+The code has no comments. These are the facts the comments held that names and tests do not show. DECISIONS.md has the reasons, under "Reasons that used to be code comments".
+
+### Signing and the app bundle
+
+- `scripts/build-app.sh` builds `build/Recall.app` with the menu bar app, the `recall` command and the SQLCipher framework they both load. The CLI sits next to the app binary, so both share one rpath and one signing setup. `cp -R` keeps the framework's internal symlinks (`Versions/Current` and the rest).
+- macOS recognises a program by its code signature, not its path. The Accessibility switch and the Keychain item's access list both name the signature. With a certificate the signature is "this identifier, signed by this certificate", which survives rebuilds. With ad hoc signing it is a hash of the exact binary, so every rebuild looks like a new program: the Keychain asks for the password again and the Accessibility switch stops working.
+- The app and the CLI get the same certificate and the same identifier, so the Keychain treats them as one program and neither one prompts when it reads a key the other made. See "Two programs, one Keychain item".
+- The script uses the first "Apple Development" identity in the login keychain (Xcode makes one when you sign in with an Apple ID in Xcode, Settings, Accounts). `RECALL_SIGN_IDENTITY` picks another by name or SHA-1 hash, and `-` forces ad hoc signing. It reads the hash from `security find-identity`, so the certificate's name never reaches a log.
+- Signing goes from the inside out: framework, then CLI, then the bundle, whose signature covers everything inside it. Extended attributes such as a quarantine flag make `codesign` fail, so the script clears them first. The app and the CLI both get `scripts/Recall.entitlements`, which claims `com.apple.security.device.audio-input`: the hardened runtime blocks the microphone without it, even when the Microphone switch is on.
+- With a certificate the hardened runtime is on. It only loads libraries signed by the same team, which is why the SQLCipher framework is re-signed with our certificate. Ad hoc signatures have no team, so ad hoc builds leave it off.
+- `scripts/install.sh` replaces the app in place. macOS ties the Accessibility, Screen Recording and Microphone switches and the Keychain access list to the bundle ID (`io.github.harsha0912.recall`) and the certificate, not the file, so a newer build signed with the same certificate keeps every grant. It copies next to the old app and then swaps, so a failed copy never leaves a half-installed app. Only the copy at the install path counts; a Recall running from `build/` is left alone.
+- `scripts/lib/app-process.sh` finds, quits and opens the app by path and process ID, never by bundle ID. `ps` may show a path under `/var` as `/private/var`, so its pattern matches both. Quitting uses `NSRunningApplication.terminate`, like the Quit menu item, so the app finishes its files, and falls back to SIGTERM after 15 seconds. Opening passes `RECALL_DATA_DIR` and `RECALL_KEYCHAIN_SERVICE` on, because `open` does not hand the shell's environment to the app.
+- `scripts/uninstall.sh` removes the login item before the app, because the bundled `recall` does that. It removes the `recall` link only when it points into the app it removed. Without `--delete-data` or `--keep-data` it asks in a terminal and keeps the data when nobody can answer. With `RECALL_DATA_DIR` alone, the keys still belong to `~/Recall` too, because the app uses one Keychain service for every data folder.
+
+### Storage
+
+- Media file layout: a header of `RCLM`, a version byte, the chunk size (4 bytes) and a 16-byte file ID, then chunks of nonce (12 bytes), ciphertext and tag (16 bytes). The last chunk may be shorter, and an empty file has one empty last chunk. A header chunk size above 16 MiB is refused, so a damaged header cannot make Recall allocate gigabytes. The writer reads one piece ahead so it knows which chunk to seal as the last.
+- `forEachChunk` can throw after it has handed out some chunks (damaged, cut short, wrong key). Treat everything already handed out as untrusted then.
+- A playback copy keeps the original extension, because AVFoundation needs a plain file of the right type. The playback folder is set back to 0700 on every use, because an older folder may be looser. The app uses `$TMPDIR/recall-playback`; tests give each store its own folder.
+- `MediaFolder` refuses a stored path that is absolute or has a `..` part, so a damaged or hostile row can never make Recall read or delete a file outside `media/`. Day folders use local time.
+- The media key is made under `ProcessLock.keyCreation` like the database key, and a missing key next to existing media files is an error (`keyMissingForExistingMedia`). A failed open of the lazy media store is not remembered, so the next call tries the Keychain again.
+- SQLCipher does not check the key at `PRAGMA key`. A wrong key shows up as "file is not a database" on the first read, which Recall reports as `StorageError.wrongKey`.
+- SQLite makes `-wal` and `-shm` with the main file's permissions, so `recall.db` is set to 0600 before the first write, and that makes all three 0600. An existing data folder is set back to 0700 on open.
+- The connection lock also keeps "run a statement, then read `sqlite3_changes` or the last row ID" from mixing with another thread's statement. It is recursive so a transaction body can call store methods.
+- `ProcessLock` blocks in `flock`, so it runs on a plain thread, never in a Swift task. It retries after EINTR. The lock file is 0600 in a 0700 folder. The two lock files are `recall.db-keys.lock` (making a key) and `recall.db-schema.lock` (opening and migrating).
+- Schema steps are append-only. Never edit an old step, because people have files made by it.
+- SQLite treats a negative LIMIT as no limit, so the range queries bind -1 when there is none.
+- `frame(nearest:)` runs one indexed lookup on each side of the time instead of sorting every frame. Meaning search filters run in SQL while vectors stream past one by one; for transcripts the time filter applies to the segment start.
+- `purgeVideo` deletes rows in one transaction, then files. A file that cannot be removed has no row left, so nothing shows it and `MediaSweep` removes it later. `deleteRecords` counts frames before and after, because they go by cascade.
+- An empty `RECALL_KEYCHAIN_SERVICE` counts as unset. Deleting a Keychain key makes the data unreadable for good, so only uninstall does it, together with the data.
+
+### Audio
+
+- `AVAudioFile` finishes its file only when the object is released, and macOS 14 has no `close()`, so `AACFileWriter` writes inside an autorelease pool. AAC at 24 kbps is about 180 KB a minute against 3.8 MB of raw 16 kHz floats.
+- If the `audio_segments` row cannot be saved after the encrypted file is written, the saver deletes that file at once. Pause deletes rows first, then files; a failure is logged, and the catch-up skips those segments for the rest of the session.
+- `MicrophoneInput` puts every `AVAudioEngine` change under one recursive lock: the engine is not thread-safe, and macOS can post a configuration change from inside `start()`. The tap takes 4,096-frame buffers, about one every 85 ms.
+- `AudioResampler` feeds `AVAudioConverter` one buffer at a time and answers "no data now", not "end of stream", so the converter keeps its filter state and the joins are clean. That needs one converter per input format, used by one thread at a time, in order. It mixes every channel to mono by averaging. The converter holds back a few milliseconds, so output is a little short until the next buffer.
+- A stream that stops and keeps its chunk first waits for the audio already received to reach the chunker, then saves. A discard cancels that wait. A session counter ignores late audio from an older start, and `discardedUntil` drops device buffers that started before a delete. A busy flag keeps a start and a stop from overlapping; a stream switched back on while stopping restarts.
+- On quit the recorder gives the transcription queue at most 5 s (`quitWait`). What is not transcribed by then stays saved for the catch-up. The CLI and tests wait for everything.
+- Pause drops queued and on-disk chunks but keeps open stretches, so audio already transcribed still gets its offline speaker pass. A delete drops the stretches too. A failed offline relabel keeps the live names.
+- The catch-up stops when the model or the database fails and starts again with the next live chunk. A segment whose file is missing or damaged, or that had sound but gave no text, is skipped for the session and tried again at the next launch.
+- Parakeet refuses audio shorter than one second; Recall treats it as silence. The diarizer is skipped when the engine heard nothing. The status line counts pending clips up to 1,000.
+- FluidAudio's `SpeakerManager` keeps voice fingerprints while the diarizer lives, which is how a voice keeps its ID across chunks. Each stream has its own live diarizer, so mic voices and call voices are never matched. The live diarizer is pyannote segmentation in 10 s windows plus WeSpeaker embeddings; the offline one adds VBx clustering. Loaders re-check "already loaded?" after a download, because an actor lets another call in meanwhile.
+- With no diarizer ID, a mic segment is still "Me" and a system segment stays unknown. Ties break by ID so results are deterministic. Segments are cut short (0.6 s pause, sentence end, 15 s) because each gets one speaker.
+- An excluded app's helper processes are left out with it when their parent app is excluded. The "excluded app runs with no window" check matches exact bundle IDs only, or a browser's windowless helpers would silence everything. The silence decision is asked at start, every 2 s and when an app launches; `recall audio record` asks the same survey.
+- Audio code logs to `io.github.harsha0912.recall` and never logs samples or transcripts.
+
+### Screen
+
+- ScreenCaptureKit's survey includes windows on other Spaces, so a private window is left out before it is moved onto the screen. ScreenCaptureKit and Accessibility both give window frames in screen points from the top left of the main display, which is why they can be matched by place and size. Window titles from `CGWindowList` need Screen Recording, which the visual record has.
+- A browser window counts as normal for the sound rule when it is on layer 0 and at least 100 by 100 points (`ScreenWindow.isNormal`). Tooltips and other helper windows are smaller or on a higher layer.
+- When the address bar is the source, `https://` is added if `://` is missing, and text with a space is refused. `AXURL` and `AXDocument` return CFURL values. The Accessibility prompt key is written as the string `AXTrustedCheckOptionPrompt`, because Swift 6 refuses the global constant as unsafe to share.
+- ScreenCaptureKit also sends idle and blank buffers; only `complete` ones are frames. Capture sizes are rounded down to even numbers for 420v and HEVC. Starting is all or nothing across displays. `SCContentFilter` and `ScreenFrame` cross actors as unchecked values; nothing writes to a buffer after it is handed out. Frames arrive in capture order, and none arrive after `stop()` returns.
+- The frame stream into the recorder keeps only the newest 2 frames, so a slow save drops old frames instead of holding ScreenCaptureKit's buffers. Start and stop requests run in order. A start counter ignores a stop reported by an older start. The frame rate cap allows 10 ms of slack. `FrameKeeper` resets on every start, so each segment begins with a key frame.
+- The encoder gives each sparse frame its own time, and a frame lasts until the next. AVAssetWriter hands over MP4 pieces every 60 s, joined at the end. `RECALL_VIDEO_SEGMENT_SECONDS` accepts 10 to 300. `recall frame --out` writes a 0600 PNG.
+- The filter log line has counts only, never names or titles. A status line never includes captured text.
+
+### Core rules
+
+- Setting `paused` clears `pausedUntil`, so "pause for 15 minutes" writes `paused` first and `pausedUntil` second. A key missing from `control.json` takes its default, so older files load.
+- `Redactor` is idempotent because no rule matches a mask; a new rule must keep that. The password rule skips a value starting with `[` because that is already a mask, which is one reason rule order matters. A rule masks only the group that holds the secret, so the context stays readable.
+- The shortest `captureIntervalSeconds` is 0.5 s. A hot key ends in one letter or digit and includes Control, Option or Command; Shift alone is refused because Shift-R is a capital R. An empty string turns a shortcut off, and two equal shortcuts are an error. Key codes follow key position on the US layout, not the letter.
+- `CaptureSource` methods can be called from different threads, so a source is an actor or locks its state.
+- `Moment.Source.ocr` is reserved. Nothing sets it today.
+
+### App and command line
+
+- A menu bar app is never the front app, so it activates itself before it shows the delete alerts and the onboarding window. The `NSStatusItem` is kept in a property, or macOS removes the icon. The "Start at login" item keeps its controller in `representedObject`, because a menu item holds its target weakly, and AppKit refreshes the checkmark each time the menu opens. A dash means macOS waits for approval.
+- Carbon's hot key callback is a C function and cannot capture Swift values, so it finds one shared `GlobalHotKeys`. A shortcut another app owns is skipped and reported. If saving `control.json` fails after a menu click, the app shows an alert.
+- `AwayGate` keeps a set of reasons, because the screensaver often starts and then the screen locks; ending the screensaver must not resume while locked. Only recorders are wrapped in `AwayAwareSource`; the server and the indexer keep running while locked.
+- `LiveSources.start()` watches `control.json` before it starts the sources, so a change during startup is not missed. A discard request already in the file at launch counts as done. `discardBuffersRequestedAt` is rounded down to whole seconds, because `app-status.json` stores whole seconds, and is always at least one second after the last one.
+- After a delete, `CapturePipeline` forgets the last moment and the unredacted snapshot it keeps for merging, and the source recounts moments. `RecentDeleter` also deletes rows stamped a little in the future.
+- `app-status.json` is not rewritten for a new capture time alone; the 30 s heartbeat carries it. Retention counts as due when the clock went backwards past the last run, and its `MediaSweep` uses the real clock.
+- For Accessibility and Screen Recording macOS cannot tell "not asked" from "denied", so onboarding sends those to System Settings. Recording starts whether or not onboarding finishes. `onboarding.json` is 0600; a file that cannot be read shows the window again.
+- Synchronous CLI commands wait with `RunLoopWait`, so the main run loop turns: `NSWorkspace` keeps the front app current and sleep and wake notices arrive. `recall capture` prints app and window names, never text. `recall server run` runs even with the server switched off; the port comes from `--port`, then `config.json`, then 3939. `recall audio record` ignores `recall pause`. `recall audio export` writes a plain copy you must delete.
+- `recall transcribe --chunk-seconds` without `--save` uses a temporary database with an in-memory key and deletes it, so it touches neither your history nor the Keychain. A whole file is labelled by the offline diarizer; its start time is the file's creation date. A chunked run that had any failed chunk throws the last error, so errors do not look like silence.
+
+### Meaning search
+
+- The indexer and search must cut text the same way, because search rebuilds the chunks to pick the snippet. The snippet leaves out the "App | Window title" prefix.
+- bge-small embeds a query with the prefix "Represent this sentence for searching relevant passages: "; potion has none. The stored model ID is `repository@<first 8 characters of the commit>`, so a new pinned revision re-embeds everything. bge-small pools from the first token; potion averages tokens.
+- `TextChunker` ends a chunk at the last space in the second half of the window, and the overlap starts at a word start. A model file that fails its SHA-256 check is deleted at once. The test engine hashes with FNV-1a because Swift's `hashValue` changes every launch.
+- `MeaningSearch` breaks equal scores by newer row first; `RankFusion` keeps first appearance. `BatteryCheck` reads a value macOS already keeps, so it costs nothing; `recall index run` never waits for it. The app's indexer and server share one engine.
+
+### Server and search page
+
+- `POST /v1/control` accepts only JSON booleans; `JSONSerialization` turns `true` and `1` into the same `NSNumber`, so the code checks the number's type. The digest endpoint checks the exact `YYYY-MM-DD` shape before it builds a path, which also stops `../`.
+- Two `Host` or two `Content-Length` headers are refused, because they are a known way to make a server and a client disagree about a request. The Host check reads the port when a request arrives, because with port 0 the port is known only after start. The listener sets no Bonjour service. Its start continuation resumes once, because `NWListener` reports several states.
+- The server keeps answering while recording is paused. `/v1/frame` names the frame it sent back in two headers. Tickets are compared in constant time; with 20 waiting the oldest goes.
+- Response headers: `nosniff` stops a browser running JSON as a script, `Cross-Origin-Resource-Policy: same-origin` stops other sites loading the bytes, `no-store` keeps history out of the disk cache, and `no-referrer` keeps the page address out of links.
+- MCP JSON has no line breaks, because stdio is one message per line, and leaves slashes unescaped. `JSONValue` decodes integers before doubles, so an id of 1 comes back as 1. A failed tool call is a normal answer with `isError: true`, so the assistant can read it and retry. The server agrees to a protocol version it knows, or offers its newest.
+- `GET /v1/context` defaults to one minute of speech either side, capped at 10 minutes, and uses the same 2 s frame-to-moment rule. A new `recall ui` link in the same tab changes only the part after `#`, so `app.js` reloads to trade the new ticket. The scrubber covers five minutes either side, never lets an older answer replace a newer one, and revokes blob URLs. `SearchPageFiles` reads a flat bundle and the `Contents/Resources` layout.
+
+### Tests
+
+- Blocking work in tests (a raw socket read, waiting on child processes, a busy-timeout insert) runs on a GCD thread, never in the test's task, because Swift concurrency shares a few threads across all tests and a small CI runner would starve.
+- The Host and Origin tests send hand-written bytes, because `URLSession` always sets its own Host. The loopback test connects to the Mac's LAN address, which must fail, and to 127.0.0.1, which must work; it is skipped without a LAN address.
+- Fake secrets in the redactor tests are joined from pieces at run time, so GitHub's secret scanner does not flag them.
+- The race tests use real processes, because the hazards only exist across processes, and run one race at a time. `RECALL_TEST_KEY_PAUSE` makes each helper wait after finding no key, `RECALL_TEST_KEY_OVERWRITE=1` makes the file store overwrite like the old Keychain code, and a "go" file starts every copy at once. `FileKeyStore` adds with `link()`, which fails when the name exists, like `errSecDuplicateItem`. The helper does not depend on RecallKeychain and no product ships it.
+- The search page demo prints its link on standard error, because `swift test` holds standard output until the test ends. It stops after `RECALL_UI_DEMO_SECONDS` (600 by default) and seeds one HTML injection moment.
+- The fake embedding worker ends itself with SIGKILL, which `WorkerProcess` reports as a crash and macOS writes no crash report for.
