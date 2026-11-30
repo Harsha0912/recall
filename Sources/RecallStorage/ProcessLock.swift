@@ -16,9 +16,9 @@ public struct ProcessLock: Sendable {
     public let fileName: String
 
     /// Held while deciding whether to make a key, and making it.
-    public static let keyCreation = ProcessLock(fileName: ".key-creation.lock")
+    public static let keyCreation = ProcessLock(fileName: "recall.db-keys.lock")
     /// Held while opening the database and upgrading its schema.
-    public static let schema = ProcessLock(fileName: ".schema.lock")
+    public static let schema = ProcessLock(fileName: "recall.db-schema.lock")
 
     /// Runs `body` while holding this lock for `directory`, creating the
     /// folder (0700) and the lock file (0600) if needed. Blocks until the
