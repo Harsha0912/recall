@@ -128,3 +128,12 @@ func recentDurationsRead(text: String, minutes: Int) {
 func badRecentDurationsAreRejected(text: String) {
     #expect(RecentDuration.minutes(from: text) == nil)
 }
+
+@Test func aDeleteWhosePurgeDidNotFinishSaysSo() {
+    let unfinished = DeletionReport(records: DeletedRecords(moments: 3, purged: false))
+    #expect(!unfinished.summary.hasPrefix("Deleted"))
+    #expect(unfinished.summary.contains("gone from search"))
+    #expect(unfinished.summary.contains("finish it later"))
+    let finished = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
+    #expect(finished.summary.hasPrefix("Deleted 3 screen moments"))
+}

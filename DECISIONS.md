@@ -982,6 +982,12 @@ A delete purges under the write lock: an FTS optimize and a TRUNCATE checkpoint,
 
 Both savers now run the insert through `BusyRetry`, 6 tries in all, each with SQLite's own 5-second wait, so a purge can hold the lock for about 30 seconds before a save gives up. On SQLITE_BUSY or SQLITE_LOCKED the file is kept, even when the last try fails; any other error deletes it as before, because it will not succeed later. A file kept that way has no row, and `MediaSweep` removes it after 15 minutes. The tests set the saver's busy timeout to 0 and hold the write lock from a second connection, so they wait for nothing.
 
+### 2026-11-30: A delete whose scrub did not finish says so and finishes later
+
+`deleteRecords` set `purged` to false when the FTS optimize or the TRUNCATE checkpoint threw or could not empty the WAL, and `recall delete` printed "Deleted ..." anyway. The rows were gone and the external-content triggers had taken the words out of search, but old copies of the pages could still sit in the WAL or in index segments.
+
+Now an unfinished purge leaves an empty marker file, `recall.db-purge-pending`, next to the database. The summary starts with "Removed" and says the text is gone from search and the scrub will finish later. `RecallDatabase.finishPendingPurge()` runs the full purge when the marker is there and removes the marker when it finishes; the app calls it from its 5-second housekeeping, off the main thread and never twice at once. Retention's purge and the next delete's purge include the text indexes while the marker is there. A file, not a table, so no schema change was needed, and a second program sees the marker too.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

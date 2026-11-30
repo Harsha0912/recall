@@ -29,6 +29,14 @@ extension AppDelegate {
             logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
         }
         runRetentionIfDue()
+        finishPendingPurge()
+    }
+
+    private func finishPendingPurge() {
+        guard let database = context?.database, database.hasPendingPurge else { return }
+        Task.detached(priority: .utility) {
+            _ = try? database.finishPendingPurge()
+        }
     }
 
     private func stopIfDatabaseIsGone() {

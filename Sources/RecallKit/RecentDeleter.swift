@@ -42,8 +42,14 @@ public struct DeletionReport: Equatable, Sendable {
     }
 
     public var summary: String {
-        "Deleted \(records.moments) screen moments, \(records.transcriptSegments) transcript "
+        let counts =
+            "\(records.moments) screen moments, \(records.transcriptSegments) transcript "
             + "segments, \(records.audioSegments.count) audio files, "
-            + "\(records.videoSegments.count) video files and \(records.frames) frames."
+            + "\(records.videoSegments.count) video files and \(records.frames) frames"
+        guard records.purged else {
+            return "Removed \(counts). The text is gone from search, but scrubbing it from "
+                + "the database file did not finish. Recall will finish it later."
+        }
+        return "Deleted \(counts)."
     }
 }

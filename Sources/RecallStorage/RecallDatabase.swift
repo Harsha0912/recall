@@ -8,9 +8,12 @@ public final class RecallDatabase: @unchecked Sendable {
     public let embeddings: EmbeddingStore
 
     let database: Database
+    let purgeMarker: URL
+    let purgeRunning = NSLock()
 
     public init(databaseURL: URL, keyStore: KeyStore) throws {
         database = try Self.connect(databaseURL: databaseURL, keyStore: keyStore)
+        purgeMarker = URL(fileURLWithPath: databaseURL.path + "-purge-pending")
         moments = MomentStore(database: database)
         audioSegments = AudioSegmentStore(database: database)
         transcripts = TranscriptStore(database: database)

@@ -39,6 +39,9 @@ extension RecallDatabase {
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false
+        if !deleted.purged {
+            markPurgePending()
+        }
         return deleted
     }
 }
