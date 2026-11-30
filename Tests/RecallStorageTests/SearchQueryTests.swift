@@ -9,6 +9,7 @@ private let rephAndQuote = "\u{0D4E}\""
 @Test func searchQueryDropsAQuoteGluedToALetter() {
     #expect(SearchQuery.ftsQuery(from: rephAndQuote) == "\"\u{0D4E}\"")
     #expect(SearchQuery.ftsQuery(from: rephAndQuote + "*") == "\"\u{0D4E}\"*")
+    #expect(SearchQuery.ftsQuery(from: "\u{0D4E}*") == "\"\u{0D4E}\"*")
 }
 
 @Test func searchFindsAWordWithCombiningAccents() throws {

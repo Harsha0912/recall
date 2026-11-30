@@ -24,12 +24,11 @@ enum SearchQuery {
     /// `githubcom`, which is not in the index.
     ///
     /// We check each Unicode scalar, not each Character. A Character can hold
-    /// a letter and a `"` together, and keeping that quote breaks the FTS5 query.
+    /// a letter and a `"` or `*` together, as in `ൎ"`. Keeping that quote
+    /// breaks the FTS5 query, and missing that star drops the prefix search.
     private static func term(from word: Substring) -> String? {
-        let isPrefix = word.hasSuffix("*")
-        let kept = word.unicodeScalars.map { isWordPart($0) ? $0 : " " }
-        let spaced = String(String.UnicodeScalarView(kept))
-        let pieces = spaced.split(separator: " ")
+        let isPrefix = word.unicodeScalars.last == "*"
+        let pieces = word.unicodeScalars.split { !isWordPart($0) }.map(String.init)
         guard !pieces.isEmpty else { return nil }
         let quoted = "\"\(pieces.joined(separator: " "))\""
         return isPrefix ? quoted + "*" : quoted
