@@ -26,7 +26,8 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
 @Test(arguments: [
     "pass=hunter2", "pw=abc", "password=hunter2", "token=abcdef", "code=4f9Kq2xZ",
     "sig=Zm9vYmFy", "signature=Zm9vYmFy", "X-Amz-Signature=0123456789abcdef",
-    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef",
+    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef", "refresh_token=abcdef123",
+    "id_token=abcdef123", "x-amz-security-token=abcdef123", "api_key=abcdef123", "pwd=hunter2",
 ])
 func masksSecretsInURLQueries(parameter: String) {
     let name = parameter.split(separator: "=")[0]
