@@ -91,15 +91,10 @@ private func snapshot(
     #expect(detector.hasChanged(snapshot(text: "milkeggs")))
 }
 
-@Test func sameTextInAnotherWindowCounts() {
+@Test func sameTextInTwoWindowsCountsEachSwitch() {
     var detector = ChangeDetector()
     detector.markSaved(snapshot(title: "Groceries", text: "milk"))
     #expect(detector.hasChanged(snapshot(title: "Party", text: "milk")))
-}
-
-@Test func switchingBackToAWindowCounts() {
-    var detector = ChangeDetector()
-    detector.markSaved(snapshot(title: "Groceries", text: "milk"))
     detector.markSaved(snapshot(title: "Party", text: "milk"))
     #expect(detector.hasChanged(snapshot(title: "Groceries", text: "milk")))
 }
