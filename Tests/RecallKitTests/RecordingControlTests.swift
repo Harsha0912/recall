@@ -75,3 +75,20 @@ private final class Seen: @unchecked Sendable {
     #expect(!RecordingState(visualRecordEnabled: false).recordsScreenPixels)
     #expect(!RecordingState(paused: true).recordsScreenPixels)
 }
+
+@Test func aTimedPauseIsSavedAndAnyPauseOrResumeEndsIt() throws {
+    let control = RecordingControl(dataDirectory: tempFolder())
+    let end = Date(timeIntervalSince1970: 1_800_000_900)
+
+    try control.update {
+        $0.paused = true
+        $0.pausedUntil = end
+    }
+    #expect(try control.read().pausedUntil == end)
+    #expect(try control.read().timedPauseIsOver(at: end))
+
+    // What `recall pause` and POST /v1/control write.
+    try control.update { $0.paused = true }
+    #expect(try control.read().pausedUntil == nil)
+    #expect(try !control.read().timedPauseIsOver(at: end))
+}

@@ -72,6 +72,20 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
+    /// Deletes the segment with this `id` and returns it, so the caller can
+    /// delete its file. Nil when there is none. Pause uses it for audio that
+    /// was saved but dropped before it was transcribed.
+    @discardableResult
+    public func delete(id: Int64) throws -> AudioSegment? {
+        try database.locked {
+            let statement = try database.prepare(
+                "DELETE FROM audio_segments WHERE id = ? RETURNING \(Self.columns)"
+            )
+            try statement.bind(id, at: 1)
+            return try Self.rows(from: statement).first
+        }
+    }
+
     private static let columns = "id, stream, file, started_at, ended_at, bytes"
 
     private static func rows(from statement: Statement) throws -> [AudioSegment] {

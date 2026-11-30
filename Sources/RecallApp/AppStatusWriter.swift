@@ -46,7 +46,7 @@ final class AppStatusWriter {
             screenRecording: permissions.screenRecording,
             microphone: permissions.microphone,
             sources: state.sourceLines.isEmpty ? nil : state.sourceLines,
-            pausedUntil: state.control.paused ? state.pausedUntil : nil,
+            pausedUntil: state.control.pausedUntil,
             retention: retention,
             hotKeys: hotKeys,
             buffersDiscardedAt: buffersDiscardedAt

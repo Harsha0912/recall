@@ -72,14 +72,22 @@ actor FakeFrameSource: FrameSource {
     private(set) var stopCount = 0
     private(set) var settings: FrameSourceSettings?
     private var onFrame: (@Sendable (ScreenFrame) -> Void)?
+    private var onStop: (@Sendable (String) -> Void)?
 
     func start(
         settings: FrameSourceSettings,
-        onFrame: @escaping @Sendable (ScreenFrame) -> Void
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
     ) async throws {
         startCount += 1
         self.settings = settings
         self.onFrame = onFrame
+        self.onStop = onStop
+    }
+
+    /// Acts like ScreenCaptureKit ending the stream on its own.
+    func stopByItself(_ reason: String) {
+        onStop?(reason)
     }
 
     func stop() async {

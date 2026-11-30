@@ -112,6 +112,18 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         }
     }
 
+    /// Drops the chunks waiting on both streams, in memory and those left on
+    /// disk this session, and returns their audio segment IDs. Pause calls
+    /// it and deletes those clips. Open stretches stay, so the audio that
+    /// was transcribed still gets its second pass of speaker names.
+    public func discardWaiting() async -> [Int64] {
+        var dropped: [Int64] = []
+        for stream in AudioStream.allCases {
+            dropped += await worker(for: stream).dropWaiting()
+        }
+        return dropped
+    }
+
     /// Waits until every queued chunk and every pending segment is done.
     public func waitUntilIdle() async {
         for stream in AudioStream.allCases {

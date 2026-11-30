@@ -105,9 +105,7 @@ private func name(_ source: any CaptureSource) -> String { source.name }
 
     await frames.handle(squareFrame(x: 0, at: 0))
     await frames.handle(squareFrame(x: 0, at: 1))
-    frontWindow.set(.privateWindow)
-    await frames.handle(squareFrame(x: 150, at: 2))
-    frontWindow.set(nil)
+    await frames.handle(squareFrame(x: 150, at: 2), blockedBy: .privateWindow)
     await frames.handle(squareFrame(x: 150, at: 3))
 
     let counts = await frames.frameCounts()
@@ -162,8 +160,9 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     await source.send(squareFrame(x: 0, at: 0))
     try await waitUntil { await frames.frameCounts().kept == 1 }
 
+    // The recorder's clock says moment(100), so the next frame comes after.
     await frames.discardBuffered()
-    await source.send(squareFrame(x: 100, at: 2))
+    await source.send(squareFrame(x: 100, at: 101))
     try await waitUntil { await frames.frameCounts().kept == 2 }
     await frames.stop()
 
@@ -171,7 +170,7 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     let saved = try test.context.database.video.frames(from: .distantPast, to: .distantFuture)
     #expect(saved.count == 1)
     let segments = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
-    #expect(segments.map(\.startedAt) == [moment(2)])
+    #expect(segments.map(\.startedAt) == [moment(101)])
 }
 
 @Test func theHiddenSegmentLengthIsLimited() {

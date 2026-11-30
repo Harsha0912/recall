@@ -1,12 +1,18 @@
 import Foundation
 
 extension FrameRecorder {
-    /// One frame from the source, in order: change check, privacy check,
-    /// then into the display's open segment.
-    func handle(_ frame: ScreenFrame) async {
+    /// One frame from the source, in order: privacy (decided when it was
+    /// captured), change check, then into the display's open segment.
+    func handle(_ checked: CheckedFrame) async {
+        let frame = checked.frame
         counts.seen += 1
+        guard frame.capturedAt > discardedUntil else { return }
+        if checked.blockedBy != nil {
+            counts.droppedForPrivacy += 1
+            return
+        }
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
-            problem = "unexpected pixel format"
+            lastFailure = "unexpected pixel format"
             return
         }
         guard keeper.shouldKeep(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
@@ -14,18 +20,14 @@ extension FrameRecorder {
             counts.countSkipped(keeper.changedFraction(thumbnail, displayID: frame.displayID))
             return
         }
-        // Asked only for frames we would keep, because it reads the front
-        // window through Accessibility.
-        if frontWindow.blockingReason() != nil {
-            counts.droppedForPrivacy += 1
-            return
-        }
+        let discardsBefore = discardCount
         do {
-            guard try await append(frame) else { return }
+            guard try await append(frame), discardCount == discardsBefore else { return }
             keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
             counts.kept += 1
+            failuresInARow = 0
         } catch {
-            problem = "could not encode a frame: \(error)"
+            lastFailure = "could not encode a frame: \(error)"
         }
     }
 
@@ -37,8 +39,12 @@ extension FrameRecorder {
         {
             openSegments[frame.displayID] = nil
             await save(open, endingAt: frame.capturedAt)
+            // A delete may have come while that segment was saved.
+            guard frame.capturedAt > discardedUntil else { return false }
         }
-        let segment = try openSegments[frame.displayID] ?? OpenSegment(startingWith: frame)
+        let segment =
+            try openSegments[frame.displayID]
+            ?? OpenSegment(startingWith: frame, makeEncoder: makeEncoder)
         openSegments[frame.displayID] = segment
         return try await segment.append(frame)
     }
@@ -52,8 +58,10 @@ extension FrameRecorder {
         }
     }
 
-    /// Throws away every open segment without saving it.
+    /// Throws away every open segment without saving it, and any segment
+    /// that is being finished right now.
     func discardOpenSegments() {
+        discardCount += 1
         for segment in openSegments.values {
             segment.cancel()
         }
@@ -65,13 +73,20 @@ extension FrameRecorder {
             segment.cancel()
             return
         }
+        let discardsBefore = discardCount
         do {
             let closed = try await segment.finish(at: end)
+            // Thrown away while it was being finished: never save it.
+            guard discardCount == discardsBefore else { return }
             let saved = try saver.save(closed)
+            // A save that works clears an earlier save or encode failure.
+            lastFailure = nil
             counts.segmentsSaved += 1
             counts.bytesWritten += saved.bytes
+        } catch is CancellationError {
+            return
         } catch {
-            problem = "could not save video: \(error)"
+            lastFailure = "could not save video: \(error)"
         }
     }
 }

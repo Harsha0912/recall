@@ -28,4 +28,8 @@ public struct TranscribingChunkHandler: AudioChunkHandler {
     public func discardBuffered() async {
         await pipeline.discardBuffered()
     }
+
+    public func discardWaiting() async -> [Int64] {
+        await pipeline.discardWaiting()
+    }
 }

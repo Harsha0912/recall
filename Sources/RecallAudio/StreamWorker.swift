@@ -34,6 +34,12 @@ actor StreamWorker {
     /// sound). They stay pending in the database, so the next launch or
     /// `recall transcribe --pending` tries them again.
     var skippedSegments: Set<Int64> = []
+    /// Saved segments left on disk for the catch-up because the queue was
+    /// full. Pause drops them like the queued chunks.
+    var deferredSegments: Set<Int64> = []
+    /// The segment being transcribed right now, from the queue or the
+    /// catch-up. A pause lets it finish.
+    var segmentInProgress: Int64?
     let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "transcription")
     var counts = TranscriptionCounts()
 
@@ -62,8 +68,9 @@ actor StreamWorker {
     /// for the catch-up; waits only when it has no saved audio and the queue is full.
     func submit(_ chunk: AudioChunk) async {
         while queue.count >= capacity {
-            if chunk.audioSegmentID != nil {
+            if let id = chunk.audioSegmentID {
                 counts.deferred += 1
+                deferredSegments.insert(id)
                 needsCatchUp = true
                 return
             }
@@ -71,6 +78,20 @@ actor StreamWorker {
         }
         queue.append(chunk)
         startIfIdle()
+    }
+
+    /// Drops the queued chunks and the segments left for the catch-up, and
+    /// returns their audio segment IDs. The catch-up skips them from now
+    /// on, even if deleting them fails.
+    func dropWaiting() -> [Int64] {
+        var dropped = Set(queue.compactMap(\.audioSegmentID)).union(deferredSegments)
+        if let segmentInProgress {
+            dropped.remove(segmentInProgress)
+        }
+        deferredSegments = []
+        skippedSegments.formUnion(dropped)
+        dropQueue()
+        return dropped.sorted()
     }
 
     /// Empties the queue and lets every caller waiting for room go on.
@@ -101,7 +122,9 @@ actor StreamWorker {
                 if !roomWaiters.isEmpty {
                     roomWaiters.removeFirst().resume()
                 }
+                segmentInProgress = chunk.audioSegmentID
                 await process(chunk)
+                segmentInProgress = nil
             } else if needsCatchUp, storedAudio != nil {
                 needsCatchUp = await catchUpOneSegment()
             } else {

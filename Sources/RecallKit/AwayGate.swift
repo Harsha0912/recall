@@ -54,13 +54,12 @@ public final class AwayGate: @unchecked Sendable {
         return AwayReason.allCases.filter { reasons.contains($0) }
     }
 
-    /// `state` with `paused` turned on while away. Call mode and the visual
-    /// record switch stay as they were, so unlocking restores them exactly.
+    /// `state` with `isAway` turned on while away. Recorders then stop and
+    /// save what they hold, while a pause you chose throws it away. The
+    /// switches stay as they were, so unlocking restores them exactly.
     public func adjusted(_ state: RecordingState) -> RecordingState {
         var result = state
-        if isAway {
-            result.paused = true
-        }
+        result.isAway = isAway
         return result
     }
 }

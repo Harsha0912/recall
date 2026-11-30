@@ -4,7 +4,10 @@ import ScreenCaptureKit
 
 /// What the Mac plays (the other side of a call), through ScreenCaptureKit.
 ///
-/// An `SCStream` with `capturesAudio` gets the mix of every app's sound.
+/// An `SCStream` with `capturesAudio` gets the mix of every app's sound,
+/// minus the apps its filter excludes: the apps `silencedApps` names (the
+/// exclusion list, and browsers with a window we must not record). The
+/// filter is checked again every two seconds and when an app launches.
 /// It keeps `excludesCurrentProcessAudio` off: Recall plays no sound, and
 /// with it on, macOS also silenced apps started from the same terminal as
 /// `recall audio record`, so the clip was all zeros. The stream has to
@@ -19,6 +22,13 @@ final class SystemAudioInput: NSObject, AudioInput, @unchecked Sendable {
     private var resampler: AudioResampler?
     private var onSamples: (@Sendable (AudioSamples) -> Void)?
     private var onStop: (@Sendable (String) -> Void)?
+    private var excludedProcessIDs: Set<Int32> = []
+    private var refreshTask: Task<Void, Never>?
+    private let silencedApps: SilencedApps
+
+    init(silencedApps: @escaping SilencedApps) {
+        self.silencedApps = silencedApps
+    }
 
     func permission() -> AudioPermission {
         // Preflight only reads the setting. Touching ScreenCaptureKit without
@@ -31,14 +41,17 @@ final class SystemAudioInput: NSObject, AudioInput, @unchecked Sendable {
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
         await stop()
+        // Every app, not only those with a window on screen, so an excluded
+        // app playing sound from a hidden window is still left out.
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
-            onScreenWindowsOnly: true
+            onScreenWindowsOnly: false
         )
         guard let display = content.displays.first else {
             throw AudioInputError.noDevice("display")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let excluded = await processIDsToExclude(content)
+        let filter = Self.filter(display: display, content: content, excluding: excluded)
         let stream = SCStream(filter: filter, configuration: Self.configuration, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
         // Without a screen output, ScreenCaptureKit logs a warning per frame.
@@ -48,20 +61,77 @@ final class SystemAudioInput: NSObject, AudioInput, @unchecked Sendable {
             self.onStop = onStop
             self.resampler = nil
             self.stream = stream
+            self.excludedProcessIDs = excluded
         }
         try await stream.startCapture()
+        startRefreshing()
     }
 
     func stop() async {
-        let running = lock.withLock {
+        let (running, refresh) = lock.withLock {
             defer {
                 stream = nil
                 onSamples = nil
                 onStop = nil
+                refreshTask = nil
             }
-            return stream
+            return (stream, refreshTask)
         }
+        refresh?.cancel()
         try? await running?.stopCapture()
+    }
+
+    /// Every two seconds, works out again which apps to leave out, and
+    /// gives the stream a new filter when that changed.
+    private func startRefreshing() {
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                await self?.refreshFilter()
+            }
+        }
+        lock.withLock { refreshTask = task }
+    }
+
+    private func refreshFilter() async {
+        guard
+            let content = try? await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: false
+            ), let display = content.displays.first
+        else { return }
+        let excluded = await processIDsToExclude(content)
+        let stream = lock.withLock { () -> SCStream? in
+            guard excluded != excludedProcessIDs else { return nil }
+            excludedProcessIDs = excluded
+            return self.stream
+        }
+        guard let stream else { return }
+        let filter = Self.filter(display: display, content: content, excluding: excluded)
+        try? await stream.updateContentFilter(filter)
+    }
+
+    private func processIDsToExclude(_ content: SCShareableContent) async -> Set<Int32> {
+        SystemAudioExclusions.processIDs(
+            running: content.applications.map { ($0.processID, $0.bundleIdentifier) },
+            silenced: await silencedApps()
+        )
+    }
+
+    /// The whole display, minus the excluded apps: their windows and their
+    /// sound.
+    private static func filter(
+        display: SCDisplay,
+        content: SCShareableContent,
+        excluding excluded: Set<Int32>
+    ) -> SCContentFilter {
+        SCContentFilter(
+            display: display,
+            excludingApplications: content.applications.filter {
+                excluded.contains($0.processID)
+            },
+            exceptingWindows: []
+        )
     }
 
     /// Audio only: mono at 16 kHz, so the resampler has little to do.

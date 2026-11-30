@@ -24,6 +24,9 @@ extension StreamWorker {
                 limit: 1
             )
             guard let segment = pending.first, let id = segment.id else { return false }
+            deferredSegments.remove(id)
+            segmentInProgress = id
+            defer { segmentInProgress = nil }
             let samples: [Float]
             do {
                 samples = try storedAudio.samples(of: segment)

@@ -65,6 +65,22 @@ struct AudioSegmentSaver: Sendable {
     }
 
     /// Deletes plain files a crash may have left behind. Called at start.
+    /// Deletes these saved clips, rows first, then files. Pause calls it
+    /// for audio that was dropped before it was transcribed. A failure is
+    /// logged; the catch-up skips those segments for the rest of the session.
+    func delete(segmentIDs: [Int64]) {
+        for id in segmentIDs {
+            do {
+                guard let segment = try database.audioSegments.delete(id: id) else { continue }
+                try mediaFiles.store().delete(segment.file)
+            } catch {
+                AudioLog.logger.error(
+                    "could not delete dropped audio: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+    }
+
     func removeLeftovers() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: workFolder.path)) ?? []
         for name in names {

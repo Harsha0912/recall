@@ -84,3 +84,31 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     controller.show(.needsPermission)
     #expect(controller.state.phase == .needsPermission)
 }
+
+/// "Pause for 15 minutes", then `recall pause` (or POST /v1/control) while
+/// already paused: the user chose to stay paused, so the timer must not
+/// resume. Only the file changes; the app may not even notice a change.
+@MainActor
+@Test func pausingFromTheTerminalDuringATimedPauseKeepsItPaused() throws {
+    let controller = makeController()
+    try controller.perform(.pauseFor(minutes: 15), now: start)
+
+    try controller.control.update { $0.paused = true }
+    try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(16 * 60))
+
+    #expect(try controller.control.read().paused)
+}
+
+/// A timed pause outlives a restart of the app: the end time is in
+/// `control.json`, so the next app resumes on time.
+@MainActor
+@Test func aTimedPauseResumesAfterTheAppRestarts() throws {
+    let first = makeController()
+    try first.perform(.pauseFor(minutes: 15), now: start)
+
+    let second = AppController(control: first.control)
+    #expect(second.state.pausedUntil == start.addingTimeInterval(900))
+    try second.resumeIfTimedPauseEnded(now: start.addingTimeInterval(900))
+
+    #expect(try !second.control.read().paused)
+}

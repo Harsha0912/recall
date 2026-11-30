@@ -11,9 +11,8 @@ import RecallStorage
 /// stop, the segment is encrypted and saved with its rows.
 ///
 /// - Pause stops the stream and throws away the open segment.
-/// - Turning the visual record off (text-only mode) stops the stream and
-///   saves the open segment.
-/// - Quit saves the open segment.
+/// - Locking the screen, turning the visual record off (text-only mode)
+///   and quitting stop the stream and save the open segment.
 public actor FrameRecorder: CaptureSource {
     public nonisolated let name = "Visual record"
 
@@ -38,18 +37,36 @@ public actor FrameRecorder: CaptureSource {
     let saver: SegmentSaver
     let segmentDuration: TimeInterval
     let now: @Sendable () -> Date
+    let makeEncoder: MakeVideoEncoder
 
     var keeper: FrameKeeper
     var openSegments: [UInt32: OpenSegment] = [:]
     var counts = FrameCounts()
+    /// Why capture is not running, such as a stopped stream waiting to
+    /// start again. Cleared when a start works.
     var problem: String?
+    /// The last frame or save that failed. Cleared by the next good save.
+    var lastFailure: String?
+    /// Frames captured at or before this time were in memory when a delete
+    /// asked to drop them, so they are never saved.
+    var discardedUntil = Date.distantPast
+    /// Goes up each time open segments are thrown away. A save or an append
+    /// that was waiting when it changed belongs to what was thrown away.
+    var discardCount = 0
 
-    private var state = RecordingState()
-    private var started = false
-    private var capturing = false
-    private var continuation: AsyncStream<ScreenFrame>.Continuation?
-    private var consumer: Task<Void, Never>?
-    private var lastChange: Task<Void, Never>?
+    var state = RecordingState()
+    var started = false
+    var capturing = false
+    var continuation: AsyncStream<CheckedFrame>.Continuation?
+    var consumer: Task<Void, Never>?
+    var lastChange: Task<Void, Never>?
+    /// Goes up on every start, so a stop reported by an older start is
+    /// ignored.
+    var captureCount = 0
+    /// Starts that failed, or streams that stopped by themselves, in a row.
+    var failuresInARow = 0
+    var restartTask: Task<Void, Never>?
+    let restartTiming: RestartTiming
 
     /// The app's recorder: ScreenCaptureKit, checked against the front
     /// window through Accessibility.
@@ -71,6 +88,29 @@ public actor FrameRecorder: CaptureSource {
         segmentDuration: TimeInterval = defaultSegmentDuration,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.init(
+            context: context,
+            source: source,
+            frontWindow: frontWindow,
+            segmentDuration: segmentDuration,
+            now: now,
+            makeEncoder: makeHEVCEncoder,
+            restartTiming: RestartTiming()
+        )
+    }
+
+    /// Tests also pass a fake encoder, so they encode no video.
+    init(
+        context: CaptureContext,
+        source: any FrameSource,
+        frontWindow: any FrontWindowCheck,
+        segmentDuration: TimeInterval,
+        now: @escaping @Sendable () -> Date,
+        makeEncoder: @escaping MakeVideoEncoder,
+        restartTiming: RestartTiming = RestartTiming()
+    ) {
+        self.makeEncoder = makeEncoder
+        self.restartTiming = restartTiming
         self.context = context
         self.source = source
         self.frontWindow = frontWindow
@@ -87,6 +127,8 @@ public actor FrameRecorder: CaptureSource {
 
     public func stop() async {
         started = false
+        restartTask?.cancel()
+        restartTask = nil
         await followState()
     }
 
@@ -102,93 +144,36 @@ public actor FrameRecorder: CaptureSource {
         if state.paused {
             return "paused"
         }
+        if state.isAway {
+            return "paused while away"
+        }
         if let problem {
             return problem
         }
         guard capturing else { return "stopped" }
-        return "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
+        let line = "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
+        guard let lastFailure else { return line }
+        return line + ", last failure: \(lastFailure)"
     }
 
     /// Throws away the open segments, which live only in memory, and keeps
     /// capturing into new ones. "Delete the last N minutes" calls it.
+    /// Frames captured before now that are still on their way are dropped
+    /// too, so none of the deleted minutes can be saved a moment later.
     public func discardBuffered() async {
+        discardedUntil = max(discardedUntil, now())
         discardOpenSegments()
         keeper.reset()
+    }
+
+    /// The current problem or the last failure, or nil. The spike prints it.
+    func problemLine() -> String? {
+        problem ?? lastFailure
     }
 
     /// What the recorder has done since launch. The spike reads this.
     public func frameCounts() -> FrameCounts {
         counts
-    }
-
-    /// Starts or stops capture to match the switches.
-    ///
-    /// Switch changes can arrive while an earlier start or stop is still
-    /// waiting on ScreenCaptureKit, so each change waits for the one before.
-    private func followState() async {
-        let previous = lastChange
-        let change = Task {
-            await previous?.value
-            await self.startOrStopCapture()
-        }
-        lastChange = change
-        await change.value
-    }
-
-    private func startOrStopCapture() async {
-        let wanted = started && context.visualRecord.enabled && state.recordsScreenPixels
-        if wanted && !capturing {
-            await startCapture()
-        } else if !wanted && capturing {
-            // Pause throws the open segment away; text-only mode and quit save it.
-            await stopCapture(keepOpenSegments: !state.paused)
-        } else if state.paused {
-            discardOpenSegments()
-        }
-    }
-
-    private func startCapture() async {
-        keeper.reset()
-        let (frames, continuation) = AsyncStream.makeStream(
-            of: ScreenFrame.self,
-            // If saving falls behind, drop old frames instead of holding
-            // ScreenCaptureKit's buffers.
-            bufferingPolicy: .bufferingNewest(2)
-        )
-        let settings = FrameSourceSettings(
-            resolutionScale: context.visualRecord.resolutionScale,
-            maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
-            exclusions: context.config.exclusions
-        )
-        do {
-            try await source.start(settings: settings) { continuation.yield($0) }
-        } catch {
-            problem = "\(error)"
-            continuation.finish()
-            return
-        }
-        problem = nil
-        capturing = true
-        self.continuation = continuation
-        consumer = Task {
-            for await frame in frames {
-                await self.handle(frame)
-            }
-        }
-    }
-
-    private func stopCapture(keepOpenSegments: Bool) async {
-        capturing = false
-        await source.stop()
-        continuation?.finish()
-        continuation = nil
-        await consumer?.value
-        consumer = nil
-        if keepOpenSegments {
-            await saveOpenSegments(endingAt: now())
-        } else {
-            discardOpenSegments()
-        }
     }
 
     /// Deletes video segments that ended before `cutoff`, rows and files.

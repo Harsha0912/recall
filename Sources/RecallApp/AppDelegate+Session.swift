@@ -33,12 +33,31 @@ extension AppDelegate {
     /// Ends a timed pause that has run its time and runs the retention job
     /// when it is due. The housekeeping timer calls this every 5 seconds.
     func doHousekeeping() {
+        stopIfDatabaseIsGone()
         do {
             try controller.resumeIfTimedPauseEnded()
         } catch {
             logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
         }
         runRetentionIfDue()
+    }
+
+    /// The data folder or recall.db was deleted (or replaced) while open.
+    /// SQLite would keep writing into the deleted file, so stop everything
+    /// and show the error with Retry, which opens a fresh database.
+    private func stopIfDatabaseIsGone() {
+        guard let watch = databaseWatch, !watch.isStillThere() else { return }
+        databaseWatch = nil
+        logger.error("recall.db was deleted or replaced: stopping every source")
+        queueLifecycle { await $0.stop() }
+        sources = nil
+        context = nil
+        controller.update {
+            $0.isDatabaseOpen = false
+            $0.openFailure =
+                "recall.db was deleted or replaced while Recall was running, "
+                + "so nothing more is saved. Choose Retry to start a new database."
+        }
     }
 
     private func awayChanged(_ reason: AwayReason, active: Bool) {
