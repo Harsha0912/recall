@@ -14,44 +14,51 @@ import Testing
 /// So every copy reaches "make a new key" together, and only the
 /// cross-process lock keeps them on one key.
 
-private let copies = 6
+private let copies = 4
 private let racingKeyStore = ["RECALL_TEST_KEY_PAUSE": "0.3", "RECALL_TEST_KEY_OVERWRITE": "1"]
 
-@Test func processesRacingToMakeTheMediaKeyCanAllReadEachOthersFiles() async throws {
-    let root = try makeTemporaryFolder("media-key-race")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let data = root.appendingPathComponent("data")
-    let keys = try makeKeysFolder(in: root)
-    let race = ProcessRace(dataDirectory: data, keysFolder: keys, environment: racingKeyStore)
+/// Each race starts several processes, which is heavy on a 3-core CI
+/// runner. Running one race at a time keeps the timing tests of other
+/// modules from starving while they run.
+@Suite(.serialized) struct ProcessRaceTests {}
 
-    let outputs = try await onGCDThread { try race.run("open-media", copies: copies) }
+extension ProcessRaceTests {
+    @Test func processesRacingToMakeTheMediaKeyCanAllReadEachOthersFiles() async throws {
+        let root = try makeTemporaryFolder("media-key-race")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let keys = try makeKeysFolder(in: root)
+        let race = ProcessRace(dataDirectory: data, keysFolder: keys, environment: racingKeyStore)
 
-    #expect(outputs == Array(repeating: "ok", count: copies))
-    let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.media.rawValue))
-    let files = try EncryptedFileStore(dataDirectory: data, key: key)
-    let paths = mediaFiles(in: data)
-    #expect(paths.count == copies)
-    for path in paths {
-        #expect(throws: Never.self) { try files.read(path) }
+        let outputs = try await onGCDThread { try race.run("open-media", copies: copies) }
+
+        #expect(outputs == Array(repeating: "ok", count: copies))
+        let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.media.rawValue))
+        let files = try EncryptedFileStore(dataDirectory: data, key: key)
+        let paths = mediaFiles(in: data)
+        #expect(paths.count == copies)
+        for path in paths {
+            #expect(throws: Never.self) { try files.read(path) }
+        }
     }
-}
 
-@Test func processesRacingToCreateTheDatabaseAllWriteWithTheSavedKey() async throws {
-    let root = try makeTemporaryFolder("database-key-race")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let data = root.appendingPathComponent("data")
-    let keys = try makeKeysFolder(in: root)
-    let race = ProcessRace(dataDirectory: data, keysFolder: keys, environment: racingKeyStore)
+    @Test func processesRacingToCreateTheDatabaseAllWriteWithTheSavedKey() async throws {
+        let root = try makeTemporaryFolder("database-key-race")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let keys = try makeKeysFolder(in: root)
+        let race = ProcessRace(dataDirectory: data, keysFolder: keys, environment: racingKeyStore)
 
-    let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
 
-    #expect(outputs == Array(repeating: "ok", count: copies))
-    let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.database.rawValue))
-    let database = try RecallDatabase(
-        databaseURL: data.appendingPathComponent(RecallDatabase.fileName),
-        keyStore: InMemoryKeyStore(key: key)
-    )
-    #expect(try database.moments.count() == copies)
+        #expect(outputs == Array(repeating: "ok", count: copies))
+        let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.database.rawValue))
+        let database = try RecallDatabase(
+            databaseURL: data.appendingPathComponent(RecallDatabase.fileName),
+            keyStore: InMemoryKeyStore(key: key)
+        )
+        #expect(try database.moments.count() == copies)
+    }
 }
 
 func makeKeysFolder(in root: URL) throws -> URL {

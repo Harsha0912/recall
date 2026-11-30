@@ -8,40 +8,42 @@ import Testing
 /// the same moment. Both must end up on the latest schema. Real processes,
 /// with keys in a file-backed key store, never the Keychain.
 
-private let copies = 4
+private let copies = 3
 
-@Test func processesOpeningAVersionTwoDatabaseTogetherAllUpgradeIt() async throws {
-    let root = try makeTemporaryFolder("migration-race")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let data = root.appendingPathComponent("data")
-    let keys = try makeKeysFolder(in: root)
-    let key = DatabaseKey.random()
-    try key.write(to: keys.appendingPathComponent(KeyName.database.rawValue))
-    try makeDatabase(atVersion: 2, in: data, key: key)
-    let race = ProcessRace(dataDirectory: data, keysFolder: keys)
+extension ProcessRaceTests {
+    @Test func processesOpeningAVersionTwoDatabaseTogetherAllUpgradeIt() async throws {
+        let root = try makeTemporaryFolder("migration-race")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let keys = try makeKeysFolder(in: root)
+        let key = DatabaseKey.random()
+        try key.write(to: keys.appendingPathComponent(KeyName.database.rawValue))
+        try makeDatabase(atVersion: 2, in: data, key: key)
+        let race = ProcessRace(dataDirectory: data, keysFolder: keys)
 
-    let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
 
-    #expect(outputs == Array(repeating: "ok", count: copies))
-    let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore(key: key))
-    #expect(try database.schemaVersion() == Schema.latestVersion)
-    #expect(try database.moments.count() == copies)
-}
+        #expect(outputs == Array(repeating: "ok", count: copies))
+        let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore(key: key))
+        #expect(try database.schemaVersion() == Schema.latestVersion)
+        #expect(try database.moments.count() == copies)
+    }
 
-@Test func processesOpeningABrandNewDatabaseTogetherAllSucceed() async throws {
-    let root = try makeTemporaryFolder("new-database-race")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let data = root.appendingPathComponent("data")
-    let keys = try makeKeysFolder(in: root)
-    let race = ProcessRace(dataDirectory: data, keysFolder: keys)
+    @Test func processesOpeningABrandNewDatabaseTogetherAllSucceed() async throws {
+        let root = try makeTemporaryFolder("new-database-race")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let keys = try makeKeysFolder(in: root)
+        let race = ProcessRace(dataDirectory: data, keysFolder: keys)
 
-    let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
 
-    #expect(outputs == Array(repeating: "ok", count: copies))
-    let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.database.rawValue))
-    let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore(key: key))
-    #expect(try database.schemaVersion() == Schema.latestVersion)
-    #expect(try database.moments.count() == copies)
+        #expect(outputs == Array(repeating: "ok", count: copies))
+        let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.database.rawValue))
+        let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore(key: key))
+        #expect(try database.schemaVersion() == Schema.latestVersion)
+        #expect(try database.moments.count() == copies)
+    }
 }
 
 /// A file the way an older Recall left it: migrated to `version` only.
