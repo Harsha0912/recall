@@ -65,8 +65,8 @@ private let windows = [
         ]
     )
     #expect(plan.includedProcessIDs.contains(12))
-    #expect(plan.exceptedWindowIDs == [201, 202, 203])
-    #expect(plan.clearedBrowserWindows == [200: "Docs"])
+    #expect(plan.exceptedWindowIDs == [201, 202])
+    #expect(plan.clearedBrowserWindows == [200: "Docs", 203: "Docs"])
     #expect(plan.browserProcessIDs == [12])
 }
 

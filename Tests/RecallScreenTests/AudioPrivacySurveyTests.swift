@@ -8,43 +8,61 @@ private let apps = [
     ScreenApp(processID: 12, bundleID: "com.google.Chrome"),
 ]
 
-private func privacy(chromeWindows: [ScreenWindow], urls: [UInt32: String]) -> AudioPrivacy {
+private func privacy(
+    chromeWindows: [ScreenWindow],
+    urls: [UInt32: String],
+    unreadable: Set<UInt32> = []
+) -> AudioPrivacy {
     var exclusions = ExclusionList.defaults
     exclusions.bundleIDs.insert("com.example.Telehealth")
+    exclusions.hosts.append("bank.example.com")
     let windows = [ScreenWindow(windowID: 1, processID: 10, title: "Groceries")] + chromeWindows
-    let plan = CaptureFilterPlan.make(
+    return AudioPrivacySurvey.privacy(
         apps: apps,
         windows: windows,
-        exclusions: exclusions,
-        ownProcessID: 99,
-        browserURLs: urls
+        reads: BrowserWindowReads(addresses: urls, unreadable: unreadable),
+        exclusions: exclusions
     )
-    return AudioPrivacySurvey.privacy(plan: plan, windows: windows, exclusions: exclusions)
 }
 
-/// System audio cannot leave out one browser window, or even one browser
-/// (its sound comes from helper processes), so any browser window the video
-/// leaves out puts the browser in doubt, and system audio hears nothing.
-@Test func aBrowserWindowTheVideoLeavesOutPutsSystemAudioInDoubt() {
+private let docs = ScreenWindow(windowID: 2, processID: 12, title: "Docs")
+
+@Test func aPrivateWindowSilencesTheBrowserEvenUnread() {
     let incognito = privacy(
         chromeWindows: [
-            ScreenWindow(windowID: 2, processID: 12, title: "Docs"),
-            ScreenWindow(windowID: 3, processID: 12, title: "New Incognito Tab"),
+            docs, ScreenWindow(windowID: 3, processID: 12, title: "New Incognito Tab"),
         ],
-        urls: [2: "https://docs.example.com", 3: "https://example.com"]
+        urls: [2: "https://docs.example.com"]
     )
     #expect(incognito.browserInDoubt)
     #expect(incognito.excludedBundleIDs.contains("com.example.Telehealth"))
+}
 
-    let unreadable = privacy(
-        chromeWindows: [ScreenWindow(windowID: 2, processID: 12, title: "Docs")],
-        urls: [:]
+@Test func aBlockedSiteSilencesTheBrowserEvenBesideAnAllowedWindow() {
+    let blocked = privacy(
+        chromeWindows: [docs, ScreenWindow(windowID: 3, processID: 12, title: "Account")],
+        urls: [2: "https://docs.example.com", 3: "https://bank.example.com/home"]
     )
-    #expect(unreadable.browserInDoubt)
+    #expect(blocked.browserInDoubt)
+}
 
+@Test func aWindowThatCouldNotBeReadSilencesTheBrowser() {
+    let unreadable = privacy(chromeWindows: [docs], urls: [:], unreadable: [2])
+    #expect(unreadable.browserInDoubt)
+}
+
+@Test func windowsThatReadAsAllowedDoNotSilenceTheBrowser() {
     let clear = privacy(
-        chromeWindows: [ScreenWindow(windowID: 2, processID: 12, title: "Docs")],
-        urls: [2: "https://docs.example.com"]
+        chromeWindows: [docs, ScreenWindow(windowID: 3, processID: 12, title: "Mail")],
+        urls: [2: "https://docs.example.com", 3: "https://mail.example.com"]
     )
     #expect(!clear.browserInDoubt)
+}
+
+@Test func aWindowAccessibilityNeverListedIsJudgedByItsTitle() {
+    let otherSpace = ScreenWindow(windowID: 3, processID: 12, title: "Docs", isOnScreen: false)
+    #expect(
+        !privacy(chromeWindows: [docs, otherSpace], urls: [2: "https://docs.example.com"])
+            .browserInDoubt
+    )
 }

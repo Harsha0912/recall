@@ -56,3 +56,65 @@ private let window = ScreenWindow(
         ) == nil
     )
 }
+
+private struct FakeMinimizableWindow: WindowAddressSource {
+    var frame: CGRect?
+    var isMinimized: Bool
+    var url: String?
+    func address() -> String? { url }
+}
+
+@Test func aMinimizedWindowIsReadAndAWindowAccessibilityDoesNotListIsNot() {
+    let minimized = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Mail",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, minimized],
+        inTime: { true },
+        candidates: { _ in
+            [
+                FakeMinimizableWindow(
+                    frame: window.frame,
+                    isMinimized: false,
+                    url: "https://a.com"
+                ),
+                FakeMinimizableWindow(frame: window.frame, isMinimized: true, url: "https://b.com"),
+            ]
+        }
+    )
+    #expect(reads.addresses == [7: "https://a.com", 8: "https://b.com"])
+    #expect(reads.unreadable.isEmpty)
+
+    let otherSpace = BrowserWindowAddresses.reads(
+        windows: [minimized],
+        inTime: { true },
+        candidates: { _ in
+            [FakeMinimizableWindow(frame: window.frame, isMinimized: false, url: "https://a.com")]
+        }
+    )
+    #expect(otherSpace == BrowserWindowReads())
+}
+
+@Test func aMatchedWindowWithNoAddressAndAWindowPastTheBudgetAreUnreadable() {
+    let second = ScreenWindow(
+        windowID: 9,
+        processID: 12,
+        title: "Mail",
+        frame: CGRect(x: 0, y: 0, width: 500, height: 500)
+    )
+    var checks = 0
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, second],
+        inTime: {
+            checks += 1
+            return checks == 1
+        },
+        candidates: { _ in [FakeAXWindow(frame: window.frame, url: nil)] }
+    )
+    #expect(reads.addresses.isEmpty)
+    #expect(reads.unreadable == [7, 9])
+}

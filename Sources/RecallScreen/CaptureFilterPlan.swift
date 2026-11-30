@@ -68,7 +68,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         for window in windows {
             guard let bundleID = bundleIDs[window.processID] else { continue }
             let isBrowser = plan.browserProcessIDs.contains(window.processID)
-            let url = isBrowser && window.isOnScreen ? browserURLs[window.windowID] : nil
+            let url = isBrowser ? browserURLs[window.windowID] : nil
             let reason =
                 isBrowser
                 ? ScreenPrivacy.reason(

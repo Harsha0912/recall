@@ -11,7 +11,8 @@ public enum SystemAudioPrivacy {
         return AudioSilence(
             bundleIDs: privacy.excludedBundleIDs,
             everything: privacy.browserInDoubt,
-            reason: privacy.browserInDoubt ? "a browser window cannot be checked" : nil
+            reason: privacy.browserInDoubt
+                ? "a browser window is private, blocked or unreadable" : nil
         )
     }
 }

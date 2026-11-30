@@ -14,41 +14,45 @@ public struct AudioPrivacy: Equatable, Sendable {
     public var browserInDoubt: Bool
 }
 
-/// Checks which sound system audio must not record right now.
-///
-/// ScreenCaptureKit leaves out sound per app, not per window, and a browser
-/// plays from helper processes it does not even list. So while any browser
-/// window is in doubt, system audio must hear nothing at all. That is the
-/// fail-closed choice; DECISIONS.md says why and what it costs.
 public enum AudioPrivacySurvey {
-    /// The exclusion list's apps, and whether a browser is in doubt.
-    /// Without Screen Recording or a window list, every browser is.
     public static func current(exclusions: ExclusionList) async -> AudioPrivacy {
         guard CGPreflightScreenCaptureAccess(),
             let content = try? await SCShareableContent.everything()
         else {
             return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, browserInDoubt: true)
         }
+        let apps = content.applications.map {
+            ScreenApp(processID: $0.processID, bundleID: $0.bundleIdentifier)
+        }
         let windows = content.screenWindows()
         let browsers = Set(
-            content.applications
-                .filter { BrowserURLReader.isBrowser(bundleID: $0.bundleIdentifier) }
-                .map(\.processID)
+            apps.filter { BrowserURLReader.isBrowser(bundleID: $0.bundleID) }.map(\.processID)
         )
-        let urls = BrowserWindowAddresses().read(windows: windows, browserPIDs: browsers)
-        let plan = content.capturePlan(exclusions: exclusions, browserURLs: urls)
-        return privacy(plan: plan, windows: windows, exclusions: exclusions)
+        let reads = BrowserWindowAddresses().reads(windows: windows, browserPIDs: browsers)
+        return privacy(apps: apps, windows: windows, reads: reads, exclusions: exclusions)
     }
 
-    /// The plain rule behind `current`, for tests.
     static func privacy(
-        plan: CaptureFilterPlan,
+        apps: [ScreenApp],
         windows: [ScreenWindow],
+        reads: BrowserWindowReads,
         exclusions: ExclusionList
     ) -> AudioPrivacy {
+        var browsers: [Int32: String] = [:]
+        for app in apps
+        where BrowserURLReader.isBrowser(bundleID: app.bundleID)
+            && exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: "", url: nil) == nil
+        {
+            browsers[app.processID] = app.bundleID
+        }
         let inDoubt = windows.contains { window in
-            plan.browserProcessIDs.contains(window.processID)
-                && plan.exceptedWindowIDs.contains(window.windowID)
+            guard let bundleID = browsers[window.processID] else { return false }
+            if reads.unreadable.contains(window.windowID) { return true }
+            return exclusions.exclusionReason(
+                bundleID: bundleID,
+                windowTitle: window.title,
+                url: reads.addresses[window.windowID]
+            ) != nil
         }
         return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, browserInDoubt: inDoubt)
     }
