@@ -32,7 +32,11 @@ struct TestServer {
             control: RecordingControl(dataDirectory: folder),
             dataDirectory: folder,
             mediaFiles: LazyMediaFiles {
-                try EncryptedFileStore(dataDirectory: folder, key: mediaKey)
+                try EncryptedFileStore(
+                    dataDirectory: folder,
+                    key: mediaKey,
+                    playbackFolder: folder.appendingPathComponent("playback")
+                )
             }
         )
         let server = HTTPServer(
@@ -123,7 +127,13 @@ struct TestServer {
         let key = mediaKey
         return await SyntheticVideo.record(
             database: database,
-            mediaFiles: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) },
+            mediaFiles: LazyMediaFiles {
+                try EncryptedFileStore(
+                    dataDirectory: folder,
+                    key: key,
+                    playbackFolder: folder.appendingPathComponent("playback")
+                )
+            },
             dataDirectory: folder,
             start: start
         )

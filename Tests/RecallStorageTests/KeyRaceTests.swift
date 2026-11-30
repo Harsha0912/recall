@@ -34,7 +34,11 @@ extension ProcessRaceTests {
 
         #expect(outputs == Array(repeating: "ok", count: copies))
         let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.media.rawValue))
-        let files = try EncryptedFileStore(dataDirectory: data, key: key)
+        let files = try EncryptedFileStore(
+            dataDirectory: data,
+            key: key,
+            playbackFolder: data.appendingPathComponent("playback")
+        )
         let paths = mediaFiles(in: data)
         #expect(paths.count == copies)
         for path in paths {

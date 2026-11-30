@@ -77,7 +77,13 @@ private func makeContext() throws -> CaptureContext {
         config: RecallConfig(dataDirectory: folder),
         hardware: .heavy,
         database: try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()),
-        mediaFiles: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) }
+        mediaFiles: LazyMediaFiles {
+            try EncryptedFileStore(
+                dataDirectory: folder,
+                key: key,
+                playbackFolder: folder.appendingPathComponent("playback")
+            )
+        }
     )
 }
 

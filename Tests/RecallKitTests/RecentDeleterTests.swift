@@ -11,7 +11,11 @@ import Testing
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
-    let files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+    let files = try EncryptedFileStore(
+        dataDirectory: folder,
+        key: DatabaseKey.random(),
+        playbackFolder: folder.appendingPathComponent("playback")
+    )
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let twoMinutesAgo = now.addingTimeInterval(-120)
     let anHourAgo = now.addingTimeInterval(-3_600)

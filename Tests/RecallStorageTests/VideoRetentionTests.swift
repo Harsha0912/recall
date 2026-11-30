@@ -42,7 +42,11 @@ private func saveSegment(
     let temp = try TempDatabase()
     let folder = temp.url.deletingLastPathComponent()
     let database = try temp.openDatabase()
-    let files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+    let files = try EncryptedFileStore(
+        dataDirectory: folder,
+        key: DatabaseKey.random(),
+        playbackFolder: folder.appendingPathComponent("playback")
+    )
     let old = try saveSegment(0, 300, in: database, files: files)
     let straddling = try saveSegment(900, 1_200, in: database, files: files)
     let recent = try saveSegment(2_000, 2_300, in: database, files: files)
@@ -76,7 +80,11 @@ private func saveSegment(
     let temp = try TempDatabase()
     let folder = temp.url.deletingLastPathComponent()
     let database = try temp.openDatabase()
-    let files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+    let files = try EncryptedFileStore(
+        dataDirectory: folder,
+        key: DatabaseKey.random(),
+        playbackFolder: folder.appendingPathComponent("playback")
+    )
     _ = try saveSegment(0, 300, in: database, files: files)
 
     try VideoRetention(database: database, mediaFolder: MediaFolder(dataDirectory: folder))

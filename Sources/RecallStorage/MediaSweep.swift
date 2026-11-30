@@ -34,7 +34,7 @@ public struct MediaSweep: Sendable {
     public init(
         database: RecallDatabase,
         mediaFolder: MediaFolder,
-        playbackFolder: URL = EncryptedFileStore.playbackFolder
+        playbackFolder: URL = EncryptedFileStore.defaultPlaybackFolder
     ) {
         self.database = database
         self.mediaFolder = mediaFolder

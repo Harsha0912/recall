@@ -55,7 +55,7 @@ extension EncryptedFileStore {
     ///
     /// A crash can leave such a file behind; `MediaSweep` removes old ones.
     public func decryptToTemporaryFile(_ relativePath: String) throws -> URL {
-        let folderURL = Self.playbackFolder
+        let folderURL = playbackFolder
         try FileManager.default.createDirectory(
             at: folderURL,
             withIntermediateDirectories: true,
@@ -80,7 +80,7 @@ extension EncryptedFileStore {
     }
 
     /// Where plain playback copies go: `recall-playback` in the temp folder.
-    public static var playbackFolder: URL {
+    public static var defaultPlaybackFolder: URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-playback", isDirectory: true)
     }

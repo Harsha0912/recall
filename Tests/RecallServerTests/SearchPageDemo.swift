@@ -27,7 +27,11 @@ func serveASearchPageDemo() async throws {
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
     let mediaKey = DatabaseKey.random()
     let mediaFiles = LazyMediaFiles {
-        try EncryptedFileStore(dataDirectory: folder, key: mediaKey)
+        try EncryptedFileStore(
+            dataDirectory: folder,
+            key: mediaKey,
+            playbackFolder: folder.appendingPathComponent("playback")
+        )
     }
     try await DemoHistory.save(in: database, mediaFiles: mediaFiles, folder: folder, now: Date())
 

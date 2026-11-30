@@ -31,6 +31,7 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
 
 @Test func aSavedFrameComesBackAsTheSamePicture() async throws {
     let test = try VisualTestFolder()
+    defer { try? FileManager.default.removeItem(at: test.folder) }
     let frames = FrameRecorder(
         context: test.context,
         source: FakeFrameSource(),
@@ -54,8 +55,8 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
     #expect(try brightness(of: image, x: 250, y: 100) > 190)
 
     // The decrypted copy is gone once the image is back.
-    let playback = FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-playback")
+    let playback = try test.files().playbackFolder
+    #expect(playback.path.hasPrefix(test.folder.path))
     let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
     #expect(!leftovers.contains { $0.hasSuffix(".mp4") })
 }

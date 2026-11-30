@@ -18,7 +18,11 @@ private struct SweepFixture {
     init() throws {
         folder = try makeTemporaryFolder("media-sweep")
         database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
-        files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+        files = try EncryptedFileStore(
+            dataDirectory: folder,
+            key: DatabaseKey.random(),
+            playbackFolder: folder.appendingPathComponent("playback")
+        )
         playback = folder.appendingPathComponent("playback")
         try FileManager.default.createDirectory(at: playback, withIntermediateDirectories: true)
     }

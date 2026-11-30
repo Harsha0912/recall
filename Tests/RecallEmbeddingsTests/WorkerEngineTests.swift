@@ -18,7 +18,7 @@ import Testing
     let worker = try FakeWorkerScript()
     let engine = worker.engine()
 
-    await #expect(throws: EmbeddingWorkerError.crashed(signal: SIGSEGV)) {
+    await #expect(throws: EmbeddingWorkerError.crashed(signal: SIGKILL)) {
         try await engine.embed(["fine", FakeWorkerScript.crashMarker], as: .document)
     }
     let after = try await engine.embed(["still works"], as: .document)

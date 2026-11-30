@@ -15,7 +15,11 @@ private struct RetentionFixture {
 
     init() throws {
         database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
-        files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+        files = try EncryptedFileStore(
+            dataDirectory: folder,
+            key: DatabaseKey.random(),
+            playbackFolder: folder.appendingPathComponent("playback")
+        )
     }
 
     func daysAgo(_ days: Double) -> Date {

@@ -125,7 +125,8 @@ func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
     #expect(byTime.status == 200)
     #expect(byTime.headers["x-recall-frame-id"] == "\(frames[0]["id"] as? Int ?? 0)")
     // The decrypted segment is deleted once the picture is made.
-    let playback = FileManager.default.temporaryDirectory.appendingPathComponent("recall-playback")
+    let playback = try #require(test.queries.mediaFiles).store().playbackFolder
+    #expect(playback.path.hasPrefix(test.folder.path))
     let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
     #expect(!leftovers.contains { $0.hasSuffix(".mp4") })
 }

@@ -88,7 +88,11 @@ func makeTestContext() throws -> CaptureContext {
         hardware: .light,
         database: database,
         mediaFiles: LazyMediaFiles {
-            try EncryptedFileStore(dataDirectory: folder, key: key)
+            try EncryptedFileStore(
+                dataDirectory: folder,
+                key: key,
+                playbackFolder: folder.appendingPathComponent("playback")
+            )
         }
     )
 }

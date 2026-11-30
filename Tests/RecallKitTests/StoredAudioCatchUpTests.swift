@@ -38,7 +38,11 @@ private func writeTone(to url: URL) throws {
         .appendingPathComponent("recall-stored-audio-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
-    let files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+    let files = try EncryptedFileStore(
+        dataDirectory: folder,
+        key: DatabaseKey.random(),
+        playbackFolder: folder.appendingPathComponent("playback")
+    )
     let plain = folder.appendingPathComponent("tone.wav")
     try writeTone(to: plain)
     let start = Date(timeIntervalSince1970: 1_000)

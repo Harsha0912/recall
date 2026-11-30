@@ -19,9 +19,15 @@ public struct EncryptedFileStore: Sendable {
     public let folder: MediaFolder
     let key: SymmetricKey
     let chunkSize: Int
+    public let playbackFolder: URL
 
     /// `key` must be 32 bytes. Tests pass a small `chunkSize` to get many chunks.
-    public init(dataDirectory: URL, key: Data, chunkSize: Int = defaultChunkSize) throws {
+    public init(
+        dataDirectory: URL,
+        key: Data,
+        chunkSize: Int = defaultChunkSize,
+        playbackFolder: URL = defaultPlaybackFolder
+    ) throws {
         guard key.count == DatabaseKey.byteCount else {
             throw StorageError.badKeyLength(key.count)
         }
@@ -29,6 +35,7 @@ public struct EncryptedFileStore: Sendable {
         self.folder = MediaFolder(dataDirectory: dataDirectory)
         self.key = SymmetricKey(data: key)
         self.chunkSize = chunkSize
+        self.playbackFolder = playbackFolder
     }
 
     /// The store for `dataDirectory` with the media key from `keyStore`.

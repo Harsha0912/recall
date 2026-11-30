@@ -10,7 +10,12 @@ private func makeStore(chunkSize: Int = 16, key: Data = DatabaseKey.random()) th
 {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-media-tests-\(UUID().uuidString)")
-    return try EncryptedFileStore(dataDirectory: folder, key: key, chunkSize: chunkSize)
+    return try EncryptedFileStore(
+        dataDirectory: folder,
+        key: key,
+        chunkSize: chunkSize,
+        playbackFolder: folder.appendingPathComponent("playback")
+    )
 }
 
 private let sample = Data("The quarterly budget review moved to Friday at noon.".utf8)

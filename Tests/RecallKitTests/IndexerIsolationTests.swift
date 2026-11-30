@@ -22,7 +22,7 @@ private struct CrashingWorker {
             echo launch >> '\(launchLog.path)'
             while IFS= read -r line; do
               case "$line" in
-                *\(crashMarker)*) kill -SEGV $$ ;;
+                *\(crashMarker)*) kill -KILL $$ ;;
                 *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
                 *) echo '{"ready":true}' ;;
               esac

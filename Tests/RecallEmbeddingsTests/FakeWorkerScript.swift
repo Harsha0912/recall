@@ -26,7 +26,7 @@ struct FakeWorkerScript {
     static let standardBody = """
         while IFS= read -r line; do
           case "$line" in
-            *\(crashMarker)*) kill -SEGV $$ ;;
+            *\(crashMarker)*) kill -KILL $$ ;;
             *\(hangMarker)*) exec sleep 30 ;;
             *\(failMarker)*) echo '{"error":"the model refused"}' ;;
             *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;

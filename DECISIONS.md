@@ -982,6 +982,10 @@ The engine used to send all chunks of a row to `batchEncode` as one padded batch
 
 The command was a plain `ParsableCommand` under an async root command, so its `run()` ran on a cooperative thread and `MainActor.assumeIsolated` trapped at once. It is now an `AsyncParsableCommand` whose logic is a `@MainActor` function, so the call hops to the main thread before it draws the window. No other CLI command uses `assumeIsolated`.
 
+### 2026-11-30: Tests keep their temp files to themselves
+
+`EncryptedFileStore` takes a `playbackFolder`. The app and CLI still use `$TMPDIR/recall-playback`, which `MediaSweep` cleans, but every test store puts its playback copies inside its own data folder, so one test's leftover copy can no longer fail another test. The fake embedding worker in the tests ends itself with SIGKILL instead of SIGSEGV. `WorkerProcess` still sees a process ended by a signal and reports it as crashed, and macOS writes no crash report for SIGKILL, so a test run no longer leaves about 27 reports in `~/Library/Logs/DiagnosticReports`.
+
 ## Milestone 2: Storage fixes
 
 ### 2026-11-29: Keys are made add-only, under a lock shared by every process

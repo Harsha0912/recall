@@ -25,12 +25,22 @@ struct VisualTestFolder {
                 databaseURL: folder.appendingPathComponent("recall.db"),
                 keyStore: InMemoryKeyStore()
             ),
-            mediaFiles: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) }
+            mediaFiles: LazyMediaFiles {
+                try EncryptedFileStore(
+                    dataDirectory: folder,
+                    key: key,
+                    playbackFolder: folder.appendingPathComponent("playback")
+                )
+            }
         )
     }
 
     func files() throws -> EncryptedFileStore {
-        try EncryptedFileStore(dataDirectory: folder, key: key)
+        try EncryptedFileStore(
+            dataDirectory: folder,
+            key: key,
+            playbackFolder: folder.appendingPathComponent("playback")
+        )
     }
 
     /// Every file in the folder, as paths relative to it.
