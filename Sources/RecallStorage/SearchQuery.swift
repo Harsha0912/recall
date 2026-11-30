@@ -22,12 +22,30 @@ enum SearchQuery {
     /// way and keep the pieces together as a phrase, `"github com"`, which
     /// finds them side by side. Dropping the dot instead would search for
     /// `githubcom`, which is not in the index.
+    ///
+    /// We check each Unicode scalar, not each Character. A Character can hold
+    /// a letter and a `"` together, and keeping that quote breaks the FTS5 query.
     private static func term(from word: Substring) -> String? {
         let isPrefix = word.hasSuffix("*")
-        let spaced = String(word.map { $0.isLetter || $0.isNumber ? $0 : " " })
+        let kept = word.unicodeScalars.map { isWordPart($0) ? $0 : " " }
+        let spaced = String(String.UnicodeScalarView(kept))
         let pieces = spaced.split(separator: " ")
         guard !pieces.isEmpty else { return nil }
         let quoted = "\"\(pieces.joined(separator: " "))\""
         return isPrefix ? quoted + "*" : quoted
+    }
+
+    /// Letters, numbers and combining marks. Marks stay in their word because
+    /// the index folds them away: a typed `résumé` with combining accents is
+    /// stored as `resume`, but splitting at the accents would search `re sume`.
+    private static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+            .nonspacingMark, .spacingMark, .enclosingMark,
+            .decimalNumber, .letterNumber, .otherNumber:
+            return true
+        default:
+            return false
+        }
     }
 }
