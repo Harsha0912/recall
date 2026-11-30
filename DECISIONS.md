@@ -976,6 +976,12 @@ The sound rule judged an unread browser window by its title alone unless it was 
 
 A survey that threw returned without a word, and one that hung (a ScreenCaptureKit list or an Accessibility read that never answered) held the one-at-a-time survey line forever. Either way held audio aged out of the 10-second hold while the status said "recording". Now every survey, the first one at start included, runs against a 5-second deadline (`SurveyDeadline`). A survey that throws or runs out of time drops what is held and sets the status to "silenced: the privacy check failed" or "silenced: the privacy check did not finish" until a survey succeeds. A hung survey's task is cancelled and left behind, so the next survey can run. At start, a failed or late survey fails the start like any other error. Tests drive the deadline with a timer they fire themselves, so no test sleeps.
 
+### 2026-11-30: A busy database keeps the saved file and tries again
+
+A delete purges under the write lock: an FTS optimize and a TRUNCATE checkpoint, 1.2 s on 100,000 moments and more on a bigger history. An insert from the recorder in another process waits 5 seconds (the busy timeout) and then fails with SQLITE_BUSY. `SegmentSaver` and `AudioSegmentSaver` then deleted the encrypted file they had just written, so a long purge could lose a 5-minute video segment or an audio chunk.
+
+Both savers now run the insert through `BusyRetry`, 6 tries in all, each with SQLite's own 5-second wait, so a purge can hold the lock for about 30 seconds before a save gives up. On SQLITE_BUSY or SQLITE_LOCKED the file is kept, even when the last try fails; any other error deletes it as before, because it will not succeed later. A file kept that way has no row, and `MediaSweep` removes it after 15 minutes. The tests set the saver's busy timeout to 0 and hold the write lock from a second connection, so they wait for nothing.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

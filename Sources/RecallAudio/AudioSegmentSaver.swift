@@ -6,6 +6,7 @@ struct AudioSegmentSaver: Sendable {
     let database: RecallDatabase
     let mediaFiles: LazyMediaFiles
     let workFolder: URL
+    var busyRetry = BusyRetry.standard
 
     static func defaultWorkFolder(for dataDirectory: URL) -> URL {
         let digest = SHA256.hash(data: Data(dataDirectory.standardizedFileURL.path.utf8))
@@ -35,17 +36,18 @@ struct AudioSegmentSaver: Sendable {
                 try FileManager.default.attributesOfItem(
                     atPath: try store.folder.url(for: file).path
                 )[.size] as? Int
-            return try database.audioSegments.insert(
-                AudioSegment(
-                    stream: chunk.stream,
-                    file: file,
-                    startedAt: chunk.startedAt,
-                    endedAt: chunk.endedAt,
-                    bytes: size ?? 0
-                )
+            let segment = AudioSegment(
+                stream: chunk.stream,
+                file: file,
+                startedAt: chunk.startedAt,
+                endedAt: chunk.endedAt,
+                bytes: size ?? 0
             )
+            return try busyRetry.run { try database.audioSegments.insert(segment) }
         } catch {
-            try? store.delete(file)
+            if !BusyRetry.isBusy(error) {
+                try? store.delete(file)
+            }
             throw error
         }
     }
