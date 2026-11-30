@@ -68,7 +68,8 @@ extension SystemAudioInput {
             }
         }
         let (released, deliver) = lock.withLock {
-            guard session == current else { return ([AudioSamples](), nil) }
+            () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
+            guard session == current else { return ([], nil) }
             guard filter != .hearingNothing else {
                 held.dropAll()
                 return ([], nil)
