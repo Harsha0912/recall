@@ -21,12 +21,6 @@ private func tempFolder() -> URL {
         .appendingPathComponent("recall-discard-tests-\(UUID().uuidString)")
 }
 
-private func waitFor(_ condition: () async -> Bool) async throws {
-    for _ in 0..<60 where !(await condition()) {
-        try await Task.sleep(for: .milliseconds(50))
-    }
-}
-
 @Test func aDiscardRequestInControlJSONReachesEverySourceOnce() async throws {
     let folder = tempFolder()
     let control = RecordingControl(dataDirectory: folder)

@@ -119,8 +119,9 @@ extension FrameRecorder {
         let delay = restartTiming.delay(afterFailures: failuresInARow)
         problem = "stopped (\(reason)), trying again in \(Int(delay.rounded(.up))) s"
         restartTask?.cancel()
+        let wait = restartTiming.wait
         restartTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            try? await wait(delay)
             guard !Task.isCancelled else { return }
             await self?.followState()
         }
@@ -132,6 +133,9 @@ extension FrameRecorder {
 struct RestartTiming: Sendable {
     var first: TimeInterval = 2
     var longest: TimeInterval = 60
+    var wait: @Sendable (TimeInterval) async throws -> Void = {
+        try await Task.sleep(for: .seconds($0))
+    }
 
     func delay(afterFailures failures: Int) -> TimeInterval {
         let doublings = Double(max(0, min(failures - 1, 10)))

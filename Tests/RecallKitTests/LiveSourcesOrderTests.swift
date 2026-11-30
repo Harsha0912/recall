@@ -53,17 +53,13 @@ private actor LastStateSource: CaptureSource {
     await live.start(control: control)
 
     try control.update { $0.paused = false }
-    for _ in 0..<100 where await !slow.isHoldingResume {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitFor { await slow.isHoldingResume }
     #expect(await slow.isHoldingResume)
     try control.update { $0.paused = true }
     // Long enough for the control file check (every 0.5 s) to see the pause.
     try await Task.sleep(for: .milliseconds(1_500))
     await slow.letGo()
-    for _ in 0..<100 where await last.last?.paused != true {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitFor { await last.last?.paused == true }
     try await Task.sleep(for: .milliseconds(300))
 
     #expect(try control.read().paused)

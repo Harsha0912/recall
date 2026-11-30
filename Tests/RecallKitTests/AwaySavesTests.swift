@@ -81,12 +81,6 @@ private func makeContext() throws -> CaptureContext {
     )
 }
 
-private func waitFor(_ condition: () async -> Bool) async throws {
-    for _ in 0..<250 where !(await condition()) {
-        try await Task.sleep(for: .milliseconds(20))
-    }
-}
-
 /// Locking the screen stops the visual record and saves the open segment.
 @Test func lockingTheScreenSavesTheOpenVideoSegment() async throws {
     let context = try makeContext()

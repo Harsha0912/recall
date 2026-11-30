@@ -48,7 +48,7 @@ struct ScriptSandbox {
         _ script: String,
         _ arguments: [String],
         keychainService: String? = testKeychainService
-    ) throws -> (status: Int32, output: String) {
+    ) async throws -> (status: Int32, output: String) {
         var environment = [
             "HOME": home.path,
             "PATH": "\(fakeTools.path):/usr/bin:/bin:/usr/sbin:/sbin",
@@ -56,24 +56,27 @@ struct ScriptSandbox {
             "FAKE_CALL_LOG": callLog.path,
         ]
         environment["RECALL_KEYCHAIN_SERVICE"] = keychainService
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments =
-            [Self.repoRoot.appendingPathComponent("scripts/\(script)").path] + arguments
-        process.environment = environment
-        process.standardInput = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        let scriptPath = Self.repoRoot.appendingPathComponent("scripts/\(script)").path
+        let finalEnvironment = environment
+        return try await offTheTestThreads {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [scriptPath] + arguments
+            process.environment = finalEnvironment
+            process.standardInput = FileHandle.nullDevice
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        }
     }
 
     /// The common install: the fake app into the sandbox.
-    func install(_ extra: [String] = []) throws -> (status: Int32, output: String) {
-        try run(
+    func install(_ extra: [String] = []) async throws -> (status: Int32, output: String) {
+        try await run(
             "install.sh",
             ["--app", fakeApp.path, "--prefix", prefix.path, "--bin-dir", binDir.path] + extra
         )
@@ -82,8 +85,8 @@ struct ScriptSandbox {
     func uninstall(
         _ extra: [String] = [],
         keychainService: String? = testKeychainService
-    ) throws -> (status: Int32, output: String) {
-        try run(
+    ) async throws -> (status: Int32, output: String) {
+        try await run(
             "uninstall.sh",
             ["--prefix", prefix.path, "--bin-dir", binDir.path] + extra,
             keychainService: keychainService
@@ -118,5 +121,15 @@ struct ScriptSandbox {
         )
         try text.write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+}
+
+func offTheTestThreads<Value: Sendable>(
+    _ work: @escaping @Sendable () throws -> Value
+) async throws -> Value {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global().async {
+            continuation.resume(with: Result { try work() })
+        }
     }
 }

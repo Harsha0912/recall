@@ -42,10 +42,37 @@ private final class FailureCount: @unchecked Sendable {
     }
 }
 
+private final class RestartGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+
+    func wait(_ seconds: TimeInterval) async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock { () -> Bool in
+                if isOpen { return true }
+                waiting.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let held = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            isOpen = true
+            defer { waiting = [] }
+            return waiting
+        }
+        held.forEach { $0.resume() }
+    }
+}
+
 private func recorder(
     _ test: VisualTestFolder,
     source: FakeFrameSource,
-    failingSaves: Int = 0
+    failingSaves: Int = 0,
+    restartGate: RestartGate = RestartGate()
 ) -> FrameRecorder {
     let failures = FailureCount(failingSaves)
     return FrameRecorder(
@@ -55,7 +82,7 @@ private func recorder(
         segmentDuration: 300,
         now: { moment(100) },
         makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: failures) },
-        restartTiming: RestartTiming(first: 1, longest: 2)
+        restartTiming: RestartTiming(first: 1, longest: 2, wait: restartGate.wait)
     )
 }
 
@@ -65,20 +92,21 @@ private func recorder(
 @Test func aStreamThatStopsByItselfShowsInTheStatusAndStartsAgain() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()
-    let frames = recorder(test, source: source)
+    let gate = RestartGate()
+    let frames = recorder(test, source: source, restartGate: gate)
     try await frames.start()
     await source.send(squareFrame(x: 0, at: 1))
     try await waitUntil { await frames.frameCounts().kept == 1 }
 
     await source.stopByItself("the user stopped sharing")
     try await waitUntil { await frames.statusLine().contains("trying again in") }
-    let whileStopped = await frames.statusLine()
-    #expect(whileStopped.hasPrefix("stopped (the user stopped sharing), trying again in"))
+    #expect(await frames.statusLine() == "stopped (the user stopped sharing), trying again in 1 s")
     #expect(await frames.frameCounts().segmentsSaved == 1)
+    #expect(await source.startCount == 1)
 
-    try await waitUntil { await source.startCount == 2 }
-    #expect(await source.startCount == 2)
+    gate.open()
     try await waitUntil { await frames.statusLine().hasPrefix("recording") }
+    #expect(await source.startCount == 2)
     #expect(await frames.statusLine().hasPrefix("recording"))
     await frames.stop()
 }

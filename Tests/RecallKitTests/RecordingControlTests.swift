@@ -60,9 +60,7 @@ private final class Seen: @unchecked Sendable {
 
     // A second value, like the CLI writing while the app watches.
     try RecordingControl(dataDirectory: control.dataDirectory).update { $0.paused = true }
-    for _ in 0..<20 where seen.all.isEmpty {
-        try await Task.sleep(for: .milliseconds(50))
-    }
+    try await waitFor { !seen.all.isEmpty }
 
     #expect(seen.all == [RecordingState(paused: true)])
 }

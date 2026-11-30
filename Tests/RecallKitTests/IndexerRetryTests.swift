@@ -41,9 +41,7 @@ private final class OfflineAtFirstEngine: EmbeddingEngine, @unchecked Sendable {
     )
 
     try await indexer.start()
-    for _ in 0..<100 where await !indexer.statusLine().contains("indexed") {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitFor { await indexer.statusLine().contains("indexed") }
 
     #expect(await indexer.statusLine().contains("indexed"))
     await indexer.stop()

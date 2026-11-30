@@ -116,9 +116,7 @@ import Testing
     )
 
     try await indexer.start()
-    for _ in 0..<250 where try fixture.database.embeddings.vectorCount() == 0 {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitFor { try fixture.database.embeddings.vectorCount() > 0 }
     await indexer.stop()
 
     #expect(try fixture.database.embeddings.vectorCount() == 1)
@@ -135,7 +133,7 @@ import Testing
     )
 
     try await indexer.start()
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitFor { await indexer.statusLine().hasPrefix("waiting: on battery") }
     let line = await indexer.statusLine()
     await indexer.stop()
 
