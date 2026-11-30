@@ -23,6 +23,7 @@ public actor AudioRecorder: CaptureSource {
         chunkHandler: (any AudioChunkHandler)? = nil,
         options: AudioRecorderOptions = AudioRecorderOptions(),
         silencedApps: SilencedApps? = nil,
+        windowEvents: (any WindowEventWatch)? = nil,
         watchesSleep: Bool = true
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
@@ -30,7 +31,10 @@ public actor AudioRecorder: CaptureSource {
         self.init(
             context: context,
             chunkHandler: chunkHandler,
-            inputs: [.mic: MicrophoneInput(), .system: SystemAudioInput(silencedApps: silenced)],
+            inputs: [
+                .mic: MicrophoneInput(),
+                .system: SystemAudioInput(silencedApps: silenced, windowEvents: windowEvents),
+            ],
             options: options,
             watchesSleep: watchesSleep
         )

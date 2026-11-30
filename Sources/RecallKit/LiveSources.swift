@@ -33,6 +33,7 @@ public actor LiveSources {
                 silencedApps: { [exclusions = context.config.exclusions] in
                     await SystemAudioPrivacy.silence(exclusions: exclusions)
                 },
+                windowEvents: BrowserWindowEvents(),
                 watchesSleep: false
             ),
             FrameRecorder(context: context),

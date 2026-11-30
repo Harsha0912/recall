@@ -960,6 +960,14 @@ What we could establish about Accessibility and other Spaces: Apple's documentat
 
 A survey that kept the "hear nothing" filter used to release the held audio like any other survey, trusting the empty filter to have delivered silence. Now `SystemAudioInput` holds nothing while its filter is `.hearingNothing`, and a survey that ends with that filter drops what is held instead of releasing it. If ScreenCaptureKit ever lets sound through an empty filter, it never reaches a transcript.
 
+### 2026-11-30: A browser window that opens during the hold spoils it
+
+A survey only sees the windows that exist when it runs. A private window opened and closed between two surveys, about 2 seconds apart, left the next survey clean, and the held audio from that window was released. Polling faster would only shrink the gap.
+
+`BrowserWindowEvents` registers an `AXObserver` for `kAXWindowCreatedNotification` on every running browser, and on each browser that launches later. It needs only the Accessibility permission Recall already has, and runs on the main run loop. Each new browser window, and each browser launch, records the time in `SystemAudioInput` and asks for a survey at once. The next survey that started after that time releases only the held audio that ended before it and drops the rest up to the survey's start. So a window that opened and closed inside the hold costs the audio from its opening to the next survey, a few seconds, and never lets it through.
+
+What is left: only new windows are watched, not title changes, because a title changes on every tab switch and page load and would drop sound around each one. A page in an existing window that goes to a blocked site and back between two surveys without opening a window is still kept. Without Accessibility nothing is watched, but then every browser window is unread and system audio is silenced anyway.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

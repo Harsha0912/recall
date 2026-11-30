@@ -74,7 +74,9 @@ extension SystemAudioInput {
                 held.dropAll()
                 return ([], nil)
             }
-            return (held.release(surveyedAt: surveyedAt), onSamples)
+            let suspectFrom = windowEventTimes.filter { $0 <= surveyedAt }.min()
+            windowEventTimes.removeAll { $0 <= surveyedAt }
+            return (held.release(surveyedAt: surveyedAt, suspectFrom: suspectFrom), onSamples)
         }
         if let deliver {
             released.forEach(deliver)

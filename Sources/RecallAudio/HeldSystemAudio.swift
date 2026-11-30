@@ -27,11 +27,14 @@ struct HeldSystemAudio: Sendable {
         }
     }
 
-    mutating func release(surveyedAt: Date) -> [AudioSamples] {
-        let count = pieces.prefix { $0.endedAt <= surveyedAt }.count
+    mutating func release(surveyedAt: Date, suspectFrom: Date? = nil) -> [AudioSamples] {
+        let cleared = min(surveyedAt, suspectFrom ?? surveyedAt)
+        let count = pieces.prefix { $0.endedAt <= cleared }.count
         let released = Array(pieces.prefix(count))
         pieces.removeFirst(count)
-        heldSamples -= released.reduce(0) { $0 + $1.samples.count }
+        let suspect = pieces.prefix { $0.endedAt <= surveyedAt }.count
+        pieces.removeFirst(suspect)
+        heldSamples = pieces.reduce(0) { $0 + $1.samples.count }
         return released
     }
 

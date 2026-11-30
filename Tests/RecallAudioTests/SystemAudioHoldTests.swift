@@ -14,6 +14,7 @@ struct SystemAudioRig {
     let survey: FakeSurvey
     let source: FakeSystemAudioSource
     let input: SystemAudioInput
+    let windowEvents: FakeWindowEvents
     let handler: CollectingHandler
     let recorder: AudioRecorder
     let mic: FakeAudioInput?
@@ -24,9 +25,12 @@ struct SystemAudioRig {
         let clock = TestClock(start)
         let survey = FakeSurvey(AudioSilence(bundleIDs: [player.bundleID]))
         let source = FakeSystemAudioSource(apps: [callApp])
+        let windowEvents = FakeWindowEvents()
+        self.windowEvents = windowEvents
         input = SystemAudioInput(
             silencedApps: { survey.current() },
             source: source,
+            windowEvents: windowEvents,
             runningBundleIDs: { source.bundleIDs },
             clock: { clock.now },
             refreshInterval: nil
@@ -229,4 +233,24 @@ private let perSecond = AudioChunk.transcriptionSampleRate
 
     let chunks = await rig.finish()
     #expect(count(of: callLevel, in: chunks) == 0)
+}
+
+@Test func aWindowThatOpenedInsideTheHoldDropsWhatWasHeardAfterIt() async throws {
+    let rig = try SystemAudioRig()
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.play([callApp.processID: callLevel], seconds: 1, from: rig.at(0))
+    rig.clock.set(rig.at(1))
+    rig.windowEvents.fire()
+    rig.source.play([callApp.processID: playerLevel], seconds: 1, from: rig.at(1))
+    await rig.survey(at: 2)
+    #expect(rig.input.heldSeconds == 0)
+    rig.source.play([callApp.processID: 0.3], seconds: 2, from: rig.at(2))
+    await rig.survey(at: 4)
+
+    let chunks = await rig.finish()
+    #expect(count(of: callLevel, in: chunks) == perSecond)
+    #expect(count(of: playerLevel, in: chunks) == 0)
+    #expect(count(of: 0.3, in: chunks) == 2 * perSecond)
 }

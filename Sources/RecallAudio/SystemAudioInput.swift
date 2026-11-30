@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RecallCore
 
 final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let lock = NSLock()
@@ -8,6 +9,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let runningBundleIDs: @Sendable () -> [String]
     let clock: @Sendable () -> Date
     let refreshInterval: Duration?
+    let windowEvents: (any WindowEventWatch)?
+    var windowEventTimes: [Date] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var filter: SystemAudioFilter?
     var held = HeldSystemAudio(keptFrom: .distantFuture)
@@ -21,6 +24,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     init(
         silencedApps: @escaping SilencedApps,
         source: any SystemAudioSource = ScreenCaptureAudioSource(),
+        windowEvents: (any WindowEventWatch)? = nil,
         runningBundleIDs: @escaping @Sendable () -> [String] = {
             NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         },
@@ -32,6 +36,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.runningBundleIDs = runningBundleIDs
         self.clock = clock
         self.refreshInterval = refreshInterval
+        self.windowEvents = windowEvents
     }
 
     func statusNote() -> String? {
@@ -55,6 +60,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             self.onSamples = onSamples
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
+            windowEventTimes = []
             return session
         }
         do {
@@ -71,6 +77,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             throw error
         }
         Self.log(filter)
+        windowEvents?.start { [weak self] in self?.windowChanged(session: current) }
         startRefreshing()
     }
 
@@ -87,6 +94,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             return (refreshTask, launchObserver)
         }
         refresh?.cancel()
+        windowEvents?.stop()
         if let observer {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
@@ -99,6 +107,17 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     var heldSeconds: TimeInterval {
         lock.withLock { held.heldSeconds }
+    }
+
+    private func windowChanged(session current: Int) {
+        let surveys = lock.withLock {
+            guard current == session else { return false }
+            windowEventTimes.append(clock())
+            return refreshInterval != nil
+        }
+        if surveys {
+            Task { await refreshFilter() }
+        }
     }
 
     private func received(_ piece: AudioSamples, session current: Int) {

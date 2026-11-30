@@ -139,3 +139,20 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         onStop?("the audio device changed")
     }
 }
+
+final class FakeWindowEvents: WindowEventWatch, @unchecked Sendable {
+    private let lock = NSLock()
+    private var onEvent: (@Sendable () -> Void)?
+
+    func start(onEvent: @escaping @Sendable () -> Void) {
+        lock.withLock { self.onEvent = onEvent }
+    }
+
+    func stop() {
+        lock.withLock { onEvent = nil }
+    }
+
+    func fire() {
+        lock.withLock { onEvent }?()
+    }
+}
