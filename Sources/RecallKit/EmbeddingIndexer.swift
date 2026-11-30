@@ -188,13 +188,20 @@ public actor EmbeddingIndexer: CaptureSource {
         -> [[Float]]?
     {
         for _ in 0..<Self.attemptsPerRow {
+            try Task.checkCancellation()
             try await engine.prepare()
-            if let vectors = try? await engine.embed(chunks, as: .document),
-                vectors.count == chunks.count
-            {
-                return vectors
+            do {
+                let vectors = try await engine.embed(chunks, as: .document)
+                if vectors.count == chunks.count {
+                    return vectors
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                continue
             }
         }
+        try Task.checkCancellation()
         return nil
     }
 

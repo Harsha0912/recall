@@ -14,7 +14,8 @@ public enum EmbeddingWorkerError: Error, Equatable, CustomStringConvertible {
         case .crashed(let signal): "The embedding worker crashed (\(Self.signalName(signal)))."
         case .exited(let status): "The embedding worker quit with status \(status)."
         case .timedOut(let seconds): "The embedding worker gave no answer in \(seconds) s."
-        case .badReply(let line): "The embedding worker sent something unreadable: \(line.prefix(80))"
+        case .badReply(let line):
+            "The embedding worker sent something unreadable: \(line.prefix(80))"
         case .failed(let message): "The embedding worker failed: \(message)"
         }
     }

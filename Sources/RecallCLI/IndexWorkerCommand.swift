@@ -17,7 +17,9 @@ struct IndexWorkerCommand: AsyncParsableCommand {
 
     func run() async throws {
         guard let engine = MeaningSetup(tier: tier, worker: nil).inProcessEngine() else {
-            throw ValidationError(EmbeddingEngines.unavailableReason(for: tier, folder: .standard()))
+            throw ValidationError(
+                EmbeddingEngines.unavailableReason(for: tier, folder: .standard())
+            )
         }
         try await EmbeddingWorker(engine: engine).serve(FileHandle.standardInput.bytes.lines) {
             print($0)

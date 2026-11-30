@@ -29,7 +29,9 @@ final class WorkerProcess: @unchecked Sendable {
     func exchange(_ line: String, timeout: Duration) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
-                continuation.resume(with: Result { try self.blockingExchange(line, timeout: timeout) })
+                continuation.resume(
+                    with: Result { try self.blockingExchange(line, timeout: timeout) }
+                )
             }
         }
     }
