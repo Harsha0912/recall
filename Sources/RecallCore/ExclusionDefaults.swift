@@ -20,10 +20,32 @@ extension ExclusionList {
         "me.proton.pass.electron",
     ]
 
-    /// A small starter list of banking and health sites. It is not meant to be
-    /// complete. People add their own bank and doctor's portal to
-    /// `excludedHosts` in `config.json` (see `UserSettings`).
+    /// Password manager web vaults, plus a small starter list of banking and
+    /// health sites. The bank and health part is not meant to be complete.
+    /// People add their own bank and doctor's portal to `excludedHosts` in
+    /// `config.json` (see `UserSettings`).
     static let defaultHosts: [String] = [
+        // Password manager web vaults. 1Password team vaults can be on any
+        // subdomain, and LastPass and Keeper serve the vault from their main
+        // site, so those whole sites are blocked on purpose, help pages
+        // included. The others have their own vault host, so the rest of
+        // their site is still captured.
+        "1password.com",
+        "1password.ca",
+        "1password.eu",
+        "vault.bitwarden.com",
+        "vault.bitwarden.eu",
+        "lastpass.com",
+        "lastpass.eu",
+        "passwords.google.com",
+        "app.dashlane.com",
+        "keepersecurity.com",
+        "keepersecurity.eu",
+        "keepersecurity.com.au",
+        "keepersecurity.ca",
+        "keepersecurity.jp",
+        "keepersecurity.us",  // Keeper GovCloud
+        "pass.proton.me",
         // Banking and payments
         "chase.com",
         "bankofamerica.com",
