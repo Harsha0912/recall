@@ -59,6 +59,14 @@ private let reader = BrowserURLReader()
     #expect(!BrowserURLReader.isBrowser(bundleID: "com.tinyspeck.slackmacgap"))
 }
 
+@Test func knowsVivaldi() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.vivaldi.Vivaldi"))
+}
+
+@Test func knowsOpera() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.operasoftware.Opera"))
+}
+
 /// A window whose web area sits after `fillerCount` plain elements.
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
     let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
