@@ -49,7 +49,12 @@ extension AppDelegate {
         guard let watch = databaseWatch, !watch.isStillThere() else { return }
         databaseWatch = nil
         logger.error("recall.db was deleted or replaced: stopping every source")
-        queueLifecycle { await $0.stop() }
+        // What the recorders hold would go into the deleted file, and would
+        // make the deleted folder again, so drop it before stopping.
+        queueLifecycle {
+            await $0.discardBuffered()
+            await $0.stop()
+        }
         sources = nil
         context = nil
         controller.update {
