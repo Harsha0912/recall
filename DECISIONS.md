@@ -820,3 +820,55 @@ Recall.app had no Microphone permission for most of the integration run, and nob
 
 `RECALL_VIDEO_SEGMENT_SECONDS` shortens the 5-minute video segment, so a test run saves a segment in 30 seconds instead of 5 minutes. It is read only from the environment and not from `config.json`, because nobody should run short segments for real: each segment has a fixed cost in keyframes and rows.
 
+
+## Milestone 2: Review fixes, capture and privacy
+
+### 2026-11-29: Switch changes reach the sources one at a time
+
+`LiveSources` used to start one task per `control.json` change. A resume that was still starting the microphone could finish after a newer pause and switch the visual record back on. Now every start, stop, switch change and discard waits for the one before it (`LiveSources.inOrder`), and a change reads `control.json` when its turn comes, so the newest switches always land last. The menu's delete goes through the same line.
+
+### 2026-11-29: The audio recorder trusts the app about sleep
+
+`AudioRecorder` had its own sleep observer, and the app also stops and starts every source around sleep. The wake notice arrived while the recorder was stopped, so its "asleep" flag stayed on and the microphone never came back. The app now creates the recorder with `watchesSleep: false`. A start always means awake, and a sleep notice from an earlier start is ignored. `recall audio record` still watches sleep itself, because nothing else does there. The status line says "off (Mac asleep)" while it is asleep.
+
+### 2026-11-29: A cancel waits for the frame the encoder is working on
+
+AVAssetWriter crashes when it is cancelled while an append waits for the encoder. `OpenSegment` now counts a running append or finish and cancels the encoder only after it returns. `FrameRecorder.discardBuffered()` also records the time of the delete, and frames captured at or before it are dropped even when they were already queued. A segment that was being finished when a delete or pause came is not saved. Tests use a fake encoder (`VideoSegmentEncoder`), so they encode no video.
+
+### 2026-11-29: Locking the screen saves, only a pause you choose throws away
+
+`RecordingState.isAway` is a new switch that lives in memory only. `AwayGate` sets it instead of `paused`. Recorders stop for both, but only `paused` throws away the open video segment, the open audio chunk and the audio waiting for transcription. Lock, screensaver, user switch and sleep save them like quit does. This replaces the part of "The lock screen pauses everything" that reused `paused`.
+
+### 2026-11-29: Pause drops the audio still waiting for transcription
+
+Before, pause dropped the open chunk but the transcription workers kept transcribing what they had queued, and a dropped chunk came back through the catch-up because its clip was still saved. The rule now matches video. Pause throws away everything not yet fully processed: the open video segment, the open audio chunk, and every saved chunk still waiting for transcription, in the recorder's queue, in the workers' queues, and those left on disk for the catch-up this session. Their clips and rows are deleted (`AudioSegmentStore.delete(id:)`, a small new method in RecallStorage), so the catch-up cannot find them. The chunk being transcribed at that moment finishes. Audio that was already transcribed stays. This replaces "Pause throws away buffered audio" above, whose wording promised the drop without doing it.
+
+### 2026-11-29: The timed pause end lives in control.json
+
+This replaces "A timed pause is kept in memory only". `RecordingState.pausedUntil` holds the end of "Pause for 15 minutes". Setting `paused` from any program clears it: the menu, the hot key, `recall pause`, `recall resume` and `POST /v1/control` all do, without code of their own, so a pause you chose can never be undone by an old timer. The app resumes only when the file still says paused with an end that has passed, and it reads the file each time, so a restart resumes on time too.
+
+### 2026-11-29: A stopped screen stream is restarted, and says so
+
+`DisplayStream` now hears ScreenCaptureKit's `didStopWithError` (the user clicked stop in the screen sharing menu, a display went away, the permission was taken back). A change of displays counts too. `FrameRecorder` saves what is open, shows "stopped (reason), trying again in N s" and starts again after 2 s, doubling to at most 60 s. A failed start retries the same way, where before it gave up until the next switch change. A save or encode failure shows as "last failure" until the next good save.
+
+### 2026-11-29: Browser windows fail closed in the video, front or not
+
+The filter used to include every browser window whose title was not private, and only the front window had its address checked. A bank page in a window beside the one you typed in went into the video. Now every refresh reads the address of each on-screen browser window through Accessibility, matching ScreenCaptureKit's windows to Accessibility's by position and size, at most 1.5 s per refresh. A browser window stays in the picture only when its address was read and its site is allowed. A private window, a blocked site, an unreadable page, a window we could not match, and a window that is not on screen (another Space, minimized) are all left out. Without Accessibility every browser window is left out.
+
+Between refreshes, `CaptureGate` lists the windows on the display for every frame, which takes about a millisecond, and drops the frame when a browser window is new or its title changed since its address was checked, when another app shows a private window title, or while a new filter is being applied. A title change also asks for a refresh at once. The front window check (`FrontWindowCheck`) now runs when the frame is captured instead of when it is handled. Refreshes run one at a time (`CoalescingRefresh`), so an older window list can no longer finish last.
+
+What is left: a page that turns into a blocked site without changing its window title stays in the video until the next refresh, at most about 2 seconds plus the address reads, unless it is the front window, which is checked on every frame. The cost: browser windows on other Spaces are left out until you switch to them and a refresh clears them, and frames are dropped for a moment whenever a browser title changes.
+
+### 2026-11-29: System audio hears nothing while a browser window is in doubt
+
+The system audio filter leaves out the apps on the exclusion list. A live run proved ScreenCaptureKit drops an excluded app's sound: a player on the list was silent in the saved clip within 2 seconds of the filter change, and silent from the start in three runs where it had been playing for 5 seconds. In one run where it had launched only 2 seconds before call mode, 7 seconds were heard before a refresh listed it. Two things cannot be left out one app at a time. ScreenCaptureKit only lists apps with a window, so an excluded app playing with its window closed is heard. And a browser plays its sound from helper processes it never lists: with Chrome left out of the filter, a page's audio was still saved, 20 of 26 seconds with sound.
+
+So the filter fails closed. While a browser has any window the video leaves out (private, blocked, unreadable, or not on screen), or an excluded app runs without a window, the filter includes no app and system audio records silence. The status line says "system recording (silenced: ...)" so it is not silent about being silent. The other choice was to leave out only the browser, and the live run showed that does not work. The cost is real: with a browser window on another Space, call mode records nothing from the other side of a call. Core Audio process taps could leave out single processes, but they need a new permission prompt, which this work may not add.
+
+### 2026-11-29: The meaning index tries the model again
+
+A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".
+
+### 2026-11-29: A deleted data folder stops the app
+
+SQLite keeps writing to a deleted file, so after `rm -rf ~/Recall` the app went on "recording" into nothing. `DatabaseFileWatch` remembers the device and inode of `recall.db`, and the 5-second housekeeping compares them. When the file is gone or replaced, the app drops what the recorders hold, stops every source and shows the error with Retry.
