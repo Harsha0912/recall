@@ -36,7 +36,7 @@ struct BrowserWindowAddresses: Sendable {
             }
             let found = candidatesByApp[window.processID] ?? candidates(window.processID)
             candidatesByApp[window.processID] = found
-            switch reading(of: window, among: found) {
+            switch reading(of: window, among: found, alongside: windows) {
             case .address(let address): reads.addresses[window.windowID] = address
             case .unreadable: reads.unreadable.insert(window.windowID)
             case nil: break
@@ -54,15 +54,24 @@ struct BrowserWindowAddresses: Sendable {
         return address
     }
 
-    static func reading(of window: ScreenWindow, among candidates: [some WindowAddressSource])
-        -> WindowRead?
-    {
-        let matching = candidates.filter { candidate in
+    static func reading(
+        of window: ScreenWindow,
+        among candidates: [some WindowAddressSource],
+        alongside windows: [ScreenWindow] = []
+    ) -> WindowRead? {
+        let samePlace = candidates.filter { candidate in
             guard let frame = candidate.frame else { return false }
-            return candidate.isMinimized != window.isOnScreen
-                && Self.isSamePlace(frame, window.frame)
+            return Self.isSamePlace(frame, window.frame)
         }
+        let placeTwins = windows.filter {
+            $0.windowID != window.windowID && $0.processID == window.processID
+                && Self.isSamePlace($0.frame, window.frame)
+        }
+        let isAlone = placeTwins.isEmpty && window.isOnScreen && samePlace.count == 1
+        let matching = isAlone ? samePlace : samePlace.filter { ($0.title ?? "") == window.title }
         guard !matching.isEmpty else { return nil }
+        let titleTwins = placeTwins.filter { $0.title == window.title }.count
+        guard matching.count > titleTwins else { return .unreadable }
         let found = Set(matching.map { $0.address() })
         guard found.count == 1, let only = found.first, let only else { return .unreadable }
         return .address(only)
@@ -86,19 +95,19 @@ struct BrowserWindowReads: Equatable, Sendable {
 
 protocol WindowAddressSource {
     var frame: CGRect? { get }
-    var isMinimized: Bool { get }
+    var title: String? { get }
     func address() -> String?
 }
 
 extension WindowAddressSource {
-    var isMinimized: Bool { false }
+    var title: String? { nil }
 }
 
 struct AXBrowserWindow: WindowAddressSource {
     let node: AXElementNode
     let urlReader: BrowserURLReader
     let frame: CGRect?
-    let isMinimized: Bool
+    let title: String?
 
     static func all(of processID: Int32, urlReader: BrowserURLReader) -> [AXBrowserWindow] {
         let app = AXUIElementCreateApplication(processID)
@@ -113,7 +122,7 @@ struct AXBrowserWindow: WindowAddressSource {
                 node: AXElementNode(element: element),
                 urlReader: urlReader,
                 frame: frame(of: element),
-                isMinimized: minimized(element)
+                title: title(of: element)
             )
         }
     }
@@ -122,13 +131,13 @@ struct AXBrowserWindow: WindowAddressSource {
         urlReader.url(in: node)
     }
 
-    private static func minimized(_ element: AXUIElement) -> Bool {
+    private static func title(of element: AXUIElement) -> String? {
         var value: CFTypeRef?
         guard
-            AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &value)
+            AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value)
                 == .success
-        else { return false }
-        return (value as? Bool) ?? false
+        else { return nil }
+        return value as? String
     }
 
     private static func frame(of element: AXUIElement) -> CGRect? {

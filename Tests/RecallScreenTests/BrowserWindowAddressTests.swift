@@ -6,6 +6,7 @@ import Testing
 private struct FakeAXWindow: WindowAddressSource {
     var frame: CGRect?
     var url: String?
+    var title: String? = "Docs"
     func address() -> String? { url }
 }
 
@@ -56,14 +57,7 @@ private let window = ScreenWindow(
     )
 }
 
-private struct FakeMinimizableWindow: WindowAddressSource {
-    var frame: CGRect?
-    var isMinimized: Bool
-    var url: String?
-    func address() -> String? { url }
-}
-
-@Test func aMinimizedWindowIsReadAndAWindowAccessibilityDoesNotListIsNot() {
+@Test func anOffScreenWindowIsReadAndAWindowAccessibilityDoesNotListIsNot() {
     let minimized = ScreenWindow(
         windowID: 8,
         processID: 12,
@@ -76,12 +70,8 @@ private struct FakeMinimizableWindow: WindowAddressSource {
         inTime: { true },
         candidates: { _ in
             [
-                FakeMinimizableWindow(
-                    frame: window.frame,
-                    isMinimized: false,
-                    url: "https://a.com"
-                ),
-                FakeMinimizableWindow(frame: window.frame, isMinimized: true, url: "https://b.com"),
+                FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://a.com"),
+                FakeTitledWindow(frame: window.frame, title: "Mail", url: "https://b.com"),
             ]
         }
     )
@@ -92,7 +82,7 @@ private struct FakeMinimizableWindow: WindowAddressSource {
         windows: [minimized],
         inTime: { true },
         candidates: { _ in
-            [FakeMinimizableWindow(frame: window.frame, isMinimized: false, url: "https://a.com")]
+            [FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://a.com")]
         }
     )
     #expect(otherSpace == BrowserWindowReads())
@@ -116,4 +106,67 @@ private struct FakeMinimizableWindow: WindowAddressSource {
     )
     #expect(reads.addresses.isEmpty)
     #expect(reads.unreadable == [7, 9])
+}
+
+private struct FakeTitledWindow: WindowAddressSource {
+    var frame: CGRect?
+    var title: String?
+    var url: String?
+    func address() -> String? { url }
+}
+
+@Test func twoWindowsAtTheSamePlaceAreToldApartByTitle() {
+    let mail = ScreenWindow(windowID: 8, processID: 12, title: "Mail", frame: window.frame)
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, mail],
+        inTime: { true },
+        candidates: { _ in
+            [
+                FakeTitledWindow(frame: window.frame, title: "Mail", url: "https://mail.com"),
+                FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://docs.com"),
+            ]
+        }
+    )
+    #expect(reads.addresses == [7: "https://docs.com", 8: "https://mail.com"])
+    #expect(reads.unreadable.isEmpty)
+}
+
+@Test func aListedWindowOnAnotherSpaceIsReadByPlaceAndTitle() {
+    let otherSpace = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Mail",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, otherSpace],
+        inTime: { true },
+        candidates: { _ in
+            [
+                FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://docs.com"),
+                FakeTitledWindow(frame: window.frame, title: "Mail", url: "https://mail.com"),
+            ]
+        }
+    )
+    #expect(reads.addresses == [7: "https://docs.com", 8: "https://mail.com"])
+}
+
+@Test func anUnlistedTwinWithTheSameTitleIsUnreadable() {
+    let twin = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Docs",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, twin],
+        inTime: { true },
+        candidates: { _ in
+            [FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://docs.com")]
+        }
+    )
+    #expect(reads.addresses.isEmpty)
+    #expect(reads.unreadable == [7, 8])
 }
