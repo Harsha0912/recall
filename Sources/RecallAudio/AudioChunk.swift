@@ -59,9 +59,16 @@ public protocol AudioChunkHandler: Sendable {
     /// Drops every chunk still waiting and any audio held for later.
     /// "Delete the last N minutes" calls it through `AudioRecorder`.
     func discardBuffered() async
+
+    /// Drops the chunks still waiting to be transcribed, in memory or left
+    /// on disk for later, and returns their audio segment IDs. Pause calls
+    /// it, then deletes those clips, so they are never transcribed. The
+    /// chunk being transcribed right now finishes and is not returned.
+    func discardWaiting() async -> [Int64]
 }
 
 extension AudioChunkHandler {
     public func finishStretches() async {}
     public func discardBuffered() async {}
+    public func discardWaiting() async -> [Int64] { [] }
 }

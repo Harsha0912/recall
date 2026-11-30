@@ -180,8 +180,8 @@ public actor AudioRecorder: CaptureSource {
                 await recorder.turnOff(keepingOpenChunk: !state.paused)
             }
         }
-        if state.paused {
-            queue?.discardWaiting()
+        if state.paused, let queue {
+            saver.delete(segmentIDs: await queue.dropWaiting())
         }
         if !streamsOn.subtracting(nowOn).isEmpty {
             queue?.finishStretches()
