@@ -18,6 +18,8 @@ You need macOS 14 or newer on Apple Silicon and Xcode 16 or newer. Nothing else 
 swift build                                                        # compile everything
 swift format lint --strict --recursive Sources Tests Package.swift # check style
 swift test                                                         # run the tests
+/usr/bin/python3 scripts/test_measure_resources.py                 # test the resource measurement math
+scripts/build-app.sh                                               # build and sign Recall.app
 ```
 
 If lint complains, this fixes most problems for you:
@@ -26,7 +28,7 @@ If lint complains, this fixes most problems for you:
 swift format format --in-place --recursive Sources Tests Package.swift
 ```
 
-Run all three before you push. CI runs the same three commands and a PR cannot merge until they pass.
+Run all five before you push. CI runs the same five commands (it signs the app ad hoc) and a PR cannot merge until they pass.
 
 To try the command line tool or the menu bar app:
 
