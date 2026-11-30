@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+
+@testable import RecallServer
+
+@Test func aTicketWorksOnceThenNeverAgain() throws {
+    let tickets = SearchPageTickets()
+    let ticket = try tickets.issue()
+
+    #expect(ticket.count == 64)
+    #expect(tickets.redeem(ticket))
+    #expect(!tickets.redeem(ticket))
+    #expect(!tickets.redeem(String(repeating: "0", count: 64)))
+}
+
+@Test func aTicketStopsWorkingAfterTwoMinutes() throws {
+    let tickets = SearchPageTickets()
+    let start = Date()
+    let ticket = try tickets.issue(now: start)
+
+    #expect(!tickets.redeem(ticket, now: start.addingTimeInterval(121)))
+}
+
+@Test func onlyTheNewestTwentyTicketsAreKept() throws {
+    let tickets = SearchPageTickets()
+    let start = Date()
+    let first = try tickets.issue(now: start)
+    for offset in 1...SearchPageTickets.maxWaiting {
+        _ = try tickets.issue(now: start.addingTimeInterval(Double(offset)))
+    }
+
+    #expect(!tickets.redeem(first, now: start.addingTimeInterval(30)))
+}
+
+@Test func theFullTradeGivesThePageTheToken() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let ticket = try await test.send("/v1/ui/ticket", method: "POST", token: test.token)
+    let ticketText = try #require(ticket.json?["ticket"] as? String)
+    #expect(ticket.json?["path"] as? String == "/ui/#ticket=\(ticketText)")
+
+    // The page sends Origin, as a browser does on every POST.
+    let body = try JSONSerialization.data(withJSONObject: ["ticket": ticketText])
+    let origin = ["Origin": "http://127.0.0.1:\(test.port)", "Content-Type": "application/json"]
+    let session = try await test.fetch(
+        "/v1/ui/session",
+        method: "POST",
+        headers: origin,
+        body: body
+    )
+    let again = try await test.fetch(
+        "/v1/ui/session",
+        method: "POST",
+        headers: origin,
+        body: body
+    )
+
+    #expect(session.status == 200)
+    let json = try JSONSerialization.jsonObject(with: session.body) as? [String: Any]
+    #expect(json?["token"] as? String == test.token)
+    #expect(again.status == 403)
+    #expect(!String(decoding: again.body, as: UTF8.self).contains(test.token))
+}
+
+@Test func aTicketNeedsTheToken() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let (status, _) = try await test.send("/v1/ui/ticket", method: "POST")
+
+    #expect(status == 401)
+}
+
+@Test(arguments: [#"{"ticket": "nope"}"#, "not json", ""])
+func aBadTicketGetsNoToken(body: String) async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let (status, json) = try await test.send(
+        "/v1/ui/session",
+        method: "POST",
+        body: Data(body.utf8)
+    )
+
+    #expect(status == 403)
+    #expect((json?["error"] as? [String: Any])?["code"] as? String == "bad_ticket")
+}
+
+@Test func anotherSiteCannotTradeATicket() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let fragment = try #require(try test.server.searchPageURL()?.fragment)
+    let ticket = fragment.dropFirst("ticket=".count)
+
+    let body = #"{"ticket": "\#(ticket)"}"#
+    let response = try RawHTTP.send(
+        "POST /v1/ui/session HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n"
+            + "Origin: https://evil.example\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)",
+        port: test.port
+    )
+
+    #expect(response.hasPrefix("HTTP/1.1 403"))
+    #expect(response.contains("origin_not_allowed"))
+    #expect(!response.contains(test.token))
+}
+
+@Test func theOwnOriginMustMatchTheHostExactly() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let mismatched = try RawHTTP.send(
+        "GET /v1/apps HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n"
+            + "Origin: http://localhost:\(test.port)\r\nAuthorization: Bearer \(test.token)\r\n\r\n",
+        port: test.port
+    )
+    let matched = try RawHTTP.send(
+        "GET /v1/apps HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n"
+            + "Origin: http://127.0.0.1:\(test.port)\r\nAuthorization: Bearer \(test.token)\r\n\r\n",
+        port: test.port
+    )
+
+    #expect(mismatched.hasPrefix("HTTP/1.1 403"))
+    #expect(matched.hasPrefix("HTTP/1.1 200"))
+}
+
+@Test func theServerMakesLinksOnlyWhileRunning() async throws {
+    let test = try await TestServer.start()
+
+    let link = try #require(try test.server.searchPageURL())
+    #expect(link.absoluteString.hasPrefix("http://127.0.0.1:\(test.port)/ui/#ticket="))
+    #expect(!link.absoluteString.contains(test.token))
+
+    test.stop()
+    #expect(try test.server.searchPageURL() == nil)
+}
+
+@Test func theCLILinkComesFromTheRunningServer() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let link = try await SearchPageLink.request(port: Int(test.port), token: test.token)
+
+    #expect(link.absoluteString.hasPrefix("http://127.0.0.1:\(test.port)/ui/#ticket="))
+    await #expect(throws: SearchPageLink.Failure.self) {
+        try await SearchPageLink.request(port: Int(test.port), token: "wrong")
+    }
+}

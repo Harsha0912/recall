@@ -17,17 +17,23 @@ struct TestServer {
     let server: HTTPServer
     let port: UInt16
     let token: String
+    /// The media key, kept in memory only, never in the Keychain.
+    let mediaKey: Data
     let now = Date()
 
     static func start(allowedOrigins: [String] = []) async throws -> TestServer {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-server-tests-\(UUID().uuidString)")
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        let mediaKey = DatabaseKey.random()
         let queries = RecallQueries(
             database: database,
             searcher: KeywordSearch(database: database),
             control: RecordingControl(dataDirectory: folder),
-            dataDirectory: folder
+            dataDirectory: folder,
+            mediaFiles: LazyMediaFiles {
+                try EncryptedFileStore(dataDirectory: folder, key: mediaKey)
+            }
         )
         let server = HTTPServer(
             queries: queries,
@@ -42,7 +48,8 @@ struct TestServer {
             queries: queries,
             server: server,
             port: port,
-            token: token
+            token: token,
+            mediaKey: mediaKey
         )
         try test.seed()
         return test
@@ -108,6 +115,53 @@ struct TestServer {
         return (status, json)
     }
 
+    /// Saves a short synthetic video whose first frame is at `start`, with
+    /// the same media key the server reads. Returns the frame times.
+    @discardableResult
+    func seedVideo(start: Date) async -> [Date] {
+        let folder = folder
+        let key = mediaKey
+        return await SyntheticVideo.record(
+            database: database,
+            mediaFiles: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) },
+            dataDirectory: folder,
+            start: start
+        )
+    }
+
+    /// Like `send`, but returns the raw body and the response headers, for
+    /// images and the page's files.
+    func fetch(
+        _ path: String,
+        method: String = "GET",
+        token: String? = nil,
+        headers: [String: String] = [:],
+        body: Data? = nil
+    ) async throws -> (status: Int, body: Data, headers: [String: String]) {
+        let url = try #require(URL(string: "http://127.0.0.1:\(port)\(path)"))
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        let session = URLSession(
+            configuration: .ephemeral,
+            delegate: NoRedirects(),
+            delegateQueue: nil
+        )
+        let (data, response) = try await session.data(for: request)
+        let http = response as? HTTPURLResponse
+        var fields: [String: String] = [:]
+        for (name, value) in http?.allHeaderFields ?? [:] {
+            fields["\(name)".lowercased()] = "\(value)"
+        }
+        return (http?.statusCode ?? 0, data, fields)
+    }
+
     /// `send` with the right token.
     func get(_ path: String) async throws -> (status: Int, json: [String: Any]?) {
         try await send(path, token: token)
@@ -116,5 +170,17 @@ struct TestServer {
     func stop() {
         server.stop()
         try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+/// Lets a test see a redirect instead of following it.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
     }
 }

@@ -12,6 +12,9 @@ public final class HTTPServer: Sendable {
     private let token: ServerToken
     private let allowedOrigins: [String]
     private let listener = LockedListener()
+    private let tickets = SearchPageTickets()
+    /// The port the listener got. 0 until `start` returns.
+    private let boundPort = PortBox()
 
     public init(queries: RecallQueries, dataDirectory: URL, allowedOrigins: [String] = []) {
         self.queries = queries
@@ -25,15 +28,17 @@ public final class HTTPServer: Sendable {
         _ = try token.loadOrCreate()
         // The Host check needs the port, but with port 0 the real port is
         // known only after the listener starts, so the check reads it later.
-        let boundPort = PortBox()
+        let boundPort = boundPort
+        let readToken: @Sendable () -> String? = { [token] in try? token.read() }
         let router = Router(
             queries: queries,
             mcp: MCPServer(queries: queries),
             requestGuard: RequestGuard(
                 port: { boundPort.value },
                 allowedOrigins: allowedOrigins,
-                token: { [token] in try? token.read() }
-            )
+                token: readToken
+            ),
+            searchPage: SearchPageRoutes(tickets: tickets, token: readToken)
         )
         let http = HTTPListener { request in await router.respond(to: request) }
         let actual = try await http.start(port: port)
@@ -44,6 +49,16 @@ public final class HTTPServer: Sendable {
 
     public func stop() {
         listener.set(nil)
+        boundPort.value = 0
+    }
+
+    /// The address that opens the search page in a browser, with a one-time
+    /// ticket in place of the token. Nil while the server is not running.
+    public func searchPageURL() throws -> URL? {
+        let port = boundPort.value
+        guard port != 0 else { return nil }
+        let ticket = try tickets.issue()
+        return URL(string: "http://\(RecallServer.bindAddress):\(port)/ui/#ticket=\(ticket)")
     }
 }
 

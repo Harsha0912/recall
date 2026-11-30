@@ -28,15 +28,8 @@ struct ServerCommand: ParsableCommand {
 
         func run() throws {
             let config = try ConfigFile.load(dataDirectory: data.directory)
-            let chosen = port ?? config.server.resolvedPort
-            guard ServerSettings.portRange.contains(chosen) else {
-                throw ValidationError("--port must be from 1024 to 65535.")
-            }
-            let server = HTTPServer(
-                queries: try ServerSetup.queries(dataDirectory: data.directory),
-                dataDirectory: data.directory,
-                allowedOrigins: config.server.allowedOrigins ?? []
-            )
+            let chosen = try ServerSetup.port(port, config: config)
+            let server = try ServerSetup.server(dataDirectory: data.directory, config: config)
             let tokenPath = ServerToken(dataDirectory: data.directory).fileURL.path
             Task {
                 do {
@@ -96,8 +89,26 @@ struct ServerCommand: ParsableCommand {
     }
 }
 
-/// The parts `recall server run` and `recall mcp` share.
+/// The parts `recall server run`, `recall ui` and `recall mcp` share.
 enum ServerSetup {
+    /// `--port`, or `server.port` from config.json, then 3939.
+    static func port(_ flag: Int?, config: RecallConfig) throws -> Int {
+        let chosen = flag ?? config.server.resolvedPort
+        guard ServerSettings.portRange.contains(chosen) else {
+            throw ValidationError("--port must be from 1024 to 65535.")
+        }
+        return chosen
+    }
+
+    /// The HTTP server over the existing database, not yet started.
+    static func server(dataDirectory: URL, config: RecallConfig) throws -> HTTPServer {
+        HTTPServer(
+            queries: try queries(dataDirectory: dataDirectory),
+            dataDirectory: dataDirectory,
+            allowedOrigins: config.server.allowedOrigins ?? []
+        )
+    }
+
     /// The same search as `recall search` over the existing database. Never
     /// creates a database: a server with nothing to serve is a mistake worth
     /// saying out loud. Never downloads a model either.
@@ -112,7 +123,8 @@ enum ServerSetup {
             database: database,
             searcher: ServiceSearch.installed(database: database, dataDirectory: dataDirectory),
             control: RecordingControl(dataDirectory: dataDirectory),
-            dataDirectory: dataDirectory
+            dataDirectory: dataDirectory,
+            mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: KeychainKeyStore())
         )
     }
 }

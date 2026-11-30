@@ -38,6 +38,10 @@ public struct ServiceSearch: SearchProviding {
         readyEngine == nil ? [.hybrid, .keyword] : [.hybrid, .keyword, .meaning]
     }
 
+    public var meaningNote: String? {
+        readyEngine == nil ? unavailableReason() : nil
+    }
+
     public func search(_ request: SearchRequest) async throws -> SearchResponse {
         let service = SearchService(
             database: database,
