@@ -118,9 +118,9 @@ final class FakeFrontWindow: FrontWindowCheck, @unchecked Sendable {
     }
 }
 
-/// Waits until `condition` holds, for up to five seconds.
-func waitUntil(_ condition: () async -> Bool) async throws {
-    for _ in 0..<500 {
+func waitUntil(within seconds: Double = 60, _ condition: () async -> Bool) async throws {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
         if await condition() { return }
         try await Task.sleep(for: .milliseconds(10))
     }

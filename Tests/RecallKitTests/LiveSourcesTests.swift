@@ -45,9 +45,7 @@ private func tempFolder() -> URL {
 
     await live.start(control: control)
     try control.update { $0.paused = false }
-    for _ in 0..<40 where await source.calls.count < 3 {
-        try await Task.sleep(for: .milliseconds(50))
-    }
+    try await waitFor { await source.calls.count >= 3 }
     await live.stop()
 
     #expect(await source.calls == ["paused", "start", "recording", "stop"])

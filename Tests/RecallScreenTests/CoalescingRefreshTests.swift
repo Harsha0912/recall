@@ -3,36 +3,49 @@ import Testing
 
 @testable import RecallScreen
 
-/// Counts runs and remembers which "window list" each run saw.
 private actor Runs {
     var started = 0
     var applied: [Int] = []
     var screenVersion = 1
+    private var firstRunHeld: CheckedContinuation<Void, Never>?
+    private var firstRunReleased = false
 
     func begin() -> Int {
         started += 1
         return screenVersion
     }
 
+    func holdFirstRun() async {
+        guard started == 1, !firstRunReleased else { return }
+        await withCheckedContinuation { firstRunHeld = $0 }
+    }
+
+    var isHoldingFirstRun: Bool { firstRunHeld != nil }
+
+    func releaseFirstRun() {
+        firstRunReleased = true
+        firstRunHeld?.resume()
+        firstRunHeld = nil
+    }
+
     func apply(_ version: Int) { applied.append(version) }
     func screenChanged() { screenVersion += 1 }
 }
 
-/// A refresh asked for while one runs never runs beside it: it runs once
-/// after it, so the newest window list is the one applied last.
 @Test func refreshesNeverOverlapAndTheNewestLandsLast() async throws {
     let runs = Runs()
     let refresh = CoalescingRefresh {
         let seen = await runs.begin()
-        try? await Task.sleep(for: .milliseconds(200))
+        await runs.holdFirstRun()
         await runs.apply(seen)
     }
 
     let first = Task { await refresh.request() }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitUntil { await runs.isHoldingFirstRun }
     await runs.screenChanged()
     await refresh.request()
     await refresh.request()
+    await runs.releaseFirstRun()
     await first.value
 
     #expect(await runs.started == 2)

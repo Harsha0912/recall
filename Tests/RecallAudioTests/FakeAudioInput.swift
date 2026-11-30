@@ -122,7 +122,7 @@ final class SlowHandler: AudioChunkHandler, @unchecked Sendable {
 
 /// Waits up to `seconds` for `condition` to become true.
 func eventually(
-    within seconds: Double = 5,
+    within seconds: Double = 60,
     _ condition: @Sendable () async -> Bool
 ) async -> Bool {
     let deadline = Date().addingTimeInterval(seconds)

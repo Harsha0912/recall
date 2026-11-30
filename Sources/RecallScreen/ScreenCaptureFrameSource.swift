@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import OSLog
 import RecallCore
 import ScreenCaptureKit
 
@@ -42,6 +43,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
         lastPlan = plan
         gate.filterApplied(plan, exclusions: exclusions)
+        Self.log(plan)
         do {
             for display in content.displays {
                 let stream = try DisplayStream(
@@ -130,6 +132,18 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         lastPlan = plan
         gate.filterApplied(plan, exclusions: exclusions)
+        Self.log(plan)
+    }
+
+    /// One log line per new filter, with counts only, never names.
+    private static func log(_ plan: CaptureFilterPlan) {
+        let leftOut = plan.exceptedWindowIDs.count
+        Logger(subsystem: "io.github.harsha0912.recall", category: "visual").log(
+            """
+            visual filter: \(plan.includedProcessIDs.count) apps, \(leftOut) windows \
+            left out, \(plan.clearedBrowserWindows.count) browser windows cleared
+            """
+        )
     }
 
     private func watchForChanges(onStop: @escaping @Sendable (String) -> Void) {

@@ -6,32 +6,34 @@ private let scripts = ["install.sh", "uninstall.sh", "lib/app-process.sh", "buil
 private let shellcheck = ["/opt/homebrew/bin/shellcheck", "/usr/local/bin/shellcheck"]
     .first { FileManager.default.isExecutableFile(atPath: $0) }
 
-private func runTool(_ path: String, _ arguments: [String]) throws -> Int32 {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: path)
-    process.arguments = arguments
-    process.currentDirectoryURL = ScriptSandbox.repoRoot
-    try process.run()
-    process.waitUntilExit()
-    return process.terminationStatus
+private func runTool(_ path: String, _ arguments: [String]) async throws -> Int32 {
+    try await offTheTestThreads {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.currentDirectoryURL = ScriptSandbox.repoRoot
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
 }
 
 @Test(arguments: scripts)
-func scriptHasValidBashSyntax(script: String) throws {
-    #expect(try runTool("/bin/bash", ["-n", "scripts/\(script)"]) == 0)
+func scriptHasValidBashSyntax(script: String) async throws {
+    #expect(try await runTool("/bin/bash", ["-n", "scripts/\(script)"]) == 0)
 }
 
 @Test(.enabled(if: shellcheck != nil, "shellcheck is not installed"))
-func scriptsPassShellcheck() throws {
+func scriptsPassShellcheck() async throws {
     let paths = scripts.map { "scripts/\($0)" }
-    #expect(try runTool(shellcheck ?? "", ["-x"] + paths) == 0)
+    #expect(try await runTool(shellcheck ?? "", ["-x"] + paths) == 0)
 }
 
-@Test func installCopiesTheAppLinksTheCommandAndCanRunTwice() throws {
+@Test func installCopiesTheAppLinksTheCommandAndCanRunTwice() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
 
-    let first = try sandbox.install()
+    let first = try await sandbox.install()
     #expect(first.status == 0, "\(first.output)")
     #expect(sandbox.exists(sandbox.installedApp.appendingPathComponent("Contents/MacOS/recall")))
     let target = try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.link.path)
@@ -40,28 +42,28 @@ func scriptsPassShellcheck() throws {
     #expect(first.output.contains("Add \(sandbox.binDir.path) to your PATH"))
     #expect(first.output.contains("fake recall permissions"))
 
-    let second = try sandbox.install()
+    let second = try await sandbox.install()
     #expect(second.status == 0, "\(second.output)")
     #expect(!sandbox.exists(sandbox.prefix.appendingPathComponent("Recall.app.new")))
 }
 
-@Test func installWillNotReplaceACommandThatIsNotItsLink() throws {
+@Test func installWillNotReplaceACommandThatIsNotItsLink() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
     try FileManager.default.createDirectory(at: sandbox.binDir, withIntermediateDirectories: true)
     try "someone else's recall".write(to: sandbox.link, atomically: true, encoding: .utf8)
 
-    let refused = try sandbox.install()
+    let refused = try await sandbox.install()
     #expect(refused.status != 0)
     #expect(!sandbox.exists(sandbox.installedApp))
 
-    #expect(try sandbox.install(["--force"]).status == 0)
+    #expect(try await sandbox.install(["--force"]).status == 0)
 }
 
-@Test func installRejectsAFolderThatIsNotRecallApp() throws {
+@Test func installRejectsAFolderThatIsNotRecallApp() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
-    let result = try sandbox.run(
+    let result = try await sandbox.run(
         "install.sh",
         [
             "--app", sandbox.root.path, "--prefix", sandbox.prefix.path, "--bin-dir",
@@ -72,13 +74,13 @@ func scriptsPassShellcheck() throws {
     #expect(result.output.contains("is not a Recall.app build"))
 }
 
-@Test func uninstallKeepsTheDataWhenNobodyCanAnswer() throws {
+@Test func uninstallKeepsTheDataWhenNobodyCanAnswer() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
-    #expect(try sandbox.install().status == 0)
+    #expect(try await sandbox.install().status == 0)
     try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
 
-    let result = try sandbox.uninstall()
+    let result = try await sandbox.uninstall()
     #expect(result.status == 0, "\(result.output)")
     #expect(!sandbox.exists(sandbox.installedApp))
     #expect(!sandbox.exists(sandbox.link))
@@ -88,13 +90,13 @@ func scriptsPassShellcheck() throws {
     #expect(result.output.contains("tccutil reset All io.github.harsha0912.recall"))
 }
 
-@Test func uninstallWithDeleteDataRemovesTheFolderAndTheTestKeys() throws {
+@Test func uninstallWithDeleteDataRemovesTheFolderAndTheTestKeys() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
-    #expect(try sandbox.install().status == 0)
+    #expect(try await sandbox.install().status == 0)
     try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
 
-    #expect(try sandbox.uninstall(["--delete-data"]).status == 0)
+    #expect(try await sandbox.uninstall(["--delete-data"]).status == 0)
     #expect(!sandbox.exists(sandbox.dataDir))
     let service = ScriptSandbox.testKeychainService
     let securityCalls = sandbox.calls().filter { $0.hasPrefix("security") }
@@ -106,25 +108,25 @@ func scriptsPassShellcheck() throws {
     )
 }
 
-@Test func aCustomDataFolderAloneNeverDeletesTheKeys() throws {
+@Test func aCustomDataFolderAloneNeverDeletesTheKeys() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
     try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
 
-    let result = try sandbox.uninstall(["--delete-data"], keychainService: nil)
+    let result = try await sandbox.uninstall(["--delete-data"], keychainService: nil)
     #expect(result.status == 0, "\(result.output)")
     #expect(!sandbox.exists(sandbox.dataDir))
     #expect(sandbox.calls().isEmpty)
     #expect(result.output.contains("Keeping the Keychain keys"))
 }
 
-@Test func dryRunChangesNothing() throws {
+@Test func dryRunChangesNothing() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
-    #expect(try sandbox.install().status == 0)
+    #expect(try await sandbox.install().status == 0)
     try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
 
-    let result = try sandbox.uninstall(["--delete-data", "--dry-run"])
+    let result = try await sandbox.uninstall(["--delete-data", "--dry-run"])
     #expect(result.status == 0, "\(result.output)")
     #expect(sandbox.exists(sandbox.installedApp))
     #expect(sandbox.exists(sandbox.link))
@@ -133,7 +135,7 @@ func scriptsPassShellcheck() throws {
     #expect(result.output.contains("would run: rm -rf \(sandbox.dataDir.path)"))
 }
 
-@Test func uninstallLeavesARecallLinkThatPointsElsewhere() throws {
+@Test func uninstallLeavesARecallLinkThatPointsElsewhere() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
     try FileManager.default.createDirectory(at: sandbox.binDir, withIntermediateDirectories: true)
@@ -142,7 +144,7 @@ func scriptsPassShellcheck() throws {
         withDestinationPath: "/usr/bin/true"
     )
 
-    #expect(try sandbox.uninstall(["--keep-data"]).status == 0)
+    #expect(try await sandbox.uninstall(["--keep-data"]).status == 0)
     #expect(
         try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.link.path)
             == "/usr/bin/true"
