@@ -1000,6 +1000,10 @@ A row that failed 3 times got a failed marker, whatever the cause. When the work
 
 Now `EmbeddingIndexer` holds back the marker. A failed row joins a streak; the next row that embeds proves the model works, so the rows in the streak are marked then, and a streak at the end of a batch is marked too. When 3 rows fail one after another (`faultStreak`), the indexer marks none of them, stops the worker so the next try starts a fresh one, and throws `EmbeddingIndexerFault`. The running indexer then waits 30 seconds, doubling after each fault to at most 30 minutes, and resets the wait after a round that works. `recall index run` reports the fault and exits.
 
+### 2026-11-30: A transcript of only blank lines is done
+
+The pending query left out transcripts whose `trim(text)` was empty, but SQLite's `trim` takes off spaces only. A transcript of newlines stayed pending, the chunker gave it no chunks, and the indexer skipped it without a mark. 16 of them filled every batch, and the rows behind them never got a vector. The pending and count queries now trim every whitespace character the chunker trims (`EmbeddingStore.hasText`, ASCII and Unicode spaces and line breaks), so such a row counts as done and never waits. A row that still reaches the indexer with no chunks gets the failed marker, so it cannot hold up the queue either.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

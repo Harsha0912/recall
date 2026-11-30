@@ -250,3 +250,23 @@ private final class CountingCrashedEngine: EmbeddingEngine, @unchecked Sendable 
     #expect(counts.pendingMoments == 5)
     #expect(engine.stopCount >= 1)
 }
+
+@Test func transcriptsOfOnlyNewlinesNeitherWaitNorBlockTheQueue() async throws {
+    let fixture = try MeaningFixture()
+    for index in 0..<17 {
+        try fixture.addTranscript(index.isMultiple(of: 2) ? "\n\n" : " \t\r\n ", minutes: 10)
+    }
+    try fixture.addTranscript("we moved the launch to friday", minutes: 1)
+    let indexer = EmbeddingIndexer(
+        database: fixture.database,
+        engine: fixture.engine,
+        battery: .never
+    )
+
+    let embedded = try await indexer.indexAll(now: dayLater)
+
+    let counts = try fixture.database.embeddings.counts(model: fixture.engine.modelID)
+    #expect(embedded == 1)
+    #expect(counts.pendingTotal == 0)
+    #expect(counts.failedTotal == 0)
+}

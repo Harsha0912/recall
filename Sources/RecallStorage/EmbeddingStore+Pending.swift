@@ -2,6 +2,15 @@ import Foundation
 import RecallCore
 
 extension EmbeddingStore {
+    static let whitespaceCodes = [
+        32, 9, 10, 11, 12, 13, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199,
+        8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288,
+    ].map(String.init).joined(separator: ", ")
+
+    static func hasText(_ column: String) -> String {
+        "trim(\(column), char(\(whitespaceCodes))) != ''"
+    }
+
     public func pendingMoments(model: String, settledBefore: Date, limit: Int) throws
         -> [PendingMoment]
     {
@@ -39,7 +48,7 @@ extension EmbeddingStore {
             let statement = try database.prepare(
                 """
                 SELECT \(TranscriptStore.columns) FROM transcript_segments AS t
-                WHERE t.ended_at < ?2 AND trim(t.text) != ''
+                WHERE t.ended_at < ?2 AND \(Self.hasText("t.text"))
                   AND NOT EXISTS (
                       SELECT 1 FROM transcript_embeddings AS e
                       WHERE e.transcript_id = t.id AND e.model IN (?1, ?4))
@@ -70,11 +79,11 @@ extension EmbeddingStore {
                   (SELECT count(*) FROM moments),
                   (SELECT count(DISTINCT transcript_id) FROM transcript_embeddings
                    WHERE model = ?1),
-                  (SELECT count(*) FROM transcript_segments WHERE trim(text) != ''),
+                  (SELECT count(*) FROM transcript_segments WHERE \(Self.hasText("text"))),
                   (SELECT count(*) FROM moment_embeddings WHERE model = ?2),
                   (SELECT count(*) FROM transcript_embeddings AS e
                    JOIN transcript_segments AS t ON t.id = e.transcript_id
-                   WHERE e.model = ?2 AND trim(t.text) != '')
+                   WHERE e.model = ?2 AND \(Self.hasText("t.text")))
                 """
             )
             try statement.bind(model, at: 1)

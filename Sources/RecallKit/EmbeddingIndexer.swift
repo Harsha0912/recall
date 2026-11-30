@@ -161,7 +161,10 @@ public actor EmbeddingIndexer: CaptureSource {
         var streak: [Pending] = []
         for row in rows {
             let pieces = chunks(row)
-            guard !pieces.isEmpty else { continue }
+            guard !pieces.isEmpty else {
+                round.failed += try markFailed(row) ? 1 : 0
+                continue
+            }
             guard let vectors = try await vectors(for: pieces, engine: engine) else {
                 streak.append(row)
                 if streak.count >= Self.faultStreak {
