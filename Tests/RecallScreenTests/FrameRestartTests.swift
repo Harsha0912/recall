@@ -55,7 +55,7 @@ private func recorder(
         segmentDuration: 300,
         now: { moment(100) },
         makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: failures) },
-        restartTiming: RestartTiming(first: 0.5, longest: 1)
+        restartTiming: RestartTiming(first: 1, longest: 2)
     )
 }
 
@@ -71,7 +71,7 @@ private func recorder(
     try await waitUntil { await frames.frameCounts().kept == 1 }
 
     await source.stopByItself("the user stopped sharing")
-    try await waitUntil { await frames.statusLine().hasPrefix("stopped") }
+    try await waitUntil { await frames.statusLine().contains("trying again in") }
     let whileStopped = await frames.statusLine()
     #expect(whileStopped.hasPrefix("stopped (the user stopped sharing), trying again in"))
     #expect(await frames.frameCounts().segmentsSaved == 1)

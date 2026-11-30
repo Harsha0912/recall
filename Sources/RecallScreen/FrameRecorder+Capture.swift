@@ -107,6 +107,7 @@ extension FrameRecorder {
     /// is open, say so in the status line, and start again after a wait.
     private func sourceStopped(_ reason: String, capture: Int) async {
         guard capture == captureCount, capturing else { return }
+        problem = "stopped (\(reason))"
         await stopCapture(keepOpenSegments: true)
         scheduleRestart(because: reason)
     }
