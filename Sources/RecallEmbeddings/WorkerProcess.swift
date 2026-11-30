@@ -58,11 +58,24 @@ final class WorkerProcess: @unchecked Sendable {
                 buffer.removeSubrange(buffer.startIndex...newline)
                 return reply
             }
-            let chunk = try? output.fileHandleForReading.read(upToCount: 64 * 1024)
-            guard let chunk, !chunk.isEmpty else {
+            guard let chunk = readAvailable(), !chunk.isEmpty else {
                 throw stoppedError(timeout: timeout)
             }
             buffer.append(chunk)
+        }
+    }
+
+    private func readAvailable() -> Data? {
+        var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+        let descriptor = output.fileHandleForReading.fileDescriptor
+        while true {
+            let count = bytes.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+            if count >= 0 {
+                return Data(bytes[0..<count])
+            }
+            if errno != EINTR {
+                return nil
+            }
         }
     }
 

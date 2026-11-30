@@ -12,7 +12,7 @@ import Testing
     let indexNames = IndexCommand.configuration.subcommands.compactMap {
         $0.configuration.commandName
     }
-    #expect(indexNames == ["status", "run"])
+    #expect(indexNames == ["status", "run", "retry-failed", "worker"])
 }
 
 @Test func searchReadsEveryOption() throws {
