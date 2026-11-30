@@ -12,7 +12,7 @@ extension RecallDatabase {
     /// list it. A folder that already exists is tightened too.
     public static func open(
         in directory: URL,
-        keyStore: KeyStore = KeychainKeyStore()
+        keyStore: KeyStore
     ) throws -> RecallDatabase {
         let fileManager = FileManager.default
         try fileManager.createDirectory(
@@ -48,7 +48,7 @@ extension RecallDatabase {
     /// Mac that never recorded creates no folder, no file and no Keychain key.
     public static func openExisting(
         in directory: URL,
-        keyStore: KeyStore = KeychainKeyStore()
+        keyStore: KeyStore
     ) throws -> RecallDatabase? {
         let databaseURL = directory.appendingPathComponent(fileName)
         guard FileManager.default.fileExists(atPath: databaseURL.path) else {

@@ -21,6 +21,11 @@ public enum StorageError: Error, Equatable {
     /// A new key could never open the old file, so we stop instead of making
     /// one. Holds the path of the database file.
     case keyMissingForExistingDatabase(path: String)
+    /// A new key was saved, but reading it straight back found nothing.
+    case keyNotSaved(name: String)
+    /// The lock file that keeps two processes from making two keys could
+    /// not be opened or locked. Holds the path and the `errno` value.
+    case keyLockFailed(path: String, errno: Int32)
 }
 
 extension StorageError: CustomStringConvertible {
@@ -47,6 +52,10 @@ extension StorageError: CustomStringConvertible {
                 Recall did not make a new key, because a new key can never open the old file. \
                 Restore the key from a backup, or move the file away to start a new history.
                 """
+        case .keyNotSaved(let name):
+            return "Recall saved a new \(name) in the Keychain but could not read it back."
+        case .keyLockFailed(let path, let code):
+            return "Could not lock \(path): \(String(cString: strerror(code)))."
         }
     }
 }

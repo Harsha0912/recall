@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKeychain
 import RecallScreen
 import RecallStorage
 

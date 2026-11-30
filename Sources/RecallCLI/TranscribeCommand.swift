@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RecallAudio
 import RecallCore
+import RecallKeychain
 import RecallKit
 import RecallStorage
 

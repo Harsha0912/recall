@@ -61,14 +61,23 @@ public final class RecallDatabase: @unchecked Sendable {
     /// A new key for an existing file would fail with "wrong key" and, worse,
     /// replace nothing: the old key is still needed to read the old data. So
     /// a missing key next to a file with data is an error the user must see.
+    ///
+    /// Deciding to make a key happens under `ProcessLock.keyCreation`, so a second
+    /// process starting at the same moment waits, then reads the first
+    /// one's key instead of making its own.
     private static func key(for databaseURL: URL, from keyStore: KeyStore) throws -> Data {
         if let key = try keyStore.readKey(named: .database) {
             return key
         }
-        if fileHasData(at: databaseURL) {
-            throw StorageError.keyMissingForExistingDatabase(path: databaseURL.path)
+        return try ProcessLock.keyCreation.held(in: databaseURL.deletingLastPathComponent()) {
+            if let key = try keyStore.readKey(named: .database) {
+                return key
+            }
+            if fileHasData(at: databaseURL) {
+                throw StorageError.keyMissingForExistingDatabase(path: databaseURL.path)
+            }
+            return try keyStore.loadOrCreateKey(named: .database)
         }
-        return try keyStore.loadOrCreateKey(named: .database)
     }
 
     /// True when the file exists and is not empty. An empty file can be left
