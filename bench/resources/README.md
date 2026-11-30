@@ -121,7 +121,7 @@ Each run writes three files with the same name:
 scripts/measure-resources.sh --self-test             # also the live sampler, about 30 seconds
 ```
 
-The math tests read `fixtures/sample-run.csv`, a made-up run whose answers were worked out by hand. CI runs them. The self-test also starts a Python loop that keeps one core busy half the time and writes 1 MB a second into a temporary folder, samples it, and checks the CPU comes out between 25% and 75% and the disk growth near 3,433 MB per hour. The loop quits partway through, which checks that the script stops cleanly and still writes a summary. It also checks Ctrl-C and a short baseline. It never touches Recall or its data folder.
+The math tests read `fixtures/sample-run.csv`, a made-up run whose answers were worked out by hand. CI runs them. The self-test also starts a Python loop that keeps one core busy half the time and writes 1 MB a second into a temporary folder, samples it, and checks the CPU comes out between 25% and 75% and the disk growth near 3,600 MB per hour. The loop quits partway through, which checks that the script stops cleanly and still writes a summary. It also checks Ctrl-C and a short baseline. It never touches Recall or its data folder.
 
 ## Results
 

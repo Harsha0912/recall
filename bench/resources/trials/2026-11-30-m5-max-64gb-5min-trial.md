@@ -55,12 +55,12 @@ Average CPU under 10% of one core: yes, average 1.49% of one core.
 
 ## Disk
 
-Data folder 22.1 MB at the first sample, 24.2 MB at the last.
+Data folder 23.2 MB at the first sample, 25.3 MB at the last.
 
 | Kind | MB per hour |
 | --- | --- |
-| total | 25.6 |
-| database | 25.7 |
+| total | 26.8 |
+| database | 26.9 |
 | audio | 0.0 |
 | video | 0.0 |
 | other | 0.0 |
@@ -77,7 +77,7 @@ Data folder 22.1 MB at the first sample, 24.2 MB at the last.
 Paste into the table under "CPU, memory, battery and disk". This run fills the capturing column. Take the idle column from a run while nobody uses the Mac.
 
 ```
-| M5 Max, 64 GB | heavy | TBD | 1.5% of one core (p95 1.8%) | 17 MB (peak 17) | 25.6 MB |
+| M5 Max, 64 GB | heavy | TBD | 1.5% of one core (p95 1.8%) | 17 MB (peak 17) | 26.8 MB |
 ```
 
 Battery for the same run, whole Mac: 0.0% and 1080 mAh per hour.
