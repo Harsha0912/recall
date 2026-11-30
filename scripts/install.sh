@@ -34,7 +34,20 @@ bin_dir="$HOME/.local/bin"
 force=false
 
 usage() {
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'USAGE'
+Installs Recall.app and puts the `recall` command on your PATH. No sudo.
+
+Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
+
+  --app PATH     Install this Recall.app instead of building one.
+  --prefix DIR   Folder to copy Recall.app into. Default: ~/Applications.
+                 /Applications works too if you can write to it.
+  --bin-dir DIR  Folder for the `recall` link. Default: ~/.local/bin.
+  --force        If the installed copy is running, quit it, replace it and
+                 open it again. Also replaces a `recall` file that is not
+                 our link.
+
+USAGE
 }
 
 while [[ $# -gt 0 ]]; do
