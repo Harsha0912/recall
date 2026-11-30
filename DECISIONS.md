@@ -814,7 +814,7 @@ Neither is read at run time. No swift-crypto code loads its bundle. swift-transf
 
 ### 2026-11-29: The mic path is proven with a WAV file, not the microphone
 
-Recall.app has no Microphone permission on the integration Mac, and nobody may click that dialog for it. `recordedAudioGoesFromTheMicPathToASearchableTranscript` feeds a recorded WAV file through a fake microphone input into the real `AudioRecorder`, chunker, encrypted saver and `TranscriptionPipeline`, with a scripted engine in place of Parakeet. It checks that the transcript row points at the saved audio segment and that FTS finds it. System audio, which uses the same recorder with a different input, was proven live in the app.
+Recall.app had no Microphone permission for most of the integration run, and nobody may click that dialog for it. When the permission later showed as granted, the app reported the mic as recording, but no clip or transcript from it was checked. `recordedAudioGoesFromTheMicPathToASearchableTranscript` feeds a recorded WAV file through a fake microphone input into the real `AudioRecorder`, chunker, encrypted saver and `TranscriptionPipeline`, with a scripted engine in place of Parakeet. It checks that the transcript row points at the saved audio segment and that FTS finds it. System audio, which uses the same recorder with a different input, was proven live in the app.
 
 ### 2026-11-29: A hidden video segment length for test runs
 

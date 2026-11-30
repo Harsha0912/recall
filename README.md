@@ -155,7 +155,7 @@ Not measured yet. See issue #11.
 - Meaning search needs macOS 15 or newer. On macOS 14 search is keyword only.
 - The light tier has not been measured on the 8 GB M2 Air it is meant for. Every number here comes from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off.
 - Safari and Brave private windows are unverified, see the private window line above.
-- The microphone inside the app is unverified until someone grants Recall.app the Microphone permission and records a call. The same code path is tested with a recorded WAV file in place of the microphone.
+- The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
 - No search window yet.
 
 ## Milestone 2
