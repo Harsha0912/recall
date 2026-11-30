@@ -88,7 +88,7 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     #expect(reason == .blockedApp(bundleID: "com.1password.1password"))
 }
 
-@Test func defaultsBlockCommonPasswordManagers() {
+@Test func defaultsBlockCommonPasswordManagersAndAuthenticators() {
     let passwordManagers = [
         "com.1password.1password",
         "com.apple.keychainaccess",
@@ -96,6 +96,14 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
         "com.apple.Passwords",
         "com.lastpass.LastPass",
         "org.keepassxc.keepassxc",
+        "com.markmcguill.strongbox",
+        "com.markmcguill.strongbox.mac",
+        "com.keepassium.ios",
+        "com.keepassium.ios.pro",
+        "com.nordsec.nordpass",
+        "com.sibersystems.RoboFormMac",
+        "com.SiberSystems.RoboForm",
+        "com.authy.authy-mac",
     ]
     for bundleID in passwordManagers {
         #expect(ExclusionList.defaults.excludesApp(bundleID: bundleID))
