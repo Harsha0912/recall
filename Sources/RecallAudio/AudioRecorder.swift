@@ -36,19 +36,27 @@ public actor AudioRecorder: CaptureSource {
     /// How long quitting waits for the chunk handler to catch up.
     static let quitWait: TimeInterval = 5
 
-    /// - Parameter watchesSleep: Save and stop before the Mac sleeps and
-    ///   start again on wake. The CLI wants this. The app passes false,
-    ///   because it already stops and starts every source around sleep.
+    /// - Parameters:
+    ///   - silencedApps: The apps system audio must not hear. Without it,
+    ///     only the apps on the exclusion list are left out; the app and the
+    ///     CLI pass `AudioPrivacySurvey`, which also leaves out a browser
+    ///     with a private window or a blocked site.
+    ///   - watchesSleep: Save and stop before the Mac sleeps and start again
+    ///     on wake. The CLI wants this. The app passes false, because it
+    ///     already stops and starts every source around sleep.
     public init(
         context: CaptureContext,
         chunkHandler: (any AudioChunkHandler)? = nil,
         options: AudioRecorderOptions = AudioRecorderOptions(),
+        silencedApps: SilencedApps? = nil,
         watchesSleep: Bool = true
     ) {
+        let excludedApps = context.config.exclusions.bundleIDs
+        let silenced = silencedApps ?? { excludedApps }
         self.init(
             context: context,
             chunkHandler: chunkHandler,
-            inputs: [.mic: MicrophoneInput(), .system: SystemAudioInput()],
+            inputs: [.mic: MicrophoneInput(), .system: SystemAudioInput(silencedApps: silenced)],
             options: options,
             watchesSleep: watchesSleep
         )

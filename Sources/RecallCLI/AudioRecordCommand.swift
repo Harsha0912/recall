@@ -3,6 +3,7 @@ import Foundation
 import RecallAudio
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 
 /// `recall audio record --seconds 10 --stream mic` records through the same
@@ -56,7 +57,10 @@ struct AudioRecordCommand: ParsableCommand {
         let recorder = AudioRecorder(
             context: context,
             chunkHandler: ChunkPrinter(),
-            options: AudioRecorderOptions(streams: stream.streams, keepsSilence: keepSilence)
+            options: AudioRecorderOptions(streams: stream.streams, keepsSilence: keepSilence),
+            silencedApps: { [exclusions = context.config.exclusions] in
+                await AudioPrivacySurvey.appsToSilence(exclusions: exclusions)
+            }
         )
         let state = RecordingState(callMode: stream.streams.contains(.system))
         let startedAt = Date()

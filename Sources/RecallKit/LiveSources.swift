@@ -44,7 +44,14 @@ public actor LiveSources {
         let transcription = TranscribingChunkHandler(context: context)
         return [
             screenText,
-            AudioRecorder(context: context, chunkHandler: transcription, watchesSleep: false),
+            AudioRecorder(
+                context: context,
+                chunkHandler: transcription,
+                silencedApps: { [exclusions = context.config.exclusions] in
+                    await AudioPrivacySurvey.appsToSilence(exclusions: exclusions)
+                },
+                watchesSleep: false
+            ),
             FrameRecorder(context: context),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]
