@@ -19,12 +19,12 @@ private let insertSQL = """
     VALUES (lower(hex(randomblob(16))), 0, 'Notes', 'com.apple.Notes', '', 'x', 'accessibility')
     """
 
-@Test func secondWriterWaitsForTheFirstWriterToCommit() throws {
+@Test func secondWriterWaitsForTheFirstWriterToCommit() async throws {
     let database = try TempDatabase()
     _ = try database.open()
     let key = try #require(try database.keyStore.readKey())
     let first = Shared(try Database(url: database.url, key: key))
-    let second = try Database(url: database.url, key: key)
+    let second = Shared(try Database(url: database.url, key: key))
 
     try first.value.execute("BEGIN IMMEDIATE")
     try first.value.execute(insertSQL)
@@ -35,9 +35,18 @@ private let insertSQL = """
     }
 
     // Without a busy timeout this fails at once with "database is locked".
-    try second.execute(insertSQL)
-
-    committed.wait()
+    // The waiting insert and the wait for the commit block their thread, so
+    // they run on GCD, not on the threads Swift concurrency shares.
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        DispatchQueue.global().async {
+            continuation.resume(
+                with: Result {
+                    try second.value.execute(insertSQL)
+                    committed.wait()
+                }
+            )
+        }
+    }
     #expect(try database.open().count() == 2)
 }
 

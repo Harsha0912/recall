@@ -49,7 +49,7 @@ private func waitFor(_ condition: () async -> Bool) async throws {
     #expect(confirmed.all == [request])
 }
 
-@Test func deleteFromTheCLIWaitsForTheAppToConfirm() throws {
+@Test func deleteFromTheCLIWaitsForTheAppToConfirm() async throws {
     let folder = tempFolder()
     let now = Date()
     let status = AppStatus(
@@ -63,7 +63,7 @@ private func waitFor(_ condition: () async -> Bool) async throws {
     // Plays the app: once the request shows up in control.json, confirm it.
     DispatchQueue.global().async {
         let control = RecordingControl(dataDirectory: folder)
-        for _ in 0..<50 {
+        for _ in 0..<200 {
             if let request = try? control.read().discardBuffersRequestedAt {
                 var answered = status
                 answered.buffersDiscardedAt = request
@@ -74,8 +74,18 @@ private func waitFor(_ condition: () async -> Bool) async throws {
         }
     }
 
-    let outcome = try BufferDiscardRequest(dataDirectory: folder)
-        .send(now: now, timeout: 3, isRunning: { _ in true })
+    // `send` sleeps while it waits, so it runs on a GCD thread instead of
+    // holding one of the few threads Swift concurrency shares between tests.
+    let outcome = try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global().async {
+            continuation.resume(
+                with: Result {
+                    try BufferDiscardRequest(dataDirectory: folder)
+                        .send(now: now, timeout: 10, isRunning: { _ in true })
+                }
+            )
+        }
+    }
 
     #expect(outcome == .confirmed)
 }
