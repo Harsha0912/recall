@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// never run "start" before "stop" has finished.
     var lifecycle: Task<Void, Never>?
     var retention = RetentionSchedule()
+    /// Notices when recall.db is deleted or replaced while it is open.
+    var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
     private var controlObservation: RecordingObservation?
     private var sessionWatcher: SessionWatcher?
@@ -92,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let live = try makeSources(context: context)
                 self.context = context
                 sources = live
+                databaseWatch = DatabaseFileWatch(dataDirectory: directory)
                 controller.update { $0.isDatabaseOpen = true }
                 queueLifecycle { [control = controller.control] in await $0.start(control: control)
                 }
