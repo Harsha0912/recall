@@ -28,7 +28,7 @@ If lint complains, this fixes most problems for you:
 swift format format --in-place --recursive Sources Tests Package.swift
 ```
 
-Run all five before you push. CI (`.github/workflows/ci.yml`) runs the same five steps on every pull request, in this order: Build, Lint, No comments, Test, and Build Recall.app. A PR cannot merge until they pass. The last step checks that the app bundle assembles and passes code signature checks. CI has no certificate, so it signs ad hoc with `RECALL_SIGN_IDENTITY=-`.
+Run all five before you push. CI (`.github/workflows/ci.yml`) runs the same five steps on every pull request, in this order: Build, Lint, No comments, No comments self-test, Test, and Build Recall.app. A PR cannot merge until they pass. The last step checks that the app bundle assembles and passes code signature checks. CI has no certificate, so it signs ad hoc with `RECALL_SIGN_IDENTITY=-`.
 
 `swift test` never touches the Keychain or your real data. Tests use in-memory keys and temporary folders.
 
@@ -90,7 +90,7 @@ To check your branch, run:
 scripts/check-no-comments.sh
 ```
 
-It prints the file and line of every comment it finds. CI runs it too. `scripts/check-no-comments.sh --self-test` shows the cases it is meant to catch and the ones it must leave alone.
+It prints the file and line of every comment it finds. It reads `Sources`, `Tests`, `scripts`, `bench`, `.github`, `Package.swift` and `.gitignore`. CI runs it, and runs `scripts/check-no-comments.sh --self-test` too, which checks the cases it is meant to catch and the ones it must leave alone.
 
 ## Decisions
 

@@ -1004,6 +1004,10 @@ Now `EmbeddingIndexer` holds back the marker. A failed row joins a streak; the n
 
 The pending query left out transcripts whose `trim(text)` was empty, but SQLite's `trim` takes off spaces only. A transcript of newlines stayed pending, the chunker gave it no chunks, and the indexer skipped it without a mark. 16 of them filled every batch, and the rows behind them never got a vector. The pending and count queries now trim every whitespace character the chunker trims (`EmbeddingStore.hasText`, ASCII and Unicode spaces and line breaks), so such a row counts as done and never waits. A row that still reaches the indexer with no chunks gets the failed marker, so it cannot hold up the queue either.
 
+### 2026-11-30: The comment check covers bench and .gitignore, and CI runs its self-test
+
+`scripts/check-no-comments.sh` read `Sources`, `Tests`, `scripts`, `.github` and `Package.swift`, so a comment in the Python benchmark or in `.gitignore` passed. Both are in its list now. It asks `git ls-files` for those paths, which lists nothing for a folder that does not exist, so a checkout without `bench/` still passes. CI also runs `--self-test` as its own step, so a change to the parser that stops catching a case fails the build instead of passing quietly.
+
 ### 2026-11-29: The meaning index tries the model again
 
 A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".

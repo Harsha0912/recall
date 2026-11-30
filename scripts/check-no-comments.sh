@@ -418,7 +418,7 @@ def comments_in(path, text):
     ]
 
 
-SCOPE = ["Sources", "Tests", "scripts", "Package.swift", ".github"]
+SCOPE = ["Sources", "Tests", "scripts", "bench", "Package.swift", ".github", ".gitignore"]
 
 
 def tracked_files():
