@@ -1,0 +1,102 @@
+{
+  "start": {
+    "time_utc": "2026-11-30T03:37:27+00:00",
+    "machine": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory_gb": 64,
+    "cpu_cores": 18,
+    "macos": "26.5.1 (25F80)",
+    "power_source": "Battery Power",
+    "battery": {
+      "power_source": "Battery Power",
+      "battery_pct": 100,
+      "battery_state": "discharging",
+      "battery_mah": 8161,
+      "battery_voltage_mv": 12974,
+      "battery_amperage_ma": 0,
+      "battery_discharge_w": 0.0,
+      "max_mah": 8161,
+      "design_mah": 8579,
+      "cycle_count": 157,
+      "external_connected": "No",
+      "is_charging": "No"
+    },
+    "power_mode": "low power",
+    "thermal": "ok",
+    "screenpipe_running": false,
+    "recall_running": true,
+    "app_pid": 90406,
+    "app_path": "/Users/harsha/dev/recall/.worktrees/m2-contracts/build/Recall.app",
+    "app_version": "0.1.0 (build 0.1.0)",
+    "recall_status": [
+      "Data folder:   /Users/harsha/Recall",
+      "Moments saved: 2455",
+      "Transcripts:   0 segments",
+      "Switches:      recording, call mode off, visual record on",
+      "Recall app:    recording, pid 90406, version 0.1.0, reported 0 s ago",
+      "  Permissions: Accessibility yes, Screen Recording granted, Microphone granted",
+      "  Screen text: recording, 2455 moments",
+      "  Audio: not built yet",
+      "  Visual record: not built yet",
+      "  Local server: not built yet",
+      "This terminal: Accessibility yes"
+    ],
+    "displays": [
+      "Color LCD 2056 x 1329 @ 120.00Hz (4112 x 2658 pixels)"
+    ],
+    "data_dir": "/Users/harsha/Recall",
+    "note": "Short 5 minute trial of the tool, not README numbers. The Mac was busy: several coding agents and builds were running, and a second RecallApp from an integration test (not measured). The Mac was unplugged just before the run, so it ran on battery from 100%. The note typed at the start wrongly said AC power and was corrected afterwards.",
+    "mode": "app",
+    "interval_s": 10.0,
+    "planned_minutes": 5.0,
+    "stop_reason": "finished"
+  },
+  "end": {
+    "time_utc": "2026-11-30T03:42:28+00:00",
+    "machine": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory_gb": 64,
+    "cpu_cores": 18,
+    "macos": "26.5.1 (25F80)",
+    "power_source": "Battery Power",
+    "battery": {
+      "power_source": "Battery Power",
+      "battery_pct": 100,
+      "battery_state": "discharging",
+      "battery_mah": 8051,
+      "battery_voltage_mv": 12780,
+      "battery_amperage_ma": -1503,
+      "battery_discharge_w": 19.208339999999996,
+      "max_mah": 8146,
+      "design_mah": 8579,
+      "cycle_count": 157,
+      "external_connected": "No",
+      "is_charging": "No"
+    },
+    "power_mode": "low power",
+    "thermal": "ok",
+    "screenpipe_running": false,
+    "recall_running": true,
+    "app_pid": 90406,
+    "app_path": "/Users/harsha/dev/recall/.worktrees/m2-contracts/build/Recall.app",
+    "app_version": "0.1.0 (build 0.1.0)",
+    "recall_status": [
+      "Data folder:   /Users/harsha/Recall",
+      "Moments saved: 2477",
+      "Transcripts:   0 segments",
+      "Switches:      recording, call mode off, visual record on",
+      "Recall app:    recording, pid 90406, version 0.1.0, reported 1 s ago",
+      "  Permissions: Accessibility yes, Screen Recording granted, Microphone granted",
+      "  Screen text: recording, 2477 moments",
+      "  Audio: not built yet",
+      "  Visual record: not built yet",
+      "  Local server: not built yet",
+      "This terminal: Accessibility yes"
+    ],
+    "displays": [
+      "Color LCD 2056 x 1329 @ 120.00Hz (4112 x 2658 pixels)"
+    ],
+    "data_dir": "/Users/harsha/Recall",
+    "note": "Short 5 minute trial of the tool, not README numbers. The Mac was busy: several coding agents and builds were running, and a second RecallApp from an integration test (not measured). The Mac was unplugged just before the run, so it ran on battery from 100%. The note typed at the start wrongly said AC power and was corrected afterwards."
+  }
+}

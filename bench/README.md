@@ -53,11 +53,11 @@ Other options, which both `run_asr.sh` and `run_diarization.sh` accept:
 ./run_diarization.sh --engines fluidaudio-offline
 ```
 
-Results land in `results/asr.json` and `results/diarization.json` (every number) and in `results/asr.md` and `results/diarization.md` (tables you can paste). These small files are committed, so the repo keeps the last full run. The per-engine folders under them (hypotheses and per-run timing) are git-ignored.
+Results land in `results/asr.json` and `results/diarization.json` (every number) and in `results/asr.md` and `results/diarization.md` (tables you can paste). These small files are committed, so the repo keeps the last full run. The per-engine folders under them (hypotheses and per-run timing) are git-ignored. A `--smoke` run writes the same files under `results/smoke/` instead, which git ignores, so it never replaces the full results.
 
 Each run starts by recording the power source and battery line from `pmset -g batt`, the UTC time, and whether Screenpipe is running. Those go into the JSON and the first line of every table. Add your own note with `BENCH_NOTE`, for example `BENCH_NOTE="Xcode was building" ./run_all.sh`.
 
-The first run downloads about 7.5 GB in total (the heavy models are about 1.6 GB each, LibriSpeech test-clean is 350 MB) and builds FluidAudio and the chunked tool for a few minutes. `--smoke` skips the two large-v3-turbo models and downloads about 4 GB. Everything goes into `bench/.cache`, which git ignores. Delete that folder to get the disk space back.
+The first run downloads about 7.5 GB in total (the heavy models are about 1.6 GB each, LibriSpeech test-clean is 350 MB) and builds FluidAudio and the chunked tool for a few minutes. `--smoke` runs only four speech-to-text engines (whispercpp-base.en, whisperkit-base.en, parakeet-mlx-tdt-0.6b-v2 and fluidaudio-parakeet-v3) on the 60 second clip and skips the chunked test, so it never downloads the large-v3-turbo models, small.en or FluidAudio's Parakeet v2. It still prepares every clip, so the data downloads are the same. Diarization still runs every diarizer, on the 60 second clip. Everything goes into `bench/.cache`, which git ignores. Delete that folder to get the disk space back.
 
 ## What each step does
 

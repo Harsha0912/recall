@@ -87,7 +87,7 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     #expect(reason == .blockedApp(bundleID: "com.1password.1password"))
 }
 
-@Test func defaultsBlockCommonPasswordManagers() {
+@Test func defaultsBlockCommonPasswordManagersAndAuthenticators() {
     let passwordManagers = [
         "com.1password.1password",
         "com.apple.keychainaccess",
@@ -95,6 +95,14 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
         "com.apple.Passwords",
         "com.lastpass.LastPass",
         "org.keepassxc.keepassxc",
+        "com.markmcguill.strongbox",
+        "com.markmcguill.strongbox.mac",
+        "com.keepassium.ios",
+        "com.keepassium.ios.pro",
+        "com.nordsec.nordpass",
+        "com.sibersystems.RoboFormMac",
+        "com.SiberSystems.RoboForm",
+        "com.authy.authy-mac",
     ]
     for bundleID in passwordManagers {
         #expect(ExclusionList.defaults.excludesApp(bundleID: bundleID))
@@ -110,6 +118,29 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     #expect(reason(url: "https://github.com", in: defaults) == nil)
 }
 
+@Test(arguments: [
+    ("https://my.1password.com/vaults", "1password.com"),
+    ("https://acme.1password.eu/signin", "1password.eu"),
+    ("https://vault.bitwarden.com/#/vault", "vault.bitwarden.com"),
+    ("https://vault.bitwarden.eu/#/vault", "vault.bitwarden.eu"),
+    ("https://lastpass.com/vault/", "lastpass.com"),
+    ("https://passwords.google.com/", "passwords.google.com"),
+    ("https://app.dashlane.com/passwords", "app.dashlane.com"),
+    ("https://keepersecurity.com/vault/", "keepersecurity.com"),
+    ("https://keepersecurity.com.au/vault/", "keepersecurity.com.au"),
+    ("https://pass.proton.me/u/0", "pass.proton.me"),
+])
+func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {
+    #expect(reason(url: url, in: .defaults) == .blockedHost(entry))
+}
+
+@Test func defaultsKeepOtherPagesOfPasswordManagerSites() {
+    #expect(reason(url: "https://bitwarden.com/pricing/", in: .defaults) == nil)
+    #expect(reason(url: "https://www.dashlane.com/", in: .defaults) == nil)
+    #expect(reason(url: "https://account.proton.me/", in: .defaults) == nil)
+    #expect(reason(url: "https://myaccount.google.com/", in: .defaults) == nil)
+}
+
 @Test func defaultsDetectPrivateWindowsOfCommonBrowsers() {
     let titles = [
         "Mozilla Firefox Private Browsing",
@@ -121,6 +152,38 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     }
 }
 
+@Test(arguments: [
+    // Chrome
+    "Neuer Tab (anonym)",
+    "Nueva pestaña (Incógnito)",
+    "Nouvel onglet (Navigation privée)",
+    "新しいタブ（シークレット モード）",
+    "新标签页（无痕）",
+    "새 탭 (시크릿 모드)",
+    "Новая вкладка (инкогнито)",
+    // Firefox
+    "Neuer Tab — Privater Modus",
+    "Nuova scheda — Navigazione anonima",
+    "Nowa karta — Tryb prywatny",
+    "新しいタブ — プライベートブラウジング",
+    // Brave
+    "New Tab (Private)",
+    "Neuer Tab (Privat)",
+    "Nueva pestaña (Privado)",
+])
+func defaultsDetectTranslatedPrivateWindow(title: String) {
+    #expect(ExclusionList.defaults.isPrivateWindow(title: title))
+}
+
+@Test(arguments: [
+    "Privacy policy - Google Chrome",
+    "Datenschutz und anonyme Umfragen - Google Chrome",
+    "Private equity firms - Wikipedia - Mozilla Firefox",
+])
+func defaultsKeepOrdinaryWindowsWithPrivacyWords(title: String) {
+    #expect(!ExclusionList.defaults.isPrivateWindow(title: title))
+}
+
 @Test func userAddedHostIsBlocked() {
     var custom = ExclusionList.defaults
     custom.hosts.append("mycreditunion.org")
@@ -128,4 +191,42 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
         reason(url: "https://online.mycreditunion.org/login", in: custom)
             == .blockedHost("mycreditunion.org")
     )
+}
+
+@Test func typedEntryFormsStillBlockTheSite() {
+    let entries = [
+        "https://bank.com",
+        "http://bank.com/",
+        "bank.com/",
+        "bank.com/login?next=/home#top",
+        "*.bank.com",
+        ".bank.com",
+        "bank.com:443",
+        "  Bank.COM.  ",
+        "HTTPS://user:pw@www.Bank.com:8443/x",
+    ]
+    for entry in entries {
+        let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+        let subdomain = entry.contains("www.") ? "https://www.bank.com" : "https://secure.bank.com"
+        #expect(reason(url: subdomain + "/a", in: custom) == .blockedHost(entry), "\(entry)")
+        #expect(reason(url: "https://notbank.com", in: custom) == nil, "\(entry)")
+    }
+}
+
+@Test func normalizedEntryStripsSchemePathPortAndWildcard() {
+    #expect(ExclusionList.normalizedEntry("https://mybank.com") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("*.mybank.com") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry(".mybank.com") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("mybank.com/") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("mybank.com:8080") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("http://[::1]:8080/") == "::1")
+    #expect(ExclusionList.normalizedEntry("bank.com/go?to=https://other.com") == "bank.com")
+}
+
+@Test func emptyOrJunkEntryBlocksNothing() {
+    for entry in ["", "   ", "*", "*.", ".", "https://", "/"] {
+        let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+        #expect(reason(url: "https://swift.org", in: custom) == nil, "\(entry)")
+        #expect(reason(url: "https://bank.com", in: custom) == nil, "\(entry)")
+    }
 }

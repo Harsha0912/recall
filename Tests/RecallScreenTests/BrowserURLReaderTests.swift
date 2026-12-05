@@ -47,6 +47,31 @@ private let reader = BrowserURLReader()
     #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == nil)
 }
 
+/// Browser settings pages can show saved passwords, so only web addresses
+/// count. Without an address, the capture pipeline drops the page.
+@Test(arguments: [
+    "chrome://password-manager/passwords",
+    "edge://wallet/passwords",
+    "about:logins",
+    "about:",
+    "file:///Users/me/notes.html",
+])
+func ignoresNonWebAddressInAddressBar(text: String) {
+    let addressBar = FakeNode(role: "AXTextField", value: text, label: "Address and search bar")
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == nil)
+}
+
+@Test(arguments: [
+    ("http://example.com/", "http://example.com/"),
+    ("localhost:8080/app", "https://localhost:8080/app"),
+    ("web.archive.org/web/2/https://a.com/", "https://web.archive.org/web/2/https://a.com/"),
+    ("example.com?t=1:2", "https://example.com?t=1:2"),
+])
+func keepsWebAddressInAddressBar(text: String, expected: String) {
+    let addressBar = FakeNode(role: "AXTextField", value: text, label: "Address and search bar")
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == expected)
+}
+
 @Test func returnsNilWhenNoAddressAnywhere() {
     let window = FakeNode(role: "AXWindow", children: [.text("New Tab")])
     #expect(reader.url(in: window) == nil)
@@ -59,6 +84,15 @@ private let reader = BrowserURLReader()
     #expect(!BrowserURLReader.isBrowser(bundleID: "com.tinyspeck.slackmacgap"))
 }
 
+@Test func knowsVivaldi() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.vivaldi.Vivaldi"))
+}
+
+@Test func knowsOpera() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.operasoftware.Opera"))
+}
+
+/// A window whose web area sits after `fillerCount` plain elements.
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
     let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
     let webArea = FakeNode(role: "AXWebArea", url: "https://example.com/")

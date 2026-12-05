@@ -16,11 +16,36 @@ extension RedactionRule {
         secretGroup: 1
     )
 
+    /// A password in quotes, with or without the closing quote.
+    ///
+    /// A closed quote may hold up to 256 characters. When the closing quote
+    /// is missing, the value runs to the end of the line instead, so a quote
+    /// left open never leaves the password showing. A value longer than that
+    /// is masked for its first 256 characters only.
+    private static let quotedPassword =
+        #""(?:[^"\r\n]{0,256}"|[^"\r\n]{1,256})|'(?:[^'\r\n]{0,256}'|[^'\r\n]{1,256})"#
+
+    /// A name for a password, such as `password`, `DB_PASSWD` or `SMTP_PASS`.
+    ///
+    /// A bare `pass` is too common a word, and `first_pass` is ordinary code,
+    /// so `pass` only counts at the end of an uppercase name like `DB_PASS`.
+    private static let passwordName =
+        #"(?:[A-Za-z0-9_]{0,30}(?:password|passwd|pwd|passphrase)|(?-i:[A-Z0-9_]{0,30}_PASS))"#
+
+    /// Lines like `password: hunter2`, `DB_PASSWD="..."` or `DB_PASS=...`.
+    ///
+    /// The word "password" in a sentence is left alone; it needs `:` or `=`.
+    /// Up to 40 spaces may sit on each side of it, for config files that line
+    /// up their values. A password can have spaces, so an unquoted value runs
+    /// to the end of the line, up to 64 characters. It stops early at a comma
+    /// or semicolon followed by a space, so `password: x, port: 22` keeps the
+    /// port. It never crosses a line break. A value that starts with `[` is
+    /// left alone, because it is already a mask from an earlier rule.
     public static let passwordAssignment = RedactionRule(
         name: "Password assignment",
         label: "password",
-        regex: #"\b[A-Za-z_]{0,30}(?:password|passwd|pwd|passphrase)["']?[ \t]{0,5}[:=][ \t]{0,5}"#
-            + #"("[^"\r\n]{0,64}"|'[^'\r\n]{0,64}'|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
+        regex: #"\b"# + passwordName + #"["']?[ \t]{0,40}[:=][ \t]{0,40}"#
+            + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
         caseInsensitive: true,
         secretGroup: 1
     )
@@ -29,7 +54,37 @@ extension RedactionRule {
         name: "Password in a sentence",
         label: "password",
         regex: #"\b(?:password|passcode|passphrase)[ \t]{1,3}(?:is|was)[ \t:]{1,3}"#
-            + #"("[^"\r\n]{1,64}"|'[^'\r\n]{1,64}'|[^\s"'\[]{1,64})"#,
+            + #"("# + quotedPassword + #"|[^\s"'\[]{1,64})"#,
+        caseInsensitive: true,
+        secretGroup: 1
+    )
+
+    /// Command-line flags like `--password hunter2` or `--db-password "x y"`.
+    ///
+    /// `--password=hunter2` is already caught by `passwordAssignment`. A value
+    /// that starts with `-` is the next flag, and one that starts with `<` is
+    /// a placeholder such as `<password>` in a usage line, so both are left
+    /// alone. Flags that start with `no-` or `ask-`, like `--no-password`,
+    /// take no value.
+    public static let passwordFlag = RedactionRule(
+        name: "Password command-line flag",
+        label: "password",
+        regex: #"(?<!\S)--(?!(?:no|ask)-)(?:[A-Za-z0-9]{1,20}-){0,3}"#
+            + #"(?:password|passwd|pwd|passphrase)[ \t]{1,5}"#
+            + #"("# + quotedPassword + #"|[^\s"'<\[-]\S{0,127})"#,
+        caseInsensitive: true,
+        secretGroup: 1
+    )
+
+    /// XML elements like `<password>hunter2</password>` or `<db_pwd>...</db_pwd>`.
+    ///
+    /// Only the text between the tags is masked, so the reader can still see
+    /// which element it was. The text must sit on one line, and text that
+    /// starts with `[` is already a mask.
+    public static let passwordElement = RedactionRule(
+        name: "Password XML element",
+        label: "password",
+        regex: #"<"# + passwordName + #">([^<\r\n\[][^<\r\n]{0,255})</"#,
         caseInsensitive: true,
         secretGroup: 1
     )

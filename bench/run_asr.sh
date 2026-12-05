@@ -32,11 +32,13 @@ done
 
 if [[ "$mode" == "smoke" ]]; then
   clips=(ami_60s)
+  results_dir="$bench_dir/results/smoke"
 else
   clips=(ami_10min librispeech_10min)
+  results_dir="$bench_dir/results"
 fi
 clips_dir="$bench_dir/.cache/clips"
-asr_dir="$bench_dir/results/asr"
+asr_dir="$results_dir/asr"
 
 CHUNKED=(
   "fluidaudio-parakeet-v2|fixed15 fixed30 vad builtin"

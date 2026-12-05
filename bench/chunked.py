@@ -56,6 +56,7 @@ import time
 import wave
 from pathlib import Path
 
+from prepare_data import download
 from score_wer import score, score_by_overlap
 
 BENCH_DIR = Path(__file__).resolve().parent
@@ -67,6 +68,8 @@ FLUIDAUDIO_CLI = CACHE_DIR / "src" / "FluidAudio-v0.18.3" / ".build" / "release"
 VAD_MODEL = MODELS_DIR / "whisper_cpp" / "ggml-silero-v5.1.2.bin"
 VAD_MODEL_URL = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
 WHISPER_SERVER_PORT = 8178
+# Loading large-v3-turbo takes seconds. Give up if the server is not up long after that.
+SERVER_START_TIMEOUT_SECONDS = 300
 MAX_CHUNK_SECONDS = 30.0
 SHORTEST_VAD_CHUNK_SECONDS = 1.0
 
@@ -103,9 +106,7 @@ def vad_chunks(wav_path: Path) -> list[tuple[float, float]]:
     seconds. A piece shorter than a second joins the next one, because the
     engines do badly on tiny pieces. Silence between chunks is never sent.
     """
-    if not VAD_MODEL.exists():
-        subprocess.run(["curl", "--fail", "--location", "--silent", "--output",
-                        str(VAD_MODEL), VAD_MODEL_URL], check=True)
+    download(VAD_MODEL_URL, VAD_MODEL)
     output = subprocess.run(
         ["whisper-vad-speech-segments", "--vad-model", str(VAD_MODEL), "--file", str(wav_path),
          "--vad-min-silence-duration-ms", "500",
@@ -154,7 +155,10 @@ def run_whisper_server(model: Path, wav: Path, chunks: list[tuple[float, float]]
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
+        deadline = load_start + SERVER_START_TIMEOUT_SECONDS
         while not server_ready():
+            if server.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("whisper-server did not start listening")
             time.sleep(0.1)
         load_seconds = time.monotonic() - load_start
         with wave.open(str(wav)) as audio, tempfile.TemporaryDirectory() as folder:

@@ -10,13 +10,21 @@ public enum SecretChecks {
         return startsLikeACard(digits) && passesLuhn(digits)
     }
 
+    /// Card networks only hand out numbers that start with 3 (Amex, Diners,
+    /// JCB), 4 (Visa), 5 (Mastercard, Maestro), 6 (Discover, UnionPay, RuPay),
+    /// 81 or 82 (RuPay), 2200 to 2204 (Mir) or 2221 to 2720 (newer
+    /// Mastercard). Checking this skips about half of all random numbers that
+    /// happen to pass Luhn, such as a row of years starting with 19 or 20.
     static func startsLikeACard(_ digits: [Int]) -> Bool {
         guard let first = digits.first else { return false }
         if (3...6).contains(first) {
             return true
         }
-        let prefix = digits.prefix(4).reduce(0) { $0 * 10 + $1 }
-        return first == 2 && (2221...2720).contains(prefix)
+        let firstTwo = digits.prefix(2).reduce(0) { $0 * 10 + $1 }
+        let firstFour = digits.prefix(4).reduce(0) { $0 * 10 + $1 }
+        return (81...82).contains(firstTwo)
+            || (2200...2204).contains(firstFour)
+            || (2221...2720).contains(firstFour)
     }
 
     public static func passesLuhn(_ digits: [Int]) -> Bool {

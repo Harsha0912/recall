@@ -1131,3 +1131,23 @@ The comment strip moved these reasons out of the code. ARCHITECTURE.md, "Details
 **A place with fewer Accessibility windows than snapshot windows is unreadable unless titles pair one to one.** When two browser windows share a frame and Accessibility lists only one, the listed window can carry the title of the unlisted one, which gave a blocked window an allowed address. Titles pair one to one only when every listed title is unique among both lists and every on-screen window at the place has a listed title, because Accessibility lists every window on the current Space. Any other mix makes every window at that place unreadable, which silences system audio rather than guessing.
 
 **`EmbeddingIndexer.stop()` returns only after the loop has ended.** Stop used to cancel the loop and return, so the loop could still be inside a request or start a worker afterwards. Stop now cancels the loop, stops the worker so a request in flight fails at once instead of waiting out its 120-second timeout, waits for the loop, and stops the worker again.
+
+# Resource measurement
+
+## 2026-11-29: How scripts/measure-resources.sh measures Recall
+
+Issues #11 and #18 ask for real CPU, memory, battery and disk numbers for the README. These are the choices behind the script. `bench/resources/README.md` explains how to run it.
+
+- **Python behind a bash wrapper.** The exact numbers come from two macOS functions, `proc_pid_rusage` and `proc_pidinfo`, and from `host_statistics` for the whole Mac. Python's built-in ctypes can call them, as `bench/measure.py` already does. Bash would have to parse `top`, and one `top` call cost about 0.8 s of CPU here, more than the app it measures. The script uses only the standard library on Xcode's `/usr/bin/python3`, so nothing needs installing. `scripts/measure-resources.sh` stays the command people type.
+- **CPU from differences of the kernel's running totals.** `ps` reports a decaying average and `top`'s first sample counts from process start. Reading total CPU time at each sample and dividing the change by the seconds between gives the real use in that interval.
+- **The whole process tree counts.** Helpers such as a model runner belong to Recall's cost. The tree comes from `proc_listchildpids`, because `ps -A` cost about 15 ms of CPU per sample.
+- **Footprint, not RSS, for the README.** Physical footprint is Activity Monitor's number and counts GPU memory. RSS includes shared libraries and was about 4 times larger in the trial (65 MB against 17 MB).
+- **No `top` POWER column.** It is a unitless score and too expensive to sample. The kernel's own per-process energy estimate (`ri_energy_nj`) is recorded instead and labelled as an estimate.
+- **Battery numbers are whole-Mac, and a baseline gives Recall's share.** The battery cannot attribute power to apps. `--baseline` runs the same sampling with Recall quit, and `--compare` subtracts. On AC power the summary refuses to print a drain.
+- **Default interval 10 s.** Every sample runs `pmset` twice, `ioreg` twice, `du` and `pgrep`. At 10 s that costs well under 1% of one core, measured and printed in every summary, against a 10% target for the app.
+- **Nearest-rank p95, time-weighted average.** The average equals total CPU seconds over total time even if a sample runs late. Nearest-rank is the simplest percentile to check by hand.
+- **CI runs the math test only.** It reads a made-up run with hand-worked answers and takes under a second. The live sampler test starts busy processes for about 30 seconds, so it runs only with `--self-test`.
+
+## 2026-11-30: `--since YYYY-MM-DD` is always a Gregorian date
+
+On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `2026` as a year in that calendar, so `--since 2026-11-28` landed centuries off. The `YYYY-MM-DD` form is ISO 8601, which is Gregorian by definition, so `SinceParser` now reads it with a fixed Gregorian calendar and keeps only the system time zone. `today` and `yesterday` still use the system calendar, since every calendar agrees on where midnight falls.

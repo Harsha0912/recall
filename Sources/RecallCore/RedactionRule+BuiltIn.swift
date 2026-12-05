@@ -17,12 +17,17 @@ extension RedactionRule {
         slackToken,
         huggingFaceToken,
         stripeKey,
+        sendGridKey,
+        npmToken,
         bearerToken,
         keyAssignment,
         curlUserPassword,
         mysqlPasswordFlag,
         passwordAssignment,
         passwordSentence,
+        passwordFlag,
+        passwordElement,
+        // RedactionRule+Cards.swift
         cardNumber,
     ]
 
@@ -79,6 +84,23 @@ extension RedactionRule {
         regex: #"\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"# + wrapped("[A-Za-z0-9]")
     )
 
+    /// SendGrid API keys: `SG.`, 22 characters, a dot, then 43 characters.
+    /// The lookahead means a longer run of key characters is not a match, so a
+    /// key is never half masked. A key split over two lines is not masked.
+    public static let sendGridKey = RedactionRule(
+        name: "SendGrid API key",
+        label: "api-key",
+        regex: #"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"#
+    )
+
+    /// npm access tokens: `npm_` and then exactly 36 letters and digits.
+    public static let npmToken = RedactionRule(
+        name: "npm access token",
+        label: "api-key",
+        regex: #"\bnpm_[A-Za-z0-9]{36}\b"#
+    )
+
+    /// The token after `Bearer` in an HTTP Authorization header.
     public static let bearerToken = RedactionRule(
         name: "Bearer token",
         label: "token",
