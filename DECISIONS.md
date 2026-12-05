@@ -1301,3 +1301,55 @@ The check now takes five shots of its magenta window and prints no titles:
 - diagnostic: the app left out by bundle ID and its window also excepted. This tests the header sentence above and does not decide anything.
 
 It also prints its own process ID, the owner process ID and bundle ID ScreenCaptureKit reports, how many other processes share that bundle ID and their process IDs, and for each shot the number of included apps, the number of excepted windows, and whether a process with the same bundle ID is in the include list. A leak on a deciding line prints a line starting with `LEAK:` and exits with code 2. No permission, a window not on screen, a half-covered window, or an owner with no bundle ID print `Inconclusive` and exit with 1. A pass exits with 0.
+
+## 2026-12-05: A browser in doubt silences system audio only while it plays
+
+On the owner's Mac, Chrome keeps windows on other Spaces. Accessibility lists only the windows of the current Space, so nine Chrome windows were always in doubt: four real windows of about 2056 by 1168, four strips of 2056 by 158 that share a frame origin with them, and one of 320 by 200. Call mode never recorded system audio.
+
+### The rule
+
+- At start, if the process object list exists (`AudioObjectHasProperty` on `kAudioHardwarePropertyProcessObjectList`), `CoreAudioOutputWatch` registers a listener on that list and one on `kAudioProcessPropertyIsRunningOutput` of every process object. It reads each object's process ID, bundle ID (`kAudioProcessPropertyBundleID`) and parent process ID (`proc_pidinfo`). Read-only property access: no tap, no aggregate device, no audio unit, no capture.
+- `OutputHistory` keeps, per process object, the stretches when its output flag was on. An object belongs to an app when its process ID is the app's, its parent is the app, or its bundle ID is the app's or starts with it and a dot. Chrome's helper has the Chrome app as parent.
+- A browser in doubt (a private window, a blocked site or an unread window) no longer silences everything by itself, when it can be mapped. Its held audio is dropped only where it overlaps one of that browser's output stretches, widened to 250 ms before the flag went on and, after it went off, to the end of the first survey that started after it went off. While a stretch is open the filter hears nothing. Once a survey has seen the flag off, the filter goes back to leaving out the excluded apps only.
+- When the flag turns on, the listener sets the filter to hear nothing at once, drops the held audio that overlaps, and then tells ScreenCaptureKit. The input drops incoming samples as soon as its own filter says nothing, so the source catching up later does not matter.
+- If a survey decided to loosen the filter and the flag turned on in between, the loosening is skipped.
+- A browser that cannot be mapped keeps today's rule: in doubt means everything is silenced. That is Safari (WebKit plays through a shared process parented to launchd), Firefox, and every browser outside the Chromium list in `PlaybackMapping` (Chrome, Chromium, Edge, Brave, Arc, Vivaldi, Opera). Only Chrome was measured. The others share Chromium's process model, which is reasoning, not a measurement.
+- Behaviour stays as today for an app whenever the process list properties are missing, the list cannot be read, or the flag listener could not be registered for one of its objects.
+- "Accessibility is not granted" and "the window list could not be read" still silence everything.
+- An excluded app running with no listed window (a menu bar password manager) follows the same rule, mapped by its bundle ID.
+- A process object seen with its flag on by a survey's own read, with no listener event first, counts as on since forever, so every held stretch is dropped. The same for every object already playing when the watch starts.
+
+### The measurements it rests on
+
+The lead's probe (side notes, "audio-flag-measurement.md") polled the same properties about every 0.1 ms. The flag turned on 91 to 97 ms after `afplay` was spawned and 2.2 to 4.8 ms after a Chrome `<audio>` element's `play()`. It stayed on 10 s after `pause()`, about 10 s after Chrome launched with nothing playing, and as long as a silent Web Audio context was open. Chrome's flag belongs to a helper whose parent is the Chrome app. No prompt appeared.
+
+### What is reasoning rather than measurement
+
+- That the flag leads the first sample. The flag turned on within 5 ms of the play call and sound cannot leave before the stream runs, but nobody timed the first audible sample. The 250 ms margin before is there for that.
+- That the listeners fire as reliably as the probe's polling saw the flag change. The survey also reads the list every 2 seconds, and an "on" it finds without an event drops everything held.
+- That Edge, Brave, Arc, Vivaldi and Opera behave like Chrome.
+- That a menu bar password manager plays through its own process. An alert sound played for it by a system service would not map to it.
+
+Unit tests drive all of this with a fake watch and an injected clock. Nothing here ran against real Core Audio.
+
+### Private windows on other Spaces
+
+The survey already matched the private marker on ScreenCaptureKit's title for every window on every Space, before looking at any address, so a private window off Space puts its browser in doubt with no Accessibility at all. A test walks the case from the side notes: a private Chrome window on another Space, Accessibility reporting nothing, Chrome's helper starts playing between two surveys, and every sample from 250 ms before that is dropped while the call app's earlier audio is kept.
+
+### Windows that are not pages
+
+- A companion strip raises no doubt by itself: a browser window at most 200 points tall whose top-left corner (within 2 points) and width match another window of the same browser that is at least four times taller. The owner's strips are 158 tall beside 1168, a ratio of 7.4. A real popup that opens exactly on a main window's corner, with its width, and a quarter of its height or less is unlikely, and if Chrome did that, the main window would still be checked.
+- A tiny window raises no doubt by itself: a side under 50 points. Chrome's title bar and location bar alone take about 60 points, so no page fits. The old 100 point limit for untitled windows stays, and a titled popup of 90 by 90 still counts, as an earlier decision asked.
+- A window with no frame size keeps counting.
+- The 320 by 200 window stays in doubt. A popup of that size can show a page, and nothing in its size tells it apart from one.
+- A private title still wins over all of this, and so does a blocked address.
+
+### The address memory
+
+`BrowserAddressMemory` keeps, per window ID, the last read Accessibility gave (an address, an internal page or a source view) and ScreenCaptureKit's title at that moment. When a later survey cannot read the window, for example because it moved to another Space, the remembered read is used while the window's current title is not empty and equals the remembered one. It goes through the same private and blocked-site checks as a fresh read. A different title deletes the entry, so the window stays unread even if the old title comes back. An entry goes when its window leaves the window list. Windows never read since Recall started stay unread. Each recording session's survey closure has its own memory, in `LiveSources` and in `recall audio record`.
+
+This weakens fail closed. A blocked page with exactly the same title as the allowed page it replaced would pass, until the window is next read on the current Space. A page that changes address without changing its title, such as some single-page apps, also keeps its old address.
+
+### Status
+
+While a mapped browser is in doubt and quiet, the audio line reads, for example, "Google Chrome has a window that could not be read; system audio is silenced while Google Chrome plays". While it plays: "silenced: Google Chrome is playing and has a window that could not be read". An unmapped browser keeps today's "silenced: a Google Chrome window that could not be read". The per-window lines under it stay. No title or address goes in.

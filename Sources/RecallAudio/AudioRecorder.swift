@@ -33,7 +33,11 @@ public actor AudioRecorder: CaptureSource {
             chunkHandler: chunkHandler,
             inputs: [
                 .mic: MicrophoneInput(),
-                .system: SystemAudioInput(silencedApps: silenced, windowEvents: windowEvents),
+                .system: SystemAudioInput(
+                    silencedApps: silenced,
+                    windowEvents: windowEvents,
+                    outputWatch: CoreAudioOutputWatch()
+                ),
             ],
             options: options,
             watchesSleep: watchesSleep

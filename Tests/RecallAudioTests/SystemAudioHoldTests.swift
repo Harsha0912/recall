@@ -21,10 +21,15 @@ struct SystemAudioRig {
     let mic: FakeAudioInput?
     let start: Date
 
-    init(withMic: Bool = false) throws {
+    init(
+        withMic: Bool = false,
+        silence: AudioSilence = AudioSilence(bundleIDs: ["com.example.player"]),
+        outputWatch: (any AudioOutputWatch)? = nil,
+        alsoRunning: [String] = []
+    ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let clock = TestClock(start)
-        let survey = FakeSurvey(AudioSilence(bundleIDs: [player.bundleID]))
+        let survey = FakeSurvey(silence)
         let source = FakeSystemAudioSource(apps: [callApp])
         let windowEvents = FakeWindowEvents()
         self.windowEvents = windowEvents
@@ -34,10 +39,11 @@ struct SystemAudioRig {
             silencedApps: { await survey.answer() },
             source: source,
             windowEvents: windowEvents,
-            runningBundleIDs: { source.bundleIDs },
+            runningBundleIDs: { source.bundleIDs + alsoRunning },
             clock: { clock.now },
             refreshInterval: nil,
-            deadline: SurveyDeadline(sleep: { _ in await timer.wait() })
+            deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+            outputWatch: outputWatch
         )
         self.clock = clock
         self.survey = survey

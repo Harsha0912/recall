@@ -55,8 +55,9 @@ struct AudioRecordCommand: ParsableCommand {
             context: context,
             chunkHandler: ChunkPrinter(),
             options: AudioRecorderOptions(streams: stream.streams, keepsSilence: keepSilence),
-            silencedApps: { [exclusions = context.config.exclusions] in
-                await SystemAudioPrivacy.silence(exclusions: exclusions)
+            silencedApps: {
+                [exclusions = context.config.exclusions, memory = BrowserAddressMemory()] in
+                await SystemAudioPrivacy.silence(exclusions: exclusions, memory: memory)
             },
             windowEvents: BrowserWindowEvents()
         )

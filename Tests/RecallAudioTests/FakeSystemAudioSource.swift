@@ -221,3 +221,45 @@ final class FakeWindowEvents: WindowEventWatch, @unchecked Sendable {
         lock.withLock { onEvent }?()
     }
 }
+
+final class FakeOutputWatch: AudioOutputWatch, @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [AudioProcess]
+    private var onChange: (@Sendable () -> Void)?
+    private let canWatch: Bool
+    private var readable = true
+    private(set) var reads = 0
+
+    init(_ list: [AudioProcess] = [], canWatch: Bool = true) {
+        self.list = list
+        self.canWatch = canWatch
+    }
+
+    func start(onChange: @escaping @Sendable () -> Void) -> Bool {
+        lock.withLock { self.onChange = canWatch ? onChange : nil }
+        return canWatch
+    }
+
+    func stop() {
+        lock.withLock { onChange = nil }
+    }
+
+    func processes() -> [AudioProcess]? {
+        lock.withLock {
+            reads += 1
+            return readable ? list : nil
+        }
+    }
+
+    func set(_ list: [AudioProcess], notify: Bool = true) {
+        let onChange = lock.withLock {
+            self.list = list
+            return self.onChange
+        }
+        if notify { onChange?() }
+    }
+
+    func setReadable(_ value: Bool) {
+        lock.withLock { readable = value }
+    }
+}

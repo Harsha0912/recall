@@ -34,17 +34,20 @@ public struct AudioSilence: Equatable, Sendable {
     public var everything: Bool
     public var reason: String?
     public var details: [String]
+    public var whilePlaying: [PlaybackSilence]
 
     public init(
         bundleIDs: Set<String>,
         everything: Bool = false,
         reason: String? = nil,
-        details: [String] = []
+        details: [String] = [],
+        whilePlaying: [PlaybackSilence] = []
     ) {
         self.bundleIDs = bundleIDs
         self.everything = everything
         self.reason = reason
         self.details = details
+        self.whilePlaying = whilePlaying
     }
 }
 

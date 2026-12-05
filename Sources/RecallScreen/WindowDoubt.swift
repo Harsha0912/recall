@@ -86,3 +86,30 @@ public struct AppWindowDoubts: Hashable, Sendable {
         return "\(app): \(windows.count) \(noun) in doubt (\(described.joined(separator: "; ")))"
     }
 }
+
+extension ScreenWindow {
+    static let tinySide: CGFloat = 50
+
+    static let stripTallest: CGFloat = 200
+
+    static let stripRatio: CGFloat = 4
+
+    func mayHoldAPage(among windows: [ScreenWindow]) -> Bool {
+        guard !frame.isEmpty else { return true }
+        if frame.width < Self.tinySide || frame.height < Self.tinySide {
+            return false
+        }
+        return !isCompanionStrip(among: windows)
+    }
+
+    func isCompanionStrip(among windows: [ScreenWindow]) -> Bool {
+        guard frame.height <= Self.stripTallest else { return false }
+        return windows.contains { other in
+            other.windowID != windowID && other.processID == processID
+                && abs(other.frame.minX - frame.minX) <= 2
+                && abs(other.frame.minY - frame.minY) <= 2
+                && abs(other.frame.width - frame.width) <= 2
+                && other.frame.height >= frame.height * Self.stripRatio
+        }
+    }
+}
