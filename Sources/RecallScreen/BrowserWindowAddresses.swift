@@ -71,9 +71,9 @@ struct BrowserWindowAddresses: Sendable {
                 && Self.isSamePlace($0.frame, window.frame)
         }
         let isAlone = placeTwins.isEmpty && window.isOnScreen && samePlace.count == 1
-        let placeTitles = (placeTwins + [window]).map(\.title)
-        if !samePlace.isEmpty, samePlace.count < placeTitles.count,
-            !Self.pairOneToOne(placeTitles, samePlace.map { $0.title ?? "" })
+        let placeWindows = placeTwins + [window]
+        if !samePlace.isEmpty, samePlace.count < placeWindows.count,
+            !Self.pairsOneToOne(placeWindows, samePlace.map { $0.title ?? "" })
         {
             return .unreadable
         }
@@ -86,9 +86,11 @@ struct BrowserWindowAddresses: Sendable {
         return .address(only)
     }
 
-    static func pairOneToOne(_ snapshot: [String], _ accessibility: [String]) -> Bool {
-        snapshot.allSatisfy { title in accessibility.count { $0 == title } == 1 }
-            && accessibility.allSatisfy { title in snapshot.count { $0 == title } == 1 }
+    static func pairsOneToOne(_ windows: [ScreenWindow], _ titles: [String]) -> Bool {
+        let paired = titles.allSatisfy { title in
+            titles.count { $0 == title } == 1 && windows.count { $0.title == title } == 1
+        }
+        return paired && windows.allSatisfy { !$0.isOnScreen || titles.contains($0.title) }
     }
 
     static func isSamePlace(_ one: CGRect, _ other: CGRect) -> Bool {
