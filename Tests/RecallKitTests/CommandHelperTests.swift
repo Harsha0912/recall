@@ -52,6 +52,16 @@ private var utcCalendar: Calendar {
     )
 }
 
+@Test(arguments: [Calendar.Identifier.buddhist, .japanese, .islamicUmmAlQura])
+func sinceParserReadsDatesAsGregorianOnAnyCalendar(identifier: Calendar.Identifier) {
+    var calendar = Calendar(identifier: identifier)
+    calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+    let midnight = Date(timeIntervalSince1970: 86_400 * 10)
+
+    #expect(SinceParser.date(from: "1970-01-11", calendar: calendar) == midnight)
+    #expect(SinceParser.date(from: "2026-02-31", calendar: calendar) == nil)
+}
+
 @Test func sinceParserRejectsNonsense() {
     #expect(SinceParser.date(from: "soon") == nil)
     #expect(SinceParser.date(from: "5x") == nil)
