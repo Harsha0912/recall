@@ -7,6 +7,8 @@ extension EmbeddingStore {
         8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288,
     ].map(String.init).joined(separator: ", ")
 
+    static let unsettledAllowance = 512
+
     static func hasText(_ column: String) -> String {
         "trim(\(column), char(\(whitespaceCodes))) != ''"
     }
@@ -17,13 +19,18 @@ extension EmbeddingStore {
         try database.locked {
             let statement = try database.prepare(
                 """
+                WITH unembedded AS MATERIALIZED (
+                    SELECT u.rowid AS moment_rowid FROM moments AS u
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM moment_embeddings AS e
+                        WHERE e.moment_rowid = u.rowid AND e.model IN (?1, ?4))
+                    ORDER BY u.timestamp DESC
+                    LIMIT ?3 + ?5
+                )
                 SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
                        m.url, m.text, m.source, m.updated_at, m.rowid
-                FROM moments AS m
+                FROM unembedded JOIN moments AS m ON m.rowid = unembedded.moment_rowid
                 WHERE coalesce(m.updated_at, m.timestamp) < ?2
-                  AND NOT EXISTS (
-                      SELECT 1 FROM moment_embeddings AS e
-                      WHERE e.moment_rowid = m.rowid AND e.model IN (?1, ?4))
                 ORDER BY m.timestamp DESC
                 LIMIT ?3
                 """
@@ -32,6 +39,7 @@ extension EmbeddingStore {
             try statement.bind(settledBefore, at: 2)
             try statement.bind(limit, at: 3)
             try statement.bind(Self.failureModel(for: model), at: 4)
+            try statement.bind(Self.unsettledAllowance, at: 5)
             var pending: [PendingMoment] = []
             while try statement.step() {
                 let moment = try MomentStore.moment(from: statement)
