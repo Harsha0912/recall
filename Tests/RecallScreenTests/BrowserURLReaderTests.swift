@@ -131,3 +131,14 @@ private final class SteppingClock: @unchecked Sendable {
     let window = FakeNode(role: "AXWindow", children: [addressBar, .group([webArea])])
     #expect(reader.url(in: window) == "https://real.example/")
 }
+
+@Test func readsEachRoleOnceWhileWalkingInterfaceThenContent() {
+    let field = FakeNode(role: "AXTextField", value: "example.com/path")
+    let toolbar = FakeNode(role: "AXToolbar", children: [field])
+    let text = FakeNode.text("Welcome")
+    let webArea = FakeNode(role: "AXWebArea", url: "chrome://newtab/", children: [text])
+    let window = FakeNode(role: "AXWindow", children: [toolbar, webArea])
+
+    #expect(reader.url(in: window) == "https://example.com/path")
+    #expect([window, toolbar, field, webArea, text].map(\.roleReads) == [1, 1, 1, 1, 1])
+}
