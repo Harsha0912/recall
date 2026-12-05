@@ -25,15 +25,20 @@ public enum TransitionOrigin: String, Codable, Sendable {
 }
 
 public struct SessionProbe: Equatable, Sendable {
-    public var screenLocked: Bool
-    public var onConsole: Bool
+    public var screenLocked: Bool?
+    public var onConsole: Bool?
 
-    public init(screenLocked: Bool, onConsole: Bool) {
+    public init(screenLocked: Bool? = nil, onConsole: Bool? = nil) {
         self.screenLocked = screenLocked
         self.onConsole = onConsole
     }
 
-    public static let unknown = SessionProbe(screenLocked: false, onConsole: true)
+    public static let unknown = SessionProbe()
+    public static let unlocked = SessionProbe(screenLocked: false, onConsole: true)
+
+    public var showsLocked: Bool { screenLocked == true }
+    public var showsOtherUser: Bool { onConsole == false }
+    public var showsUnlocked: Bool { screenLocked == false && onConsole == true }
 }
 
 public final class SleepAcknowledgement: @unchecked Sendable {

@@ -189,7 +189,7 @@ public final class LifecycleCoordinator {
     public func reconcile() {
         guard !asleep else { return }
         let seen = probe()
-        if seen.screenLocked || !seen.onConsole {
+        if seen.showsLocked || seen.showsOtherUser {
             unlockedProbes = 0
             if lockWins(seen) {
                 status.note = "the screen was locked without a notice, so capture stopped"
@@ -197,7 +197,8 @@ public final class LifecycleCoordinator {
             }
             return
         }
-        guard gate.contains(.screenLocked) || gate.contains(.otherUser) else {
+        guard seen.showsUnlocked, gate.contains(.screenLocked) || gate.contains(.otherUser)
+        else {
             unlockedProbes = 0
             return
         }
@@ -257,11 +258,11 @@ public final class LifecycleCoordinator {
     private func lockWins(_ seen: SessionProbe? = nil) -> Bool {
         let seen = seen ?? probe()
         var changed = false
-        if seen.screenLocked, !gate.contains(.screenLocked) {
+        if seen.showsLocked, !gate.contains(.screenLocked) {
             setAway(.screenLocked, true)
             changed = true
         }
-        if !seen.onConsole, !gate.contains(.otherUser) {
+        if seen.showsOtherUser, !gate.contains(.otherUser) {
             setAway(.otherUser, true)
             changed = true
         }

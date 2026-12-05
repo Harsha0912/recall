@@ -3,23 +3,26 @@ import RecallCore
 import RecallKit
 
 actor LifecycleSource: CaptureSource {
-    nonisolated let name = "Fake"
+    nonisolated let name: String
     private(set) var events: [String] = []
     private(set) var lastApplied: RecordingState?
-    private var stopEntered: CheckedContinuation<Void, Never>?
-    private var stopRelease: CheckedContinuation<Void, Never>?
-    private var holdsStop = false
-    private var stopWasEntered = false
+    private var holds: Set<String> = []
+    private var entered: Set<String> = []
+    private var enteredWaiters: [String: CheckedContinuation<Void, Never>] = [:]
+    private var releases: [String: CheckedContinuation<Void, Never>] = [:]
 
-    func start() async throws { events.append("start") }
+    init(name: String = "Fake") {
+        self.name = name
+    }
+
+    func start() async throws {
+        events.append("start")
+        await holdIfAsked("start")
+    }
 
     func stop() async {
         events.append("stop")
-        guard holdsStop else { return }
-        stopWasEntered = true
-        stopEntered?.resume()
-        stopEntered = nil
-        await withCheckedContinuation { stopRelease = $0 }
+        await holdIfAsked("stop")
     }
 
     func apply(_ state: RecordingState) async {
@@ -29,25 +32,47 @@ actor LifecycleSource: CaptureSource {
 
     func statusLine() async -> String { "fine" }
 
-    func holdNextStop() { holdsStop = true }
+    func holdNextStop() { hold("stop") }
 
-    func waitUntilStopIsEntered() async {
-        guard !stopWasEntered else { return }
-        await withCheckedContinuation { stopEntered = $0 }
-    }
+    func holdNextStart() { hold("start") }
 
-    func releaseStop() {
-        holdsStop = false
-        stopRelease?.resume()
-        stopRelease = nil
-    }
+    func waitUntilStopIsEntered() async { await waitUntilEntered("stop") }
+
+    func waitUntilStartIsEntered() async { await waitUntilEntered("start") }
+
+    func releaseStop() { release("stop") }
+
+    func releaseStart() { release("start") }
 
     func count(_ event: String) -> Int { events.filter { $0 == event }.count }
+
+    private func hold(_ step: String) {
+        holds.insert(step)
+        entered.remove(step)
+    }
+
+    private func holdIfAsked(_ step: String) async {
+        guard holds.contains(step) else { return }
+        holds.remove(step)
+        entered.insert(step)
+        enteredWaiters.removeValue(forKey: step)?.resume()
+        await withCheckedContinuation { releases[step] = $0 }
+    }
+
+    private func waitUntilEntered(_ step: String) async {
+        guard !entered.contains(step) else { return }
+        await withCheckedContinuation { enteredWaiters[step] = $0 }
+    }
+
+    private func release(_ step: String) {
+        holds.remove(step)
+        releases.removeValue(forKey: step)?.resume()
+    }
 }
 
 @MainActor
 final class FakeSystem: SystemStateSource {
-    var seen = SessionProbe.unknown
+    var seen = SessionProbe.unlocked
     private var deliver: ((SystemEvent, SleepAcknowledgement?) -> Void)?
 
     func start(deliver: @escaping @MainActor (SystemEvent, SleepAcknowledgement?) -> Void) {
@@ -64,28 +89,71 @@ final class FakeSystem: SystemStateSource {
 }
 
 final class ManualDeadline: @unchecked Sendable {
+    private struct Waiter {
+        let seconds: TimeInterval
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
     private let lock = NSLock()
-    private var waiting: CheckedContinuation<Void, Never>?
-    private var fired = false
+    private var waiters: [UUID: Waiter] = [:]
+    private var cancelled: Set<UUID> = []
+    private var arrivals: [CheckedContinuation<Void, Never>] = []
 
     func wait(_ seconds: TimeInterval) async throws {
-        await withCheckedContinuation { continuation in
-            let now = lock.withLock { () -> Bool in
-                if fired { return true }
-                waiting = continuation
-                return false
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let (early, arrived) = lock.withLock {
+                    () -> (Bool, [CheckedContinuation<Void, Never>]) in
+                    if cancelled.remove(id) != nil { return (true, []) }
+                    waiters[id] = Waiter(seconds: seconds, continuation: continuation)
+                    defer { arrivals = [] }
+                    return (false, arrivals)
+                }
+                if early { continuation.resume(throwing: CancellationError()) }
+                arrived.forEach { $0.resume() }
             }
-            if now { continuation.resume() }
+        } onCancel: {
+            let waiter = lock.withLock { () -> Waiter? in
+                guard let waiter = waiters.removeValue(forKey: id) else {
+                    cancelled.insert(id)
+                    return nil
+                }
+                return waiter
+            }
+            waiter?.continuation.resume(throwing: CancellationError())
         }
     }
 
-    func fire() {
-        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-            fired = true
-            defer { waiting = nil }
-            return waiting
+    func fire(_ seconds: TimeInterval) async {
+        while true {
+            let due = lock.withLock { () -> [Waiter]? in
+                let matching = waiters.filter { $0.value.seconds == seconds }
+                guard !matching.isEmpty else { return nil }
+                matching.keys.forEach { waiters.removeValue(forKey: $0) }
+                return Array(matching.values)
+            }
+            if let due {
+                due.forEach { $0.continuation.resume() }
+                return
+            }
+            await withCheckedContinuation { continuation in
+                let ready = lock.withLock { () -> Bool in
+                    if waiters.values.contains(where: { $0.seconds == seconds }) { return true }
+                    arrivals.append(continuation)
+                    return false
+                }
+                if ready { continuation.resume() }
+            }
         }
-        continuation?.resume()
+    }
+
+    func fireAll() {
+        let all = lock.withLock { () -> [Waiter] in
+            defer { waiters = [:] }
+            return Array(waiters.values)
+        }
+        all.forEach { $0.continuation.resume() }
     }
 }
 
@@ -110,6 +178,7 @@ struct LifecycleRig {
     let gate = AwayGate()
     let control: RecordingControl
     let source = LifecycleSource()
+    let other = LifecycleSource(name: "Other")
     let system = FakeSystem()
     let deadline = ManualDeadline()
     let coordinator: LifecycleCoordinator
@@ -126,7 +195,12 @@ struct LifecycleRig {
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
             wait: { try await deadline.wait($0) }
         )
-        coordinator.sources = LiveSources(sources: [AwayAwareSource(wrapping: source, gate: gate)])
+        coordinator.sources = LiveSources(
+            sources: [
+                AwayAwareSource(wrapping: source, gate: gate),
+                AwayAwareSource(wrapping: other, gate: gate),
+            ]
+        )
         coordinator.attach(system)
     }
 
@@ -141,9 +215,10 @@ struct LifecycleRig {
     }
 
     func finish() async {
-        deadline.fire()
+        deadline.fireAll()
         coordinator.stopSources()
         await coordinator.idle()
+        deadline.fireAll()
         try? FileManager.default.removeItem(at: folder)
     }
 }

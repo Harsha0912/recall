@@ -60,7 +60,7 @@ import Testing
     #expect(rig.coordinator.status.subsystems.capture == "away (screen locked)")
     #expect(rig.coordinator.status.subsystems.indexer == "away (screen locked)")
 
-    rig.system.seen = .unknown
+    rig.system.seen = .unlocked
     await rig.send(.unlock)
     #expect(await rig.source.lastApplied?.isAway == false)
     #expect(rig.coordinator.status.subsystems.capture == "recording")
@@ -153,7 +153,7 @@ import Testing
 
     rig.system.send(.sleep, acknowledge: acknowledge)
     await rig.source.waitUntilStopIsEntered()
-    rig.deadline.fire()
+    await rig.deadline.fire(LifecycleCoordinator.sleepDeadline)
     await acknowledged.next()
 
     #expect(acknowledge.isDone)
@@ -182,6 +182,7 @@ import Testing
     let rig = try LifecycleRig()
     await rig.started()
     await rig.send(.lock)
+    rig.system.seen = .unlocked
 
     rig.coordinator.reconcile()
     #expect(rig.gate.isAway)

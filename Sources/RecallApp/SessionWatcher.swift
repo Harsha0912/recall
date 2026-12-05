@@ -66,12 +66,10 @@ final class SessionWatcher: SystemStateSource {
     }
 
     func probe() -> SessionProbe {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else {
-            return .unknown
-        }
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return SessionProbe(
-            screenLocked: session["CGSSessionScreenIsLocked"] as? Bool ?? false,
-            onConsole: session[kCGSessionOnConsoleKey as String] as? Bool ?? true
+            screenLocked: session?["CGSSessionScreenIsLocked"] as? Bool,
+            onConsole: session?[kCGSessionOnConsoleKey as String] as? Bool
         )
     }
 
