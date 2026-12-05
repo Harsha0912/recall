@@ -1203,3 +1203,24 @@ A delete whose scrub did not finish left only the `recall.db-purge-pending` file
 ## 2026-12-05: Audio after a dropped stretch starts a new chunk
 
 The privacy hold can drop a stretch of system audio in the middle of a stream. The chunker kept appending what came after to the open chunk, so those rows got timestamps early by the length of the gap. `AudioChunker.append` now compares a piece's start with where the audio it holds ends. When the piece starts more than 1 second later, the chunker closes what it holds as a chunk (the same rule as at the end of a stream) and starts the next chunk at the piece's own time. Smaller differences are buffer timing and stay in one chunk.
+
+## 2026-12-05: A browser's own pages count as read for system audio
+
+Since `BrowserURLReader` stopped turning `chrome://` and `about:` text into an address, a new tab, a settings page or docked DevTools read as an unread window, and call mode silenced every app's sound while one was open. That is a common state, and those pages play no sound of their own.
+
+`BrowserURLReader.page(in:)` now returns a `BrowserPage`: an address, an internal page, a source view of an address, or unread. `url(in:)` is `page(in:).address`, so the text path, the front window check and the video get exactly what they got before, and the tests on what the address bar may store did not change. Only the audio survey reads the new cases, through `BrowserWindowReads.internalPages` and `sourceViews`.
+
+A window is an internal page only when all of this holds:
+
+- Recall found the address bar by its label and read its value. A missing bar, or a bar whose value could not be read, stays unread.
+- The walk went through the whole window inside its node and time limits. A walk that stopped early may have missed the real page.
+- Every web area it passed has an internal or `view-source:` address. A web area with no address, a `chrome-extension:` page or a `file:` page keeps the window unread. That catches an extension that replaces the new tab page, where Chrome shows an empty address bar over extension content.
+- The bar is empty, holds exactly the field's own placeholder (`AXPlaceholderValue`), or starts with one of the schemes chrome, about, edge, brave, vivaldi, opera, arc, devtools, chrome-search or chrome-untrusted. Chrome, Edge, Brave, Safari and Firefox all show a new tab as an empty field with a gray placeholder. Reading the placeholder from the field avoids a list of translated strings. Nobody has checked on a real browser whether an empty field returns an empty value or the placeholder text, which is why both count.
+
+A web area with an `http` or `https` address still wins, so an address bar cleared while you type over a blocked page is judged by the page. `view-source:` is judged by what follows it: an internal target is internal, a web target is checked against the blocked sites like any address, and anything else is unread. `chrome-extension:`, `file:`, `javascript:` and `data:` stay unread.
+
+A private title still wins, because the exclusion check on the title runs before any of this. The status reason for a window that really could not be read is unchanged.
+
+The video does not change. It still leaves out every browser window without a stored address, internal pages and source views included. A settings page can show saved passwords, and the text path skips these pages for the same reason, so widening the video for them would undo that. Sound is different because ScreenCaptureKit cannot drop one window's sound, and an internal page makes none.
+
+What is left: a DevTools window undocked into its own window has no address bar, so it still silences system audio. Nobody has checked which label Arc gives its address field. If it is not one of the three Recall knows, Arc's internal pages stay unread as before.

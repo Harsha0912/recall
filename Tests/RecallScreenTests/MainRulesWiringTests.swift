@@ -9,6 +9,7 @@ private struct ReaderBackedWindow: WindowAddressSource {
     var title: String?
     var node: FakeNode
     func address() -> String? { BrowserURLReader().url(in: node) }
+    func page() -> BrowserPage { BrowserURLReader().page(in: node) }
 }
 
 private func addressBarWindow(_ text: String) -> FakeNode {
@@ -95,7 +96,7 @@ private func surveyed(
     #expect(plan.includedProcessIDs.isEmpty)
 }
 
-@Test func aBrowserSettingsPageInTheAddressBarIsAnUnreadWindow() {
+@Test func aBrowserSettingsPageInTheAddressBarIsAnInternalPageWithNoAddress() {
     let frame = CGRect(x: 10, y: 10, width: 800, height: 600)
     let window = ScreenWindow(windowID: 7, processID: 26, title: "Passwords", frame: frame)
     let candidate = ReaderBackedWindow(
@@ -103,7 +104,7 @@ private func surveyed(
         title: "Passwords",
         node: addressBarWindow("chrome://password-manager")
     )
-    #expect(BrowserWindowAddresses.reading(of: window, among: [candidate]) == .unreadable)
+    #expect(BrowserWindowAddresses.reading(of: window, among: [candidate]) == .internalPage)
     let allowed = ReaderBackedWindow(
         frame: frame,
         title: "Passwords",

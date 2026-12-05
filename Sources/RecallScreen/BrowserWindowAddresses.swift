@@ -41,6 +41,8 @@ struct BrowserWindowAddresses: Sendable {
             candidatesByApp[window.processID] = found
             switch reading(of: window, among: found, alongside: windows) {
             case .address(let address): reads.addresses[window.windowID] = address
+            case .internalPage: reads.internalPages.insert(window.windowID)
+            case .sourceView(let address): reads.sourceViews[window.windowID] = address
             case .unreadable: reads.unreadable.insert(window.windowID)
             case nil: break
             }
@@ -81,9 +83,14 @@ struct BrowserWindowAddresses: Sendable {
         guard !matching.isEmpty else { return nil }
         let titleTwins = placeTwins.filter { $0.title == window.title }.count
         guard matching.count > titleTwins else { return .unreadable }
-        let found = Set(matching.map { $0.address() })
-        guard found.count == 1, let only = found.first, let only else { return .unreadable }
-        return .address(only)
+        let found = Set(matching.map { $0.page() })
+        guard found.count == 1, let only = found.first else { return .unreadable }
+        switch only {
+        case .address(let address): return .address(address)
+        case .internalPage: return .internalPage
+        case .sourceView(let address): return .sourceView(address)
+        case .unread: return .unreadable
+        }
     }
 
     static func pairsOneToOne(_ windows: [ScreenWindow], _ titles: [String]) -> Bool {
@@ -101,6 +108,8 @@ struct BrowserWindowAddresses: Sendable {
 
 enum WindowRead: Equatable, Sendable {
     case address(String)
+    case internalPage
+    case sourceView(String)
     case unreadable
 }
 
@@ -108,16 +117,23 @@ struct BrowserWindowReads: Equatable, Sendable {
     var addresses: [UInt32: String] = [:]
     var unreadable: Set<UInt32> = []
     var trusted = true
+    var internalPages: Set<UInt32> = []
+    var sourceViews: [UInt32: String] = [:]
 }
 
 protocol WindowAddressSource {
     var frame: CGRect? { get }
     var title: String? { get }
     func address() -> String?
+    func page() -> BrowserPage
 }
 
 extension WindowAddressSource {
     var title: String? { nil }
+
+    func page() -> BrowserPage {
+        address().map(BrowserPage.address) ?? .unread
+    }
 }
 
 struct AXBrowserWindow: WindowAddressSource {
@@ -146,6 +162,10 @@ struct AXBrowserWindow: WindowAddressSource {
 
     func address() -> String? {
         urlReader.url(in: node)
+    }
+
+    func page() -> BrowserPage {
+        urlReader.page(in: node)
     }
 
     private static func title(of element: AXUIElement) -> String? {

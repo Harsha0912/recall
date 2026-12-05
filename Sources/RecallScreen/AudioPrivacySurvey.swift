@@ -77,7 +77,7 @@ public enum AudioPrivacySurvey {
         exclusions: ExclusionList
     ) -> AudioDoubt? {
         let name = app.name.isEmpty ? app.bundleID : app.name
-        let address = reads.addresses[window.windowID]
+        let address = reads.addresses[window.windowID] ?? reads.sourceViews[window.windowID]
         switch exclusions.exclusionReason(
             bundleID: app.bundleID,
             windowTitle: window.title,
@@ -88,7 +88,9 @@ public enum AudioPrivacySurvey {
         case nil: break
         }
         let unread =
-            reads.unreadable.contains(window.windowID) || (address == nil && window.mayShowAPage)
+            reads.unreadable.contains(window.windowID)
+            || (address == nil && !reads.internalPages.contains(window.windowID)
+                && window.mayShowAPage)
         guard unread else { return nil }
         return reads.trusted ? .unreadWindow(app: name) : .noAccessibility
     }
