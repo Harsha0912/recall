@@ -3,8 +3,9 @@
 /// They live in their own file so adding an app or a site is a one-line change
 /// that is easy to review.
 extension ExclusionList {
-    /// Password managers. Their windows are full of secrets, so we skip the
-    /// whole app instead of trusting the redactor to catch everything.
+    /// Password managers and authenticator apps. Their windows are full of
+    /// secrets, so we skip the whole app instead of trusting the redactor to
+    /// catch everything.
     static let defaultBundleIDs: Set<String> = [
         "com.1password.1password",  // 1Password 8
         "com.agilebits.onepassword7",  // 1Password 7
@@ -18,6 +19,19 @@ extension ExclusionList {
         "com.keepersecurity.passwordmanager",
         "in.sinew.Enpass-Desktop",
         "me.proton.pass.electron",
+        // Strongbox and KeePassium are universal purchases, so the Mac app
+        // uses the same ID as the iPhone app.
+        "com.markmcguill.strongbox",
+        "com.markmcguill.strongbox.pro",
+        "com.markmcguill.strongbox.mac",  // Strongbox (Non-Universal), Mac only
+        "com.markmcguill.strongbox.mac.pro",  // Strongbox Pro (Non-Universal)
+        "com.keepassium.ios",
+        "com.keepassium.ios.pro",
+        "com.keepassium.intune",  // KeePassium for Intune
+        "com.nordsec.nordpass",
+        "com.sibersystems.RoboFormMac",
+        "com.SiberSystems.RoboForm",  // an earlier RoboForm ID its helpers still use
+        "com.authy.authy-mac",  // Authy Desktop, discontinued in March 2024
     ]
 
     /// Password manager web vaults, plus a small starter list of banking and
