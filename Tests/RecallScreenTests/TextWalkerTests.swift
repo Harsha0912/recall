@@ -81,11 +81,101 @@ private let roomyLimits = TextWalkLimits(
     #expect(TextWalker(limits: limits).collectText(from: window) == "line 1\nline 2")
 }
 
-@Test func stopsAtMaxCharactersAndCutsTheLastLine() {
+@Test func stopsAtMaxCharactersAndDropsAPartialWord() {
     var limits = roomyLimits
     limits.maxCharacters = 8
+    // "fghij" does not fit and has no space to cut at, so none of it is kept.
     let window = FakeNode.group([.text("abcde"), .text("fghij"), .text("klmno")])
-    #expect(TextWalker(limits: limits).collectText(from: window) == "abcde\nfgh")
+    #expect(TextWalker(limits: limits).collectText(from: window) == "abcde")
+}
+
+@Test func cutsTheLastLineAtAWordBoundary() {
+    var limits = roomyLimits
+    limits.maxCharacters = 22
+    let window = FakeNode.group([.text("Card 4111 1111 1111 1111")])
+    // A plain cut at 22 characters would leave 14 digits, and a cut at the last
+    // space would leave 12. Neither is a card the redactor can catch, so the
+    // walker drops the whole digit run.
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Card")
+}
+
+@Test func dropsACardSplitAcrossLinesAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 18
+    // A checkout form with one box per line. The last box does not fit.
+    let window = FakeNode.group([
+        .text("Card"), .text("4111"), .text("1112"), .text("1113"), .text("1114"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Card")
+}
+
+@Test func keepsAPrivateKeyEndMarkerAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 36
+    // The END line fills the cap exactly. Its "-----" must stay, or the private
+    // key rule no longer matches and the key body above it is stored.
+    let window = FakeNode.group([.text("AbC9xyz"), .text("-----END RSA PRIVATE KEY-----")])
+    let text = TextWalker(limits: limits).collectText(from: window)
+    #expect(text == "AbC9xyz\n-----END RSA PRIVATE KEY-----")
+}
+
+@Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 25
+    // The cut lands right after the key. Stripping its last digits would leave
+    // too few characters for the AWS key rule to match.
+    let window = FakeNode.group([.text("aws AKIAZ5ABCDEFGH123456 next")])
+    let text = TextWalker(limits: limits).collectText(from: window)
+    #expect(text == "aws AKIAZ5ABCDEFGH123456")
+}
+
+@Test func keepsAKeyThatExactlyFillsTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 20
+    let window = FakeNode.group([.text("AKIAZ5ABCDEFGH123456")])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "AKIAZ5ABCDEFGH123456")
+}
+
+@Test func dropTrailingDigitsKeepsWordsBeforeTheNumber() {
+    var lines = ["Total", "Paid 12.50 -", "4111 1111"]
+    TextWalker.dropTrailingDigits(from: &lines)
+    #expect(lines == ["Total", "Paid"])
+}
+
+@Test func neverSplitsALongSecretAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 12
+    let key = "sk-live-abcdefghijklmnop"
+    let window = FakeNode.group([.text("key: \(key) end")])
+    let text = TextWalker(limits: limits).collectText(from: window)
+    #expect(text == "key:")
+    #expect(!text.contains("sk-"))
+}
+
+@Test func keepsALineThatExactlyFillsTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 10
+    let window = FakeNode.group([.text("abcde"), .text("fghij"), .text("klmno")])
+    // 5 + 5 characters fill the cap exactly, so "fghij" is kept whole.
+    #expect(TextWalker(limits: limits).collectText(from: window) == "abcde\nfghij")
+}
+
+@Test func dropsACardThatExactlyFillsTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 16
+    // The first four boxes fill the cap exactly. The last box is left out, so
+    // the 12 digits kept would slip past the redactor.
+    let window = FakeNode.group([
+        .text("Card"), .text("4111"), .text("1112"), .text("1113"), .text("1114"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Card")
+}
+
+@Test func cutAtWordBoundaryKeepsAWordThatEndsAtTheCut() {
+    #expect(TextWalker.cutAtWordBoundary("abc def ghi", maxLength: 7) == "abc def")
+    #expect(TextWalker.cutAtWordBoundary("abc def ghi", maxLength: 6) == "abc")
+    #expect(TextWalker.cutAtWordBoundary("abcdefghi", maxLength: 5) == nil)
+    #expect(TextWalker.cutAtWordBoundary("abc", maxLength: 0) == nil)
 }
 
 @Test func stopsWhenTimeRunsOut() {
