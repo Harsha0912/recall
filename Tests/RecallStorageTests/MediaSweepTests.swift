@@ -114,3 +114,26 @@ private struct SweepFixture {
 
     #expect(media.hasFiles() == false)
 }
+
+@Test func eachDataFolderGetsItsOwnPlaybackFolder() throws {
+    let key = DatabaseKey.random()
+    let one = URL(fileURLWithPath: "/tmp/recall-a")
+    let two = URL(fileURLWithPath: "/tmp/recall-b")
+    let first = try EncryptedFileStore(dataDirectory: one, key: key).playbackFolder
+    let second = try EncryptedFileStore(dataDirectory: two, key: key).playbackFolder
+    #expect(first != second)
+    #expect(first.deletingLastPathComponent().lastPathComponent == "recall-playback")
+    #expect(second.deletingLastPathComponent().lastPathComponent == "recall-playback")
+    #expect(try EncryptedFileStore(dataDirectory: one, key: key).playbackFolder == first)
+}
+
+@Test func theSweepEmptiesOnlyItsOwnDataFoldersPlaybackFolder() throws {
+    let fixture = try SweepFixture()
+    let database = fixture.database
+    let one = URL(fileURLWithPath: "/tmp/recall-a")
+    let two = URL(fileURLWithPath: "/tmp/recall-b")
+    let sweep = MediaSweep(database: database, mediaFolder: MediaFolder(dataDirectory: one))
+    let store = try EncryptedFileStore(dataDirectory: one, key: DatabaseKey.random())
+    #expect(sweep.playbackFolder == store.playbackFolder)
+    #expect(sweep.playbackFolder != EncryptedFileStore.playbackFolder(for: two))
+}

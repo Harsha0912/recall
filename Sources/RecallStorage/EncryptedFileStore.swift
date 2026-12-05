@@ -13,7 +13,7 @@ public struct EncryptedFileStore: Sendable {
         dataDirectory: URL,
         key: Data,
         chunkSize: Int = defaultChunkSize,
-        playbackFolder: URL = defaultPlaybackFolder
+        playbackFolder: URL? = nil
     ) throws {
         guard key.count == DatabaseKey.byteCount else {
             throw StorageError.badKeyLength(key.count)
@@ -22,7 +22,7 @@ public struct EncryptedFileStore: Sendable {
         self.folder = MediaFolder(dataDirectory: dataDirectory)
         self.key = SymmetricKey(data: key)
         self.chunkSize = chunkSize
-        self.playbackFolder = playbackFolder
+        self.playbackFolder = playbackFolder ?? Self.playbackFolder(for: dataDirectory)
     }
 
     public static func open(

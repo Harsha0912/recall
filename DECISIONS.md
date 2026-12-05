@@ -1183,3 +1183,9 @@ The main branch brought in kanjali17's rules, exclusions and scripts with commen
 - **Capture interval.** `nan` and `inf` parse as numbers, and every comparison with NaN is false, so `nan < 0.5` let it through and the capture loop spun without waiting.
 - **Digest Markdown** is a pure function of `DigestSections`, so the layout stays the same every night whatever the model writes, and a test can check the exact text.
 - **measure-resources** calls `/usr/bin/python3`, the copy that comes with Xcode's command line tools, so a Homebrew or virtualenv Python cannot change the result. A sampled helper process is reaped as soon as it exits, or it stays a zombie the kernel still reports and the sampler never sees it quit. The battery gauge refreshes about once a minute, so several 10 s samples in a row often repeat; an hour still gives about 60 independent readings.
+
+# Fixes from the source read of 3fd80c3
+
+## 2026-12-05: Each data folder has its own playback folder
+
+The leftover sweep emptied `$TMPDIR/recall-playback`, which every copy of Recall on the Mac shared. A `retention run` on a throwaway folder, or a test copy of the app, could delete the real app's playback copies. Playback copies now go to `$TMPDIR/recall-playback/<id>`, where the id is the first 8 bytes of a SHA-256 of the data folder path, the same id the audio work folder uses. A sweep only empties its own folder. Copies left at the top of the old shared folder by an older build are no longer swept by anyone; macOS clears the temporary folder on its own.

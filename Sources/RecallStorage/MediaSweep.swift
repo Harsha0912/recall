@@ -20,11 +20,12 @@ public struct MediaSweep: Sendable {
     public init(
         database: RecallDatabase,
         mediaFolder: MediaFolder,
-        playbackFolder: URL = EncryptedFileStore.defaultPlaybackFolder
+        playbackFolder: URL? = nil
     ) {
         self.database = database
         self.mediaFolder = mediaFolder
-        self.playbackFolder = playbackFolder
+        self.playbackFolder =
+            playbackFolder ?? EncryptedFileStore.playbackFolder(for: mediaFolder.dataDirectory)
     }
 
     public func run(now: Date = Date()) throws -> MediaSweepReport {

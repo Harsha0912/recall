@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import RecallStorage
 
@@ -9,11 +8,9 @@ struct AudioSegmentSaver: Sendable {
     var busyRetry = BusyRetry.standard
 
     static func defaultWorkFolder(for dataDirectory: URL) -> URL {
-        let digest = SHA256.hash(data: Data(dataDirectory.standardizedFileURL.path.utf8))
-        let id = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-        return FileManager.default.temporaryDirectory
+        FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-audio", isDirectory: true)
-            .appendingPathComponent(id, isDirectory: true)
+            .appendingPathComponent(MediaFolder.id(of: dataDirectory), isDirectory: true)
     }
 
     func save(_ chunk: AudioChunk) throws -> AudioSegment {
