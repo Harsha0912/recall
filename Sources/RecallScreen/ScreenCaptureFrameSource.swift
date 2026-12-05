@@ -15,8 +15,15 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private let gate = CaptureGate(exclusions: .defaults)
     private let addresses = BrowserWindowAddresses()
     private var refresher: CoalescingRefresh?
+    private var held = HeldFrames(maxFramesPerSecond: 1)
+    private var deliver: (@Sendable (ScreenFrame) -> Void)?
+    private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
 
     public init() {}
+
+    public func leftOutNote() -> String? {
+        lastPlan?.leftOutNote
+    }
 
     public func start(
         settings: FrameSourceSettings,
@@ -27,8 +34,13 @@ public actor ScreenCaptureFrameSource: FrameSource {
             throw FrameSourceError.permissionMissing
         }
         exclusions = settings.exclusions
+        deliver = onFrame
         let (content, plan) = try await survey()
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        held = HeldFrames(
+            maxFramesPerSecond: settings.maxFramesPerSecond,
+            displays: content.displays.count
+        )
         lastPlan = plan
         gate.filterApplied(plan, exclusions: exclusions)
         Self.log(plan)
@@ -38,7 +50,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     display: display,
                     filter: content.filter(for: display, plan: plan),
                     settings: settings,
-                    onFrame: gated(onFrame, displayFrame: display.frame),
+                    onFrame: gated(displayFrame: display.frame),
                     onStop: onStop
                 )
                 try await stream.start()
@@ -64,6 +76,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await stream.stop()
         }
         streams = []
+        windowEvents.stop()
+        held.reset()
+        deliver = nil
         lastPlan = nil
         gate.reset()
     }
@@ -72,14 +87,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         await refresher?.request()
     }
 
-    private func gated(
-        _ onFrame: @escaping @Sendable (ScreenFrame) -> Void,
-        displayFrame: CGRect
-    ) -> @Sendable (ScreenFrame) -> Void {
+    private func gated(displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
         let gate = self.gate
+        let held = self.held
         return { [weak self] frame in
             if gate.allowsFrame(onDisplayAt: displayFrame) {
-                onFrame(frame)
+                held.add(frame)
             } else {
                 Task { await self?.refresh() }
             }
@@ -91,19 +104,44 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func refreshOnce() async {
-        guard !streams.isEmpty, let (content, plan) = try? await survey(), !streams.isEmpty
-        else { return }
-        guard plan != lastPlan else { return }
-        gate.filterChanging()
-        for stream in streams {
-            guard let display = content.displays.first(where: { $0.displayID == stream.displayID })
-            else { continue }
-            nonisolated(unsafe) let filter = content.filter(for: display, plan: plan)
-            await stream.update(filter)
+        guard !streams.isEmpty else { return }
+        let startedAt = Date()
+        guard let (content, plan) = try? await survey(), !streams.isEmpty else { return }
+        var appliedAt: Date?
+        var tightened = false
+        if plan != lastPlan {
+            tightened = lastPlan.map { plan.tightens(from: $0) } ?? true
+            gate.filterChanging()
+            var applied = true
+            for stream in streams {
+                guard
+                    let display = content.displays.first(where: {
+                        $0.displayID == stream.displayID
+                    })
+                else {
+                    applied = false
+                    continue
+                }
+                nonisolated(unsafe) let filter = content.filter(for: display, plan: plan)
+                applied = await stream.update(filter) && applied
+            }
+            guard applied else {
+                held.dropAll()
+                return
+            }
+            appliedAt = Date()
+            lastPlan = plan
+            gate.filterApplied(plan, exclusions: exclusions)
+            Self.log(plan)
         }
-        lastPlan = plan
-        gate.filterApplied(plan, exclusions: exclusions)
-        Self.log(plan)
+        let released = held.surveyFinished(
+            startedAt: startedAt,
+            appliedAt: appliedAt,
+            tightened: tightened
+        )
+        for frame in released {
+            deliver?(frame)
+        }
     }
 
     private static func log(_ plan: CaptureFilterPlan) {
@@ -118,6 +156,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private func watchForChanges(onStop: @escaping @Sendable (String) -> Void) {
         refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
+        let held = self.held
+        windowEvents.start { [weak self] in
+            held.windowAppeared(at: Date())
+            Task { await self?.refresh() }
+        }
         observers.append(
             NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,

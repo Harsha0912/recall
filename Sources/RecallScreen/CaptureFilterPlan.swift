@@ -13,13 +13,15 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         self.exceptedWindowIDs = exceptedWindowIDs
     }
 
-    public static func make(
+    public var videoDoubts: [AudioDoubt] = []
+
+    static func make(
         apps: [ScreenApp],
         windows: [ScreenWindow],
         exclusions: ExclusionList,
         ownProcessID: Int32,
         ownBundleID: String? = nil,
-        browserURLs: [UInt32: String] = [:]
+        browserReads: BrowserWindowReads = BrowserWindowReads()
     ) -> CaptureFilterPlan {
         var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
         plan.leftOutProcessIDs = leftOut(
@@ -28,38 +30,61 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             ownProcessID: ownProcessID,
             ownBundleID: ownBundleID
         )
-        var bundleIDs: [Int32: String] = [:]
+        var included: [Int32: ScreenApp] = [:]
         for app in apps where !plan.leftOutProcessIDs.contains(app.processID) {
             plan.includedProcessIDs.insert(app.processID)
-            bundleIDs[app.processID] = app.bundleID
+            included[app.processID] = app
             if BrowserURLReader.isBrowser(bundleID: app.bundleID) {
                 plan.browserProcessIDs.insert(app.processID)
             }
         }
+        var doubts = Set<AudioDoubt>()
         for window in windows {
-            guard let bundleID = bundleIDs[window.processID] else { continue }
-            let isBrowser = plan.browserProcessIDs.contains(window.processID)
-            let url = isBrowser ? browserURLs[window.windowID] : nil
-            let reason =
-                isBrowser
-                ? ScreenPrivacy.reason(
-                    bundleID: bundleID,
-                    windowTitle: window.title,
-                    url: url,
-                    exclusions: exclusions
-                )
-                : exclusions.exclusionReason(
-                    bundleID: bundleID,
+            guard let app = included[window.processID] else { continue }
+            guard plan.browserProcessIDs.contains(window.processID) else {
+                if exclusions.exclusionReason(
+                    bundleID: app.bundleID,
                     windowTitle: window.title,
                     url: nil
-                )
-            if reason != nil {
-                plan.exceptedWindowIDs.insert(window.windowID)
-            } else if isBrowser {
+                ) != nil {
+                    plan.exceptedWindowIDs.insert(window.windowID)
+                }
+                continue
+            }
+            switch BrowserVideoRead(
+                window: window,
+                app: app,
+                reads: browserReads,
+                exclusions: exclusions
+            ) {
+            case .cleared:
                 plan.clearedBrowserWindows[window.windowID] = window.title
+            case .leftOut(let doubt):
+                plan.exceptedWindowIDs.insert(window.windowID)
+                if let doubt, window.isOnScreen, window.mayHoldAPage(among: windows),
+                    doubt != .unreadWindow(app: app.displayName) || window.mayShowAPage
+                {
+                    doubts.insert(doubt)
+                }
             }
         }
+        plan.videoDoubts = doubts.sorted()
         return plan
+    }
+
+    public func tightens(from old: CaptureFilterPlan) -> Bool {
+        !exceptedWindowIDs.isSubset(of: old.exceptedWindowIDs)
+    }
+
+    public var leftOutNote: String? {
+        let parts = videoDoubts.map { doubt in
+            doubt == .noAccessibility
+                ? "every browser window (Accessibility is not granted)" : doubt.reason
+        }
+        guard let last = parts.last else { return nil }
+        let listed =
+            parts.count > 1 ? parts.dropLast().joined(separator: ", ") + " and " + last : last
+        return "leaving out of the video \(listed)"
     }
 
     static func leftOut(
@@ -109,6 +134,8 @@ public struct ScreenApp: Equatable, Sendable {
         self.name = name
         self.parentProcessID = parentProcessID
     }
+
+    var displayName: String { name.isEmpty ? bundleID : name }
 }
 
 public struct ScreenWindow: Equatable, Sendable {

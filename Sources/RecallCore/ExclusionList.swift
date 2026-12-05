@@ -41,7 +41,7 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         return bundleIDs.contains { $0.lowercased() == wanted }
     }
 
-    func isPrivateWindow(title: String) -> Bool {
+    public func isPrivateWindow(title: String) -> Bool {
         privateWindowMarkers.contains { marker in
             title.localizedCaseInsensitiveContains(marker)
         }

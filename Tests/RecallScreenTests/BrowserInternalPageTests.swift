@@ -194,7 +194,7 @@ func extensionAndFilePagesStillSilence(text: String) {
         windows: [window],
         exclusions: exclusions,
         ownProcessID: 1,
-        browserURLs: result.reads.addresses
+        browserReads: result.reads
     )
     #expect(plan.exceptedWindowIDs == [1])
 }

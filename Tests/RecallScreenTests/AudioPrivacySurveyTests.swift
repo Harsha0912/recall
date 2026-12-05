@@ -296,7 +296,9 @@ private func remembered(
     exclusions.hosts.append("bank.example.com")
     let fresh = BrowserWindowReads(
         addresses: read,
-        unreadable: read[window.windowID] == nil ? [window.windowID] : []
+        unreadable: read[window.windowID] == nil ? [window.windowID] : [],
+        accessibilityTitles: read[window.windowID] == nil
+            ? [:] : [window.windowID: ["\(window.title) - Google Chrome"]]
     )
     return AudioPrivacySurvey.privacy(
         apps: apps,

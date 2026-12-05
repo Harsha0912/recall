@@ -4,6 +4,7 @@ public final class BrowserAddressMemory: @unchecked Sendable {
     struct Remembered: Equatable, Sendable {
         var read: WindowRead
         var title: String
+        var accessibilityTitles: [String]
     }
 
     private let lock = NSLock()
@@ -20,7 +21,12 @@ public final class BrowserAddressMemory: @unchecked Sendable {
             var reads = fresh
             for window in windows {
                 if let read = Self.read(of: window.windowID, in: fresh) {
-                    remembered[window.windowID] = Remembered(read: read, title: window.title)
+                    let titles = fresh.accessibilityTitles[window.windowID] ?? []
+                    let titled = !titles.isEmpty && !titles.contains(where: \.isEmpty)
+                    remembered[window.windowID] =
+                        titled
+                        ? Remembered(read: read, title: window.title, accessibilityTitles: titles)
+                        : nil
                     continue
                 }
                 guard !window.isOnScreen else {
@@ -33,6 +39,7 @@ public final class BrowserAddressMemory: @unchecked Sendable {
                     continue
                 }
                 reads.unreadable.remove(window.windowID)
+                reads.accessibilityTitles[window.windowID] = kept.accessibilityTitles
                 switch kept.read {
                 case .address(let address): reads.addresses[window.windowID] = address
                 case .internalPage: reads.internalPages.insert(window.windowID)

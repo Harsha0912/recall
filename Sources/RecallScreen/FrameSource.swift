@@ -10,6 +10,12 @@ public protocol FrameSource: AnyObject, Sendable {
     ) async throws
 
     func stop() async
+
+    func leftOutNote() async -> String?
+}
+
+extension FrameSource {
+    public func leftOutNote() async -> String? { nil }
 }
 
 public struct FrameSourceSettings: Equatable, Sendable {

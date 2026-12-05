@@ -76,6 +76,15 @@ actor FakeFrameSource: FrameSource {
     private(set) var settings: FrameSourceSettings?
     private var onFrame: (@Sendable (ScreenFrame) -> Void)?
     private var onStop: (@Sendable (String) -> Void)?
+    private var note: String?
+
+    func setLeftOutNote(_ note: String?) {
+        self.note = note
+    }
+
+    func leftOutNote() -> String? {
+        note
+    }
 
     func start(
         settings: FrameSourceSettings,

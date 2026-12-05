@@ -33,8 +33,13 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         try? await stream.stopCapture()
     }
 
-    func update(_ filter: SCContentFilter) async {
-        try? await stream.updateContentFilter(filter)
+    func update(_ filter: SCContentFilter) async -> Bool {
+        do {
+            try await stream.updateContentFilter(filter)
+            return true
+        } catch {
+            return false
+        }
     }
 
     func stream(

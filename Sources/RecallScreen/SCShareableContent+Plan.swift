@@ -10,7 +10,7 @@ extension SCShareableContent {
 
     func capturePlan(
         exclusions: ExclusionList,
-        browserURLs: [UInt32: String] = [:],
+        browserReads: BrowserWindowReads = BrowserWindowReads(),
         ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier,
         ownBundleID: String? = Bundle.main.bundleIdentifier
     ) -> CaptureFilterPlan {
@@ -20,7 +20,7 @@ extension SCShareableContent {
             exclusions: exclusions,
             ownProcessID: ownProcessID,
             ownBundleID: ownBundleID,
-            browserURLs: browserURLs
+            browserReads: browserReads
         )
     }
 

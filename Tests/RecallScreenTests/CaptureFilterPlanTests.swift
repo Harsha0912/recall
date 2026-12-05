@@ -35,7 +35,13 @@ private let windows = [
         windows: windows,
         exclusions: .defaults,
         ownProcessID: 13,
-        browserURLs: [102: "https://github.com/Harsha0912/recall", 103: "https://example.com"]
+        browserReads: BrowserWindowReads(
+            addresses: [102: "https://github.com/Harsha0912/recall", 103: "https://example.com"],
+            accessibilityTitles: [
+                102: ["Recall - GitHub - Google Chrome"],
+                103: ["New Incognito Tab - Google Chrome (Incognito)"],
+            ]
+        )
     )
     #expect(plan.exceptedWindowIDs == [103])
     #expect(plan.clearedBrowserWindows == [102: "Recall - GitHub"])
@@ -55,15 +61,23 @@ private let windows = [
         windows: chrome,
         exclusions: exclusions,
         ownProcessID: 13,
-        browserURLs: [
-            200: "https://docs.example.com",
-            201: "http://127.0.0.1:8765/magenta.html",
-            203: "https://docs.example.com",
-        ]
+        browserReads: BrowserWindowReads(
+            addresses: [
+                200: "https://docs.example.com",
+                201: "http://127.0.0.1:8765/magenta.html",
+                203: "https://docs.example.com",
+            ],
+            accessibilityTitles: [
+                200: ["Docs - Google Chrome"],
+                201: ["Local page - Google Chrome"],
+                202: ["Settings - Google Chrome"],
+                203: ["Docs - Google Chrome"],
+            ]
+        )
     )
     #expect(plan.includedProcessIDs.contains(12))
-    #expect(plan.exceptedWindowIDs == [201, 202])
-    #expect(plan.clearedBrowserWindows == [200: "Docs", 203: "Docs"])
+    #expect(plan.exceptedWindowIDs == [201, 202, 203])
+    #expect(plan.clearedBrowserWindows == [200: "Docs"])
     #expect(plan.browserProcessIDs == [12])
 }
 
@@ -80,7 +94,7 @@ private let windows = [
         windows: [otherSpace],
         exclusions: .defaults,
         ownProcessID: 13,
-        browserURLs: [:]
+        browserReads: BrowserWindowReads()
     )
     #expect(plan.includedProcessIDs.contains(12))
     #expect(plan.exceptedWindowIDs == [204])
