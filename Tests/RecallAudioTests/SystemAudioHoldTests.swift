@@ -58,7 +58,7 @@ struct SystemAudioRig {
             context: context,
             chunkHandler: handler,
             inputs: inputs,
-            options: AudioRecorderOptions(streams: streams),
+            options: AudioRecorderOptions(streams: streams, keepsSilence: true),
             timing: .fast,
             workFolder: context.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false

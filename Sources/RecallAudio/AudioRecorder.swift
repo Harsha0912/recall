@@ -24,7 +24,8 @@ public actor AudioRecorder: CaptureSource {
         options: AudioRecorderOptions = AudioRecorderOptions(),
         silencedApps: SilencedApps? = nil,
         windowEvents: (any WindowEventWatch)? = nil,
-        watchesSleep: Bool = true
+        watchesSleep: Bool = true,
+        speechCheck: (any SpeechCheck)? = nil
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -36,7 +37,8 @@ public actor AudioRecorder: CaptureSource {
                 .system: SystemAudioInput(silencedApps: silenced, windowEvents: windowEvents),
             ],
             options: options,
-            watchesSleep: watchesSleep
+            watchesSleep: watchesSleep,
+            speechCheck: speechCheck
         )
     }
 
@@ -47,7 +49,8 @@ public actor AudioRecorder: CaptureSource {
         options: AudioRecorderOptions,
         timing: RetryTiming = .standard,
         workFolder: URL? = nil,
-        watchesSleep: Bool = true
+        watchesSleep: Bool = true,
+        speechCheck: (any SpeechCheck)? = nil
     ) {
         let saver = AudioSegmentSaver(
             database: context.database,
@@ -64,7 +67,8 @@ public actor AudioRecorder: CaptureSource {
                 input: input,
                 saver: saver,
                 chunker: AudioChunker(stream: stream, rules: options.rules),
-                timing: timing
+                timing: timing,
+                speechCheck: speechCheck
             )
         }
     }
@@ -129,12 +133,17 @@ public actor AudioRecorder: CaptureSource {
     public func statusLine() async -> String {
         var parts: [String] = []
         var saved = 0
+        var skipped = 0
         for recorder in recorders {
             let status = started && asleep ? "off (Mac asleep)" : await recorder.status()
             parts.append("\(recorder.stream.rawValue) \(status)")
             saved += await recorder.savedCount
+            skipped += await recorder.skippedWithoutSpeech
         }
         parts.append(saved == 1 ? "1 clip saved" : "\(saved) clips saved")
+        if skipped > 0 {
+            parts.append("\(skipped) without speech not saved")
+        }
         return parts.joined(separator: ", ")
     }
 

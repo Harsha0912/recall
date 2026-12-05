@@ -34,7 +34,8 @@ public actor LiveSources {
                     await SystemAudioPrivacy.silence(exclusions: exclusions)
                 },
                 windowEvents: BrowserWindowEvents(),
-                watchesSleep: false
+                watchesSleep: false,
+                speechCheck: SileroSpeechCheck()
             ),
             FrameRecorder(context: context),
             TranscriptionStatusSource(handler: transcription, database: context.database),
