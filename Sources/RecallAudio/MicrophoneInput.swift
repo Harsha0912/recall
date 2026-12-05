@@ -1,0 +1,71 @@
+import AVFoundation
+
+final class MicrophoneInput: AudioInput, @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var engine: AVAudioEngine?
+    private var observer: NSObjectProtocol?
+
+    func permission() -> AudioPermission {
+        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+            ? .granted : .missing("Microphone")
+    }
+
+    func start(
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        try lock.withLock {
+            stopLocked()
+            let engine = AVAudioEngine()
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                throw AudioInputError.noDevice("microphone")
+            }
+            let resampler = try AudioResampler(from: format)
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+                let duration = Double(buffer.frameLength) / format.sampleRate
+                let samples = resampler.convert(buffer)
+                if !samples.isEmpty {
+                    onSamples(AudioSamples(samples: samples, startedAt: Date() - duration))
+                }
+            }
+            observer = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine,
+                queue: nil
+            ) { [weak self] _ in
+                self?.lock.withLock { self?.stopLocked() }
+                onStop("the audio device changed")
+            }
+            engine.prepare()
+            do {
+                try engine.start()
+            } catch {
+                input.removeTap(onBus: 0)
+                removeObserver()
+                throw error
+            }
+            self.engine = engine
+        }
+    }
+
+    func stop() async {
+        lock.withLock { stopLocked() }
+    }
+
+    private func stopLocked() {
+        removeObserver()
+        guard let engine else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        self.engine = nil
+    }
+
+    private func removeObserver() {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observer = nil
+    }
+}

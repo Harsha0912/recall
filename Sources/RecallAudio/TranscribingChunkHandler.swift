@@ -1,19 +1,26 @@
 import Foundation
 import RecallStorage
 
-/// Turns each audio chunk into saved transcript segments with speaker labels.
-///
-/// NOT BUILT YET: it drops every chunk. The transcription work fills it in
-/// here and keeps `init(context:)`. When built it should pick the engine with
-/// `chooseEngineTier` (or `context.tier`), call `TranscriptionEngine` and
-/// `Diarizer`, redact the text with `Redactor`, and save `TranscriptRecord`s
-/// with absolute times through `context.database.transcripts`.
 public struct TranscribingChunkHandler: AudioChunkHandler {
-    private let context: CaptureContext
+    public let pipeline: TranscriptionPipeline
 
     public init(context: CaptureContext) {
-        self.context = context
+        pipeline = TranscriptionPipeline(context: context)
     }
 
-    public func handle(_ chunk: AudioChunk) async throws {}
+    public func handle(_ chunk: AudioChunk) async throws {
+        try await pipeline.handle(chunk)
+    }
+
+    public func finishStretches() async {
+        await pipeline.finishStretches()
+    }
+
+    public func discardBuffered() async {
+        await pipeline.discardBuffered()
+    }
+
+    public func discardWaiting() async -> [Int64] {
+        await pipeline.discardWaiting()
+    }
 }

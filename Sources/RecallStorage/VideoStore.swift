@@ -1,11 +1,5 @@
 import Foundation
 
-/// Saves and finds video segments (one encrypted file per display, about
-/// five minutes each) and the frames inside them.
-///
-/// Get one from `RecallDatabase.video`. It shares that database's
-/// connection, so it is safe to call from any thread. Frame methods are in
-/// `VideoStore+Frames.swift`.
 public final class VideoStore: @unchecked Sendable {
     let database: Database
 
@@ -13,7 +7,6 @@ public final class VideoStore: @unchecked Sendable {
         self.database = database
     }
 
-    /// Saves `segment` and returns it with its new `id`.
     @discardableResult
     public func insertSegment(_ segment: VideoSegment) throws -> VideoSegment {
         try database.locked {
@@ -38,7 +31,6 @@ public final class VideoStore: @unchecked Sendable {
         }
     }
 
-    /// The segment with this `id`, or nil.
     public func segment(id: Int64) throws -> VideoSegment? {
         try database.locked {
             let statement = try database.prepare(
@@ -49,7 +41,6 @@ public final class VideoStore: @unchecked Sendable {
         }
     }
 
-    /// Segments that overlap `start..<end`, oldest first.
     public func segments(from start: Date, to end: Date) throws -> [VideoSegment] {
         try database.locked {
             let statement = try database.prepare(
@@ -61,9 +52,6 @@ public final class VideoStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes every segment that overlaps `start..<end`, even one that only
-    /// partly overlaps, and returns them so the caller can delete their
-    /// files. Their frames go too (`ON DELETE CASCADE`).
     @discardableResult
     public func deleteSegments(from start: Date, to end: Date) throws -> [VideoSegment] {
         try database.locked {
@@ -76,10 +64,10 @@ public final class VideoStore: @unchecked Sendable {
         }
     }
 
-    private static let segmentColumns =
+    static let segmentColumns =
         "id, display_id, file, started_at, ended_at, bytes, width, height"
 
-    private static func segments(from statement: Statement) throws -> [VideoSegment] {
+    static func segments(from statement: Statement) throws -> [VideoSegment] {
         var segments: [VideoSegment] = []
         while try statement.step() {
             segments.append(

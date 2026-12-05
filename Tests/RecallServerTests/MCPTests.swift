@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+
+@testable import RecallServer
+
+private func call(_ server: MCPServer, _ message: String) async throws -> [String: Any] {
+    let reply = try #require(await server.handle(Data(message.utf8)))
+    return try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+}
+
+private func toolText(_ reply: [String: Any]) -> String {
+    let result = reply["result"] as? [String: Any]
+    let content = result?["content"] as? [[String: Any]]
+    return content?.first?["text"] as? String ?? ""
+}
+
+@Test func initializeAgreesOnAVersionAndOffersTools() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#
+    )
+
+    #expect(reply["id"] as? Int == 1)
+    let result = try #require(reply["result"] as? [String: Any])
+    #expect(result["protocolVersion"] as? String == "2025-06-18")
+    #expect((result["capabilities"] as? [String: Any])?["tools"] != nil)
+    #expect((result["serverInfo"] as? [String: Any])?["name"] as? String == "recall")
+}
+
+@Test func toolsListHasFourToolsWithSchemas() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(server, #"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#)
+
+    let tools = try #require((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+    #expect(tools.compactMap { $0["name"] as? String } == MCPTools.names)
+    let search = try #require(tools.first)
+    let schema = try #require(search["inputSchema"] as? [String: Any])
+    #expect(schema["type"] as? String == "object")
+    #expect(schema["required"] as? [String] == ["q"])
+}
+
+@Test func toolsCallSearchUsesTheSameLogicAsREST() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":2,"method":"tools/call","#
+            + #""params":{"name":"search","arguments":{"q":"budget","kind":"screen","limit":5}}}"#
+    )
+
+    let text = toolText(reply)
+    #expect(text.contains("quarterly **budget** review numbers"))
+    #expect(!text.contains("speaker"))
+}
+
+@Test func badToolArgumentsComeBackAsToolErrors() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_digest","arguments":{}}}"#
+    )
+
+    let result = try #require(reply["result"] as? [String: Any])
+    #expect(result["isError"] as? Bool == true)
+    #expect(toolText(reply).contains("date is required"))
+}
+
+@Test func unknownToolsMethodsAndBrokenJSONAreJSONRPCErrors() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let tool = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete_everything"}}"#
+    )
+    let method = try await call(server, #"{"jsonrpc":"2.0","id":5,"method":"resources/list"}"#)
+    let broken = try await call(server, "{not json")
+
+    #expect((tool["error"] as? [String: Any])?["code"] as? Int == -32_602)
+    #expect((method["error"] as? [String: Any])?["code"] as? Int == -32_601)
+    #expect((broken["error"] as? [String: Any])?["code"] as? Int == -32_700)
+}
+
+@Test func notificationsGetNoReply() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = await server.handle(
+        Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)
+    )
+
+    #expect(reply == nil)
+}
+
+@Test func stdioAnswersOneLinePerRequest() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    var input = [
+        #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "",
+        #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    ]
+    var output = Data()
+
+    await MCPStdio.run(
+        MCPServer(queries: test.queries),
+        readLine: { input.isEmpty ? nil : input.removeFirst() },
+        write: { output.append($0) }
+    )
+
+    let lines = String(decoding: output, as: UTF8.self).split(separator: "\n")
+    #expect(lines.count == 2)
+    #expect(lines[0].contains(#""id":1"#))
+    #expect(lines[1].contains(#""get_timeline""#))
+}
+
+@Test func mcpOverHTTPNeedsTheTokenAndAnswersJSON() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let message = Data(#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#.utf8)
+    let notification = Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)
+
+    let anonymous = try await test.send("/mcp", method: "POST", body: message)
+    let reply = try await test.send("/mcp", method: "POST", token: test.token, body: message)
+    let accepted = try await test.send(
+        "/mcp",
+        method: "POST",
+        token: test.token,
+        body: notification
+    )
+
+    #expect(anonymous.status == 401)
+    #expect(reply.status == 200)
+    #expect(reply.json?["id"] as? Int == 7)
+    #expect(accepted.status == 202)
+}

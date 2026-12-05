@@ -1,9 +1,5 @@
 import Foundation
 
-/// What was on screen at one instant, before we decide whether to keep it.
-///
-/// A snapshot becomes a `Moment` only after it passes the exclusion list and
-/// the redactor. Keeping the two types apart makes that order hard to skip.
 public struct ScreenSnapshot: Equatable, Sendable {
     public var appName: String
     public var bundleID: String

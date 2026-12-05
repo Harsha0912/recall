@@ -2,7 +2,6 @@ import Foundation
 import RecallKit
 import Testing
 
-/// A chat reply streaming into one window, two seconds apart.
 @Test func textThatKeepsGrowingUpdatesOneMoment() throws {
     let (pipeline, store) = try makePipeline([
         makeSnapshot("Question\nThe answer is", at: 0),

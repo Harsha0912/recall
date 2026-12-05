@@ -47,6 +47,29 @@ private let reader = BrowserURLReader()
     #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == nil)
 }
 
+@Test(arguments: [
+    "chrome://password-manager/passwords",
+    "edge://wallet/passwords",
+    "about:logins",
+    "about:",
+    "file:///Users/me/notes.html",
+])
+func ignoresNonWebAddressInAddressBar(text: String) {
+    let addressBar = FakeNode(role: "AXTextField", value: text, label: "Address and search bar")
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == nil)
+}
+
+@Test(arguments: [
+    ("http://example.com/", "http://example.com/"),
+    ("localhost:8080/app", "https://localhost:8080/app"),
+    ("web.archive.org/web/2/https://a.com/", "https://web.archive.org/web/2/https://a.com/"),
+    ("example.com?t=1:2", "https://example.com?t=1:2"),
+])
+func keepsWebAddressInAddressBar(text: String, expected: String) {
+    let addressBar = FakeNode(role: "AXTextField", value: text, label: "Address and search bar")
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == expected)
+}
+
 @Test func returnsNilWhenNoAddressAnywhere() {
     let window = FakeNode(role: "AXWindow", children: [.text("New Tab")])
     #expect(reader.url(in: window) == nil)
@@ -59,7 +82,14 @@ private let reader = BrowserURLReader()
     #expect(!BrowserURLReader.isBrowser(bundleID: "com.tinyspeck.slackmacgap"))
 }
 
-/// A window whose web area sits after `fillerCount` plain elements.
+@Test func knowsVivaldi() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.vivaldi.Vivaldi"))
+}
+
+@Test func knowsOpera() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.operasoftware.Opera"))
+}
+
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
     let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
     let webArea = FakeNode(role: "AXWebArea", url: "https://example.com/")
@@ -76,15 +106,12 @@ private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
 @Test func stopsSearchingWhenTimeRunsOut() {
     var limited = BrowserURLReader()
     limited.maxDuration = .milliseconds(35)
-    // Moves 10 ms per read: one read sets the deadline, then one per element,
-    // so only the window and two children are visited.
     limited.now = SteppingClock().tick
     #expect(limited.url(in: windowWithWebAreaAfter(1)) == "https://example.com/")
     limited.now = SteppingClock().tick
     #expect(limited.url(in: windowWithWebAreaAfter(5)) == nil)
 }
 
-/// A clock that moves forward 10 milliseconds every time it is read.
 private final class SteppingClock: @unchecked Sendable {
     private var current = ContinuousClock.now
 

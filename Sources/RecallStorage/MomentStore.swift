@@ -1,13 +1,7 @@
 import Foundation
 import RecallCore
 
-/// Saves moments in an encrypted database and finds them again with full-text search.
-///
-/// Get one from `RecallDatabase.moments`, which shares one connection with
-/// the other stores. It is safe to call from any thread, but keeping all
-/// screen text writes in one place keeps their order easy to reason about.
 public final class MomentStore: @unchecked Sendable {
-    /// Marks around matching words in `SearchHit.snippet`.
     public static let highlightStart = "**"
     public static let highlightEnd = "**"
 
@@ -17,18 +11,12 @@ public final class MomentStore: @unchecked Sendable {
         self.database = database
     }
 
-    /// Opens the database at `databaseURL` with its own connection.
-    ///
-    /// Kept so code from milestone 1 still works. New code should open a
-    /// `RecallDatabase` and use its `moments`. The key rules are the same:
-    /// see `RecallDatabase.init(databaseURL:keyStore:)`.
     public convenience init(databaseURL: URL, keyStore: KeyStore) throws {
         self.init(
             database: try RecallDatabase.connect(databaseURL: databaseURL, keyStore: keyStore)
         )
     }
 
-    /// Saves one moment. The text should already be redacted.
     public func insert(_ moment: Moment) throws {
         try database.locked {
             let statement = try database.prepare(
@@ -51,8 +39,6 @@ public final class MomentStore: @unchecked Sendable {
         }
     }
 
-    /// Replaces the text, title, URL and `updatedAt` of a saved moment, found
-    /// by its `id`. The start time stays. The text should already be redacted.
     public func update(_ moment: Moment) throws {
         try database.locked {
             let statement = try database.prepare(
@@ -70,13 +56,6 @@ public final class MomentStore: @unchecked Sendable {
         }
     }
 
-    /// Finds moments whose text, window title, app name or URL contain every
-    /// word in `query`. Best matches come first; equal matches show the newest first.
-    ///
-    /// - Parameters:
-    ///   - app: Only moments from this app, by name or bundle ID.
-    ///   - since: Only moments at or after this time.
-    ///   - until: Only moments before this time.
     public func search(
         _ query: String,
         limit: Int = 20,
@@ -97,9 +76,6 @@ public final class MomentStore: @unchecked Sendable {
         since: Date?,
         until: Date?
     ) throws -> [SearchHit] {
-        // snippet(table, -1, ...) lets FTS5 pick the column that matched best.
-        // bm25() is lower for better matches, so we sort ascending.
-        // ?1 to ?7 are numbered so each bind below names the value it fills.
         let statement = try database.prepare(
             """
             SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
@@ -131,7 +107,6 @@ public final class MomentStore: @unchecked Sendable {
         return hits
     }
 
-    /// How many moments are saved.
     public func count() throws -> Int {
         try database.locked {
             let statement = try database.prepare("SELECT count(*) FROM moments")
@@ -139,7 +114,6 @@ public final class MomentStore: @unchecked Sendable {
         }
     }
 
-    /// Reads columns 0 to 8 of a row back into a `Moment`.
     static func moment(from row: Statement) throws -> Moment {
         guard
             let idText = row.string(at: 0),

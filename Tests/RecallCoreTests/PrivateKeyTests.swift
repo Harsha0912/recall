@@ -4,7 +4,6 @@ import Testing
 
 private let redactor = Redactor()
 
-/// Pieces glued at run time so secret scanners do not flag this file.
 private enum FakeKeys {
     static let pgpBegin = "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"
     static let pgpEnd = "-----END " + "PGP PRIVATE KEY BLOCK-----"
@@ -44,8 +43,6 @@ private enum FakeKeys {
     #expect(result.hasSuffix("\nafter"))
 }
 
-/// The BEGIN line scrolled off the top of the window, so the text starts in
-/// the middle of the key. The lines above the END line are still key material.
 @Test func masksPEMBodyWhenOnlyTheEndLineIsVisible() {
     let text = [
         "notes from the terminal", FakeKeys.body, FakeKeys.body, FakeKeys.lastLine,

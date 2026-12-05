@@ -1,9 +1,5 @@
 @testable import RecallScreen
 
-/// A hand-built accessibility element for tests.
-///
-/// It is a class so a test can check afterwards whether the walker read its
-/// value, which is how we prove password fields are never read.
 final class FakeNode: AccessibilityNode {
     let role: String?
     let subrole: String?
@@ -11,6 +7,7 @@ final class FakeNode: AccessibilityNode {
     let label: String?
     let url: String?
     let document: String?
+    let placeholder: String?
     let children: [FakeNode]
     private let storedValue: String?
     private(set) var valueWasRead = false
@@ -23,6 +20,7 @@ final class FakeNode: AccessibilityNode {
         label: String? = nil,
         url: String? = nil,
         document: String? = nil,
+        placeholder: String? = nil,
         children: [FakeNode] = []
     ) {
         self.role = role
@@ -32,6 +30,7 @@ final class FakeNode: AccessibilityNode {
         self.label = label
         self.url = url
         self.document = document
+        self.placeholder = placeholder
         self.children = children
     }
 

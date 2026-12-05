@@ -1,10 +1,6 @@
 import Foundation
 import RecallCore
 
-/// Saves and finds rows of `audio_segments`, one per encrypted audio file.
-///
-/// Get one from `RecallDatabase.audioSegments`. It shares that database's
-/// connection, so it is safe to call from any thread.
 public final class AudioSegmentStore: @unchecked Sendable {
     private let database: Database
 
@@ -12,7 +8,6 @@ public final class AudioSegmentStore: @unchecked Sendable {
         self.database = database
     }
 
-    /// Saves `segment` and returns it with its new `id`.
     @discardableResult
     public func insert(_ segment: AudioSegment) throws -> AudioSegment {
         try database.locked {
@@ -34,7 +29,16 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
-    /// Segments that overlap `start..<end`, oldest first.
+    public func segment(id: Int64) throws -> AudioSegment? {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT \(Self.columns) FROM audio_segments WHERE id = ?"
+            )
+            try statement.bind(id, at: 1)
+            return try Self.rows(from: statement).first
+        }
+    }
+
     public func segments(from start: Date, to end: Date) throws -> [AudioSegment] {
         try database.locked {
             let statement = try database.prepare(
@@ -46,9 +50,6 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes every segment that overlaps `start..<end`, even one that only
-    /// partly overlaps, and returns them so the caller can delete their files.
-    /// Transcripts keep their text; their `audioSegmentID` becomes nil.
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> [AudioSegment] {
         try database.locked {
@@ -58,6 +59,17 @@ public final class AudioSegmentStore: @unchecked Sendable {
             )
             try TimeRange.bind(start, end, to: statement)
             return try Self.rows(from: statement)
+        }
+    }
+
+    @discardableResult
+    public func delete(id: Int64) throws -> AudioSegment? {
+        try database.locked {
+            let statement = try database.prepare(
+                "DELETE FROM audio_segments WHERE id = ? RETURNING \(Self.columns)"
+            )
+            try statement.bind(id, at: 1)
+            return try Self.rows(from: statement).first
         }
     }
 

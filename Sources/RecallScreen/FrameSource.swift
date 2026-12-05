@@ -1,38 +1,52 @@
+import CoreVideo
 import Foundation
 import RecallCore
 
-/// A sketch for milestone 2's visual record. Nothing implements it yet.
-///
-/// `ScreenSnapshotProvider` stays the source of searchable text. A frame
-/// source will sit beside it and hand out pixels: one ScreenCaptureKit stream
-/// per display, keeping a frame only when the screen changed. Excluded apps
-/// and private windows are removed from the stream by the capture filter,
-/// before any pixel exists, instead of being blurred afterwards.
-///
-/// Design and open questions: https://github.com/Harsha0912/recall/issues/22
-public protocol FrameSource {
-    /// Starts capturing. `onFrame` is called for each kept frame, possibly on
-    /// a background thread.
+public protocol FrameSource: AnyObject, Sendable {
     func start(
-        excluding exclusions: ExclusionList,
-        onFrame: @escaping @Sendable (CapturedFrame) -> Void
-    ) throws
+        settings: FrameSourceSettings,
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws
 
-    /// Stops capturing. No `onFrame` calls happen after this returns.
-    func stop()
+    func stop() async
 }
 
-/// One kept frame of one display.
-///
-/// Only the time and the display for now. The pixels, and where they end up
-/// in an encrypted video segment, arrive in milestone 2.
-public struct CapturedFrame: Equatable, Sendable {
+public struct FrameSourceSettings: Equatable, Sendable {
+    public var resolutionScale: Double
+    public var maxFramesPerSecond: Double
+    public var exclusions: ExclusionList
+
+    public init(resolutionScale: Double, maxFramesPerSecond: Double, exclusions: ExclusionList) {
+        self.resolutionScale = resolutionScale
+        self.maxFramesPerSecond = maxFramesPerSecond
+        self.exclusions = exclusions
+    }
+}
+
+public struct ScreenFrame: @unchecked Sendable {
+    public var pixelBuffer: CVPixelBuffer
     public var capturedAt: Date
-    /// The display the frame came from (a `CGDirectDisplayID`).
     public var displayID: UInt32
 
-    public init(capturedAt: Date, displayID: UInt32) {
+    public init(pixelBuffer: CVPixelBuffer, capturedAt: Date, displayID: UInt32) {
+        self.pixelBuffer = pixelBuffer
         self.capturedAt = capturedAt
         self.displayID = displayID
+    }
+
+    public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }
+    public var height: Int { CVPixelBufferGetHeight(pixelBuffer) }
+}
+
+public enum FrameSourceError: Error, Equatable, CustomStringConvertible {
+    case permissionMissing
+    case noDisplays
+
+    public var description: String {
+        switch self {
+        case .permissionMissing: "needs Screen Recording permission"
+        case .noDisplays: "no displays found"
+        }
     }
 }

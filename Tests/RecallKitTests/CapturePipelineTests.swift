@@ -5,8 +5,6 @@ import RecallScreen
 import RecallStorage
 import Testing
 
-/// Hands out snapshots from a list, one per call, like a screen that changes
-/// on cue. Returns nil once the list runs out.
 final class FakeSnapshotProvider: ScreenSnapshotProvider {
     private var snapshots: [ScreenSnapshot]
 
@@ -37,9 +35,6 @@ func makeSnapshot(
     )
 }
 
-/// A pipeline over a fresh encrypted database in a temp folder, plus that
-/// database so a test can look inside. The key lives in memory, so tests
-/// never touch the Keychain.
 func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, MomentStore) {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")
@@ -158,6 +153,32 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, Mom
     ])
 
     #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
+    #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
+    #expect(try store.count() == 0)
+}
+
+@Test(arguments: [
+    "com.google.Chrome.beta",
+    "com.google.Chrome.dev",
+    "com.microsoft.edgemac.Beta",
+    "com.microsoft.edgemac.Dev",
+    "com.microsoft.edgemac.Canary",
+    "com.brave.Browser.beta",
+    "com.brave.Browser.nightly",
+    "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly",
+    "org.torproject.torbrowser",
+    "com.duckduckgo.macos.browser",
+    "com.duckduckgo.mobile.ios",
+    "com.operasoftware.OperaGX",
+    "com.apple.Safari.WebApp.6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+    "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+])
+func pageInLessCommonBrowserWithNoReadableURLIsNotStored(bundleID: String) throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("balance $1,234", app: "Browser", bundleID: bundleID, url: nil)
+    ])
+
     #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
     #expect(try store.count() == 0)
 }

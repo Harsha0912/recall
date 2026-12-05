@@ -1,10 +1,6 @@
-/// How long each kind of recording is kept, worked out from the settings
-/// and the tier. Text is kept forever, because it is small and it is what
-/// search reads.
 public struct RetentionPolicy: Equatable, Sendable {
     public var videoDays: Int
     public var audioDays: Int
-    /// Nil means forever.
     public var textDays: Int?
 
     public init(videoDays: Int, audioDays: Int, textDays: Int? = nil) {
@@ -13,7 +9,6 @@ public struct RetentionPolicy: Equatable, Sendable {
         self.textDays = textDays
     }
 
-    /// The user's `config.json` values where set, the tier defaults elsewhere.
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> RetentionPolicy {
         let defaults = TierDefaults.forTier(config.transcriptionTier.resolved(for: hardware))
         return RetentionPolicy(
@@ -23,7 +18,6 @@ public struct RetentionPolicy: Equatable, Sendable {
     }
 }
 
-/// What the visual record should do, worked out from the settings and the tier.
 public struct VisualRecordPolicy: Equatable, Sendable {
     public var enabled: Bool
     public var resolutionScale: Double
@@ -35,8 +29,6 @@ public struct VisualRecordPolicy: Equatable, Sendable {
         self.maxFramesPerSecond = maxFramesPerSecond
     }
 
-    /// On by default. `RecordingState.visualRecordEnabled` can still turn it
-    /// off while Recall runs; this is the starting setting.
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> VisualRecordPolicy {
         let defaults = TierDefaults.forTier(config.transcriptionTier.resolved(for: hardware))
         let settings = config.visualRecord

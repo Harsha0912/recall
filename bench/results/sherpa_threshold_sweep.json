@@ -1,0 +1,127 @@
+{
+  "dev_clip": "ami_dev_10min",
+  "scored_clip": "ami_10min",
+  "picked_threshold": 1.0,
+  "rows": [
+    {
+      "threshold": 0.5,
+      "dev": {
+        "der": 0.6197,
+        "der_without_overlap": 0.5664,
+        "speakers_found": 44,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.599,
+        "der_without_overlap": 0.4667,
+        "speakers_found": 48,
+        "speakers_real": 4
+      }
+    },
+    {
+      "threshold": 0.6,
+      "dev": {
+        "der": 0.4015,
+        "der_without_overlap": 0.3171,
+        "speakers_found": 27,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.5652,
+        "der_without_overlap": 0.4382,
+        "speakers_found": 31,
+        "speakers_real": 4
+      }
+    },
+    {
+      "threshold": 0.7,
+      "dev": {
+        "der": 0.358,
+        "der_without_overlap": 0.2696,
+        "speakers_found": 20,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.5396,
+        "der_without_overlap": 0.4112,
+        "speakers_found": 21,
+        "speakers_real": 4
+      }
+    },
+    {
+      "threshold": 0.8,
+      "dev": {
+        "der": 0.3477,
+        "der_without_overlap": 0.2572,
+        "speakers_found": 14,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.4385,
+        "der_without_overlap": 0.3018,
+        "speakers_found": 15,
+        "speakers_real": 4
+      }
+    },
+    {
+      "threshold": 0.9,
+      "dev": {
+        "der": 0.3457,
+        "der_without_overlap": 0.2567,
+        "speakers_found": 9,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.3627,
+        "der_without_overlap": 0.2223,
+        "speakers_found": 10,
+        "speakers_real": 4
+      }
+    },
+    {
+      "threshold": 1.0,
+      "dev": {
+        "der": 0.2505,
+        "der_without_overlap": 0.1706,
+        "speakers_found": 5,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.3396,
+        "der_without_overlap": 0.2175,
+        "speakers_found": 5,
+        "speakers_real": 4
+      }
+    },
+    {
+      "threshold": 1.1,
+      "dev": {
+        "der": 0.2984,
+        "der_without_overlap": 0.246,
+        "speakers_found": 2,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.3244,
+        "der_without_overlap": 0.2157,
+        "speakers_found": 3,
+        "speakers_real": 4
+      }
+    },
+    {
+      "threshold": 1.2,
+      "dev": {
+        "der": 0.5434,
+        "der_without_overlap": 0.5178,
+        "speakers_found": 1,
+        "speakers_real": 4
+      },
+      "scored": {
+        "der": 0.4919,
+        "der_without_overlap": 0.4375,
+        "speakers_found": 2,
+        "speakers_real": 4
+      }
+    }
+  ]
+}

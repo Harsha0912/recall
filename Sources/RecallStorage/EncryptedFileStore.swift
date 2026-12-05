@@ -1,27 +1,20 @@
 import CryptoKit
 import Foundation
 
-/// Writes and reads encrypted audio and video files under `<data folder>/media`.
-///
-/// Files are encrypted with AES-GCM in fixed-size chunks (see
-/// `EncryptedFileFormat`), with the media key, which is separate from the
-/// database key. Files are 0600 and folders 0700. Store the relative path
-/// that `write` returns in the database, for example in `AudioSegment.file`.
-///
-///     let files = try EncryptedFileStore.open(in: dataDirectory)
-///     let path = try files.write(contentsOf: recordingURL, kind: .audio, startedAt: start,
-///                                fileExtension: "m4a")
 public struct EncryptedFileStore: Sendable {
-    /// One mebibyte. Big enough that the 28 bytes of nonce and tag per chunk
-    /// do not matter, small enough to keep memory use flat.
     public static let defaultChunkSize = 1024 * 1024
 
     public let folder: MediaFolder
     let key: SymmetricKey
     let chunkSize: Int
+    public let playbackFolder: URL
 
-    /// `key` must be 32 bytes. Tests pass a small `chunkSize` to get many chunks.
-    public init(dataDirectory: URL, key: Data, chunkSize: Int = defaultChunkSize) throws {
+    public init(
+        dataDirectory: URL,
+        key: Data,
+        chunkSize: Int = defaultChunkSize,
+        playbackFolder: URL? = nil
+    ) throws {
         guard key.count == DatabaseKey.byteCount else {
             throw StorageError.badKeyLength(key.count)
         }
@@ -29,31 +22,29 @@ public struct EncryptedFileStore: Sendable {
         self.folder = MediaFolder(dataDirectory: dataDirectory)
         self.key = SymmetricKey(data: key)
         self.chunkSize = chunkSize
+        self.playbackFolder = playbackFolder ?? Self.playbackFolder(for: dataDirectory)
     }
 
-    /// The store for `dataDirectory` with the media key from `keyStore`.
-    ///
-    /// Makes the media key on first use. If media files already exist but
-    /// the key is gone, throws `keyMissingForExistingMedia` instead, for the
-    /// same reason as the database key: a new key cannot open old files.
     public static func open(
         in dataDirectory: URL,
-        keyStore: KeyStore = KeychainKeyStore()
+        keyStore: KeyStore
     ) throws -> EncryptedFileStore {
         let folder = MediaFolder(dataDirectory: dataDirectory)
         if let key = try keyStore.readKey(named: .media) {
             return try EncryptedFileStore(dataDirectory: dataDirectory, key: key)
         }
-        if folder.hasFiles() {
-            throw EncryptedFileError.keyMissingForExistingMedia(path: folder.root.path)
+        let key = try ProcessLock.keyCreation.held(in: dataDirectory) {
+            if let key = try keyStore.readKey(named: .media) {
+                return key
+            }
+            if folder.hasFiles() {
+                throw EncryptedFileError.keyMissingForExistingMedia(path: folder.root.path)
+            }
+            return try keyStore.loadOrCreateKey(named: .media)
         }
-        let key = try keyStore.loadOrCreateKey(named: .media)
         return try EncryptedFileStore(dataDirectory: dataDirectory, key: key)
     }
 
-    /// Encrypts the plain file at `plainURL` into a new media file, reading
-    /// it one chunk at a time. Returns the new file's relative path. The
-    /// plain file is left alone; delete it yourself once this returns.
     public func write(
         contentsOf plainURL: URL,
         kind: MediaKind,
@@ -67,15 +58,28 @@ public struct EncryptedFileStore: Sendable {
         }
     }
 
-    /// Encrypts `data` into a new media file. Returns its relative path.
     public func write(
         _ data: Data,
         kind: MediaKind,
         startedAt: Date,
         fileExtension: String
     ) throws -> String {
+        let relativePath = folder.newRelativePath(
+            kind: kind,
+            date: startedAt,
+            fileExtension: fileExtension
+        )
+        try write(data, at: relativePath)
+        return relativePath
+    }
+
+    public func delete(_ relativePath: String) throws {
+        try folder.delete(relativePath)
+    }
+
+    public func write(_ data: Data, at relativePath: String) throws {
         var offset = data.startIndex
-        return try write(kind: kind, startedAt: startedAt, fileExtension: fileExtension) {
+        try write(at: relativePath) {
             guard offset < data.endIndex else { return nil }
             let end = min(offset + chunkSize, data.endIndex)
             defer { offset = end }
@@ -83,15 +87,6 @@ public struct EncryptedFileStore: Sendable {
         }
     }
 
-    /// Deletes one media file. A file that is already gone is not an error.
-    public func delete(_ relativePath: String) throws {
-        try folder.delete(relativePath)
-    }
-
-    /// Writes chunks from `nextPiece` until it returns nil.
-    ///
-    /// It writes to a hidden `.partial` file first and renames it at the
-    /// end, so a crash never leaves a half-written file at the final path.
     private func write(
         kind: MediaKind,
         startedAt: Date,
@@ -103,6 +98,11 @@ public struct EncryptedFileStore: Sendable {
             date: startedAt,
             fileExtension: fileExtension
         )
+        try write(at: relativePath, nextPiece: nextPiece)
+        return relativePath
+    }
+
+    private func write(at relativePath: String, nextPiece: () throws -> Data?) throws {
         let finalURL = try folder.url(for: relativePath)
         try folder.createFolders(for: finalURL)
         let partialURL = finalURL.deletingLastPathComponent()
@@ -112,7 +112,6 @@ public struct EncryptedFileStore: Sendable {
             defer { try? output.close() }
             let header = EncryptedFileFormat.makeHeader(chunkSize: chunkSize)
             try output.write(contentsOf: header)
-            // Read one piece ahead, so we know which piece is the last.
             var current = try nextPiece() ?? Data()
             var index: UInt64 = 0
             while true {
@@ -135,10 +134,8 @@ public struct EncryptedFileStore: Sendable {
             throw error
         }
         try FileManager.default.moveItem(at: partialURL, to: finalURL)
-        return relativePath
     }
 
-    /// Creates an empty file that only this user can read (0600), and opens it.
     static func createPrivateFile(at url: URL) throws -> FileHandle {
         guard
             FileManager.default.createFile(
@@ -152,7 +149,6 @@ public struct EncryptedFileStore: Sendable {
         return try FileHandle(forWritingTo: url)
     }
 
-    /// Reads up to `count` bytes. Returns nil at the end of the file.
     static func read(upTo count: Int, from handle: FileHandle) throws -> Data? {
         var result = Data()
         while result.count < count {

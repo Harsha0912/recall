@@ -6,149 +6,141 @@ import RecallScreen
 import RecallServer
 import RecallStorage
 
-/// Starts the capture sources at launch, stops them at quit, and keeps the
-/// menu and `app-status.json` up to date.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Writes to the system log. Read it with
-    /// `log show --last 5m --predicate 'subsystem == "io.github.harsha0912.recall"'`.
-    private let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "capture")
+    let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "capture")
 
-    private let dataDirectory = DataDirectory.resolve()
-    private lazy var control = RecordingControl(dataDirectory: dataDirectory)
-    private lazy var statusWriter = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
-    private lazy var menu = StatusMenu(
-        onRetry: { [weak self] in self?.start() },
-        onRequestPermissions: { [weak self] in self?.requestPermissions() }
-    )
-
-    /// Kept as a property because macOS removes the icon once nothing holds it.
-    private var statusItem: NSStatusItem?
-    private var sources: LiveSources?
+    let dataDirectory = DataDirectory.resolve()
+    lazy var controller = AppController(control: RecordingControl(dataDirectory: dataDirectory))
+    lazy var statusWriter = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+    lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
+    let awayGate = AwayGate()
+    let hotKeys = GlobalHotKeys()
+    var context: CaptureContext?
+    var sources: LiveSources?
+    var lifecycle: Task<Void, Never>?
+    var retention = RetentionSchedule()
+    var databaseWatch: DatabaseFileWatch?
+    var isRetentionRunning = false
+    private var controlObservation: RecordingObservation?
+    private var sessionWatcher: SessionWatcher?
+    private var housekeeping: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(
-            systemSymbolName: "clock.arrow.circlepath",
-            accessibilityDescription: "Recall"
-        )
-        item.menu = menu.menu
-        statusItem = item
+        controller.onChange = { [weak self] state in self?.stateChanged(state) }
+        statusItem.show(controller.state)
 
-        // Without the permission, ask once at launch. macOS shows its own
-        // dialog and adds Recall to the Accessibility list, so the user only
-        // has to flip the switch. The other two wait for "Request permissions…".
-        let trusted = AccessibilityReader.isTrusted
-        if !trusted {
-            AccessibilityReader.requestPermission()
-        }
         let folder = dataDirectory.path
+        let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
-        statusWriter.write(.starting)
+        statusWriter.write(controller.state)
+        showOnboardingIfNeeded()
+        watchControlFile()
+        sessionWatcher = makeSessionWatcher()
+        startHousekeeping()
         start()
     }
 
-    /// Stops every source before quitting, so files in progress are finished.
+    private func showOnboardingIfNeeded() {
+        let opened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
+        if !opened && !AccessibilityReader.isTrusted {
+            AccessibilityReader.requestPermission()
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let sources else { return .terminateNow }
+        housekeeping?.invalidate()
+        sessionWatcher?.stop()
+        controlObservation?.cancel()
+        guard sources != nil else { return .terminateNow }
+        queueLifecycle { await $0.stop() }
+        let last = lifecycle
         Task {
-            await sources.stop()
+            await last?.value
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 
-    /// Opens the database once, then starts every source.
-    ///
-    /// If opening fails we stop and wait for Retry. Trying again on every
-    /// tick could show a Keychain password prompt every two seconds.
-    private func start() {
+    func start() {
         let directory = dataDirectory
         Task {
             do {
-                // Opening reads the Keychain, so keep it off the main thread.
-                let context = try await Task.detached {
-                    try CaptureContext.live(config: ConfigFile.load(dataDirectory: directory))
-                }.value
+                let config = try ConfigFile.load(dataDirectory: directory)
+                registerHotKeys(config.hotKeys)
+                let context = try await Task.detached { try CaptureContext.live(config: config) }
+                    .value
                 let live = try makeSources(context: context)
+                self.context = context
                 sources = live
-                await live.start(control: control)
+                databaseWatch = DatabaseFileWatch(dataDirectory: directory)
+                controller.update { $0.isDatabaseOpen = true }
+                queueLifecycle { [control = controller.control] in await $0.start(control: control)
+                }
                 logger.log("started \(live.sources.count, privacy: .public) sources")
+                runRetentionIfDue()
             } catch {
-                menu.showOpenFailure("\(error)")
-                statusWriter.write(.error, message: "\(error)")
+                controller.update { $0.openFailure = "\(error)" }
                 logger.error("open failed: \(String(describing: error), privacy: .public)")
             }
         }
     }
 
-    /// Every source the app runs. Later work fills in the placeholders in
-    /// their own modules; this list stays the same.
-    private func makeSources(context: CaptureContext) throws -> LiveSources {
-        let pipeline = try CapturePipeline.live(
-            config: context.config,
-            store: context.database.moments
-        )
-        let screenText = ScreenTextSource(
-            pipeline: pipeline,
-            interval: context.config.captureInterval,
-            onReport: { [weak self] report in
-                Task { @MainActor in self?.handle(report) }
-            }
-        )
-        let list =
-            LiveSources.standard(context: context, screenText: screenText)
-            + [LocalServer(context: context, control: control)]
-        return LiveSources(sources: list)
+    func queueLifecycle(_ work: @escaping @Sendable (LiveSources) async -> Void) {
+        guard let sources else { return }
+        let previous = lifecycle
+        lifecycle = Task {
+            await previous?.value
+            await work(sources)
+        }
     }
 
-    /// Shows one screen text tick in the menu, the status file and the log.
-    /// The log line never includes captured text.
-    private func handle(_ report: ScreenTextSource.Report) {
-        menu.show(report)
-        let state: AppStatus.State
-        var message: String?
-        switch report {
-        case .captured(let outcome, let total):
-            state = .recording
-            statusWriter.captured(at: Date())
-            logger.log(
-                "capture: \(outcome.kind, privacy: .public), total \(total, privacy: .public)"
-            )
-        case .paused:
-            state = .paused
-        case .needsPermission:
-            state = .needsPermission
-        case .failed(let failure):
-            state = .error
-            message = failure
+    func handle(_ report: ScreenTextSource.Report) {
+        if case .failed(let failure) = report {
             logger.error("capture failed: \(failure, privacy: .public)")
         }
+        if case .captured(let outcome, let total) = report {
+            statusWriter.captured(at: Date())
+            logger.log(
+                "capture: \(outcome.logLabel, privacy: .public), total \(total, privacy: .public)"
+            )
+        }
+        controller.show(report)
+        refreshSourceLines()
+    }
+
+    func refreshSourceLines() {
+        guard let sources else { return }
         Task {
-            if let sources {
-                statusWriter.sourceLines = await sources.statusLines()
+            let lines = await sources.statusLines()
+            if lines != controller.state.sourceLines {
+                controller.update { $0.sourceLines = lines }
             }
-            statusWriter.write(state, message: message)
         }
     }
 
-    private func requestPermissions() {
-        Task {
-            let stillMissing = await PermissionRequester.requestMissing()
-            logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
+    private func stateChanged(_ state: MenuState) {
+        statusItem.show(state)
+        statusWriter.write(state)
+    }
+
+    private func watchControlFile() {
+        controlObservation = controller.control.observe { [weak self] state in
+            Task { @MainActor in
+                self?.logger.log(
+                    "control.json changed: paused \(state.paused), call mode \(state.callMode)"
+                )
+                self?.controller.controlChanged(state)
+                self?.refreshSourceLines()
+            }
         }
     }
-}
 
-extension CaptureOutcome {
-    /// A short label for the log that never includes captured text.
-    fileprivate var kind: String {
-        switch self {
-        case .saved: "saved"
-        case .updated: "updated"
-        case .excluded: "excluded"
-        case .unchanged: "unchanged"
-        case .nothingOnScreen: "nothing on screen"
+    private func startHousekeeping() {
+        let timer = Timer(timeInterval: 5, repeats: true) { _ in
+            MainActor.assumeIsolated { [weak self] in self?.doHousekeeping() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        housekeeping = timer
     }
 }

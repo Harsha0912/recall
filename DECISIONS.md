@@ -323,9 +323,24 @@ Privacy rules:
 
 Tier defaults: heavy gets near-native resolution, up to 1 frame per second on change, kept 14 days. Light (the 8 GB M2 Air) gets half resolution, up to 0.5 frames per second, kept 7 days. The visual record is on by default, with a text-only mode. Disk and CPU numbers come from a measured 10-minute spike before the README promises anything.
 
-## 2026-11-28: Transcription engine per tier is chosen from the benchmark in bench/ (PR #21)
+## 2026-11-29: Speech engine per tier, from the benchmark in bench/
 
-Which speech engine runs on the light and the heavy tier is decided by the benchmark in `bench/` from PR #21, not by guesswork. `bench/README.md` holds the table. The numbers are added there once the benchmark runs on both machines.
+Both tiers use FluidAudio Parakeet v2 for speech to text, fed 30 second chunks, and FluidAudio's offline diarizer for speaker labels. The measurements are in `bench/results/RESULTS.md` and the reasoning is in `bench/README.md`.
+
+Why Parakeet v2:
+
+- The choice rests on the chunked test, because Recall transcribes live in chunks. In 30 s chunks on this M5 Max, Parakeet v2 scored 17.8% WER on a four-person meeting with heavy crosstalk (AMI ES2004a) and 3.6% on clean read speech (LibriSpeech). Text arrived a median 0.18 s after a chunk ended. Peak memory was 152 MB.
+- WhisperKit large-v3-turbo was better on clean speech (1.8%) and worse on the meeting (21.0%), and its text arrived a median 1.3 s after the chunk, 3.2 s at the 95th percentile.
+- Parakeet v3, the multilingual model, was worse than v2 in every chunked condition and returned empty text for some chunks that had speech. If Recall needs a language other than English, the heavy tier should switch to WhisperKit large-v3-turbo, not to Parakeet v3.
+- FluidAudio is a Swift package that runs on CoreML, so it goes into the app with no Python runtime.
+
+Why 30 second chunks: 30 s matched or beat 15 s for every engine. Cutting at pauses with a voice detector helped clean speech but cost 5 to 13 points on the meeting, because the detector dropped 14% of the spoken words. So the recorder should cut chunks near 30 s and must not throw away audio a voice detector calls silence, apart from stretches that are plainly silent.
+
+Why the offline diarizer: 26.9% DER and 4 of 4 speakers found on the meeting, against 34.4% for FluidAudio's streaming mode and 34.0% for sherpa-onnx after tuning its threshold on a different meeting. Recall runs it over finished stretches of audio.
+
+What is an estimate: the light tier. Nobody has run this on the 8 GB M2 Air. The pick rests on the memory measured here and on speed measured here times an assumed slowdown of 10. Issue #17 replaces the estimate with a run on the Air.
+
+Limits of the measurement: two clips of about 10 minutes, one machine, and the machine was not idle. Meeting WER is dominated by overlapped speech, where every engine drops 37% to 48% of the words.
 
 # Milestone 2
 
@@ -389,30 +404,865 @@ Without `--yes` it prints what it would delete and exits with an error, so a pas
 
 RecallServer, RecallCLI and RecallApp got test targets. The two programs keep their logic in RecallKit, so their tests only check wiring that has to live in the program: the command list and which settings page "Request permissions…" opens.
 
+### 2026-11-29: Integration corrections
+
+The branches merged into one app, and some entries above no longer match the code. This file is append-only, so the old entries stay as they were and this entry says what is true now. Each line names the old entry.
+
+- "Module layout": RecallAudio and RecallServer are no longer stubs. They hold audio capture, transcription and the server. Two targets were added since: RecallEmbeddings (meaning search) and RecallTestHelper, a tests-only program in `Tests/RecallTestHelper` that the storage tests start several times at once to race processes on one data folder. It is never shipped in Recall.app. ARCHITECTURE.md lists every target with its dependencies.
+- "No build cache in CI yet": swift-argument-parser is no longer the only dependency. `Package.swift` lists four: swift-argument-parser, SQLCipher.swift, FluidAudio and swift-embeddings. They pull in more packages, which `Package.resolved` pins, such as swift-transformers and swift-crypto. CI still has no build cache.
+- "macOS 14 is the minimum": still true for running Recall. Building needs Xcode 26 or newer, because the manifest moved to `swift-tools-version: 6.2` ("FluidAudio pinned exactly, with only the Diarizer trait"), and Xcode 26 needs a newer macOS than 14. Meaning search needs macOS 15 to run ("Models run through swift-embeddings").
+- "The app captures on an actor, not the main thread": there is no `CaptureWorker`. `ScreenTextSource` is the actor that runs the screen text pipeline, as one of the sources in `LiveSources`. The app opens the database once at launch, off the main thread, before it starts the sources, not on the first capture.
+- "Schema version 3 and the reserved version 4": version 4 is taken. It adds the meaning search vectors (`Schema+Embeddings.swift`).
+- "No text from audio with sound stays pending": the attempt counter it mentions would now need a schema version after 4, not "version 4 is reserved".
+- "Parakeet v2 on both tiers, v3 only when asked": the app has a switch now. `"audio": {"multilingual": true}` in `config.json` runs Parakeet v3 in the app. `recall transcribe --pending` does not read `config.json` yet, so it uses its own `--tier` and `--multilingual` flags. The README lists this as a known limit.
+- "Speaker names come from two passes" and "The offline diarizer lets go of its models after each stretch": the second, offline pass runs on the heavy tier only. `TierDefaults.relabelsSpeakers` is off for light. See "The offline speaker relabel pass runs on the heavy tier only".
+- "discardBufferedAudio() exists, but the delete path does not call it yet" and the last sentence of "Range delete and retention": every delete now drops what the recorders hold in memory first, through `CaptureSource.discardBuffered()`. `recall delete` asks a running app through `control.json` and `BufferDiscardRequest`. If the app does not answer within 3 seconds, the command deletes what is saved anyway and tells the user to pause first. See "Every delete drops what the recorders hold in memory first".
+- "Retention deletes only segments that ended before the cutoff": `VideoRetention.purgeVideo(olderThan:)` exists now. `RetentionJob` still deletes video itself, with `VideoStore.deleteSegments(endedBefore:)` inside its own transaction, which is the same rule `purgeVideo` runs.
+- "uninstall.sh keeps data unless told, and protects the real keys": the app no longer always uses one Keychain service. The app, every `recall` command and `scripts/uninstall.sh` read `RECALL_KEYCHAIN_SERVICE`. Without it, every data folder shares the standard service `io.github.harsha0912.recall`, so the script's rule of keeping the keys when only `RECALL_DATA_DIR` is set is still right.
+- "Keyword search behind SearchProviding until meaning search merges": the app, `recall server run` and `recall mcp` pass `ServiceSearch`, which runs the same `SearchService` as `recall search`. `mode` defaults to `hybrid`. Until the meaning model is on disk, hybrid runs as keyword with a note and `mode=meaning` is a 400. `KeywordSearch` is used only by the server tests.
+
 ## Milestone 2: Audio capture
 
-Placeholder. Decisions about audio capture go here.
+### 2026-11-29: Chunks of about 30 seconds, never trimmed inside
+
+A benchmark on this Mac with the chosen engine (Parakeet v2) settled the chunk rule. Fixed 30 s chunks scored 17.8% word error rate on a four-person meeting and 3.6% on clean speech. 15 s chunks were worse for every engine (24.1% on the meeting) and sometimes came back empty. Chunks cut by a voice detector with the silence removed scored 27.5% on the meeting, because the detector dropped 14% of the spoken words. So `AudioChunker` aims for 30 s with a hard maximum of 30 s. It cuts at the first pause of at least 0.3 s found between 20 and 30 s, so a word is not split, and at 30 s otherwise. It never removes audio inside a chunk because a detector calls it non-speech. This replaces the brief's "cut at silences, drop silence, 15 to 30 s".
+
+### 2026-11-29: Skip a chunk only when the whole chunk is plainly silent
+
+A chunk is skipped only when its loudest 30 ms frame is quieter than -50 dBFS. Speech near a laptop microphone measures well above that, so this errs on the side of keeping audio. On this Mac, two minutes of a quiet room with nobody talking saved no chunks, and an 8 s clip of the same room measured -48.8 dB mean and -32.6 dB peak with ffmpeg. `--keep-silence` on `recall audio record` turns the gate off for testing.
+
+### 2026-11-29: An energy detector finds the pauses, not a model
+
+The detector only picks where to cut. A wrong answer moves a cut by a few seconds and never loses audio, so a model such as Silero would add a download and a dependency for no gain in what gets transcribed. `EnergyVoiceDetector` calls a frame speech when it is 10 dB above a running noise floor and above -55 dBFS. The floor follows quieter frames at once and rises about 3 dB a second, so a fan that starts becomes background within about 6 s. It sits behind `VoiceActivityDetector`, so a model can replace it without touching the chunker, and tests use a fixed-threshold detector so chunk lengths are exact.
+
+### 2026-11-29: The microphone through AVAudioEngine
+
+An input tap on `AVAudioEngine` hands over PCM buffers in the device's format, and `AVAudioConverter` turns them into 16 kHz mono with a proper filter. The engine posts `AVAudioEngineConfigurationChange` when headphones or AirPods change the input, which is the hook device changes need. `AVCaptureSession` would also work but is built around video and sample buffers, which is more code for the same samples.
+
+### 2026-11-29: System audio through ScreenCaptureKit, not Core Audio process taps
+
+An `SCStream` with `capturesAudio` and `excludesCurrentProcessAudio` records everything the Mac plays except Recall itself. It needs Screen Recording, which the visual record needs anyway, so one switch in System Settings covers both. Core Audio process taps (`AudioHardwareCreateProcessTap`, macOS 14.4 and later) have a lighter "System Audio Recording Only" permission, but that would be a second prompt for most users, and the tap needs an aggregate device built through a C API that is hard for a beginner to follow. The cost of ScreenCaptureKit is that a stream must name a display, so it asks for a 2 by 2 pixel picture once a second and ignores it.
+
+### 2026-11-29: excludesCurrentProcessAudio stays off
+
+With `excludesCurrentProcessAudio` on, `recall audio record --stream system` saved digital silence (-91 dB mean and peak) while `afplay`, started from the same terminal, played speech. A test program counted about 300 audio buffers in 6 s from ScreenCaptureKit, every sample exactly zero, at 16 kHz mono and at 48 kHz stereo alike. With the flag off, the same program saw a peak of 0.196. So macOS left out more than Recall's own process: it also silenced a player launched next to it. Recall plays no sound, so there is nothing to exclude, and the flag is off. After the change, the same recording measured -38.7 dB mean and -14.2 dB peak.
+
+### 2026-11-29: AAC in m4a at 24 kbps
+
+AAC is built into macOS, so there is no new library, and QuickTime, AVFoundation and ffmpeg all open the file. Opus is a little better for speech at low bit rates but needs libopus. At 24 kbps mono a 30 s chunk is about 90 KB plus about 23 KB that AVAudioFile reserves for metadata. A silent 20 s test chunk was 25 KB.
+
+### 2026-11-29: The plain m4a lives for a moment in a 0700 temp folder
+
+AVFoundation writes m4a files to disk, not to memory. `AudioSegmentSaver` writes it to `$TMPDIR/recall-audio/<id>/`, a 0700 folder, encrypts it, and deletes it in a `defer`, whether or not encryption worked. Leftovers from a crash are deleted at start. The id is a hash of the data folder's path, so a test build recording into a throwaway folder never deletes the live app's file in the middle of a save. A test checks that no `.m4a` is left anywhere after recording.
+
+### 2026-11-29: Pause throws away buffered audio; call mode off, sleep and quit save it
+
+Pause means "stop recording now", so the chunk in progress and the chunks waiting for the transcription handler are dropped. Turning call mode off, sleep, a device change and quitting are not requests to forget, so they save the open chunk first. A last chunk shorter than 1 s is not saved: it holds part of a word at most.
+
+### 2026-11-29: discardBufferedAudio() exists, but the delete path does not call it yet
+
+Superseded at integration: every delete now calls `discardBuffered()` first. See "Milestone 2: Integration".
+
+"Delete the last N minutes" must not leave audio in memory that later becomes a clip or a transcript. `AudioRecorder.discardBufferedAudio()` drops the open chunks, audio still on its way from the device, and the chunks waiting for the handler, and keeps recording. The shared contracts give no clean place to call it: `RecentDeleter` knows only the database and the media folder, and `recall delete` runs in a different process from the app. The hook it needs is a `discardBuffered()` on `CaptureSource` that `LiveSources` calls after an in-app delete, plus a request in `control.json` (for example a "discard before" time) so a delete from the CLI reaches the app. Until then, `recall pause` before deleting does the same job. The chunk the handler is working on at that moment still finishes.
+
+### 2026-11-29: Retries are slow on purpose
+
+A missing permission is checked again every 30 s, and checking never shows a dialog. A failed start, such as a microphone another app holds, waits 5 s, then 10, 20, 40 and at most 60 s. A device change restarts after 1 s. The count resets after 30 s of good recording. No path loops without a wait.
+
+### 2026-11-29: The CLI is signed with the microphone entitlement too
+
+This changes the shared contracts entry above. `recall audio record` records the microphone, and the hardened runtime blocks it without `com.apple.security.device.audio-input`. Entitlements do not change the designated requirement, so Keychain access is unchanged.
+
+### 2026-11-29: The audio commands take --keychain-service
+
+A throwaway `--data-dir` would still create a media key in the real Keychain item. `--keychain-service <name>` keeps a test's keys in a separate item that can be deleted afterwards.
+
+### 2026-11-29: CPU cost
+
+`/usr/bin/time -l` on a 2 minute `recall audio record --stream both --keep-silence` (both streams, 13 chunks saved): 120.70 s real, 0.87 s user, 0.38 s sys, so about 1% of one core, with 69 MB peak resident memory. The same run with the silence gate on (nothing saved): 0.84 s user, 0.36 s sys. Transcription is not included.
 
 ## Milestone 2: Transcription and speaker labels
 
-Placeholder. Decisions about transcription and speaker labels go here.
+### 2026-11-29: Parakeet v2 on both tiers, v3 only when asked
+
+The first plan gave the heavy tier Parakeet v3 for its 25 languages. The chunked benchmark changed that. On 30-second chunks, with the model kept loaded, v2 scored 17.8% word error on the four-person meeting and 3.6% on clean read speech, 0.18 s from the end of a chunk to its text, in 152 MB. v3 scored 18.5% and 3.9%, was worse than v2 in every chunked test, and sometimes returned no text at all for a chunk with speech in it, with no error. So both tiers run v2. `recall transcribe --multilingual` runs v3. The app has no switch for it yet, because that needs a new key in the shared `RecallConfig`, and the contracts branch owns that file.
+
+For a heavy-tier multilingual engine, WhisperKit large-v3-turbo is the better pick: 21.0% and 1.8% in the same test, at 1.32 s a chunk, which is fine for a Mac with memory to spare. It is not built here. It would be one more file in `RecallAudio/Engines` behind `TranscriptionEngine`.
+
+15-second chunks were worse than 30-second ones for every engine, so the pipeline expects chunks of about 30 seconds. The audio capture work cuts near 30 s at a pause.
+
+### 2026-11-29: FluidAudio pinned exactly, with only the Diarizer trait
+
+`Package.swift` pins FluidAudio to 0.18.3, the version bench/ measured, and turns on only its `Diarizer` trait, which leaves out text to speech. Package traits need `swift-tools-version: 6.2`, so the manifest moved up from 6.0. Xcode 26.3 on this Mac and the macos-26 CI image both have Swift 6.2. Only the files in `RecallAudio/Engines` import FluidAudio. The rest of the code sees `TranscriptionEngine` and `Diarizer`, so swapping an engine touches one folder.
+
+### 2026-11-29: Models live in FluidAudio's own folder
+
+The brief allowed `<data dir>/models` or FluidAudio's cache. The models go in FluidAudio's folder (`~/Library/Application Support/FluidAudio/Models`), so the app, the CLI and bench/ share one copy instead of one per data folder. On this Mac, Parakeet v2 takes 451 MB and the speaker models 34 MB. They download from Hugging Face on first use, with no account. The CLI prints progress on standard error. If a download fails, for example offline, the engine waits 60 seconds before trying again instead of trying on every chunk, and the audio stays saved for `recall transcribe --pending`. CI never loads a model: every test uses a fake engine and diarizer, and the two live tests run only with `RECALL_LIVE_ASR=1`.
+
+### 2026-11-29: Speaker names come from two passes
+
+Recall hears 30-second chunks, but the offline diarizer, which looks at a whole recording at once, is the more accurate one: 26.9% diarization error on the meeting with all 4 speakers found, against 34.4% and 5 speakers for the live one. So each chunk gets names right away from the live diarizer, which matches voices against those it heard before. When a stretch of continuous audio ends, the offline diarizer labels the whole stretch and the saved rows are renamed. A stretch ends when a chunk does not follow on from the last one within 1 second (a pause, or chunks that waited on disk), when it reaches 10 minutes, or when the recorder calls `finishStretches()`.
+
+Renaming keeps the names people already saw. Each offline speaker takes the live name it shares the most speech with, the one with the most speech choosing first, and a speaker whose best name is taken gets a new one (`SpeakerRelabel`). On the 10-minute meeting in 30-second chunks, the live pass alone named 5 speakers and the relabelled result named 4. Speech given to the wrong speaker fell from 5.4% to 3.0% of speech time, measured on the transcript rows.
+
+Limits:
+- A row's name can change up to 10 minutes after it was saved.
+- Names can have gaps. If the live pass made a "Speaker 3" that the offline pass folds into "Speaker 1", "Speaker 3" disappears and the next new voice is "Speaker 6".
+- The last stretch before the app quits keeps its live names unless `AudioRecorder` calls `TranscribingChunkHandler.finishStretches()` when it stops or pauses.
+- Each stretch is labelled on its own. A person who comes back in a later stretch is linked through the live names only.
+- Two people talking at once get one name for the row. Overlap is most of the diarization error.
+- On the mic, the first voice heard is "Me". If someone else speaks first, they are "Me". Mic names and system audio names are separate, and names start over when the app restarts.
+- On the meeting, 4% to 8% of rows had no speaker, because the diarizer found no voice under them. They print as "Unknown speaker".
+
+### 2026-11-29: The offline diarizer lets go of its models after each stretch
+
+On this Mac, the 10-minute chunked run peaked at 1,177 MB physical footprint with relabelling and 356 MB without it. The offline models load in under a second, and a stretch closes at most every 10 minutes, so `FluidOfflineDiarizer` drops its models after each call instead of holding that memory on an 8 GB Mac. A live test checks that a second call does not add a second copy.
+
+### 2026-11-29: No text from audio with sound stays pending
+
+bench/ saw v3 return empty text for chunks with speech. Saving nothing would have marked that audio done, and it would never be transcribed. Now, if the engine returns no text for a chunk whose root mean square level is above 0.01 (about -40 dB), the pipeline saves no row, logs it, counts it as `emptyWithSound`, and leaves the audio segment pending, so `recall transcribe --pending` tries it again. Real silence still gets one empty row that marks the segment done. We saw it work on real audio: with v3 in 15-second chunks, 1 chunk of the meeting and 4 of the LibriSpeech clip came back empty with sound, and the pipeline counted them and saved nothing for them.
+
+The pipeline does not retry it in the same session, because the same model on the same audio gives the same answer. It is a warning, not a failure, because music or noise with no words also lands here. The cost: such audio stays pending and is tried again on every `--pending` run. Settling it for good needs an attempt counter, which needs a schema column, and schema version 4 is reserved for meaning search. A voice activity check would be the better test than loudness; that adds a model.
+
+### 2026-11-29: Pending means "no transcript row points at the audio"
+
+`recall transcribe --pending` and the catch-up find audio segments that no `transcript_segments` row references. That needs no schema change. Silence gets one row with empty text so it counts as done, and the readers skip empty rows. A live chunk whose segment already has a row in that time range is not transcribed twice.
+
+### 2026-11-29: A short queue per stream, overflow waits on disk
+
+Each stream keeps at most 4 chunks (2 minutes) in memory. When the queue is full, a chunk whose audio is already saved is not held: it stays pending and the worker transcribes it from the encrypted file once it has caught up. A chunk with no saved audio makes the recorder wait for room. Either way nothing is dropped. Live chunks always go before catch-up work.
+
+### 2026-11-29: Spoken card numbers are masked, with known gaps
+
+Transcripts go through the same `Redactor` as screen text, so "4242 4242 4242 4242" and "my password is hunter2" are masked when the engine writes them that way. Parakeet usually writes digits, but people also read a card out digit by digit, so a run of 13 or more spoken digit words ("four two four two ...") is turned into numerals and checked with the card rule. Not covered: numbers said in pairs ("forty two forty two"), passwords spelled letter by letter, and anything the engine mishears.
+
+### 2026-11-29: CoreML's messages are kept off the transcript
+
+CoreML printed "E5RT encountered an STL exception" onto standard output during each run, with no line break, so it glued itself to the first transcript line and broke `--json`. The model never gave wrong text because of it; on our clips the scores matched bench/. `recall transcribe` now points standard output at standard error while models run and prints the transcript after.
 
 ## Milestone 2: Visual record
 
-Placeholder. Decisions about the visual record go here.
+### 2026-11-29: The plain video never touches the disk
+
+The brief allowed a plaintext segment in a 0700 temp folder for up to 5 minutes. We did better: `SegmentEncoder` sets AVAssetWriter's `outputFileTypeProfile` to `mpeg4AppleHLS` and gives it a delegate, so the writer hands over fragmented MP4 pieces in memory instead of writing a file. At the end of a segment the joined bytes go straight into `EncryptedFileStore.write(_:kind:startedAt:fileExtension:)`. While a 10-minute live spike ran, `lsof` on the process showed no open file besides the throwaway `recall.db` files, and a test checks that the data folder holds only the database and `.mp4.enc` files. The decrypted file for reading a frame is the one plaintext file, 0600 in a 0700 folder, deleted before `FrameReader.image(of:)` returns. A fragmented MP4 joined back together plays in AVFoundation, and AVAssetImageGenerator finds exact frames in it (a test round-trips one).
+
+The cost: a crash loses the open segment, up to 5 minutes of video, and the segment sits in memory. At the busy heavy rate measured below (155 MB an hour) a 5-minute segment is about 13 MB per display; the worst case at the frame cap is about 38 MB. We kept 5-minute segments because shorter ones make more files and more key frames for the same video.
+
+### 2026-11-29: Spike results, measured before writing the README
+
+Screen Recording turned out to be available both to binaries started from this Mac's shell and to `Recall.app` itself, so the spike ran on the real screen. `recall visual spike` writes into a new folder under `$TMPDIR` with an in-memory key (no Keychain item), prints numbers only, and deletes the folder. Release build, M5 Max, 4112 x 2658 main display, 10 minutes per run:
+
+| Run | Seen | Kept | Bytes per kept frame | Disk per hour | CPU average | CPU peak (1 s) | Energy |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Heavy (1.0, 1 fps), real, busy | 603 | 442 | 58 KB | 155 MB | 2.07% | 9.0% | 36 mW |
+| Heavy (1.0, 1 fps), real, nearly idle | 611 | 2 | 344 KB | 4 MB | 1.64% | 7.6% | 57 mW |
+| Light (0.5, 0.5 fps), real, busy | 304 | 293 | 28 KB | 49 MB | 1.39% | 9.9% | 19 mW |
+| Light (0.5, 0.5 fps), real, light use | 307 | 21 | 38 KB | 5 MB | 1.06% | 7.1% | 38 mW |
+| Heavy, synthetic | 600 | 199 | 125 KB | 149 MB | 0.38% | n/a | n/a |
+| Light, synthetic | 300 | 149 | 77 KB | 69 MB | 0.06% | n/a | n/a |
+
+CPU is user plus system time of the recorder process from `getrusage`, sampled each second; energy is `ri_energy_nj` from `proc_pid_rusage`. Neither needs sudo. Neither counts WindowServer's share of the capture. The synthetic runs feed `SyntheticScreen` (13-point text: typing, scrolling, idle with a blinking cursor, page switches) through the same recorder with made-up timestamps, and subtract the time spent drawing it. They show encoder cost and bytes, not ScreenCaptureKit's cost. A first frame of a segment is a key frame and costs the most, which is why the nearly idle run shows 344 KB per frame. Most of the live CPU is receiving one frame a second from ScreenCaptureKit and shrinking it; encoding runs on the media engine.
+
+We did not change the tier defaults. A busy heavy day of 8 hours is about 1.2 GB and 14 days about 17 GB, which fits a 64 GB Mac's disk. The light tier at half resolution and 0.5 fps wrote about a third of the bytes of the heavy tier when busy and used a little less CPU, because most of the CPU goes to receiving frames, not encoding them. Energy varied between runs (19 to 57 mW) more than between tiers, so treat it as "tens of milliwatts". These light numbers come from this Mac, not the 8 GB Air.
+
+### 2026-11-29: Change threshold: 0.1% of 160 x 90 blocks, 12 levels
+
+`LumaThumbnail` shrinks the brightness plane to 160 x 90 with `vImageScale_Planar8`, which averages each block, so a changed word moves its block even when no single sample lands on it. A block counts as changed above 12 of 255 levels, and a frame is kept when 0.1% of blocks (14) changed since the last *kept* frame. Comparing with the last kept frame lets slow typing add up until it crosses the line. In the synthetic run a 2-pixel cursor never moved a block past 12 levels, typing six characters a second was kept every few seconds, and every scrolled or switched page was kept. In the busy live run 70 frames were unchanged, 12 changed under 0.02% (cursor or clock sized) and 57 under 0.1%. We kept 0.1%: dropping it to 0.02% would add those 57 small changes, about 13% more frames, mostly a few words at a time that the next kept frame shows anyway.
+
+### 2026-11-29: Encoder settings
+
+HEVC, quality 0.6, a key frame at least every 30 seconds, no frame reordering. 0.6 keeps 13-point text readable in the frames we read back. A 30-second key frame interval caps how much video one lookup decodes. The pointer is not captured, because every mouse move would count as a change. When the encoder is still busy, `append` waits up to a second instead of dropping the frame; a test that fed frames faster than real time lost frames before that change.
+
+### 2026-11-29: The capture filter lists the apps to include
+
+`SCContentFilter(display:including:exceptingWindows:)` with every app except the excluded ones and Recall itself, minus windows whose title marks them as private. A list of apps to leave out would record an app launched after the filter was built, until the next update. With an include list a new app is missing from the video instead, which is the safe mistake. The filter is rebuilt when an app launches or quits, and every 2 seconds for new private windows, and swapped with `updateContentFilter` only when the plan changed. `CaptureFilterPlan.make` is a plain function so the rules are tested in CI. `recall visual check-exclusion` proved the mechanism on the real screen: a magenta window from the command's own process covered 4.65% of an unfiltered screenshot and 0.00% of one taken through Recall's filter, which leaves out its own process the same way it leaves out a password manager.
+
+### 2026-11-29: The frame path checks the front window itself, with the text path's rule
+
+The filter cannot see URLs, so a blocked site needs another check. The brief suggested reusing the screen text tick's decision. That decision can be 2 seconds old, which is two frames on the heavy tier. Instead the rule moved into `ScreenPrivacy.reason` in RecallScreen, `CapturePipeline` calls it (the only edit to that file), and `AccessibilityFrontWindowCheck` asks it for each frame that would be kept, reading the front app, the window title and, for browsers, the address. It reads no page text, so it costs a few milliseconds. Without Accessibility, every browser is blocked and other apps pass, the same fail-closed rule as the text path. In the busy live run it dropped 22 frames.
+
+### 2026-11-29: Pause throws the open segment away; quit and text-only save it
+
+Pausing is what you do right before something private, so the minutes before it may be private too. Quitting and turning the visual record off are not privacy actions, so the open segment is saved. Call mode does not change the video; it is about audio.
+
+### 2026-11-29: Range delete and retention
+
+`RecentDeleter` from the shared contracts already deletes overlapping segments whole with their frames and files; we kept that and added a test with a real encrypted file. Re-encoding the part of a segment outside the range would mean decrypting, decoding and re-encoding up to 5 minutes, for a delete that is about seconds of extra video. `VideoRetention.purgeVideo(olderThan:)` deletes segments that *ended* before the cutoff, so a segment still running at the cutoff stays until it is fully old. `FrameRecorder.purgeVideo(olderThan:)` forwards to it for the retention job. A delete from the CLI cannot reach the segment still in memory in the app; pausing first throws it away.
+
+### 2026-11-29: A frame links to the moment that started up to 2 seconds after it
+
+`frames.moment_rowid` is `MomentStore.rowID(atOrBefore: capturedAt + 2 s)`. Screen text is read every 2 seconds, so the moment describing a frame is often saved a second after the pixels. There is no upper limit on how old the moment can be, because unchanged text means that moment is still what is on screen. Rows are written when the segment closes, so the moments already exist.
+
+### 2026-11-29: No OCR blur for now
+
+`recall visual spike --synthetic --ocr` timed Vision's text recognition on 4112 x 2658 synthetic frames: 77 ms per frame in fast mode and 324 ms in accurate mode, against 3.3 ms for everything else the recorder does per frame. At the heavy cap that is up to 8% or 32% of a core, before drawing the blur, and fast mode misreads enough characters that the redactor would miss secrets. Not cheap, so not adopted. Follow-up: run accurate OCR only on frames whose screen text moment was redacted, which the text path already knows.
+
+### 2026-11-29: `recall frame` takes the time `recall search` prints
+
+The brief said not to edit `recall search`. A hit already prints `yyyy-MM-dd HH:mm:ss`, so `recall frame --at` accepts exactly that, plus `10m` style times, and `--moment <id>` for a moment's linked frames. We did not add `--for-search`; copying the time is one step and keeps search in one place.
 
 ## Milestone 2: Meaning search
 
-Placeholder. Decisions about meaning search go here.
+### 2026-11-29: One embedding model per tier, picked by a labelled test
+
+I wrote 40 short screen-text passages and 20 questions a person might type, each with the passage it should find (`Tests/RecallKitTests/MeaningSearchSamples.swift`). Most questions share no word with their passage, on purpose. Speed is texts of 500 characters per second in batches of 16, and memory is the process's physical footprint after the run. Everything ran on this M5 Max with 64 GB, on the CPU unless the row says GPU.
+
+| Model | Licence | Download | Recall@1 | Recall@5 | Texts/s | Memory |
+|---|---|---|---|---|---|---|
+| Keyword only (FTS5, every word must match) | | | 0/20 | 0/20 | | |
+| Apple `NLEmbedding.sentenceEmbedding` | built in | none | 5/20 | 10/20 | 35 | 24 MB |
+| Apple `NLContextualEmbedding`, mean of tokens | built in | none | 6/20 | 13/20 | 65 | 36 MB |
+| minishlab/potion-base-8M (Model2Vec) | MIT | 31 MB | 18/20 | 19/20 | 2,852 | 46 MB |
+| sentence-transformers/all-MiniLM-L6-v2 | Apache 2.0 | 91 MB | 18/20 | 20/20 | 47 | 603 MB |
+| BAAI/bge-small-en-v1.5 | MIT | 134 MB | 19/20 | 20/20 | 31 | 584 MB |
+| BAAI/bge-small-en-v1.5 on the GPU | MIT | 134 MB | 19/20 | 20/20 | 97 | 3,435 MB |
+| BAAI/bge-base-en-v1.5 | MIT | 438 MB | 20/20 | 20/20 | 21 | 947 MB |
+| nomic-ai/nomic-embed-text-v1.5 | Apache 2.0 | 547 MB | 18/20 | 19/20 | 14 | 1,241 MB |
+
+Three more did not make the table. google/embeddinggemma-300m needs a Hugging Face account to accept the Gemma licence, which breaks the "no account" rule. Qwen/Qwen3-Embedding-0.6B (Apache 2.0) ships BF16 weights, which swift-embeddings 0.1.1 cannot load. Snowflake/snowflake-arctic-embed-s and sentence-transformers/static-retrieval-mrl-en-v1 failed to load in the library too.
+
+- **Light tier (8 GB Macs): potion-base-8M.** It matched MiniLM at recall@1, uses 46 MB instead of 600, and embeds 60 times faster. That is 2,852 texts a second on this Mac. I have not measured it on the 8 GB Air. It averages fixed token vectors instead of running a network, so it is weaker on harder questions than a transformer. That is the trade an 8 GB Mac needs.
+- **Heavy tier: bge-small-en-v1.5.** bge-base found one more passage in 20, but its vectors are twice as long, which doubles the database growth and the search time, and it indexes a third slower. One question in twenty on a small test is not worth that. On a 64 GB Mac, the 584 MB bge-small needs is fine.
+- **Apple's built-in models lost clearly.** They need no download, which I wanted, but 5 and 6 out of 20 is not good enough to be the default.
+- Both picks run on the CPU. The GPU made bge-small three times faster, but the process held 3.4 GB, which is a lot for a job that runs all day in the background.
+
+The real-model numbers come from a scratch harness, not the repo. `RECALL_LIVE_EMBEDDINGS=1 swift test --filter LiveMeaningSearch` repeats the measurement for the two picks through the real indexer and `SearchService`. On this Mac it gave potion 18/20 and 19/20, bge-small 19/20 and 20/20, keyword 0/20, and hybrid the same as meaning.
+
+### 2026-11-29: Models run through swift-embeddings, on CoreML's MLTensor
+
+[swift-embeddings](https://github.com/jkrukowski/swift-embeddings) (MIT) loads the original safetensors files from Hugging Face and runs BERT, Model2Vec and other models on `MLTensor`. Nothing has to be converted to a `.mlpackage`, and we do not host any model ourselves. The other routes were worse for this project. Converting to CoreML needs Python, PyTorch and coremltools, plus a place to host the result. A llama.cpp binding means a large binary framework and a C API for a beginner to read. The cost: `MLTensor` needs macOS 15, so on macOS 14 `EmbeddingEngines` returns nil and search stays keyword only. The library also pulls in swift-transformers and a few smaller packages at build time. They build from source, and CI downloads no model.
+
+swift-transformers ships a resource bundle with fallback tokenizer settings, used only when a model has no `tokenizer_config.json`. `scripts/build-app.sh` does not copy that bundle into the app, so both catalog models pin a `tokenizer_config.json` and a test checks that.
+
+### 2026-11-29: Models are pinned to a commit and checked by SHA-256
+
+Each model downloads from `huggingface.co/<repo>/resolve/<commit>/<file>`, with an ephemeral `URLSession`, so no Hugging Face token, cookie or account goes along. The commit is fixed, and every file must match the SHA-256 written in `EmbeddingModel+Catalog.swift`, so a new upload or a broken download cannot change what runs. Files land in a hidden folder that is renamed into place only when all of them pass, and each download gets its own hidden folder, so the app and `recall index run` can download at the same time. We found that race in the live tests. Models live in `~/Library/Application Support/Recall/models`, not in the data folder: they hold nothing private, and deleting your history should not mean downloading them again. `RECALL_MODELS_DIR` moves them.
+
+`recall search` never downloads. It uses the model only if it is already on disk, so a search is never stuck behind 134 MB. The app's indexer and `recall index run` download it.
+
+### 2026-11-29: Vectors are BLOBs in plain tables, searched by brute force in Swift
+
+sqlite-vec does work with our SQLCipher build. I compiled its single C file into a C target against the SQLCipher.swift 4.20.0 framework, defined `SQLITE_CORE`, registered `sqlite3_vec_init` with `sqlite3_auto_extension`, and ran it. `vec_version()` answered v0.1.9 next to SQLCipher 4.20.0 community. KNN queries on a `vec0` table returned the same top results as brute force, and the file on disk started with random bytes instead of "SQLite format 3". The C target needed `-fno-modules`, because `#include <SQLCipher/sqlite3.h>` otherwise imports the framework's Objective-C umbrella header.
+
+Then I timed 100,000 random 384-number vectors in one encrypted file:
+
+| Method | Time per query |
+|---|---|
+| sqlite-vec `vec0` KNN | 206 to 214 ms |
+| plain table, sqlite-vec `vec_distance_cosine` | 275 to 280 ms |
+| plain table, read each BLOB, `vDSP_dotpr` in Swift | 247 to 248 ms |
+| every vector already in memory, one `cblas_sgemv` | 7 to 10 ms |
+
+Most of the time goes to SQLCipher decrypting pages, and sqlite-vec cannot skip that. For 15% we would vendor a 10,000-line C file a beginner cannot review, add an unsafe compiler flag, and give up `ON DELETE CASCADE`, because a virtual table cannot hold a foreign key. Filters by app and time would also need sqlite-vec's metadata columns instead of a plain `JOIN`. So vectors live in `moment_embeddings` and `transcript_embeddings`, and `MeaningSearch` reads them one at a time and compares them with Accelerate. The vectors are inside the SQLCipher file, so they are encrypted at rest like everything else.
+
+Vectors are stored as 16-bit floats, half the size of 32-bit ones. The live test, which stores 16-bit vectors, got the same recall as the scratch harness, which kept 32-bit ones. `VectorBlob.decode` uses Accelerate's converter. With a plain Swift loop, a debug build took 926 ms for 100,000 vectors; with the converter it takes 297 to 299 ms (`RECALL_LIVE_BENCH=1 swift test --filter liveBruteForce`). If history grows far past that, the next step is keeping recent vectors in memory, which the table above says is 30 times faster.
+
+### 2026-11-29: The database deletes vectors, not Swift code
+
+A foreign key with `ON DELETE CASCADE` deletes a moment's or a segment's vectors with it, so `RecentDeleter`, retention and anything later all leave no vector behind without knowing vectors exist. A test runs `RecentDeleter.deleteLast` and counts vectors. A trigger deletes a row's vectors when its text, window title or speaker changes, so the indexer sees a grown moment as new. Because the model runs outside the lock, a moment can grow while it is being embedded, so `EmbeddingStore.save` checks, in the same transaction, that the text is still what was embedded, and saves nothing if it is not.
+
+### 2026-11-29: Rows wait one minute before they are embedded
+
+Milestone 1 updates the last moment in place while a chat reply streams in, every two seconds. Embedding each version would waste the model on text that is about to change, and the trigger would throw the vectors away anyway. So the indexer only takes rows whose last change was over 60 seconds ago (`EmbeddingIndexer.settleDelay`). `recall index status` counts those rows as waiting.
+
+### 2026-11-29: Chunks of 1,200 characters with the app and title in front
+
+bge-small reads up to 512 tokens, and 1,200 characters of screen text is about 300, which leaves room. Chunks overlap by 200 characters and start at a word, so a sentence cut at a border is whole in one of them. A row gets at most 16 chunks, about 17,000 characters. A page can hold 50,000 characters, and embedding all of it would cost as much as 40 ordinary moments. Keyword search still covers the rest. Every moment chunk starts with "App | Window title", so "the spreadsheet in Numbers" can match a chunk that never says Numbers.
+
+### 2026-11-29: Hybrid search fuses ranks with reciprocal rank fusion
+
+Keyword search scores with bm25 and meaning search with cosine similarity, and the two numbers cannot be added. Reciprocal rank fusion only uses each row's place in each list: the score is the sum of 1 / (60 + rank). A row near the top of both lists wins. It needs no weights to tune, and we have no data to tune them on. Each search fetches three times the limit, so a row ranked fifth in both lists can still make the cut. When a row is found by both, the result keeps the keyword snippet, because it highlights the matching words.
+
+### 2026-11-29: Search defaults to hybrid and falls back to keyword with one line
+
+With no model on disk, a default search runs as keyword and prints "Keyword search only." with the reason, instead of failing. `--mode meaning` without a model is an error, because the user asked for something we cannot do. With `--json` the note goes to standard error, so the output always parses. `--app` leaves audio out and `--speaker` leaves screen text out, because transcripts have no app and moments have no speaker.
+
+### 2026-11-29: The indexer runs while recording is paused, but not on low battery
+
+Pausing means "do not record", and the indexer records nothing. It only reads rows that are already saved. It does wait while the Mac runs on battery below 30% (`BatteryCheck`, which reads IOKit's power source info), because the rows can wait for the charger. It runs at background priority, takes 16 rows per round so each write holds the database lock briefly, and sleeps 30 seconds when nothing is waiting.
+
+### 2026-11-29: Small edits to shared files
+
+These were needed and are kept small: `RecallDatabase` gained the `embeddings` store; `Statement` gained `bind(Data)` and `data(at:)` for BLOBs; `TranscriptStore` made `database`, `columns` and `record(from:)` internal so the lookup by IDs and the pending query can reuse them; `SchemaTests` now expects `Schema.latestVersion` instead of 3; `RecallCommand` became an `AsyncParsableCommand` so `search` and `index run` can await the model; `AppDelegate.makeSources` adds `EmbeddingIndexer.live(context:)` after `LocalServer`.
 
 ## Milestone 2: Menu bar controls
 
-Placeholder. Decisions about the menu bar controls go here.
+### 2026-11-29: State, menu and icon are plain values
+
+`MenuState`, `MenuModel` and `StatusIconModel` hold no AppKit types. AppKit menus and status items need a running app and a window server, which CI does not have. With plain values, a test checks "paused means a Resume item and a pause icon" in a few lines, and `StatusItemController` stays a thin drawing layer.
+
+### 2026-11-29: Icons differ by shape, not only color
+
+Recording is `record.circle`, paused is `pause.circle`, locked is `lock.circle`, needs permission is `exclamationmark.triangle`, error is `xmark.octagon` and starting is `clock.arrow.circlepath`. They are template images, so macOS tints them for a light or dark menu bar, and someone who cannot tell red from green can still tell them apart. Call mode adds a small `phone.fill` next to the main symbol instead of changing it, so both facts show at once.
+
+### 2026-11-29: Hot keys use Carbon's RegisterEventHotKey
+
+The other choice was an `NSEvent` global monitor. It needs the Accessibility permission (we have it) and it sees every key pressed in every app. `RegisterEventHotKey` needs no permission and macOS hands us only our own shortcut. Carbon is old, but the call registers without an error on macOS 26.5 (checked on this Mac) and is what menu bar apps use for global shortcuts. The default, Control-Option-Command-R, uses three modifiers, which few apps claim. Call mode gets Control-Option-Command-C. Both can be changed or turned off in `config.json` under `hotKeys`, and a typo there is an error like any other setting.
+
+### 2026-11-29: The lock screen pauses everything, including audio
+
+While the screen is locked, the screensaver runs or another user is active, screen text, the microphone, system audio and the visual record all pause. Nobody is at the Mac, so the microphone would record the room, and a call on a locked Mac is rare. The pause lives in the app's memory (`AwayGate`), not in `control.json`, so unlocking resumes only if you had not paused yourself. Lock and screensaver come from the distributed notifications `com.apple.screenIsLocked`, `com.apple.screenIsUnlocked`, `com.apple.screensaver.didstart` and `com.apple.screensaver.didstop`. Apple does not document them, but macOS has posted them for many years and there is no public API for "the screen is locked". If they ever stop, Recall keeps recording while the screen is locked, as milestone 1 did, and the microphone keeps listening too.
+
+### 2026-11-29: Sleep stops the sources and wake starts them again
+
+macOS can cut off an audio engine or a screen stream during sleep. Stopping every source before sleep and starting it on wake means each recorder opens fresh instead of each one handling a broken stream. Starts and stops queue behind each other, so a quick sleep and wake cannot start a source that is still stopping.
+
+### 2026-11-29: Timers compare clock times
+
+The housekeeping timer fires every 5 seconds and asks "is a timed pause over?" and "is retention due?" by comparing dates. `Timer` does not replay missed fires after sleep, and even if it did, each check would find the work already done. So a Mac that sleeps through the end of a timed pause resumes once, on the first check after wake.
+
+### 2026-11-29: A timed pause is kept in memory only
+
+"Pause for 15 minutes" writes `paused: true` to `control.json` and remembers the end time in the app. If Recall quits before then, it starts paused next time. Recording when you did not expect it is worse than a gap. A pause or resume you choose yourself, in the menu or with `recall resume`, cancels the timed resume.
+
+### 2026-11-29: Retention deletes only segments that ended before the cutoff
+
+The stores delete every segment that starts before the end of a range. A 5-minute segment that started 30 days and 1 minute ago would go, though most of it is still inside the 30 days. `RetentionJob` first finds the earliest segment that still ends after the cutoff and stops the delete at its start. The visual record work has no purge function on this branch yet, so the job deletes video through `VideoStore` itself; if that work adds one, the job can call it instead. Text is never deleted, as `RetentionPolicy` says. Empty day folders are removed with their last file. The job runs at launch and every 6 hours, which keeps nothing more than a few hours past its limit.
+
+### 2026-11-29: The menu deletes through RecentDeleter after a confirmation
+
+Each "Delete last N minutes…" item shows an alert first, because deleting cannot be undone, then a second alert with `DeletionReport.summary`. It uses the same `RecentDeleter` as `recall delete`, so the CLI, the menu and the server delete the same rows and files.
 
 ## Milestone 2: Server and MCP
 
-Placeholder. Decisions about the server and MCP go here.
+### 2026-11-29: Network framework and a small HTTP parser, no web library
+
+The server needs six GET and POST endpoints for one local client at a time. Hummingbird would bring swift-nio and about ten other packages; swift-nio alone is a large, callback-heavy API. Apple's Network framework ships with macOS, binds to one address with one setting (`requiredLocalEndpoint`), and reports a busy port as `EADDRINUSE`. The price is our own parser, which stays small because it refuses everything a local API does not need: chunked bodies, keep-alive, bodies over 64 KiB, headers over 16 KiB. One request per connection means a beginner can read the whole request path in two files.
+
+### 2026-11-29: A hand-written MCP server instead of the official Swift SDK
+
+We looked at modelcontextprotocol/swift-sdk 0.12.1. It is still before 1.0, and its Package.swift pulls in swift-system, swift-log, mattt/eventsource, swift-nio and swift-docc-plugin, the last one from a branch rather than a version. SwiftPM fetches all of them even when we would use only stdio. Recall uses four MCP methods: `initialize`, `ping`, `tools/list` and `tools/call`. They fit in about 300 lines across `MCPServer`, `MCPTools` and `JSONValue`, with no new dependency, and the stdio transport is a 10-line loop. If MCP grows features we need, such as resources or progress, the SDK is the place to look again.
+
+### 2026-11-29: The token is a 0600 file, not a Keychain item
+
+`<data folder>/server-token` holds 32 random bytes as hex. MCP clients, curl and scripts can read a file; a Keychain item would mean a password prompt for every program that is not signed like Recall. A program that can read files as you can also ask the Keychain as you, so the file adds no real exposure, and the data folder is already 0700. The file is created 0600 under a hidden name and renamed into place, so it is never readable by others, even for an instant. The server reads it on each request, so `recall server rotate-token` locks out the old token at once without restarting anything.
+
+### 2026-11-29: The server is off by default
+
+While the server runs, any program on this Mac that can read the token file can read your history. That is a choice you should make on purpose, so `server.enabled` defaults to false and turning it on means editing `config.json` and reopening Recall. `recall mcp` does not depend on it: Claude Code and Claude Desktop start their own `recall mcp` process. The menu bar controls area owns the menu, so a menu switch for the server is left to it; `LocalServer` already reports its state as a status line.
+
+### 2026-11-29: Host, Origin and token checks on every request
+
+Binding to 127.0.0.1 keeps other machines out, but a web page in your browser runs on this Mac. Three checks close that gap. A page can make its own domain resolve to 127.0.0.1 (DNS rebinding); the browser then sends that domain as Host, so the server only accepts `127.0.0.1:<port>` and `localhost:<port>`. Any request with an Origin header comes from a page, and it is refused unless `server.allowedOrigins` lists it; there are no CORS headers unless you add an origin. Every endpoint except health needs the token, compared in constant time. Health answers without a token so a client can check the port, and it only says `{"status": "ok"}`.
+
+### 2026-11-29: Default port 3939, and a busy port is an error
+
+Screenpipe uses 3030, so 3939 avoids a clash for people who run both. When the port is taken, the server does not try the next one: clients have the port in their settings, and a server on a surprise port would look broken to them. Instead the status line says "Port 3939 on 127.0.0.1 is already in use by another program" and how to change it. Ports below 1024 are rejected in `config.json` because they need root.
+
+### 2026-11-29: Keyword search behind SearchProviding until meaning search merges
+
+Superseded at integration: the app, `recall server run` and `recall mcp` pass `ServiceSearch`, which runs `SearchService`. `KeywordSearch` is left for the server tests. See "Milestone 2: Integration".
+
+`/v1/search` and the `search` tool call a `SearchProviding`. Today that is `KeywordSearch`, which uses the existing FTS5 search of `MomentStore` and `TranscriptStore`. The meaning search work is building a `SearchService` on a sibling branch. After both merge, it conforms to `SearchProviding` (adding `meaning` to `supportedModes`) and the app passes it to `LocalServer(context:control:searcher:)`; the REST and MCP code stays the same. Until then `mode=meaning` is a 400 that says it is not available yet. Screen and audio hits take turns in the results, because the two indexes score separately and their scores cannot be compared.
+
+### 2026-11-29: Limits are capped, unknown parameters are errors
+
+`limit` above the maximum (100 for search, 1000 for the timeline, 2000 for transcripts) is lowered to the maximum, so a client asking for "everything" still gets an answer. An unknown parameter like `lmit` is a 400, because silently ignoring it would return results the caller did not ask for. Screen text in the timeline is cut to 2,000 characters per moment, marked with `"truncated": true`. `nextSince` is the start of the first entry left out; entries that start at that exact second come back again on the next page.
+
+### 2026-11-29: MCP tools only read
+
+The MCP tools are search, get_timeline, get_transcript and get_digest. There is no pause or delete tool: an assistant may read your history when you let it, but changing what Recall records stays with you, through the menu, the CLI or `POST /v1/control` with the token.
+
+### 2026-11-29: MCP over HTTP answers with plain JSON
+
+`POST /mcp` uses the same token and checks as the REST API and answers each message with `application/json`, which Streamable HTTP allows. We skipped server-sent events and sessions because no tool sends progress or server-to-client requests. `GET /mcp` is a 405. Stdio stays the main way in, since that is what Claude Desktop launches.
+
+### 2026-11-29: The CLI commands never create a database
+
+`recall server run` and `recall mcp` open the database with `openExisting`. On a Mac that never recorded they say "No recordings yet" (on standard error for `recall mcp`, because standard output belongs to the MCP client) instead of creating a folder, a file and a Keychain key.
+
+## Milestone 2: Search page
+
+### 2026-11-29: A local web page, not a SwiftUI window
+
+Issue #6 asked for a decision first. A page served by the existing localhost server reuses its token, Host and Origin checks and every query it already has, works the same from `recall ui --serve` and from the app, and needs no new window code in the menu bar app. The cost is a browser tab instead of a native window, and the page has to defend against the browser itself, which the entries below cover.
+
+### 2026-11-29: One-time tickets in the address, the token in sessionStorage
+
+A browser cannot send an `Authorization` header when it opens a page, so the page has to get the token another way. Putting the token in the address, even after `#` where it never reaches the server, would put it in the browser's history file, and Chrome and Safari can sync history to their clouds. So `recall ui` asks the server for a ticket (`POST /v1/ui/ticket`, with the token) and opens `/ui/#ticket=<ticket>`. The page trades the ticket once for the token (`POST /v1/ui/session`), removes it from the address bar and keeps the token in sessionStorage, which lives only as long as that tab. A ticket is 256 random bits, works once and expires after two minutes; at most 20 wait at a time. History then holds only a dead ticket. In the app and with `--serve`, the ticket comes straight from `HTTPServer.searchPageURL()`. The browser is opened with `NSWorkspace`, not `open <url>`, so the link never shows in a process list.
+
+### 2026-11-29: The page's own files need no token
+
+`/ui/` and its CSS and JavaScript are served without a token, because the browser cannot send one when it loads a page. They are the same bytes for everyone and hold no captured data; a test fetches each one and checks that seeded text is not in it. Everything with data is behind the token, including frames.
+
+### 2026-11-29: The server's own origin is allowed
+
+Browsers send `Origin` on a POST even to the same site, so the ticket trade would hit the "requests from web pages are refused" rule. The guard now also accepts an `Origin` of exactly `http://` plus the request's `Host`, which has already been checked to be `127.0.0.1:<port>` or `localhost:<port>`. A page on any other site, or a DNS rebinding page, has another origin and is still refused. Only this server's own files can run on its origin.
+
+### 2026-11-29: Nothing from outside, and a strict policy on every response
+
+No fonts, CDN scripts or analytics: the page uses system fonts and plain JavaScript modules, and a test fails if any file contains `://`. Every response, JSON included, carries `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, plus `nosniff`, `no-referrer`, `no-store` and `Cross-Origin-Resource-Policy: same-origin`. Putting them on every response is simpler than deciding which responses are "page" responses, and they cost nothing on JSON.
+
+### 2026-11-29: Captured text only ever goes in as text
+
+Screen text can contain `<script>` or `"><img onerror=...>`. The page builds every element with `document.createElement` and puts data in with `textContent` or as a text child; match marks come from splitting the snippet on `**` and wrapping the odd pieces in `<mark>`. Only `http:` and `https:` addresses become links. A test greps every page file for `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(` and friends, and for inline scripts, styles or event handlers, which the policy above would block anyway. The server never builds HTML from data, only JSON.
+
+### 2026-11-29: Frames are decrypted per request and sent as JPEG
+
+`GET /v1/frame` reuses `FrameReader`: the segment is decrypted into a 0600 file in a 0700 temporary folder, one frame is read with `AVAssetImageGenerator`, and the file is deleted before the answer goes out. Nothing is cached, on disk or in memory, and `no-store` keeps the browser from caching it either. JPEG at quality 0.85 keeps screen text readable at a fraction of PNG's size. The page fetches frames with the token header and shows them through `blob:` URLs, because a plain `<img src>` cannot send the header and a token in the query string would end up in logs. `at=` only answers with a frame within 10 minutes of the time, so an hour with no video never shows a picture from another day. The cost is one decrypt of a 5-minute file per frame, so the slider waits until it stops moving.
+
+### 2026-11-29: The page's files ship in a resource bundle we look up ourselves
+
+The HTML, CSS and JavaScript stay plain files in `Sources/RecallServer/SearchPage/`, so they can be read and edited as files, instead of Swift strings. SwiftPM copies them into `Recall_RecallServer.bundle`. Its generated `Bundle.module` only looks at `Recall.app/<name>.bundle` (a file at the app's top level breaks the signature) or in this checkout's `.build`, and stops the program when both are missing, so `SearchPageFiles` looks in the three places we know instead. `scripts/build-app.sh` copies the bundle into `Contents/Resources`, lists it as a known bundle, and stops if it is missing.
 
 ## Milestone 2: Install and start at login
 
-Placeholder. Decisions about installing and starting at login go here.
+### 2026-11-28: Install into ~/Applications by default
+
+`~/Applications` needs no administrator password, and macOS lists apps there in Launchpad and Spotlight like `/Applications`. `--prefix /Applications` is there for a Mac with several users. The CLI link goes to `~/.local/bin`, which the README already used, instead of `/usr/local/bin`, which needs sudo on a fresh Mac.
+
+### 2026-11-28: The scripts find the app by path and quit it by process ID
+
+`osascript -e 'tell application id "io.github.harsha0912.recall" to quit'` would quit every Recall with that bundle ID, including one running from `build/` or another worktree. So `app-process.sh` matches the process by the full path of its binary and asks that one process to quit with `NSRunningApplication.terminate`. That runs `applicationShouldTerminate`, so the sources stop and finish their files. After 15 seconds it sends SIGTERM. On this Mac `install.sh --force` quit a copy running from a temporary folder without needing SIGTERM, and left the other two running copies alone.
+
+### 2026-11-28: Upgrades replace the app in place and reopen it
+
+Grants follow the bundle ID and the certificate, not the file, so a plain copy over the old app keeps them. install.sh copies to `Recall.app.new` first and swaps, so a failed copy never leaves half an app. When it had to quit a running copy it opens the new one again, passing `RECALL_DATA_DIR` along with `open --env`, because `open` does not hand the shell's environment to the app.
+
+### 2026-11-28: `recall login-item` works from the bundled CLI
+
+`SMAppService.mainApp` registers the app bundle that the calling program is inside. We tested it on macOS 26 with an installed copy in a temporary folder: `recall login-item enable` from that copy's `Contents/MacOS/recall` added that copy's Recall.app to the login items (`sfltool dumpbtm` showed its path), and `disable` removed it. A `recall` outside a bundle cannot do this. macOS answers `notFound` for an app that never registered too, so `SystemLoginItemService` reports `disabled` when the program runs from inside an `.app` and `notFound` otherwise.
+
+### 2026-11-28: The wrapper lives in RecallKit, the menu item in RecallApp
+
+The brief put `LoginItem` in RecallApp, but `recall login-item` needs it too, and the CLI cannot import the app. So the protocol, the real service and the on and off logic are in RecallKit, and only the AppKit menu item is in RecallApp. Turning it on twice does nothing, because macOS throws when you unregister an item that is not registered. When macOS answers "requires approval", it opens Login Items in System Settings right away.
+
+### 2026-11-28: The onboarding window remembers skipped permissions in the data folder
+
+It opens on the first launch, even when everything is granted, so everyone sees the privacy summary once. After that it opens only when a permission is missing that the user did not skip. Showing it whenever anything is missing would nag someone who never wants the microphone at every launch. The record is `onboarding.json` in the data folder, not UserDefaults, because UserDefaults belongs to the bundle ID and a test run with `RECALL_DATA_DIR` would change what the real app remembers.
+
+### 2026-11-28: Quitting during onboarding is not a skip
+
+Turning on Screen Recording makes macOS quit and reopen Recall. If quitting counted as "skip", the reopened app would not show the window and the microphone step would be lost. So only Skip, Start recording and the red close button save the record (`windowShouldClose` runs for the close button, not when the app quits). We checked: quitting the app with the window open left no `onboarding.json`, and the reopened app showed the window again.
+
+### 2026-11-28: The window polls once a second and keeps the launch prompt as a fallback
+
+macOS sends no event when a permission switch flips, so `OnboardingModel` calls `Permissions.current()` every second while the window is open and stops when it closes. Checking never shows a dialog. The app used to ask for Accessibility at every launch without it. It still does, but only when the onboarding window stays closed, so two dialogs never open at once.
+
+### 2026-11-28: uninstall.sh keeps data unless told, and protects the real keys
+
+It deletes history only after someone types `yes`, or with `--delete-data`. With no terminal to ask, it keeps everything. `RECALL_KEYCHAIN_SERVICE` names which Keychain items to delete so tests never touch the real ones. If only `RECALL_DATA_DIR` is set, it deletes that folder but keeps the keys, because the app uses one Keychain service for every data folder and those keys still unlock `~/Recall`. It prints `tccutil reset All` for the user to run instead of running it, because that also clears the grants of any other Recall build on the Mac.
+
+### 2026-11-28: Script tests run inside swift test
+
+The install and uninstall tests are Swift tests that run the scripts with `/bin/bash`, the old bash 3.2 every Mac has. CI runs them with no workflow change, and they catch bash 4 features that would fail on a stock Mac. Each test gets its own folder with HOME, the data folder, the install folder and a fake `security` command inside it. shellcheck runs when it is installed and is skipped otherwise, because CI must not download tools.
+
+## Milestone 2: Integration
+
+### 2026-11-29: SwiftPM resource bundles stay out of Recall.app
+
+SwiftPM builds `swift-crypto_Crypto.bundle` (a privacy manifest) and `swift-transformers_Hub.bundle` (fallback tokenizer settings). The code SwiftPM generates looks for a bundle next to `Recall.app/Contents`, at the bundle root, then at the absolute `.build` path of the machine that built it, and stops the program when both are missing. A file at the bundle root breaks the code signature, so there is no good place to ship one.
+
+Neither is read at run time. No swift-crypto code loads its bundle. swift-transformers reads its fallback only when a model's `tokenizer_config.json` has no `tokenizer_class`, and both pinned embedding models have one, pinned by SHA-256. To test it, I copied the signed Recall.app to a temp folder, moved both bundles out of `.build` so the absolute path failed too, and ran the copy with a throwaway data folder and Keychain service. The app indexed screen text and transcripts with bge-small-en-v1.5, transcribed system audio with FluidAudio Parakeet and diarized it, and `recall search` from the copied bundle ran hybrid and meaning searches. So `scripts/build-app.sh` ships no bundle and stops the build when a new one appears, so a person checks it before it ships.
+
+### 2026-11-29: Every delete drops what the recorders hold in memory first
+
+`CaptureSource.discardBuffered()` defaults to doing nothing. `AudioRecorder` drops its open chunks, the chunks waiting for transcription and the transcription workers' open stretches. `FrameRecorder` drops its open video segments. `ScreenTextSource` forgets the last snapshot, so the next tick saves a fresh moment. The menu's delete calls `LiveSources.discardBuffered()` and then `RecentDeleter`. `recall delete` runs in another process, so it writes `discardBuffersRequestedAt` into `control.json` and waits up to 3 seconds for the app to write the same time back as `buffersDiscardedAt` in `app-status.json`. Without an answer it deletes anyway and tells you to pause first. The server has no delete endpoint: MCP and REST only read, apart from pause and call mode.
+
+### 2026-11-29: The offline speaker relabel pass runs on the heavy tier only
+
+`TierDefaults.relabelsSpeakers` is off for light. The pass peaked at 1,177 MB on the M5 Max for a 10-minute stretch, against 356 MB without it. On an 8 GB Air that is too much for a background helper, and the live names are good enough to read. Nobody has measured the Air yet, so this is a guess on the safe side.
+
+### 2026-11-29: The mic path is proven with a WAV file, not the microphone
+
+Recall.app had no Microphone permission for most of the integration run, and nobody may click that dialog for it. When the permission later showed as granted, the app reported the mic as recording, but no clip or transcript from it was checked. `recordedAudioGoesFromTheMicPathToASearchableTranscript` feeds a recorded WAV file through a fake microphone input into the real `AudioRecorder`, chunker, encrypted saver and `TranscriptionPipeline`, with a scripted engine in place of Parakeet. It checks that the transcript row points at the saved audio segment and that FTS finds it. System audio, which uses the same recorder with a different input, was proven live in the app.
+
+### 2026-11-29: A hidden video segment length for test runs
+
+`RECALL_VIDEO_SEGMENT_SECONDS` shortens the 5-minute video segment, so a test run saves a segment in 30 seconds instead of 5 minutes. It is read only from the environment and not from `config.json`, because nobody should run short segments for real: each segment has a fixed cost in keyframes and rows.
+
+
+## Milestone 2: Review fixes, capture and privacy
+
+### 2026-11-29: Switch changes reach the sources one at a time
+
+`LiveSources` used to start one task per `control.json` change. A resume that was still starting the microphone could finish after a newer pause and switch the visual record back on. Now every start, stop, switch change and discard waits for the one before it (`LiveSources.inOrder`), and a change reads `control.json` when its turn comes, so the newest switches always land last. The menu's delete goes through the same line.
+
+### 2026-11-29: The audio recorder trusts the app about sleep
+
+`AudioRecorder` had its own sleep observer, and the app also stops and starts every source around sleep. The wake notice arrived while the recorder was stopped, so its "asleep" flag stayed on and the microphone never came back. The app now creates the recorder with `watchesSleep: false`. A start always means awake, and a sleep notice from an earlier start is ignored. `recall audio record` still watches sleep itself, because nothing else does there. The status line says "off (Mac asleep)" while it is asleep.
+
+### 2026-11-29: A cancel waits for the frame the encoder is working on
+
+AVAssetWriter crashes when it is cancelled while an append waits for the encoder. `OpenSegment` now counts a running append or finish and cancels the encoder only after it returns. `FrameRecorder.discardBuffered()` also records the time of the delete, and frames captured at or before it are dropped even when they were already queued. A segment that was being finished when a delete or pause came is not saved. Tests use a fake encoder (`VideoSegmentEncoder`), so they encode no video.
+
+### 2026-11-29: Locking the screen saves, only a pause you choose throws away
+
+`RecordingState.isAway` is a new switch that lives in memory only. `AwayGate` sets it instead of `paused`. Recorders stop for both, but only `paused` throws away the open video segment, the open audio chunk and the audio waiting for transcription. Lock, screensaver, user switch and sleep save them like quit does. This replaces the part of "The lock screen pauses everything" that reused `paused`.
+
+### 2026-11-29: Pause drops the audio still waiting for transcription
+
+Before, pause dropped the open chunk but the transcription workers kept transcribing what they had queued, and a dropped chunk came back through the catch-up because its clip was still saved. The rule now matches video. Pause throws away everything not yet fully processed: the open video segment, the open audio chunk, and every saved chunk still waiting for transcription, in the recorder's queue, in the workers' queues, and those left on disk for the catch-up this session. Their clips and rows are deleted (`AudioSegmentStore.delete(id:)`, a small new method in RecallStorage), so the catch-up cannot find them. The chunk being transcribed at that moment finishes. Audio that was already transcribed stays. This replaces "Pause throws away buffered audio" above, whose wording promised the drop without doing it.
+
+### 2026-11-29: The timed pause end lives in control.json
+
+This replaces "A timed pause is kept in memory only". `RecordingState.pausedUntil` holds the end of "Pause for 15 minutes". Setting `paused` from any program clears it: the menu, the hot key, `recall pause`, `recall resume` and `POST /v1/control` all do, without code of their own, so a pause you chose can never be undone by an old timer. The app resumes only when the file still says paused with an end that has passed, and it reads the file each time, so a restart resumes on time too.
+
+### 2026-11-29: A stopped screen stream is restarted, and says so
+
+`DisplayStream` now hears ScreenCaptureKit's `didStopWithError` (the user clicked stop in the screen sharing menu, a display went away, the permission was taken back). A change of displays counts too. `FrameRecorder` saves what is open, shows "stopped (reason), trying again in N s" and starts again after 2 s, doubling to at most 60 s. A failed start retries the same way, where before it gave up until the next switch change. A save or encode failure shows as "last failure" until the next good save.
+
+### 2026-11-29: Browser windows fail closed in the video, front or not
+
+The filter used to include every browser window whose title was not private, and only the front window had its address checked. A bank page in a window beside the one you typed in went into the video. Now every refresh reads the address of each on-screen browser window through Accessibility, matching ScreenCaptureKit's windows to Accessibility's by position and size, at most 1.5 s per refresh. A browser window stays in the picture only when its address was read and its site is allowed. A private window, a blocked site, an unreadable page, a window we could not match, and a window that is not on screen (another Space, minimized) are all left out. Without Accessibility every browser window is left out.
+
+Between refreshes, `CaptureGate` lists the windows on the display for every frame, which takes about a millisecond, and drops the frame when a browser window is new or its title changed since its address was checked, when another app shows a private window title, or while a new filter is being applied. A title change also asks for a refresh at once. The front window check (`FrontWindowCheck`) now runs when the frame is captured instead of when it is handled. Refreshes run one at a time (`CoalescingRefresh`), so an older window list can no longer finish last.
+
+What is left: a page that turns into a blocked site without changing its window title stays in the video until the next refresh, at most about 2 seconds plus the address reads, unless it is the front window, which is checked on every frame. The cost: browser windows on other Spaces are left out until you switch to them and a refresh clears them, and frames are dropped for a moment whenever a browser title changes.
+
+### 2026-11-29: System audio hears nothing while a browser window is in doubt
+
+The system audio filter leaves out the apps on the exclusion list. A live run proved ScreenCaptureKit drops an excluded app's sound: a player on the list was silent in the saved clip within 2 seconds of the filter change, and silent from the start in three runs where it had been playing for 5 seconds. In one run where it had launched only 2 seconds before call mode, 7 seconds were heard before a refresh listed it. Two things cannot be left out one app at a time. ScreenCaptureKit only lists apps with a window, so an excluded app playing with its window closed is heard. And a browser plays its sound from helper processes it never lists: with Chrome left out of the filter, a page's audio was still saved, 20 of 26 seconds with sound.
+
+So the filter fails closed. While a browser has any window the video leaves out (private, blocked, unreadable, or not on screen), or an excluded app runs without a window, the filter includes no app and system audio records silence. The status line says "system recording (silenced: ...)" so it is not silent about being silent. The other choice was to leave out only the browser, and the live run showed that does not work. The cost is real: with a browser window on another Space, call mode records nothing from the other side of a call. Core Audio process taps could leave out single processes, but they need a new permission prompt, which this work may not add.
+
+### 2026-11-30: System audio waits for the privacy survey before it is kept
+
+A verification run with call mode on and an Incognito window playing in Chrome saved one transcript row before the filter left the sound out. The filter was right at start, but a source that appears later is heard until the next survey notices it, about 2 seconds plus the survey itself, and that audio went straight to the chunker.
+
+Now nothing from system audio reaches the chunker until a survey has cleared it. `SystemAudioInput` still surveys once before it starts the stream, so the first buffer already has a filter. Every buffer then waits in memory (`HeldSystemAudio`). A survey that starts at time T and finds nothing new releases every held buffer that ended by T. A survey that finds a new excluded app, or a reason to hear nothing, applies the new filter and drops every held buffer that started before the new filter was applied plus 2 seconds, because the live run saw ScreenCaptureKit take up to 2 seconds to silence an app. If the filter update fails, the held audio is dropped anyway. Surveys run one at a time, and one that was asked for while another ran runs right after it, so an older survey can never release audio a newer one would drop.
+
+Surveys run every 2 seconds and take up to about 1.5 seconds (the browser address reads), so audio waits 2 to 4 seconds. The hold is capped at 10 seconds (640 KB); past that, the oldest audio is dropped, so a stalled survey loses sound instead of keeping it. Pause, delete, lock, call mode off and quit drop what is held. The microphone path does not wait.
+
+What is left: an app that starts playing and quits again between two surveys, so that neither sees it, is kept. Turning call mode off, locking the screen and quitting lose the last 2 to 4 seconds of system audio, because no survey has cleared them yet. The SCStream code moved to `ScreenCaptureAudioSource`, so tests drive `SystemAudioInput` with a fake source and a fake survey.
+
+### 2026-11-30: The repeated system audio rows were repeated sound, not a chunk saved twice
+
+A verification run on 91ef991 read the system rows of one call as a 30-second chunk saved twice, the second copy one chunk later. The rows do not fit that. Parakeet gets a fresh decoder state per chunk, so the same samples give the same rows with the same offsets. Here the later rows split the words differently, only one of 14 rows matches another exactly, and the repeats come 35 to 38 seconds after the first copy, not one chunk length (about 28 seconds there). That fits a clip of about 36 seconds playing twice. No code path hands one chunk over twice: a stream restart, a device change, lock and call mode off save the open chunk once and empty the chunker; pause and delete empty it without saving; the catch-up transcribes a saved segment only when it has no transcript rows, and a live chunk whose segment already has rows is skipped. Two guard tests number every sample and check that none lands in two chunks: one replays the 84-second call from that run with a survey every 2 seconds, the other goes through a filter change, a device change, call mode off and on, lock, pause and delete with both streams.
+
+### 2026-11-30: Every browser window is read, and only a window that fails silences system audio
+
+A verification run saw call mode drop a browser's sound while one of its windows had never been in front. Recall turned on Chrome's and Electron's web accessibility tree (`AXManualAccessibility`) only for the front app, and read addresses only for windows on screen. Every refresh now turns it on for each browser it reads, and reads every window of every browser, on screen or not. A ScreenCaptureKit window is matched to an Accessibility window by place and size, and an off-screen window only to a minimized one. Accessibility lists minimized windows but not windows on other Spaces, so a window on another Space never gets a borrowed address from a window of the same size on this Space.
+
+The video uses the same reads, so a minimized window whose address was read and allowed is no longer left out. A window on another Space is still left out until you switch to it.
+
+For sound the rule is narrower than for pixels, because ScreenCaptureKit leaves sound out per app, not per window. System audio is silenced only when a browser window has a private title, shows a blocked site, or was matched to an Accessibility window whose address could not be read (no address, or two windows at the same place that disagree). A window not read before the 1.5-second budget ran out counts as unreadable, and without the Accessibility permission every browser window does. A window Accessibility does not list at all, on another Space or a small helper window, is judged by its title alone. The cost: a blocked site playing in a browser window on another Space is heard, unless its title marks it private. When one browser has an allowed window and a blocked one, system audio is still silenced as a whole, because leaving out only the browser does not catch its helper processes (see "System audio hears nothing while a browser window is in doubt").
+
+A silent probe from a terminal (counts only, no window opened or focused) could not settle what Accessibility returns for minimized windows and windows on other Spaces: Chrome answered every window request from that process, including the focused window, with its application element, with no position and no address, with or without `AXManualAccessibility`. The rule above follows Apple's documented behavior, and the real-run check is left to the lead.
+
+### 2026-11-30: A browser window that was not read silences system audio
+
+This replaces the part of "Every browser window is read, and only a window that fails silences system audio" that judged a window Accessibility does not list by its title alone. That let a blocked site playing on another Space, or in any window of a browser whose Accessibility answer had no usable windows, reach the recording, and Recall fails closed on privacy. Now a normal browser window (layer 0, at least 100 by 100 points) silences system audio unless it was read as an allowed site; smaller windows and windows above layer 0, such as tooltips and helper windows, are still judged by their title, and the video already leaves every unread browser window out.
+
+### 2026-11-30: Browser windows are matched by place, then by title
+
+A review of PR 32 found two ways the sound rule fired in ordinary use. Two browser windows at the same place and size (a second window opened on top of the first) matched the same two Accessibility windows, disagreed, and both came back unreadable. And a window on another Space, which is neither on screen nor minimized, never matched any Accessibility window, so it always silenced system audio.
+
+`BrowserWindowAddresses` now matches a ScreenCaptureKit window to Accessibility windows at the same place and size, and narrows them by title (`AXTitle` against the ScreenCaptureKit window title) unless the window is on screen, alone at its place, and has exactly one match. The on-screen and minimized test is gone, so a window on another Space is read whenever Accessibility lists it. When more ScreenCaptureKit windows share a place and a title than Accessibility lists, all of them are unreadable, because Recall cannot tell which one Accessibility gave it. A window Accessibility does not list at all is still not read, and it still silences system audio.
+
+What we could establish about Accessibility and other Spaces: Apple's documentation for `kAXWindowsAttribute` says nothing about Spaces. Window managers that need every window (Hammerspoon, AltTab) document that the public API lists only windows on the current Space plus minimized ones, and reach other Spaces through private calls Recall will not use. A silent probe on this Mac (counts only) could not check it: the screen was locked, and while it is locked every app, not only Chrome, answered the windows request with copies of its own application element (`CFEqual` to it, no position, no size, no minimized flag), and the system-wide focused-application request failed with `kAXErrorCannotComplete`. `AXManualAccessibility` was unsupported at that moment and `AXEnhancedUserInterface` was already on, set by another assistive app. That fits the earlier terminal probe that got application elements back from Chrome, which may also have run with the screen locked. Whether an unlocked Chrome lists windows on other Spaces is still unknown, and the code works either way: listed windows are read, unlisted ones fail closed.
+
+### 2026-11-30: The silenced status says why
+
+"silenced: a browser window is private, blocked or not read" did not tell you what to fix. `AudioPrivacySurvey` now returns an `AudioDoubt`: Accessibility not granted, a private window, a blocked site, a window that could not be read, or a window list that could not be read. The first four name the browser by its app name (`SCRunningApplication.applicationName`), never a window title or an address. When several windows are in doubt, the status shows the one with the clearest fix: a private window first, then a blocked site, then missing Accessibility, then an unread window.
+
+### 2026-11-30: Audio heard while the filter hears nothing is dropped
+
+A survey that kept the "hear nothing" filter used to release the held audio like any other survey, trusting the empty filter to have delivered silence. Now `SystemAudioInput` holds nothing while its filter is `.hearingNothing`, and a survey that ends with that filter drops what is held instead of releasing it. If ScreenCaptureKit ever lets sound through an empty filter, it never reaches a transcript.
+
+### 2026-11-30: A browser window that opens during the hold spoils it
+
+A survey only sees the windows that exist when it runs. A private window opened and closed between two surveys, about 2 seconds apart, left the next survey clean, and the held audio from that window was released. Polling faster would only shrink the gap.
+
+`BrowserWindowEvents` registers an `AXObserver` for `kAXWindowCreatedNotification` on every running browser, and on each browser that launches later. It needs only the Accessibility permission Recall already has, and runs on the main run loop. Each new browser window, and each browser launch, records the time in `SystemAudioInput` and asks for a survey at once. The next survey that started after that time releases only the held audio that ended before it and drops the rest up to the survey's start. So a window that opened and closed inside the hold costs the audio from its opening to the next survey, a few seconds, and never lets it through.
+
+What is left: only new windows are watched, not title changes, because a title changes on every tab switch and page load and would drop sound around each one. A page in an existing window that goes to a blocked site and back between two surveys without opening a window is still kept. Without Accessibility nothing is watched, but then every browser window is unread and system audio is silenced anyway.
+
+### 2026-11-30: Unread picture in picture and popups count
+
+The sound rule judged an unread browser window by its title alone unless it was on layer 0 and at least 100 by 100 points. A picture-in-picture video floats on layer 3, and a sign-in popup can be smaller than 100 points, so a blocked site playing in either was heard. Now an unread browser window is in doubt when it has a title, or when it is on layer 0 to 3 and at least 100 by 100 points (`ScreenWindow.mayShowAPage`). Only untitled windows that are small or above the floating layer, such as tooltips and menus, are still cleared. The cost: playing picture in picture from any site silences system audio while the window cannot be read.
+
+### 2026-11-30: A privacy survey has 5 seconds
+
+A survey that threw returned without a word, and one that hung (a ScreenCaptureKit list or an Accessibility read that never answered) held the one-at-a-time survey line forever. Either way held audio aged out of the 10-second hold while the status said "recording". Now every survey, the first one at start included, runs against a 5-second deadline (`SurveyDeadline`). A survey that throws or runs out of time drops what is held and sets the status to "silenced: the privacy check failed" or "silenced: the privacy check did not finish" until a survey succeeds. A hung survey's task is cancelled and left behind, so the next survey can run. At start, a failed or late survey fails the start like any other error. Tests drive the deadline with a timer they fire themselves, so no test sleeps.
+
+### 2026-11-30: A busy database keeps the saved file and tries again
+
+A delete purges under the write lock: an FTS optimize and a TRUNCATE checkpoint, 1.2 s on 100,000 moments and more on a bigger history. An insert from the recorder in another process waits 5 seconds (the busy timeout) and then fails with SQLITE_BUSY. `SegmentSaver` and `AudioSegmentSaver` then deleted the encrypted file they had just written, so a long purge could lose a 5-minute video segment or an audio chunk.
+
+Both savers now run the insert through `BusyRetry`, 6 tries in all, each with SQLite's own 5-second wait, so a purge can hold the lock for about 30 seconds before a save gives up. On SQLITE_BUSY or SQLITE_LOCKED the file is kept, even when the last try fails; any other error deletes it as before, because it will not succeed later. A file kept that way has no row, and `MediaSweep` removes it after 15 minutes. The tests set the saver's busy timeout to 0 and hold the write lock from a second connection, so they wait for nothing.
+
+### 2026-11-30: A delete whose scrub did not finish says so and finishes later
+
+`deleteRecords` set `purged` to false when the FTS optimize or the TRUNCATE checkpoint threw or could not empty the WAL, and `recall delete` printed "Deleted ..." anyway. The rows were gone and the external-content triggers had taken the words out of search, but old copies of the pages could still sit in the WAL or in index segments.
+
+Now an unfinished purge leaves an empty marker file, `recall.db-purge-pending`, next to the database. The summary starts with "Removed" and says the text is gone from search and the scrub will finish later. `RecallDatabase.finishPendingPurge()` runs the full purge when the marker is there and removes the marker when it finishes; the app calls it from its 5-second housekeeping, off the main thread and never twice at once. Retention's purge and the next delete's purge include the text indexes while the marker is there. A file, not a table, so no schema change was needed, and a second program sees the marker too.
+
+### 2026-11-30: The embedding worker leaves with its parent
+
+The worker quit only when its standard input closed. A worker stuck inside the model never read again, so it outlived a quit or a crash of the app and kept its model and its CPU. `recall index worker` now watches its parent with a dispatch source on the parent's process ID (`ParentWatch`) and exits as soon as the parent does, from a thread of its own, even while another thread is inside the model. If the parent is already gone when the worker starts (its parent ID is 1, or the process no longer exists), it exits at once.
+
+`EmbeddingEngine` got a `stop()`, which does nothing for in-process engines, and `EmbeddingIndexer.stop()` calls it, so sleep, lock and quit end the worker and free its 66 to 207 MB. The next round starts a fresh worker.
+
+### 2026-11-30: Rows failing one after another are the model's fault
+
+A row that failed 3 times got a failed marker, whatever the cause. When the worker could not run at all (a broken model file, a library that crashes on every input, no memory), every pending row failed and was marked, and only `recall index retry-failed` brought them back.
+
+Now `EmbeddingIndexer` holds back the marker. A failed row joins a streak; the next row that embeds proves the model works, so the rows in the streak are marked then, and a streak at the end of a batch is marked too. When 3 rows fail one after another (`faultStreak`), the indexer marks none of them, stops the worker so the next try starts a fresh one, and throws `EmbeddingIndexerFault`. The running indexer then waits 30 seconds, doubling after each fault to at most 30 minutes, and resets the wait after a round that works. `recall index run` reports the fault and exits.
+
+### 2026-11-30: A transcript of only blank lines is done
+
+The pending query left out transcripts whose `trim(text)` was empty, but SQLite's `trim` takes off spaces only. A transcript of newlines stayed pending, the chunker gave it no chunks, and the indexer skipped it without a mark. 16 of them filled every batch, and the rows behind them never got a vector. The pending and count queries now trim every whitespace character the chunker trims (`EmbeddingStore.hasText`, ASCII and Unicode spaces and line breaks), so such a row counts as done and never waits. A row that still reaches the indexer with no chunks gets the failed marker, so it cannot hold up the queue either.
+
+### 2026-11-30: The comment check covers bench and .gitignore, and CI runs its self-test
+
+`scripts/check-no-comments.sh` read `Sources`, `Tests`, `scripts`, `.github` and `Package.swift`, so a comment in the Python benchmark or in `.gitignore` passed. Both are in its list now. It asks `git ls-files` for those paths, which lists nothing for a folder that does not exist, so a checkout without `bench/` still passes. CI also runs `--self-test` as its own step, so a change to the parser that stops catching a case fails the build instead of passing quietly.
+
+### 2026-11-29: The meaning index tries the model again
+
+A model download that failed at login (no Wi-Fi yet) used to stop indexing until the next launch. `EmbeddingIndexer` now tries again after 60 s, doubling to at most 30 minutes, and its status says "waiting for the model (...)".
+
+### 2026-11-29: A deleted data folder stops the app
+
+SQLite keeps writing to a deleted file, so after `rm -rf ~/Recall` the app went on "recording" into nothing. `DatabaseFileWatch` remembers the device and inode of `recall.db`, and the 5-second housekeeping compares them. When the file is gone or replaced, the app drops what the recorders hold, stops every source and shows the error with Retry.
+
+## Milestone 2: Review fixes, meaning search
+
+### 2026-11-30: The model runs in a child process
+
+A verification run saw RecallApp die with SIGSEGV inside BNNS, under the BERT attention layer, while the meaning indexer embedded a saved screen-text row. Swift cannot catch a native crash, so the recorder died with it, and it died again about 4 seconds after every relaunch on the same data. `recall index run` exited 139 the same way.
+
+I could not reproduce the fault from synthetic input (see "What the fault-finding runs ruled out" below). So the fix does not depend on knowing the cause. Embedding now runs out of process: `WorkerEmbeddingEngine` starts the bundled `recall` in a hidden `recall index worker --tier <tier>` mode, writes one JSON line per text to its standard input and reads one JSON line back. The worker loads the model and nothing else. It never opens the database or the Keychain, and it gets only `HOME`, `TMPDIR` and `RECALL_MODELS_DIR` from the parent's environment. A child that crashes, quits or gives no answer in 120 s is killed and the call fails; the next call starts a fresh child. It is a plain `Process` with pipes: no XPC service, no new entitlement, no new permission prompt.
+
+The cost, measured on this Mac with the release `recall` from `scripts/build-app.sh`, at background priority on battery in low power mode, 1,200-character texts. The heavy tier (bge-small) was ready in 0.48 s, gave its first vector at 0.71 s, then took 320 ms per text and held 207 MB resident. The light tier (potion-base-8M) was ready in 0.18 s, gave its first vector at 0.19 s, then took 2.6 ms per text and held 66 MB. That memory is the model the app used to hold itself, now in a second process. The app no longer loads it, so the total stays about the same. The pipe and JSON add well under a millisecond per text, which is small next to either model. The app and `recall index run` pay the model load once per worker. `recall search` and the local server pay it once per process, which adds the load time to the first meaning search.
+
+In process was the other choice. It is cheaper, but one bad row stops the recording for good, and a recorder that must not die from a model bug cannot accept that.
+
+### 2026-11-30: A row that fails to embed is marked and skipped
+
+The indexer embeds one row at a time, and the worker embeds one text at a time, so a bad row cannot poison the others in its round. A row that fails 3 times in a row (an error, a timeout or a crashed worker) gets a marker in the embeddings table it already has: model `failed:<model id>`, chunk 0, an empty vector. The pending query skips rows with a marker, so a failed row is not tried again on every launch. No schema change was needed, and the marker goes away on its own when the row's text changes (the existing triggers), when the row is deleted (the cascade) or when the model changes. `recall index status` and the app's status line count failed rows, and `recall index retry-failed` clears the markers so a later model fix can try them again. Keyword search still finds failed rows.
+
+Hybrid search falls back to keyword search, with a note, when the model throws or the worker crashes. Meaning-only search still reports the error.
+
+### 2026-11-30: The model sees one text at a time, cut to its own limit
+
+The engine used to send all chunks of a row to `batchEncode` as one padded batch with a fixed 512-token limit. It now encodes each text on its own, cut to `max_position_embeddings` from the model's `config.json` (512 for bge-small-en-v1.5; potion-base-8M is a static model with no limit), and one call at a time per model, because an actor lets a second call in while the first waits for its tensor. A 1,200-character chunk is not a token limit: CJK text or long runs of symbols can tokenize to well over 512 tokens, and the library cut those silently. Both engines run on the CPU only (`MLComputePolicy(.cpuOnly)`).
+
+### 2026-11-30: What the fault-finding runs ruled out
+
+`RECALL_LIVE_EMBEDDINGS=1 RECALL_LIVE_FAULT_CASE=<case> swift test --filter LiveEngineFaultTests` runs one input shape through the library's own batch path with the old options, one case per process so a native crash cannot hide the next. None of these faulted: empty and whitespace-only text; 1, 10, 511, 512, 513, 2,000 and 50,000 characters; 510 to 513 and 2,000 tokens; emoji with joiners, stacked combining marks, 1,200 CJK characters, a 10,000-character line with no spaces; padded batches of 2 and 16 mixed lengths, 16 full-length texts; four concurrent calls on one loaded model; every sequence length from 1 to 520 tokens of short and of 5-letter words; and short ASCII lines with a long URL-like run, the shape of the rows near the crash. The lead reruns `recall index run` on the kept data from the verification run to see whether the worker now marks the row failed.
+
+### 2026-11-30: `recall visual check-exclusion` hops to the main actor
+
+The command was a plain `ParsableCommand` under an async root command, so its `run()` ran on a cooperative thread and `MainActor.assumeIsolated` trapped at once. It is now an `AsyncParsableCommand` whose logic is a `@MainActor` function, so the call hops to the main thread before it draws the window. No other CLI command uses `assumeIsolated`.
+
+### 2026-11-30: Tests keep their temp files to themselves
+
+`EncryptedFileStore` takes a `playbackFolder`. The app and CLI still use `$TMPDIR/recall-playback`, which `MediaSweep` cleans, but every test store puts its playback copies inside its own data folder, so one test's leftover copy can no longer fail another test. The fake embedding worker in the tests ends itself with SIGKILL instead of SIGSEGV. `WorkerProcess` still sees a process ended by a signal and reports it as crashed, and macOS writes no crash report for SIGKILL, so a test run no longer leaves about 27 reports in `~/Library/Logs/DiagnosticReports`.
+
+## Milestone 2: Storage fixes
+
+### 2026-11-29: Keys are made add-only, under a lock shared by every process
+
+Two Recall programs opening a new data folder together (the app and `recall mcp` at login, say) could each make a key, and `KeychainKeyStore.writeKey` turned SecItemAdd's errSecDuplicateItem into SecItemUpdate. The second key replaced the first, and whatever the first process had written could never be read again. A six-process test lost five of six databases this way.
+
+`KeyStore` now has `readKey` and `addKey` only, and there is no way to replace a saved key. `addKey` returns false when a key is already there. `loadOrCreateKey` always returns the key it reads back after adding, so the loser of a race uses the winner's key. Deciding to make a key (including the "the file has data but the key is gone" check) runs under an exclusive `flock` on `recall.db-keys.lock` in the data folder. The kernel drops an `flock` when the process dies, so a crash cannot leave it stuck.
+
+The lock and the create-if-absent logic do not care where keys live, so the two-process tests (`Tests/RecallTestHelper`) race against a file-backed key store that overwrites, the way the old Keychain code did. That store is in the test helper only; no shipped program can select it.
+
+### 2026-11-29: No test touches the real Keychain
+
+This replaces "The Keychain test runs locally and is skipped in CI" above. That test read and wrote throwaway Keychain items from the unsigned `swift test` binary, and such a binary can raise a Keychain password dialog for the person running the tests. `KeychainKeyStore` moved to its own module, `RecallKeychain`, and calls SecItemCopyMatching, SecItemAdd and SecItemDelete through `KeychainCalls`. Its tests pass fakes that return codes such as errSecDuplicateItem. RecallStorage has no default key store any more, so storage code and its tests cannot reach the Keychain by leaving out an argument; RecallKit adds the Keychain shortcuts the app and CLI use. The real-Keychain race is left for a manual run from the signed app bundle's `recall`.
+
+### 2026-11-29: Opening the database holds a schema lock
+
+The schema version was read outside the write transaction, so a second process opening an old file at the same moment ran the same step again and failed with "table already exists". Opening now holds an `flock` on `recall.db-schema.lock` while it switches to WAL and migrates, and `Schema.migrate` re-reads `user_version` after BEGIN IMMEDIATE and skips a step another connection already ran. Either one alone fixes the race the test found; the lock also keeps two brand-new opens from tripping over each other's switch to WAL, which a test hit as "database is locked".
+
+### 2026-11-29: What delete scrubs, and how
+
+A delete used to leave the words readable to anyone with the key: FTS5's `delete` for an external-content table only adds a tombstone, so the old index segment kept the words, and the WAL kept old copies of the changed pages. Now:
+
+- Every connection runs `PRAGMA secure_delete = ON`, which overwrites deleted content with zeros. FAST would be cheaper, but SQLite says it leaves "forensic traces on freelist pages" (https://www.sqlite.org/pragma.html#pragma_secure_delete). FAST happened to pass our small test, which is not a reason to trust it.
+- After `deleteRecords` commits, both FTS tables run `optimize`, which merges every index segment into one (https://www.sqlite.org/fts5.html#the_optimize_command). The merge drops tombstoned entries, and secure_delete zeroes the old segment pages.
+- Then `PRAGMA wal_checkpoint(TRUNCATE)` copies the pages back and cuts the WAL to zero bytes (https://www.sqlite.org/pragma.html#pragma_wal_checkpoint). It reports busy when another connection is reading; the delete still counts, `DeletedRecords.purged` is false, and the copies go at a later checkpoint.
+- Retention deletes no text, so it only checkpoints. Meaning-search vectors go with their rows (`ON DELETE CASCADE`) and secure_delete zeroes them.
+
+Each step was proven needed by removing it: without `optimize` one page of `recall.db` still held the word, with secure_delete OFF two did, and without the checkpoint three WAL frames did. The test decrypts every page of both files with the raw key (SQLCipher's page layout: AES-256-CBC, a per-page IV at the end of each page, https://www.zetetic.net/sqlcipher/design/) and looks for the bytes.
+
+Cost, measured on a synthetic database of 100,000 moments of 150 words plus 20,000 transcript segments (221 MB), on battery: deleting 5 minutes took 0.21 s and `optimize` 1.2 s. FTS5's `secure-delete` option (https://www.sqlite.org/fts5.html#the_secure_delete_configuration_option) also passed the test with no `optimize`, and its purge was free, but it doubled the delete (0.43 s) and would add that cost to every moment update, which happens every few seconds while a window's text grows. It also changes the index format so FTS5 before 3.42 cannot read it. Deletes are rare and updates are constant, so `optimize` on delete wins. A full `VACUUM` took 1.5 s and is not needed: secure_delete already zeroes freed pages, and VACUUM only shrinks the file.
+
+What this does not do: it cannot reach older copies of pages that the SSD keeps until it reuses the blocks, APFS snapshots, or Time Machine backups of the data folder. Those are encrypted pages, so reading them needs the key. README "Known limits" says this to users.
+
+### 2026-11-29: One sweep for leftover files
+
+Three findings had the same shape: a file nothing points at and nothing removes (a failed unlink after a delete, a crash mid-write leaving `.<name>.enc.partial`, a crash during playback leaving a plain copy in `$TMPDIR/recall-playback`). `MediaSweep` removes media files with no audio or video row, hidden files under `media`, and playback copies, but only files unchanged for 15 minutes, because a younger file may still be written or its row not saved yet. The app runs it at launch on a background queue, and the retention job runs it every time. We chose a sweep over a `pending_file_deletes` table because it also catches crash leftovers and needs no migration. Hidden files no longer count as saved media, so a leftover `.partial` cannot block making a new media key.
+
+### 2026-11-29: Timeline and transcript pages are cut in SQL
+
+`/v1/timeline` and `/v1/transcript` (and `get_timeline`, `get_transcript`) read every row in the range, then kept `limit`. The stores now take a `limit`, and the transcript store a speaker filter, in SQL. The server reads `limit + 1` rows from each table, merges them and cuts the page; one more than the limit from each is enough to fill the page and know whether more follow. `limit=1` since 2000 over 60,000 moments of 2 KB went from 0.97 s and 301 MB to 0.01 s and 2 MB. The speaker filter compares ASCII case only (`COLLATE NOCASE`); the old Swift filter also folded other scripts.
+
+### 2026-11-29: Server token writes and slow handlers
+
+Every token write uses its own temp file name, and first creation links the file into place, which keeps a token another process saved first. Rotation still renames over the old one. The 10 s connection deadline now covers reading the request only; the handler gets 120 s and answers 503 after that, so a first search that waits on the embedding model is no longer cut off with 408 while it keeps running.
+
+## Reasons that used to be code comments
+
+### 2026-11-30: Why these pieces are shaped the way they are
+
+The comment strip moved these reasons out of the code. ARCHITECTURE.md, "Details that used to be code comments", has the matching facts about how things work.
+
+- **Separate database and media keys.** A bug in the media file code can never weaken the database, and the other way round.
+- **1 MiB media chunks.** At that size the 28 bytes of nonce and tag per chunk do not matter, and memory use stays flat.
+- **Retention deletes video first.** Video is by far the largest data Recall keeps. The text moments its frames pointed at stay, because they are small and are what search reads.
+- **Frame rows alone are not a delete.** Deleting `frames` rows leaves the pixels in the video file, which is why "delete the last N minutes" deletes whole segments.
+- **A deleted database stops the recorders without saving.** A normal stop saves buffers, which would write into the deleted file and make the deleted data folder again, so the app drops what the recorders hold first.
+- **A delete clears the merge state.** `CapturePipeline` keeps the last moment and its unredacted snapshot to merge growing text. After a delete it forgets both, so a deleted moment is never updated again and its unredacted text leaves memory.
+- **Password managers are excluded as whole apps.** Their windows are full of secrets, and the redactor cannot be trusted to catch all of them.
+- **A bad redaction regex stops the program.** It is a bug in our code, and skipping the rule would let secrets through.
+- **The entropy threshold is 3.5 bits per character.** English words score about 2 to 3 and random base64 above 4.
+- **A broken `config.json` stops Recall.** Falling back to the defaults would drop exclusions the user relies on.
+- **The data folder is `~/Recall`.** A plain folder in the home directory is easy to find, back up or delete.
+- **`ScreenSnapshot` and `Moment` are separate types.** Exclusion and redaction must happen before a snapshot becomes a saved moment, and two types make that order hard to skip.
+- **Change detection on a 160 by 90 thumbnail.** Comparing two full 5K frames would cost more than encoding them.
+- **The recorder keeps only the newest 2 frames in its queue.** When saving falls behind, old frames are dropped instead of holding ScreenCaptureKit's buffers.
+- **Save before sleep.** Devices stop during sleep, and a chunk that spanned a night would also carry wrong times.
+- **The sound threshold is RMS 0.01, about -40 dBFS.** Quiet speech is louder, and a quiet room on a laptop microphone usually sits around -50 to -60 dB.
+- **Speech stretches are capped at 10 minutes.** bench/ measured the offline diarizer on 10-minute recordings.
+- **RRF uses k = 60.** The value comes from Cormack, Clarke and Büttcher (2009). A larger k flattens the difference between ranks.
+- **Dependencies.** SQLCipher comes as a prebuilt framework, so nobody installs it with Homebrew. FluidAudio is pinned to the version bench/ measured with only the Diarizer trait, which leaves out text to speech and a prebuilt text normalizer, and only `RecallAudio/Engines` imports it. Embedding models download on first use, never at build time. `RecallKeychain` is its own module so storage code and its tests cannot reach the Keychain by accident.
+- **CI runs on every pull request, whatever its base.** Stacked pull requests get checked too. A new push to the same branch cancels the run still going.
+
+## Milestone 2: Second review of PR 32
+
+**A failing streak gets a second chance on a fresh worker.** Three rows in a row that fail to embed used to stop indexing as a model fault, so three bad rows at the head of the queue stalled the index for good. Now the indexer restarts the worker, embeds a fixed probe text it knows is good, and retries each row of the streak once. A row that still fails is marked failed, and only a failing probe counts as a model fault, which marks nothing and backs off as before.
+
+**Browser launches fire before any window watch is set up.** A launch used to reach the audio filter only if Recall could also attach an Accessibility observer, so a failed observer or a missing permission lost the event. The launch watch now runs from the start, observers that fail are retried after 0.25, 0.5, 1, 2 and 4 seconds and then every 30 seconds, a quit browser is forgotten, and a permission granted mid-session is picked up within 5 seconds.
+
+**A place with fewer Accessibility windows than snapshot windows is unreadable unless titles pair one to one.** When two browser windows share a frame and Accessibility lists only one, the listed window can carry the title of the unlisted one, which gave a blocked window an allowed address. Titles pair one to one only when every listed title is unique among both lists and every on-screen window at the place has a listed title, because Accessibility lists every window on the current Space. Any other mix makes every window at that place unreadable, which silences system audio rather than guessing.
+
+**`EmbeddingIndexer.stop()` returns only after the loop has ended.** Stop used to cancel the loop and return, so the loop could still be inside a request or start a worker afterwards. Stop now cancels the loop, stops the worker so a request in flight fails at once instead of waiting out its 120-second timeout, waits for the loop, and stops the worker again.
+
+# Resource measurement
+
+## 2026-11-29: How scripts/measure-resources.sh measures Recall
+
+Issues #11 and #18 ask for real CPU, memory, battery and disk numbers for the README. These are the choices behind the script. `bench/resources/README.md` explains how to run it.
+
+- **Python behind a bash wrapper.** The exact numbers come from two macOS functions, `proc_pid_rusage` and `proc_pidinfo`, and from `host_statistics` for the whole Mac. Python's built-in ctypes can call them, as `bench/measure.py` already does. Bash would have to parse `top`, and one `top` call cost about 0.8 s of CPU here, more than the app it measures. The script uses only the standard library on Xcode's `/usr/bin/python3`, so nothing needs installing. `scripts/measure-resources.sh` stays the command people type.
+- **CPU from differences of the kernel's running totals.** `ps` reports a decaying average and `top`'s first sample counts from process start. Reading total CPU time at each sample and dividing the change by the seconds between gives the real use in that interval.
+- **The whole process tree counts.** Helpers such as a model runner belong to Recall's cost. The tree comes from `proc_listchildpids`, because `ps -A` cost about 15 ms of CPU per sample.
+- **Footprint, not RSS, for the README.** Physical footprint is Activity Monitor's number and counts GPU memory. RSS includes shared libraries and was about 4 times larger in the trial (65 MB against 17 MB).
+- **No `top` POWER column.** It is a unitless score and too expensive to sample. The kernel's own per-process energy estimate (`ri_energy_nj`) is recorded instead and labelled as an estimate.
+- **Battery numbers are whole-Mac, and a baseline gives Recall's share.** The battery cannot attribute power to apps. `--baseline` runs the same sampling with Recall quit, and `--compare` subtracts. On AC power the summary refuses to print a drain.
+- **Default interval 10 s.** Every sample runs `pmset` twice, `ioreg` twice, `du` and `pgrep`. At 10 s that costs well under 1% of one core, measured and printed in every summary, against a 10% target for the app.
+- **Nearest-rank p95, time-weighted average.** The average equals total CPU seconds over total time even if a sample runs late. Nearest-rank is the simplest percentile to check by hand.
+- **CI runs the math test only.** It reads a made-up run with hand-worked answers and takes under a second. The live sampler test starts busy processes for about 30 seconds, so it runs only with `--self-test`.
+
+## 2026-11-30: `--since YYYY-MM-DD` is always a Gregorian date
+
+On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `2026` as a year in that calendar, so `--since 2026-11-28` landed centuries off. The `YYYY-MM-DD` form is ISO 8601, which is Gregorian by definition, so `SinceParser` now reads it with a fixed Gregorian calendar and keeps only the system time zone. `today` and `yesterday` still use the system calendar, since every calendar agrees on where midnight falls.
+
+# Notes moved out of code from the main merge
+
+The main branch brought in kanjali17's rules, exclusions and scripts with comments in them. This branch allows no code comments, so the reasons that are not obvious from the code live here.
+
+## 2026-12-05: Why her redaction rules are shaped as they are
+
+- **SendGrid keys** end in a lookahead for key characters, so a longer run is not a match and a key is never half masked. A key split over two lines is not masked.
+- **Quoted passwords** may hold up to 256 characters inside closed quotes. With no closing quote the value runs to the end of the line, so a quote left open never leaves the password showing. A longer value is masked for its first 256 characters only.
+- **Password names.** A bare `pass` is too common a word and `first_pass` is ordinary code, so `pass` counts only at the end of an uppercase name like `DB_PASS`.
+- **Password assignments** need `:` or `=`, so the word in a sentence is left alone. Up to 40 spaces may sit on each side, for config files that line up their values. An unquoted value runs to the end of the line, up to 64 characters, and stops early at a comma or semicolon followed by a space, so `password: x, port: 22` keeps the port. A value that starts with `[` is already a mask from an earlier rule.
+- **Password flags.** `--password=x` is already caught by the assignment rule. A value that starts with `-` is the next flag and one that starts with `<` is a placeholder in a usage line. Flags that start with `no-` or `ask-` take no value.
+- **XML password elements** mask only the text between the tags, so the reader can still see which element it was.
+- **Card numbers.** The regex finds digit groups of 3 to 19 digits joined by up to 8 separators (spaces, tabs, non-breaking spaces, line breaks, dots or dashes). That covers wide padding in PDFs and screen text, and a checkout form whose four boxes the text walker joins with line breaks. Lookarounds for digits stand in for `\b`, so a number glued to a word still counts. `CardNumberFinder` tries each group as a start and takes the longest stretch of whole groups that is a valid card, so a trailing security code is left alone. A card whose groups sit more than 3 characters apart must use every group in the run: a padded card stands alone between labels, but a padded table row always has cells left over, so a table of numbers is never masked.
+- **Card prefixes.** Networks only issue numbers that start with 3, 4, 5, 6, 81 or 82 (RuPay), 2200 to 2204 (Mir) or 2221 to 2720 (newer Mastercard). Checking the prefix skips about half of the random numbers that pass Luhn, such as a row of years.
+
+## 2026-12-05: Why the default exclusions are shaped as they are
+
+- **Password manager apps** are skipped as whole apps instead of trusting the redactor. Strongbox and KeePassium are universal purchases, so the Mac app uses the iPhone app's ID (`com.markmcguill.strongbox`, `com.keepassium.ios`). `com.SiberSystems.RoboForm` is an earlier RoboForm ID its helpers still use. Authy Desktop was discontinued in March 2024 but may still be installed.
+- **Password manager web vaults.** 1Password team vaults can be on any subdomain, and LastPass and Keeper serve the vault from their main site, so those whole sites are blocked, help pages included. Bitwarden, Google Passwords, Dashlane and Proton Pass have their own vault host, so the rest of their site is still captured. The bank and health part of the list is a starter list, not a complete one. People add their own sites with `excludedHosts`.
+- **Private window markers** come from each browser's own string files. Chrome and Brave add " (Incognito)" or " (Private)" to the title and Firefox on the Mac adds "Private Browsing" after a dash. Japanese and Simplified Chinese Chrome use full-width parentheses with no space, so those entries must stay as they are. A translation another entry already contains, like Italian "In incognito", is left out. Edge and Safari translations are not public, so only their English titles are covered. Matching ignores case but not accents. An ordinary window whose title contains a marker, like "Notes (Private)", is skipped too, which is the safe direction. Nobody has opened a Safari or Brave private window to check its title, so a private window whose title lacks these words is judged like any other window.
+- **Typed blocked sites.** Only a `://` before any path counts as the scheme, so the `https://` in `bank.com/go?to=https://other.com` is left alone. An entry that is empty after cleanup blocks nothing.
+
+## 2026-12-05: Why her browser and parsing fixes are shaped as they are
+
+- **Browser web apps.** Safari's "Add to Dock" apps and Chrome's installed sites each get their own bundle ID, so they are matched by prefix (`com.apple.Safari.WebApp.`, `com.google.Chrome.app.`). Without that, a page whose address Recall cannot read, such as a bank, was saved as if it came from a plain app.
+- **Address bar text.** Browsers hide the scheme in the address bar, so bare text gets `https://`. A colon in the host may only start a port, so browser pages such as `chrome://password-manager` or Firefox's `about:logins` are dropped, because settings pages can show saved passwords.
+- **Typed search words** are checked per Unicode scalar, not per Character. A Character can hold a letter and a `"` or `*` together, and keeping that quote breaks the FTS5 query. Combining marks stay in their word because the index folds them away: `résumé` with combining accents is stored as `resume`, so splitting at the accents would search `re sume`.
+- **`--since` dates** are built from their parts and checked, because a date formatter rolls `2026-02-31` over into March.
+- **Capture interval.** `nan` and `inf` parse as numbers, and every comparison with NaN is false, so `nan < 0.5` let it through and the capture loop spun without waiting.
+- **Digest Markdown** is a pure function of `DigestSections`, so the layout stays the same every night whatever the model writes, and a test can check the exact text.
+- **measure-resources** calls `/usr/bin/python3`, the copy that comes with Xcode's command line tools, so a Homebrew or virtualenv Python cannot change the result. A sampled helper process is reaped as soon as it exits, or it stays a zombie the kernel still reports and the sampler never sees it quit. The battery gauge refreshes about once a minute, so several 10 s samples in a row often repeat; an hour still gives about 60 independent readings.
+
+# Fixes from the source read of 3fd80c3
+
+## 2026-12-05: Each data folder has its own playback folder
+
+The leftover sweep emptied `$TMPDIR/recall-playback`, which every copy of Recall on the Mac shared. A `retention run` on a throwaway folder, or a test copy of the app, could delete the real app's playback copies. Playback copies now go to `$TMPDIR/recall-playback/<id>`, where the id is the first 8 bytes of a SHA-256 of the data folder path, the same id the audio work folder uses. A sweep only empties its own folder. Copies left at the top of the old shared folder by an older build are no longer swept by anyone; macOS clears the temporary folder on its own.
+
+## 2026-12-05: Media whose row stayed busy is added later
+
+When the database stayed busy through every retry, the saver kept the video segment or audio chunk but never inserted its row, so the next sweep deleted the file as an orphan. Now the saver writes the row it could not insert beside the file, as `.<id>.row`, encrypted with the media key like the file itself. The sweep at app start and at the end of a retention run reads it, checks that the file has the recorded size and decrypts from start to end, inserts the row (with its frames, linked to screen moments the same way a live save does), and removes the `.row` file. A sweep that cannot read the media key keeps both files. A file that is missing, damaged, or whose row cannot be read counts as lost: it is written to `media-lost.log` in the data folder, and the sweep then removes the file. If the `.row` file itself cannot be written, the loss is logged at once.
+
+`recall status` says plainly when media waits for its row and when media was lost, with a count and the time of the last loss. `recall delete --last` also removes waiting media written since the start of the deleted stretch, judged by the file's modification time, which is when the segment closed. That can remove a waiting segment that ended just before the stretch, which is the safe direction. A row is never written in plain text, so the folder shows only that a file waits, not when it was recorded beyond the day folder it already sits in.
+
+## 2026-12-05: `recall status` shows an unfinished scrub
+
+A delete whose scrub did not finish left only the `recall.db-purge-pending` file as a trace. `recall status` now prints a "Scrub pending" line while that file exists, and says Recall finishes it at its next start, delete or retention run.
+
+## 2026-12-05: Audio after a dropped stretch starts a new chunk
+
+The privacy hold can drop a stretch of system audio in the middle of a stream. The chunker kept appending what came after to the open chunk, so those rows got timestamps early by the length of the gap. `AudioChunker.append` now compares a piece's start with where the audio it holds ends. When the piece starts more than 1 second later, the chunker closes what it holds as a chunk (the same rule as at the end of a stream) and starts the next chunk at the piece's own time. Smaller differences are buffer timing and stay in one chunk.
+
+## 2026-12-05: A browser's own pages count as read for system audio
+
+Since `BrowserURLReader` stopped turning `chrome://` and `about:` text into an address, a new tab, a settings page or docked DevTools read as an unread window, and call mode silenced every app's sound while one was open. That is a common state, and those pages play no sound of their own.
+
+`BrowserURLReader.page(in:)` now returns a `BrowserPage`: an address, an internal page, a source view of an address, or unread. `url(in:)` is `page(in:).address`, so the text path, the front window check and the video get exactly what they got before, and the tests on what the address bar may store did not change. Only the audio survey reads the new cases, through `BrowserWindowReads.internalPages` and `sourceViews`.
+
+A window is an internal page only when all of this holds:
+
+- Recall found the address bar by its label and read its value. A missing bar, or a bar whose value could not be read, stays unread.
+- The walk went through the whole window inside its node and time limits. A walk that stopped early may have missed the real page.
+- Every web area it passed has an internal or `view-source:` address. A web area with no address, a `chrome-extension:` page or a `file:` page keeps the window unread. That catches an extension that replaces the new tab page, where Chrome shows an empty address bar over extension content.
+- The bar is empty, holds exactly the field's own placeholder (`AXPlaceholderValue`), or starts with one of the schemes chrome, about, edge, brave, vivaldi, opera, arc, devtools, chrome-search or chrome-untrusted. Chrome, Edge, Brave, Safari and Firefox all show a new tab as an empty field with a gray placeholder. Reading the placeholder from the field avoids a list of translated strings. Nobody has checked on a real browser whether an empty field returns an empty value or the placeholder text, which is why both count.
+
+A web area with an `http` or `https` address still wins, so an address bar cleared while you type over a blocked page is judged by the page. `view-source:` is judged by what follows it: an internal target is internal, a web target is checked against the blocked sites like any address, and anything else is unread. `chrome-extension:`, `file:`, `javascript:` and `data:` stay unread.
+
+A private title still wins, because the exclusion check on the title runs before any of this. The status reason for a window that really could not be read is unchanged.
+
+The video does not change. It still leaves out every browser window without a stored address, internal pages and source views included. A settings page can show saved passwords, and the text path skips these pages for the same reason, so widening the video for them would undo that. Sound is different because ScreenCaptureKit cannot drop one window's sound, and an internal page makes none.
+
+What is left: a DevTools window undocked into its own window has no address bar, so it still silences system audio. Nobody has checked which label Arc gives its address field. If it is not one of the three Recall knows, Arc's internal pages stay unread as before.
+
+## 2026-12-05: `recall visual check-exclusion` measures its own window
+
+A verification run printed "4.59% with every app, 4.59% through the filter" twice and failed. Three runs on the same Mac afterwards passed. The first gave 4.65% and 0.00% from the debug build. The second ran the same build from inside a bundle carrying the app's bundle ID, while the real Recall app ran under that ID too, and still gave 4.65% and 0.00%. So ScreenCaptureKit leaves out the process by process ID, and two programs sharing a bundle ID do not open a hole. On this display the square is exactly 4.65% of the screen, so the 4.59% in both shots may not have been the square at all. I could not reproduce that run, and its cause is still unknown. The old check counted magenta anywhere on the screen and never checked that its window was in the picture, so its output could not say whether the magenta was the square.
+
+The check now:
+
+- builds the filter through `CaptureSurvey`, the same type `ScreenCaptureFrameSource` uses to list the content, read the browser addresses and make the plan. Before, it called `capturePlan` with no browser addresses.
+- finds its own window in ScreenCaptureKit's window list by process ID and title, and reports inconclusive when the window is missing or not on screen.
+- counts magenta only inside that window's frame, and prints magenta elsewhere on the screen as a separate number that does not decide the result.
+- takes a third shot through a plan that keeps its own process but leaves the window out because its title says "Incognito". That is the route private and blocked windows take (`exceptingWindows`), which the old check never exercised.
+- calls it inconclusive when the window is less than 90% magenta without the filter, so a covered square cannot pass or fail.
+
+No change to the plan or the filter was needed.
+
+## 2026-12-05: Say what kind of browser window keeps system audio silenced
+
+In call mode the owner's status read "silenced: a Google Chrome window that could not be read" all day, and nothing said which window. The audio survey now keeps, per browser, a short list of facts about each window it could not read, and `recall status` prints it under the audio line:
+
+```
+  Audio: mic recording, system recording (silenced: a Google Chrome window that could not be read), 3 clips saved
+    Google Chrome: 1 window in doubt (not on screen, minimized unknown, layer 0, normal size, Accessibility did not list it)
+```
+
+The facts are fixed words: on screen or not, minimized or not (unknown when Accessibility did not list the window), the window layer, small or normal size, whether Accessibility listed it, whether a single match was walked, whether the address field was found and its value read, whether the walk hit its node or time limit, whether the survey's 1.5 second budget ran out before the window, and whether another window of the app has the same frame. No title or address goes in. The lines travel as `AudioSilence.details` into `SystemAudioInput`, out through a new `CaptureSource.statusDetails()`, and `LiveSources` indents them under the source's line, so they reach `app-status.json`, `recall status` and the menu. Each survey whose result differs from the last one writes one line with the same text to the unified log (category `audio`).
+
+How an ordinary Chrome window ends up unread, from the code:
+
+- On another Space, or full screen on its own Space while another Space is showing. ScreenCaptureKit lists it as not on screen, and Accessibility usually lists only the windows of the current Space, so there is nothing to read. It stays in doubt. That is needed: the window could be private with no marker in its title, or on a blocked site.
+- Minimized. Accessibility does list minimized windows, so the window is matched by place and title and walked. It is in doubt only when that walk fails.
+- Full screen on the current Space, or with the toolbar hidden by a kiosk flag. The page's own web area gives the address when Chrome reports it, which is the normal case. Without it the window stays in doubt, and has to.
+- An installed web app or a site opened as a window. There is no address bar, so it depends on the web area's address, like the case above.
+- The profile picker, and DevTools undocked into its own window. Both have no address bar and only internal pages. They were in doubt, which was wrong. A window with no address bar now counts as an internal page when the walk finished and every web area in it has an internal address. A web area with no address or a `view-source:` address keeps it unread.
+- A popup opened by a page. Chrome gives it a read-only location bar, so it is usually read. When it is not, it stays in doubt, since it could show a blocked site.
+- Picture in picture. It has no page and no bar, so it stays in doubt. That is needed: the video keeps playing from a tab that may sit in the background on a blocked site.
+- A window still loading. The bar holds the address being loaded, so this is short-lived.
+- A heavy page. The walk was one breadth-first queue, so on a page whose web area had no address, the page's own nodes could use up the 2,000 node or 200 ms limit before the toolbar's text field came up. The walk now goes through the browser's own interface first and the page content after it. It visits the same nodes, under the same limits, in a different order.
+- The survey's overall budget of 1.5 seconds. With many windows open, the windows after the budget runs out stay in doubt. That is not changed here. The new facts say "the survey ran out of time before it" when this happens.
+- A non-English address field label. Recall matched three English labels only. When none matches, the walk now takes the single text field inside a toolbar of the browser's interface, if there is exactly one, and only when its value reads as an address whose host has a dot. Two fields, a field outside a toolbar, or text such as a search word keep the window unread.
+
+A text field inside page content no longer counts as the address bar, even when its label matches. The page's own web area address still wins over anything in a bar.
+

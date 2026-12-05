@@ -1,6 +1,5 @@
 import ArgumentParser
 
-/// `recall permissions` prints how to grant each macOS permission.
 struct PermissionsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "permissions",
@@ -12,8 +11,6 @@ struct PermissionsCommand: ParsableCommand {
     }
 }
 
-/// The grant steps, kept in one place so `capture` and `permissions` print
-/// the same words.
 enum PermissionSteps {
     static let text = """
         Recall uses three macOS permissions. Each one is a switch in

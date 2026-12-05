@@ -2,38 +2,154 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-/// Keeps the screen's pixels next to the text: the visual record.
-///
-/// NOT BUILT YET: this is an empty placeholder so the app's list of sources
-/// does not change when the visual record lands. That work fills it in here,
-/// in this module, and keeps `init(context:)`. `FrameSource` sketches the
-/// capture side.
-///
-/// What it must do when built:
-/// - capture each display at `context.visualRecord` resolution and rate,
-///   leaving out excluded apps and private windows with `SCContentFilter`,
-/// - write encrypted video segments with `context.mediaFiles.store()` and
-///   save `VideoSegment` and `FrameRecord` rows through `context.database.video`,
-/// - capture only while `state.recordsScreenPixels` is true.
 public actor FrameRecorder: CaptureSource {
     public nonisolated let name = "Visual record"
 
-    private let context: CaptureContext
-    private var state = RecordingState()
+    public static let defaultSegmentDuration: TimeInterval = 300
+    public static let segmentSecondsKey = "RECALL_VIDEO_SEGMENT_SECONDS"
 
-    public init(context: CaptureContext) {
-        self.context = context
+    public static func segmentDuration(environment: [String: String]) -> TimeInterval {
+        guard let text = environment[segmentSecondsKey], let seconds = TimeInterval(text),
+            (10...defaultSegmentDuration).contains(seconds)
+        else { return defaultSegmentDuration }
+        return seconds
     }
 
-    public func start() async throws {}
+    let context: CaptureContext
+    let source: any FrameSource
+    let frontWindow: any FrontWindowCheck
+    let saver: SegmentSaver
+    let segmentDuration: TimeInterval
+    let now: @Sendable () -> Date
+    let makeEncoder: MakeVideoEncoder
 
-    public func stop() async {}
+    var keeper: FrameKeeper
+    var openSegments: [UInt32: OpenSegment] = [:]
+    var counts = FrameCounts()
+    var problem: String?
+    var lastFailure: String?
+    var discardedUntil = Date.distantPast
+    var discardCount = 0
+    var privacySkip = PrivacySkip()
+
+    var state = RecordingState()
+    var started = false
+    var capturing = false
+    var continuation: AsyncStream<CheckedFrame>.Continuation?
+    var consumer: Task<Void, Never>?
+    var lastChange: Task<Void, Never>?
+    var captureCount = 0
+    var failuresInARow = 0
+    var restartTask: Task<Void, Never>?
+    let restartTiming: RestartTiming
+
+    public init(context: CaptureContext) {
+        self.init(
+            context: context,
+            source: ScreenCaptureFrameSource(),
+            frontWindow: AccessibilityFrontWindowCheck(exclusions: context.config.exclusions),
+            segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment)
+        )
+    }
+
+    public init(
+        context: CaptureContext,
+        source: any FrameSource,
+        frontWindow: any FrontWindowCheck,
+        segmentDuration: TimeInterval = defaultSegmentDuration,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.init(
+            context: context,
+            source: source,
+            frontWindow: frontWindow,
+            segmentDuration: segmentDuration,
+            now: now,
+            makeEncoder: makeHEVCEncoder,
+            restartTiming: RestartTiming()
+        )
+    }
+
+    init(
+        context: CaptureContext,
+        source: any FrameSource,
+        frontWindow: any FrontWindowCheck,
+        segmentDuration: TimeInterval,
+        now: @escaping @Sendable () -> Date,
+        makeEncoder: @escaping MakeVideoEncoder,
+        restartTiming: RestartTiming = RestartTiming()
+    ) {
+        self.makeEncoder = makeEncoder
+        self.restartTiming = restartTiming
+        self.context = context
+        self.source = source
+        self.frontWindow = frontWindow
+        self.saver = SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
+        self.segmentDuration = segmentDuration
+        self.now = now
+        self.keeper = FrameKeeper(maxFramesPerSecond: context.visualRecord.maxFramesPerSecond)
+    }
+
+    public func start() async throws {
+        started = true
+        await followState()
+    }
+
+    public func stop() async {
+        started = false
+        restartTask?.cancel()
+        restartTask = nil
+        await followState()
+    }
 
     public func apply(_ state: RecordingState) async {
         self.state = state
+        await followState()
     }
 
     public func statusLine() async -> String {
-        "not built yet"
+        if !context.visualRecord.enabled || !state.visualRecordEnabled {
+            return "off (text only)"
+        }
+        if state.paused {
+            return "paused"
+        }
+        if state.isAway {
+            return "paused while away"
+        }
+        if let problem {
+            return problem
+        }
+        guard capturing else { return "stopped" }
+        var line = "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
+        if let skipping = privacySkip.note(now: now()) {
+            line += ", \(skipping)"
+        }
+        guard let lastFailure else { return line }
+        return line + ", last failure: \(lastFailure)"
+    }
+
+    public func discardBuffered() async {
+        discardedUntil = max(discardedUntil, now())
+        discardOpenSegments()
+        keeper.reset()
+    }
+
+    func problemLine() -> String? {
+        problem ?? lastFailure
+    }
+
+    public func frameCounts() -> FrameCounts {
+        counts
+    }
+
+    @discardableResult
+    public func purgeVideo(olderThan cutoff: Date) throws -> [VideoSegment] {
+        try VideoRetention(
+            database: context.database,
+            mediaFolder: MediaFolder(
+                dataDirectory: context.dataDirectory
+            )
+        ).purgeVideo(olderThan: cutoff)
     }
 }

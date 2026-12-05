@@ -3,8 +3,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// A made-up next version, shaped like the planned `frames` table, used only
-/// to prove that a new step upgrades a file that is already up to date.
 private let testOnlyNextStep = """
     CREATE TABLE frames_test (
         id          INTEGER PRIMARY KEY,
@@ -13,8 +11,6 @@ private let testOnlyNextStep = """
     );
     """
 
-/// A connection to a fresh file that has been migrated to `version`, with one
-/// moment written by hand, the way an older Recall would have left it.
 private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     let database = try TempDatabase()
     let key = try database.keyStore.loadOrCreateKey()
@@ -42,13 +38,13 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     #expect(hit.moment.updatedAt == nil)
 }
 
-@Test func versionTwoFileUpgradesToVersionThreeInPlace() throws {
+@Test func versionTwoFileUpgradesToTheLatestVersionInPlace() throws {
     let (database, connection) = try fileAtVersion(2)
     #expect(try Schema.version(of: connection) == 2)
 
     let upgraded = try database.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 3)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     #expect(try upgraded.moments.search("version").first?.moment.text == "written by version one")
     let segment = try upgraded.video.insertSegment(
         VideoSegment(
@@ -106,4 +102,33 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     #expect(throws: StorageError.unknownSchemaVersion(Schema.latestVersion + 1)) {
         try Schema.migrate(connection)
     }
+}
+
+@Test func versionThreeFileUpgradesToVersionFourAndKeepsItsMedia() throws {
+    let (database, connection) = try fileAtVersion(3)
+    try connection.execute(
+        """
+        INSERT INTO audio_segments(stream, file, started_at, ended_at, bytes)
+            VALUES ('mic', 'media/audio/a.m4a.enc', 10, 40, 100);
+        INSERT INTO transcript_segments(audio_segment_id, stream, started_at, ended_at, text)
+            VALUES (1, 'mic', 10, 15, 'kept across the upgrade');
+        """
+    )
+    #expect(try Schema.version(of: connection) == 3)
+
+    let upgraded = try database.openDatabase()
+
+    #expect(try upgraded.schemaVersion() == 4)
+    #expect(try upgraded.transcripts.search("upgrade").first?.record.audioSegmentID == 1)
+    let pending = try #require(
+        try upgraded.embeddings.pendingTranscripts(
+            model: "test",
+            settledBefore: .distantFuture,
+            limit: 10
+        ).first
+    )
+    #expect(try upgraded.embeddings.save([[1, 0, 0]], for: pending, model: "test"))
+    #expect(try upgraded.embeddings.vectorCount() == 1)
+    _ = try upgraded.transcripts.delete(from: .distantPast, to: .distantFuture)
+    #expect(try upgraded.embeddings.vectorCount() == 0)
 }

@@ -1,0 +1,145 @@
+import AppKit
+import Foundation
+import RecallCore
+
+final class SystemAudioInput: AudioInput, @unchecked Sendable {
+    let lock = NSLock()
+    let source: any SystemAudioSource
+    let silencedApps: SilencedApps
+    let runningBundleIDs: @Sendable () -> [String]
+    let clock: @Sendable () -> Date
+    let refreshInterval: Duration?
+    let windowEvents: (any WindowEventWatch)?
+    let deadline: SurveyDeadline
+    var windowEventTimes: [Date] = []
+    var onSamples: (@Sendable (AudioSamples) -> Void)?
+    var filter: SystemAudioFilter?
+    var held = HeldSystemAudio(keptFrom: .distantFuture)
+    var session = 0
+    var surveying = false
+    var surveyAgain = false
+    var refreshTask: Task<Void, Never>?
+    var launchObserver: NSObjectProtocol?
+    var note: String?
+    var noteDetails: [String] = []
+    var loggedSurvey: String?
+    let logSurvey: @Sendable (String) -> Void
+
+    init(
+        silencedApps: @escaping SilencedApps,
+        source: any SystemAudioSource = ScreenCaptureAudioSource(),
+        windowEvents: (any WindowEventWatch)? = nil,
+        runningBundleIDs: @escaping @Sendable () -> [String] = {
+            NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        },
+        clock: @escaping @Sendable () -> Date = { Date() },
+        refreshInterval: Duration? = .seconds(2),
+        deadline: SurveyDeadline = SurveyDeadline(),
+        logSurvey: @escaping @Sendable (String) -> Void = {
+            AudioLog.logger.log("\($0, privacy: .public)")
+        }
+    ) {
+        self.logSurvey = logSurvey
+        self.silencedApps = silencedApps
+        self.source = source
+        self.runningBundleIDs = runningBundleIDs
+        self.clock = clock
+        self.refreshInterval = refreshInterval
+        self.windowEvents = windowEvents
+        self.deadline = deadline
+    }
+
+    func statusNote() -> String? {
+        lock.withLock { note }
+    }
+
+    func statusDetails() -> [String] {
+        lock.withLock { noteDetails }
+    }
+
+    func permission() -> AudioPermission {
+        source.permission()
+    }
+
+    func start(
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        await stop()
+        let surveyedAt = clock()
+        let (filter, note) = try await surveyedFilter().get()
+        let current = lock.withLock {
+            session += 1
+            self.note = note.text
+            noteDetails = note.details
+            self.onSamples = onSamples
+            self.filter = filter
+            held = HeldSystemAudio(keptFrom: surveyedAt)
+            windowEventTimes = []
+            return session
+        }
+        remember(note)
+        do {
+            try await source.start(
+                filter: filter,
+                onSamples: { [weak self] in self?.received($0, session: current) },
+                onStop: onStop
+            )
+        } catch {
+            lock.withLock {
+                self.onSamples = nil
+                self.filter = nil
+            }
+            throw error
+        }
+        Self.log(filter)
+        windowEvents?.start { [weak self] in self?.windowChanged(session: current) }
+        startRefreshing()
+    }
+
+    func stop() async {
+        let (refresh, observer) = lock.withLock {
+            defer {
+                session += 1
+                onSamples = nil
+                filter = nil
+                held.dropAll()
+                refreshTask = nil
+                launchObserver = nil
+            }
+            return (refreshTask, launchObserver)
+        }
+        refresh?.cancel()
+        windowEvents?.stop()
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        await source.stop()
+    }
+
+    func discardHeld() {
+        lock.withLock { held.dropAll() }
+    }
+
+    var heldSeconds: TimeInterval {
+        lock.withLock { held.heldSeconds }
+    }
+
+    private func windowChanged(session current: Int) {
+        let surveys = lock.withLock {
+            guard current == session else { return false }
+            windowEventTimes.append(clock())
+            return refreshInterval != nil
+        }
+        if surveys {
+            Task { await refreshFilter() }
+        }
+    }
+
+    private func received(_ piece: AudioSamples, session current: Int) {
+        lock.withLock {
+            guard current == session, let filter, filter != .hearingNothing else { return }
+            held.hold(piece)
+        }
+    }
+}

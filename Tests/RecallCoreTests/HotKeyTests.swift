@@ -1,0 +1,59 @@
+import Foundation
+import RecallCore
+import Testing
+
+@Test func hotKeyTextIsReadWithAnyCaseAndSpaces() throws {
+    let combo = try #require(HotKeyCombo(parsing: " Ctrl + Option + CMD + r "))
+    #expect(combo.key == "R")
+    #expect(combo.control && combo.option && combo.command && !combo.shift)
+    #expect(combo.keyCode == 0x0F)
+    #expect(combo.symbols == "⌃⌥⌘R")
+    #expect(combo.text == "ctrl+opt+cmd+R")
+}
+
+@Test func hotKeysNeedAModifierAndOneLetterOrDigit() {
+    #expect(HotKeyCombo(parsing: "R") == nil)
+    #expect(HotKeyCombo(parsing: "shift+R") == nil)
+    #expect(HotKeyCombo(parsing: "ctrl+F13") == nil)
+    #expect(HotKeyCombo(parsing: "hyper+R") == nil)
+    #expect(HotKeyCombo(parsing: "") == nil)
+    #expect(HotKeyCombo(parsing: "cmd+shift+5")?.keyCode == 0x17)
+}
+
+@Test func hotKeySettingsUseTheDefaultsAndAnEmptyStringTurnsOneOff() {
+    let defaults = HotKeySettings()
+    #expect(defaults.pauseCombo?.text == "ctrl+opt+cmd+R")
+    #expect(defaults.callModeCombo?.text == "ctrl+opt+cmd+C")
+    let off = HotKeySettings(pause: "", callMode: "ctrl+shift+K")
+    #expect(off.pauseCombo == nil)
+    #expect(off.callModeCombo?.symbols == "⌃⇧K")
+}
+
+@Test func configFileHotKeysAreCheckedLikeOtherSettings() throws {
+    let good = Data(#"{"hotKeys": {"pause": "ctrl+opt+P"}}"#.utf8)
+    let config = try UserSettings.decode(from: good).applied(to: RecallConfig())
+    #expect(config.hotKeys.pauseCombo?.text == "ctrl+opt+P")
+    #expect(config.hotKeys.callModeCombo?.text == "ctrl+opt+cmd+C")
+
+    let misspelled = Data(#"{"hotKeys": {"paused": "ctrl+opt+P"}}"#.utf8)
+    #expect(
+        throws: UserSettingsError.unknownKeys(
+            ["hotKeys.paused"],
+            allowed: ["hotKeys.pause", "hotKeys.callMode"]
+        )
+    ) {
+        try UserSettings.decode(from: misspelled)
+    }
+
+    let unreadable = Data(#"{"hotKeys": {"pause": "R"}}"#.utf8)
+    #expect(throws: UserSettingsError.invalidHotKey(key: "hotKeys.pause", value: "R")) {
+        try UserSettings.decode(from: unreadable).applied(to: RecallConfig())
+    }
+
+    let same = Data(#"{"hotKeys": {"pause": "cmd+opt+ctrl+C"}}"#.utf8)
+    #expect(
+        throws: UserSettingsError.invalidHotKey(key: "hotKeys.callMode", value: "ctrl+opt+cmd+C")
+    ) {
+        try UserSettings.decode(from: same).applied(to: RecallConfig())
+    }
+}

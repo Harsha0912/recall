@@ -4,38 +4,54 @@ import RecallCore
 import RecallScreen
 import RecallStorage
 
-/// The capture sources the app runs, started together and stopped together,
-/// all following the switches in `RecordingControl`.
-///
-/// The app builds the list with `standard(context:screenText:)`. Audio and
-/// the visual record are already in it as placeholders, so the work that
-/// builds them changes `AudioRecorder` and `FrameRecorder` in their own
-/// modules and never this list.
 public actor LiveSources {
     public nonisolated let sources: [any CaptureSource]
     private var observation: RecordingObservation?
     private var failures: [String: String] = [:]
+    private var lastWork: Task<Void, Never>?
+    private var handledDiscardRequest: Date?
+    private let onDiscard: @Sendable (Date) -> Void
 
-    public init(sources: [any CaptureSource]) {
+    public init(
+        sources: [any CaptureSource],
+        onDiscard: @escaping @Sendable (Date) -> Void = { _ in }
+    ) {
         self.sources = sources
+        self.onDiscard = onDiscard
     }
 
-    /// Screen text, audio and the visual record, in that order.
     public static func standard(
         context: CaptureContext,
         screenText: ScreenTextSource
     ) -> [any CaptureSource] {
-        [screenText, AudioRecorder(context: context), FrameRecorder(context: context)]
+        let transcription = TranscribingChunkHandler(context: context)
+        return [
+            screenText,
+            AudioRecorder(
+                context: context,
+                chunkHandler: transcription,
+                silencedApps: { [exclusions = context.config.exclusions] in
+                    await SystemAudioPrivacy.silence(exclusions: exclusions)
+                },
+                windowEvents: BrowserWindowEvents(),
+                watchesSleep: false
+            ),
+            FrameRecorder(context: context),
+            TranscriptionStatusSource(handler: transcription, database: context.database),
+        ]
     }
 
-    /// Hands every source the current switches, starts each one, then
-    /// follows changes to `control.json` until `stop()`.
-    ///
-    /// A source that fails to start is remembered in `statusLines()` and the
-    /// rest still start, so a missing microphone permission cannot stop
-    /// screen text capture.
     public func start(control: RecordingControl) async {
+        await inOrder { await self.startNow(control: control) }
+    }
+
+    private func startNow(control: RecordingControl) async {
+        observation?.cancel()
+        observation = control.observe { [weak self] _ in
+            Task { await self?.follow(control) }
+        }
         let state = control.currentOrPaused()
+        handledDiscardRequest = state.discardBuffersRequestedAt
         for source in sources {
             await source.apply(state)
             do {
@@ -45,22 +61,59 @@ public actor LiveSources {
                 failures[source.name] = "\(error)"
             }
         }
-        // Each change re-reads the file, so two quick changes can never be
-        // applied in the wrong order.
-        observation = control.observe { [weak self] _ in
-            Task { await self?.apply(control.currentOrPaused()) }
+    }
+
+    func follow(_ control: RecordingControl) async {
+        await inOrder {
+            let state = control.currentOrPaused()
+            await self.applyNow(state)
+            await self.discardIfAsked(state)
         }
     }
 
-    /// Hands every source new switches.
+    private func discardIfAsked(_ state: RecordingState) async {
+        guard let request = state.discardBuffersRequestedAt, request != handledDiscardRequest
+        else { return }
+        handledDiscardRequest = request
+        await discardNow()
+        onDiscard(request)
+    }
+
+    public func discardBuffered() async {
+        await inOrder { await self.discardNow() }
+    }
+
+    private func discardNow() async {
+        for source in sources {
+            await source.discardBuffered()
+        }
+    }
+
     public func apply(_ state: RecordingState) async {
+        await inOrder { await self.applyNow(state) }
+    }
+
+    private func applyNow(_ state: RecordingState) async {
         for source in sources {
             await source.apply(state)
         }
     }
 
-    /// Stops following `control.json` and stops every source, last first.
+    private func inOrder(_ work: @escaping @Sendable () async -> Void) async {
+        let previous = lastWork
+        let current = Task {
+            await previous?.value
+            await work()
+        }
+        lastWork = current
+        await current.value
+    }
+
     public func stop() async {
+        await inOrder { await self.stopNow() }
+    }
+
+    private func stopNow() async {
         observation?.cancel()
         observation = nil
         for source in sources.reversed() {
@@ -68,7 +121,6 @@ public actor LiveSources {
         }
     }
 
-    /// One "Name: status" line per source, for the menu and `recall status`.
     public func statusLines() async -> [String] {
         var lines: [String] = []
         for source in sources {
@@ -76,6 +128,7 @@ public actor LiveSources {
                 lines.append("\(source.name): failed to start: \(failure)")
             } else {
                 lines.append("\(source.name): \(await source.statusLine())")
+                lines += await source.statusDetails().map { "  " + $0 }
             }
         }
         return lines
