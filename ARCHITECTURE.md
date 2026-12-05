@@ -579,3 +579,27 @@ The code has no comments. These are the facts the comments held that names and t
 ## Media that waits for its row
 
 `SegmentSaver` and `AudioSegmentSaver` write the media file first and insert its row after. When the insert stays busy through `BusyRetry`, `PendingMediaRows.keep` writes the row, encrypted, to `.<id>.row` beside the file. `MediaSweep` skips a file that has a `.row` beside it, and a `.row` whose file still exists. Given a `LazyMediaFiles`, the sweep first calls `PendingMediaRows.recover`, which inserts each intact file's row and logs a damaged or missing one in `media-lost.log`. `LiveCapture` and both retention callers pass one. `StorageNotes` turns the waiting count, the loss log and the purge marker into `recall status` lines.
+
+## Held frames and the Accessibility title
+
+The visual record's frame path has one more step since the private window fix (DECISIONS.md, "Private browser windows are judged by their Accessibility title").
+
+```
+ DisplayStream frame
+        |
+        v
+ CaptureGate (window list now vs the plan)  -- refuses --> asks for a survey
+        |
+        v
+ HeldFrames / FrameHold (a copy, waits in memory)
+        |   released by a survey that started after the frame was captured
+        |   dropped by a survey that leaves out a new window, a window event,
+        |   a failed filter update, stop, or the 10 s / 256 MB cap
+        v
+ FrameRecorder (front window check, FrameKeeper, OpenSegment)
+```
+
+- `ScreenCaptureFrameSource.refreshOnce()` stamps the time before it asks ScreenCaptureKit for the windows, builds the plan, applies a changed filter to every display, and only then tells `HeldFrames` what the survey found: when it started, when the filter was applied, and whether the new plan leaves out a window the old one did not (`CaptureFilterPlan.tightens(from:)`). The frames it releases go to `FrameRecorder` in capture order.
+- `BrowserWindowEvents` runs once for the video too. A window-created event or a browser launch marks the held frames from 1 second before it and asks for a survey.
+- `CaptureFilterPlan.make` takes `BrowserWindowReads`, not a list of addresses. `BrowserVideoRead` decides each browser window: cleared, or left out with an `AudioDoubt` for the status. `CaptureFilterPlan.videoDoubts` holds the on-screen ones, and `leftOutNote` turns them into the visual record's status text through `FrameSource.leftOutNote()`.
+- `BrowserWindowReads.accessibilityTitles` carries the Accessibility title of each matched window, and `titlePrivacy(of:exclusions:)` says private, not private or unknown. `BrowserWindowAddresses.titleMatches` pairs an Accessibility title with a window list title.
