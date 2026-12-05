@@ -1,0 +1,226 @@
+import Foundation
+import RecallCore
+
+public struct PendingFrame: Codable, Equatable, Sendable {
+    public var capturedAt: Date
+    public var offsetMilliseconds: Int
+
+    public init(capturedAt: Date, offsetMilliseconds: Int) {
+        self.capturedAt = capturedAt
+        self.offsetMilliseconds = offsetMilliseconds
+    }
+}
+
+public enum MediaRow: Codable, Equatable, Sendable {
+    case audio(AudioSegment)
+    case video(VideoSegment, frames: [PendingFrame])
+
+    var file: String {
+        switch self {
+        case .audio(let segment): segment.file
+        case .video(let segment, _): segment.file
+        }
+    }
+
+    var bytes: Int {
+        switch self {
+        case .audio(let segment): segment.bytes
+        case .video(let segment, _): segment.bytes
+        }
+    }
+}
+
+public struct MediaRecoveryReport: Equatable, Sendable {
+    public var recovered = 0
+    public var lost = 0
+    public var errors: [String] = []
+
+    public init(recovered: Int = 0, lost: Int = 0, errors: [String] = []) {
+        self.recovered = recovered
+        self.lost = lost
+        self.errors = errors
+    }
+}
+
+public enum PendingMediaRows {
+    public static let momentLinkAllowance: TimeInterval = 2
+    static let suffix = ".row"
+
+    public static func keep(_ row: MediaRow, in files: EncryptedFileStore) throws {
+        let data = try JSONEncoder().encode(row)
+        try files.write(data, at: sidecarPath(for: row.file))
+    }
+
+    public static func keepOrRecordLoss(_ row: MediaRow, in files: EncryptedFileStore) {
+        do {
+            try keep(row, in: files)
+        } catch {
+            MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
+        }
+    }
+
+    public static func recover(
+        into database: RecallDatabase,
+        files: EncryptedFileStore,
+        busyRetry: BusyRetry = .standard,
+        now: Date = Date()
+    ) -> MediaRecoveryReport {
+        var report = MediaRecoveryReport()
+        for sidecar in sidecars(in: files.folder) {
+            recover(sidecar, into: database, files: files, busyRetry: busyRetry, &report)
+        }
+        if report.lost > 0 {
+            MediaLossLog(dataDirectory: files.folder.dataDirectory).record(report.lost, at: now)
+        }
+        return report
+    }
+
+    public static func count(in folder: MediaFolder) -> Int {
+        sidecars(in: folder).count
+    }
+
+    public static func discard(in folder: MediaFolder, writtenSince start: Date) -> Int {
+        let paths = MediaSweep.files(under: folder.root)
+        var removed = 0
+        for sidecar in paths where isSidecar(sidecar) {
+            let directory = (sidecar as NSString).deletingLastPathComponent
+            let prefix = directory.isEmpty ? "" : directory + "/"
+            let media = prefix + mediaName(forSidecar: sidecar)
+            let siblings = paths.filter { $0.hasPrefix(media) && !isSidecar($0) }
+            let urls = siblings.map { folder.root.appendingPathComponent($0) }
+            guard urls.contains(where: { (modified($0) ?? .distantFuture) >= start }) else {
+                continue
+            }
+            for url in urls + [folder.root.appendingPathComponent(sidecar)]
+            where (try? FileManager.default.removeItem(at: url)) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
+
+    private static func modified(_ url: URL) -> Date? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return attributes?[.modificationDate] as? Date
+    }
+
+    static func sidecarPath(for file: String) -> String {
+        let folder = (file as NSString).deletingLastPathComponent
+        let name = (file as NSString).lastPathComponent
+        let id = name.split(separator: ".").first.map(String.init) ?? name
+        return "\(folder)/.\(id)\(suffix)"
+    }
+
+    static func isSidecar(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        return name.hasPrefix(".") && name.hasSuffix(suffix) && !name.hasSuffix(".partial")
+    }
+
+    static func mediaName(forSidecar path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return String(name.dropFirst().dropLast(suffix.count)) + "."
+    }
+
+    private static func sidecars(in folder: MediaFolder) -> [String] {
+        MediaSweep.files(under: folder.root).filter(isSidecar).sorted().map {
+            "\(MediaFolder.folderName)/\($0)"
+        }
+    }
+
+    private static func recover(
+        _ sidecar: String,
+        into database: RecallDatabase,
+        files: EncryptedFileStore,
+        busyRetry: BusyRetry,
+        _ report: inout MediaRecoveryReport
+    ) {
+        guard let row = try? JSONDecoder().decode(MediaRow.self, from: files.read(sidecar)),
+            sidecarPath(for: row.file) == sidecar, isIntact(row, in: files)
+        else {
+            report.lost += 1
+            try? files.delete(sidecar)
+            return
+        }
+        do {
+            if try !database.mediaFilePaths().contains(row.file) {
+                try busyRetry.run { try database.insert(row) }
+            }
+            try files.delete(sidecar)
+            report.recovered += 1
+        } catch {
+            report.errors.append("\(row.file): \(error)")
+        }
+    }
+
+    private static func isIntact(_ row: MediaRow, in files: EncryptedFileStore) -> Bool {
+        guard let url = try? files.folder.url(for: row.file),
+            (try? EncryptedFileStore.size(of: url)) == row.bytes
+        else { return false }
+        return (try? files.forEachChunk(of: row.file) { _ in }) != nil
+    }
+}
+
+extension RecallDatabase {
+    @discardableResult
+    public func insert(_ row: MediaRow) throws -> MediaRow {
+        switch row {
+        case .audio(let segment):
+            return .audio(try audioSegments.insert(segment))
+        case .video(let segment, let frames):
+            return .video(try insertVideo(segment, frames: frames), frames: frames)
+        }
+    }
+
+    public func insertVideo(_ segment: VideoSegment, frames: [PendingFrame]) throws
+        -> VideoSegment
+    {
+        try inTransaction {
+            let saved = try video.insertSegment(segment)
+            guard let segmentID = saved.id else { return saved }
+            for frame in frames {
+                let linkTime = frame.capturedAt.addingTimeInterval(
+                    PendingMediaRows.momentLinkAllowance
+                )
+                try video.insertFrame(
+                    FrameRecord(
+                        capturedAt: frame.capturedAt,
+                        displayID: saved.displayID,
+                        videoSegmentID: segmentID,
+                        offsetMilliseconds: frame.offsetMilliseconds,
+                        momentRowID: try moments.rowID(atOrBefore: linkTime)
+                    )
+                )
+            }
+            return saved
+        }
+    }
+}
+
+public struct MediaLossLog: Sendable {
+    public let url: URL
+
+    public init(dataDirectory: URL) {
+        url = dataDirectory.appendingPathComponent("media-lost.log")
+    }
+
+    public func record(_ count: Int, at date: Date) {
+        let line = (0..<count).map { _ in date.ISO8601Format() }.joined(separator: "\n") + "\n"
+        let data = Data(line.utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            FileManager.default.createFile(
+                atPath: url.path,
+                contents: data,
+                attributes: [.posixPermissions: 0o600]
+            )
+        }
+    }
+
+    public func entries() -> [Date] {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap { try? Date(String($0), strategy: .iso8601) }
+    }
+}

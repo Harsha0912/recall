@@ -15,8 +15,11 @@ public enum SecretChecks {
         if (3...6).contains(first) {
             return true
         }
-        let prefix = digits.prefix(4).reduce(0) { $0 * 10 + $1 }
-        return first == 2 && (2221...2720).contains(prefix)
+        let firstTwo = digits.prefix(2).reduce(0) { $0 * 10 + $1 }
+        let firstFour = digits.prefix(4).reduce(0) { $0 * 10 + $1 }
+        return (81...82).contains(firstTwo)
+            || (2200...2204).contains(firstFour)
+            || (2221...2720).contains(firstFour)
     }
 
     public static func passesLuhn(_ digits: [Int]) -> Bool {

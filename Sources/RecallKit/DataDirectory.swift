@@ -8,11 +8,17 @@ public enum DataDirectory {
         flag: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        let chosen = flag ?? environment[environmentKey]
-        guard let chosen, !chosen.isEmpty else {
+        guard let chosen = nonBlank(flag) ?? nonBlank(environment[environmentKey]) else {
             return RecallConfig.defaultDataDirectory
         }
         let expanded = NSString(string: chosen).expandingTildeInPath
         return URL(fileURLWithPath: expanded, isDirectory: true)
+    }
+
+    private static func nonBlank(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return value
     }
 }

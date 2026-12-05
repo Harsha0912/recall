@@ -102,3 +102,14 @@ private final class FakeClock {
         return current
     }
 }
+
+@Test func readsEachRoleOnceBecauseEveryReadIsACallIntoTheApp() {
+    let heading = FakeNode(role: "AXHeading", title: "Inbox")
+    let text = FakeNode.text("Lunch on Friday?")
+    let field = FakeNode(role: "AXTextField", value: "Sounds good")
+    let window = FakeNode.group([heading, text, field])
+
+    _ = TextWalker(limits: roomyLimits).collectText(from: window)
+
+    #expect([window, heading, text, field].map(\.roleReads) == [1, 1, 1, 1])
+}

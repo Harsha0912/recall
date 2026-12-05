@@ -85,7 +85,8 @@ private let window = ScreenWindow(
             [FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://a.com")]
         }
     )
-    #expect(otherSpace == BrowserWindowReads())
+    #expect(otherSpace.addresses.isEmpty && otherSpace.unreadable.isEmpty)
+    #expect(otherSpace.facts[8]?.walk == nil)
 }
 
 @Test func aMatchedWindowWithNoAddressAndAWindowPastTheBudgetAreUnreadable() {
@@ -169,4 +170,71 @@ private struct FakeTitledWindow: WindowAddressSource {
     )
     #expect(reads.addresses.isEmpty)
     #expect(reads.unreadable == [7, 8])
+}
+
+@Test func aTitleThatChangedToAnUnlistedTwinsTitleDoesNotLendItsAddress() {
+    let blockedOnAnotherSpace = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Bank",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, blockedOnAnotherSpace],
+        inTime: { true },
+        candidates: { _ in
+            [FakeTitledWindow(frame: window.frame, title: "Bank", url: "https://docs.com")]
+        }
+    )
+    #expect(reads.addresses.isEmpty)
+    #expect(reads.unreadable == [7, 8])
+}
+
+@Test func anUnlistedTwinOnAnotherSpaceIsLeftToItsTitleWhenTitlesPairOneToOne() {
+    let otherSpace = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Mail",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, otherSpace],
+        inTime: { true },
+        candidates: { _ in
+            [FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://docs.com")]
+        }
+    )
+    #expect(reads.addresses == [7: "https://docs.com"])
+    #expect(reads.unreadable.isEmpty)
+}
+
+@Test func fewerListedWindowsWithARepeatedTitleAreUnreadable() {
+    let thirdWindow = ScreenWindow(
+        windowID: 9,
+        processID: 12,
+        title: "Mail",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let otherSpace = ScreenWindow(
+        windowID: 8,
+        processID: 12,
+        title: "Mail",
+        frame: window.frame,
+        isOnScreen: false
+    )
+    let reads = BrowserWindowAddresses.reads(
+        windows: [window, otherSpace, thirdWindow],
+        inTime: { true },
+        candidates: { _ in
+            [
+                FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://docs.com"),
+                FakeTitledWindow(frame: window.frame, title: "Mail", url: "https://mail.com"),
+            ]
+        }
+    )
+    #expect(reads.addresses.isEmpty)
+    #expect(reads.unreadable == [7, 8, 9])
 }

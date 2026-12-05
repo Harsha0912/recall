@@ -55,3 +55,18 @@ private actor SwitchRecorder: CaptureSource {
 
     #expect(await recorder.applied.map(\.paused) == [true])
 }
+
+private actor DetailedSource: CaptureSource {
+    nonisolated let name = "Detailed"
+
+    func start() async throws {}
+    func stop() async {}
+    func apply(_ state: RecordingState) async {}
+    func statusLine() async -> String { "silenced" }
+    func statusDetails() async -> [String] { ["Browser: 1 window in doubt"] }
+}
+
+@Test func theAwayWrapperPassesOnItsSourcesStatusDetails() async {
+    let source = AwayAwareSource(wrapping: DetailedSource(), gate: AwayGate())
+    #expect(await source.statusDetails() == ["Browser: 1 window in doubt"])
+}

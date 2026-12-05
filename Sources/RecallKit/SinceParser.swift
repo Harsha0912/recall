@@ -27,7 +27,9 @@ public enum SinceParser {
         return now.addingTimeInterval(-amount * seconds)
     }
 
-    private static func calendarDate(from input: String, _ calendar: Calendar) -> Date? {
+    private static func calendarDate(from input: String, _ systemCalendar: Calendar) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = systemCalendar.timeZone
         let parts = input.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
             let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])

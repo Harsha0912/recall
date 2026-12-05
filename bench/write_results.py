@@ -1,7 +1,7 @@
 """Join the speech-to-text and diarization tables into results/RESULTS.md.
 
 Usage:
-  uv run python write_results.py
+  uv run python write_results.py [results dir]   # default results/
 
 run_all.sh calls this last. It reads results/asr.md and
 results/diarization.md, which run_asr.sh and run_diarization.sh write, and
@@ -11,12 +11,13 @@ run" instead of failing, so a half-finished run still gives a useful file.
 """
 
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from conditions import describe
 
-RESULTS_DIR = Path(__file__).parent / "results"
+RESULTS_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "results"
 
 HOW_TO_READ = """\
 ## How to read this
