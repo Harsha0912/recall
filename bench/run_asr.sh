@@ -4,7 +4,8 @@
 # Usage:
 #   ./run_asr.sh                    every engine on both 10 minute clips, then
 #                                   the chunked (live-like) test
-#   ./run_asr.sh --smoke            60 second clip, smallest model of each engine
+#   ./run_asr.sh --smoke            the four "in smoke run" engines on the 60
+#                                   second clip, written to results/smoke/
 #   ./run_asr.sh --engines a,b      only the engines with these ids
 #   ./run_asr.sh --list             print the engine ids and stop
 #
@@ -48,11 +49,13 @@ done
 # clearly). The smoke run uses the 60 second AMI clip only.
 if [[ "$mode" == "smoke" ]]; then
   clips=(ami_60s)
+  results_dir="$bench_dir/results/smoke"
 else
   clips=(ami_10min librispeech_10min)
+  results_dir="$bench_dir/results"
 fi
 clips_dir="$bench_dir/.cache/clips"
-asr_dir="$bench_dir/results/asr"
+asr_dir="$results_dir/asr"
 
 # The chunked (live-like) test, full run only. One line per engine:
 # engine id | chunkings to run. "builtin" is FluidAudio's own streaming mode.
