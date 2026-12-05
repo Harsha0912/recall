@@ -1314,7 +1314,7 @@ The meaning index chunks a moment with the same block rule (target 60% of the mo
 | Chunks sent to the embedding model | 5,053 | 1,474 |
 | Keyword search results, 16 queries | | identical |
 
-The keyword index is now the biggest part (1.9 MB of 5.1 MB), then shared vectors (1.2 MB) and blocks (0.6 MB). Write time for the 1,800 captures, which includes redaction and change detection, went from 18.4 s to 10.8 s on this Mac; fewer bytes means fewer pages written.
+The keyword index is now the biggest part (1.9 MB of 5.1 MB), then shared vectors (1.2 MB) and blocks (0.6 MB). Write time for the 1,800 captures, which includes redaction and change detection, measured three times each on this Mac while other builds ran: before 9.5, 18.4 and 27.5 s, after 9.7, 10.0 and 10.8 s. The fastest runs differ by 2%, and the slow outliers were all on the old code, so the write path is no slower. Each insert does a few more statements (one lookup per block), and writes fewer pages.
 
 The migration is number 5 (`Schema.sharedText`, `user_version` 5). It adds tables, a view, triggers, the `vector_id` column and rebuilds `moments_fts` against the view. It rewrites no stored text: moments saved before it keep their text in `moments.text`, and the view returns `moments.text || blocks`, so old and new moments live in one table. `versionFourFileUpgradesInPlaceAndOldAndNewMomentsLiveTogether` builds a version 4 file with the old migrations and opens it.
 
