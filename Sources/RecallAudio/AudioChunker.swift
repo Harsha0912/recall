@@ -79,6 +79,7 @@ public struct AudioChunker: Sendable {
 
     private mutating func take(_ frame: [Float], at date: Date) -> AudioChunk? {
         var chunk = open ?? OpenChunk(startedAt: date)
+        open = nil
         chunk.samples.append(contentsOf: frame)
         chunk.loudestFrame = max(chunk.loudestFrame, frame.decibels)
         chunk.quietFramesAtEnd = detector.isSpeech(frame) ? 0 : chunk.quietFramesAtEnd + 1

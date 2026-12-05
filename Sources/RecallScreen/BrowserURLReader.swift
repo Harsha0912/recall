@@ -75,23 +75,24 @@ public struct BrowserURLReader: Sendable {
         }
         var walker = PageWalker<Node>(root: window, deadline: now() + maxDuration)
         while let (node, inToolbar) = walker.next(within: maxNodes, now: now) {
-            if node.isSecureTextField {
+            let role = node.role
+            if node.isSecureTextField(role: role) {
                 continue
             }
-            if node.role == AccessibilityRole.webArea {
+            if role == AccessibilityRole.webArea {
                 if let address = webAddress(node.url) {
                     return PageWalk(page: .address(address), foundAddressField: walker.bar != nil)
                 }
                 walker.sawPage(isInternal: isInternal(node.url), source: isSource(node.url))
             }
-            if walker.isInterface, node.role == AccessibilityRole.textField {
+            if walker.isInterface, role == AccessibilityRole.textField {
                 if walker.bar == nil && Self.addressBarLabels.contains(node.label ?? "") {
                     walker.bar = node
                 } else if inToolbar {
                     walker.toolbarFields.append(node)
                 }
             }
-            walker.enqueue(children: node.children, of: node, inToolbar: inToolbar)
+            walker.enqueue(children: node.children, role: role, inToolbar: inToolbar)
         }
         return finish(walker)
     }
@@ -253,12 +254,12 @@ struct PageWalker<Node: AccessibilityNode> {
         sawSourcePage = sawSourcePage || source
     }
 
-    mutating func enqueue(children: [Node], of node: Node, inToolbar: Bool) {
-        guard isInterface, node.role != AccessibilityRole.webArea else {
+    mutating func enqueue(children: [Node], role: String?, inToolbar: Bool) {
+        guard isInterface, role != AccessibilityRole.webArea else {
             content.append(contentsOf: children)
             return
         }
-        let toolbar = inToolbar || node.role == AccessibilityRole.toolbar
+        let toolbar = inToolbar || role == AccessibilityRole.toolbar
         interface.append(contentsOf: children.map { ($0, toolbar) })
     }
 }

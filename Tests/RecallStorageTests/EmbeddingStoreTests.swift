@@ -190,3 +190,53 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
     #expect(try owners(VectorFilter(since: Date(timeIntervalSince1970: 1_500))) == ["b"])
     #expect(try owners(VectorFilter(until: Date(timeIntervalSince1970: 1_500))) == ["a"])
 }
+
+@Test func pendingMomentsSkipUnsettledRowsAndKeepNewestFirst() throws {
+    let database = try TempDatabase().openDatabase()
+    let cutoff = Date(timeIntervalSince1970: 1_800_000_100)
+    for offset in 0..<5 {
+        try database.moments.insert(
+            makeMoment("settled \(offset)", at: 1_800_000_000 + Double(offset))
+        )
+    }
+    for offset in 0..<20 {
+        try database.moments.insert(
+            makeMoment("fresh \(offset)", at: 1_800_000_200 + Double(offset))
+        )
+    }
+    var grown = makeMoment("grown", at: 1_799_999_000)
+    try database.moments.insert(grown)
+    grown.updatedAt = Date(timeIntervalSince1970: 1_800_000_300)
+    try database.moments.update(grown)
+
+    let pending = try database.embeddings.pendingMoments(
+        model: model,
+        settledBefore: cutoff,
+        limit: 3
+    )
+
+    #expect(pending.map(\.moment.text) == ["settled 4", "settled 3", "settled 2"])
+}
+
+@Test func manyUnsettledRowsAboveASettledBacklogDoNotHideIt() throws {
+    let database = try TempDatabase().openDatabase()
+    let cutoff = Date(timeIntervalSince1970: 1_800_000_100)
+    for offset in 0..<4 {
+        try database.moments.insert(
+            makeMoment("settled \(offset)", at: 1_800_000_000 + Double(offset))
+        )
+    }
+    for offset in 0..<600 {
+        try database.moments.insert(
+            makeMoment("ahead \(offset)", at: 1_800_001_000 + Double(offset))
+        )
+    }
+
+    let pending = try database.embeddings.pendingMoments(
+        model: model,
+        settledBefore: cutoff,
+        limit: 3
+    )
+
+    #expect(pending.map(\.moment.text) == ["settled 3", "settled 2", "settled 1"])
+}
