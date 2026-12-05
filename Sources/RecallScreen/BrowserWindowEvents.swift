@@ -16,6 +16,7 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
     private var retries: [Int32: any BrowserWatchToken] = [:]
     private var browsers: (any BrowserWatchToken)?
     private var trustTimer: (any BrowserWatchToken)?
+    private var watchesWindows = false
 
     public init(host: any BrowserWatchHost = LiveBrowserWatchHost()) {
         self.host = host
@@ -36,6 +37,19 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
             self.onEvent = onEvent
             return session
         }
+        let observer = host.observeBrowsers(
+            launched: { [weak self] in self?.launched($0, session: current) },
+            quit: { [weak self] in self?.quit($0, session: current) }
+        )
+        let kept = lock.withLock {
+            guard current == session else { return false }
+            browsers = observer
+            return true
+        }
+        guard kept else {
+            observer.cancel()
+            return
+        }
         installWhenTrusted(session: current)
     }
 
@@ -48,6 +62,7 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
                 retries = [:]
                 browsers = nil
                 trustTimer = nil
+                watchesWindows = false
             }
             return Array(watched.values) + Array(retries.values)
                 + [browsers, trustTimer].compactMap { $0 }
@@ -70,28 +85,25 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
             if !kept { timer.cancel() }
             return
         }
-        let observer = host.observeBrowsers(
-            launched: { [weak self] in self?.launched($0, session: current) },
-            quit: { [weak self] in self?.quit($0, session: current) }
-        )
         let kept = lock.withLock {
             guard current == session else { return false }
             trustTimer = nil
-            browsers = observer
+            watchesWindows = true
             return true
         }
-        guard kept else {
-            observer.cancel()
-            return
-        }
+        guard kept else { return }
         for processID in host.runningBrowsers() {
             watch(processID, attempt: 0, session: current)
         }
     }
 
     private func launched(_ processID: Int32, session current: Int) {
-        guard let onEvent = lock.withLock({ current == session ? onEvent : nil }) else { return }
-        onEvent()
+        let (handler, watches) = lock.withLock { () -> ((@Sendable () -> Void)?, Bool) in
+            current == session ? (onEvent, watchesWindows) : (nil, false)
+        }
+        guard let handler else { return }
+        handler()
+        guard watches else { return }
         forget(processID, session: current)
         watch(processID, attempt: 0, session: current)
     }

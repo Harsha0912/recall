@@ -231,3 +231,21 @@ private final class EventCount: @unchecked Sendable {
     #expect(host.pendingDelays.isEmpty)
     events.stop()
 }
+
+@Test func aLaunchBeforeAccessibilityIsGrantedFiresAndIsWatchedOnceGranted() {
+    let host = FakeBrowserWatchHost(trusted: false)
+    let events = BrowserWindowEvents(host: host)
+    let count = EventCount()
+    events.start { count.add() }
+
+    host.launch(5)
+    #expect(count.value == 1)
+    #expect(host.attemptCount(5) == 0)
+
+    host.isTrusted = true
+    host.fireNextTimer()
+
+    #expect(events.watchedProcessIDs == [5])
+    #expect(host.attemptCount(5) == 1)
+    events.stop()
+}
