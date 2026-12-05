@@ -2,7 +2,7 @@ import Foundation
 
 public protocol DigestTextGenerator: Sendable {
     func prepare() async throws -> String
-    func generate(system: String, user: String, maxTokens: Int) async throws -> DigestGeneration
+    func generate(_ prompt: DigestPrompt) async throws -> DigestGeneration
 }
 
 public struct DigestWorker: Sendable {
@@ -36,11 +36,12 @@ public struct DigestWorker: Sendable {
         guard let user = request.user else {
             return .isReady(model: try await generator.prepare())
         }
-        let generation = try await generator.generate(
+        let prompt = DigestPrompt(
             system: request.system ?? "",
             user: user,
-            maxTokens: request.maxTokens ?? 512
+            maxTokens: request.maxTokens ?? 512,
+            grammar: request.grammar
         )
-        return .generated(generation)
+        return .generated(try await generator.generate(prompt))
     }
 }

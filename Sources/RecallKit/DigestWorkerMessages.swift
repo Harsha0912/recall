@@ -4,11 +4,17 @@ public struct DigestWorkerRequest: Codable, Equatable, Sendable {
     public var system: String?
     public var user: String?
     public var maxTokens: Int?
+    public var grammar: String?
 
     public static let prepare = DigestWorkerRequest()
 
-    public static func generate(system: String, user: String, maxTokens: Int) -> Self {
-        DigestWorkerRequest(system: system, user: user, maxTokens: maxTokens)
+    public static func generate(_ prompt: DigestPrompt) -> Self {
+        DigestWorkerRequest(
+            system: prompt.system,
+            user: prompt.user,
+            maxTokens: prompt.maxTokens,
+            grammar: prompt.grammar
+        )
     }
 }
 
@@ -19,6 +25,7 @@ public struct DigestGeneration: Codable, Equatable, Sendable {
     public var promptSeconds: Double
     public var generateSeconds: Double
     public var trimmedCharacters: Int
+    public var peakMemoryBytes: Int
 
     public init(
         text: String,
@@ -26,7 +33,8 @@ public struct DigestGeneration: Codable, Equatable, Sendable {
         generatedTokens: Int = 0,
         promptSeconds: Double = 0,
         generateSeconds: Double = 0,
-        trimmedCharacters: Int = 0
+        trimmedCharacters: Int = 0,
+        peakMemoryBytes: Int = 0
     ) {
         self.text = text
         self.promptTokens = promptTokens
@@ -34,6 +42,7 @@ public struct DigestGeneration: Codable, Equatable, Sendable {
         self.promptSeconds = promptSeconds
         self.generateSeconds = generateSeconds
         self.trimmedCharacters = trimmedCharacters
+        self.peakMemoryBytes = peakMemoryBytes
     }
 }
 

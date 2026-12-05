@@ -14,6 +14,7 @@ public enum LlamaError: Error, Equatable, CustomStringConvertible {
     case cannotLoadModel(String)
     case cannotCreateContext
     case cannotTokenize
+    case badGrammar
     case promptTooLong(tokens: Int, limit: Int)
     case decodeFailed(Int32)
 
@@ -22,6 +23,7 @@ public enum LlamaError: Error, Equatable, CustomStringConvertible {
         case .cannotLoadModel(let path): "llama.cpp could not load the model at \(path)."
         case .cannotCreateContext: "llama.cpp could not create a context for the model."
         case .cannotTokenize: "llama.cpp could not tokenize the prompt."
+        case .badGrammar: "llama.cpp could not read the output grammar."
         case .promptTooLong(let tokens, let limit):
             "The prompt has \(tokens) tokens, more than the \(limit) that fit."
         case .decodeFailed(let code): "llama.cpp failed to decode (code \(code))."
@@ -77,7 +79,12 @@ public final class LlamaGenerator: @unchecked Sendable {
             + "<|im_start|>assistant\n<think>\n\n</think>\n\n"
     }
 
-    public func generate(system: String, user: String, maxTokens: Int) throws -> LlamaOutput {
+    public func generate(
+        system: String,
+        user: String,
+        maxTokens: Int,
+        grammar: String?
+    ) throws -> LlamaOutput {
         let budget = contextTokens - maxTokens - 8
         var trimmed = user
         var tokens = try tokenize(Self.chatPrompt(system: system, user: trimmed))
@@ -94,7 +101,7 @@ public final class LlamaGenerator: @unchecked Sendable {
         try decode(tokens, from: 0)
         let promptSeconds = Date().timeIntervalSince(promptStart)
         let generateStart = Date()
-        let sampler = makeSampler()
+        let sampler = try makeSampler(grammar: grammar)
         defer { llama_sampler_free(sampler) }
         var bytes: [UInt8] = []
         var generated = 0
@@ -119,13 +126,22 @@ public final class LlamaGenerator: @unchecked Sendable {
         )
     }
 
-    private func makeSampler() -> UnsafeMutablePointer<llama_sampler> {
-        let chain = llama_sampler_chain_init(llama_sampler_chain_default_params())!
+    private func makeSampler(grammar: String?) throws -> UnsafeMutablePointer<llama_sampler> {
+        guard let chain = llama_sampler_chain_init(llama_sampler_chain_default_params()) else {
+            throw LlamaError.cannotCreateContext
+        }
+        if let grammar {
+            guard let rules = llama_sampler_init_grammar(vocab, grammar, "root") else {
+                llama_sampler_free(chain)
+                throw LlamaError.badGrammar
+            }
+            llama_sampler_chain_add(chain, rules)
+        }
+        llama_sampler_chain_add(chain, llama_sampler_init_top_k(20))
         llama_sampler_chain_add(
             chain,
-            llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 128, 1.1, 0, 0.3)
+            llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.05, 0, 0)
         )
-        llama_sampler_chain_add(chain, llama_sampler_init_top_k(20))
         llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.8, 1))
         llama_sampler_chain_add(chain, llama_sampler_init_temp(0.3))
         llama_sampler_chain_add(chain, llama_sampler_init_dist(42))
