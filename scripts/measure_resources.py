@@ -611,8 +611,6 @@ def sample_loop(target: dict | None, data_dir: Path, minutes: float, interval: f
     previous_time = started
     previous_ticks = mach_now()
     previous_tree = read_tree(root_pid) if root_pid else {}
-    if root_pid and previous_tree is None:
-        return "the app was gone before the first sample"
     previous_busy, previous_total = system_cpu_ticks()
     previous_own = own_cpu_seconds()
 
@@ -621,6 +619,9 @@ def sample_loop(target: dict | None, data_dir: Path, minutes: float, interval: f
         writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
         writer.writeheader()
         handle.flush()
+        # Return after the header, so the summary still has a file to read.
+        if root_pid and previous_tree is None:
+            return "the app was gone before the first sample"
         sample_number = 0
         try:
             while True:
@@ -669,7 +670,7 @@ def sample_loop(target: dict | None, data_dir: Path, minutes: float, interval: f
                 if battery["battery_discharge_w"] is not None:
                     row["battery_discharge_w"] = round(battery["battery_discharge_w"], 3)
                 for kind in ("total", "database", "audio", "video", "other"):
-                    row[f"disk_{kind}_mb"] = round(disk[kind] / 1024, 2)
+                    row[f"disk_{kind}_mb"] = round(disk[kind] * 1024 / 1e6, 2)
                 # Measured last, so it includes everything this sample cost.
                 own = own_cpu_seconds()
                 row["sampler_cpu_pct"] = round(100 * (own - previous_own) / seconds, 2)
