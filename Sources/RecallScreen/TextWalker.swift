@@ -38,10 +38,11 @@ public struct TextWalker {
         }
         state.nodeCount += 1
 
-        if node.isSecureTextField {
+        let role = node.role
+        if node.isSecureTextField(role: role) {
             return
         }
-        if let text = visibleText(of: node) {
+        if let text = visibleText(of: node, role: role) {
             add(text, to: &state)
         }
         for child in node.children {
@@ -49,8 +50,8 @@ public struct TextWalker {
         }
     }
 
-    private func visibleText<Node: AccessibilityNode>(of node: Node) -> String? {
-        switch node.role {
+    private func visibleText<Node: AccessibilityNode>(of node: Node, role: String?) -> String? {
+        switch role {
         case AccessibilityRole.staticText, AccessibilityRole.textField,
             AccessibilityRole.textArea, AccessibilityRole.comboBox:
             return node.value

@@ -15,26 +15,32 @@ extension EmbeddingStore {
         -> [PendingMoment]
     {
         try database.locked {
-            let statement = try database.prepare(
+            let unembedded = try database.prepare(
+                """
+                SELECT u.rowid FROM moments AS u
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM moment_embeddings AS e
+                    WHERE e.moment_rowid = u.rowid AND e.model IN (?1, ?2))
+                ORDER BY u.timestamp DESC
+                """
+            )
+            try unembedded.bind(model, at: 1)
+            try unembedded.bind(Self.failureModel(for: model), at: 2)
+            let settled = try database.prepare(
                 """
                 SELECT \(MomentStore.columns), m.rowid
                 FROM moments AS m
-                WHERE coalesce(m.updated_at, m.timestamp) < ?2
-                  AND NOT EXISTS (
-                      SELECT 1 FROM moment_embeddings AS e
-                      WHERE e.moment_rowid = m.rowid AND e.model IN (?1, ?4))
-                ORDER BY m.timestamp DESC
-                LIMIT ?3
+                WHERE m.rowid = ?1 AND coalesce(m.updated_at, m.timestamp) < ?2
                 """
             )
-            try statement.bind(model, at: 1)
-            try statement.bind(settledBefore, at: 2)
-            try statement.bind(limit, at: 3)
-            try statement.bind(Self.failureModel(for: model), at: 4)
+            try settled.bind(settledBefore, at: 2)
             var pending: [PendingMoment] = []
-            while try statement.step() {
-                let moment = try MomentStore.moment(from: statement)
-                pending.append(PendingMoment(rowID: statement.int64(at: 9), moment: moment))
+            while pending.count < limit, try unembedded.step() {
+                try settled.reset()
+                try settled.bind(unembedded.int64(at: 0), at: 1)
+                guard try settled.step() else { continue }
+                let moment = try MomentStore.moment(from: settled)
+                pending.append(PendingMoment(rowID: settled.int64(at: 9), moment: moment))
             }
             return pending
         }

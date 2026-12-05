@@ -73,6 +73,10 @@ final class Statement {
         try bind(value?.timeIntervalSince1970, at: position)
     }
 
+    func reset() throws {
+        try check(sqlite3_reset(handle))
+    }
+
     func step() throws -> Bool {
         let status = sqlite3_step(handle)
         switch status {
@@ -123,11 +127,6 @@ final class Statement {
 
     func optionalString(at column: Int32) -> String? {
         isNull(at: column) ? nil : string(at: column)
-    }
-
-    func reset() throws {
-        try check(sqlite3_reset(handle))
-        try check(sqlite3_clear_bindings(handle))
     }
 
     private func check(_ status: Int32) throws {

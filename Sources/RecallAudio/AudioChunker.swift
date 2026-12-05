@@ -88,6 +88,7 @@ public struct AudioChunker: Sendable {
             holdForPreRoll(frame, at: date)
             return nil
         }
+        open = nil
         chunk.samples.append(contentsOf: frame)
         chunk.loudestFrame = max(chunk.loudestFrame, frame.decibels)
         chunk.quietFramesAtEnd = speech ? 0 : chunk.quietFramesAtEnd + 1

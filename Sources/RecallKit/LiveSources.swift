@@ -30,8 +30,9 @@ public actor LiveSources {
             AudioRecorder(
                 context: context,
                 chunkHandler: transcription,
-                silencedApps: { [exclusions = context.config.exclusions] in
-                    await SystemAudioPrivacy.silence(exclusions: exclusions)
+                silencedApps: {
+                    [exclusions = context.config.exclusions, memory = BrowserAddressMemory()] in
+                    await SystemAudioPrivacy.silence(exclusions: exclusions, memory: memory)
                 },
                 windowEvents: BrowserWindowEvents(),
                 watchesSleep: false,
