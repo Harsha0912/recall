@@ -48,7 +48,7 @@ final class SessionWatcher: SystemStateSource {
         }
         tokens = []
         if let powerSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSource, .defaultMode)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSource, .commonModes)
             self.powerSource = nil
         }
         if notifier != 0 {
@@ -91,7 +91,7 @@ final class SessionWatcher: SystemStateSource {
         rootPort = IORegisterForSystemPower(context, &notifyPort, Self.powerCallback, &notifier)
         guard rootPort != 0, let notifyPort else { return false }
         let source = IONotificationPortGetRunLoopSource(notifyPort).takeUnretainedValue()
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         return true
     }
 
@@ -122,7 +122,7 @@ final class SessionWatcher: SystemStateSource {
             let source = IOPSNotificationCreateRunLoopSource(Self.powerSourceCallback, context)?
                 .takeRetainedValue()
         else { return }
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         powerSource = source
         onBattery = BatteryCheck.isOnBattery()
     }
