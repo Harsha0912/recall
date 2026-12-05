@@ -1274,9 +1274,9 @@ The integrated app measured 21.9% of one core over 3 minutes (the average of `ps
 
 Four changes came out of it, each small and with the same results as before:
 
-- `TextWalker` and `BrowserURLReader` read an element's role once. Every attribute read is a call into the other app, about 10 us of Recall's CPU and 200 us of wall time on this Mac. Reads per element fell from 3.9 to 3.0 on a 4,000 element tree.
-- `AudioChunker` gives up its stored chunk before appending, so Swift no longer copies the whole open chunk every 30 ms. 0.8 ms to 0.05 ms of CPU per second of audio.
-- `TranscriptionStatusSource` counts pending clips at most every 30 s. The count scans every audio segment and ran on every 2 s screen text tick: 7.8 ms at 20,000 segments.
-- `pendingMoments` finds unembedded rows from the time index and reads at most the newest 16 + 512 of them. With nothing pending it used to read every moment row through SQLCipher: 273 ms every 30 s at 20,000 moments, now 18 ms.
+- `TextWalker` and `BrowserURLReader` read an element's role once. Every attribute read is a call into the other app, about 10 us of Recall's CPU and 200 us of wall time on this Mac. Text walk reads per element fell from 3.9 to 3.0 on a 4,000 element tree. The address walk reads the browser's own interface before page content and used to read the role up to five times per element (three checks in the walk, two more when it sorts the children into the interface or the content queue). Now it reads it once and hands it on: 4.1 to 3.0 reads per element when the page gives no address and the walk runs to its 2,000 element cap, 6.8 to 3.1 when it stops at the page address. The node and time caps are unchanged.
+- `AudioChunker` gives up its stored chunk before appending, so Swift no longer copies the whole open chunk every 30 ms. 0.7 ms to 0.07 ms of CPU per second of audio.
+- `TranscriptionStatusSource` counts pending clips at most every 30 s. The count scans every audio segment and ran on every 2 s screen text tick: 7 ms at 20,000 segments.
+- `pendingMoments` finds unembedded rows from the time index and reads at most the newest 16 + 512 of them. With nothing pending it used to read every moment row through SQLCipher: 333 ms every 30 s at 20,000 moments, now 18 ms.
 
 The bigger costs are Accessibility walks every 2 s whether or not the window changed, browser address walks for every browser window in each 2 s survey (twice in call mode), `SCShareableContent` surveys, and the speech models. Changing those changes what gets captured, so they wait for a profiled run of the real app.
