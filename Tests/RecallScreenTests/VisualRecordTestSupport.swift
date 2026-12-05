@@ -117,6 +117,10 @@ final class FakeFrontWindow: FrontWindowCheck, @unchecked Sendable {
         defer { lock.unlock() }
         return reason
     }
+
+    func frontAppName() -> String? {
+        "Google Chrome"
+    }
 }
 
 func waitUntil(within seconds: Double = 60, _ condition: () async -> Bool) async throws {
