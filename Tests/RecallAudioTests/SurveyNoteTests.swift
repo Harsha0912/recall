@@ -32,7 +32,7 @@ private let unreadChrome = AudioSilence(
     let input = SystemAudioInput(
         silencedApps: { await survey.answer() },
         source: source,
-        runningBundleIDs: { source.bundleIDs },
+        runningApps: { source.listed },
         refreshInterval: nil,
         deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
         logSurvey: { log.add($0) }

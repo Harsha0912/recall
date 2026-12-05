@@ -6,13 +6,13 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
     private let lock = NSLock()
     private let syncLock = NSLock()
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.audio-output")
-    private var onChange: (@Sendable () -> Void)?
+    private var onChange: (@Sendable (AudioOutputEvent) -> Void)?
     private var listBlock: AudioObjectPropertyListenerBlock?
     private var objects: [AudioObjectID: Watched] = [:]
 
     private struct Watched {
         var processID: Int32
-        var parentProcessID: Int32
+        var ancestors: [Int32]
         var bundleID: String
         var block: AudioObjectPropertyListenerBlock?
     }
@@ -28,12 +28,12 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
         return AudioObjectHasProperty(AudioObjectID(kAudioObjectSystemObject), &list)
     }
 
-    public func start(onChange: @escaping @Sendable () -> Void) -> Bool {
+    public func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool {
         stop()
         guard Self.isAvailable else { return false }
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             self?.syncList()
-            self?.changed()
+            self?.changed(.list)
         }
         var list = Self.address(kAudioHardwarePropertyProcessObjectList)
         let status = AudioObjectAddPropertyListenerBlock(
@@ -82,7 +82,8 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
             return AudioProcess(
                 objectID: objectID,
                 processID: object.processID,
-                parentProcessID: object.parentProcessID,
+                parentProcessID: object.ancestors.first ?? 0,
+                ancestorProcessIDs: Array(object.ancestors.dropFirst()),
                 bundleID: object.bundleID,
                 isRunningOutput: Self.isRunningOutput(objectID) ?? true,
                 watched: object.block != nil
@@ -90,8 +91,8 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
         }
     }
 
-    private func changed() {
-        lock.withLock { onChange }?()
+    private func changed(_ event: AudioOutputEvent) {
+        lock.withLock { onChange }?(event)
     }
 
     @discardableResult
@@ -105,13 +106,13 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
         for objectID in current where known[objectID] == nil {
             let processID = Self.processID(of: objectID) ?? 0
             let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                self?.changed()
+                self?.changed(.output(objectID: objectID))
             }
             var output = Self.address(kAudioProcessPropertyIsRunningOutput)
             let status = AudioObjectAddPropertyListenerBlock(objectID, &output, queue, block)
             let object = Watched(
                 processID: processID,
-                parentProcessID: Self.parent(of: processID),
+                ancestors: Self.ancestors(of: processID),
                 bundleID: Self.bundleID(of: objectID) ?? "",
                 block: status == noErr ? block : nil
             )
@@ -194,11 +195,17 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
         return value.takeRetainedValue() as String
     }
 
-    private static func parent(of processID: Int32) -> Int32 {
-        guard processID > 0 else { return 0 }
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(processID, PROC_PIDTBSDINFO, 0, &info, size) == size else { return 0 }
-        return Int32(bitPattern: info.pbi_ppid)
+    private static func ancestors(of processID: Int32) -> [Int32] {
+        var chain: [Int32] = []
+        var current = processID
+        while current > 1, chain.count < 16 {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
+            current = Int32(bitPattern: info.pbi_ppid)
+            guard !chain.contains(current) else { break }
+            chain.append(current)
+        }
+        return chain
     }
 }

@@ -365,3 +365,13 @@ private func remembered(
 
     #expect(remembered(memory, untitled, read: [:]).browserInDoubt)
 }
+
+@Test func anOnScreenWindowThatCannotBeReadIsNotTrustedFromMemory() {
+    let memory = BrowserAddressMemory()
+    var onScreen = offSpace
+    onScreen.isOnScreen = true
+    _ = remembered(memory, onScreen, read: [20: "https://docs.example.com"])
+
+    #expect(remembered(memory, onScreen, read: [:]).doubt == .unreadWindow(app: "Google Chrome"))
+    #expect(remembered(memory, offSpace, read: [:]).doubt == .unreadWindow(app: "Google Chrome"))
+}

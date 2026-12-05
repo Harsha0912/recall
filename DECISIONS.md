@@ -1368,3 +1368,38 @@ Four changes came out of it, each small and with the same results as before:
 - `pendingMoments` walks unembedded rows newest first from the time index and reads a row only to check that it has settled, stopping at the limit. With nothing pending it used to read every moment row through SQLCipher: 333 ms every 30 s at 20,000 moments, now 10 ms. A first version took the newest 16 + 512 unembedded rows and filtered for settled rows afterwards; with more than 512 unsettled rows on top (a clock set back by about 17 minutes) it returned nothing and screen text indexing stopped, so the settle check now happens per row inside the walk.
 
 The bigger costs are Accessibility walks every 2 s whether or not the window changed, browser address walks for every browser window in each 2 s survey (twice in call mode), `SCShareableContent` surveys, and the speech models. Changing those changes what gets captured, so they wait for a profiled run of the real app.
+
+## 2026-12-05: Addendum to "A browser in doubt silences system audio only while it plays"
+
+A review of PR 32 found two ways the rule could keep audio from a source in doubt, and three places where a timestamp was later than the sound. The rule now holds to one principle. A wrong silence is acceptable, keeping a sample from a doubtful source is not.
+
+### Quiet means seen and quiet
+
+`OutputHistory.isMapped` used to say yes when no process object belonged to the app at all. An excluded menu bar app with no window, or a browser whose sound helper had not registered yet or had exited, then counted as quiet, and anything it played through another process was kept. An app now counts as mapped only when a watched process object is the app's own process or has the app in its parent chain. `CoreAudioOutputWatch` walks the whole chain with `proc_pidinfo`, up to 16 steps, instead of reading only the parent. A matching bundle ID still counts for silencing (its stretches drop audio, and an unwatched one still unmaps the app), but it no longer identifies the app. An excluded app with no window is tracked by the process ID `NSWorkspace` gives for it, not by its bundle ID. Without an identified process it silences everything, as it did before the rule.
+
+### Every app in doubt during the held span counts
+
+Held audio used to be released against the stretches of the apps in doubt at release time only. If a private window played, its stretch was not yet known or not yet applied, and the window closed before the next survey, that survey found no doubt and released the private samples. The input now keeps each app that left the guard list, with the time it left, for as long as any held audio or the longest hold reaches back that far. Drop ranges come from current and former guards. The survey also reads the process list on every pass, not only when something is in doubt, so a former guard's stretches stay current. The window event mark stays.
+
+### Start times
+
+- A stretch reported by a listener event starts at the start of the last read that saw that object quiet. If the object was not in the list at the last read, it starts at the start of that read. Reads are stamped before Core Audio is asked, so a busy audio daemon only widens the stretch.
+- A listener event whose read shows the flag off, with no open stretch, means the flag went on and off unseen. The rule from the review was to start that pulse at the last quiet read. That is not enough: the event can arrive after an unrelated read has already seen the flag off again, so the pulse can lie before that read. The pulse now starts at the beginning of time, which drops everything held. A test walks that order.
+- A list change event, and any event whose read fails, adds a stretch that belongs to no app and also starts at the beginning of time. It drops everything held and silences until a survey settles it, but only while an app is in doubt. A process can appear, play and go between two reads, and nothing ties it to an app. A list change seen only by a survey's own read starts at the previous read, since the object did not exist before it.
+- When a guard is unmapped, the listener now drops everything held instead of only the known stretches.
+- Events that arrive before the filter exists are recorded. The history exists before the watch starts. After the first survey the input checks the guards once more before it starts the stream, in case an event landed between the survey's read and the filter.
+- Stretches are forgotten only once they were settled before the oldest held sample, or before the longest hold, whichever is earlier.
+
+### Other changes
+
+- `BrowserAddressMemory` is used only for a window that is not on screen. When a window on the current Space cannot be read, its entry is deleted.
+- `CaptureFilterPlan.appLeftOutWindowIDs` was set and never read, so it is gone.
+
+### What still gets through
+
+- A pulse whose listener event never arrives and that no read catches. That needs Core Audio to lose a notification.
+- Sound an excluded or in doubt app hands to a shared service (the system sound server, a WebKit process parented to launchd) while its own identified process is quiet.
+- A private window that opens, plays and closes between two surveys with no window event. This predates the rule.
+- A sample delivered more than the longest hold after it was captured.
+
+All of this is driven by unit tests with a fake watch, late and missing events and an injected clock. None of it ran against real Core Audio.

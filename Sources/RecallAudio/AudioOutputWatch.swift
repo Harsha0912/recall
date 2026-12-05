@@ -4,6 +4,7 @@ public struct AudioProcess: Hashable, Sendable {
     public var objectID: UInt32
     public var processID: Int32
     public var parentProcessID: Int32
+    public var ancestorProcessIDs: [Int32]
     public var bundleID: String
     public var isRunningOutput: Bool
     public var watched: Bool
@@ -12,6 +13,7 @@ public struct AudioProcess: Hashable, Sendable {
         objectID: UInt32,
         processID: Int32,
         parentProcessID: Int32 = 0,
+        ancestorProcessIDs: [Int32] = [],
         bundleID: String = "",
         isRunningOutput: Bool = false,
         watched: Bool = true
@@ -19,6 +21,7 @@ public struct AudioProcess: Hashable, Sendable {
         self.objectID = objectID
         self.processID = processID
         self.parentProcessID = parentProcessID
+        self.ancestorProcessIDs = ancestorProcessIDs
         self.bundleID = bundleID
         self.isRunningOutput = isRunningOutput
         self.watched = watched
@@ -30,23 +33,33 @@ public struct AudioProcess: Hashable, Sendable {
     }
 
     var key: Key { Key(objectID: objectID, processID: processID) }
+
+    func descends(from app: Int32) -> Bool {
+        app > 1
+            && (processID == app || parentProcessID == app || ancestorProcessIDs.contains(app))
+    }
+}
+
+public enum AudioOutputEvent: Hashable, Sendable {
+    case list
+    case output(objectID: UInt32)
 }
 
 public protocol AudioOutputWatch: AnyObject, Sendable {
-    func start(onChange: @escaping @Sendable () -> Void) -> Bool
+    func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool
     func stop()
     func processes() -> [AudioProcess]?
 }
 
 public struct PlaybackSilence: Hashable, Sendable {
-    public var processID: Int32?
+    public var processID: Int32
     public var bundleID: String
     public var name: String
     public var situation: String
     public var fallback: String
 
     public init(
-        processID: Int32?,
+        processID: Int32,
         bundleID: String,
         name: String,
         situation: String,
@@ -59,11 +72,11 @@ public struct PlaybackSilence: Hashable, Sendable {
         self.fallback = fallback
     }
 
-    static func excludedWithNoWindow(bundleID: String) -> PlaybackSilence {
+    static func excludedWithNoWindow(_ app: ListedApp) -> PlaybackSilence {
         PlaybackSilence(
-            processID: nil,
-            bundleID: bundleID,
-            name: bundleID,
+            processID: app.processID,
+            bundleID: app.bundleID,
+            name: app.bundleID,
             situation: "is excluded and has no window",
             fallback: "an excluded app plays with no window"
         )
@@ -77,10 +90,12 @@ public struct PlaybackSilence: Hashable, Sendable {
         "\(name) is playing and \(situation)"
     }
 
+    func identifies(_ process: AudioProcess) -> Bool {
+        process.descends(from: processID)
+    }
+
     func owns(_ process: AudioProcess) -> Bool {
-        if let processID, process.processID == processID || process.parentProcessID == processID {
-            return true
-        }
+        if identifies(process) { return true }
         let wanted = bundleID.lowercased()
         let id = process.bundleID.lowercased()
         return !wanted.isEmpty && (id == wanted || id.hasPrefix(wanted + "."))
