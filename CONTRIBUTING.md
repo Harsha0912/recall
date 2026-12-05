@@ -59,6 +59,7 @@ Name the branch so the other person can guess what is in it without opening it:
 - For an issue, use a short verb, the issue number and a few words: `fix-14-sendgrid-npm-redaction`, `docs-12-contributing-guide`, `add-40-pause-shortcut`.
 - For a bigger piece of work with no single issue, a short topic is fine: `install`, `search-ui`, `audio-capture`.
 - Lowercase words joined by hyphens. No spaces and no people's names.
+- Branches made by tools, such as `claude/...`, keep the name the tool gives them.
 
 If your work needs code from another open PR, branch from that PR's branch instead of `main` (see "How we split the work" above).
 
@@ -76,14 +77,14 @@ Write the first line of the message like this:
 Real examples from this repo:
 
 ```text
-Redact SendGrid API keys and npm tokens
+Test that Vivaldi and Opera count as browsers
 Search punctuated words as phrases so github.com finds github.com
 Wait up to 5 s for a locked database and keep the capture loop running
 ```
 
-Before each commit, run build, lint and tests (see "Run it locally").
+Before you push, run the commands in "Run it locally".
 
-Then add your changed files and commit:
+Add your changed files and commit:
 
 ```sh
 git add CONTRIBUTING.md
@@ -102,7 +103,7 @@ If the reason for the change is not obvious, leave out `-m`. Git then opens an e
 
 2. GitHub prints a link. Open it, or go to the repo page and click **Compare & pull request**.
 3. Check the base branch. It is `main`, unless you branched from another PR's branch.
-4. Give the PR a title in the same style as a commit's first line, for example "Redact SendGrid API keys and npm tokens".
+4. Give the PR a title in the same style as a commit's first line, for example "Test that Vivaldi and Opera count as browsers".
 5. Fill in the template (see the next section) and tick the checklist items that are true. In **Why**, write `Closes #12` only if the PR finishes the whole issue. If it does one item of an issue's task list, write `Part of #12` instead, and tick that item in the issue after the merge.
 6. Ask the other person to review: click **Reviewers** on the right and pick them.
 7. Wait for CI. If a check goes red, click **Details**, fix the problem on the same branch and push again. The PR updates by itself.
