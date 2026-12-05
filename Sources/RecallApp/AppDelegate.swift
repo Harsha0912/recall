@@ -94,7 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onRetry: { [weak self] attempt, delay, error in
                 await self?.startupWaits(attempt: attempt, delay: delay, error: error)
             },
-            { try await Task.detached { try CaptureContext.live(config: config) }.value }
+            onGiveUp: { [weak self] _ in
+                await self?.lifecycleCoordinator.setNote(nil)
+            },
+            { interactive in
+                try await Task.detached {
+                    try CaptureContext.live(config: config, interactive: interactive)
+                }.value
+            }
         )
         lifecycleCoordinator.setNote(nil)
         return context

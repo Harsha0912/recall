@@ -127,7 +127,7 @@ private struct KeychainLocked: Error {}
     let retry = StartupRetry(delays: [2, 4, 8]) { await waits.add($0) }
     let attempts = WaitLog()
 
-    let value = try await retry.run {
+    let value = try await retry.run { _ in
         await attempts.add(0)
         if await attempts.count < 3 { throw StorageError.keychain(status: -25308) }
         return "open"
@@ -142,21 +142,45 @@ private struct KeychainLocked: Error {}
     let retry = StartupRetry(delays: [2, 4]) { await waits.add($0) }
 
     await #expect(throws: StorageError.self) {
-        try await retry.run { () async throws -> String in throw StorageError.wrongKey }
+        try await retry.run { _ async throws -> String in throw StorageError.wrongKey }
     }
     #expect(await waits.values.isEmpty)
 }
 
 @Test func startupStopsRetryingAfterTheLastDelay() async {
     let waits = WaitLog()
+    let gaveUp = WaitLog()
     let retry = StartupRetry(delays: [1, 1]) { await waits.add($0) }
 
     await #expect(throws: StorageError.self) {
-        try await retry.run { () async throws -> String in
+        try await retry.run(onGiveUp: { _ in await gaveUp.add(0) }) {
+            _ async throws -> String in
             throw StorageError.keychain(status: -25308)
         }
     }
     #expect(await waits.values == [1, 1])
+    #expect(await gaveUp.count == 1)
+}
+
+@Test func onlyTheFirstStartupTryMayShowAKeychainDialog() async throws {
+    let retry = StartupRetry(delays: [1, 1]) { _ in }
+    let tries = InteractionLog()
+
+    _ = try await retry.run { interactive in
+        let count = await tries.add(interactive)
+        if count < 3 { throw StorageError.keychain(status: -25308) }
+        return "open"
+    }
+
+    #expect(await tries.values == [true, false, false])
+}
+
+actor InteractionLog {
+    private(set) var values: [Bool] = []
+    func add(_ value: Bool) -> Int {
+        values.append(value)
+        return values.count
+    }
 }
 
 actor WaitLog {

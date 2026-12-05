@@ -141,3 +141,15 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true)
     #expect(rig.coordinator.status.stillStopping == nil)
     await rig.finish()
 }
+
+@Test func aDeniedKeychainPromptIsNotRetried() async {
+    let waits = WaitLog()
+    let retry = StartupRetry(delays: [2, 4]) { await waits.add($0) }
+
+    await #expect(throws: StorageError.self) {
+        try await retry.run { _ async throws -> String in
+            throw StorageError.keychain(status: -25293)
+        }
+    }
+    #expect(await waits.values.isEmpty)
+}

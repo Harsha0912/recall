@@ -2,7 +2,7 @@ import Foundation
 import RecallStorage
 
 public struct StartupRetry: Sendable {
-    public static let transientKeychainStatuses: Set<Int32> = [-25308, -25291, -25293, -25294]
+    public static let transientKeychainStatuses: Set<Int32> = [-25308, -25291, -25294]
 
     public var delays: [TimeInterval]
     public var wait: @Sendable (TimeInterval) async throws -> Void
@@ -26,14 +26,18 @@ public struct StartupRetry: Sendable {
 
     public func run<Value: Sendable>(
         onRetry: @Sendable (Int, TimeInterval, any Error) async -> Void = { _, _, _ in },
-        _ attempt: @Sendable () async throws -> Value
+        onGiveUp: @Sendable (any Error) async -> Void = { _ in },
+        _ attempt: @Sendable (_ interactive: Bool) async throws -> Value
     ) async throws -> Value {
         var tries = 0
         while true {
             do {
-                return try await attempt()
+                return try await attempt(tries == 0)
             } catch {
-                guard Self.isTransient(error), tries < delays.count else { throw error }
+                guard Self.isTransient(error), tries < delays.count else {
+                    await onGiveUp(error)
+                    throw error
+                }
                 let delay = delays[tries]
                 tries += 1
                 await onRetry(tries, delay, error)
