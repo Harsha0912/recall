@@ -58,15 +58,23 @@ public actor EmbeddingIndexer: CaptureSource {
             lastLine = "off: \(unavailableReason)"
             return
         }
-        task?.cancel()
+        await endLoop()
         task = Task(priority: .background) { await self.runLoop(engine: engine) }
     }
 
     public func stop() async {
-        task?.cancel()
-        task = nil
+        await endLoop()
+        guard task == nil else { return }
         await engine?.stop()
         lastLine = "stopped"
+    }
+
+    private func endLoop() async {
+        guard let running = task else { return }
+        task = nil
+        running.cancel()
+        await engine?.stop()
+        await running.value
     }
 
     public func apply(_ state: RecordingState) async {}
