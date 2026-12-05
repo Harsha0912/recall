@@ -16,11 +16,16 @@ struct StatusCommand: ParsableCommand {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
 
+        var purgePending = false
         if let database = try RecallDatabase.openExisting(in: directory) {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")
+            purgePending = database.hasPendingPurge
         } else {
             print("Moments saved: none. No recordings yet.")
+        }
+        for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
+            print(line)
         }
 
         let control = RecordingControl(dataDirectory: directory)

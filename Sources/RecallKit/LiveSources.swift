@@ -128,6 +128,7 @@ public actor LiveSources {
                 lines.append("\(source.name): failed to start: \(failure)")
             } else {
                 lines.append("\(source.name): \(await source.statusLine())")
+                lines += await source.statusDetails().map { "  " + $0 }
             }
         }
         return lines

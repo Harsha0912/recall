@@ -62,9 +62,10 @@ extension EncryptedFileStore {
         return outputURL
     }
 
-    public static var defaultPlaybackFolder: URL {
+    public static func playbackFolder(for dataDirectory: URL) -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-playback", isDirectory: true)
+            .appendingPathComponent(MediaFolder.id(of: dataDirectory), isDirectory: true)
     }
 
     static func plainExtension(of relativePath: String) -> String {

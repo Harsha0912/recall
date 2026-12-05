@@ -87,15 +87,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func survey() async throws -> (SCShareableContent, CaptureFilterPlan) {
-        let content = try await SCShareableContent.everything()
-        let windows = content.screenWindows()
-        let browsers = Set(
-            content.applications
-                .filter { BrowserURLReader.isBrowser(bundleID: $0.bundleIdentifier) }
-                .map(\.processID)
-        )
-        let urls = addresses.read(windows: windows, browserPIDs: browsers)
-        return (content, content.capturePlan(exclusions: exclusions, browserURLs: urls))
+        try await CaptureSurvey(exclusions: exclusions, addresses: addresses).take()
     }
 
     private func refreshOnce() async {

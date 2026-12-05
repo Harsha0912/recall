@@ -52,9 +52,13 @@ extension SystemAudioInput {
         switch await surveyedFilter() {
         case .success(let (filter, note)):
             next = filter
-            lock.withLock {
-                if session == current { self.note = note }
+            let isCurrent = lock.withLock {
+                guard session == current else { return false }
+                self.note = note.text
+                noteDetails = note.details
+                return true
             }
+            if isCurrent { remember(note) }
         case .failure(let error):
             failClosed(because: error, session: current)
             return
@@ -107,7 +111,17 @@ extension SystemAudioInput {
         }
     }
 
-    func surveyedFilter() async -> Result<(SystemAudioFilter, String?), any Error> {
+    func remember(_ note: SurveyNote) {
+        let line = note.logLine
+        let changed = lock.withLock {
+            guard loggedSurvey != line else { return false }
+            loggedSurvey = line
+            return true
+        }
+        if changed { logSurvey(line) }
+    }
+
+    func surveyedFilter() async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
         switch await deadline.run({ [self] in
             let apps = try await source.listedApps()
             return await filter(for: apps)
@@ -123,12 +137,13 @@ extension SystemAudioInput {
         lock.withLock {
             guard session == current else { return }
             note = "silenced: the privacy check \(reason)"
+            noteDetails = []
             held.dropAll()
         }
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
     }
 
-    func filter(for apps: [ListedApp]) async -> (SystemAudioFilter, String?) {
+    func filter(for apps: [ListedApp]) async -> (SystemAudioFilter, SurveyNote) {
         let silence = await silencedApps()
         let unlisted = SystemAudioExclusions.unlistedSilencedApps(
             running: runningBundleIDs(),
@@ -139,12 +154,15 @@ extension SystemAudioInput {
             silence.everything
             ? "silenced: \(silence.reason ?? "privacy")"
             : unlisted.isEmpty ? nil : "silenced: an excluded app plays with no window"
-        guard note == nil else { return (.hearingNothing, note) }
+        guard note == nil else {
+            let details = silence.everything ? silence.details : []
+            return (.hearingNothing, SurveyNote(text: note, details: details))
+        }
         let excluded = SystemAudioExclusions.processIDs(
             running: apps.map { ($0.processID, $0.bundleID) },
             silenced: silence.bundleIDs
         )
-        return (.leavingOut(excluded), nil)
+        return (.leavingOut(excluded), SurveyNote(text: nil))
     }
 
     static func log(_ filter: SystemAudioFilter) {
@@ -160,5 +178,14 @@ extension SystemAudioInput {
         AudioLog.logger.error(
             "system audio filter not updated: \(String(describing: error), privacy: .public)"
         )
+    }
+}
+
+struct SurveyNote: Equatable, Sendable {
+    var text: String?
+    var details: [String] = []
+
+    var logLine: String {
+        (["system audio survey: \(text ?? "nothing silenced")"] + details).joined(separator: "; ")
     }
 }

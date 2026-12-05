@@ -37,7 +37,8 @@ struct ScriptSandbox {
     func run(
         _ script: String,
         _ arguments: [String],
-        keychainService: String? = testKeychainService
+        keychainService: String? = testKeychainService,
+        inTerminal: Bool = false
     ) async throws -> (status: Int32, output: String) {
         var environment = [
             "HOME": home.path,
@@ -50,8 +51,13 @@ struct ScriptSandbox {
         let finalEnvironment = environment
         return try await offTheTestThreads {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [scriptPath] + arguments
+            if inTerminal {
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+                process.arguments = ["-q", "/dev/null", "/bin/bash", scriptPath] + arguments
+            } else {
+                process.executableURL = URL(fileURLWithPath: "/bin/bash")
+                process.arguments = [scriptPath] + arguments
+            }
             process.environment = finalEnvironment
             process.standardInput = FileHandle.nullDevice
             let pipe = Pipe()
@@ -73,12 +79,14 @@ struct ScriptSandbox {
 
     func uninstall(
         _ extra: [String] = [],
-        keychainService: String? = testKeychainService
+        keychainService: String? = testKeychainService,
+        inTerminal: Bool = false
     ) async throws -> (status: Int32, output: String) {
         try await run(
             "uninstall.sh",
             ["--prefix", prefix.path, "--bin-dir", binDir.path] + extra,
-            keychainService: keychainService
+            keychainService: keychainService,
+            inTerminal: inTerminal
         )
     }
 

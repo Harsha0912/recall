@@ -4,6 +4,14 @@ import RecallScreen
 
 final class ReadCounter {
     var reads = 0
+    var roles = 0
+    var lists = 0
+
+    func reset() {
+        reads = 0
+        roles = 0
+        lists = 0
+    }
 }
 
 struct FakeNode: AccessibilityNode {
@@ -11,9 +19,12 @@ struct FakeNode: AccessibilityNode {
     let storedRole: String
     let text: String?
     let kids: [FakeNode]
+    var name: String?
+    var address: String?
 
     var role: String? {
         counter.reads += 1
+        counter.roles += 1
         return storedRole
     }
     var subrole: String? {
@@ -30,18 +41,23 @@ struct FakeNode: AccessibilityNode {
     }
     var label: String? {
         counter.reads += 1
-        return text
+        return name ?? text
     }
     var url: String? {
         counter.reads += 1
-        return nil
+        return address
     }
     var document: String? {
         counter.reads += 1
         return nil
     }
+    var placeholder: String? {
+        counter.reads += 1
+        return nil
+    }
     var children: [FakeNode] {
         counter.reads += 1
+        counter.lists += 1
         return kids
     }
 
@@ -69,6 +85,23 @@ struct FakeNode: AccessibilityNode {
         }
         return FakeNode(counter: counter, storedRole: "AXWindow", text: nil, kids: rootKids)
     }
+
+    static func browserWindow(pageNodes: Int, pageAddress: String?, counter: ReadCounter)
+        -> FakeNode
+    {
+        func node(_ role: String, _ kids: [FakeNode] = []) -> FakeNode {
+            FakeNode(counter: counter, storedRole: role, text: nil, kids: kids)
+        }
+        var bar = node("AXTextField")
+        bar.name = "Address and search bar"
+        let buttons = (0..<12).map { _ in node("AXButton") }
+        let toolbar = node("AXToolbar", buttons + [bar])
+        let tabs = node("AXTabGroup", (0..<20).map { _ in node("AXRadioButton") })
+        var page = tree(nodes: pageNodes, counter: counter)
+        page = FakeNode(counter: counter, storedRole: "AXWebArea", text: nil, kids: page.kids)
+        page.address = pageAddress
+        return node("AXWindow", [toolbar, tabs, node("AXGroup", [node("AXScrollArea", [page])])])
+    }
 }
 
 enum ScreenTextBench {
@@ -79,9 +112,10 @@ enum ScreenTextBench {
             let root = FakeNode.tree(nodes: size, counter: counter)
             let walker = TextWalker()
             var text = ""
-            counter.reads = 0
+            counter.reset()
             text = walker.collectText(from: root)
             let readsPerWalk = counter.reads
+            let roleReads = counter.roles
             report(
                 measure("TextWalker, \(size) fake nodes, no IPC", calls: 50) {
                     text = walker.collectText(from: root)
@@ -89,9 +123,11 @@ enum ScreenTextBench {
                 every: interval
             )
             print(
-                "  attribute reads per walk: \(readsPerWalk) (\(String(format: "%.2f", Double(readsPerWalk) / Double(size + 1))) per element), \(text.count) characters"
+                "  attribute reads per walk: \(readsPerWalk) (\(perElement(readsPerWalk, size + 1)) per element), role reads \(perElement(roleReads, size + 1)) per element, \(text.count) characters"
             )
         }
+
+        browserWalk(interval: interval)
 
         for characters in [5_000, 50_000] {
             let snapshot = ScreenSnapshot(
@@ -137,5 +173,37 @@ enum ScreenTextBench {
                 every: interval
             )
         }
+    }
+
+    static func browserWalk(interval: Double) {
+        let cases: [(String, String?)] = [
+            ("page with an address", "https://example.com/"),
+            ("page with no address", nil),
+        ]
+        for (name, address) in cases {
+            let counter = ReadCounter()
+            let window = FakeNode.browserWindow(
+                pageNodes: 4_000,
+                pageAddress: address,
+                counter: counter
+            )
+            let reader = BrowserURLReader()
+            counter.reset()
+            let walk = reader.walk(in: window)
+            let (reads, roles, visited) = (counter.reads, counter.roles, max(counter.lists, 1))
+            report(
+                measure("BrowserURLReader.walk, \(name), no IPC", calls: 50) {
+                    _ = reader.walk(in: window)
+                },
+                every: interval
+            )
+            print(
+                "  elements visited: \(visited), attribute reads: \(reads) (\(perElement(reads, visited)) per element), role reads: \(roles) (\(perElement(roles, visited)) per element), found address: \(walk.page.address != nil)"
+            )
+        }
+    }
+
+    static func perElement(_ count: Int, _ elements: Int) -> String {
+        String(format: "%.2f", Double(count) / Double(elements))
     }
 }

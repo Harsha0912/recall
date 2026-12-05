@@ -25,6 +25,11 @@ public enum ScreenPrivacy {
 
 public protocol FrontWindowCheck: Sendable {
     func blockingReason() -> ExclusionReason?
+    func frontAppName() -> String?
+}
+
+extension FrontWindowCheck {
+    public func frontAppName() -> String? { nil }
 }
 
 public struct NoFrontWindowCheck: FrontWindowCheck {
@@ -39,6 +44,10 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
     public init(exclusions: ExclusionList, urlReader: BrowserURLReader = BrowserURLReader()) {
         self.exclusions = exclusions
         self.urlReader = urlReader
+    }
+
+    public func frontAppName() -> String? {
+        NSWorkspace.shared.frontmostApplication?.localizedName
     }
 
     public func blockingReason() -> ExclusionReason? {

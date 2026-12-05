@@ -6,6 +6,7 @@ public struct AudioChunker: Sendable {
     public let rules: ChunkingRules
     private var detector: any VoiceActivityDetector
     private let sampleRate = Double(AudioChunk.transcriptionSampleRate)
+    static let gapTolerance: TimeInterval = 1
 
     private var leftover: [Float] = []
     private var leftoverStart = Date.distantPast
@@ -33,12 +34,16 @@ public struct AudioChunker: Sendable {
     }
 
     public mutating func append(_ samples: [Float], startingAt date: Date) -> [AudioChunk] {
+        var finished: [AudioChunk] = []
+        let expected = leftoverStart.addingTimeInterval(Double(leftover.count) / sampleRate)
+        if isHoldingAudio, date.timeIntervalSince(expected) > Self.gapTolerance {
+            finished += [finish()].compactMap { $0 }
+        }
         if leftover.isEmpty {
             leftoverStart = date
         }
         leftover.append(contentsOf: samples)
         let frameSize = sampleCount(for: rules.frameLength)
-        var finished: [AudioChunk] = []
         var used = 0
         while leftover.count - used >= frameSize {
             let frame = Array(leftover[used..<used + frameSize])

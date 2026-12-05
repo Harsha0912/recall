@@ -6,6 +6,7 @@ final class FakeNode: AccessibilityNode {
     let label: String?
     let url: String?
     let document: String?
+    let placeholder: String?
     let children: [FakeNode]
     private let storedRole: String?
     private let storedValue: String?
@@ -20,6 +21,7 @@ final class FakeNode: AccessibilityNode {
         label: String? = nil,
         url: String? = nil,
         document: String? = nil,
+        placeholder: String? = nil,
         children: [FakeNode] = []
     ) {
         self.storedRole = role
@@ -29,6 +31,7 @@ final class FakeNode: AccessibilityNode {
         self.label = label
         self.url = url
         self.document = document
+        self.placeholder = placeholder
         self.children = children
     }
 

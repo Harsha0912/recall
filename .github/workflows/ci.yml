@@ -6,7 +6,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Show tool versions
         run: |
@@ -39,6 +41,9 @@ jobs:
 
       - name: Test
         run: swift test
+
+      - name: Test resource measurement math
+        run: /usr/bin/python3 scripts/test_measure_resources.py
 
       - name: Build Recall.app
         run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh

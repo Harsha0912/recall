@@ -1,120 +1,169 @@
-import AppKit
-import ApplicationServices
+import Foundation
 import RecallCore
 
 public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
-    private let lock = NSLock()
-    private var watched: [Int32: (observer: AXObserver, relay: Unmanaged<EventRelay>)] = [:]
-    private var launchObserver: NSObjectProtocol?
-    private var onEvent: (@Sendable () -> Void)?
+    public static let retryDelays: [Duration] = [
+        .milliseconds(250), .milliseconds(500), .seconds(1), .seconds(2), .seconds(4),
+    ]
+    public static let slowRetry = Duration.seconds(30)
+    public static let trustCheck = Duration.seconds(5)
 
-    public init() {}
+    private let host: any BrowserWatchHost
+    private let lock = NSLock()
+    private var session = 0
+    private var onEvent: (@Sendable () -> Void)?
+    private var watched: [Int32: any BrowserWatchToken] = [:]
+    private var retries: [Int32: any BrowserWatchToken] = [:]
+    private var browsers: (any BrowserWatchToken)?
+    private var trustTimer: (any BrowserWatchToken)?
+    private var watchesWindows = false
+
+    public init(host: any BrowserWatchHost = LiveBrowserWatchHost()) {
+        self.host = host
+    }
 
     deinit {
         stop()
     }
 
+    public var watchedProcessIDs: Set<Int32> {
+        lock.withLock { Set(watched.keys) }
+    }
+
     public func start(onEvent: @escaping @Sendable () -> Void) {
         stop()
-        lock.withLock { self.onEvent = onEvent }
-        guard AccessibilityReader.isTrusted else { return }
-        for app in NSWorkspace.shared.runningApplications {
-            watch(app, firing: false)
+        let current = lock.withLock {
+            session += 1
+            self.onEvent = onEvent
+            return session
         }
-        let observer = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: nil
-        ) { [weak self] note in
-            guard
-                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
-                    as? NSRunningApplication
-            else { return }
-            self?.watch(app, firing: true)
+        let observer = host.observeBrowsers(
+            launched: { [weak self] in self?.launched($0, session: current) },
+            quit: { [weak self] in self?.quit($0, session: current) }
+        )
+        let kept = lock.withLock {
+            guard current == session else { return false }
+            browsers = observer
+            return true
         }
-        lock.withLock { launchObserver = observer }
+        guard kept else {
+            observer.cancel()
+            return
+        }
+        installWhenTrusted(session: current)
     }
 
     public func stop() {
-        let (watched, launch) = lock.withLock {
+        let tokens = lock.withLock {
             defer {
-                self.watched = [:]
-                launchObserver = nil
+                session += 1
                 onEvent = nil
+                watched = [:]
+                retries = [:]
+                browsers = nil
+                trustTimer = nil
+                watchesWindows = false
             }
-            return (self.watched, launchObserver)
+            return Array(watched.values) + Array(retries.values)
+                + [browsers, trustTimer].compactMap { $0 }
         }
-        if let launch {
-            NSWorkspace.shared.notificationCenter.removeObserver(launch)
-        }
-        for entry in watched.values {
-            Self.unwatch(entry.observer, relay: entry.relay)
+        for token in tokens {
+            token.cancel()
         }
     }
 
-    private func watch(_ app: NSRunningApplication, firing: Bool) {
-        guard let bundleID = app.bundleIdentifier, BrowserURLReader.isBrowser(bundleID: bundleID),
-            let onEvent = lock.withLock({ onEvent })
-        else { return }
-        let processID = app.processIdentifier
-        var created: AXObserver?
-        guard AXObserverCreate(processID, relayBrowserWindowEvent, &created) == .success,
-            let observer = created
-        else { return }
-        let relay = Unmanaged.passRetained(EventRelay(onEvent: onEvent))
-        let added = AXObserverAddNotification(
-            observer,
-            AXUIElementCreateApplication(processID),
-            kAXWindowCreatedNotification as CFString,
-            relay.toOpaque()
-        )
-        guard added == .success else {
-            relay.release()
+    private func installWhenTrusted(session current: Int) {
+        guard host.isTrusted else {
+            let timer = host.schedule(after: Self.trustCheck) { [weak self] in
+                self?.installWhenTrusted(session: current)
+            }
+            let kept = lock.withLock {
+                guard current == session else { return false }
+                trustTimer = timer
+                return true
+            }
+            if !kept { timer.cancel() }
             return
         }
-        CFRunLoopAddSource(
-            CFRunLoopGetMain(),
-            AXObserverGetRunLoopSource(observer),
-            .commonModes
-        )
-        let replaced = lock.withLock {
-            defer { watched[processID] = (observer, relay) }
-            return watched[processID]
+        let kept = lock.withLock {
+            guard current == session else { return false }
+            trustTimer = nil
+            watchesWindows = true
+            return true
         }
-        if let replaced {
-            Self.unwatch(replaced.observer, relay: replaced.relay)
-        }
-        if firing {
-            onEvent()
+        guard kept else { return }
+        for processID in host.runningBrowsers() {
+            watch(processID, attempt: 0, session: current)
         }
     }
 
-    private static func unwatch(_ observer: AXObserver, relay: Unmanaged<EventRelay>) {
-        CFRunLoopRemoveSource(
-            CFRunLoopGetMain(),
-            AXObserverGetRunLoopSource(observer),
-            .commonModes
-        )
-        DispatchQueue.main.async {
-            relay.release()
+    private func launched(_ processID: Int32, session current: Int) {
+        let (handler, watches) = lock.withLock { () -> ((@Sendable () -> Void)?, Bool) in
+            current == session ? (onEvent, watchesWindows) : (nil, false)
+        }
+        guard let handler else { return }
+        handler()
+        guard watches else { return }
+        forget(processID, session: current)
+        watch(processID, attempt: 0, session: current)
+    }
+
+    private func quit(_ processID: Int32, session current: Int) {
+        forget(processID, session: current)
+    }
+
+    private func forget(_ processID: Int32, session current: Int) {
+        let tokens = lock.withLock { () -> [any BrowserWatchToken] in
+            guard current == session else { return [] }
+            defer {
+                watched[processID] = nil
+                retries[processID] = nil
+            }
+            return [watched[processID], retries[processID]].compactMap { $0 }
+        }
+        for token in tokens {
+            token.cancel()
         }
     }
-}
 
-final class EventRelay: Sendable {
-    let onEvent: @Sendable () -> Void
-
-    init(onEvent: @escaping @Sendable () -> Void) {
-        self.onEvent = onEvent
+    private func watch(_ processID: Int32, attempt: Int, session current: Int) {
+        guard let onEvent = lock.withLock({ current == session ? onEvent : nil }) else { return }
+        guard let token = host.watchWindowsCreated(processID: processID, onEvent: onEvent) else {
+            retry(processID, attempt: attempt, session: current)
+            return
+        }
+        let replaced = lock.withLock { () -> [any BrowserWatchToken]? in
+            guard current == session else { return nil }
+            defer {
+                watched[processID] = token
+                retries[processID] = nil
+            }
+            return [watched[processID], retries[processID]].compactMap { $0 }
+        }
+        guard let replaced else {
+            token.cancel()
+            return
+        }
+        for old in replaced {
+            old.cancel()
+        }
     }
-}
 
-private func relayBrowserWindowEvent(
-    _ observer: AXObserver,
-    _ element: AXUIElement,
-    _ notification: CFString,
-    _ refcon: UnsafeMutableRawPointer?
-) {
-    guard let refcon else { return }
-    Unmanaged<EventRelay>.fromOpaque(refcon).takeUnretainedValue().onEvent()
+    private func retry(_ processID: Int32, attempt: Int, session current: Int) {
+        let delay =
+            attempt < Self.retryDelays.count ? Self.retryDelays[attempt] : Self.slowRetry
+        let timer = host.schedule(after: delay) { [weak self] in
+            self?.watch(processID, attempt: attempt + 1, session: current)
+        }
+        let replaced = lock.withLock { () -> (any BrowserWatchToken)?? in
+            guard current == session else { return nil }
+            defer { retries[processID] = timer }
+            return .some(retries[processID])
+        }
+        guard let replaced else {
+            timer.cancel()
+            return
+        }
+        replaced?.cancel()
+    }
 }
