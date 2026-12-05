@@ -150,3 +150,29 @@ func scriptsPassShellcheck() async throws {
             == "/usr/bin/true"
     )
 }
+
+@Test func uninstallHelpPrintsUsageNotCode() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let result = try await sandbox.uninstall(["--help"])
+    #expect(result.status == 0)
+    #expect(result.output.hasPrefix("Removes Recall.app"))
+    #expect(result.output.contains("--dry-run"))
+    #expect(!result.output.contains("set -euo pipefail"))
+    #expect(!result.output.contains("DEFAULT_SERVICE="))
+}
+
+@Test func aDryRunAsksNothingEvenInATerminal() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(["--dry-run"], inTerminal: true)
+    #expect(result.status == 0, "\(result.output)")
+    #expect(!result.output.contains("Type yes"))
+    #expect(result.output.contains("Would ask whether to delete"))
+    #expect(sandbox.exists(sandbox.installedApp))
+    #expect(sandbox.exists(sandbox.dataDir))
+    #expect(sandbox.calls() == ["recall permissions"], "only install.sh may have called anything")
+}
