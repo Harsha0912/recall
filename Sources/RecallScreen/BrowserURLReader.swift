@@ -44,13 +44,14 @@ public struct BrowserURLReader: Sendable {
         while next < queue.count && next < maxNodes && now() < deadline {
             let node = queue[next]
             next += 1
-            if node.isSecureTextField {
+            let role = node.role
+            if node.isSecureTextField(role: role) {
                 continue
             }
-            if node.role == AccessibilityRole.webArea, let address = webAddress(node.url) {
+            if role == AccessibilityRole.webArea, let address = webAddress(node.url) {
                 return address
             }
-            if addressBar == nil && isAddressBar(node) {
+            if addressBar == nil && isAddressBar(node, role: role) {
                 addressBar = node
             }
             queue.append(contentsOf: node.children)
@@ -58,8 +59,8 @@ public struct BrowserURLReader: Sendable {
         return addressBar.flatMap(addressBarText)
     }
 
-    private func isAddressBar<Node: AccessibilityNode>(_ node: Node) -> Bool {
-        node.role == AccessibilityRole.textField && Self.addressBarLabels.contains(node.label ?? "")
+    private func isAddressBar<Node: AccessibilityNode>(_ node: Node, role: String?) -> Bool {
+        role == AccessibilityRole.textField && Self.addressBarLabels.contains(node.label ?? "")
     }
 
     private func addressBarText<Node: AccessibilityNode>(_ addressBar: Node) -> String? {

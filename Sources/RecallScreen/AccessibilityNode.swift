@@ -10,8 +10,7 @@ public protocol AccessibilityNode {
 }
 
 extension AccessibilityNode {
-    var isSecureTextField: Bool {
+    func isSecureTextField(role: String?) -> Bool {
         role == AccessibilityRole.secureTextField || subrole == AccessibilityRole.secureTextField
     }
-
 }

@@ -100,3 +100,16 @@ private final class SteppingClock: @unchecked Sendable {
     let window = FakeNode(role: "AXWindow", children: [addressBar, .group([webArea])])
     #expect(reader.url(in: window) == "https://real.example/")
 }
+
+@Test func readsEachRoleOnceWhileSearching() {
+    let toolbar = FakeNode(role: "AXToolbar")
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "example.com/path",
+        label: "Address and search bar"
+    )
+    let window = FakeNode(role: "AXWindow", children: [toolbar, addressBar])
+
+    #expect(reader.url(in: window) == "https://example.com/path")
+    #expect([window, toolbar, addressBar].map(\.roleReads) == [1, 1, 1])
+}
