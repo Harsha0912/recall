@@ -18,6 +18,23 @@ struct AXElementNode: AccessibilityNode {
         return elements.map { AXElementNode(element: $0) }
     }
 
+    var frame: CGRect? {
+        guard let position = axValue(kAXPositionAttribute, type: .cgPoint, as: CGPoint.zero),
+            let size = axValue(kAXSizeAttribute, type: .cgSize, as: CGSize.zero)
+        else { return nil }
+        return CGRect(origin: position, size: size)
+    }
+
+    private func axValue<Value>(_ name: String, type: AXValueType, as empty: Value) -> Value? {
+        guard let value = attribute(name), CFGetTypeID(value) == AXValueGetTypeID() else {
+            return nil
+        }
+        var result = empty
+        // swift-format-ignore: NeverForceUnwrap
+        let found = AXValueGetValue(value as! AXValue, type, &result)
+        return found ? result : nil
+    }
+
     func node(_ name: String) -> AXElementNode? {
         guard let value = attribute(name), CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return nil

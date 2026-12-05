@@ -64,7 +64,8 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             bundleID: bundleID,
             windowTitle: windowTitle,
             text: "",
-            capturedAt: Date()
+            capturedAt: Date(),
+            window: window.frame.map { WindowPlace(processID: app.processIdentifier, frame: $0) }
         )
 
         if exclusions.exclusionReason(bundleID: bundleID, windowTitle: windowTitle, url: nil)
