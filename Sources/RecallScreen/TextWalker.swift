@@ -116,26 +116,40 @@ public struct TextWalker {
         return kept.isEmpty ? nil : kept
     }
 
-    /// Removes digits, spaces, dots and dashes from the end of the text, even
-    /// across lines, after the text was cut at the cap.
+    /// Removes whole words made only of digits, dots and dashes from the end
+    /// of the text, even across lines, after the text reached the cap.
     ///
-    /// The card redactor joins digit groups split by those separators, so a cut
-    /// between groups can still leave 12 digits of a 16-digit card, too few for
-    /// the redactor to catch. A checkout form with one box per line has the
-    /// same problem when the last box does not fit.
+    /// The card redactor joins digit groups split by spaces, dots, dashes and
+    /// line breaks, so a cut between groups can still leave 12 digits of a
+    /// 16-digit card, too few for the redactor to catch. A checkout form with
+    /// one box per line has the same problem when the last box does not fit.
+    /// Only whole words go, so a key ending in digits or a private key's
+    /// `-----` end marker stays intact for its own redaction rule.
     static func dropTrailingDigits(from lines: inout [String]) {
-        while let last = lines.last {
-            let kept = String(last.reversed().drop(while: isDigitOrSeparator).reversed())
-            if !kept.isEmpty {
-                lines[lines.count - 1] = kept
+        while let last = lines.popLast() {
+            var text = Substring(last)
+            while true {
+                while text.last?.isWhitespace == true {
+                    text.removeLast()
+                }
+                var wordStart = text.startIndex
+                if let space = text.lastIndex(where: \.isWhitespace) {
+                    wordStart = text.index(after: space)
+                }
+                let word = text[wordStart...]
+                if word.isEmpty || !word.allSatisfy(isCardNumberCharacter) {
+                    break
+                }
+                text = text[..<wordStart]
+            }
+            if !text.isEmpty {
+                lines.append(String(text))
                 return
             }
-            lines.removeLast()
         }
     }
 
-    private static func isDigitOrSeparator(_ character: Character) -> Bool {
-        character.isWhitespace || character == "." || character == "-"
-            || ("0"..."9").contains(character)
+    private static func isCardNumberCharacter(_ character: Character) -> Bool {
+        character == "." || character == "-" || ("0"..."9").contains(character)
     }
 }

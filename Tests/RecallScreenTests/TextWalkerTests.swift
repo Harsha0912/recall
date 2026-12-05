@@ -109,6 +109,33 @@ private let roomyLimits = TextWalkLimits(
     #expect(TextWalker(limits: limits).collectText(from: window) == "Card")
 }
 
+@Test func keepsAPrivateKeyEndMarkerAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 36
+    // The END line fills the cap exactly. Its "-----" must stay, or the private
+    // key rule no longer matches and the key body above it is stored.
+    let window = FakeNode.group([.text("AbC9xyz"), .text("-----END RSA PRIVATE KEY-----")])
+    let text = TextWalker(limits: limits).collectText(from: window)
+    #expect(text == "AbC9xyz\n-----END RSA PRIVATE KEY-----")
+}
+
+@Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 25
+    // The cut lands right after the key. Stripping its last digits would leave
+    // too few characters for the AWS key rule to match.
+    let window = FakeNode.group([.text("aws AKIAZ5ABCDEFGH123456 next")])
+    let text = TextWalker(limits: limits).collectText(from: window)
+    #expect(text == "aws AKIAZ5ABCDEFGH123456")
+}
+
+@Test func keepsAKeyThatExactlyFillsTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 20
+    let window = FakeNode.group([.text("AKIAZ5ABCDEFGH123456")])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "AKIAZ5ABCDEFGH123456")
+}
+
 @Test func dropTrailingDigitsKeepsWordsBeforeTheNumber() {
     var lines = ["Total", "Paid 12.50 -", "4111 1111"]
     TextWalker.dropTrailingDigits(from: &lines)
