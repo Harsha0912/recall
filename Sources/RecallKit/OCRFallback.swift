@@ -4,9 +4,7 @@ import RecallScreen
 public final class OCRFallback: @unchecked Sendable {
     public struct Policy: Equatable, Sendable {
         public var minimumAccessibilityCharacters = 20
-        public var fastPixelsPerPoint = 1.5
-        public var fastInterval: TimeInterval = 5
-        public var accurateInterval: TimeInterval = 20
+        public var interval: TimeInterval = 5
         public var rememberedWindows = 32
 
         public init() {}
@@ -19,28 +17,15 @@ public final class OCRFallback: @unchecked Sendable {
             }
             return true
         }
-
-        public func level(pixelsPerPoint: Double) -> VisionTextRecognizer.Level {
-            pixelsPerPoint >= fastPixelsPerPoint ? .fast : .accurate
-        }
-
-        public func interval(for level: VisionTextRecognizer.Level) -> TimeInterval {
-            level == .fast ? fastInterval : accurateInterval
-        }
-    }
-
-    public enum Decision: Equatable, Sendable {
-        case useAccessibility
-        case waiting
-        case unchanged
-        case recognized(String)
     }
 
     public struct Counts: Equatable, Sendable {
+        public var started = 0
         public var recognized = 0
         public var samePicture = 0
         public var cancelled = 0
         public var failed = 0
+        public var noPicture = 0
     }
 
     struct WindowKey: Hashable {
@@ -51,83 +36,83 @@ public final class OCRFallback: @unchecked Sendable {
 
     struct Memory {
         var lastStart: Date
-        var lastPictureTime: Date
-        var interval: TimeInterval = 0
+        var pictureTime: Date
         var fingerprint: PictureFingerprint?
         var text: String?
     }
 
-    final class Job: @unchecked Sendable {
+    struct Current {
+        var key: WindowKey
+        var notBefore: Date
+        var confirmed = false
+    }
+
+    enum Outcome {
+        case noPicture
+        case cancelled
+        case failed(Date)
+        case samePicture(Date)
+        case recognized(String, PictureFingerprint?, Date)
+    }
+
+    final class Job: Sendable {
         let key: WindowKey
         let request: WindowRequest
-        let previous: Memory?
-        private let lock = NSLock()
-        private var cancelled = false
+        let cancel = RecognitionCancel()
 
-        init(key: WindowKey, request: WindowRequest, previous: Memory?) {
+        init(key: WindowKey, request: WindowRequest) {
             self.key = key
             self.request = request
-            self.previous = previous
         }
-
-        var isCancelled: Bool { lock.withLock { cancelled } }
-
-        func cancel() { lock.withLock { cancelled = true } }
     }
+
+    public static let queue = DispatchQueue(
+        label: "io.github.harsha0912.recall.ocr",
+        qos: .utility
+    )
 
     private let lock = NSLock()
     private let pixels: any WindowPixelSource
-    private let recognizer: @Sendable (VisionTextRecognizer.Level) -> any TextRecognizing
+    private let recognizer: any TextRecognizing
     private let now: @Sendable () -> Date
     private let powerSaving: @Sendable () -> Bool
-    private let queue: DispatchQueue
-    private let group = DispatchGroup()
+    private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
     public let policy: Policy
 
-    private var onResult: @Sendable () -> Void = {}
-    private var current: (key: WindowKey, notBefore: Date)?
+    private var current: Current?
     private var lastTickAt: Date?
     private var memory: [WindowKey: Memory] = [:]
-    private var finished: (key: WindowKey, text: String)?
     private var job: Job?
     private var counts = Counts()
 
     public init(
         pixels: any WindowPixelSource,
+        recognizer: any TextRecognizing = VisionTextRecognizer(),
         policy: Policy = Policy(),
-        recognizer: @escaping @Sendable (VisionTextRecognizer.Level) -> any TextRecognizing = {
-            VisionTextRecognizer(level: $0)
-        },
         now: @escaping @Sendable () -> Date = { Date() },
         powerSaving: @escaping @Sendable () -> Bool = { OCRFallback.livePowerSaving() },
-        queue: DispatchQueue = DispatchQueue(
-            label: "io.github.harsha0912.recall.ocr",
-            qos: .utility
-        )
+        run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = {
+            OCRFallback.queue.async(execute: $0)
+        }
     ) {
         self.pixels = pixels
-        self.policy = policy
         self.recognizer = recognizer
+        self.policy = policy
         self.now = now
         self.powerSaving = powerSaving
-        self.queue = queue
+        self.run = run
     }
 
     public static func livePowerSaving() -> Bool {
         ProcessInfo.processInfo.isLowPowerModeEnabled || BatteryCheck.live.shouldWait
     }
 
-    public func setResultHandler(_ handler: @escaping @Sendable () -> Void) {
-        lock.withLock { onResult = handler }
-    }
-
-    public func consider(_ snapshot: ScreenSnapshot) -> Decision {
+    public func text(for snapshot: ScreenSnapshot) -> String? {
         let at = now()
-        guard let place = snapshot.window,
-            policy.accessibilityTextIsTooShort(snapshot.text)
+        guard let place = snapshot.window, policy.accessibilityTextIsTooShort(snapshot.text)
         else {
             leaveWindow(at: at)
-            return .useAccessibility
+            return nil
         }
         let key = WindowKey(
             bundleID: snapshot.bundleID,
@@ -135,26 +120,29 @@ public final class OCRFallback: @unchecked Sendable {
             windowTitle: snapshot.windowTitle
         )
         let saving = powerSaving()
-        return lock.withLock {
-            decide(key: key, place: place, at: at, powerSaving: saving)
+        let started = lock.withLock {
+            schedule(key: key, place: place, at: at, powerSaving: saving)
         }
+        if let started {
+            run { [self] in perform(started) }
+        }
+        return lock.withLock { confirmedText(for: key) }
     }
 
     public func leaveWindow(at date: Date? = nil) {
+        let at = date ?? now()
         lock.withLock {
             cancelJob()
-            finished = nil
             current = nil
-            lastTickAt = date ?? now()
+            lastTickAt = at
         }
     }
 
     public func reset() {
         lock.withLock {
             cancelJob()
-            finished = nil
             current = nil
-            lastTickAt = now()
+            lastTickAt = nil
             memory = [:]
         }
     }
@@ -163,121 +151,102 @@ public final class OCRFallback: @unchecked Sendable {
         lock.withLock { counts }
     }
 
-    public func jobsFinished() async {
-        await withCheckedContinuation { continuation in
-            group.notify(queue: .global(qos: .utility)) { continuation.resume() }
-        }
+    private func confirmedText(for key: WindowKey) -> String? {
+        guard let current, current.key == key, current.confirmed,
+            let text = memory[key]?.text, !text.isEmpty
+        else { return nil }
+        return text
     }
 
-    private func decide(
+    private func schedule(
         key: WindowKey,
         place: WindowPlace,
         at: Date,
         powerSaving: Bool
-    ) -> Decision {
+    ) -> Job? {
         if current?.key != key {
             cancelJob()
-            finished = nil
-            current = (key, lastTickAt ?? .distantPast)
+            current = Current(key: key, notBefore: lastTickAt ?? .distantPast)
         }
         lastTickAt = at
-        if let done = finished, done.key == key {
-            finished = nil
-            return .recognized(done.text)
-        }
+        guard !powerSaving, job == nil, let notBefore = current?.notBefore else { return nil }
         let remembered = memory[key]
-        if powerSaving {
-            return remembered == nil ? .useAccessibility : .unchanged
+        if let remembered, at.timeIntervalSince(remembered.lastStart) < policy.interval {
+            return nil
         }
-        if job?.key == key {
-            return .waiting
-        }
-        let request = WindowRequest(place: place, notBefore: current?.notBefore ?? at)
-        guard let pictureTime = pixels.latestPictureTime(for: request) else {
-            return remembered == nil ? .useAccessibility : .unchanged
-        }
-        if let remembered {
-            if pictureTime <= remembered.lastPictureTime
-                || at.timeIntervalSince(remembered.lastStart) < remembered.interval
-            {
-                return .unchanged
-            }
-        }
-        start(key: key, request: request, at: at, pictureTime: pictureTime)
-        return .waiting
-    }
-
-    private func start(key: WindowKey, request: WindowRequest, at: Date, pictureTime: Date) {
-        let previous = memory[key]
-        var next = previous ?? Memory(lastStart: at, lastPictureTime: pictureTime)
+        let request = WindowRequest(
+            place: place,
+            windowTitle: key.windowTitle,
+            notBefore: notBefore
+        )
+        guard let pictureTime = pixels.latestPictureTime(for: request),
+            pictureTime > remembered?.pictureTime ?? .distantPast
+        else { return nil }
+        var next = remembered ?? Memory(lastStart: at, pictureTime: .distantPast)
         next.lastStart = at
-        next.lastPictureTime = pictureTime
         remember(next, for: key)
-        let job = Job(key: key, request: request, previous: previous)
+        let job = Job(key: key, request: request)
         self.job = job
-        group.enter()
-        queue.async { [self] in
-            run(job)
-            group.leave()
-        }
+        counts.started += 1
+        return job
     }
 
-    private func run(_ job: Job) {
-        guard !job.isCancelled, let picture = pixels.picture(for: job.request) else {
-            finish(job, picture: nil, fingerprint: nil, text: nil, samePicture: false)
+    private func perform(_ job: Job) {
+        guard !job.cancel.isCancelled, let picture = pixels.picture(for: job.request) else {
+            finish(job, job.cancel.isCancelled ? .cancelled : .noPicture)
             return
         }
         let fingerprint = PictureFingerprint(picture.image)
-        if let fingerprint, let previous = job.previous, let earlier = previous.fingerprint,
-            let text = previous.text, fingerprint.looksLike(earlier)
-        {
-            finish(job, picture: picture, fingerprint: fingerprint, text: text, samePicture: true)
+        let previous = lock.withLock { memory[job.key]?.fingerprint }
+        if let fingerprint, fingerprint == previous {
+            finish(job, .samePicture(picture.capturedAt))
             return
         }
-        guard !job.isCancelled else {
-            finish(job, picture: nil, fingerprint: nil, text: nil, samePicture: false)
-            return
+        do {
+            let text = try recognizer.recognize(picture.image, cancel: job.cancel)
+            finish(job, .recognized(text, fingerprint, picture.capturedAt))
+        } catch {
+            finish(job, job.cancel.isCancelled ? .cancelled : .failed(picture.capturedAt))
         }
-        let level = policy.level(pixelsPerPoint: picture.pixelsPerPoint)
-        let text = try? recognizer(level).recognize(picture.image)
-        finish(job, picture: picture, fingerprint: fingerprint, text: text, samePicture: false)
     }
 
-    private func finish(
-        _ job: Job,
-        picture: WindowPicture?,
-        fingerprint: PictureFingerprint?,
-        text: String?,
-        samePicture: Bool
-    ) {
-        let handler: (@Sendable () -> Void)? = lock.withLock {
-            guard self.job === job, !job.isCancelled else {
+    private func finish(_ job: Job, _ outcome: Outcome) {
+        lock.withLock {
+            guard self.job === job, !job.cancel.isCancelled else {
                 counts.cancelled += 1
-                return nil
+                return
             }
             self.job = nil
-            guard let picture else { return nil }
-            var updated = memory[job.key] ?? Memory(lastStart: now(), lastPictureTime: .distantPast)
-            updated.lastPictureTime = max(updated.lastPictureTime, picture.capturedAt)
-            let level = policy.level(pixelsPerPoint: picture.pixelsPerPoint)
-            updated.interval = policy.interval(for: level)
-            guard let text else {
+            var entry = memory[job.key] ?? Memory(lastStart: now(), pictureTime: .distantPast)
+            switch outcome {
+            case .noPicture:
+                counts.noPicture += 1
+                return
+            case .cancelled:
+                counts.cancelled += 1
+                return
+            case .failed(let pictureTime):
                 counts.failed += 1
-                remember(updated, for: job.key)
-                return nil
-            }
-            updated.fingerprint = fingerprint
-            updated.text = text
-            remember(updated, for: job.key)
-            if samePicture {
+                entry.pictureTime = max(entry.pictureTime, pictureTime)
+            case .samePicture(let pictureTime):
                 counts.samePicture += 1
-            } else {
+                entry.pictureTime = max(entry.pictureTime, pictureTime)
+                confirm(job.key)
+            case .recognized(let text, let fingerprint, let pictureTime):
                 counts.recognized += 1
+                entry.pictureTime = max(entry.pictureTime, pictureTime)
+                entry.fingerprint = fingerprint
+                entry.text = text
+                confirm(job.key)
             }
-            finished = (job.key, text)
-            return onResult
+            remember(entry, for: job.key)
         }
-        handler?()
+    }
+
+    private func confirm(_ key: WindowKey) {
+        if current?.key == key {
+            current?.confirmed = true
+        }
     }
 
     private func remember(_ entry: Memory, for key: WindowKey) {
@@ -289,7 +258,7 @@ public final class OCRFallback: @unchecked Sendable {
     }
 
     private func cancelJob() {
-        job?.cancel()
+        job?.cancel.cancel()
         job = nil
     }
 }

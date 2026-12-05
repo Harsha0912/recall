@@ -48,12 +48,14 @@ extension FrameRecorder {
             try await source.start(
                 settings: settings,
                 onFrame: { frame in
-                    let reason = frontWindow.blockingReason()
+                    let front = frontWindow.reading()
                     continuation.yield(
                         CheckedFrame(
                             frame: frame,
-                            blockedBy: reason,
-                            blockedApp: reason == nil ? nil : frontWindow.frontAppName()
+                            blockedBy: front.blockedBy,
+                            blockedApp: front.blockedBy == nil ? nil : front.appName,
+                            frontProcessID: front.processID,
+                            frontWindowTitle: front.windowTitle
                         )
                     )
                 },
@@ -84,6 +86,7 @@ extension FrameRecorder {
         continuation = nil
         await consumer?.value
         consumer = nil
+        recentFrames?.forgetAll()
         if keepOpenSegments {
             await saveOpenSegments(endingAt: now())
         } else {
@@ -129,4 +132,6 @@ struct CheckedFrame: Sendable {
     var frame: ScreenFrame
     var blockedBy: ExclusionReason?
     var blockedApp: String?
+    var frontProcessID: Int32?
+    var frontWindowTitle: String?
 }

@@ -579,3 +579,34 @@ The code has no comments. These are the facts the comments held that names and t
 ## Media that waits for its row
 
 `SegmentSaver` and `AudioSegmentSaver` write the media file first and insert its row after. When the insert stays busy through `BusyRetry`, `PendingMediaRows.keep` writes the row, encrypted, to `.<id>.row` beside the file. `MediaSweep` skips a file that has a `.row` beside it, and a `.row` whose file still exists. Given a `LazyMediaFiles`, the sweep first calls `PendingMediaRows.recover`, which inserts each intact file's row and logs a damaged or missing one in `media-lost.log`. `LiveCapture` and both retention callers pass one. `StorageNotes` turns the waiting count, the loss log and the purge marker into `recall status` lines.
+
+## Text from pixels (OCR fallback)
+
+Some windows give Accessibility nothing to read: games, remote desktops, canvas apps, pictures of text. For those, the screen text recorder reads the text out of a frame the visual record already has, with Apple's Vision framework on the Mac itself.
+
+```
+ FrameRecorder.handle (RecallScreen)
+   frame passed the filter, CaptureGate and FrontWindowCheck?
+     yes -> RecentFrames.keep(frame, front process ID, front window title)
+     no  -> RecentFrames.forget(display)
+   stop, pause, away, text only, delete -> RecentFrames.forgetAll()
+
+ CapturePipeline.captureOnce (RecallKit)
+   snapshot -> ScreenPrivacy.reason -> excluded? stop, OCRFallback.leaveWindow()
+            -> OCRFallback.text(for: snapshot)
+                 fewer than 20 letters of Accessibility text?
+                 same window as the frame (process ID and title), frame newer than the last read?
+                 at least 5 s since this window was last read? not in Low Power Mode or on a low battery?
+                   -> job on a utility queue: crop the window, compare a 160 x 90 fingerprint,
+                      VisionTextRecognizer if the picture changed
+            -> change check -> MomentMerge -> Redactor -> moments (source = 'ocr')
+```
+
+- `RecentFrames` (RecallScreen) holds a reference to the newest allowed frame of each display, no copy. It is the only `WindowPixelSource` in the app. Tests use fakes of `WindowPixelSource` and `TextRecognizing`, so nothing in CI needs Screen Recording.
+- `FrontWindowCheck.reading()` returns the reason, the app name, the process ID and the focused window title from one Accessibility read per frame. `AccessibilityFrontWindowCheck` did that read already; it now hands back what it read. A frame without a known front window is never kept.
+- `LumaCrop` cuts the window out of the frame's brightness plane with vImage and scales it to `OCRSettings.pixelsPerPoint`. `PixelCrop` turns the Accessibility frame of the window (points, top left origin, the same space as `CGDisplayBounds`) into pixels.
+- `OCRFallback` (RecallKit) decides when to read and remembers, per window, the last frame time, fingerprint and text. A result counts only for the window that is still in front; a window change cancels the job and the Vision request. Coming back to a window waits for a fresh look before its old text is used again.
+- `CapturePipeline` puts the OCR text in place of the snapshot text and marks the moment `.ocr` in the existing `moments.source` column. Everything after that is the same path as Accessibility text: change check, merge, redaction, insert. A title-only moment saved while the read runs grows into the OCR moment through `MomentMerge`, and `MomentStore.update` now writes `source` too.
+- `ScreenTextSource` turns OCR off (`CapturePipeline.readsPixels`) and resets it whenever the state does not record pixels: paused, away or text only. Its status detail line reads "OCR fallback: on, N moments read from pixels".
+- `OCRFallbackPolicy` (RecallCore) resolves `visualRecord.ocrFallback`, the tier default (on for heavy, off for light) and `visualRecord.enabled`. `ConfigSummary` and `recall status` print it. The app builds `RecentFrames` only when the policy is on, so RecallApp now depends on RecallScreen.
+- `RecallBench ocr` with `RECALL_BENCH_OCR=level,correction,pixelsPerPoint` times Vision on rendered text at three window sizes. DECISIONS.md has the numbers.

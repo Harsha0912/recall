@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallCore
 import RecallKit
 import RecallScreen
 import RecallStorage
@@ -18,7 +19,8 @@ struct StatusCommand: ParsableCommand {
 
         var purgePending = false
         if let database = try RecallDatabase.openExisting(in: directory) {
-            print("Moments saved: \(try database.moments.count())")
+            let fromPixels = try database.moments.count(source: .ocr)
+            print("Moments saved: \(try database.moments.count()), \(fromPixels) read from pixels")
             print("Transcripts:   \(try database.transcripts.count()) segments")
             purgePending = database.hasPendingPurge
         } else {
@@ -26,6 +28,14 @@ struct StatusCommand: ParsableCommand {
         }
         for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
             print(line)
+        }
+
+        do {
+            let config = try ConfigFile.load(dataDirectory: directory)
+            let ocr = OCRFallbackPolicy.resolve(config: config, hardware: .current())
+            print("OCR fallback:  \(ocr.text)")
+        } catch {
+            print("OCR fallback:  \(error)")
         }
 
         let control = RecordingControl(dataDirectory: directory)

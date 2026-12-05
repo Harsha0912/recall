@@ -23,13 +23,16 @@ extension MomentStore {
 }
 
 extension CapturePipeline {
-    public static func live(config: RecallConfig, store: MomentStore? = nil) throws
-        -> CapturePipeline
-    {
+    public static func live(
+        config: RecallConfig,
+        store: MomentStore? = nil,
+        frames: RecentFrames? = nil
+    ) throws -> CapturePipeline {
         CapturePipeline(
             provider: AccessibilityReader(exclusions: config.exclusions),
             store: try store ?? MomentStore.open(in: config.dataDirectory),
-            exclusions: config.exclusions
+            exclusions: config.exclusions,
+            ocr: frames.map { OCRFallback(pixels: $0, recognizer: OCRSettings.recognizer) }
         )
     }
 }

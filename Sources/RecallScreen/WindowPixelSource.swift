@@ -13,10 +13,12 @@ public struct WindowPlace: Equatable, Sendable {
 
 public struct WindowRequest: Equatable, Sendable {
     public var place: WindowPlace
+    public var windowTitle: String
     public var notBefore: Date
 
-    public init(place: WindowPlace, notBefore: Date) {
+    public init(place: WindowPlace, windowTitle: String, notBefore: Date) {
         self.place = place
+        self.windowTitle = windowTitle
         self.notBefore = notBefore
     }
 }

@@ -6,11 +6,19 @@ extension FrameRecorder {
         counts.seen += 1
         guard frame.capturedAt > discardedUntil else { return }
         if checked.blockedBy != nil {
+            recentFrames?.forget(displayID: frame.displayID)
             counts.droppedForPrivacy += 1
             privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt)
             return
         }
         privacySkip.allowed()
+        if capturing {
+            recentFrames?.keep(
+                frame,
+                processID: checked.frontProcessID,
+                windowTitle: checked.frontWindowTitle
+            )
+        }
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
             lastFailure = "unexpected pixel format"
             return

@@ -16,6 +16,8 @@ public enum ConfigSummary {
                 + (defaults.relabelsSpeakers ? "yes" : "no (live names only)"),
             "Visual record: \(visual.enabled ? "on" : "off"), scale \(visual.resolutionScale), "
                 + "up to \(visual.maxFramesPerSecond) frames/s, kept \(retention.videoDays) days",
+            "OCR fallback:  "
+                + OCRFallbackPolicy.resolve(config: config, hardware: hardware).text,
             "Audio:         kept \(retention.audioDays) days. Text is kept forever.",
             "Server:        " + serverLine(config.server),
             "Hot keys:      " + hotKeyLine(config.hotKeys),

@@ -3,21 +3,24 @@ public struct VisualRecordSettings: Equatable, Codable, Sendable {
     public var resolutionScale: Double?
     public var maxFramesPerSecond: Double?
     public var retentionDays: Int?
+    public var ocrFallback: Bool?
 
     public init(
         enabled: Bool? = nil,
         resolutionScale: Double? = nil,
         maxFramesPerSecond: Double? = nil,
-        retentionDays: Int? = nil
+        retentionDays: Int? = nil,
+        ocrFallback: Bool? = nil
     ) {
         self.enabled = enabled
         self.resolutionScale = resolutionScale
         self.maxFramesPerSecond = maxFramesPerSecond
         self.retentionDays = retentionDays
+        self.ocrFallback = ocrFallback
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case enabled, resolutionScale, maxFramesPerSecond, retentionDays
+        case enabled, resolutionScale, maxFramesPerSecond, retentionDays, ocrFallback
     }
 }
 

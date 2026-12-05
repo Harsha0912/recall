@@ -2,12 +2,41 @@ import CoreGraphics
 import Foundation
 import Vision
 
+public final class RecognitionCancel: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var handler: (@Sendable () -> Void)?
+
+    public init() {}
+
+    public var isCancelled: Bool { lock.withLock { cancelled } }
+
+    public func cancel() {
+        let run: (@Sendable () -> Void)? = lock.withLock {
+            guard !cancelled else { return nil }
+            cancelled = true
+            defer { handler = nil }
+            return handler
+        }
+        run?()
+    }
+
+    public func onCancel(_ action: @escaping @Sendable () -> Void) {
+        let runNow = lock.withLock {
+            if cancelled { return true }
+            handler = action
+            return false
+        }
+        if runNow { action() }
+    }
+}
+
 public protocol TextRecognizing: Sendable {
-    func recognize(_ image: CGImage) throws -> String
+    func recognize(_ image: CGImage, cancel: RecognitionCancel) throws -> String
 }
 
 public struct VisionTextRecognizer: TextRecognizing {
-    public enum Level: String, Sendable {
+    public enum Level: String, CaseIterable, Sendable {
         case fast, accurate
     }
 
@@ -19,11 +48,15 @@ public struct VisionTextRecognizer: TextRecognizing {
         self.usesLanguageCorrection = usesLanguageCorrection
     }
 
-    public func recognize(_ image: CGImage) throws -> String {
+    public func recognize(_ image: CGImage, cancel: RecognitionCancel) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = level == .fast ? .fast : .accurate
         request.usesLanguageCorrection = usesLanguageCorrection
+        nonisolated(unsafe) let running = request
+        cancel.onCancel { running.cancel() }
+        guard !cancel.isCancelled else { throw CancellationError() }
         try VNImageRequestHandler(cgImage: image).perform([request])
+        guard !cancel.isCancelled else { throw CancellationError() }
         return (request.results ?? [])
             .compactMap { $0.topCandidates(1).first?.string }
             .joined(separator: "\n")
@@ -65,12 +98,14 @@ public struct PictureFingerprint: Equatable, Sendable {
         self.height = image.height
         self.thumbnail = thumbnail
     }
+}
 
-    public func looksLike(_ other: PictureFingerprint) -> Bool {
-        width == other.width && height == other.height
-            && thumbnail.changedFraction(
-                comparedTo: other.thumbnail,
-                level: FrameKeeper.defaultChangeLevel
-            ) == 0
+public enum OCRSettings {
+    public static let level = VisionTextRecognizer.Level.accurate
+    public static let usesLanguageCorrection = false
+    public static let pixelsPerPoint = 1.0
+
+    public static var recognizer: VisionTextRecognizer {
+        VisionTextRecognizer(level: level, usesLanguageCorrection: usesLanguageCorrection)
     }
 }

@@ -16,25 +16,31 @@ public actor ScreenTextSource: CaptureSource {
     private let interval: TimeInterval
     private let isTrusted: @Sendable () -> Bool
     private let onReport: @Sendable (Report) -> Void
+    private let ocrPolicy: OCRFallbackPolicy?
     private var task: Task<Void, Never>?
     private var paused = false
+    private var visualRecordOn = true
     private var momentCount = 0
+    private var ocrCount = OCRMomentCount()
     private var lastLine = "starting"
 
     public init(
         pipeline: sending CapturePipeline,
         interval: TimeInterval,
         isTrusted: @escaping @Sendable () -> Bool = { AccessibilityReader.isTrusted },
+        ocrPolicy: OCRFallbackPolicy? = nil,
         onReport: @escaping @Sendable (Report) -> Void = { _ in }
     ) {
         self.pipeline = pipeline
         self.interval = interval
         self.isTrusted = isTrusted
+        self.ocrPolicy = ocrPolicy
         self.onReport = onReport
     }
 
     public func start() async throws {
         momentCount = try pipeline.momentCount()
+        ocrCount.total = try pipeline.ocrMomentCount()
         task?.cancel()
         task = Task { await self.runLoop() }
     }
@@ -47,10 +53,23 @@ public actor ScreenTextSource: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         paused = state.isStopped
+        visualRecordOn = state.recordsScreenPixels
+        pipeline.readsPixels = visualRecordOn
+        if !visualRecordOn {
+            pipeline.ocr?.reset()
+        }
     }
 
     public func statusLine() async -> String {
         lastLine
+    }
+
+    public func statusDetails() async -> [String] {
+        guard let ocrPolicy else { return [] }
+        let state =
+            ocrPolicy.isOn && !visualRecordOn
+            ? "off while the visual record is paused or off" : ocrPolicy.text
+        return ["OCR fallback: \(state), \(ocrCount.total) moments read from pixels"]
     }
 
     public func discardBuffered() async {
@@ -58,6 +77,13 @@ public actor ScreenTextSource: CaptureSource {
         if let count = try? pipeline.momentCount() {
             momentCount = count
         }
+        if let count = try? pipeline.ocrMomentCount() {
+            ocrCount = OCRMomentCount(total: count)
+        }
+    }
+
+    public func ocrMomentCount() -> Int {
+        ocrCount.total
     }
 
     public func savedMomentCount() -> Int {
@@ -84,6 +110,7 @@ public actor ScreenTextSource: CaptureSource {
             if case .saved = outcome {
                 momentCount += 1
             }
+            ocrCount.count(outcome)
             return .captured(outcome, momentCount: momentCount)
         } catch {
             return .failed("\(error)")
@@ -103,6 +130,30 @@ public actor ScreenTextSource: CaptureSource {
         case .paused: "paused"
         case .needsPermission: "needs Accessibility permission"
         case .failed(let message): "error: \(message)"
+        }
+    }
+}
+
+struct OCRMomentCount {
+    var total = 0
+    private var last: (id: UUID, source: Moment.Source)?
+
+    init(total: Int = 0) {
+        self.total = total
+    }
+
+    mutating func count(_ outcome: CaptureOutcome) {
+        switch outcome {
+        case .saved(let moment):
+            if moment.source == .ocr { total += 1 }
+            last = (moment.id, moment.source)
+        case .updated(let moment):
+            if let last, last.id == moment.id, last.source != moment.source {
+                total += moment.source == .ocr ? 1 : -1
+            }
+            last = (moment.id, moment.source)
+        default:
+            break
         }
     }
 }

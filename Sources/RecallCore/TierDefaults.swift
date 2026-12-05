@@ -4,13 +4,15 @@ public struct TierDefaults: Equatable, Sendable {
     public var videoRetentionDays: Int
     public var audioRetentionDays: Int
     public var relabelsSpeakers: Bool
+    public var readsTextFromPixels: Bool
 
     public static let light = TierDefaults(
         resolutionScale: 0.5,
         maxFramesPerSecond: 0.5,
         videoRetentionDays: 7,
         audioRetentionDays: 30,
-        relabelsSpeakers: false
+        relabelsSpeakers: false,
+        readsTextFromPixels: false
     )
 
     public static let heavy = TierDefaults(
@@ -18,7 +20,8 @@ public struct TierDefaults: Equatable, Sendable {
         maxFramesPerSecond: 1.0,
         videoRetentionDays: 14,
         audioRetentionDays: 30,
-        relabelsSpeakers: true
+        relabelsSpeakers: true,
+        readsTextFromPixels: true
     )
 
     public static func forTier(_ tier: HardwareTier) -> TierDefaults {

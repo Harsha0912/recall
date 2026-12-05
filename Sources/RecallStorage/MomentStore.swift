@@ -43,7 +43,7 @@ public final class MomentStore: @unchecked Sendable {
         try database.locked {
             let statement = try database.prepare(
                 """
-                UPDATE moments SET window_title = ?, url = ?, text = ?, updated_at = ?
+                UPDATE moments SET window_title = ?, url = ?, text = ?, updated_at = ?, source = ?
                 WHERE id = ?
                 """
             )
@@ -51,7 +51,8 @@ public final class MomentStore: @unchecked Sendable {
             try statement.bind(moment.url, at: 2)
             try statement.bind(moment.text, at: 3)
             try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 4)
-            try statement.bind(moment.id.uuidString, at: 5)
+            try statement.bind(moment.source.rawValue, at: 5)
+            try statement.bind(moment.id.uuidString, at: 6)
             _ = try statement.step()
         }
     }
@@ -110,6 +111,14 @@ public final class MomentStore: @unchecked Sendable {
     public func count() throws -> Int {
         try database.locked {
             let statement = try database.prepare("SELECT count(*) FROM moments")
+            return try statement.step() ? statement.int(at: 0) : 0
+        }
+    }
+
+    public func count(source: Moment.Source) throws -> Int {
+        try database.locked {
+            let statement = try database.prepare("SELECT count(*) FROM moments WHERE source = ?")
+            try statement.bind(source.rawValue, at: 1)
             return try statement.step() ? statement.int(at: 0) : 0
         }
     }

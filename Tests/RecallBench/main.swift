@@ -35,6 +35,9 @@ if wanted("audio") {
 if only.contains("speech") {
     try await SpeechBench.run()
 }
+if only.contains("ocr") {
+    try OCRBench.run(spec: ProcessInfo.processInfo.environment["RECALL_BENCH_OCR"] ?? "")
+}
 if wanted("video") {
     try await VideoBench.run(scratch: scratch, fps: 1)
 }

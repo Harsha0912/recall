@@ -22,6 +22,7 @@ public actor FrameRecorder: CaptureSource {
     let segmentDuration: TimeInterval
     let now: @Sendable () -> Date
     let makeEncoder: MakeVideoEncoder
+    let recentFrames: RecentFrames?
 
     var keeper: FrameKeeper
     var openSegments: [UInt32: OpenSegment] = [:]
@@ -43,12 +44,13 @@ public actor FrameRecorder: CaptureSource {
     var restartTask: Task<Void, Never>?
     let restartTiming: RestartTiming
 
-    public init(context: CaptureContext) {
+    public init(context: CaptureContext, recentFrames: RecentFrames? = nil) {
         self.init(
             context: context,
             source: ScreenCaptureFrameSource(),
             frontWindow: AccessibilityFrontWindowCheck(exclusions: context.config.exclusions),
-            segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment)
+            segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
+            recentFrames: recentFrames
         )
     }
 
@@ -57,7 +59,8 @@ public actor FrameRecorder: CaptureSource {
         source: any FrameSource,
         frontWindow: any FrontWindowCheck,
         segmentDuration: TimeInterval = defaultSegmentDuration,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        recentFrames: RecentFrames? = nil
     ) {
         self.init(
             context: context,
@@ -66,7 +69,8 @@ public actor FrameRecorder: CaptureSource {
             segmentDuration: segmentDuration,
             now: now,
             makeEncoder: makeHEVCEncoder,
-            restartTiming: RestartTiming()
+            restartTiming: RestartTiming(),
+            recentFrames: recentFrames
         )
     }
 
@@ -77,8 +81,10 @@ public actor FrameRecorder: CaptureSource {
         segmentDuration: TimeInterval,
         now: @escaping @Sendable () -> Date,
         makeEncoder: @escaping MakeVideoEncoder,
-        restartTiming: RestartTiming = RestartTiming()
+        restartTiming: RestartTiming = RestartTiming(),
+        recentFrames: RecentFrames? = nil
     ) {
+        self.recentFrames = recentFrames
         self.makeEncoder = makeEncoder
         self.restartTiming = restartTiming
         self.context = context
@@ -131,6 +137,7 @@ public actor FrameRecorder: CaptureSource {
 
     public func discardBuffered() async {
         discardedUntil = max(discardedUntil, now())
+        recentFrames?.forgetAll()
         discardOpenSegments()
         keeper.reset()
     }

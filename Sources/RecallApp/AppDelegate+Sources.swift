@@ -1,23 +1,32 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallServer
 import RecallStorage
 
 extension AppDelegate {
     func makeSources(context: CaptureContext) throws -> LiveSources {
+        let ocr = OCRFallbackPolicy.resolve(config: context.config, hardware: context.hardware)
+        let frames = ocr.isOn ? RecentFrames(pixelsPerPoint: OCRSettings.pixelsPerPoint) : nil
         let pipeline = try CapturePipeline.live(
             config: context.config,
-            store: context.database.moments
+            store: context.database.moments,
+            frames: frames
         )
         let screenText = ScreenTextSource(
             pipeline: pipeline,
             interval: context.config.captureInterval,
+            ocrPolicy: ocr,
             onReport: { [weak self] report in
                 Task { @MainActor in self?.handle(report) }
             }
         )
-        let recorders = LiveSources.standard(context: context, screenText: screenText).map {
+        let recorders = LiveSources.standard(
+            context: context,
+            screenText: screenText,
+            frames: frames
+        ).map {
             AwayAwareSource(wrapping: $0, gate: awayGate) as any CaptureSource
         }
         let meaning = MeaningSetup(tier: context.tier)
