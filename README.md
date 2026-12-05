@@ -13,7 +13,7 @@ Milestones 1 and 2 are merged. A menu bar app records screen text, audio and a v
 Recall records four things while it is not paused:
 
 - **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
-- **Microphone audio**, whenever Recall is not paused.
+- **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
 - **System audio**, what your Mac plays, only while call mode is on (`recall call-mode on`). That is the other side of a call. The two streams are saved separately and never mixed.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or untick "Visual record" in the menu.
 
@@ -282,6 +282,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "transcriptionTier": "auto",
   "visualRecord": {"enabled": true, "resolutionScale": 0.5, "maxFramesPerSecond": 0.5, "retentionDays": 7},
   "audio": {"retentionDays": 30, "multilingual": false},
+  "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
   "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C"}
 }
@@ -292,6 +293,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `transcriptionTier` is `auto`, `light` or `heavy`. It picks the defaults in the table below. `auto` means light under 16 GB of memory and heavy otherwise.
 - `visualRecord.enabled` turns the visual record off (text only) when false. `resolutionScale` is 0.1 to 1, `maxFramesPerSecond` 0.1 to 5, `retentionDays` 1 to 3,650.
 - `audio.retentionDays` is how long audio files are kept, 1 to 3,650 days. Their transcripts stay. `audio.multilingual` set to true runs Parakeet v3 instead of v2 in the app.
+- `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. Text is deleted only when `storage.deleteOldTextWhenFull` is true, oldest first. Recall never stops recording because of the budget; `recall status` says when it is over and why.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
 - `hotKeys` changes the two shortcuts. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
 
@@ -306,6 +308,7 @@ What the tier changes:
 | Video kept for | 7 days | 14 days |
 | Audio kept for | 30 days | 30 days |
 | Screen text and transcripts kept for | forever | forever |
+| Storage budget | 20 GB | 50 GB |
 | Second, offline speaker label pass | off | on |
 | Meaning search model | potion-base-8M | bge-small-en-v1.5 |
 
@@ -481,6 +484,28 @@ Two things the script leaves behind:
 - **The Keychain asks for your password after every build, or the switches stop working.** Your build is signed ad hoc, and install.sh prints a big warning when it is. An ad hoc signature is a fingerprint of the exact file, so each build looks like a new app. Make a free certificate once (see "Why the signing step matters") and run `scripts/install.sh` again. You may need to turn each switch off and on one last time.
 - **The welcome window does not come back.** It remembers what you skipped in `onboarding.json` in the data folder. Delete that file and reopen Recall.
 
+## How much disk
+
+Measured on this Mac (M5 Max, 64 GB, heavy tier, 4112 x 2658 display). "A day" is 8 active hours. `recall status` shows your own numbers: the size of each store, the total against the budget, how fast each grew over the last 3 days, and about how many days are left.
+
+| Store | Per active hour | Per day | Kept for | Steady state with default settings |
+| --- | --- | --- | --- | --- |
+| Screen text and its keyword index | 3.1 MB | 25 MB | forever | grows about 9 GB a year |
+| Meaning search vectors | 1.9 MB | 15 MB | forever | grows about 6 GB a year |
+| Video, busy screen | 155 MB | 1.2 GB | 14 days | 17 GB |
+| Video, nearly idle screen | 4 MB | 32 MB | 14 days | 0.5 GB |
+| Audio, per stream, while someone speaks | 4.5 MB | 9 MB for 2 hours of speech | 30 days | 0.3 GB for one stream, 0.5 GB for both |
+| Anything, while idle or silent | 0 | 0 | | |
+
+Where the numbers come from:
+
+- Text and vectors: `StorageBenchTests.simulatedHourOfScreenText` (run it with `RECALL_STORAGE_BENCH=/path/out.json swift test --filter simulatedHourOfScreenText`), a made-up hour of a document being edited, a page being scrolled and a chat window, captured every 2 seconds, with 384-dimension vectors like bge-small. Before shared text blocks the same hour took 12.0 MB (7.6 MB text and index, 4.4 MB vectors). Real screens vary: a page you read once costs more than a window you keep editing.
+- Video: `recall visual spike`, 10 minutes each (see "Visual record" below).
+- Audio: AAC at 24 kbps, about 25 KB per 20 seconds of saved audio. Only speech is saved, so the per-day number is your hours of talking, not your hours at the Mac.
+- The light tier is not measured here. It keeps half the resolution and 7 days of video, so estimate a third of the video numbers until someone measures the 8 GB Air.
+
+Recall writes nothing while there is nothing to record. With the same window on screen, screen text writes nothing to `recall.db` or its WAL (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`), and the visual record keeps no frame and writes no file (`anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile`). With the mic on in a quiet room, no audio file, row or transcript is written (`tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck`, `silenceWritesNothingEvenWithoutTheLevelGate`), and a sound with no speech in it is checked by a small voice detector and dropped before it is written (`soundWithoutSpeechIsNeitherSavedNorTranscribed`). The only file that changes while idle is `app-status.json`, rewritten every 30 seconds so `recall status` knows the app is alive.
+
 ## Benchmarks
 
 ### Speech to text
@@ -563,6 +588,8 @@ Not measured yet. See issue #11.
 - The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
 - Delete removes the words from the database files, not from your disk's history. After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rebuilds both search indexes so the words leave them, and empties the WAL file. A test decrypts every page of `recall.db` and `recall.db-wal` and finds nothing. What Recall cannot reach: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of `~/Recall`. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude `~/Recall` from Time Machine.
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
+- Screen text that repeats is stored once, but the keyword index still holds every moment in full, so it is now the biggest part of the text store. Indexing the shared pieces instead would change which moments a search finds.
+- The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, every chunk with sound is kept.
 - A database made before delete started scrubbing freed pages still holds text deleted back then in its free pages, until a one-time `VACUUM` rewrites the file ([#72](https://github.com/Harsha0912/recall/issues/72)).
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
 - A delete rebuilds the whole search index, which took 1.2 s on a test database of 100,000 moments (221 MB). Recording waits for it. The time grows with the size of your history.

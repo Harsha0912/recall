@@ -1266,3 +1266,74 @@ How an ordinary Chrome window ends up unread, from the code:
 
 A text field inside page content no longer counts as the address bar, even when its label matches. The page's own web area address still wins over anything in a bar.
 
+
+## 2026-12-05: Store repeated screen text once, write nothing in silence, and keep disk use under a budget
+
+Issues #34, #35 and #36.
+
+### Where the bytes went
+
+`StorageBenchTests.simulatedHourOfScreenText` replays a made-up hour through the real `CapturePipeline` and `EmbeddingIndexer`: 20 minutes of editing a document (a word typed into a random paragraph, a word count and an "Edited" clock in the footer), 20 minutes of reading a long page in a browser (scrolls of 2 to 10 lines, a new page every 5 minutes), and 20 minutes of a chat window (a sidebar of 15 conversations with "N min" ages, a clock, a new message about every 30 seconds). That is 1,800 snapshots, one every 2 seconds, and 716 saved moments. Vectors come from a 384-dimension hashing engine, the size of bge-small. `dbstat` splits the file by table. Before this change:
+
+| Table | Bytes after the hour | Share |
+| --- | --- | --- |
+| `moments` (full text of each moment) | 5.6 MB | 47% |
+| `moment_embeddings` (vectors) and its key | 4.4 MB | 36% |
+| `moments_fts_data` (keyword index) | 1.9 MB | 16% |
+| Total | 12.0 MB | |
+
+Almost every moment repeats the one before it with a line or two changed. `MomentMerge` already folds text that only grows, but a changed clock, a moved cursor or a scroll makes a new moment with the whole text again, and its vectors again.
+
+### Text blocks shared between moments
+
+A moment's text is now split into blocks at line ends, and each distinct block is stored once in `text_blocks`. `moment_blocks` lists a moment's blocks in order. Where a block ends depends on the content: after a line once the block has 64 bytes and the line's FNV-1a hash is divisible by 4, or once it reaches 512 bytes; one line longer than 2,048 bytes is cut at a space. So an edit changes the block around it, and blocks after it line up again at the next content-chosen end. A scroll or a new chat message at the bottom shares every block except one or two at the edges. Joining a moment's blocks gives back its text byte for byte (`blocksJoinBackToTheExactText`).
+
+Search sees the same rows as before. `moments_fts` is still one row per moment, so ranking, snippets, phrase and prefix queries do not change. Its content table is now the view `moment_texts`, which joins the blocks back with `group_concat(... ORDER BY position)` (SQLite 3.44 and newer; SQLCipher 4.20 ships 3.54.1). `MomentStore` writes the index row itself in the same savepoint as the blocks, because a trigger on `moments` fires before the blocks exist. A `BEFORE DELETE` trigger on `moments` removes the index row while the blocks are still there to read. The 16 fixed queries in the bench return the same moments in the same order with the same snippet lengths before and after.
+
+Options I did not take:
+
+- A moment stored as the previous moment plus a diff. Reading a moment walks a chain, and deleting one moment means rewriting the next. Blocks have no chain: deleting is dropping references.
+- Indexing blocks instead of moments in FTS5. That would also shrink the keyword index, which is now the biggest part, but a query with two words on different blocks of one moment would stop matching, and ranking would change. The issue asks for the same results.
+- Compressing each moment's text. FTS5 needs plain text from its content table, so it would need a custom SQL function on every connection, and it does nothing about repeats across moments.
+- FTS5 `detail=column`. Smaller, but phrase queries stop working, and `SearchQuery` turns `ab-cd` into a phrase.
+
+Deleting stays exact. The foreign key from `moment_blocks` to `moments` cascades, and the trigger `text_blocks_release` deletes a block when no moment refers to it any more. With `secure_delete` on, its page is zeroed. `deletingOneMomentKeepsTheTextAnotherMomentStillNeeds` and `deletingTheLastMomentRemovesItsTextFromTheIndexTheVectorsAndEveryPage` check both sides, the second by decrypting every page of `recall.db` and `recall.db-wal`. `moments.rowid` is an `INTEGER PRIMARY KEY`, so `VACUUM` (#72) keeps the rowids that FTS5 and `moment_blocks` point at (`vacuumKeepsSharedTextAndSearchWhole`).
+
+An update (text that grows) writes the new block list under negative positions first, then drops the old positions and renumbers. Dropping first would release a block the new text still uses, and it would be zeroed and written again.
+
+### Vectors shared between moments
+
+The meaning index chunks a moment with the same block rule (target 60% of the model's room, at most the room, 16 chunks at most), so near-duplicate moments give the same chunks. Each chunk's vector is stored once in `embedding_vectors`, keyed by the first 16 bytes of SHA-256 over the model id and the chunk text. `moment_embeddings` rows for new moments carry a `vector_id` and an empty `vector`; rows written before the upgrade keep their own vector, and reads take `coalesce(shared, own)`. Before embedding, `EmbeddingIndexer` asks which chunk keys already exist and sends only the new chunks to the model. The trigger `embedding_vectors_release` deletes a vector when its last row goes, which also covers a model change (`deleteVectors(notFrom:)`). The chunks lost the 200-character overlap the old chunker had, because an overlap moves with the text and would break the sharing.
+
+### Result
+
+| Simulated hour | Before | After |
+| --- | --- | --- |
+| Database bytes | 12.0 MB | 5.1 MB |
+| Per moment | 16.8 KB | 7.1 KB |
+| Chunks sent to the embedding model | 5,053 | 1,474 |
+| Keyword search results, 16 queries | | identical |
+
+The keyword index is now the biggest part (1.9 MB of 5.1 MB), then shared vectors (1.2 MB) and blocks (0.6 MB). Write time for the 1,800 captures, which includes redaction and change detection, went from 18.4 s to 10.8 s on this Mac; fewer bytes means fewer pages written.
+
+The migration is number 5 (`Schema.sharedText`, `user_version` 5). It adds tables, a view, triggers, the `vector_id` column and rebuilds `moments_fts` against the view. It rewrites no stored text: moments saved before it keep their text in `moments.text`, and the view returns `moments.text || blocks`, so old and new moments live in one table. `versionFourFileUpgradesInPlaceAndOldAndNewMomentsLiveTogether` builds a version 4 file with the old migrations and opens it.
+
+### No audio while nobody speaks
+
+Before, `AudioChunker` cut the stream into 20 to 30 second chunks back to back and kept a chunk unless its loudest 30 ms frame was under -50 dB. In a normal room nearly every chunk passes, so silence became encrypted audio files, `audio_segments` rows and transcription work.
+
+Now the chunker opens a chunk only on a frame that `EnergyVoiceDetector` calls speech, and it starts that chunk with the last second it heard (the pre-roll), so the first word is kept. A chunk closes after 3 seconds without speech, or at a pause after 20 seconds, or at 30 seconds, as before. A chunk with less than 0.15 s of speech frames is dropped, so a click does not become a file. Audio inside a chunk is never trimmed. The 1 second gap rule stays: a gap ends the open chunk and throws away the pre-roll, so audio before a gap is never glued to audio after it. `recall audio record --keep-silence` keeps the old behaviour.
+
+The energy detector still opens chunks for a door, typing or a fan that just started. The project already depends on FluidAudio, which ships Silero VAD (`VadManager`, a 256 ms window model of about 2 MB downloaded once from Hugging Face like the speech models). Parakeet and the diarizer give no cheap speech signal: Parakeet only says "no words" after a full transcription, and the diarizer costs more than that. So `SileroSpeechCheck` runs on each finished chunk before anything is written. If no 256 ms window reaches a probability of 0.5, the chunk is dropped and the audio line in status counts it ("N without speech not saved"). If the model cannot load or fails, the chunk is kept: a broken check must not lose speech. A delete or pause during the check drops the chunk. The threshold is low on purpose; FluidAudio's own default is 0.85. Nobody has run it on a real microphone yet.
+
+### Nothing written while the screen is idle
+
+The screen path already wrote nothing for an unchanged screen: `ChangeDetector` returns `.unchanged` for the same text, and `FrameKeeper` skips frames that changed less than 0.1%, which covers a blinking cursor and the menu bar clock. The open video segment lives in memory and is saved only when a changed frame or a stop arrives. Two tests now pin this down: an hour of the same window leaves `recall.db` and its WAL the same size (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`), and an hour of identical frames keeps one frame and writes no file (`anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile`). The one file that changes while idle is `app-status.json`, which the app rewrites every 30 seconds so `recall status` can tell it is alive.
+
+### Storage budget
+
+`config.json` takes `"storage": {"budgetGB": 50, "deleteOldTextWhenFull": false}`. The default budget is 50 GB on the heavy tier and 20 GB on the light tier. With default retention a busy heavy-tier day is about 1.2 GB of video, so 14 days of it is 17 GB; 50 GB leaves room for months of text and a few weeks of heavy video. The light tier keeps 7 days at about 0.4 GB a day, and 20 GB fits a small disk. These are this Mac's numbers; the light tier is not measured.
+
+After the age rules, the retention job measures disk use and, while it is over the budget, deletes the oldest video, then the oldest audio, through the same delete paths and file removal the age rules use. Text goes only if `deleteOldTextWhenFull` is true, through `deleteRecords`, the same path as `recall delete`, so the scrub and the purge marker work as before. Recording never stops. When the budget is still exceeded, the retention summary says so ("Still over budget ... Recording continues") and `recall status` prints an "Over budget" line saying what the next run will delete or that only text is left.
+
+Database bytes are counted as used pages (`page_count - freelist_count`, which already counts pages still in the WAL), so deleting text counts at once even though the file keeps its free pages for reuse. Vectors are the `dbstat` size of the vector tables and their indexes; text is the rest of the database. Video and audio are the file sizes under `media/video` and `media/audio`. Growth per day comes from the last 3 days (or less, but at least an hour): media from the `bytes` of rows started in that window, text and vectors from the share of moments and transcripts added in it. Sizes print in decimal MB and GB, like Finder.

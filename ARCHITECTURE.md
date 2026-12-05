@@ -579,3 +579,17 @@ The code has no comments. These are the facts the comments held that names and t
 ## Media that waits for its row
 
 `SegmentSaver` and `AudioSegmentSaver` write the media file first and insert its row after. When the insert stays busy through `BusyRetry`, `PendingMediaRows.keep` writes the row, encrypted, to `.<id>.row` beside the file. `MediaSweep` skips a file that has a `.row` beside it, and a `.row` whose file still exists. Given a `LazyMediaFiles`, the sweep first calls `PendingMediaRows.recover`, which inserts each intact file's row and logs a damaged or missing one in `media-lost.log`. `LiveCapture` and both retention callers pass one. `StorageNotes` turns the waiting count, the loss log and the purge marker into `recall status` lines.
+
+## Shared text, quiet audio and the storage budget
+
+A moment's text lives in `text_blocks`, one row per distinct block, and `moment_blocks` lists each moment's blocks in order. `TextBlocks.split` cuts at line ends chosen by content, so near-duplicate moments share most blocks. `moments.text` is empty for moments saved since migration 5 and still holds the text of older moments; `Schema.momentText` (`moments.text || joined blocks`) is the one expression every reader uses, and the view `moment_texts` is the content table of `moments_fts`.
+
+Write path: `MomentStore.insert` inserts the moment row, then its blocks (looked up by FNV-1a hash and compared by text), then the FTS row, in one savepoint, or a `BEGIN IMMEDIATE` transaction when none is open. `update` stages the new block list at negative positions, drops the old positions, renumbers, and drops the moment's vectors when its text changed.
+
+Delete path: `BEFORE DELETE ON moments` removes the FTS row while the blocks still exist. The cascade removes `moment_blocks` and `moment_embeddings` rows, and the triggers `text_blocks_release` and `embedding_vectors_release` delete a block or a shared vector once nothing points at it.
+
+Meaning index: `EmbeddingIndexer.momentPlan` chunks a moment with `TextBlocks`, keys each chunk by SHA-256 of model and text, embeds only keys not yet in `embedding_vectors`, and saves rows that point at shared vectors. Transcripts keep their own vectors.
+
+Audio: `AudioChunker` holds a 1 second pre-roll while nobody speaks and opens a chunk on the first speech frame. A chunk closes after 3 seconds without speech. `StreamRecorder.save` asks the `SpeechCheck` (Silero VAD through FluidAudio in the app and `recall audio record`) before writing; "no speech" drops the chunk, an unknown answer keeps it, and a pause or delete during the check drops it.
+
+Disk use: `RecallDatabase.databaseBytes` splits used database pages into vectors (`dbstat` over the vector tables) and text. `MediaFolder.bytes(of:)` adds up files. `StorageUsage` turns these and the rows of the last 3 days into the `recall status` lines. `RetentionJob` runs `StorageBudget` after the age rules: oldest video, then oldest audio, then, only when `storage.deleteOldTextWhenFull` is true, oldest text through `deleteRecords`.
