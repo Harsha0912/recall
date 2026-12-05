@@ -111,8 +111,20 @@ public struct BrowserURLReader: Sendable {
         guard let text = addressBar.value, !text.isEmpty, !text.contains(" ") else {
             return nil
         }
+        if let address = webAddress(text) {
+            return address
+        }
         // Browsers often hide the scheme in the address bar ("github.com/...").
-        return text.contains("://") ? text : "https://" + text
+        // A colon in the host may only start a port, so browser pages such as
+        // "chrome://password-manager" or Firefox's "about:logins" are dropped.
+        let host = text.prefix { !"/?#".contains($0) }
+        if let colon = host.firstIndex(of: ":") {
+            let port = host[host.index(after: colon)...]
+            guard !port.isEmpty, port.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                return nil
+            }
+        }
+        return "https://" + text
     }
 
     /// Keeps web addresses and drops everything else, such as a window
