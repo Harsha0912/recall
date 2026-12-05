@@ -23,6 +23,10 @@ public final class BrowserAddressMemory: @unchecked Sendable {
                     remembered[window.windowID] = Remembered(read: read, title: window.title)
                     continue
                 }
+                guard !window.isOnScreen else {
+                    remembered[window.windowID] = nil
+                    continue
+                }
                 guard let kept = remembered[window.windowID] else { continue }
                 guard !window.title.isEmpty, kept.title == window.title else {
                     remembered[window.windowID] = nil

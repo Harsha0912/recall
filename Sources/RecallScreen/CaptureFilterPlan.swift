@@ -7,7 +7,6 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var browserProcessIDs: Set<Int32> = []
     public var clearedBrowserWindows: [UInt32: String] = [:]
     public var leftOutProcessIDs: Set<Int32> = []
-    public var appLeftOutWindowIDs: Set<UInt32> = []
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -38,10 +37,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             }
         }
         for window in windows {
-            guard let bundleID = bundleIDs[window.processID] else {
-                plan.appLeftOutWindowIDs.insert(window.windowID)
-                continue
-            }
+            guard let bundleID = bundleIDs[window.processID] else { continue }
             let isBrowser = plan.browserProcessIDs.contains(window.processID)
             let url = isBrowser ? browserURLs[window.windowID] : nil
             let reason =

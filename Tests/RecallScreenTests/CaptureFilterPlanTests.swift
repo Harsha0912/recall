@@ -147,7 +147,7 @@ private let windows = [
     )
     #expect(plan.includedProcessIDs == [10, 12, 14])
     #expect(plan.leftOutProcessIDs == [11, 13, 15])
-    #expect(plan.appLeftOutWindowIDs == [101, 104])
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [101, 104]))
 }
 
 @Test func onlyTheOwnProcessIsLeftOutWithoutABundleID() {
@@ -172,7 +172,7 @@ private let windows = [
         ownProcessID: 13
     )
     #expect(plan.leftOutProcessIDs == [11, 13, 21])
-    #expect(plan.appLeftOutWindowIDs == [110, 111])
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [110, 111]))
 }
 
 @Test func helpersOfAnExcludedAppAreLeftOutByBundlePrefixOrParent() {
@@ -194,7 +194,7 @@ private let windows = [
     )
     #expect(plan.leftOutProcessIDs == [11, 13, 30, 31, 32])
     #expect(plan.includedProcessIDs == [10, 12, 14, 33, 34])
-    #expect(plan.appLeftOutWindowIDs == [120])
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [120]))
 }
 
 @Test func aWindowWithNoOwnerOrAnUnlistedOwnerIsLeftOutByItsApp() {
@@ -209,7 +209,7 @@ private let windows = [
     )
     #expect(!plan.includedProcessIDs.contains(99))
     #expect(!plan.includedProcessIDs.contains(ScreenWindow.noOwner))
-    #expect(plan.appLeftOutWindowIDs == [130, 131])
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [130, 131]))
 }
 
 @Test func windowsLeftOutByTheirAppAreNotListedAsExceptions() {
@@ -220,6 +220,5 @@ private let windows = [
         ownProcessID: 13,
         ownBundleID: "io.github.harsha0912.recall"
     )
-    #expect(plan.appLeftOutWindowIDs == [101])
-    #expect(plan.exceptedWindowIDs.isDisjoint(with: plan.appLeftOutWindowIDs))
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [101]))
 }

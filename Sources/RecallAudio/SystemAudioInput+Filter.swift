@@ -56,7 +56,7 @@ extension SystemAudioInput {
                 guard session == current else { return false }
                 self.note = note.text
                 noteDetails = note.details
-                guards = note.guards
+                replaceGuards(with: note.guards, at: clock())
                 silencedForPlayback = note.forPlayback
                 return true
             }
@@ -176,20 +176,26 @@ extension SystemAudioInput {
             let text = "silenced: \(silence.reason ?? "privacy")"
             return (.hearingNothing, SurveyNote(text: text, details: silence.details))
         }
-        let unlisted = SystemAudioExclusions.unlistedSilencedApps(
-            running: runningBundleIDs(),
-            listed: apps.map(\.bundleID),
-            silenced: silence.bundleIDs
+        let running = runningApps()
+        let unlisted = Set(
+            SystemAudioExclusions.unlistedSilencedApps(
+                running: running.map(\.bundleID),
+                listed: apps.map(\.bundleID),
+                silenced: silence.bundleIDs
+            ).map { $0.lowercased() }
         )
         let excluded = SystemAudioExclusions.processIDs(
             running: apps.map { ($0.processID, $0.bundleID) },
             silenced: silence.bundleIDs
         )
-        let wanted = silence.whilePlaying + unlisted.map(PlaybackSilence.excludedWithNoWindow)
+        let wanted =
+            silence.whilePlaying
+            + running.filter { unlisted.contains($0.bundleID.lowercased()) }
+            .map(PlaybackSilence.excludedWithNoWindow)
+        let (unmapped, loud) = checkPlayback(of: wanted, surveyedAt: surveyedAt)
         guard !wanted.isEmpty else {
             return (.leavingOut(excluded), SurveyNote(text: nil, details: silence.details))
         }
-        let (unmapped, loud) = checkPlayback(of: wanted, surveyedAt: surveyedAt)
         if !unmapped.isEmpty {
             let reasons = Array(Set(unmapped.map(\.fallback))).sorted()
             let text = "silenced: " + Self.joined(reasons)
