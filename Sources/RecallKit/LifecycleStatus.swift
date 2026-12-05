@@ -38,13 +38,15 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
                 indexer: "stopped"
             )
         }
-        let block: String? = control.paused ? "paused" : (away.isEmpty ? nil : awayLine)
+        let sessionAway = away.contains { $0.stopsAudio }
+        let screenBlock: String? = control.paused ? "paused" : (away.isEmpty ? nil : awayLine)
+        let audioBlock: String? = control.paused ? "paused" : (sessionAway ? awayLine : nil)
         let pixelsOn = visualRecordAllowed && control.visualRecordEnabled
         return SubsystemStates(
-            capture: block ?? "recording",
-            video: block ?? (pixelsOn ? "recording" : "off"),
-            audio: block ?? "mic on, system audio \(control.callMode ? "on" : "off")",
-            indexer: away.isEmpty ? "running" : awayLine
+            capture: screenBlock ?? "recording",
+            video: screenBlock ?? (pixelsOn ? "recording" : "off"),
+            audio: audioBlock ?? "mic on, system audio \(control.callMode ? "on" : "off")",
+            indexer: sessionAway ? awayLine : "running"
         )
     }
 }

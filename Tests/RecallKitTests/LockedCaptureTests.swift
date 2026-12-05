@@ -25,6 +25,27 @@ import Testing
     #expect(try store.count() == 0)
 }
 
+@Test func aScreenTextTickWhileTheDisplaySleepsSavesNothing() async throws {
+    let (pipeline, store) = try makePipeline([makeSnapshot("first")])
+    let gate = AwayGate()
+    let source = ScreenTextSource(
+        pipeline: pipeline,
+        interval: 60,
+        isTrusted: { true },
+        isAway: { gate.isAway }
+    )
+    gate.set(.displayAsleep, active: true)
+    await source.apply(gate.adjusted(RecordingState()))
+
+    let report = await source.tick()
+
+    guard case .paused = report else {
+        Issue.record("expected paused, got \(report)")
+        return
+    }
+    #expect(try store.count() == 0)
+}
+
 @Test func rowsInsideALockedIntervalAreCounted() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-rows-\(UUID().uuidString)")

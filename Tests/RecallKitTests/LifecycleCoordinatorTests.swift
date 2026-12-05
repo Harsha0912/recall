@@ -163,16 +163,17 @@ import Testing
 }
 
 @MainActor
-@Test func displaySleepCountsAsAwayUntilTheDisplayWakes() async throws {
+@Test func displaySleepStopsTheScreenUntilTheDisplayWakes() async throws {
     let rig = try LifecycleRig()
     await rig.started()
 
     await rig.send(.displaySleep)
-    #expect(await rig.source.lastApplied?.isAway == true)
+    #expect(await rig.source.lastApplied?.screenAway == true)
     #expect(rig.coordinator.status.subsystems.video == "away (display asleep)")
+    #expect(rig.coordinator.status.subsystems.indexer == "running")
 
     await rig.send(.displayWake)
-    #expect(await rig.source.lastApplied?.isAway == false)
+    #expect(await rig.source.lastApplied?.screenAway == false)
     #expect(rig.coordinator.status.subsystems.video == "recording")
     await rig.finish()
 }

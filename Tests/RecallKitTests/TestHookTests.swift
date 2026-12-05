@@ -196,11 +196,24 @@ private actor StoppableIndexer: CaptureSource {
 
 @Test func theIndexerDoesNotStartWhenItIsStartedWhileAway() async throws {
     let gate = AwayGate()
-    gate.set(.displayAsleep, active: true)
+    gate.set(.screensaver, active: true)
     let indexer = StoppableIndexer()
     let source = AwayStoppingSource(wrapping: indexer, gate: gate)
 
     try await source.start()
 
     #expect(await !indexer.running)
+}
+
+@Test func theIndexerKeepsRunningWhileOnlyTheDisplaySleeps() async throws {
+    let gate = AwayGate()
+    let indexer = StoppableIndexer()
+    let source = AwayStoppingSource(wrapping: indexer, gate: gate)
+    try await source.start()
+
+    gate.set(.displayAsleep, active: true)
+    await source.apply(RecordingState())
+
+    #expect(await indexer.running)
+    await source.stop()
 }

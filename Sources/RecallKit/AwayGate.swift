@@ -7,6 +7,8 @@ public enum AwayReason: String, CaseIterable, Sendable {
     case otherUser = "another user is active"
     case displayAsleep = "display asleep"
     case simulatedLock = "screen locked (simulated)"
+
+    public var stopsAudio: Bool { self != .displayAsleep }
 }
 
 public final class AwayGate: @unchecked Sendable {
@@ -19,13 +21,19 @@ public final class AwayGate: @unchecked Sendable {
     public func set(_ reason: AwayReason, active: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        let wasAway = !reasons.isEmpty
+        let before = (Self.screenStops(reasons), Self.audioStops(reasons))
         if active {
             reasons.insert(reason)
         } else {
             reasons.remove(reason)
         }
-        return wasAway != !reasons.isEmpty
+        return before != (Self.screenStops(reasons), Self.audioStops(reasons))
+    }
+
+    public var stopsAudio: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return Self.audioStops(reasons)
     }
 
     public var isAway: Bool {
@@ -48,7 +56,18 @@ public final class AwayGate: @unchecked Sendable {
 
     public func adjusted(_ state: RecordingState) -> RecordingState {
         var result = state
-        result.isAway = isAway
+        lock.lock()
+        defer { lock.unlock() }
+        result.isAway = Self.audioStops(reasons)
+        result.screenAway = Self.screenStops(reasons)
         return result
+    }
+
+    private static func screenStops(_ reasons: Set<AwayReason>) -> Bool {
+        !reasons.isEmpty
+    }
+
+    private static func audioStops(_ reasons: Set<AwayReason>) -> Bool {
+        reasons.contains { $0.stopsAudio }
     }
 }

@@ -10,6 +10,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var discardBuffersRequestedAt: Date?
     public var simulation: SimulationRequest?
     public var isAway = false
+    public var screenAway = false
 
     public init(
         paused: Bool = false,
@@ -52,7 +53,9 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     public var recordsSystemAudio: Bool { !isStopped && callMode }
 
-    public var recordsScreenPixels: Bool { !isStopped && visualRecordEnabled }
+    public var recordsScreen: Bool { !isStopped && !screenAway }
+
+    public var recordsScreenPixels: Bool { recordsScreen && visualRecordEnabled }
 
     private enum CodingKeys: String, CodingKey {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil

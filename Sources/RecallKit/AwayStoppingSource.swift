@@ -29,7 +29,7 @@ public actor AwayStoppingSource: CaptureSource {
     }
 
     public func statusLine() async -> String {
-        if wanted, !running, gate.isAway {
+        if wanted, !running, gate.stopsAudio {
             return "stopped while away, model memory released"
         }
         return await wrapped.statusLine()
@@ -44,7 +44,7 @@ public actor AwayStoppingSource: CaptureSource {
     }
 
     private func follow() async throws {
-        let shouldRun = wanted && !gate.isAway
+        let shouldRun = wanted && !gate.stopsAudio
         if shouldRun, !running {
             running = true
             do {

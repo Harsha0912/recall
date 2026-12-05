@@ -120,7 +120,7 @@ public actor FrameRecorder: CaptureSource {
         if state.paused {
             return "paused"
         }
-        if state.isAway {
+        if state.isAway || state.screenAway {
             return "paused while away"
         }
         if let problem {

@@ -23,7 +23,7 @@ extension AppDelegate {
         if let note = status.note, note != previous?.note {
             logger.log("\(note, privacy: .public)")
         }
-        let away = awayGate.isAway
+        let away = awayGate.stopsAudio
         if controller.state.isAway != away {
             controller.update { $0.isAway = away }
         } else {
