@@ -111,3 +111,27 @@ private final class RetryGate: @unchecked Sendable {
     #expect(LocalServer.retryDelay(afterFailures: 4) == 16)
     #expect(LocalServer.retryDelay(afterFailures: 20) == 60)
 }
+
+@Test func stoppingTheServerWhileItIsStillStartingLeavesNoPortBound() async throws {
+    let context = try context(server: ServerSettings(enabled: true, port: 0))
+    defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+    let gate = RetryGate()
+    let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+    let server = LocalServer(
+        context: context,
+        control: RecordingControl(dataDirectory: context.dataDirectory),
+        beforeListening: {
+            enter.yield()
+            await gate.wait()
+        }
+    )
+
+    let starting = Task { try await server.start() }
+    for await _ in entered { break }
+    await server.stop()
+    gate.open()
+    try await starting.value
+
+    #expect(await server.statusLine() == "stopped")
+    #expect(try await server.searchPageURL() == nil)
+}
