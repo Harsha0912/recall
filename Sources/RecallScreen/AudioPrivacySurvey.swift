@@ -8,6 +8,16 @@ public struct AudioPrivacy: Equatable, Sendable {
     public var doubts: [AudioDoubt] = []
     public var unreadWindows: [AppWindowDoubts] = []
 
+    public init(
+        excludedBundleIDs: Set<String>,
+        doubts: [AudioDoubt] = [],
+        unreadWindows: [AppWindowDoubts] = []
+    ) {
+        self.excludedBundleIDs = excludedBundleIDs
+        self.doubts = doubts
+        self.unreadWindows = unreadWindows
+    }
+
     public var doubt: AudioDoubt? { doubts.first }
 
     public var browserInDoubt: Bool { !doubts.isEmpty }

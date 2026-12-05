@@ -156,3 +156,28 @@ private let normalFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
             .browserInDoubt
     )
 }
+
+@Test func aPrivateWindowAndABlockedSiteAreBothNamed() {
+    let both = privacy(
+        chromeWindows: [
+            ScreenWindow(windowID: 3, processID: 12, title: "Docs (Incognito)"),
+            ScreenWindow(windowID: 4, processID: 12, title: "Account"),
+        ],
+        urls: [3: "https://docs.example.com", 4: "https://bank.example.com/home"]
+    )
+
+    #expect(both.reason == "a private window in Google Chrome and a blocked site in Google Chrome")
+}
+
+@Test func anUnreadWindowBesideABlockedSiteIsNamedToo() {
+    let both = privacy(
+        chromeWindows: [docs, ScreenWindow(windowID: 4, processID: 12, title: "Account")],
+        urls: [4: "https://bank.example.com/home"],
+        unreadable: [2]
+    )
+
+    #expect(
+        both.reason
+            == "a blocked site in Google Chrome and a Google Chrome window that could not be read"
+    )
+}
