@@ -2,8 +2,6 @@ import Testing
 
 @testable import RecallStorage
 
-// U+0D4E MALAYALAM LETTER DOT REPH is a letter that Unicode glues to the character after
-// it, so "\u{0D4E}\"" is a single Character whose first scalar is a letter.
 private let rephAndQuote = "\u{0D4E}\""
 
 @Test func searchQueryDropsAQuoteGluedToALetter() {

@@ -1151,3 +1151,35 @@ Issues #11 and #18 ask for real CPU, memory, battery and disk numbers for the RE
 ## 2026-11-30: `--since YYYY-MM-DD` is always a Gregorian date
 
 On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `2026` as a year in that calendar, so `--since 2026-11-28` landed centuries off. The `YYYY-MM-DD` form is ISO 8601, which is Gregorian by definition, so `SinceParser` now reads it with a fixed Gregorian calendar and keeps only the system time zone. `today` and `yesterday` still use the system calendar, since every calendar agrees on where midnight falls.
+
+# Notes moved out of code from the main merge
+
+The main branch brought in kanjali17's rules, exclusions and scripts with comments in them. This branch allows no code comments, so the reasons that are not obvious from the code live here.
+
+## 2026-12-05: Why her redaction rules are shaped as they are
+
+- **SendGrid keys** end in a lookahead for key characters, so a longer run is not a match and a key is never half masked. A key split over two lines is not masked.
+- **Quoted passwords** may hold up to 256 characters inside closed quotes. With no closing quote the value runs to the end of the line, so a quote left open never leaves the password showing. A longer value is masked for its first 256 characters only.
+- **Password names.** A bare `pass` is too common a word and `first_pass` is ordinary code, so `pass` counts only at the end of an uppercase name like `DB_PASS`.
+- **Password assignments** need `:` or `=`, so the word in a sentence is left alone. Up to 40 spaces may sit on each side, for config files that line up their values. An unquoted value runs to the end of the line, up to 64 characters, and stops early at a comma or semicolon followed by a space, so `password: x, port: 22` keeps the port. A value that starts with `[` is already a mask from an earlier rule.
+- **Password flags.** `--password=x` is already caught by the assignment rule. A value that starts with `-` is the next flag and one that starts with `<` is a placeholder in a usage line. Flags that start with `no-` or `ask-` take no value.
+- **XML password elements** mask only the text between the tags, so the reader can still see which element it was.
+- **Card numbers.** The regex finds digit groups of 3 to 19 digits joined by up to 8 separators (spaces, tabs, non-breaking spaces, line breaks, dots or dashes). That covers wide padding in PDFs and screen text, and a checkout form whose four boxes the text walker joins with line breaks. Lookarounds for digits stand in for `\b`, so a number glued to a word still counts. `CardNumberFinder` tries each group as a start and takes the longest stretch of whole groups that is a valid card, so a trailing security code is left alone. A card whose groups sit more than 3 characters apart must use every group in the run: a padded card stands alone between labels, but a padded table row always has cells left over, so a table of numbers is never masked.
+- **Card prefixes.** Networks only issue numbers that start with 3, 4, 5, 6, 81 or 82 (RuPay), 2200 to 2204 (Mir) or 2221 to 2720 (newer Mastercard). Checking the prefix skips about half of the random numbers that pass Luhn, such as a row of years.
+
+## 2026-12-05: Why the default exclusions are shaped as they are
+
+- **Password manager apps** are skipped as whole apps instead of trusting the redactor. Strongbox and KeePassium are universal purchases, so the Mac app uses the iPhone app's ID (`com.markmcguill.strongbox`, `com.keepassium.ios`). `com.SiberSystems.RoboForm` is an earlier RoboForm ID its helpers still use. Authy Desktop was discontinued in March 2024 but may still be installed.
+- **Password manager web vaults.** 1Password team vaults can be on any subdomain, and LastPass and Keeper serve the vault from their main site, so those whole sites are blocked, help pages included. Bitwarden, Google Passwords, Dashlane and Proton Pass have their own vault host, so the rest of their site is still captured. The bank and health part of the list is a starter list, not a complete one. People add their own sites with `excludedHosts`.
+- **Private window markers** come from each browser's own string files. Chrome and Brave add " (Incognito)" or " (Private)" to the title and Firefox on the Mac adds "Private Browsing" after a dash. Japanese and Simplified Chinese Chrome use full-width parentheses with no space, so those entries must stay as they are. A translation another entry already contains, like Italian "In incognito", is left out. Edge and Safari translations are not public, so only their English titles are covered. Matching ignores case but not accents. An ordinary window whose title contains a marker, like "Notes (Private)", is skipped too, which is the safe direction. Nobody has opened a Safari or Brave private window to check its title, so a private window whose title lacks these words is judged like any other window.
+- **Typed blocked sites.** Only a `://` before any path counts as the scheme, so the `https://` in `bank.com/go?to=https://other.com` is left alone. An entry that is empty after cleanup blocks nothing.
+
+## 2026-12-05: Why her browser and parsing fixes are shaped as they are
+
+- **Browser web apps.** Safari's "Add to Dock" apps and Chrome's installed sites each get their own bundle ID, so they are matched by prefix (`com.apple.Safari.WebApp.`, `com.google.Chrome.app.`). Without that, a page whose address Recall cannot read, such as a bank, was saved as if it came from a plain app.
+- **Address bar text.** Browsers hide the scheme in the address bar, so bare text gets `https://`. A colon in the host may only start a port, so browser pages such as `chrome://password-manager` or Firefox's `about:logins` are dropped, because settings pages can show saved passwords.
+- **Typed search words** are checked per Unicode scalar, not per Character. A Character can hold a letter and a `"` or `*` together, and keeping that quote breaks the FTS5 query. Combining marks stay in their word because the index folds them away: `résumé` with combining accents is stored as `resume`, so splitting at the accents would search `re sume`.
+- **`--since` dates** are built from their parts and checked, because a date formatter rolls `2026-02-31` over into March.
+- **Capture interval.** `nan` and `inf` parse as numbers, and every comparison with NaN is false, so `nan < 0.5` let it through and the capture loop spun without waiting.
+- **Digest Markdown** is a pure function of `DigestSections`, so the layout stays the same every night whatever the model writes, and a test can check the exact text.
+- **measure-resources** calls `/usr/bin/python3`, the copy that comes with Xcode's command line tools, so a Homebrew or virtualenv Python cannot change the result. A sampled helper process is reaped as soon as it exits, or it stays a zombie the kernel still reports and the sampler never sees it quit. The battery gauge refreshes about once a minute, so several 10 s samples in a row often repeat; an hour still gives about 60 independent readings.

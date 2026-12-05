@@ -157,10 +157,6 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, Mom
     #expect(try store.count() == 0)
 }
 
-/// Beta, nightly and less common browsers, and web apps that browsers make,
-/// must count as browsers too.
-/// Otherwise a page whose address we cannot read, such as a bank, is saved
-/// as if it came from a plain app.
 @Test(arguments: [
     "com.google.Chrome.beta",
     "com.google.Chrome.dev",

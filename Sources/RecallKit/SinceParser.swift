@@ -27,15 +27,6 @@ public enum SinceParser {
         return now.addingTimeInterval(-amount * seconds)
     }
 
-    /// Reads `YYYY-MM-DD` strictly. `2026-02-31` is an error, not March 3rd.
-    ///
-    /// A date formatter rolls impossible days over into the next month, so we
-    /// build the date from its parts and check that the parts come back the same.
-    ///
-    /// `YYYY-MM-DD` is always a Gregorian date, whatever calendar the system
-    /// uses. In the Buddhist calendar 2026 is the year 2569, so reading the
-    /// parts with the system calendar would land centuries off. We keep only
-    /// the caller's time zone, so midnight is still local midnight.
     private static func calendarDate(from input: String, _ systemCalendar: Calendar) -> Date? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = systemCalendar.timeZone

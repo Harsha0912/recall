@@ -3,6 +3,4 @@
 __pycache__/
 results/asr/
 results/diarization/
-# A smoke run writes the same files here instead, so it never replaces the
-# committed full results.
 results/smoke/

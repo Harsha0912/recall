@@ -153,7 +153,6 @@ func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {
 }
 
 @Test(arguments: [
-    // Chrome
     "Neuer Tab (anonym)",
     "Nueva pestaña (Incógnito)",
     "Nouvel onglet (Navigation privée)",
@@ -161,12 +160,10 @@ func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {
     "新标签页（无痕）",
     "새 탭 (시크릿 모드)",
     "Новая вкладка (инкогнито)",
-    // Firefox
     "Neuer Tab — Privater Modus",
     "Nuova scheda — Navigazione anonima",
     "Nowa karta — Tryb prywatny",
     "新しいタブ — プライベートブラウジング",
-    // Brave
     "New Tab (Private)",
     "Neuer Tab (Privat)",
     "Nueva pestaña (Privado)",

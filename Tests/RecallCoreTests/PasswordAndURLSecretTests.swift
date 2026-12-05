@@ -43,13 +43,13 @@ func masksPasswordsInMoreFormats(input: String, expected: String) {
 }
 
 @Test(arguments: [
-    "bypass: true",  // pass alone needs an uppercase name like DB_PASS
+    "bypass: true",
     "compass=north",
     "first_pass: true",
-    "docker login --password-stdin",  // a flag, not a value
-    "usage: tool --password <password>",  // a placeholder
-    "tool --password -v",  // the next flag
-    "psql --no-password mydb",  // a switch with no value
+    "docker login --password-stdin",
+    "usage: tool --password <password>",
+    "tool --password -v",
+    "psql --no-password mydb",
     "ansible-playbook --ask-pass site.yml",
     "<passenger>Ada</passenger>",
 ])

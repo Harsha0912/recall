@@ -68,7 +68,6 @@ FLUIDAUDIO_CLI = CACHE_DIR / "src" / "FluidAudio-v0.18.3" / ".build" / "release"
 VAD_MODEL = MODELS_DIR / "whisper_cpp" / "ggml-silero-v5.1.2.bin"
 VAD_MODEL_URL = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
 WHISPER_SERVER_PORT = 8178
-# Loading large-v3-turbo takes seconds. Give up if the server is not up long after that.
 SERVER_START_TIMEOUT_SECONDS = 300
 MAX_CHUNK_SECONDS = 30.0
 SHORTEST_VAD_CHUNK_SECONDS = 1.0

@@ -4,9 +4,6 @@ import RecallCore
 public enum DataDirectory {
     public static let environmentKey = "RECALL_DATA_DIR"
 
-    /// The `--data-dir` flag wins, then `RECALL_DATA_DIR`, then `~/Recall`.
-    /// A blank value counts as unset, so `--data-dir ""` still falls back to
-    /// `RECALL_DATA_DIR` instead of skipping straight to `~/Recall`.
     public static func resolve(
         flag: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment

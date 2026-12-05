@@ -1,19 +1,6 @@
 import Foundation
 
 extension RedactionRule {
-    /// Payment card numbers, the way people and web pages write them.
-    ///
-    /// The regex finds a run of digit groups of 3 to 19 digits, joined by up
-    /// to 8 separator characters: spaces, tabs, non-breaking spaces, line
-    /// breaks, dots or dashes. That covers `4242.4242.4242.4242`,
-    /// `4242 - 4242 - ...`, groups spread out with wide padding the way PDFs
-    /// and screen text often lay them out, and a checkout form whose four
-    /// boxes the text walker joins with line breaks. `(?<![0-9])` and
-    /// `(?![0-9])` stand in for `\b`, so a number glued to a word
-    /// (`card4242...`) still counts.
-    ///
-    /// `CardNumberFinder` then masks only the groups that form a real card:
-    /// 13 to 19 digits that start like a card and pass the Luhn check.
     public static let cardNumber = RedactionRule(
         name: "Payment card number",
         label: "card",
@@ -22,22 +9,9 @@ extension RedactionRule {
     )
 }
 
-/// Picks the card numbers out of a run of digit groups.
-///
-/// A run can hold more than a card, such as `4242 4242 4242 4242 123` with
-/// the security code after it. We try each group as a start and take the
-/// longest stretch of whole groups that is a valid card. Groups are never
-/// split, so a long column of numbers only matches where whole cells line up
-/// into a valid card.
-///
-/// A card whose groups sit more than 3 characters apart must use every group
-/// in the run. A padded card stands alone between labels, but a padded table
-/// row always has cells left over, so a table of numbers is never masked.
 enum CardNumberFinder {
-    /// More separator characters than this between two groups is a wide gap.
     private static let narrowGapLimit = 3
 
-    /// One run of digits inside the candidate.
     private struct DigitGroup {
         var range: Range<String.Index>
         var digits: [Int]

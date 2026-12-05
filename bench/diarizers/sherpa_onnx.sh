@@ -18,8 +18,6 @@ releases="https://github.com/k2-fsa/sherpa-onnx/releases/download"
 segmentation_dir="$models_dir/sherpa-onnx-pyannote-segmentation-3-0"
 mkdir -p "$models_dir"
 
-# Download and unpack into .part paths, then move into place, so a run that
-# stops halfway never leaves a model that the check below takes as complete.
 if [[ ! -f "$segmentation_dir/model.onnx" ]]; then
   curl -fsSL --retry 5 -o "$models_dir/segmentation.tar.bz2.part" \
     "$releases/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"

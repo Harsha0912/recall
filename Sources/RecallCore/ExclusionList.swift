@@ -5,17 +5,6 @@ public struct ExclusionList: Equatable, Codable, Sendable {
 
     public var hosts: [String]
 
-    /// Words that show up in the title of a private browser window.
-    /// Matching ignores upper and lower case, but not accents.
-    ///
-    /// Known gap: the title is the only signal we use. Safari ships the
-    /// strings "%@, Private Browsing" and "Private Browsing (window title)",
-    /// which hints that it adds "Private Browsing" to the title the
-    /// accessibility API reports, but nobody has opened a Safari private
-    /// window to check. Brave's words come from its string files, but nobody
-    /// has opened a Brave private window to check either. A private window
-    /// whose title lacks these words is captured like any other window.
-    /// README.md lists this gap.
     public var privateWindowMarkers: [String]
 
     public init(bundleIDs: Set<String>, hosts: [String], privateWindowMarkers: [String]) {
@@ -58,10 +47,6 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         }
     }
 
-    /// The list entry that blocks this URL, if any.
-    ///
-    /// Entries are typed by people, so each one is cleaned up first (see
-    /// `normalizedEntry`). An entry that is empty after cleanup blocks nothing.
     private func blockedHost(for url: String?) -> String? {
         guard let url, let rawHost = URL(string: url)?.host() else {
             return nil
@@ -74,14 +59,9 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         }
     }
 
-    /// Turns a typed entry into a bare host, so these all mean `bank.com`:
-    /// `https://bank.com`, `bank.com/`, `bank.com/login`, `*.bank.com`,
-    /// `.bank.com`, `bank.com:443`, ` Bank.com. ` and `user@bank.com`.
     static func normalizedEntry(_ entry: String) -> String {
         var host = Substring(entry.trimmingCharacters(in: .whitespacesAndNewlines))
         let isPathCharacter: (Character) -> Bool = { "/?#".contains($0) }
-        // Only a `://` before any path counts as the scheme, so the
-        // `https://` in `bank.com/go?to=https://other.com` is left alone.
         if let scheme = host.range(of: "://"),
             !host[..<scheme.lowerBound].contains(where: isPathCharacter)
         {
@@ -94,7 +74,6 @@ public struct ExclusionList: Equatable, Codable, Sendable {
             host = host[host.index(after: at)...]
         }
         if host.hasPrefix("[") {
-            // IPv6 address such as [::1]:8080. URL.host() drops the brackets.
             if let close = host.firstIndex(of: "]") {
                 host = host[host.index(after: host.startIndex)..<close]
             }
@@ -105,8 +84,6 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         return normalized(String(host))
     }
 
-    /// Lowercases a host and drops trailing dots. `chase.com.` with a
-    /// trailing dot is the same host as `chase.com` to DNS and the browser.
     private static func normalized(_ host: String) -> String {
         var host = host.lowercased()
         while host.hasSuffix(".") {

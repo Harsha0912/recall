@@ -24,21 +24,16 @@ public struct BrowserURLReader: Sendable {
         "org.mozilla.nightly",
         "org.torproject.torbrowser",
         "com.duckduckgo.macos.browser",
-        "com.duckduckgo.mobile.ios",  // DuckDuckGo from the Mac App Store
+        "com.duckduckgo.mobile.ios",
         "app.zen-browser.zen",
         "com.kagi.kagimacOS",
     ]
 
-    /// Starts of bundle IDs that browsers give the web apps they make: Safari's
-    /// "Add to Dock" apps and Chrome's installed sites. Each app gets its own
-    /// ID, so we cannot list them one by one.
     public static let browserBundleIDPrefixes: [String] = [
         "com.apple.Safari.WebApp.",
         "com.google.Chrome.app.",
     ]
 
-    /// Labels browsers give their address bar. Used only when the page itself
-    /// does not report an address.
     static let addressBarLabels: Set<String> = [
         "Address and search bar",
         "Smart Search Field",
@@ -51,8 +46,6 @@ public struct BrowserURLReader: Sendable {
 
     public init() {}
 
-    /// Bundle IDs ignore case on macOS, so `com.Google.Chrome` counts too.
-    /// Web apps made by a browser count as that browser.
     public static func isBrowser(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
         return browserBundleIDs.contains { $0.lowercased() == wanted }
@@ -95,9 +88,6 @@ public struct BrowserURLReader: Sendable {
         if let address = webAddress(text) {
             return address
         }
-        // Browsers often hide the scheme in the address bar ("github.com/...").
-        // A colon in the host may only start a port, so browser pages such as
-        // "chrome://password-manager" or Firefox's "about:logins" are dropped.
         let host = text.prefix { !"/?#".contains($0) }
         if let colon = host.firstIndex(of: ":") {
             let port = host[host.index(after: colon)...]

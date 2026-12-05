@@ -47,8 +47,6 @@ private let reader = BrowserURLReader()
     #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == nil)
 }
 
-/// Browser settings pages can show saved passwords, so only web addresses
-/// count. Without an address, the capture pipeline drops the page.
 @Test(arguments: [
     "chrome://password-manager/passwords",
     "edge://wallet/passwords",
@@ -92,7 +90,6 @@ func keepsWebAddressInAddressBar(text: String, expected: String) {
     #expect(BrowserURLReader.isBrowser(bundleID: "com.operasoftware.Opera"))
 }
 
-/// A window whose web area sits after `fillerCount` plain elements.
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
     let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
     let webArea = FakeNode(role: "AXWebArea", url: "https://example.com/")
