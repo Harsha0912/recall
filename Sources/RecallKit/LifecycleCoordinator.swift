@@ -136,8 +136,7 @@ public final class LifecycleCoordinator {
         case .wake:
             outcome = wakeUp()
         case .lock:
-            setAway(lockReason, true)
-            endCallMode(because: "the screen locked")
+            enterLocked(lockReason)
         case .unlock:
             setAway(lockReason, false)
         case .displaySleep:
@@ -149,8 +148,7 @@ public final class LifecycleCoordinator {
         case .screensaverStop:
             setAway(.screensaver, false)
         case .sessionResign:
-            setAway(.otherUser, true)
-            endCallMode(because: "another user took over the screen")
+            enterLocked(.otherUser)
         case .sessionActive:
             setAway(.otherUser, false)
         case .powerAdapter:
@@ -191,8 +189,12 @@ public final class LifecycleCoordinator {
         let seen = probe()
         if seen.showsLocked || seen.showsOtherUser {
             unlockedProbes = 0
+            let hadCallMode = (try? control.read())?.callMode == true
             if lockWins(seen) {
-                status.note = "the screen was locked without a notice, so capture stopped"
+                let ended = hadCallMode && (try? control.read())?.callMode == false
+                status.note =
+                    "the screen was locked without a notice, so capture stopped"
+                    + (ended ? " and call mode turned off" : "")
                 publish()
             }
             return
@@ -259,14 +261,22 @@ public final class LifecycleCoordinator {
         let seen = seen ?? probe()
         var changed = false
         if seen.showsLocked, !gate.contains(.screenLocked) {
-            setAway(.screenLocked, true)
+            enterLocked(.screenLocked)
             changed = true
         }
         if seen.showsOtherUser, !gate.contains(.otherUser) {
-            setAway(.otherUser, true)
+            enterLocked(.otherUser)
             changed = true
         }
         return changed
+    }
+
+    private func enterLocked(_ reason: AwayReason) {
+        setAway(reason, true)
+        endCallMode(
+            because: reason == .otherUser
+                ? "another user took over the screen" : "the screen locked"
+        )
     }
 
     private func setAway(_ reason: AwayReason, _ active: Bool) {
