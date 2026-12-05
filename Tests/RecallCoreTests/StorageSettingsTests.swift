@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+
+@testable import RecallCore
+
+private func config(from json: String) throws -> RecallConfig {
+    try UserSettings.decode(from: Data(json.utf8)).applied(to: RecallConfig())
+}
+
+@Test func eachTierHasAStorageBudgetAndTextIsKeptByDefault() {
+    let heavy = RetentionPolicy.resolve(config: RecallConfig(), hardware: .heavy)
+    let light = RetentionPolicy.resolve(config: RecallConfig(), hardware: .light)
+
+    #expect(heavy.budgetBytes == 50_000_000_000)
+    #expect(light.budgetBytes == 20_000_000_000)
+    #expect(!heavy.deletesOldTextWhenFull)
+}
+
+@Test func theStorageSettingsSetTheBudgetAndTheTextRule() throws {
+    let config = try config(
+        from: #"{"storage": {"budgetGB": 2.5, "deleteOldTextWhenFull": true}}"#
+    )
+
+    let policy = RetentionPolicy.resolve(config: config, hardware: .heavy)
+    #expect(policy.budgetBytes == 2_500_000_000)
+    #expect(policy.deletesOldTextWhenFull)
+}
+
+@Test(arguments: [
+    (#"{"storage": {"budget": 3}}"#, "Unknown keys: storage.budget"),
+    (#"{"storage": {"budgetGB": 0}}"#, "storage.budgetGB is 0"),
+])
+func badStorageSettingsAreClearErrors(json: String, expectedText: String) {
+    do {
+        _ = try config(from: json)
+        Issue.record("expected an error for \(json)")
+    } catch let error as UserSettingsError {
+        #expect(error.description.contains(expectedText), "\(error.description)")
+    } catch {
+        Issue.record("unexpected \(error)")
+    }
+}

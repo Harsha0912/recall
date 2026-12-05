@@ -17,9 +17,17 @@ public enum ConfigSummary {
             "Visual record: \(visual.enabled ? "on" : "off"), scale \(visual.resolutionScale), "
                 + "up to \(visual.maxFramesPerSecond) frames/s, kept \(retention.videoDays) days",
             "Audio:         kept \(retention.audioDays) days. Text is kept forever.",
+            "Storage:       " + storageLine(retention),
             "Server:        " + serverLine(config.server),
             "Hot keys:      " + hotKeyLine(config.hotKeys),
         ]
+    }
+
+    private static func storageLine(_ retention: RetentionPolicy) -> String {
+        guard let budget = retention.budgetBytes else { return "no budget" }
+        return "budget \(Bytes.text(budget)); when full, the oldest video goes first, then "
+            + "the oldest audio, "
+            + (retention.deletesOldTextWhenFull ? "then the oldest text" : "and text is kept")
     }
 
     private static func serverLine(_ server: ServerSettings) -> String {

@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallCore
 import RecallKit
 import RecallScreen
 import RecallStorage
@@ -17,12 +18,24 @@ struct StatusCommand: ParsableCommand {
         print("Data folder:   \(directory.path)")
 
         var purgePending = false
-        if let database = try RecallDatabase.openExisting(in: directory) {
+        let database = try RecallDatabase.openExisting(in: directory)
+        if let database {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")
             purgePending = database.hasPendingPurge
         } else {
             print("Moments saved: none. No recordings yet.")
+        }
+        let policy = RetentionPolicy.resolve(
+            config: try ConfigFile.load(dataDirectory: directory),
+            hardware: HardwareTier.current()
+        )
+        let usage = try StorageUsage.measure(dataDirectory: directory, database: database)
+        for line in usage.lines(
+            budget: policy.budgetBytes,
+            deletesOldText: policy.deletesOldTextWhenFull
+        ) {
+            print(line)
         }
         for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
             print(line)

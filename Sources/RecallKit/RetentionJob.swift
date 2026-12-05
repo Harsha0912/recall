@@ -50,8 +50,19 @@ public struct RetentionJob: Sendable {
             _ = try? database.purgeDeletedContent(textDeleted: false)
             deleteFiles(of: &report)
             sweepLeftovers(into: &report)
+            report.budget = try enforceBudget(now: now)
         }
         return report
+    }
+
+    private func enforceBudget(now: Date) throws -> BudgetReport? {
+        guard let budget = policy.budgetBytes else { return nil }
+        return try StorageBudget(
+            database: database,
+            mediaFolder: mediaFolder,
+            budget: budget,
+            deletesOldText: policy.deletesOldTextWhenFull
+        ).enforce(now: now)
     }
 
     static func deletionEnd(cutoff: Date, spans: [(start: Date, end: Date)]) -> Date {
