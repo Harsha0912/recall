@@ -22,6 +22,7 @@ public actor FrameRecorder: CaptureSource {
     let segmentDuration: TimeInterval
     let now: @Sendable () -> Date
     let makeEncoder: MakeVideoEncoder
+    let isAway: @Sendable () -> Bool
 
     var keeper: FrameKeeper
     var openSegments: [UInt32: OpenSegment] = [:]
@@ -42,12 +43,15 @@ public actor FrameRecorder: CaptureSource {
     var restartTask: Task<Void, Never>?
     let restartTiming: RestartTiming
 
-    public init(context: CaptureContext) {
+    public init(context: CaptureContext, isAway: @escaping @Sendable () -> Bool = { false }) {
         self.init(
             context: context,
             source: ScreenCaptureFrameSource(),
             frontWindow: AccessibilityFrontWindowCheck(exclusions: context.config.exclusions),
-            segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment)
+            segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
+            now: { Date() },
+            makeEncoder: makeHEVCEncoder,
+            isAway: isAway
         )
     }
 
@@ -76,9 +80,11 @@ public actor FrameRecorder: CaptureSource {
         segmentDuration: TimeInterval,
         now: @escaping @Sendable () -> Date,
         makeEncoder: @escaping MakeVideoEncoder,
-        restartTiming: RestartTiming = RestartTiming()
+        restartTiming: RestartTiming = RestartTiming(),
+        isAway: @escaping @Sendable () -> Bool = { false }
     ) {
         self.makeEncoder = makeEncoder
+        self.isAway = isAway
         self.restartTiming = restartTiming
         self.context = context
         self.source = source

@@ -22,7 +22,8 @@ public actor LiveSources {
 
     public static func standard(
         context: CaptureContext,
-        screenText: ScreenTextSource
+        screenText: ScreenTextSource,
+        isAway: @escaping @Sendable () -> Bool = { false }
     ) -> [any CaptureSource] {
         let transcription = TranscribingChunkHandler(context: context)
         return [
@@ -36,7 +37,7 @@ public actor LiveSources {
                 windowEvents: BrowserWindowEvents(),
                 watchesSleep: false
             ),
-            FrameRecorder(context: context),
+            FrameRecorder(context: context, isAway: isAway),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]
     }

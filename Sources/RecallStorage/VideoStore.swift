@@ -64,6 +64,17 @@ public final class VideoStore: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    public func deleteSegment(id: Int64) throws -> VideoSegment? {
+        try database.locked {
+            let statement = try database.prepare(
+                "DELETE FROM video_segments WHERE id = ? RETURNING \(Self.segmentColumns)"
+            )
+            try statement.bind(id, at: 1)
+            return try Self.segments(from: statement).first
+        }
+    }
+
     static let segmentColumns =
         "id, display_id, file, started_at, ended_at, bytes, width, height"
 

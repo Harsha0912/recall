@@ -44,12 +44,17 @@ extension FrameRecorder {
             exclusions: context.config.exclusions
         )
         let frontWindow = self.frontWindow
+        let isAway = self.isAway
         do {
             try await source.start(
                 settings: settings,
                 onFrame: { frame in
                     continuation.yield(
-                        CheckedFrame(frame: frame, blockedBy: frontWindow.blockingReason())
+                        CheckedFrame(
+                            frame: frame,
+                            blockedBy: frontWindow.blockingReason(),
+                            capturedWhileAway: isAway()
+                        )
                     )
                 },
                 onStop: { [weak self] reason in
@@ -122,4 +127,5 @@ struct RestartTiming: Sendable {
 struct CheckedFrame: Sendable {
     var frame: ScreenFrame
     var blockedBy: ExclusionReason?
+    var capturedWhileAway = false
 }
