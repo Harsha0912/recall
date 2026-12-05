@@ -264,7 +264,7 @@ What it records:
 
 - One video per display, in files of 5 minutes, encoded with the Mac's hardware HEVC encoder and encrypted with the media key before they touch the disk.
 - A frame only when the picture changed (at least 0.1% of the screen), at most 1 frame a second on the heavy tier and 1 every 2 seconds on the light tier. A blinking cursor or the menu bar clock does not count.
-- Never the pointer, never Recall's own menus, never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks that the filter removes it.
+- Never the pointer, never Recall's own menus, never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks, inside the square only, that the filter removes it two ways: by leaving out the process that owns it, and by leaving out a window whose title marks it private. It builds the filter with the same code as the recording.
 - No frames while a private window, a blocked site, or a browser page whose address Recall cannot read is in front.
 - A browser window stays in the video only when Recall read its address and the site is allowed. Every other browser window is left out on every display, in front or not: private windows, blocked sites, pages whose address it could not read, and windows on another Space.
 

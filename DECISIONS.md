@@ -1224,3 +1224,18 @@ A private title still wins, because the exclusion check on the title runs before
 The video does not change. It still leaves out every browser window without a stored address, internal pages and source views included. A settings page can show saved passwords, and the text path skips these pages for the same reason, so widening the video for them would undo that. Sound is different because ScreenCaptureKit cannot drop one window's sound, and an internal page makes none.
 
 What is left: a DevTools window undocked into its own window has no address bar, so it still silences system audio. Nobody has checked which label Arc gives its address field. If it is not one of the three Recall knows, Arc's internal pages stay unread as before.
+
+## 2026-12-05: `recall visual check-exclusion` measures its own window
+
+A verification run printed "4.59% with every app, 4.59% through the filter" twice and failed. Three runs on the same Mac afterwards passed. The first gave 4.65% and 0.00% from the debug build. The second ran the same build from inside a bundle carrying the app's bundle ID, while the real Recall app ran under that ID too, and still gave 4.65% and 0.00%. So ScreenCaptureKit leaves out the process by process ID, and two programs sharing a bundle ID do not open a hole. On this display the square is exactly 4.65% of the screen, so the 4.59% in both shots may not have been the square at all. I could not reproduce that run, and its cause is still unknown. The old check counted magenta anywhere on the screen and never checked that its window was in the picture, so its output could not say whether the magenta was the square.
+
+The check now:
+
+- builds the filter through `CaptureSurvey`, the same type `ScreenCaptureFrameSource` uses to list the content, read the browser addresses and make the plan. Before, it called `capturePlan` with no browser addresses.
+- finds its own window in ScreenCaptureKit's window list by process ID and title, and reports inconclusive when the window is missing or not on screen.
+- counts magenta only inside that window's frame, and prints magenta elsewhere on the screen as a separate number that does not decide the result.
+- takes a third shot through a plan that keeps its own process but leaves the window out because its title says "Incognito". That is the route private and blocked windows take (`exceptingWindows`), which the old check never exercised.
+- calls it inconclusive when the window is less than 90% magenta without the filter, so a covered square cannot pass or fail.
+
+No change to the plan or the filter was needed.
+
