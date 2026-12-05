@@ -1199,3 +1199,7 @@ When the database stayed busy through every retry, the saver kept the video segm
 ## 2026-12-05: `recall status` shows an unfinished scrub
 
 A delete whose scrub did not finish left only the `recall.db-purge-pending` file as a trace. `recall status` now prints a "Scrub pending" line while that file exists, and says Recall finishes it at its next start, delete or retention run.
+
+## 2026-12-05: Audio after a dropped stretch starts a new chunk
+
+The privacy hold can drop a stretch of system audio in the middle of a stream. The chunker kept appending what came after to the open chunk, so those rows got timestamps early by the length of the gap. `AudioChunker.append` now compares a piece's start with where the audio it holds ends. When the piece starts more than 1 second later, the chunker closes what it holds as a chunk (the same rule as at the end of a stream) and starts the next chunk at the piece's own time. Smaller differences are buffer timing and stay in one chunk.
