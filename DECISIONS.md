@@ -1266,3 +1266,28 @@ How an ordinary Chrome window ends up unread, from the code:
 
 A text field inside page content no longer counts as the address bar, even when its label matches. The page's own web area address still wins over anything in a bar.
 
+
+## 2026-12-05: One coordinator for sleep, wake, lock and login
+
+Issue #5 asks Recall to survive sleep, wake, lock, unlock, display sleep, lid close, fast user switching and login. Before this, the app reacted to each notice on its own: sleep stopped the sources in a task macOS did not wait for, wake started them without asking whether the screen was locked, and lock only flipped a flag. Nobody could test the orders that matter, such as a wake that arrives before the unlock.
+
+All of it now goes through `LifecycleCoordinator` in RecallKit, and ARCHITECTURE.md has the table of what each part does on each transition. Choices made on the way:
+
+- Sleep comes from IOKit (`IORegisterForSystemPower`) instead of `NSWorkspace`, because only IOKit lets an app delay sleep. Recall answers when every source has stopped, or after 20 seconds, so it never uses the whole 30 seconds macOS allows. No consent prompt is involved.
+- A locked screen wins over wake. The coordinator asks `CGSessionCopyCurrentDictionary` at wake and at every 5-second housekeeping tick. A probe that says locked stops capture at once. A probe that says unlocked has to agree twice before capture resumes, so one stale answer cannot start recording on a locked screen. The `CGSSessionScreenIsLocked` key is not documented by Apple; if it disappears the probe reads "unlocked" and Recall falls back to the notices alone.
+- Display sleep counts as away, like a lock. Nobody is looking, and on most Macs a lock follows within seconds. The cost is that a call held with the display asleep is not recorded.
+- Lock and another user taking the screen turn call mode off rather than pausing it until unlock. Call mode records other people's voices, and the person who comes back may not want it on. Status says it was turned off.
+- The embedding worker stops while away, so its model memory goes back to the system. The speech model does not: the audio recorder keeps its transcription queue running so clips saved at the lock still get transcribed. Unloading it is follow-up work.
+- Truncated files reuse the media sweep. A saved clip or segment whose file is shorter than its row says is dropped with its row and counted in `media-lost.log`, the same log that pending rows use. An earlier draft added a separate `CutShortMedia` pass; that was folded in. Files are also synced to disk before the rename that puts them in place, so this case should only follow a power loss.
+- The startup retry covers Keychain errors that mean "locked or not ready" (-25308, -25291, -25293, -25294) and nothing else. A wrong key or a missing key still fails at once with its own message.
+- Test hooks ride on `control.json`, the file `recall pause` already uses, rather than a new socket or the local server, which may be off. They need `RECALL_TEST_HOOKS=1`, a data folder that is not `~/Recall`, and a Keychain service that is not the default, checked on both sides. A simulated lock is its own away reason, so a real unlock cannot end it.
+- The frame keeper used to refuse frames until the wall clock passed the last kept frame's time. After the clock was set back an hour, video stopped for an hour. A frame stamped before the last one is now kept, and an open segment refuses a frame stamped before its start so a new segment begins.
+
+What only a real cycle can show, and how to check it (the exact commands are in the pull request):
+
+- Close the lid for a minute and open it. `log show` should have a sleep line, the note "every source stopped and saved before sleep", then a wake line; `recall status` should show capture away until you unlock and recording after.
+- Lock with Control-Command-Q, wait a minute, unlock. `recall debug rows` over the locked minute should print zeros.
+- Turn call mode on, lock, unlock. Call mode should be off and status should say why.
+- Switch to another user and back. Status should show "another user is active" while away.
+- Log out and in with Start at login on and a Keychain that unlocks at login. Recall should be running with no dialog, and `recall status` should show `Start at login: enabled` with the path of the copy you installed. With a Keychain that does not unlock at login, the log should show "the Keychain is not ready yet" lines and then a normal start after you unlock it.
+- Ten sleep and wake cycles in a row, then check that new moments keep arriving.
