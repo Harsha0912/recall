@@ -1121,3 +1121,16 @@ The comment strip moved these reasons out of the code. ARCHITECTURE.md, "Details
 - **RRF uses k = 60.** The value comes from Cormack, Clarke and Büttcher (2009). A larger k flattens the difference between ranks.
 - **Dependencies.** SQLCipher comes as a prebuilt framework, so nobody installs it with Homebrew. FluidAudio is pinned to the version bench/ measured with only the Diarizer trait, which leaves out text to speech and a prebuilt text normalizer, and only `RecallAudio/Engines` imports it. Embedding models download on first use, never at build time. `RecallKeychain` is its own module so storage code and its tests cannot reach the Keychain by accident.
 - **CI runs on every pull request, whatever its base.** Stacked pull requests get checked too. A new push to the same branch cancels the run still going.
+
+### 2026-12-05: First CPU pass, measured offline
+
+The integrated app measured 21.9% of one core over 3 minutes (the average of `ps -o %cpu`, which is a decaying average, with a 194.8% peak that only model work can explain). Nobody could launch the app for this pass, so `RecallBench` (`Tests/RecallBench`, `swift build -c release --product RecallBench`, then `.build/release/RecallBench screen db audio video`; `ax` and `speech` are opt-in) times the pure parts with made-up input. It needs no ScreenCaptureKit, no Keychain and no permission prompt, and prints numbers only.
+
+Four changes came out of it, each small and with the same results as before:
+
+- `TextWalker` and `BrowserURLReader` read an element's role once. Every attribute read is a call into the other app, about 10 us of Recall's CPU and 200 us of wall time on this Mac. Reads per element fell from 3.9 to 3.0 on a 4,000 element tree.
+- `AudioChunker` gives up its stored chunk before appending, so Swift no longer copies the whole open chunk every 30 ms. 0.8 ms to 0.05 ms of CPU per second of audio.
+- `TranscriptionStatusSource` counts pending clips at most every 30 s. The count scans every audio segment and ran on every 2 s screen text tick: 7.8 ms at 20,000 segments.
+- `pendingMoments` finds unembedded rows from the time index and reads at most the newest 16 + 512 of them. With nothing pending it used to read every moment row through SQLCipher: 273 ms every 30 s at 20,000 moments, now 18 ms.
+
+The bigger costs are Accessibility walks every 2 s whether or not the window changed, browser address walks for every browser window in each 2 s survey (twice in call mode), `SCShareableContent` surveys, and the speech models. Changing those changes what gets captured, so they wait for a profiled run of the real app.
