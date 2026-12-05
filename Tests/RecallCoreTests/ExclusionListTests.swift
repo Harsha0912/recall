@@ -111,6 +111,29 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     #expect(reason(url: "https://github.com", in: defaults) == nil)
 }
 
+@Test(arguments: [
+    ("https://my.1password.com/vaults", "1password.com"),
+    ("https://acme.1password.eu/signin", "1password.eu"),
+    ("https://vault.bitwarden.com/#/vault", "vault.bitwarden.com"),
+    ("https://vault.bitwarden.eu/#/vault", "vault.bitwarden.eu"),
+    ("https://lastpass.com/vault/", "lastpass.com"),
+    ("https://passwords.google.com/", "passwords.google.com"),
+    ("https://app.dashlane.com/passwords", "app.dashlane.com"),
+    ("https://keepersecurity.com/vault/", "keepersecurity.com"),
+    ("https://keepersecurity.com.au/vault/", "keepersecurity.com.au"),
+    ("https://pass.proton.me/u/0", "pass.proton.me"),
+])
+func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {
+    #expect(reason(url: url, in: .defaults) == .blockedHost(entry))
+}
+
+@Test func defaultsKeepOtherPagesOfPasswordManagerSites() {
+    #expect(reason(url: "https://bitwarden.com/pricing/", in: .defaults) == nil)
+    #expect(reason(url: "https://www.dashlane.com/", in: .defaults) == nil)
+    #expect(reason(url: "https://account.proton.me/", in: .defaults) == nil)
+    #expect(reason(url: "https://myaccount.google.com/", in: .defaults) == nil)
+}
+
 @Test func defaultsDetectPrivateWindowsOfCommonBrowsers() {
     let titles = [
         "Mozilla Firefox Private Browsing",
