@@ -193,3 +193,41 @@ func defaultsKeepOrdinaryWindowsWithPrivacyWords(title: String) {
             == .blockedHost("mycreditunion.org")
     )
 }
+
+@Test func typedEntryFormsStillBlockTheSite() {
+    let entries = [
+        "https://bank.com",
+        "http://bank.com/",
+        "bank.com/",
+        "bank.com/login?next=/home#top",
+        "*.bank.com",
+        ".bank.com",
+        "bank.com:443",
+        "  Bank.COM.  ",
+        "HTTPS://user:pw@www.Bank.com:8443/x",
+    ]
+    for entry in entries {
+        let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+        let subdomain = entry.contains("www.") ? "https://www.bank.com" : "https://secure.bank.com"
+        #expect(reason(url: subdomain + "/a", in: custom) == .blockedHost(entry), "\(entry)")
+        #expect(reason(url: "https://notbank.com", in: custom) == nil, "\(entry)")
+    }
+}
+
+@Test func normalizedEntryStripsSchemePathPortAndWildcard() {
+    #expect(ExclusionList.normalizedEntry("https://mybank.com") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("*.mybank.com") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry(".mybank.com") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("mybank.com/") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("mybank.com:8080") == "mybank.com")
+    #expect(ExclusionList.normalizedEntry("http://[::1]:8080/") == "::1")
+    #expect(ExclusionList.normalizedEntry("bank.com/go?to=https://other.com") == "bank.com")
+}
+
+@Test func emptyOrJunkEntryBlocksNothing() {
+    for entry in ["", "   ", "*", "*.", ".", "https://", "/"] {
+        let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+        #expect(reason(url: "https://swift.org", in: custom) == nil, "\(entry)")
+        #expect(reason(url: "https://bank.com", in: custom) == nil, "\(entry)")
+    }
+}
