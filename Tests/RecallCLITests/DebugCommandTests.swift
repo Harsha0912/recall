@@ -36,7 +36,8 @@ import Testing
                 audio: "away (screen locked (simulated))",
                 indexer: "away (screen locked (simulated))"
             ),
-            note: "call mode turned off because the screen locked"
+            note: "call mode turned off because the screen locked",
+            stillStopping: ["Visual record"]
         ),
         loginItem: .enabled,
         appPath: "/Applications/Recall.app"
@@ -51,4 +52,7 @@ import Testing
     #expect(lines.contains("  Away: screen locked (simulated)"))
     #expect(lines.contains("  Note: call mode turned off because the screen locked"))
     #expect(lines.contains("  Start at login: enabled, app at /Applications/Recall.app"))
+    #expect(
+        lines.contains("  Still stopping: Visual record (stop did not finish within 10 s)")
+    )
 }

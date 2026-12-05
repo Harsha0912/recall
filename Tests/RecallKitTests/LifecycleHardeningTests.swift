@@ -85,3 +85,59 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true)
     #expect(rig.coordinator.status.subsystems.audio == "away (screen locked, display asleep)")
     await rig.finish()
 }
+
+@MainActor
+@Test func wakeWhileTheStopIsStillRunningSaysStartingUntilTheSourcesStart() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+    await rig.source.holdNextStop()
+
+    rig.system.send(.sleep)
+    await rig.source.waitUntilStopIsEntered()
+    rig.system.send(.wake)
+
+    #expect(rig.coordinator.status.subsystems.capture == "starting")
+    #expect(await rig.source.count("start") == 1)
+
+    await rig.source.releaseStop()
+    await rig.coordinator.idle()
+    #expect(await rig.source.count("start") == 2)
+    #expect(rig.coordinator.status.subsystems.capture == "recording")
+    await rig.finish()
+}
+
+@MainActor
+@Test func aHungStopThenWakeStillStartsTheRestAndLaterSleepsDoNotWait() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+    await rig.other.holdNextStop()
+    let acknowledged = Signal()
+    let acknowledge = SleepAcknowledgement { acknowledged.send() }
+
+    rig.system.send(.sleep, acknowledge: acknowledge)
+    await rig.other.waitUntilStopIsEntered()
+    await rig.deadline.fire(LiveSources.stopTimeout)
+    await acknowledged.next()
+    #expect(rig.coordinator.status.note?.contains("Other") == true)
+
+    await rig.send(.wake)
+    #expect(await rig.source.count("start") == 2)
+    #expect(await rig.source.count("stop") == 1)
+    #expect(await rig.other.count("start") == 1)
+    #expect(rig.coordinator.status.subsystems.capture == "recording")
+    #expect(rig.coordinator.status.stillStopping == ["Other"])
+
+    let again = Signal()
+    let second = SleepAcknowledgement { again.send() }
+    rig.system.send(.sleep, acknowledge: second)
+    await again.next()
+    #expect(await rig.other.count("stop") == 1)
+    #expect(await rig.source.count("stop") == 2)
+
+    await rig.other.releaseStop()
+    await rig.coordinator.sources?.lateStopsFinished()
+    await rig.send(.wake)
+    #expect(await rig.other.count("start") == 2)
+    #expect(rig.coordinator.status.stillStopping == nil)
+    await rig.finish()
+}

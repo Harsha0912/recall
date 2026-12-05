@@ -56,6 +56,12 @@ enum AppStatusLines {
             if !lifecycle.away.isEmpty {
                 lines.append("  Away: \(lifecycle.away.joined(separator: ", "))")
             }
+            if let stillStopping = lifecycle.stillStopping, !stillStopping.isEmpty {
+                lines.append(
+                    "  Still stopping: \(stillStopping.joined(separator: ", ")) "
+                        + "(stop did not finish within \(Int(LiveSources.stopTimeout)) s)"
+                )
+            }
             if let power = lifecycle.power {
                 lines.append("  Power: \(power)")
             }

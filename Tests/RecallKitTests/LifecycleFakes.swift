@@ -199,7 +199,8 @@ struct LifecycleRig {
             sources: [
                 AwayAwareSource(wrapping: source, gate: gate),
                 AwayAwareSource(wrapping: other, gate: gate),
-            ]
+            ],
+            stopWait: { try await deadline.wait($0) }
         )
         coordinator.attach(system)
     }

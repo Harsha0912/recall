@@ -9,7 +9,18 @@ public final class LifecycleCoordinator {
     public let gate: AwayGate
     public let control: RecordingControl
     public var sources: LiveSources? {
-        didSet { publish() }
+        didSet {
+            sourcesRunning = false
+            stillStopping = []
+            if let sources {
+                Task { [weak self] in
+                    await sources.onReport { report in
+                        Task { @MainActor in self?.sourcesReported(report, from: sources) }
+                    }
+                }
+            }
+            publish()
+        }
     }
     public var visualRecordAllowed = true {
         didSet { publish() }
@@ -27,6 +38,9 @@ public final class LifecycleCoordinator {
     private var resumeOnWake = false
     private var unlockedProbes = 0
     private var handledSimulation: Date?
+    private var sourcesRunning = false
+    private var stillStopping: [String] = []
+    private var transitionsInFlight = 0
 
     public init(
         gate: AwayGate,
@@ -43,6 +57,7 @@ public final class LifecycleCoordinator {
         handledSimulation = control.currentOrPaused().simulation?.requestedAt
         status = LifecycleStatus(
             subsystems: SubsystemStates.derive(
+                wanted: false,
                 running: false,
                 asleep: false,
                 away: [],
@@ -71,14 +86,37 @@ public final class LifecycleCoordinator {
     public func enqueue(_ work: @escaping @Sendable (LiveSources) async -> Void) -> Task<
         Void, Never
     >? {
+        enqueue(work, transition: false)
+    }
+
+    @discardableResult
+    private func enqueue(
+        _ work: @escaping @Sendable (LiveSources) async -> Void,
+        transition: Bool
+    ) -> Task<Void, Never>? {
         guard let sources else { return nil }
         let previous = tail
+        if transition {
+            transitionsInFlight += 1
+        }
         let task = Task {
             await previous?.value
             await work(sources)
+            let report = await sources.report()
+            if transition {
+                transitionsInFlight -= 1
+            }
+            sourcesReported(report, from: sources)
         }
         tail = task
         return task
+    }
+
+    private func sourcesReported(_ report: LiveSources.Report, from reporter: LiveSources) {
+        guard reporter === sources else { return }
+        sourcesRunning = report.running
+        stillStopping = report.stillStopping
+        publish()
     }
 
     public func idle() async {
@@ -97,7 +135,7 @@ public final class LifecycleCoordinator {
         }
         lockWins()
         running = true
-        enqueue { [control] in await $0.start(control: control) }
+        enqueue({ [control] in await $0.start(control: control) }, transition: true)
         publish()
     }
 
@@ -105,7 +143,7 @@ public final class LifecycleCoordinator {
         resumeOnWake = false
         guard running else { return }
         running = false
-        enqueue { await $0.stop() }
+        enqueue({ await $0.stop() }, transition: true)
         publish()
     }
 
@@ -219,7 +257,7 @@ public final class LifecycleCoordinator {
         resumeOnWake = running
         if running {
             running = false
-            enqueue { await $0.stop() }
+            enqueue({ await $0.stop() }, transition: true)
         }
         return "handled"
     }
@@ -230,7 +268,7 @@ public final class LifecycleCoordinator {
         lockWins()
         if resumeOnWake, sources != nil {
             running = true
-            enqueue { [control] in await $0.start(control: control) }
+            enqueue({ [control] in await $0.start(control: control) }, transition: true)
         }
         resumeOnWake = false
         return "handled"
@@ -244,7 +282,14 @@ public final class LifecycleCoordinator {
             await last?.value
             guard !acknowledge.isDone else { return }
             acknowledge()
-            self.setNote("every source stopped and saved before sleep")
+            if self.stillStopping.isEmpty {
+                self.setNote("every source stopped and saved before sleep")
+            } else {
+                self.setNote(
+                    "sleep went ahead while \(self.stillStopping.joined(separator: ", ")) "
+                        + "had not stopped after \(Int(LiveSources.stopTimeout)) s"
+                )
+            }
         }
         Task {
             try? await wait(deadline)
@@ -303,8 +348,10 @@ public final class LifecycleCoordinator {
     private func publish() {
         status.asleep = asleep
         status.away = gate.activeReasons.map(\.rawValue)
+        status.stillStopping = stillStopping.isEmpty ? nil : stillStopping
         status.subsystems = SubsystemStates.derive(
-            running: running,
+            wanted: running,
+            running: transitionsInFlight == 0 ? sourcesRunning : nil,
             asleep: asleep,
             away: gate.activeReasons,
             control: control.currentOrPaused(),

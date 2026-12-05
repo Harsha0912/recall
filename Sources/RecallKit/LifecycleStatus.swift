@@ -15,7 +15,8 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
     }
 
     public static func derive(
-        running: Bool,
+        wanted: Bool,
+        running: Bool?,
         asleep: Bool,
         away: [AwayReason],
         control: RecordingState,
@@ -29,6 +30,10 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
                 audio: "asleep",
                 indexer: "asleep"
             )
+        }
+        guard let running, running == wanted else {
+            let moving = wanted ? "starting" : "stopping"
+            return SubsystemStates(capture: moving, video: moving, audio: moving, indexer: moving)
         }
         if !running {
             return SubsystemStates(
@@ -63,6 +68,7 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
     public var refusedRequest: String?
     public var note: String?
     public var power: String?
+    public var stillStopping: [String]?
 
     public init(
         lastTransition: String? = nil,
@@ -75,7 +81,8 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
         handledRequestAt: Date? = nil,
         refusedRequest: String? = nil,
         note: String? = nil,
-        power: String? = nil
+        power: String? = nil,
+        stillStopping: [String]? = nil
     ) {
         self.lastTransition = lastTransition
         self.origin = origin
@@ -88,6 +95,7 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
         self.refusedRequest = refusedRequest
         self.note = note
         self.power = power
+        self.stillStopping = stillStopping
     }
 
     public var subsystemLine: String {
