@@ -47,6 +47,29 @@ private let reader = BrowserURLReader()
     #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == nil)
 }
 
+@Test(arguments: [
+    "chrome://password-manager/passwords",
+    "edge://wallet/passwords",
+    "about:logins",
+    "about:",
+    "file:///Users/me/notes.html",
+])
+func ignoresNonWebAddressInAddressBar(text: String) {
+    let addressBar = FakeNode(role: "AXTextField", value: text, label: "Address and search bar")
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == nil)
+}
+
+@Test(arguments: [
+    ("http://example.com/", "http://example.com/"),
+    ("localhost:8080/app", "https://localhost:8080/app"),
+    ("web.archive.org/web/2/https://a.com/", "https://web.archive.org/web/2/https://a.com/"),
+    ("example.com?t=1:2", "https://example.com?t=1:2"),
+])
+func keepsWebAddressInAddressBar(text: String, expected: String) {
+    let addressBar = FakeNode(role: "AXTextField", value: text, label: "Address and search bar")
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [addressBar])) == expected)
+}
+
 @Test func returnsNilWhenNoAddressAnywhere() {
     let window = FakeNode(role: "AXWindow", children: [.text("New Tab")])
     #expect(reader.url(in: window) == nil)
@@ -57,6 +80,14 @@ private let reader = BrowserURLReader()
     #expect(BrowserURLReader.isBrowser(bundleID: "com.google.Chrome"))
     #expect(BrowserURLReader.isBrowser(bundleID: "org.mozilla.firefox"))
     #expect(!BrowserURLReader.isBrowser(bundleID: "com.tinyspeck.slackmacgap"))
+}
+
+@Test func knowsVivaldi() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.vivaldi.Vivaldi"))
+}
+
+@Test func knowsOpera() {
+    #expect(BrowserURLReader.isBrowser(bundleID: "com.operasoftware.Opera"))
 }
 
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {

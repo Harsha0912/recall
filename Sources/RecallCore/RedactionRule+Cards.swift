@@ -4,15 +4,18 @@ extension RedactionRule {
     public static let cardNumber = RedactionRule(
         name: "Payment card number",
         label: "card",
-        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,3}[0-9]{3,19})*(?![0-9])"#,
+        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*(?![0-9])"#,
         secretParts: CardNumberFinder.cardRanges
     )
 }
 
 enum CardNumberFinder {
+    private static let narrowGapLimit = 3
+
     private struct DigitGroup {
         var range: Range<String.Index>
         var digits: [Int]
+        var followsWideGap: Bool
     }
 
     @Sendable static func cardRanges(in candidate: String) -> [Range<String.Index>] {
@@ -32,13 +35,18 @@ enum CardNumberFinder {
 
     private static func longestCard(startingAt start: Int, in groups: [DigitGroup]) -> Int? {
         var digits: [Int] = []
+        var crossesWideGap = false
         var best: Int?
         for end in start..<groups.count {
+            if end > start && groups[end].followsWideGap {
+                crossesWideGap = true
+            }
             digits += groups[end].digits
             if digits.count > 19 {
                 break
             }
-            if SecretChecks.isCardNumber(digits: digits) {
+            let coversWholeRun = start == 0 && end == groups.count - 1
+            if SecretChecks.isCardNumber(digits: digits) && (!crossesWideGap || coversWholeRun) {
                 best = end
             }
         }
@@ -53,7 +61,12 @@ enum CardNumberFinder {
                 index = text.index(after: index)
                 continue
             }
-            var group = DigitGroup(range: index..<index, digits: [first])
+            let gap = groups.last.map { text.distance(from: $0.range.upperBound, to: index) } ?? 0
+            var group = DigitGroup(
+                range: index..<index,
+                digits: [first],
+                followsWideGap: gap > narrowGapLimit
+            )
             var end = text.index(after: index)
             while end < text.endIndex, text[end].isASCII, let digit = text[end].wholeNumberValue {
                 group.digits.append(digit)

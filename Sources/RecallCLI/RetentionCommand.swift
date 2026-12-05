@@ -29,10 +29,12 @@ struct RetentionRunCommand: ParsableCommand {
             print("No recordings yet.")
             return
         }
+        let directory = data.directory
         let job = RetentionJob(
             database: database,
             mediaFolder: MediaFolder(dataDirectory: data.directory),
-            policy: RetentionPolicy.resolve(config: config, hardware: HardwareTier.current())
+            policy: RetentionPolicy.resolve(config: config, hardware: HardwareTier.current()),
+            mediaFiles: LazyMediaFiles { try EncryptedFileStore.open(in: directory) }
         )
         let report = try job.run(dryRun: dryRun)
         print(report.summary)

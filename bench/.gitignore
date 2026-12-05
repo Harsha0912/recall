@@ -3,3 +3,4 @@
 __pycache__/
 results/asr/
 results/diarization/
+results/smoke/

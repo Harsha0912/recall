@@ -10,6 +10,7 @@ struct AXElementNode: AccessibilityNode {
     var label: String? { string(kAXDescriptionAttribute) }
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
+    var placeholder: String? { string(kAXPlaceholderValueAttribute) }
 
     var children: [AXElementNode] {
         guard let elements = attribute(kAXChildrenAttribute) as? [AXUIElement] else {

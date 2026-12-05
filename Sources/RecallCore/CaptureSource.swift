@@ -9,9 +9,13 @@ public protocol CaptureSource: AnyObject, Sendable {
 
     func statusLine() async -> String
 
+    func statusDetails() async -> [String]
+
     func discardBuffered() async
 }
 
 extension CaptureSource {
+    public func statusDetails() async -> [String] { [] }
+
     public func discardBuffered() async {}
 }

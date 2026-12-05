@@ -28,11 +28,15 @@ protocol AudioInput: AnyObject, Sendable {
 
     func statusNote() -> String?
 
+    func statusDetails() -> [String]
+
     func discardHeld()
 }
 
 extension AudioInput {
     func statusNote() -> String? { nil }
+
+    func statusDetails() -> [String] { [] }
 
     func discardHeld() {}
 }

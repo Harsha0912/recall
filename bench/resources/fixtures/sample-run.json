@@ -1,0 +1,33 @@
+{
+  "start": {
+    "time_utc": "2026-11-29T12:00:00+00:00",
+    "machine": "Mac00,0",
+    "chip": "Apple M0 Test",
+    "memory_gb": 8,
+    "cpu_cores": 10,
+    "macos": "26.0 (test)",
+    "power_source": "Battery Power",
+    "battery": {"battery_pct": 80, "battery_state": "discharging"},
+    "power_mode": "automatic",
+    "thermal": "ok",
+    "screenpipe_running": false,
+    "recall_running": true,
+    "app_pid": 4242,
+    "app_path": "/Applications/Recall.app",
+    "app_version": "0.1.0 (build 0.1.0)",
+    "recall_status": ["Recall app:    recording, pid 4242"],
+    "displays": ["Color LCD 1470 x 956 @ 60.00Hz (2940 x 1912 pixels)"],
+    "data_dir": "/Users/test/Recall",
+    "note": "Made-up numbers for the summary math test.",
+    "mode": "app",
+    "interval_s": 10,
+    "planned_minutes": 1,
+    "stop_reason": "finished"
+  },
+  "end": {
+    "time_utc": "2026-11-29T12:01:00+00:00",
+    "power_source": "Battery Power",
+    "battery": {"battery_pct": 79, "battery_state": "discharging"},
+    "screenpipe_running": false
+  }
+}

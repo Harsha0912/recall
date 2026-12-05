@@ -11,8 +11,10 @@ extension FrameRecorder {
         }
         if checked.blockedBy != nil {
             counts.droppedForPrivacy += 1
+            privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt)
             return
         }
+        privacySkip.allowed()
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
             lastFailure = "unexpected pixel format"
             return

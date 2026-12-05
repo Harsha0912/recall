@@ -13,7 +13,7 @@ public struct EncryptedFileStore: Sendable {
         dataDirectory: URL,
         key: Data,
         chunkSize: Int = defaultChunkSize,
-        playbackFolder: URL = defaultPlaybackFolder
+        playbackFolder: URL? = nil
     ) throws {
         guard key.count == DatabaseKey.byteCount else {
             throw StorageError.badKeyLength(key.count)
@@ -22,7 +22,7 @@ public struct EncryptedFileStore: Sendable {
         self.folder = MediaFolder(dataDirectory: dataDirectory)
         self.key = SymmetricKey(data: key)
         self.chunkSize = chunkSize
-        self.playbackFolder = playbackFolder
+        self.playbackFolder = playbackFolder ?? Self.playbackFolder(for: dataDirectory)
     }
 
     public static func open(
@@ -64,17 +64,27 @@ public struct EncryptedFileStore: Sendable {
         startedAt: Date,
         fileExtension: String
     ) throws -> String {
+        let relativePath = folder.newRelativePath(
+            kind: kind,
+            date: startedAt,
+            fileExtension: fileExtension
+        )
+        try write(data, at: relativePath)
+        return relativePath
+    }
+
+    public func delete(_ relativePath: String) throws {
+        try folder.delete(relativePath)
+    }
+
+    public func write(_ data: Data, at relativePath: String) throws {
         var offset = data.startIndex
-        return try write(kind: kind, startedAt: startedAt, fileExtension: fileExtension) {
+        try write(at: relativePath) {
             guard offset < data.endIndex else { return nil }
             let end = min(offset + chunkSize, data.endIndex)
             defer { offset = end }
             return data.subdata(in: offset..<end)
         }
-    }
-
-    public func delete(_ relativePath: String) throws {
-        try folder.delete(relativePath)
     }
 
     private func write(
@@ -88,6 +98,11 @@ public struct EncryptedFileStore: Sendable {
             date: startedAt,
             fileExtension: fileExtension
         )
+        try write(at: relativePath, nextPiece: nextPiece)
+        return relativePath
+    }
+
+    private func write(at relativePath: String, nextPiece: () throws -> Data?) throws {
         let finalURL = try folder.url(for: relativePath)
         try folder.createFolders(for: finalURL)
         let partialURL = finalURL.deletingLastPathComponent()
@@ -120,7 +135,6 @@ public struct EncryptedFileStore: Sendable {
             throw error
         }
         try FileManager.default.moveItem(at: partialURL, to: finalURL)
-        return relativePath
     }
 
     static func createPrivateFile(at url: URL) throws -> FileHandle {

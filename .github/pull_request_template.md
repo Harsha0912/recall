@@ -15,6 +15,8 @@ swift build
 swift format lint --strict --recursive Sources Tests Package.swift
 scripts/check-no-comments.sh
 swift test
+/usr/bin/python3 scripts/test_measure_resources.py
+scripts/build-app.sh
 ```
 
 ## Checklist

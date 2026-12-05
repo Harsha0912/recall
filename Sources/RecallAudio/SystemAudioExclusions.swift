@@ -33,11 +33,18 @@ public struct AudioSilence: Equatable, Sendable {
     public var bundleIDs: Set<String>
     public var everything: Bool
     public var reason: String?
+    public var details: [String]
 
-    public init(bundleIDs: Set<String>, everything: Bool = false, reason: String? = nil) {
+    public init(
+        bundleIDs: Set<String>,
+        everything: Bool = false,
+        reason: String? = nil,
+        details: [String] = []
+    ) {
         self.bundleIDs = bundleIDs
         self.everything = everything
         self.reason = reason
+        self.details = details
     }
 }
 

@@ -14,6 +14,8 @@ enum FakeSecrets {
     static let slack = "xo" + "xb-" + "1234567890-0987654321-" + "AbCdEfGhIjKlMnOp"
     static let huggingFace = "h" + "f_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
     static let stripe = "sk" + "_live_" + "51AbCdEfGhIjKlMnOpQrSt"
+    static let sendGrid = "S" + "G." + "AbCdEfGhIjKlMnOpQrSt-_" + "." + body36 + "x1Y2z3W"
+    static let npm = "np" + "m_" + body36
     static let jwt =
         "ey" + "JhbGciOiJIUzI1NiJ9" + "." + "ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0" + "."
         + "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
@@ -37,10 +39,23 @@ func masksLuhnValidCardNumbers(input: String, expected: String) {
 @Test(arguments: [
     FakeSecrets.gitHub, FakeSecrets.gitHubFineGrained, FakeSecrets.openAI,
     FakeSecrets.anthropic, FakeSecrets.aws, FakeSecrets.google, FakeSecrets.slack,
-    FakeSecrets.huggingFace, FakeSecrets.stripe,
+    FakeSecrets.huggingFace, FakeSecrets.stripe, FakeSecrets.sendGrid, FakeSecrets.npm,
 ])
 func masksPrefixedAPIKeys(key: String) {
     #expect(redactor.redact("my key is \(key) ok") == "my key is [REDACTED:api-key] ok")
+}
+
+@Test(arguments: [
+    "run npm_install first",
+    "the SG.short note",
+    "npm_" + "tooShort123",
+    "npm_package_name",
+    "npm_config_registry",
+    FakeSecrets.npm + "X",
+    FakeSecrets.sendGrid + "X",
+])
+func keepsTextThatOnlyLooksLikeSendGridOrNpmKeys(text: String) {
+    #expect(redactor.redact(text) == text)
 }
 
 @Test func masksJSONWebTokens() {

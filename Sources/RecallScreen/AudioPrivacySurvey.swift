@@ -5,12 +5,32 @@ import ScreenCaptureKit
 
 public struct AudioPrivacy: Equatable, Sendable {
     public var excludedBundleIDs: Set<String>
-    public var doubt: AudioDoubt?
+    public var doubts: [AudioDoubt] = []
+    public var unreadWindows: [AppWindowDoubts] = []
 
-    public var browserInDoubt: Bool { doubt != nil }
+    public init(
+        excludedBundleIDs: Set<String>,
+        doubts: [AudioDoubt] = [],
+        unreadWindows: [AppWindowDoubts] = []
+    ) {
+        self.excludedBundleIDs = excludedBundleIDs
+        self.doubts = doubts
+        self.unreadWindows = unreadWindows
+    }
+
+    public var doubt: AudioDoubt? { doubts.first }
+
+    public var browserInDoubt: Bool { !doubts.isEmpty }
+
+    public var reason: String? {
+        let reasons = doubts.map(\.reason)
+        guard let last = reasons.last else { return nil }
+        guard reasons.count > 1 else { return last }
+        return reasons.dropLast().joined(separator: ", ") + " and " + last
+    }
 }
 
-public enum AudioDoubt: Equatable, Sendable, Comparable {
+public enum AudioDoubt: Hashable, Sendable, Comparable {
     case privateWindow(app: String)
     case blockedSite(app: String)
     case noAccessibility
@@ -33,7 +53,7 @@ public enum AudioPrivacySurvey {
         guard CGPreflightScreenCaptureAccess(),
             let content = try? await SCShareableContent.everything()
         else {
-            return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, doubt: .noWindowList)
+            return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, doubts: [.noWindowList])
         }
         let apps = content.applications.map {
             ScreenApp(
@@ -63,11 +83,26 @@ public enum AudioPrivacySurvey {
         {
             browsers[app.processID] = app
         }
-        let doubts = windows.compactMap { window -> AudioDoubt? in
-            guard let app = browsers[window.processID] else { return nil }
-            return doubt(about: window, in: app, reads: reads, exclusions: exclusions)
+        var doubts = Set<AudioDoubt>()
+        var unread: [String: [WindowDoubt]] = [:]
+        for window in windows {
+            guard let app = browsers[window.processID],
+                let found = doubt(about: window, in: app, reads: reads, exclusions: exclusions)
+            else { continue }
+            doubts.insert(found)
+            if case .unreadWindow(let name) = found {
+                unread[name, default: []].append(
+                    WindowDoubt(window: window, facts: reads.facts[window.windowID])
+                )
+            }
         }
-        return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, doubt: doubts.min())
+        return AudioPrivacy(
+            excludedBundleIDs: exclusions.bundleIDs,
+            doubts: doubts.sorted(),
+            unreadWindows: unread.keys.sorted().map {
+                AppWindowDoubts(app: $0, windows: unread[$0] ?? [])
+            }
+        )
     }
 
     private static func doubt(
@@ -77,7 +112,7 @@ public enum AudioPrivacySurvey {
         exclusions: ExclusionList
     ) -> AudioDoubt? {
         let name = app.name.isEmpty ? app.bundleID : app.name
-        let address = reads.addresses[window.windowID]
+        let address = reads.addresses[window.windowID] ?? reads.sourceViews[window.windowID]
         switch exclusions.exclusionReason(
             bundleID: app.bundleID,
             windowTitle: window.title,
@@ -88,7 +123,9 @@ public enum AudioPrivacySurvey {
         case nil: break
         }
         let unread =
-            reads.unreadable.contains(window.windowID) || (address == nil && window.mayShowAPage)
+            reads.unreadable.contains(window.windowID)
+            || (address == nil && !reads.internalPages.contains(window.windowID)
+                && window.mayShowAPage)
         guard unread else { return nil }
         return reads.trusted ? .unreadWindow(app: name) : .noAccessibility
     }

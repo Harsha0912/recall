@@ -7,11 +7,21 @@ enum SearchQuery {
     }
 
     private static func term(from word: Substring) -> String? {
-        let isPrefix = word.hasSuffix("*")
-        let spaced = String(word.map { $0.isLetter || $0.isNumber ? $0 : " " })
-        let pieces = spaced.split(separator: " ")
+        let isPrefix = word.unicodeScalars.last == "*"
+        let pieces = word.unicodeScalars.split { !isWordPart($0) }.map(String.init)
         guard !pieces.isEmpty else { return nil }
         let quoted = "\"\(pieces.joined(separator: " "))\""
         return isPrefix ? quoted + "*" : quoted
+    }
+
+    private static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+            .nonspacingMark, .spacingMark, .enclosingMark,
+            .decimalNumber, .letterNumber, .otherNumber:
+            return true
+        default:
+            return false
+        }
     }
 }

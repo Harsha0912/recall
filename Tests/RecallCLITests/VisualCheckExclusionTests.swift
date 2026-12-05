@@ -3,6 +3,7 @@ import Foundation
 import Testing
 
 @testable import RecallCLI
+import RecallScreen
 
 private final class WindowLog: @unchecked Sendable {
     private let lock = NSLock()
@@ -15,8 +16,10 @@ private final class WindowLog: @unchecked Sendable {
     var all: [String] { lock.withLock { events } }
 }
 
+private let passing = ExclusionCheck.Result(foundWindow: true, unfiltered: 1)
+
 private func fakeCheck(
-    shares: ExclusionShares,
+    shares: ExclusionCheck.Result,
     permitted: Bool = true,
     log: WindowLog
 ) -> ExclusionCheckRun {
@@ -36,7 +39,7 @@ private func fakeCheck(
 
 @Test func theExclusionCheckRunsToTheEndWhenStartedOffTheMainThread() async throws {
     let log = WindowLog()
-    let check = fakeCheck(shares: ExclusionShares(unfiltered: 0.04, filtered: 0), log: log)
+    let check = fakeCheck(shares: passing, log: log)
 
     let outcome = try await Task.detached { try await check.run { _ in } }.value
 
@@ -46,18 +49,21 @@ private func fakeCheck(
 
 @Test func theExclusionCheckReportsALeakAndClosesTheWindow() async throws {
     let log = WindowLog()
-    let check = fakeCheck(shares: ExclusionShares(unfiltered: 0.04, filtered: 0.04), log: log)
+    let check = fakeCheck(
+        shares: ExclusionCheck.Result(foundWindow: true, unfiltered: 1, withoutProcess: 1),
+        log: log
+    )
     let lines = WindowLog()
 
     let outcome = try await check.run { lines.add($0) }
 
     #expect(outcome == .leaked)
-    #expect(lines.all.last == "FAILED: the filter let the window through.")
+    #expect(lines.all.last == "FAILED: the filter let a window of a left-out process through.")
     #expect(log.all.last == "closed")
 }
 
 @Test func theExclusionCheckIsInconclusiveWhenTheSquareNeverShows() async throws {
-    let check = fakeCheck(shares: ExclusionShares(unfiltered: 0, filtered: 0), log: WindowLog())
+    let check = fakeCheck(shares: ExclusionCheck.Result(foundWindow: true), log: WindowLog())
 
     #expect(try await check.run { _ in } == .inconclusive)
 }
@@ -65,7 +71,7 @@ private func fakeCheck(
 @Test func theExclusionCheckStopsBeforeShowingAWindowWithoutPermission() async throws {
     let log = WindowLog()
     let check = fakeCheck(
-        shares: ExclusionShares(unfiltered: 1, filtered: 0),
+        shares: passing,
         permitted: false,
         log: log
     )
@@ -77,4 +83,32 @@ private func fakeCheck(
 @Test func theExclusionCheckCommandIsAnAsyncCommand() {
     let command: Any.Type = VisualCheckExclusionCommand.self
     #expect(command is any AsyncParsableCommand.Type)
+}
+
+@Test func magentaElsewhereOnTheScreenIsNotALeak() {
+    let lines = WindowLog()
+    let result = ExclusionCheck.Result(foundWindow: false, elsewhere: 0.0459)
+
+    #expect(ExclusionCheckRun.report(result, write: { lines.add($0) }) == .inconclusive)
+    #expect(lines.all.contains { $0.hasPrefix("Inconclusive") })
+}
+
+@Test func otherMagentaAroundTheWindowDoesNotFailTheCheck() {
+    let result = ExclusionCheck.Result(foundWindow: true, unfiltered: 1, elsewhere: 0.0459)
+
+    #expect(ExclusionCheckRun.report(result, write: { _ in }) == .passed)
+}
+
+@Test func aWindowLeftOutOnlyByProcessStillFailsWhenThePrivateTitleLeaks() {
+    let lines = WindowLog()
+    let result = ExclusionCheck.Result(foundWindow: true, unfiltered: 1, withoutWindow: 0.5)
+
+    #expect(ExclusionCheckRun.report(result, write: { lines.add($0) }) == .leaked)
+    #expect(lines.all.last == "FAILED: the filter let a window with a private title through.")
+}
+
+@Test func aHalfCoveredWindowIsInconclusive() {
+    let result = ExclusionCheck.Result(foundWindow: true, unfiltered: 0.5)
+
+    #expect(ExclusionCheckRun.report(result, write: { _ in }) == .inconclusive)
 }

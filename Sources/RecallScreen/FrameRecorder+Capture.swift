@@ -49,10 +49,12 @@ extension FrameRecorder {
             try await source.start(
                 settings: settings,
                 onFrame: { frame in
+                    let reason = frontWindow.blockingReason()
                     continuation.yield(
                         CheckedFrame(
                             frame: frame,
-                            blockedBy: frontWindow.blockingReason(),
+                            blockedBy: reason,
+                            blockedApp: reason == nil ? nil : frontWindow.frontAppName(),
                             capturedWhileAway: isAway()
                         )
                     )
@@ -78,6 +80,7 @@ extension FrameRecorder {
 
     func stopCapture(keepOpenSegments: Bool) async {
         capturing = false
+        privacySkip.allowed()
         await source.stop()
         continuation?.finish()
         continuation = nil
@@ -127,5 +130,6 @@ struct RestartTiming: Sendable {
 struct CheckedFrame: Sendable {
     var frame: ScreenFrame
     var blockedBy: ExclusionReason?
+    var blockedApp: String?
     var capturedWhileAway = false
 }

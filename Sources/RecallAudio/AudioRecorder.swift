@@ -117,6 +117,15 @@ public actor AudioRecorder: CaptureSource {
         await update()
     }
 
+    public func statusDetails() async -> [String] {
+        guard !(started && asleep) else { return [] }
+        var details: [String] = []
+        for recorder in recorders {
+            details += await recorder.statusDetails()
+        }
+        return details
+    }
+
     public func statusLine() async -> String {
         var parts: [String] = []
         var saved = 0
