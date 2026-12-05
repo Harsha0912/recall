@@ -1,3 +1,5 @@
+import Foundation
+
 public struct BrowserURLReader: Sendable {
     public static let browserBundleIDs: Set<String> = [
         "com.apple.Safari",
@@ -64,44 +66,72 @@ public struct BrowserURLReader: Sendable {
     }
 
     public func page<Node: AccessibilityNode>(in window: Node) -> BrowserPage {
+        walk(in: window).page
+    }
+
+    public func walk<Node: AccessibilityNode>(in window: Node) -> PageWalk {
         if let address = webAddress(window.document) {
-            return .address(address)
+            return PageWalk(page: .address(address))
         }
-        let deadline = now() + maxDuration
-        var queue = [window]
-        var next = 0
-        var addressBar: Node?
-        var everyPageIsInternal = true
-        while next < queue.count && next < maxNodes && now() < deadline {
-            let node = queue[next]
-            next += 1
+        var walker = PageWalker<Node>(root: window, deadline: now() + maxDuration)
+        while let (node, inToolbar) = walker.next(within: maxNodes, now: now) {
             if node.isSecureTextField {
                 continue
             }
             if node.role == AccessibilityRole.webArea {
                 if let address = webAddress(node.url) {
-                    return .address(address)
+                    return PageWalk(page: .address(address), foundAddressField: walker.bar != nil)
                 }
-                everyPageIsInternal = everyPageIsInternal && isInternalOrSource(node.url)
+                walker.sawPage(isInternal: isInternal(node.url), source: isSource(node.url))
             }
-            if addressBar == nil && isAddressBar(node) {
-                addressBar = node
+            if walker.isInterface, node.role == AccessibilityRole.textField {
+                if walker.bar == nil && Self.addressBarLabels.contains(node.label ?? "") {
+                    walker.bar = node
+                } else if inToolbar {
+                    walker.toolbarFields.append(node)
+                }
             }
-            queue.append(contentsOf: node.children)
+            walker.enqueue(children: node.children, of: node, inToolbar: inToolbar)
         }
-        guard let addressBar, let text = addressBar.value else {
-            return .unread
+        return finish(walker)
+    }
+
+    private func finish<Node: AccessibilityNode>(_ walker: PageWalker<Node>) -> PageWalk {
+        let complete = walker.isComplete
+        let fallback = walker.interfaceDone && walker.toolbarFields.count == 1
+        guard let bar = walker.bar ?? (fallback ? walker.toolbarFields.first : nil) else {
+            let internalWindow =
+                complete && walker.sawAnyPage && walker.everyPageIsInternal
+                && !walker.sawSourcePage
+            return PageWalk(page: internalWindow ? .internalPage : .unread, hitLimit: !complete)
         }
-        if let address = addressBarText(text) {
-            return .address(address)
+        var walk = PageWalk(page: .unread, foundAddressField: true, hitLimit: !complete)
+        guard let text = bar.value else {
+            return walk
         }
-        guard next == queue.count, everyPageIsInternal else {
-            return .unread
+        walk.readAddressField = true
+        let isLabelled = walker.bar != nil
+        if let address = addressBarText(text), isLabelled || Self.looksLikeHost(address) {
+            walk.page = .address(address)
+            return walk
         }
-        if text.isEmpty || text == addressBar.placeholder {
-            return .internalPage
+        guard complete, walker.everyPageIsInternal else {
+            return walk
         }
-        return internalOrSource(text)
+        if text.isEmpty || text == bar.placeholder {
+            walk.page = .internalPage
+            return walk
+        }
+        walk.page = internalOrSource(text)
+        return walk
+    }
+
+    static func looksLikeHost(_ address: String) -> Bool {
+        URL(string: address)?.host()?.contains(".") ?? false
+    }
+
+    private func isSource(_ candidate: String?) -> Bool {
+        candidate?.lowercased().hasPrefix(Self.sourceViewPrefix) ?? false
     }
 
     private func internalOrSource(_ text: String) -> BrowserPage {
@@ -115,11 +145,11 @@ public struct BrowserURLReader: Sendable {
         return addressBarText(target).map(BrowserPage.sourceView) ?? .unread
     }
 
-    private func isInternalOrSource(_ candidate: String?) -> Bool {
+    private func isInternal(_ candidate: String?) -> Bool {
         guard let candidate else {
             return false
         }
-        return candidate.lowercased().hasPrefix(Self.sourceViewPrefix) || isInternal(candidate)
+        return isInternal(candidate)
     }
 
     private func isInternal(_ text: String) -> Bool {
@@ -127,10 +157,6 @@ public struct BrowserURLReader: Sendable {
             return false
         }
         return Self.internalSchemes.contains(text[..<colon].lowercased())
-    }
-
-    private func isAddressBar<Node: AccessibilityNode>(_ node: Node) -> Bool {
-        node.role == AccessibilityRole.textField && Self.addressBarLabels.contains(node.label ?? "")
     }
 
     private func addressBarText(_ text: String) -> String? {
@@ -170,5 +196,69 @@ public enum BrowserPage: Hashable, Sendable {
             return nil
         }
         return address
+    }
+}
+
+public struct PageWalk: Equatable, Sendable {
+    public var page: BrowserPage
+    public var foundAddressField = false
+    public var readAddressField = false
+    public var hitLimit = false
+}
+
+struct PageWalker<Node: AccessibilityNode> {
+    private var interface: [(Node, Bool)]
+    private var content: [Node] = []
+    private var nextInterface = 0
+    private var nextContent = 0
+    private var visited = 0
+    private let deadline: ContinuousClock.Instant
+    private(set) var isInterface = true
+    var bar: Node?
+    var toolbarFields: [Node] = []
+    private(set) var sawAnyPage = false
+    private(set) var everyPageIsInternal = true
+    private(set) var sawSourcePage = false
+
+    init(root: Node, deadline: ContinuousClock.Instant) {
+        interface = [(root, false)]
+        self.deadline = deadline
+    }
+
+    var interfaceDone: Bool { nextInterface == interface.count }
+
+    var isComplete: Bool { interfaceDone && nextContent == content.count }
+
+    mutating func next(
+        within maxNodes: Int,
+        now: () -> ContinuousClock.Instant
+    ) -> (Node, Bool)? {
+        guard visited < maxNodes, now() < deadline else { return nil }
+        if nextInterface < interface.count {
+            visited += 1
+            nextInterface += 1
+            isInterface = true
+            return interface[nextInterface - 1]
+        }
+        guard nextContent < content.count else { return nil }
+        visited += 1
+        nextContent += 1
+        isInterface = false
+        return (content[nextContent - 1], false)
+    }
+
+    mutating func sawPage(isInternal: Bool, source: Bool) {
+        sawAnyPage = true
+        everyPageIsInternal = everyPageIsInternal && (isInternal || source)
+        sawSourcePage = sawSourcePage || source
+    }
+
+    mutating func enqueue(children: [Node], of node: Node, inToolbar: Bool) {
+        guard isInterface, node.role != AccessibilityRole.webArea else {
+            content.append(contentsOf: children)
+            return
+        }
+        let toolbar = inToolbar || node.role == AccessibilityRole.toolbar
+        interface.append(contentsOf: children.map { ($0, toolbar) })
     }
 }

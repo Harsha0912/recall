@@ -84,7 +84,8 @@ private let normalFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
         inTime: { true },
         candidates: { _ in [AXBrowserWindow]() }
     )
-    #expect(reads == BrowserWindowReads())
+    #expect(reads.addresses.isEmpty && reads.unreadable.isEmpty)
+    #expect(reads.facts[2]?.listed == false)
     #expect(privacy(chromeWindows: [onlyWindow], urls: reads.addresses).browserInDoubt)
 }
 

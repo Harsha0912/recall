@@ -85,7 +85,8 @@ private let window = ScreenWindow(
             [FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://a.com")]
         }
     )
-    #expect(otherSpace == BrowserWindowReads())
+    #expect(otherSpace.addresses.isEmpty && otherSpace.unreadable.isEmpty)
+    #expect(otherSpace.facts[8]?.walk == nil)
 }
 
 @Test func aMatchedWindowWithNoAddressAndAWindowPastTheBudgetAreUnreadable() {

@@ -21,6 +21,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var refreshTask: Task<Void, Never>?
     var launchObserver: NSObjectProtocol?
     var note: String?
+    var noteDetails: [String] = []
+    var loggedSurvey: String?
+    let logSurvey: @Sendable (String) -> Void
 
     init(
         silencedApps: @escaping SilencedApps,
@@ -31,8 +34,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         },
         clock: @escaping @Sendable () -> Date = { Date() },
         refreshInterval: Duration? = .seconds(2),
-        deadline: SurveyDeadline = SurveyDeadline()
+        deadline: SurveyDeadline = SurveyDeadline(),
+        logSurvey: @escaping @Sendable (String) -> Void = {
+            AudioLog.logger.log("\($0, privacy: .public)")
+        }
     ) {
+        self.logSurvey = logSurvey
         self.silencedApps = silencedApps
         self.source = source
         self.runningBundleIDs = runningBundleIDs
@@ -44,6 +51,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     func statusNote() -> String? {
         lock.withLock { note }
+    }
+
+    func statusDetails() -> [String] {
+        lock.withLock { noteDetails }
     }
 
     func permission() -> AudioPermission {
@@ -59,13 +70,15 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let (filter, note) = try await surveyedFilter().get()
         let current = lock.withLock {
             session += 1
-            self.note = note
+            self.note = note.text
+            noteDetails = note.details
             self.onSamples = onSamples
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
             windowEventTimes = []
             return session
         }
+        remember(note)
         do {
             try await source.start(
                 filter: filter,

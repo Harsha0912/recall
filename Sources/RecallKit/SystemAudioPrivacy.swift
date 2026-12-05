@@ -8,7 +8,8 @@ public enum SystemAudioPrivacy {
         return AudioSilence(
             bundleIDs: privacy.excludedBundleIDs,
             everything: privacy.browserInDoubt,
-            reason: privacy.doubt?.reason
+            reason: privacy.doubt?.reason,
+            details: privacy.unreadWindows.map(\.line)
         )
     }
 }

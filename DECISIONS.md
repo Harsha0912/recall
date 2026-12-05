@@ -1239,3 +1239,30 @@ The check now:
 
 No change to the plan or the filter was needed.
 
+## 2026-12-05: Say what kind of browser window keeps system audio silenced
+
+In call mode the owner's status read "silenced: a Google Chrome window that could not be read" all day, and nothing said which window. The audio survey now keeps, per browser, a short list of facts about each window it could not read, and `recall status` prints it under the audio line:
+
+```
+  Audio: mic recording, system recording (silenced: a Google Chrome window that could not be read), 3 clips saved
+    Google Chrome: 1 window in doubt (not on screen, minimized unknown, layer 0, normal size, Accessibility did not list it)
+```
+
+The facts are fixed words: on screen or not, minimized or not (unknown when Accessibility did not list the window), the window layer, small or normal size, whether Accessibility listed it, whether a single match was walked, whether the address field was found and its value read, whether the walk hit its node or time limit, whether the survey's 1.5 second budget ran out before the window, and whether another window of the app has the same frame. No title or address goes in. The lines travel as `AudioSilence.details` into `SystemAudioInput`, out through a new `CaptureSource.statusDetails()`, and `LiveSources` indents them under the source's line, so they reach `app-status.json`, `recall status` and the menu. Each survey whose result differs from the last one writes one line with the same text to the unified log (category `audio`).
+
+How an ordinary Chrome window ends up unread, from the code:
+
+- On another Space, or full screen on its own Space while another Space is showing. ScreenCaptureKit lists it as not on screen, and Accessibility usually lists only the windows of the current Space, so there is nothing to read. It stays in doubt. That is needed: the window could be private with no marker in its title, or on a blocked site.
+- Minimized. Accessibility does list minimized windows, so the window is matched by place and title and walked. It is in doubt only when that walk fails.
+- Full screen on the current Space, or with the toolbar hidden by a kiosk flag. The page's own web area gives the address when Chrome reports it, which is the normal case. Without it the window stays in doubt, and has to.
+- An installed web app or a site opened as a window. There is no address bar, so it depends on the web area's address, like the case above.
+- The profile picker, and DevTools undocked into its own window. Both have no address bar and only internal pages. They were in doubt, which was wrong. A window with no address bar now counts as an internal page when the walk finished and every web area in it has an internal address. A web area with no address or a `view-source:` address keeps it unread.
+- A popup opened by a page. Chrome gives it a read-only location bar, so it is usually read. When it is not, it stays in doubt, since it could show a blocked site.
+- Picture in picture. It has no page and no bar, so it stays in doubt. That is needed: the video keeps playing from a tab that may sit in the background on a blocked site.
+- A window still loading. The bar holds the address being loaded, so this is short-lived.
+- A heavy page. The walk was one breadth-first queue, so on a page whose web area had no address, the page's own nodes could use up the 2,000 node or 200 ms limit before the toolbar's text field came up. The walk now goes through the browser's own interface first and the page content after it. It visits the same nodes, under the same limits, in a different order.
+- The survey's overall budget of 1.5 seconds. With many windows open, the windows after the budget runs out stay in doubt. That is not changed here. The new facts say "the survey ran out of time before it" when this happens.
+- A non-English address field label. Recall matched three English labels only. When none matches, the walk now takes the single text field inside a toolbar of the browser's interface, if there is exactly one, and only when its value reads as an address whose host has a dot. Two fields, a field outside a toolbar, or text such as a search word keep the window unread.
+
+A text field inside page content no longer counts as the address bar, even when its label matches. The page's own web area address still wins over anything in a bar.
+
