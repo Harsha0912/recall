@@ -15,15 +15,16 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     public var hosts: [String]
 
     /// Words that show up in the title of a private browser window.
-    /// Matching ignores upper and lower case.
+    /// Matching ignores upper and lower case, but not accents.
     ///
     /// Known gap: the title is the only signal we use. Safari ships the
     /// strings "%@, Private Browsing" and "Private Browsing (window title)",
     /// which hints that it adds "Private Browsing" to the title the
     /// accessibility API reports, but nobody has opened a Safari private
-    /// window to check. Brave is not checked either. A private window whose
-    /// title lacks these words is captured like any other window. README.md
-    /// lists this gap.
+    /// window to check. Brave's words come from its string files, but nobody
+    /// has opened a Brave private window to check either. A private window
+    /// whose title lacks these words is captured like any other window.
+    /// README.md lists this gap.
     public var privateWindowMarkers: [String]
 
     public init(bundleIDs: Set<String>, hosts: [String], privateWindowMarkers: [String]) {

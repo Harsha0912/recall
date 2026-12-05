@@ -79,12 +79,70 @@ extension ExclusionList {
         "kp.org",
     ]
 
-    /// Words browsers put in the title of a private window.
-    /// Firefox says "Private Browsing", Chrome and Arc say "Incognito",
-    /// Edge says "InPrivate".
+    /// Words browsers put in the title of a private window, in English and
+    /// about 20 other common languages. Matching ignores case but not accents.
+    /// An ordinary window whose title contains one of these, like
+    /// "Notes (Private)", is skipped too, which is the safe direction.
+    ///
+    /// The translations are copied from each browser's own string files:
+    /// Chrome and Brave add " (Incognito)" or " (Private)" to the title, and
+    /// Firefox on the Mac adds " — Private Browsing". Japanese and Simplified
+    /// Chinese Chrome use full-width parentheses with no space, so keep those
+    /// entries as they are. A translation that another entry already
+    /// contains, like Italian "In incognito", is left out. Edge and Safari
+    /// translations are not public, so only their English titles are covered.
     static let defaultPrivateWindowMarkers: [String] = [
-        "Private Browsing",
-        "Incognito",
-        "InPrivate",
+        "Private Browsing",  // Firefox and Safari
+        "Incognito",  // Chrome and Arc
+        "InPrivate",  // Edge
+        "(Private)",  // Brave
+        // Chrome
+        "(anonym)",  // German
+        "(incógnito)",  // Spanish
+        "(Modo anônimo)",  // Portuguese (Brazil)
+        "(Navegação anónima)",  // Portuguese (Portugal)
+        "（シークレット モード）",  // Japanese
+        "(시크릿 모드)",  // Korean
+        "（无痕）",  // Chinese (Simplified), also Brave
+        "(無痕模式)",  // Chinese (Traditional), also Brave
+        "(инкогнито)",  // Russian
+        "(Gizli mod)",  // Turkish
+        "(Inkognito)",  // Swedish, Danish, Norwegian
+        "(Anonymní režim)",  // Czech
+        "(Анонімний перегляд)",  // Ukrainian
+        // Firefox
+        "Privater Modus",  // German
+        "Navigation privée",  // French, also Chrome and Brave
+        "Navegación privada",  // Spanish
+        "Navigazione anonima",  // Italian
+        "Navegação privativa",  // Portuguese (Brazil)
+        "Navegação privada",  // Portuguese (Portugal), also Brave
+        "Privénavigatie",  // Dutch
+        "プライベートブラウジング",  // Japanese
+        "사생활 보호 모드",  // Korean
+        "隐私浏览",  // Chinese (Simplified)
+        "隱私瀏覽模式",  // Chinese (Traditional)
+        "Приватный просмотр",  // Russian
+        "Tryb prywatny",  // Polish
+        "Gizli Gezinti",  // Turkish
+        "Privat surfning",  // Swedish
+        "Privat browsing",  // Danish
+        "Privat nettlesing",  // Norwegian
+        "Yksityinen selaus",  // Finnish
+        "Anonymní prohlížení",  // Czech
+        "Приватний перегляд",  // Ukrainian
+        // Brave
+        "(Privat)",  // German, Swedish, Danish, Norwegian
+        "(Privado)",  // Spanish, Portuguese (Brazil)
+        "(Privato)",  // Italian
+        "(Privé)",  // Dutch
+        "(プライベート)",  // Japanese
+        "(시크릿)",  // Korean
+        "(Приватное)",  // Russian
+        "(Prywatny)",  // Polish
+        "(Kişisel)",  // Turkish
+        "(Yksityinen)",  // Finnish
+        "(Soukomé)",  // Czech
+        "(Приватне)",  // Ukrainian
     ]
 }
