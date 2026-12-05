@@ -18,6 +18,8 @@ public actor EmbeddingIndexer: CaptureSource {
     private var task: Task<Void, Never>?
     private var lastLine = "starting"
     private var faultWait: Duration
+    private let sleep: @Sendable (Duration) async -> Void
+    private let now: @Sendable () -> Date
 
     public init(
         database: RecallDatabase,
@@ -26,8 +28,12 @@ public actor EmbeddingIndexer: CaptureSource {
         battery: BatteryCheck = .live,
         batchSize: Int = 16,
         idleSleep: Duration = .seconds(30),
-        modelRetry: Duration = .seconds(60)
+        modelRetry: Duration = .seconds(60),
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        now: @escaping @Sendable () -> Date = Date.init
     ) {
+        self.sleep = sleep
+        self.now = now
         self.modelRetry = modelRetry
         self.database = database
         self.engine = engine
@@ -52,15 +58,23 @@ public actor EmbeddingIndexer: CaptureSource {
             lastLine = "off: \(unavailableReason)"
             return
         }
-        task?.cancel()
+        await endLoop()
         task = Task(priority: .background) { await self.runLoop(engine: engine) }
     }
 
     public func stop() async {
-        task?.cancel()
-        task = nil
+        await endLoop()
+        guard task == nil else { return }
         await engine?.stop()
         lastLine = "stopped"
+    }
+
+    private func endLoop() async {
+        guard let running = task else { return }
+        task = nil
+        running.cancel()
+        await engine?.stop()
+        await running.value
     }
 
     public func apply(_ state: RecordingState) async {}
@@ -71,6 +85,7 @@ public actor EmbeddingIndexer: CaptureSource {
 
     public static let attemptsPerRow = 3
     public static let faultStreak = 3
+    public static let probeText = "Recall checks that the embedding model answers."
 
     @discardableResult
     public func indexAll(now: @Sendable () -> Date = Date.init) async throws -> Int {
@@ -92,18 +107,18 @@ public actor EmbeddingIndexer: CaptureSource {
         while !Task.isCancelled {
             if battery.shouldWait {
                 lastLine = "waiting: on battery below \(Int(BatteryCheck.threshold * 100))%"
-                try? await Task.sleep(for: idleSleep)
+                await sleep(idleSleep)
                 continue
             }
             do {
-                let round = try await indexRound(engine: engine, now: Date())
+                let round = try await indexRound(engine: engine, now: now())
                 lastLine = try statusText(engine: engine)
                 if round.isEmpty {
-                    try? await Task.sleep(for: idleSleep)
+                    await sleep(idleSleep)
                 }
             } catch {
                 lastLine = "error: \(error)"
-                try? await Task.sleep(for: faultWait)
+                await sleep(faultWait)
                 faultWait = min(faultWait * 2, .seconds(30 * 60))
                 guard await loadModel(engine) else { return }
                 continue
@@ -122,7 +137,7 @@ public actor EmbeddingIndexer: CaptureSource {
                 return true
             } catch {
                 lastLine = "waiting for the model (\(error)), trying again in \(wait)"
-                try? await Task.sleep(for: wait)
+                await sleep(wait)
                 wait = min(wait * 2, .seconds(30 * 60))
             }
         }
@@ -168,8 +183,14 @@ public actor EmbeddingIndexer: CaptureSource {
             guard let vectors = try await vectors(for: pieces, engine: engine) else {
                 streak.append(row)
                 if streak.count >= Self.faultStreak {
-                    await engine.stop()
-                    throw EmbeddingIndexerFault.manyRowsFailed(streak.count)
+                    round += try await retryAfterRestart(
+                        streak,
+                        engine: engine,
+                        chunks: chunks,
+                        save: save,
+                        markFailed: markFailed
+                    )
+                    streak = []
                 }
                 continue
             }
@@ -179,10 +200,61 @@ public actor EmbeddingIndexer: CaptureSource {
             streak = []
             round.embedded += try save(vectors, row) ? 1 : 0
         }
-        for failed in streak {
-            round.failed += try markFailed(failed) ? 1 : 0
+        if !streak.isEmpty {
+            round += try await retryAfterRestart(
+                streak,
+                engine: engine,
+                chunks: chunks,
+                save: save,
+                markFailed: markFailed
+            )
         }
         return round
+    }
+
+    private func retryAfterRestart<Pending>(
+        _ streak: [Pending],
+        engine: any EmbeddingEngine,
+        chunks: (Pending) -> [String],
+        save: ([[Float]], Pending) throws -> Bool,
+        markFailed: (Pending) throws -> Bool
+    ) async throws -> IndexRound {
+        await engine.stop()
+        try await requireHealthy(engine, streak: streak.count)
+        var round = IndexRound()
+        for row in streak {
+            let pieces = chunks(row)
+            if let vectors = try await embedOnce(pieces, engine: engine) {
+                round.embedded += try save(vectors, row) ? 1 : 0
+                continue
+            }
+            try await requireHealthy(engine, streak: streak.count)
+            round.failed += try markFailed(row) ? 1 : 0
+        }
+        return round
+    }
+
+    private func requireHealthy(_ engine: any EmbeddingEngine, streak: Int) async throws {
+        guard try await embedOnce([Self.probeText], engine: engine) != nil else {
+            await engine.stop()
+            throw EmbeddingIndexerFault.manyRowsFailed(streak)
+        }
+    }
+
+    private func embedOnce(_ chunks: [String], engine: any EmbeddingEngine) async throws
+        -> [[Float]]?
+    {
+        try Task.checkCancellation()
+        do {
+            try await engine.prepare()
+            let vectors = try await engine.embed(chunks, as: .document)
+            return vectors.count == chunks.count ? vectors : nil
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
     }
 
     private func vectors(for chunks: [String], engine: any EmbeddingEngine) async throws
@@ -222,6 +294,10 @@ struct IndexRound {
     static func + (left: IndexRound, right: IndexRound) -> IndexRound {
         IndexRound(embedded: left.embedded + right.embedded, failed: left.failed + right.failed)
     }
+
+    static func += (left: inout IndexRound, right: IndexRound) {
+        left = left + right
+    }
 }
 
 public enum EmbeddingIndexerFault: Error, Equatable, CustomStringConvertible {
@@ -230,8 +306,9 @@ public enum EmbeddingIndexerFault: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .manyRowsFailed(let count):
-            "\(count) rows in a row failed to embed, so the model is at fault, not the rows. "
-                + "None were marked failed; the worker restarts and tries again later."
+            "\(count) rows failed to embed and a known good text failed too, so the model is "
+                + "at fault, not the rows. None were marked failed; the worker restarts and "
+                + "tries again later."
         }
     }
 }

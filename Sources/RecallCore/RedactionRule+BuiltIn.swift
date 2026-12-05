@@ -17,12 +17,16 @@ extension RedactionRule {
         slackToken,
         huggingFaceToken,
         stripeKey,
+        sendGridKey,
+        npmToken,
         bearerToken,
         keyAssignment,
         curlUserPassword,
         mysqlPasswordFlag,
         passwordAssignment,
         passwordSentence,
+        passwordFlag,
+        passwordElement,
         cardNumber,
     ]
 
@@ -77,6 +81,18 @@ extension RedactionRule {
         name: "Stripe key",
         label: "api-key",
         regex: #"\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"# + wrapped("[A-Za-z0-9]")
+    )
+
+    public static let sendGridKey = RedactionRule(
+        name: "SendGrid API key",
+        label: "api-key",
+        regex: #"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"#
+    )
+
+    public static let npmToken = RedactionRule(
+        name: "npm access token",
+        label: "api-key",
+        regex: #"\bnpm_[A-Za-z0-9]{36}\b"#
     )
 
     public static let bearerToken = RedactionRule(

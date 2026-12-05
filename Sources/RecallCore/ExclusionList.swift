@@ -53,9 +53,35 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         }
         let host = Self.normalized(rawHost)
         return hosts.first { entry in
-            let blockedHost = Self.normalized(entry)
+            let blockedHost = Self.normalizedEntry(entry)
+            guard !blockedHost.isEmpty else { return false }
             return host == blockedHost || host.hasSuffix("." + blockedHost)
         }
+    }
+
+    static func normalizedEntry(_ entry: String) -> String {
+        var host = Substring(entry.trimmingCharacters(in: .whitespacesAndNewlines))
+        let isPathCharacter: (Character) -> Bool = { "/?#".contains($0) }
+        if let scheme = host.range(of: "://"),
+            !host[..<scheme.lowerBound].contains(where: isPathCharacter)
+        {
+            host = host[scheme.upperBound...]
+        }
+        if let end = host.firstIndex(where: isPathCharacter) {
+            host = host[..<end]
+        }
+        if let at = host.lastIndex(of: "@") {
+            host = host[host.index(after: at)...]
+        }
+        if host.hasPrefix("[") {
+            if let close = host.firstIndex(of: "]") {
+                host = host[host.index(after: host.startIndex)..<close]
+            }
+        } else if let colon = host.firstIndex(of: ":") {
+            host = host[..<colon]
+        }
+        host = host.drop(while: { $0 == "*" }).drop(while: { $0 == "." })
+        return normalized(String(host))
     }
 
     private static func normalized(_ host: String) -> String {

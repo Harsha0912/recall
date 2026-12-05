@@ -14,6 +14,10 @@ struct HeldSystemAudio: Sendable {
         self.keptFrom = keptFrom
     }
 
+    var oldest: Date? {
+        pieces.map(\.startedAt).min()
+    }
+
     var heldSeconds: TimeInterval {
         Double(heldSamples) / Self.rate
     }
@@ -27,10 +31,14 @@ struct HeldSystemAudio: Sendable {
         }
     }
 
-    mutating func release(surveyedAt: Date, suspectFrom: Date? = nil) -> [AudioSamples] {
+    mutating func release(
+        surveyedAt: Date,
+        suspectFrom: Date? = nil,
+        dropping silenced: [ClosedRange<Date>] = []
+    ) -> [AudioSamples] {
         let cleared = min(surveyedAt, suspectFrom ?? surveyedAt)
         let count = pieces.prefix { $0.endedAt <= cleared }.count
-        let released = Array(pieces.prefix(count))
+        let released = pieces.prefix(count).filter { !$0.overlaps(silenced) }
         pieces.removeFirst(count)
         let suspect = pieces.prefix { $0.endedAt <= surveyedAt }.count
         pieces.removeFirst(suspect)
@@ -44,6 +52,11 @@ struct HeldSystemAudio: Sendable {
         keptFrom = max(keptFrom, date)
     }
 
+    mutating func drop(overlapping silenced: [ClosedRange<Date>]) {
+        pieces.removeAll { $0.overlaps(silenced) }
+        heldSamples = pieces.reduce(0) { $0 + $1.samples.count }
+    }
+
     mutating func dropAll() {
         pieces = []
         heldSamples = 0
@@ -55,5 +68,9 @@ extension AudioSamples {
         startedAt.addingTimeInterval(
             Double(samples.count) / Double(AudioChunk.transcriptionSampleRate)
         )
+    }
+
+    func overlaps(_ ranges: [ClosedRange<Date>]) -> Bool {
+        ranges.contains { $0.lowerBound < endedAt && startedAt <= $0.upperBound }
     }
 }

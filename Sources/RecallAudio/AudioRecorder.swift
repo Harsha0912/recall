@@ -33,7 +33,11 @@ public actor AudioRecorder: CaptureSource {
             chunkHandler: chunkHandler,
             inputs: [
                 .mic: MicrophoneInput(),
-                .system: SystemAudioInput(silencedApps: silenced, windowEvents: windowEvents),
+                .system: SystemAudioInput(
+                    silencedApps: silenced,
+                    windowEvents: windowEvents,
+                    outputWatch: CoreAudioOutputWatch()
+                ),
             ],
             options: options,
             watchesSleep: watchesSleep
@@ -115,6 +119,15 @@ public actor AudioRecorder: CaptureSource {
     public func apply(_ state: RecordingState) async {
         self.state = state
         await update()
+    }
+
+    public func statusDetails() async -> [String] {
+        guard !(started && asleep) else { return [] }
+        var details: [String] = []
+        for recorder in recorders {
+            details += await recorder.statusDetails()
+        }
+        return details
     }
 
     public func statusLine() async -> String {

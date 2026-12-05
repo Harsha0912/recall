@@ -132,3 +132,27 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
     let gaps = zip(actual, expected).map { abs($0.startedAt.timeIntervalSince($1.startedAt)) }
     #expect(gaps.allSatisfy { $0 < 0.001 })
 }
+
+@Test func audioAfterADroppedStretchStartsANewChunkAtItsOwnTime() throws {
+    var chunker = makeChunker()
+
+    var chunks = chunker.append(TestAudio.tone(seconds: 5), startingAt: start)
+    let later = start.addingTimeInterval(20)
+    chunks += chunker.append(TestAudio.tone(seconds: 5), startingAt: later)
+    chunks += [chunker.finish()].compactMap { $0 }
+
+    #expect(chunks.count == 2)
+    #expect(chunks.first?.startedAt == start)
+    #expect(chunks.last?.startedAt == later)
+    #expect(chunks.map { Int($0.duration.rounded()) } == [5, 5])
+}
+
+@Test func smallTimingJitterKeepsAudioInOneChunk() {
+    var chunker = makeChunker()
+
+    var chunks = chunker.append(TestAudio.tone(seconds: 5), startingAt: start)
+    chunks += chunker.append(TestAudio.tone(seconds: 5), startingAt: start.addingTimeInterval(5.2))
+    chunks += [chunker.finish()].compactMap { $0 }
+
+    #expect(chunks.count == 1)
+}

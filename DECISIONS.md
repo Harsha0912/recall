@@ -1121,3 +1121,285 @@ The comment strip moved these reasons out of the code. ARCHITECTURE.md, "Details
 - **RRF uses k = 60.** The value comes from Cormack, Clarke and Büttcher (2009). A larger k flattens the difference between ranks.
 - **Dependencies.** SQLCipher comes as a prebuilt framework, so nobody installs it with Homebrew. FluidAudio is pinned to the version bench/ measured with only the Diarizer trait, which leaves out text to speech and a prebuilt text normalizer, and only `RecallAudio/Engines` imports it. Embedding models download on first use, never at build time. `RecallKeychain` is its own module so storage code and its tests cannot reach the Keychain by accident.
 - **CI runs on every pull request, whatever its base.** Stacked pull requests get checked too. A new push to the same branch cancels the run still going.
+
+## Milestone 2: Second review of PR 32
+
+**A failing streak gets a second chance on a fresh worker.** Three rows in a row that fail to embed used to stop indexing as a model fault, so three bad rows at the head of the queue stalled the index for good. Now the indexer restarts the worker, embeds a fixed probe text it knows is good, and retries each row of the streak once. A row that still fails is marked failed, and only a failing probe counts as a model fault, which marks nothing and backs off as before.
+
+**Browser launches fire before any window watch is set up.** A launch used to reach the audio filter only if Recall could also attach an Accessibility observer, so a failed observer or a missing permission lost the event. The launch watch now runs from the start, observers that fail are retried after 0.25, 0.5, 1, 2 and 4 seconds and then every 30 seconds, a quit browser is forgotten, and a permission granted mid-session is picked up within 5 seconds.
+
+**A place with fewer Accessibility windows than snapshot windows is unreadable unless titles pair one to one.** When two browser windows share a frame and Accessibility lists only one, the listed window can carry the title of the unlisted one, which gave a blocked window an allowed address. Titles pair one to one only when every listed title is unique among both lists and every on-screen window at the place has a listed title, because Accessibility lists every window on the current Space. Any other mix makes every window at that place unreadable, which silences system audio rather than guessing.
+
+**`EmbeddingIndexer.stop()` returns only after the loop has ended.** Stop used to cancel the loop and return, so the loop could still be inside a request or start a worker afterwards. Stop now cancels the loop, stops the worker so a request in flight fails at once instead of waiting out its 120-second timeout, waits for the loop, and stops the worker again.
+
+# Resource measurement
+
+## 2026-11-29: How scripts/measure-resources.sh measures Recall
+
+Issues #11 and #18 ask for real CPU, memory, battery and disk numbers for the README. These are the choices behind the script. `bench/resources/README.md` explains how to run it.
+
+- **Python behind a bash wrapper.** The exact numbers come from two macOS functions, `proc_pid_rusage` and `proc_pidinfo`, and from `host_statistics` for the whole Mac. Python's built-in ctypes can call them, as `bench/measure.py` already does. Bash would have to parse `top`, and one `top` call cost about 0.8 s of CPU here, more than the app it measures. The script uses only the standard library on Xcode's `/usr/bin/python3`, so nothing needs installing. `scripts/measure-resources.sh` stays the command people type.
+- **CPU from differences of the kernel's running totals.** `ps` reports a decaying average and `top`'s first sample counts from process start. Reading total CPU time at each sample and dividing the change by the seconds between gives the real use in that interval.
+- **The whole process tree counts.** Helpers such as a model runner belong to Recall's cost. The tree comes from `proc_listchildpids`, because `ps -A` cost about 15 ms of CPU per sample.
+- **Footprint, not RSS, for the README.** Physical footprint is Activity Monitor's number and counts GPU memory. RSS includes shared libraries and was about 4 times larger in the trial (65 MB against 17 MB).
+- **No `top` POWER column.** It is a unitless score and too expensive to sample. The kernel's own per-process energy estimate (`ri_energy_nj`) is recorded instead and labelled as an estimate.
+- **Battery numbers are whole-Mac, and a baseline gives Recall's share.** The battery cannot attribute power to apps. `--baseline` runs the same sampling with Recall quit, and `--compare` subtracts. On AC power the summary refuses to print a drain.
+- **Default interval 10 s.** Every sample runs `pmset` twice, `ioreg` twice, `du` and `pgrep`. At 10 s that costs well under 1% of one core, measured and printed in every summary, against a 10% target for the app.
+- **Nearest-rank p95, time-weighted average.** The average equals total CPU seconds over total time even if a sample runs late. Nearest-rank is the simplest percentile to check by hand.
+- **CI runs the math test only.** It reads a made-up run with hand-worked answers and takes under a second. The live sampler test starts busy processes for about 30 seconds, so it runs only with `--self-test`.
+
+## 2026-11-30: `--since YYYY-MM-DD` is always a Gregorian date
+
+On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `2026` as a year in that calendar, so `--since 2026-11-28` landed centuries off. The `YYYY-MM-DD` form is ISO 8601, which is Gregorian by definition, so `SinceParser` now reads it with a fixed Gregorian calendar and keeps only the system time zone. `today` and `yesterday` still use the system calendar, since every calendar agrees on where midnight falls.
+
+# Notes moved out of code from the main merge
+
+The main branch brought in kanjali17's rules, exclusions and scripts with comments in them. This branch allows no code comments, so the reasons that are not obvious from the code live here.
+
+## 2026-12-05: Why her redaction rules are shaped as they are
+
+- **SendGrid keys** end in a lookahead for key characters, so a longer run is not a match and a key is never half masked. A key split over two lines is not masked.
+- **Quoted passwords** may hold up to 256 characters inside closed quotes. With no closing quote the value runs to the end of the line, so a quote left open never leaves the password showing. A longer value is masked for its first 256 characters only.
+- **Password names.** A bare `pass` is too common a word and `first_pass` is ordinary code, so `pass` counts only at the end of an uppercase name like `DB_PASS`.
+- **Password assignments** need `:` or `=`, so the word in a sentence is left alone. Up to 40 spaces may sit on each side, for config files that line up their values. An unquoted value runs to the end of the line, up to 64 characters, and stops early at a comma or semicolon followed by a space, so `password: x, port: 22` keeps the port. A value that starts with `[` is already a mask from an earlier rule.
+- **Password flags.** `--password=x` is already caught by the assignment rule. A value that starts with `-` is the next flag and one that starts with `<` is a placeholder in a usage line. Flags that start with `no-` or `ask-` take no value.
+- **XML password elements** mask only the text between the tags, so the reader can still see which element it was.
+- **Card numbers.** The regex finds digit groups of 3 to 19 digits joined by up to 8 separators (spaces, tabs, non-breaking spaces, line breaks, dots or dashes). That covers wide padding in PDFs and screen text, and a checkout form whose four boxes the text walker joins with line breaks. Lookarounds for digits stand in for `\b`, so a number glued to a word still counts. `CardNumberFinder` tries each group as a start and takes the longest stretch of whole groups that is a valid card, so a trailing security code is left alone. A card whose groups sit more than 3 characters apart must use every group in the run: a padded card stands alone between labels, but a padded table row always has cells left over, so a table of numbers is never masked.
+- **Card prefixes.** Networks only issue numbers that start with 3, 4, 5, 6, 81 or 82 (RuPay), 2200 to 2204 (Mir) or 2221 to 2720 (newer Mastercard). Checking the prefix skips about half of the random numbers that pass Luhn, such as a row of years.
+
+## 2026-12-05: Why the default exclusions are shaped as they are
+
+- **Password manager apps** are skipped as whole apps instead of trusting the redactor. Strongbox and KeePassium are universal purchases, so the Mac app uses the iPhone app's ID (`com.markmcguill.strongbox`, `com.keepassium.ios`). `com.SiberSystems.RoboForm` is an earlier RoboForm ID its helpers still use. Authy Desktop was discontinued in March 2024 but may still be installed.
+- **Password manager web vaults.** 1Password team vaults can be on any subdomain, and LastPass and Keeper serve the vault from their main site, so those whole sites are blocked, help pages included. Bitwarden, Google Passwords, Dashlane and Proton Pass have their own vault host, so the rest of their site is still captured. The bank and health part of the list is a starter list, not a complete one. People add their own sites with `excludedHosts`.
+- **Private window markers** come from each browser's own string files. Chrome and Brave add " (Incognito)" or " (Private)" to the title and Firefox on the Mac adds "Private Browsing" after a dash. Japanese and Simplified Chinese Chrome use full-width parentheses with no space, so those entries must stay as they are. A translation another entry already contains, like Italian "In incognito", is left out. Edge and Safari translations are not public, so only their English titles are covered. Matching ignores case but not accents. An ordinary window whose title contains a marker, like "Notes (Private)", is skipped too, which is the safe direction. Nobody has opened a Safari or Brave private window to check its title, so a private window whose title lacks these words is judged like any other window.
+- **Typed blocked sites.** Only a `://` before any path counts as the scheme, so the `https://` in `bank.com/go?to=https://other.com` is left alone. An entry that is empty after cleanup blocks nothing.
+
+## 2026-12-05: Why her browser and parsing fixes are shaped as they are
+
+- **Browser web apps.** Safari's "Add to Dock" apps and Chrome's installed sites each get their own bundle ID, so they are matched by prefix (`com.apple.Safari.WebApp.`, `com.google.Chrome.app.`). Without that, a page whose address Recall cannot read, such as a bank, was saved as if it came from a plain app.
+- **Address bar text.** Browsers hide the scheme in the address bar, so bare text gets `https://`. A colon in the host may only start a port, so browser pages such as `chrome://password-manager` or Firefox's `about:logins` are dropped, because settings pages can show saved passwords.
+- **Typed search words** are checked per Unicode scalar, not per Character. A Character can hold a letter and a `"` or `*` together, and keeping that quote breaks the FTS5 query. Combining marks stay in their word because the index folds them away: `résumé` with combining accents is stored as `resume`, so splitting at the accents would search `re sume`.
+- **`--since` dates** are built from their parts and checked, because a date formatter rolls `2026-02-31` over into March.
+- **Capture interval.** `nan` and `inf` parse as numbers, and every comparison with NaN is false, so `nan < 0.5` let it through and the capture loop spun without waiting.
+- **Digest Markdown** is a pure function of `DigestSections`, so the layout stays the same every night whatever the model writes, and a test can check the exact text.
+- **measure-resources** calls `/usr/bin/python3`, the copy that comes with Xcode's command line tools, so a Homebrew or virtualenv Python cannot change the result. A sampled helper process is reaped as soon as it exits, or it stays a zombie the kernel still reports and the sampler never sees it quit. The battery gauge refreshes about once a minute, so several 10 s samples in a row often repeat; an hour still gives about 60 independent readings.
+
+# Fixes from the source read of 3fd80c3
+
+## 2026-12-05: Each data folder has its own playback folder
+
+The leftover sweep emptied `$TMPDIR/recall-playback`, which every copy of Recall on the Mac shared. A `retention run` on a throwaway folder, or a test copy of the app, could delete the real app's playback copies. Playback copies now go to `$TMPDIR/recall-playback/<id>`, where the id is the first 8 bytes of a SHA-256 of the data folder path, the same id the audio work folder uses. A sweep only empties its own folder. Copies left at the top of the old shared folder by an older build are no longer swept by anyone; macOS clears the temporary folder on its own.
+
+## 2026-12-05: Media whose row stayed busy is added later
+
+When the database stayed busy through every retry, the saver kept the video segment or audio chunk but never inserted its row, so the next sweep deleted the file as an orphan. Now the saver writes the row it could not insert beside the file, as `.<id>.row`, encrypted with the media key like the file itself. The sweep at app start and at the end of a retention run reads it, checks that the file has the recorded size and decrypts from start to end, inserts the row (with its frames, linked to screen moments the same way a live save does), and removes the `.row` file. A sweep that cannot read the media key keeps both files. A file that is missing, damaged, or whose row cannot be read counts as lost: it is written to `media-lost.log` in the data folder, and the sweep then removes the file. If the `.row` file itself cannot be written, the loss is logged at once.
+
+`recall status` says plainly when media waits for its row and when media was lost, with a count and the time of the last loss. `recall delete --last` also removes waiting media written since the start of the deleted stretch, judged by the file's modification time, which is when the segment closed. That can remove a waiting segment that ended just before the stretch, which is the safe direction. A row is never written in plain text, so the folder shows only that a file waits, not when it was recorded beyond the day folder it already sits in.
+
+## 2026-12-05: `recall status` shows an unfinished scrub
+
+A delete whose scrub did not finish left only the `recall.db-purge-pending` file as a trace. `recall status` now prints a "Scrub pending" line while that file exists, and says Recall finishes it at its next start, delete or retention run.
+
+## 2026-12-05: Audio after a dropped stretch starts a new chunk
+
+The privacy hold can drop a stretch of system audio in the middle of a stream. The chunker kept appending what came after to the open chunk, so those rows got timestamps early by the length of the gap. `AudioChunker.append` now compares a piece's start with where the audio it holds ends. When the piece starts more than 1 second later, the chunker closes what it holds as a chunk (the same rule as at the end of a stream) and starts the next chunk at the piece's own time. Smaller differences are buffer timing and stay in one chunk.
+
+## 2026-12-05: A browser's own pages count as read for system audio
+
+Since `BrowserURLReader` stopped turning `chrome://` and `about:` text into an address, a new tab, a settings page or docked DevTools read as an unread window, and call mode silenced every app's sound while one was open. That is a common state, and those pages play no sound of their own.
+
+`BrowserURLReader.page(in:)` now returns a `BrowserPage`: an address, an internal page, a source view of an address, or unread. `url(in:)` is `page(in:).address`, so the text path, the front window check and the video get exactly what they got before, and the tests on what the address bar may store did not change. Only the audio survey reads the new cases, through `BrowserWindowReads.internalPages` and `sourceViews`.
+
+A window is an internal page only when all of this holds:
+
+- Recall found the address bar by its label and read its value. A missing bar, or a bar whose value could not be read, stays unread.
+- The walk went through the whole window inside its node and time limits. A walk that stopped early may have missed the real page.
+- Every web area it passed has an internal or `view-source:` address. A web area with no address, a `chrome-extension:` page or a `file:` page keeps the window unread. That catches an extension that replaces the new tab page, where Chrome shows an empty address bar over extension content.
+- The bar is empty, holds exactly the field's own placeholder (`AXPlaceholderValue`), or starts with one of the schemes chrome, about, edge, brave, vivaldi, opera, arc, devtools, chrome-search or chrome-untrusted. Chrome, Edge, Brave, Safari and Firefox all show a new tab as an empty field with a gray placeholder. Reading the placeholder from the field avoids a list of translated strings. Nobody has checked on a real browser whether an empty field returns an empty value or the placeholder text, which is why both count.
+
+A web area with an `http` or `https` address still wins, so an address bar cleared while you type over a blocked page is judged by the page. `view-source:` is judged by what follows it: an internal target is internal, a web target is checked against the blocked sites like any address, and anything else is unread. `chrome-extension:`, `file:`, `javascript:` and `data:` stay unread.
+
+A private title still wins, because the exclusion check on the title runs before any of this. The status reason for a window that really could not be read is unchanged.
+
+The video does not change. It still leaves out every browser window without a stored address, internal pages and source views included. A settings page can show saved passwords, and the text path skips these pages for the same reason, so widening the video for them would undo that. Sound is different because ScreenCaptureKit cannot drop one window's sound, and an internal page makes none.
+
+What is left: a DevTools window undocked into its own window has no address bar, so it still silences system audio. Nobody has checked which label Arc gives its address field. If it is not one of the three Recall knows, Arc's internal pages stay unread as before.
+
+## 2026-12-05: `recall visual check-exclusion` measures its own window
+
+A verification run printed "4.59% with every app, 4.59% through the filter" twice and failed. Three runs on the same Mac afterwards passed. The first gave 4.65% and 0.00% from the debug build. The second ran the same build from inside a bundle carrying the app's bundle ID, while the real Recall app ran under that ID too, and still gave 4.65% and 0.00%. So ScreenCaptureKit leaves out the process by process ID, and two programs sharing a bundle ID do not open a hole. On this display the square is exactly 4.65% of the screen, so the 4.59% in both shots may not have been the square at all. I could not reproduce that run, and its cause is still unknown. The old check counted magenta anywhere on the screen and never checked that its window was in the picture, so its output could not say whether the magenta was the square.
+
+The check now:
+
+- builds the filter through `CaptureSurvey`, the same type `ScreenCaptureFrameSource` uses to list the content, read the browser addresses and make the plan. Before, it called `capturePlan` with no browser addresses.
+- finds its own window in ScreenCaptureKit's window list by process ID and title, and reports inconclusive when the window is missing or not on screen.
+- counts magenta only inside that window's frame, and prints magenta elsewhere on the screen as a separate number that does not decide the result.
+- takes a third shot through a plan that keeps its own process but leaves the window out because its title says "Incognito". That is the route private and blocked windows take (`exceptingWindows`), which the old check never exercised.
+- calls it inconclusive when the window is less than 90% magenta without the filter, so a covered square cannot pass or fail.
+
+No change to the plan or the filter was needed.
+
+## 2026-12-05: Say what kind of browser window keeps system audio silenced
+
+In call mode the owner's status read "silenced: a Google Chrome window that could not be read" all day, and nothing said which window. The audio survey now keeps, per browser, a short list of facts about each window it could not read, and `recall status` prints it under the audio line:
+
+```
+  Audio: mic recording, system recording (silenced: a Google Chrome window that could not be read), 3 clips saved
+    Google Chrome: 1 window in doubt (not on screen, minimized unknown, layer 0, normal size, Accessibility did not list it)
+```
+
+The facts are fixed words: on screen or not, minimized or not (unknown when Accessibility did not list the window), the window layer, small or normal size, whether Accessibility listed it, whether a single match was walked, whether the address field was found and its value read, whether the walk hit its node or time limit, whether the survey's 1.5 second budget ran out before the window, and whether another window of the app has the same frame. No title or address goes in. The lines travel as `AudioSilence.details` into `SystemAudioInput`, out through a new `CaptureSource.statusDetails()`, and `LiveSources` indents them under the source's line, so they reach `app-status.json`, `recall status` and the menu. Each survey whose result differs from the last one writes one line with the same text to the unified log (category `audio`).
+
+How an ordinary Chrome window ends up unread, from the code:
+
+- On another Space, or full screen on its own Space while another Space is showing. ScreenCaptureKit lists it as not on screen, and Accessibility usually lists only the windows of the current Space, so there is nothing to read. It stays in doubt. That is needed: the window could be private with no marker in its title, or on a blocked site.
+- Minimized. Accessibility does list minimized windows, so the window is matched by place and title and walked. It is in doubt only when that walk fails.
+- Full screen on the current Space, or with the toolbar hidden by a kiosk flag. The page's own web area gives the address when Chrome reports it, which is the normal case. Without it the window stays in doubt, and has to.
+- An installed web app or a site opened as a window. There is no address bar, so it depends on the web area's address, like the case above.
+- The profile picker, and DevTools undocked into its own window. Both have no address bar and only internal pages. They were in doubt, which was wrong. A window with no address bar now counts as an internal page when the walk finished and every web area in it has an internal address. A web area with no address or a `view-source:` address keeps it unread.
+- A popup opened by a page. Chrome gives it a read-only location bar, so it is usually read. When it is not, it stays in doubt, since it could show a blocked site.
+- Picture in picture. It has no page and no bar, so it stays in doubt. That is needed: the video keeps playing from a tab that may sit in the background on a blocked site.
+- A window still loading. The bar holds the address being loaded, so this is short-lived.
+- A heavy page. The walk was one breadth-first queue, so on a page whose web area had no address, the page's own nodes could use up the 2,000 node or 200 ms limit before the toolbar's text field came up. The walk now goes through the browser's own interface first and the page content after it. It visits the same nodes, under the same limits, in a different order.
+- The survey's overall budget of 1.5 seconds. With many windows open, the windows after the budget runs out stay in doubt. That is not changed here. The new facts say "the survey ran out of time before it" when this happens.
+- A non-English address field label. Recall matched three English labels only. When none matches, the walk now takes the single text field inside a toolbar of the browser's interface, if there is exactly one, and only when its value reads as an address whose host has a dot. Two fields, a field outside a toolbar, or text such as a search word keep the window unread.
+
+A text field inside page content no longer counts as the address bar, even when its label matches. The page's own web area address still wins over anything in a bar.
+
+
+## 2026-12-05: The video leaves out apps by bundle ID, and the check measures that route
+
+What was observed, all on the same code. `recall visual check-exclusion` passed twice (0.00% through "filter leaving out this process") when run from the signed bundle while another Recall build with the same bundle ID, from a different bundle path, was running. It failed twice for a second tester ("every app 100.00%", "leaving out this process 100.00%", "leaving out a private title 0.00%") when run from a copied signed bundle while a RecallApp from that same copied bundle was running and recording, started from a script with `RECALL_DATA_DIR` and `RECALL_KEYCHAIN_SERVICE` set. Older builds failed the same way under the same conditions. Leaving a window out by window ID worked in every run.
+
+What is proven by those runs: an include filter that drops only the check's own process ID does not always drop the check's window. Excepting a window whose app is in the include list does drop it. The earlier section "`recall visual check-exclusion` measures its own window" concluded that ScreenCaptureKit matches by process ID. That holds for two bundles at different paths and not, it seems, for two processes from the same bundle path.
+
+What is still a guess: that ScreenCaptureKit matches the include list by application identity (bundle path, or the LaunchServices application the process belongs to) rather than by process ID, so the CLI's window counts as the running RecallApp's. Nothing here proves which key it uses.
+
+What Apple's headers say (`SCStream.h`, macOS SDK in Xcode on this Mac). `initWithDisplay:includingApplications:exceptingWindows:` "captures all windows owned by the passed in SCRunningApplications. Any windows that are an exception to the filter will not be shown if their owning application is in the provided list and will be shown otherwise." `SCRunningApplication` (`SCShareableContent.h`) has only `bundleIdentifier`, `applicationName` and `processID`, and `SCWindow.owningApplication` is nullable. Nothing documents how two running applications with one bundle are told apart.
+
+That header sentence decided the hardening. The first plan was to also list every window of a left-out app in `exceptingWindows`. Under the header's own words, an excepted window whose owner is not in the include list is shown. Where ScreenCaptureKit matches by process ID, listing a password manager's windows there would put them into the video. So Recall does not list them. The check measures this with a diagnostic line, so a real run can say whether the header means it.
+
+Case by case, for the include-list filter:
+
+- An excluded app with several processes or instances. Every process whose bundle ID equals an excluded one is left out of the include list, whatever its path. A window of any of them is captured only if ScreenCaptureKit attributes it to an included app, and no included app shares the bundle ID. Left out under either matching rule.
+- A helper process with a different bundle ID. Before this change it was included. A helper whose bundle ID starts with the excluded ID and a dot, or whose parent process is a left-out process (followed down the tree), is now left out. A helper started by launchd with an unrelated bundle ID (an XPC service) is still included. In practice those draw through the main app's windows rather than owning windows; nobody has checked a real password manager.
+- A window whose `owningApplication` is nil. The include filter captures windows owned by listed applications, so it should not capture it. The plan records it with owner 0 in `appLeftOutWindowIDs` and does not except it.
+- An app that is running but missing from `applications`. It is not in the include list, so its windows are not captured. Fail closed.
+- Two apps sharing a bundle ID from different paths where only one should be left out. Exclusions are by bundle ID, so both are left out. Recall has no way to name one path.
+- Recall's own windows. Before, only the current process ID was left out. Now every process with Recall's own bundle ID (`Bundle.main.bundleIdentifier`, which is the app's ID for the CLI inside `Recall.app/Contents/MacOS`) and every child of the current process is left out. An unbundled debug build has no bundle ID and leaves out its own process only.
+
+What can still reach the video: a left-out app's window would leak only if ScreenCaptureKit attributes it to an included app whose bundle ID differs from it. The check prints the bundle ID ScreenCaptureKit reports for its own window's owner, so a run shows whether that ever happens.
+
+The gap between surveys. The filter refreshes every 2 seconds and on every app launch or quit. A new window of a left-out app is not captured even before the refresh, because the include list names apps, not windows. A new app is not in the list until the refresh, so it is missing from the video for up to 2 seconds. A new private window of an included browser can appear for up to 2 seconds, as README says.
+
+The check now takes five shots of its magenta window and prints no titles:
+
+- every app, which must be at least 90% magenta or the run is inconclusive.
+- the app left out by bundle ID: the bundle ID ScreenCaptureKit reports for the window's owner is added to the exclusion list, with no process left out by ID. This is the route an excluded app takes, and it decides the result.
+- the window left out by ID, through its private title, with every process included. This decides the result too.
+- diagnostic: only the check's own process ID left out. This is the old line and does not decide anything.
+- diagnostic: the app left out by bundle ID and its window also excepted. This tests the header sentence above and does not decide anything.
+
+It also prints its own process ID, the owner process ID and bundle ID ScreenCaptureKit reports, how many other processes share that bundle ID and their process IDs, and for each shot the number of included apps, the number of excepted windows, and whether a process with the same bundle ID is in the include list. A leak on a deciding line prints a line starting with `LEAK:` and exits with code 2. No permission, a window not on screen, a half-covered window, or an owner with no bundle ID print `Inconclusive` and exit with 1. A pass exits with 0.
+
+## 2026-12-05: A browser in doubt silences system audio only while it plays
+
+On the owner's Mac, Chrome keeps windows on other Spaces. Accessibility lists only the windows of the current Space, so nine Chrome windows were always in doubt: four real windows of about 2056 by 1168, four strips of 2056 by 158 that share a frame origin with them, and one of 320 by 200. Call mode never recorded system audio.
+
+### The rule
+
+- At start, if the process object list exists (`AudioObjectHasProperty` on `kAudioHardwarePropertyProcessObjectList`), `CoreAudioOutputWatch` registers a listener on that list and one on `kAudioProcessPropertyIsRunningOutput` of every process object. It reads each object's process ID, bundle ID (`kAudioProcessPropertyBundleID`) and parent process ID (`proc_pidinfo`). Read-only property access: no tap, no aggregate device, no audio unit, no capture.
+- `OutputHistory` keeps, per process object, the stretches when its output flag was on. An object belongs to an app when its process ID is the app's, its parent is the app, or its bundle ID is the app's or starts with it and a dot. Chrome's helper has the Chrome app as parent.
+- A browser in doubt (a private window, a blocked site or an unread window) no longer silences everything by itself, when it can be mapped. Its held audio is dropped only where it overlaps one of that browser's output stretches, widened to 250 ms before the flag went on and, after it went off, to the end of the first survey that started after it went off. While a stretch is open the filter hears nothing. Once a survey has seen the flag off, the filter goes back to leaving out the excluded apps only.
+- When the flag turns on, the listener sets the filter to hear nothing at once, drops the held audio that overlaps, and then tells ScreenCaptureKit. The input drops incoming samples as soon as its own filter says nothing, so the source catching up later does not matter.
+- If a survey decided to loosen the filter and the flag turned on in between, the loosening is skipped.
+- A browser that cannot be mapped keeps today's rule: in doubt means everything is silenced. That is Safari (WebKit plays through a shared process parented to launchd), Firefox, and every browser outside the Chromium list in `PlaybackMapping` (Chrome, Chromium, Edge, Brave, Arc, Vivaldi, Opera). Only Chrome was measured. The others share Chromium's process model, which is reasoning, not a measurement.
+- Behaviour stays as today for an app whenever the process list properties are missing, the list cannot be read, or the flag listener could not be registered for one of its objects.
+- "Accessibility is not granted" and "the window list could not be read" still silence everything.
+- An excluded app running with no listed window (a menu bar password manager) follows the same rule, mapped by its bundle ID.
+- A process object seen with its flag on by a survey's own read, with no listener event first, counts as on since forever, so every held stretch is dropped. The same for every object already playing when the watch starts.
+
+### The measurements it rests on
+
+The lead's probe (side notes, "audio-flag-measurement.md") polled the same properties about every 0.1 ms. The flag turned on 91 to 97 ms after `afplay` was spawned and 2.2 to 4.8 ms after a Chrome `<audio>` element's `play()`. It stayed on 10 s after `pause()`, about 10 s after Chrome launched with nothing playing, and as long as a silent Web Audio context was open. Chrome's flag belongs to a helper whose parent is the Chrome app. No prompt appeared.
+
+### What is reasoning rather than measurement
+
+- That the flag leads the first sample. The flag turned on within 5 ms of the play call and sound cannot leave before the stream runs, but nobody timed the first audible sample. The 250 ms margin before is there for that.
+- That the listeners fire as reliably as the probe's polling saw the flag change. The survey also reads the list every 2 seconds, and an "on" it finds without an event drops everything held.
+- That Edge, Brave, Arc, Vivaldi and Opera behave like Chrome.
+- That a menu bar password manager plays through its own process. An alert sound played for it by a system service would not map to it.
+
+Unit tests drive all of this with a fake watch and an injected clock. Nothing here ran against real Core Audio.
+
+### Private windows on other Spaces
+
+The survey already matched the private marker on ScreenCaptureKit's title for every window on every Space, before looking at any address, so a private window off Space puts its browser in doubt with no Accessibility at all. A test walks the case from the side notes: a private Chrome window on another Space, Accessibility reporting nothing, Chrome's helper starts playing between two surveys, and every sample from 250 ms before that is dropped while the call app's earlier audio is kept.
+
+### Windows that are not pages
+
+- A companion strip raises no doubt by itself: a browser window at most 200 points tall whose top-left corner (within 2 points) and width match another window of the same browser that is at least four times taller. The owner's strips are 158 tall beside 1168, a ratio of 7.4. A real popup that opens exactly on a main window's corner, with its width, and a quarter of its height or less is unlikely, and if Chrome did that, the main window would still be checked.
+- A tiny window raises no doubt by itself: a side under 50 points. Chrome's title bar and location bar alone take about 60 points, so no page fits. The old 100 point limit for untitled windows stays, and a titled popup of 90 by 90 still counts, as an earlier decision asked.
+- A window with no frame size keeps counting.
+- The 320 by 200 window stays in doubt. A popup of that size can show a page, and nothing in its size tells it apart from one.
+- A private title still wins over all of this, and so does a blocked address.
+
+### The address memory
+
+`BrowserAddressMemory` keeps, per window ID, the last read Accessibility gave (an address, an internal page or a source view) and ScreenCaptureKit's title at that moment. When a later survey cannot read the window, for example because it moved to another Space, the remembered read is used while the window's current title is not empty and equals the remembered one. It goes through the same private and blocked-site checks as a fresh read. A different title deletes the entry, so the window stays unread even if the old title comes back. An entry goes when its window leaves the window list. Windows never read since Recall started stay unread. Each recording session's survey closure has its own memory, in `LiveSources` and in `recall audio record`.
+
+This weakens fail closed. A blocked page with exactly the same title as the allowed page it replaced would pass, until the window is next read on the current Space. A page that changes address without changing its title, such as some single-page apps, also keeps its old address.
+
+### Status
+
+While a mapped browser is in doubt and quiet, the audio line reads, for example, "Google Chrome has a window that could not be read; system audio is silenced while Google Chrome plays". While it plays: "silenced: Google Chrome is playing and has a window that could not be read". An unmapped browser keeps today's "silenced: a Google Chrome window that could not be read". The per-window lines under it stay. No title or address goes in.
+
+# CPU
+
+## 2026-12-05: First CPU pass, measured offline
+
+The integrated app measured 21.9% of one core over 3 minutes (the average of `ps -o %cpu`, which is a decaying average, with a 194.8% peak that only model work can explain). Nobody could launch the app for this pass, so `RecallBench` (`Tests/RecallBench`, `swift build -c release --product RecallBench`, then `.build/release/RecallBench screen db audio video`; `ax` and `speech` are opt-in) times the pure parts with made-up input. It needs no ScreenCaptureKit, no Keychain and no permission prompt, and prints numbers only.
+
+Four changes came out of it, each small and with the same results as before:
+
+- `TextWalker` and `BrowserURLReader` read an element's role once. Every attribute read is a call into the other app, about 10 us of Recall's CPU and 200 us of wall time on this Mac. Text walk reads per element fell from 3.9 to 3.0 on a 4,000 element tree. The address walk reads the browser's own interface before page content and used to read the role up to five times per element (three checks in the walk, two more when it sorts the children into the interface or the content queue). Now it reads it once and hands it on: 4.1 to 3.0 reads per element when the page gives no address and the walk runs to its 2,000 element cap, 6.8 to 3.1 when it stops at the page address. The node and time caps are unchanged.
+- `AudioChunker` gives up its stored chunk before appending, so Swift no longer copies the whole open chunk every 30 ms. 0.7 ms to 0.07 ms of CPU per second of audio.
+- `TranscriptionStatusSource` counts pending clips at most every 30 s. The count scans every audio segment and ran on every 2 s screen text tick: 7 ms at 20,000 segments.
+- `pendingMoments` walks unembedded rows newest first from the time index and reads a row only to check that it has settled, stopping at the limit. With nothing pending it used to read every moment row through SQLCipher: 333 ms every 30 s at 20,000 moments, now 10 ms. A first version took the newest 16 + 512 unembedded rows and filtered for settled rows afterwards; with more than 512 unsettled rows on top (a clock set back by about 17 minutes) it returned nothing and screen text indexing stopped, so the settle check now happens per row inside the walk.
+
+The bigger costs are Accessibility walks every 2 s whether or not the window changed, browser address walks for every browser window in each 2 s survey (twice in call mode), `SCShareableContent` surveys, and the speech models. Changing those changes what gets captured, so they wait for a profiled run of the real app.
+
+## 2026-12-05: Addendum to "A browser in doubt silences system audio only while it plays"
+
+A review of PR 32 found two ways the rule could keep audio from a source in doubt, and three places where a timestamp was later than the sound. The rule now holds to one principle. A wrong silence is acceptable, keeping a sample from a doubtful source is not.
+
+### Quiet means seen and quiet
+
+`OutputHistory.isMapped` used to say yes when no process object belonged to the app at all. An excluded menu bar app with no window, or a browser whose sound helper had not registered yet or had exited, then counted as quiet, and anything it played through another process was kept. An app now counts as mapped only when a watched process object is the app's own process or has the app in its parent chain. `CoreAudioOutputWatch` walks the whole chain with `proc_pidinfo`, up to 16 steps, instead of reading only the parent. A matching bundle ID still counts for silencing (its stretches drop audio, and an unwatched one still unmaps the app), but it no longer identifies the app. An excluded app with no window is tracked by the process ID `NSWorkspace` gives for it, not by its bundle ID. Without an identified process it silences everything, as it did before the rule.
+
+### Every app in doubt during the held span counts
+
+Held audio used to be released against the stretches of the apps in doubt at release time only. If a private window played, its stretch was not yet known or not yet applied, and the window closed before the next survey, that survey found no doubt and released the private samples. The input now keeps each app that left the guard list, with the time it left, for as long as any held audio or the longest hold reaches back that far. Drop ranges come from current and former guards. The survey also reads the process list on every pass, not only when something is in doubt, so a former guard's stretches stay current. The window event mark stays.
+
+### Start times
+
+- A stretch reported by a listener event starts at the start of the last read that saw that object quiet. If the object was not in the list at the last read, it starts at the start of that read. Reads are stamped before Core Audio is asked, so a busy audio daemon only widens the stretch.
+- A listener event whose read shows the flag off, with no open stretch, means the flag went on and off unseen. The rule from the review was to start that pulse at the last quiet read. That is not enough: the event can arrive after an unrelated read has already seen the flag off again, so the pulse can lie before that read. The pulse now starts at the beginning of time, which drops everything held. A test walks that order.
+- A list change event, and any event whose read fails, adds a stretch that belongs to no app and also starts at the beginning of time. It drops everything held and silences until a survey settles it, but only while an app is in doubt. A process can appear, play and go between two reads, and nothing ties it to an app. A list change seen only by a survey's own read starts at the previous read, since the object did not exist before it.
+- When a guard is unmapped, the listener now drops everything held instead of only the known stretches.
+- Events that arrive before the filter exists are recorded. The history exists before the watch starts. After the first survey the input checks the guards once more before it starts the stream, in case an event landed between the survey's read and the filter.
+- Stretches are forgotten only once they were settled before the oldest held sample, or before the longest hold, whichever is earlier.
+
+### Other changes
+
+- `BrowserAddressMemory` is used only for a window that is not on screen. When a window on the current Space cannot be read, its entry is deleted.
+- `CaptureFilterPlan.appLeftOutWindowIDs` was set and never read, so it is gone.
+
+### What still gets through
+
+- A pulse whose listener event never arrives and that no read catches. That needs Core Audio to lose a notification.
+- Sound an excluded or in doubt app hands to a shared service (the system sound server, a WebKit process parented to launchd) while its own identified process is quiet.
+- A private window that opens, plays and closes between two surveys with no window event. This predates the rule.
+- A sample delivered more than the longest hold after it was captured.
+
+All of this is driven by unit tests with a fake watch, late and missing events and an injected clock. None of it ran against real Core Audio.

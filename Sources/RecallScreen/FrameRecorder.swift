@@ -30,6 +30,7 @@ public actor FrameRecorder: CaptureSource {
     var lastFailure: String?
     var discardedUntil = Date.distantPast
     var discardCount = 0
+    var privacySkip = PrivacySkip()
 
     var state = RecordingState()
     var started = false
@@ -120,7 +121,10 @@ public actor FrameRecorder: CaptureSource {
             return problem
         }
         guard capturing else { return "stopped" }
-        let line = "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
+        var line = "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
+        if let skipping = privacySkip.note(now: now()) {
+            line += ", \(skipping)"
+        }
         guard let lastFailure else { return line }
         return line + ", last failure: \(lastFailure)"
     }

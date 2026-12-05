@@ -1,7 +1,7 @@
 import Foundation
 import RecallCore
 
-public struct AudioSegment: Equatable, Sendable {
+public struct AudioSegment: Codable, Equatable, Sendable {
     public var id: Int64?
     public var stream: AudioStream
     public var file: String
@@ -54,7 +54,7 @@ public struct TranscriptRecord: Equatable, Sendable {
     }
 }
 
-public struct VideoSegment: Equatable, Sendable {
+public struct VideoSegment: Codable, Equatable, Sendable {
     public var id: Int64?
     public var displayID: UInt32
     public var file: String

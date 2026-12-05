@@ -49,12 +49,18 @@ extension SystemAudioInput {
         let surveyedAt = clock()
         guard let current = lock.withLock({ filter == nil ? nil : session }) else { return }
         let next: SystemAudioFilter
-        switch await surveyedFilter() {
+        switch await surveyedFilter(surveyedAt: surveyedAt) {
         case .success(let (filter, note)):
             next = filter
-            lock.withLock {
-                if session == current { self.note = note }
+            let isCurrent = lock.withLock {
+                guard session == current else { return false }
+                self.note = note.text
+                noteDetails = note.details
+                replaceGuards(with: note.guards, at: clock())
+                silencedForPlayback = note.forPlayback
+                return true
             }
+            if isCurrent { remember(note) }
         case .failure(let error):
             failClosed(because: error, session: current)
             return
@@ -65,29 +71,49 @@ extension SystemAudioInput {
             return
         }
         if next != previous {
-            do {
-                try await source.update(filter: next)
-                lock.withLock {
-                    if session == current { filter = next }
-                }
-                Self.log(next)
-            } catch {
-                Self.logFailure(error)
-            }
+            await loosen(to: next, from: previous, session: current)
         }
         let (released, deliver) = lock.withLock {
             () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
             guard session == current else { return ([], nil) }
-            guard filter != .hearingNothing else {
+            guard filter != .hearingNothing || silencedForPlayback else {
                 held.dropAll()
                 return ([], nil)
             }
             let suspectFrom = windowEventTimes.filter { $0 <= surveyedAt }.min()
             windowEventTimes.removeAll { $0 <= surveyedAt }
-            return (held.release(surveyedAt: surveyedAt, suspectFrom: suspectFrom), onSamples)
+            let released = held.release(
+                surveyedAt: surveyedAt,
+                suspectFrom: suspectFrom,
+                dropping: playbackRanges()
+            )
+            return (released, onSamples)
         }
         if let deliver {
             released.forEach(deliver)
+        }
+    }
+
+    private func loosen(
+        to next: SystemAudioFilter,
+        from previous: SystemAudioFilter,
+        session current: Int
+    ) async {
+        let applies = lock.withLock {
+            guard session == current, filter == previous else { return false }
+            guard next == .hearingNothing || !guardsUnsafe() else { return false }
+            filter = next
+            return true
+        }
+        guard applies else { return }
+        do {
+            try await source.update(filter: next)
+            Self.log(next)
+        } catch {
+            Self.logFailure(error)
+            lock.withLock {
+                if session == current, filter == next { filter = previous }
+            }
         }
     }
 
@@ -107,10 +133,22 @@ extension SystemAudioInput {
         }
     }
 
-    func surveyedFilter() async -> Result<(SystemAudioFilter, String?), any Error> {
+    func remember(_ note: SurveyNote) {
+        let line = note.logLine
+        let changed = lock.withLock {
+            guard loggedSurvey != line else { return false }
+            loggedSurvey = line
+            return true
+        }
+        if changed { logSurvey(line) }
+    }
+
+    func surveyedFilter(
+        surveyedAt: Date
+    ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
         switch await deadline.run({ [self] in
             let apps = try await source.listedApps()
-            return await filter(for: apps)
+            return await filter(for: apps, surveyedAt: surveyedAt)
         }) {
         case .finished(let found): .success(found)
         case .failed(let error): .failure(error)
@@ -123,28 +161,64 @@ extension SystemAudioInput {
         lock.withLock {
             guard session == current else { return }
             note = "silenced: the privacy check \(reason)"
+            noteDetails = []
             held.dropAll()
         }
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
     }
 
-    func filter(for apps: [ListedApp]) async -> (SystemAudioFilter, String?) {
+    func filter(
+        for apps: [ListedApp],
+        surveyedAt: Date
+    ) async -> (SystemAudioFilter, SurveyNote) {
         let silence = await silencedApps()
-        let unlisted = SystemAudioExclusions.unlistedSilencedApps(
-            running: runningBundleIDs(),
-            listed: apps.map(\.bundleID),
-            silenced: silence.bundleIDs
+        if silence.everything {
+            let text = "silenced: \(silence.reason ?? "privacy")"
+            return (.hearingNothing, SurveyNote(text: text, details: silence.details))
+        }
+        let running = runningApps()
+        let unlisted = Set(
+            SystemAudioExclusions.unlistedSilencedApps(
+                running: running.map(\.bundleID),
+                listed: apps.map(\.bundleID),
+                silenced: silence.bundleIDs
+            ).map { $0.lowercased() }
         )
-        let note =
-            silence.everything
-            ? "silenced: \(silence.reason ?? "privacy")"
-            : unlisted.isEmpty ? nil : "silenced: an excluded app plays with no window"
-        guard note == nil else { return (.hearingNothing, note) }
         let excluded = SystemAudioExclusions.processIDs(
             running: apps.map { ($0.processID, $0.bundleID) },
             silenced: silence.bundleIDs
         )
-        return (.leavingOut(excluded), nil)
+        let wanted =
+            silence.whilePlaying
+            + running.filter { unlisted.contains($0.bundleID.lowercased()) }
+            .map(PlaybackSilence.excludedWithNoWindow)
+        let (unmapped, loud) = checkPlayback(of: wanted, surveyedAt: surveyedAt)
+        guard !wanted.isEmpty else {
+            return (.leavingOut(excluded), SurveyNote(text: nil, details: silence.details))
+        }
+        if !unmapped.isEmpty {
+            let reasons = Array(Set(unmapped.map(\.fallback))).sorted()
+            let text = "silenced: " + Self.joined(reasons)
+            return (.hearingNothing, SurveyNote(text: text, details: silence.details))
+        }
+        if !loud.isEmpty {
+            let text = "silenced: " + loud.map(\.playingLine).joined(separator: "; ")
+            return (
+                .hearingNothing,
+                SurveyNote(text: text, details: silence.details, guards: wanted, forPlayback: true)
+            )
+        }
+        let text = wanted.map(\.waitingLine).joined(separator: "; ")
+        return (
+            .leavingOut(excluded),
+            SurveyNote(text: text, details: silence.details, guards: wanted)
+        )
+    }
+
+    static func joined(_ reasons: [String]) -> String {
+        guard let last = reasons.last else { return "privacy" }
+        guard reasons.count > 1 else { return last }
+        return reasons.dropLast().joined(separator: ", ") + " and " + last
     }
 
     static func log(_ filter: SystemAudioFilter) {
@@ -160,5 +234,16 @@ extension SystemAudioInput {
         AudioLog.logger.error(
             "system audio filter not updated: \(String(describing: error), privacy: .public)"
         )
+    }
+}
+
+struct SurveyNote: Equatable, Sendable {
+    var text: String?
+    var details: [String] = []
+    var guards: [PlaybackSilence] = []
+    var forPlayback = false
+
+    var logLine: String {
+        (["system audio survey: \(text ?? "nothing silenced")"] + details).joined(separator: "; ")
     }
 }

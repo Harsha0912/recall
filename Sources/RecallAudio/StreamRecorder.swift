@@ -70,6 +70,11 @@ actor StreamRecorder {
         discardedUntil = Date()
     }
 
+    func statusDetails() -> [String] {
+        guard case .recording = phase else { return [] }
+        return input.statusDetails()
+    }
+
     func status() -> String {
         let text: String
         switch phase {

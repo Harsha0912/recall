@@ -22,8 +22,9 @@ struct CaptureCommand: ParsableCommand {
         if once == (interval != nil) {
             throw ValidationError("Pass either --once or --interval <seconds>.")
         }
-        if let interval, interval < 0.5 {
-            throw ValidationError("--interval must be at least 0.5 seconds.")
+        if let interval, !CaptureInterval.isValid(interval) {
+            let minimum = UserSettings.minimumCaptureInterval
+            throw ValidationError("--interval must be a number of seconds, at least \(minimum).")
         }
     }
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum MediaKind: String, CaseIterable, Sendable {
@@ -12,6 +13,11 @@ public struct MediaFolder: Equatable, Sendable {
 
     public init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
+    }
+
+    public static func id(of dataDirectory: URL) -> String {
+        let digest = SHA256.hash(data: Data(dataDirectory.standardizedFileURL.path.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     public var root: URL {

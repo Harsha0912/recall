@@ -104,6 +104,12 @@ let package = Package(
             path: "Tests/RecallTestHelper"
         ),
 
+        .executableTarget(
+            name: "RecallBench",
+            dependencies: ["RecallCore", "RecallStorage", "RecallScreen", "RecallAudio"],
+            path: "Tests/RecallBench"
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",

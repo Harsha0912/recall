@@ -135,3 +135,90 @@ private let windows = [
         ) == .blockedHost("chase.com")
     )
 }
+
+@Test func everyProcessWithRecallsOwnBundleIDIsLeftOut() {
+    let recall = "io.github.harsha0912.recall"
+    let plan = CaptureFilterPlan.make(
+        apps: apps + [ScreenApp(processID: 15, bundleID: recall)],
+        windows: windows + [ScreenWindow(windowID: 104, processID: 15, title: "Recall")],
+        exclusions: .defaults,
+        ownProcessID: 13,
+        ownBundleID: recall
+    )
+    #expect(plan.includedProcessIDs == [10, 12, 14])
+    #expect(plan.leftOutProcessIDs == [11, 13, 15])
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [101, 104]))
+}
+
+@Test func onlyTheOwnProcessIsLeftOutWithoutABundleID() {
+    let plan = CaptureFilterPlan.make(
+        apps: apps + [ScreenApp(processID: 15, bundleID: "io.github.harsha0912.recall")],
+        windows: windows,
+        exclusions: .defaults,
+        ownProcessID: 13,
+        ownBundleID: nil
+    )
+    #expect(plan.includedProcessIDs == [10, 12, 14, 15])
+}
+
+@Test func everyInstanceOfAnExcludedAppIsLeftOut() {
+    let plan = CaptureFilterPlan.make(
+        apps: apps + [ScreenApp(processID: 21, bundleID: "com.1Password.1password")],
+        windows: [
+            ScreenWindow(windowID: 110, processID: 11, title: "Vault"),
+            ScreenWindow(windowID: 111, processID: 21, title: "Vault"),
+        ],
+        exclusions: .defaults,
+        ownProcessID: 13
+    )
+    #expect(plan.leftOutProcessIDs == [11, 13, 21])
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [110, 111]))
+}
+
+@Test func helpersOfAnExcludedAppAreLeftOutByBundlePrefixOrParent() {
+    let helpers = [
+        ScreenApp(processID: 30, bundleID: "com.1password.1password.helper"),
+        ScreenApp(processID: 31, bundleID: "com.example.vault-support", parentProcessID: 11),
+        ScreenApp(processID: 32, bundleID: "", parentProcessID: 31),
+        ScreenApp(processID: 33, bundleID: "com.1password.1passwordish"),
+        ScreenApp(processID: 34, bundleID: "com.example.notes-helper", parentProcessID: 10),
+    ]
+    let plan = CaptureFilterPlan.make(
+        apps: apps + helpers,
+        windows: [
+            ScreenWindow(windowID: 120, processID: 31, title: "Unlock"),
+            ScreenWindow(windowID: 121, processID: 33, title: "Other"),
+        ],
+        exclusions: .defaults,
+        ownProcessID: 13
+    )
+    #expect(plan.leftOutProcessIDs == [11, 13, 30, 31, 32])
+    #expect(plan.includedProcessIDs == [10, 12, 14, 33, 34])
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [120]))
+}
+
+@Test func aWindowWithNoOwnerOrAnUnlistedOwnerIsLeftOutByItsApp() {
+    let plan = CaptureFilterPlan.make(
+        apps: apps,
+        windows: [
+            ScreenWindow(windowID: 130, processID: ScreenWindow.noOwner, title: ""),
+            ScreenWindow(windowID: 131, processID: 99, title: "Running but not listed"),
+        ],
+        exclusions: .defaults,
+        ownProcessID: 13
+    )
+    #expect(!plan.includedProcessIDs.contains(99))
+    #expect(!plan.includedProcessIDs.contains(ScreenWindow.noOwner))
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [130, 131]))
+}
+
+@Test func windowsLeftOutByTheirAppAreNotListedAsExceptions() {
+    let plan = CaptureFilterPlan.make(
+        apps: apps,
+        windows: windows,
+        exclusions: .defaults,
+        ownProcessID: 13,
+        ownBundleID: "io.github.harsha0912.recall"
+    )
+    #expect(plan.exceptedWindowIDs.isDisjoint(with: [101]))
+}

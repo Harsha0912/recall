@@ -52,6 +52,12 @@ final class FakeSurvey: @unchecked Sendable {
         resumed.forEach { $0.resume() }
     }
 
+    private var beforeAnswer: (@Sendable () -> Void)?
+
+    func onNextAnswer(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { beforeAnswer = action }
+    }
+
     func answer() async -> AudioSilence {
         await withCheckedContinuation { continuation in
             let hangs = lock.withLock {
@@ -60,6 +66,11 @@ final class FakeSurvey: @unchecked Sendable {
             }
             if !hangs { continuation.resume() }
         }
+        let action = lock.withLock {
+            defer { beforeAnswer = nil }
+            return beforeAnswer
+        }
+        action?()
         return current()
     }
 }
@@ -117,6 +128,8 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     }
 
     var bundleIDs: [String] { lock.withLock { apps.map(\.bundleID) } }
+
+    var listed: [ListedApp] { lock.withLock { apps } }
 
     func permission() -> AudioPermission { .granted }
 
@@ -219,5 +232,61 @@ final class FakeWindowEvents: WindowEventWatch, @unchecked Sendable {
 
     func fire() {
         lock.withLock { onEvent }?()
+    }
+}
+
+final class FakeOutputWatch: AudioOutputWatch, @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [AudioProcess]
+    private var onChange: (@Sendable (AudioOutputEvent) -> Void)?
+    private let canWatch: Bool
+    private var readable = true
+    private(set) var reads = 0
+
+    init(_ list: [AudioProcess] = [], canWatch: Bool = true) {
+        self.list = list
+        self.canWatch = canWatch
+    }
+
+    func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool {
+        lock.withLock { self.onChange = canWatch ? onChange : nil }
+        return canWatch
+    }
+
+    func stop() {
+        lock.withLock { onChange = nil }
+    }
+
+    func processes() -> [AudioProcess]? {
+        lock.withLock {
+            reads += 1
+            return readable ? list : nil
+        }
+    }
+
+    func set(_ list: [AudioProcess], notify: Bool = true) {
+        let (onChange, events) = lock.withLock {
+            () -> ((@Sendable (AudioOutputEvent) -> Void)?, [AudioOutputEvent]) in
+            let before = Dictionary(self.list.map { ($0.key, $0) }, uniquingKeysWith: { $1 })
+            var events: [AudioOutputEvent] = []
+            if Set(before.keys) != Set(list.map(\.key)) { events.append(.list) }
+            for process in list {
+                if let old = before[process.key], old.isRunningOutput != process.isRunningOutput {
+                    events.append(.output(objectID: process.objectID))
+                }
+            }
+            self.list = list
+            return (self.onChange, events)
+        }
+        guard notify else { return }
+        events.forEach { onChange?($0) }
+    }
+
+    func fire(_ event: AudioOutputEvent) {
+        lock.withLock { onChange }?(event)
+    }
+
+    func setReadable(_ value: Bool) {
+        lock.withLock { readable = value }
     }
 }

@@ -28,6 +28,7 @@ public struct RecentDeleter: Sendable {
                 report.fileErrors.append("\(file): \(error)")
             }
         }
+        report.filesDeleted += PendingMediaRows.discard(in: mediaFolder, writtenSince: start)
         return report
     }
 }

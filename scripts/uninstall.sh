@@ -11,7 +11,29 @@ data_choice="ask"
 dry_run=false
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'USAGE'
+Removes Recall.app, its login item and the `recall` link. Keeps your
+recorded history unless you say otherwise. No sudo.
+
+Usage: scripts/uninstall.sh [--prefix DIR] [--bin-dir DIR]
+                            [--delete-data | --keep-data] [--dry-run]
+
+  --prefix DIR   Folder Recall.app was installed into. Default: ~/Applications.
+  --bin-dir DIR  Folder that holds the `recall` link. Default: ~/.local/bin.
+  --delete-data  Also delete the data folder and Recall's Keychain keys,
+                 without asking. This cannot be undone.
+  --keep-data    Keep them without asking.
+  --dry-run      Print what would happen. Asks nothing and changes nothing.
+  -h, --help     Show this text.
+
+Without --delete-data or --keep-data it asks in a terminal, and keeps the
+data when nobody can answer.
+
+Environment:
+  RECALL_DATA_DIR          The data folder. Default: ~/Recall.
+  RECALL_KEYCHAIN_SERVICE  The Keychain service whose keys to delete.
+                           Default: io.github.harsha0912.recall.
+USAGE
 }
 
 while [[ $# -gt 0 ]]; do
@@ -69,7 +91,9 @@ fi
 
 if [[ "$data_choice" == "ask" ]]; then
     data_choice="keep"
-    if [[ -t 0 && -e "$data_dir" ]]; then
+    if [[ "$dry_run" == true ]]; then
+        echo "==> Would ask whether to delete $data_dir and the Keychain keys"
+    elif [[ -t 0 && -e "$data_dir" ]]; then
         echo ""
         echo "Delete all recorded history in $data_dir and Recall's Keychain keys?"
         echo "This cannot be undone."

@@ -6,11 +6,16 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let lock = NSLock()
     let source: any SystemAudioSource
     let silencedApps: SilencedApps
-    let runningBundleIDs: @Sendable () -> [String]
+    let runningApps: @Sendable () -> [ListedApp]
     let clock: @Sendable () -> Date
     let refreshInterval: Duration?
     let windowEvents: (any WindowEventWatch)?
     let deadline: SurveyDeadline
+    let outputWatch: (any AudioOutputWatch)?
+    var history = OutputHistory()
+    var guards: [PlaybackSilence] = []
+    var formerGuards: [PlaybackSilence: Date] = [:]
+    var silencedForPlayback = false
     var windowEventTimes: [Date] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var filter: SystemAudioFilter?
@@ -21,29 +26,46 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var refreshTask: Task<Void, Never>?
     var launchObserver: NSObjectProtocol?
     var note: String?
+    var noteDetails: [String] = []
+    var loggedSurvey: String?
+    let logSurvey: @Sendable (String) -> Void
 
     init(
         silencedApps: @escaping SilencedApps,
         source: any SystemAudioSource = ScreenCaptureAudioSource(),
         windowEvents: (any WindowEventWatch)? = nil,
-        runningBundleIDs: @escaping @Sendable () -> [String] = {
-            NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        runningApps: @escaping @Sendable () -> [ListedApp] = {
+            NSWorkspace.shared.runningApplications.compactMap { app in
+                app.bundleIdentifier.map {
+                    ListedApp(processID: app.processIdentifier, bundleID: $0)
+                }
+            }
         },
         clock: @escaping @Sendable () -> Date = { Date() },
         refreshInterval: Duration? = .seconds(2),
-        deadline: SurveyDeadline = SurveyDeadline()
+        deadline: SurveyDeadline = SurveyDeadline(),
+        outputWatch: (any AudioOutputWatch)? = nil,
+        logSurvey: @escaping @Sendable (String) -> Void = {
+            AudioLog.logger.log("\($0, privacy: .public)")
+        }
     ) {
+        self.logSurvey = logSurvey
         self.silencedApps = silencedApps
         self.source = source
-        self.runningBundleIDs = runningBundleIDs
+        self.runningApps = runningApps
         self.clock = clock
         self.refreshInterval = refreshInterval
         self.windowEvents = windowEvents
         self.deadline = deadline
+        self.outputWatch = outputWatch
     }
 
     func statusNote() -> String? {
         lock.withLock { note }
+    }
+
+    func statusDetails() -> [String] {
+        lock.withLock { noteDetails }
     }
 
     func permission() -> AudioPermission {
@@ -55,20 +77,34 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
         await stop()
+        startWatchingOutput()
         let surveyedAt = clock()
-        let (filter, note) = try await surveyedFilter().get()
-        let current = lock.withLock {
+        let filter: SystemAudioFilter
+        let note: SurveyNote
+        switch await surveyedFilter(surveyedAt: surveyedAt) {
+        case .success(let found): (filter, note) = found
+        case .failure(let error):
+            outputWatch?.stop()
+            throw error
+        }
+        let (current, effective) = lock.withLock {
             session += 1
-            self.note = note
+            self.note = note.text
+            noteDetails = note.details
+            formerGuards = [:]
+            replaceGuards(with: note.guards, at: surveyedAt)
+            silencedForPlayback = note.forPlayback
             self.onSamples = onSamples
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
             windowEventTimes = []
-            return session
+            _ = silenceIfUnsafe()
+            return (session, self.filter ?? filter)
         }
+        remember(note)
         do {
             try await source.start(
-                filter: filter,
+                filter: effective,
                 onSamples: { [weak self] in self?.received($0, session: current) },
                 onStop: onStop
             )
@@ -77,9 +113,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 self.onSamples = nil
                 self.filter = nil
             }
+            outputWatch?.stop()
             throw error
         }
-        Self.log(filter)
+        Self.log(effective)
         windowEvents?.start { [weak self] in self?.windowChanged(session: current) }
         startRefreshing()
     }
@@ -93,11 +130,15 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 held.dropAll()
                 refreshTask = nil
                 launchObserver = nil
+                guards = []
+                formerGuards = [:]
+                silencedForPlayback = false
             }
             return (refreshTask, launchObserver)
         }
         refresh?.cancel()
         windowEvents?.stop()
+        outputWatch?.stop()
         if let observer {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
