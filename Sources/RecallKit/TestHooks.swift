@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKeychain
 
 public enum TestHooks {
     public static let environmentKey = "RECALL_TEST_HOOKS"
@@ -15,6 +16,10 @@ public enum TestHooks {
         if canonical(dataDirectory) == canonical(defaultDirectory) {
             return "test hooks never run on the default data folder "
                 + "\(defaultDirectory.path). Use a throwaway RECALL_DATA_DIR."
+        }
+        if KeychainKeyStore.service(from: environment) == KeychainKeyStore.standardService {
+            return "test hooks never run on the default Keychain service. Set "
+                + "\(KeychainKeyStore.environmentKey) to a throwaway name."
         }
         return nil
     }
@@ -41,7 +46,7 @@ public struct SimulationSender: Sendable {
     public func send(
         _ event: SystemEvent,
         now: Date = Date(),
-        timeout: TimeInterval = 10,
+        timeout: TimeInterval = 15,
         isRunning: (Int32) -> Bool = AppStatus.processIsRunning
     ) throws -> Outcome {
         guard let status = try? AppStatusFile.read(in: dataDirectory),
@@ -60,16 +65,21 @@ public struct SimulationSender: Sendable {
         guard let request = saved.simulation else { return .noAnswer }
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
-            if let lifecycle = (try? AppStatusFile.read(in: dataDirectory))?.lifecycle,
-                let handled = lifecycle.handledRequestAt, handled >= request.requestedAt
-            {
-                if let refused = lifecycle.refusedRequest {
-                    return .refusedByApp(refused)
-                }
-                return .handled(lifecycle)
+            if let outcome = answer(to: request) {
+                return outcome
             }
             Thread.sleep(forTimeInterval: 0.1)
         } while Date() < deadline
         return .noAnswer
+    }
+
+    func answer(to request: SimulationRequest) -> Outcome? {
+        guard let lifecycle = (try? AppStatusFile.read(in: dataDirectory))?.lifecycle,
+            let handled = lifecycle.handledRequestAt, handled >= request.requestedAt
+        else { return nil }
+        if let refused = lifecycle.refusedRequest {
+            return .refusedByApp(refused)
+        }
+        return .handled(lifecycle)
     }
 }

@@ -16,6 +16,7 @@ public struct MediaSweepReport: Equatable, Sendable {
 
 public struct MediaSweep: Sendable {
     public static let minimumAge: TimeInterval = 15 * 60
+    public static let cutShortLookBack: TimeInterval = 7 * 24 * 60 * 60
 
     let database: RecallDatabase
     let mediaFolder: MediaFolder
@@ -39,6 +40,7 @@ public struct MediaSweep: Sendable {
         let cutoff = now.addingTimeInterval(-Self.minimumAge)
         var report = MediaSweepReport()
         recoverPendingRows(now: now, into: &report)
+        discardCutShortRows(now: now, into: &report)
         let known = try database.mediaFilePaths()
         let paths = Self.files(under: mediaFolder.root)
         let all = Set(paths)
@@ -65,6 +67,45 @@ public struct MediaSweep: Sendable {
         } catch {
             report.errors.append("pending rows: \(error)")
         }
+    }
+
+    private func discardCutShortRows(now: Date, into report: inout MediaSweepReport) {
+        let from = now.addingTimeInterval(-Self.cutShortLookBack)
+        let to = now.addingTimeInterval(Self.cutShortLookBack)
+        var lost: [String] = []
+        do {
+            for segment in try database.audioSegments.segments(from: from, to: to)
+            where isCutShort(segment.file, expected: segment.bytes) {
+                guard let id = segment.id, try database.audioSegments.delete(id: id) != nil
+                else { continue }
+                lost.append(segment.file)
+            }
+            for segment in try database.video.segments(from: from, to: to)
+            where isCutShort(segment.file, expected: segment.bytes) {
+                guard let id = segment.id, try database.video.deleteSegment(id: id) != nil
+                else { continue }
+                lost.append(segment.file)
+            }
+        } catch {
+            report.errors.append("cut-short check: \(error)")
+        }
+        for file in lost {
+            do {
+                try mediaFolder.delete(file)
+            } catch {
+                report.errors.append("\(file): \(error)")
+            }
+        }
+        guard !lost.isEmpty else { return }
+        report.lost += lost.count
+        MediaLossLog(dataDirectory: mediaFolder.dataDirectory).record(lost.count, at: now)
+    }
+
+    private func isCutShort(_ relativePath: String, expected: Int) -> Bool {
+        guard expected > 0, let url = try? mediaFolder.url(for: relativePath),
+            let size = try? EncryptedFileStore.size(of: url)
+        else { return false }
+        return size < expected
     }
 
     private func isPending(_ path: String, among all: Set<String>) -> Bool {

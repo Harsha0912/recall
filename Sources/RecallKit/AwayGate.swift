@@ -7,8 +7,6 @@ public enum AwayReason: String, CaseIterable, Sendable {
     case otherUser = "another user is active"
     case displayAsleep = "display asleep"
     case simulatedLock = "screen locked (simulated)"
-
-    public var isLock: Bool { self == .screenLocked || self == .simulatedLock }
 }
 
 public final class AwayGate: @unchecked Sendable {

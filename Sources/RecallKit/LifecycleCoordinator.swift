@@ -4,6 +4,7 @@ import RecallCore
 @MainActor
 public final class LifecycleCoordinator {
     public static let probesBeforeUnlock = 2
+    public static let sleepDeadline: TimeInterval = 20
 
     public let gate: AwayGate
     public let control: RecordingControl
@@ -19,15 +20,27 @@ public final class LifecycleCoordinator {
     public private(set) var status: LifecycleStatus
 
     private let now: () -> Date
+    private let wait: @Sendable (TimeInterval) async throws -> Void
     private var probe: () -> SessionProbe = { .unknown }
     private var systemSource: (any SystemStateSource)?
     private var tail: Task<Void, Never>?
+    private var resumeOnWake = false
     private var unlockedProbes = 0
+    private var handledSimulation: Date?
 
-    public init(gate: AwayGate, control: RecordingControl, now: @escaping () -> Date = Date.init) {
+    public init(
+        gate: AwayGate,
+        control: RecordingControl,
+        now: @escaping () -> Date = Date.init,
+        wait: @escaping @Sendable (TimeInterval) async throws -> Void = {
+            try await Task.sleep(for: .seconds($0))
+        }
+    ) {
         self.gate = gate
         self.control = control
         self.now = now
+        self.wait = wait
+        handledSimulation = control.currentOrPaused().simulation?.requestedAt
         status = LifecycleStatus(
             subsystems: SubsystemStates.derive(
                 running: false,
@@ -45,6 +58,8 @@ public final class LifecycleCoordinator {
         source.start { [weak self] event, acknowledge in
             self?.handle(event, origin: .system, acknowledge: acknowledge)
         }
+        lockWins()
+        publish()
     }
 
     public func detach() {
@@ -52,12 +67,10 @@ public final class LifecycleCoordinator {
         systemSource = nil
     }
 
-    public func currentProbe() -> SessionProbe {
-        probe()
-    }
-
     @discardableResult
-    public func enqueue(_ work: @escaping @Sendable (LiveSources) async -> Void) -> Task<Void, Never>? {
+    public func enqueue(_ work: @escaping @Sendable (LiveSources) async -> Void) -> Task<
+        Void, Never
+    >? {
         guard let sources else { return nil }
         let previous = tail
         let task = Task {
@@ -77,7 +90,11 @@ public final class LifecycleCoordinator {
     }
 
     public func startSources() {
-        guard sources != nil, !running, !asleep else { return }
+        guard sources != nil, !running else { return }
+        guard !asleep else {
+            resumeOnWake = true
+            return
+        }
         lockWins()
         running = true
         enqueue { [control] in await $0.start(control: control) }
@@ -85,6 +102,7 @@ public final class LifecycleCoordinator {
     }
 
     public func stopSources() {
+        resumeOnWake = false
         guard running else { return }
         running = false
         enqueue { await $0.stop() }
@@ -93,7 +111,13 @@ public final class LifecycleCoordinator {
 
     public func forgetSources() {
         running = false
+        resumeOnWake = false
         sources = nil
+    }
+
+    public func setNote(_ note: String?) {
+        status.note = note
+        publish()
     }
 
     public func handle(
@@ -102,23 +126,20 @@ public final class LifecycleCoordinator {
         acknowledge: SleepAcknowledgement? = nil
     ) {
         var outcome = "handled"
+        let lockReason: AwayReason = origin == .simulated ? .simulatedLock : .screenLocked
         switch event {
         case .sleep:
             outcome = goToSleep()
-            let last = tail
             if let acknowledge {
-                Task {
-                    await last?.value
-                    acknowledge()
-                }
+                acknowledgeWhenStopped(acknowledge)
             }
         case .wake:
             outcome = wakeUp()
         case .lock:
-            setAway(origin == .simulated ? .simulatedLock : .screenLocked, true)
+            setAway(lockReason, true)
             endCallMode(because: "the screen locked")
         case .unlock:
-            setAway(origin == .simulated ? .simulatedLock : .screenLocked, false)
+            setAway(lockReason, false)
         case .displaySleep:
             setAway(.displayAsleep, true)
         case .displayWake:
@@ -137,14 +158,16 @@ public final class LifecycleCoordinator {
         case .powerBattery:
             status.power = "battery"
         }
-        status.lastTransition = event
-        status.origin = origin
+        status.lastTransition = event.rawValue
+        status.origin = origin.rawValue
         status.at = now()
         status.outcome = outcome
         publish()
     }
 
-    public func handleSimulation(_ request: SimulationRequest, refusal: String?) {
+    public func handleSimulation(_ request: SimulationRequest?, refusal: String?) {
+        guard let request, request.requestedAt != handledSimulation else { return }
+        handledSimulation = request.requestedAt
         if let refusal {
             answer(request, refused: refusal)
             return
@@ -168,10 +191,16 @@ public final class LifecycleCoordinator {
         let seen = probe()
         if seen.screenLocked || !seen.onConsole {
             unlockedProbes = 0
-            lockWins(seen)
+            if lockWins(seen) {
+                status.note = "the screen was locked without a notice, so capture stopped"
+                publish()
+            }
             return
         }
-        guard gate.contains(.screenLocked) || gate.contains(.otherUser) else { return }
+        guard gate.contains(.screenLocked) || gate.contains(.otherUser) else {
+            unlockedProbes = 0
+            return
+        }
         unlockedProbes += 1
         guard unlockedProbes >= Self.probesBeforeUnlock else { return }
         unlockedProbes = 0
@@ -184,6 +213,7 @@ public final class LifecycleCoordinator {
     private func goToSleep() -> String {
         guard !asleep else { return "ignored: already asleep" }
         asleep = true
+        resumeOnWake = running
         if running {
             running = false
             enqueue { await $0.stop() }
@@ -192,24 +222,50 @@ public final class LifecycleCoordinator {
     }
 
     private func wakeUp() -> String {
-        let outcome = asleep ? "handled" : "ignored: already awake"
+        guard asleep else { return "ignored: already awake" }
         asleep = false
         lockWins()
-        if sources != nil, !running {
+        if resumeOnWake, sources != nil {
             running = true
             enqueue { [control] in await $0.start(control: control) }
         }
-        return outcome
+        resumeOnWake = false
+        return "handled"
     }
 
-    private func lockWins(_ seen: SessionProbe? = nil) {
+    private func acknowledgeWhenStopped(_ acknowledge: SleepAcknowledgement) {
+        let last = tail
+        let deadline = Self.sleepDeadline
+        let wait = self.wait
+        Task {
+            await last?.value
+            guard !acknowledge.isDone else { return }
+            acknowledge()
+            self.setNote("every source stopped and saved before sleep")
+        }
+        Task {
+            try? await wait(deadline)
+            guard !acknowledge.isDone else { return }
+            acknowledge()
+            self.setNote(
+                "sleep went ahead after \(Int(deadline)) s before every source had stopped"
+            )
+        }
+    }
+
+    @discardableResult
+    private func lockWins(_ seen: SessionProbe? = nil) -> Bool {
         let seen = seen ?? probe()
-        if seen.screenLocked {
+        var changed = false
+        if seen.screenLocked, !gate.contains(.screenLocked) {
             setAway(.screenLocked, true)
+            changed = true
         }
-        if !seen.onConsole {
+        if !seen.onConsole, !gate.contains(.otherUser) {
             setAway(.otherUser, true)
+            changed = true
         }
+        return changed
     }
 
     private func setAway(_ reason: AwayReason, _ active: Bool) {

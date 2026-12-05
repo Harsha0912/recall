@@ -35,6 +35,10 @@ public actor AwayStoppingSource: CaptureSource {
         return await wrapped.statusLine()
     }
 
+    public func statusDetails() async -> [String] {
+        running ? await wrapped.statusDetails() : []
+    }
+
     public func discardBuffered() async {
         await wrapped.discardBuffered()
     }

@@ -22,35 +22,36 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
         visualRecordAllowed: Bool
     ) -> SubsystemStates {
         let awayLine = "away (\(away.map(\.rawValue).joined(separator: ", ")))"
-        var block: String?
-        var indexer = "running"
         if asleep {
-            block = "asleep"
-            indexer = "asleep"
-        } else if !running {
-            block = "stopped"
-            indexer = "stopped"
-        } else if control.paused {
-            block = "paused"
-        } else if !away.isEmpty {
-            block = awayLine
+            return SubsystemStates(
+                capture: "asleep",
+                video: "asleep",
+                audio: "asleep",
+                indexer: "asleep"
+            )
         }
-        if !asleep, running, !away.isEmpty {
-            indexer = awayLine
+        if !running {
+            return SubsystemStates(
+                capture: "stopped",
+                video: "stopped",
+                audio: "stopped",
+                indexer: "stopped"
+            )
         }
+        let block: String? = control.paused ? "paused" : (away.isEmpty ? nil : awayLine)
         let pixelsOn = visualRecordAllowed && control.visualRecordEnabled
         return SubsystemStates(
             capture: block ?? "recording",
             video: block ?? (pixelsOn ? "recording" : "off"),
             audio: block ?? "mic on, system audio \(control.callMode ? "on" : "off")",
-            indexer: indexer
+            indexer: away.isEmpty ? "running" : awayLine
         )
     }
 }
 
 public struct LifecycleStatus: Codable, Equatable, Sendable {
-    public var lastTransition: SystemEvent?
-    public var origin: TransitionOrigin?
+    public var lastTransition: String?
+    public var origin: String?
     public var at: Date?
     public var outcome: String?
     public var asleep: Bool
@@ -62,8 +63,8 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
     public var power: String?
 
     public init(
-        lastTransition: SystemEvent? = nil,
-        origin: TransitionOrigin? = nil,
+        lastTransition: String? = nil,
+        origin: String? = nil,
         at: Date? = nil,
         outcome: String? = nil,
         asleep: Bool = false,
@@ -85,5 +86,17 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
         self.refusedRequest = refusedRequest
         self.note = note
         self.power = power
+    }
+
+    public var subsystemLine: String {
+        "capture \(subsystems.capture); video \(subsystems.video); "
+            + "audio \(subsystems.audio); indexer \(subsystems.indexer)"
+    }
+
+    public var transitionLine: String? {
+        guard let lastTransition else { return nil }
+        let source = origin.map { " (\($0))" } ?? ""
+        let result = outcome.map { ": \($0)" } ?? ""
+        return "\(lastTransition)\(source)\(result)"
     }
 }
