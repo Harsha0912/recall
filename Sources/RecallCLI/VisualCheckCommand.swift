@@ -10,7 +10,11 @@ struct VisualCheckExclusionCommand: AsyncParsableCommand {
 
     func run() async throws {
         let outcome = try await ExclusionCheckRun.live.run { print($0) }
-        guard outcome == .passed else { throw ExitCode.failure }
+        switch outcome {
+        case .passed: return
+        case .leaked: throw ExitCode(ExclusionCheckRun.leakExitCode)
+        case .noPermission, .inconclusive: throw ExitCode.failure
+        }
     }
 }
 
@@ -21,6 +25,8 @@ struct ExclusionCheckRun: Sendable {
         case inconclusive
         case leaked
     }
+
+    static let leakExitCode: Int32 = 2
 
     var hasPermission: @Sendable () -> Bool
     var showWindow: @MainActor @Sendable () -> @MainActor () -> Void
@@ -54,26 +60,87 @@ struct ExclusionCheckRun: Sendable {
             write("Inconclusive: the check's own window is not on screen in the window list.")
             return .inconclusive
         }
-        let percent = { (share: Double) in String(format: "%.2f%%", share * 100) }
+        describeOwner(result, write: write)
+        let percent = { (share: Double) in String(format: "%7.2f%%", share * 100) }
         write("Magenta inside the check's window:")
-        write("  every app:                          \(percent(result.unfiltered))")
-        write("  filter leaving out this process:    \(percent(result.withoutProcess))")
-        write("  filter leaving out a private title: \(percent(result.withoutWindow))")
-        write("Magenta elsewhere on the screen:      \(percent(result.elsewhere)) (not counted)")
-        guard result.unfiltered >= coveredEnough else {
+        for shot in result.shots {
+            var line = "  \(label(shot.route).padding(toLength: 46, withPad: " ", startingAt: 0))"
+            line += "\(percent(shot.inside))  (\(shot.includedApps) apps included, "
+            line += "\(shot.exceptedWindows) windows excepted"
+            line += shot.sameBundleIncluded ? ", a process with the same bundle ID included)" : ")"
+            write(line)
+        }
+        write("Magenta elsewhere on the screen: \(percent(result.elsewhere)) (not counted)")
+        guard let unfiltered = result.share(.everyApp), unfiltered >= coveredEnough else {
             write("Inconclusive: the window was not fully drawn even without the filter.")
             return .inconclusive
         }
-        guard result.withoutProcess == 0 else {
-            write("FAILED: the filter let a window of a left-out process through.")
+        if let excluded = result.share(.excludedApp), excluded > 0 {
+            write(
+                "LEAK: a window of an app on the exclusion list reached the picture. "
+                    + "Excluded apps are not safe from the video on this Mac."
+            )
             return .leaked
         }
-        guard result.withoutWindow == 0 else {
-            write("FAILED: the filter let a window with a private title through.")
+        if let window = result.share(.windowID), window > 0 {
+            write(
+                "LEAK: a window left out by its window ID reached the picture. "
+                    + "Private and blocked windows are not safe from the video on this Mac."
+            )
             return .leaked
         }
-        write("Passed: the filter removed the window both ways.")
+        guard result.share(.excludedApp) != nil else {
+            write(
+                "Inconclusive: ScreenCaptureKit gave the check's window no bundle ID, "
+                    + "so the excluded-app route could not be measured. Run it from Recall.app."
+            )
+            return .inconclusive
+        }
+        notes(result, write: write)
+        write("Passed: both routes that decide the result removed the window.")
         return .passed
+    }
+
+    static func label(_ route: ExclusionCheck.Route) -> String {
+        switch route {
+        case .everyApp: "every app:"
+        case .excludedApp: "app left out by bundle ID (decides):"
+        case .windowID: "window left out by ID (decides):"
+        case .ownProcessOnly: "diagnostic, own process ID only:"
+        case .excludedAppAndWindow: "diagnostic, app left out and window excepted:"
+        }
+    }
+
+    private static func describeOwner(_ result: ExclusionCheck.Result, write: (String) -> Void) {
+        let bundle = result.ownerBundleID.isEmpty ? "none" : result.ownerBundleID
+        write("This process: pid \(result.ownProcessID)")
+        write(
+            "Its window's owner as ScreenCaptureKit reports it: pid \(result.ownerProcessID), "
+                + "bundle ID \(bundle)"
+        )
+        let others = result.sameBundleProcessIDs
+        let pids = others.map(String.init).joined(separator: ", ")
+        write(
+            others.isEmpty
+                ? "Other processes with that bundle ID: none"
+                : "Other processes with that bundle ID: \(others.count) (pid \(pids))"
+        )
+    }
+
+    private static func notes(_ result: ExclusionCheck.Result, write: (String) -> Void) {
+        if let own = result.share(.ownProcessOnly), own > 0 {
+            write(
+                "Note: leaving out only this process ID did not remove the window. "
+                    + "Recall does not rely on that route; it leaves out every process "
+                    + "with its own bundle ID."
+            )
+        }
+        if let doubled = result.share(.excludedAppAndWindow), doubled > 0 {
+            write(
+                "Note: also listing the left-out app's window in exceptingWindows put it back "
+                    + "in the picture, as Apple's header describes. Recall does not list those windows."
+            )
+        }
     }
 }
 

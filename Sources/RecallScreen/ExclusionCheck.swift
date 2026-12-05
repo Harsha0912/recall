@@ -6,32 +6,75 @@ import ScreenCaptureKit
 public enum ExclusionCheck {
     public static let windowTitle = "Recall exclusion check (Incognito)"
 
+    public enum Route: CaseIterable, Equatable, Sendable {
+        case everyApp
+        case excludedApp
+        case windowID
+        case ownProcessOnly
+        case excludedAppAndWindow
+
+        public var decides: Bool {
+            self == .excludedApp || self == .windowID
+        }
+    }
+
+    public struct Shot: Equatable, Sendable {
+        public var route: Route
+        public var inside: Double
+        public var includedApps: Int
+        public var exceptedWindows: Int
+        public var sameBundleIncluded: Bool
+
+        public init(
+            route: Route,
+            inside: Double,
+            includedApps: Int = 0,
+            exceptedWindows: Int = 0,
+            sameBundleIncluded: Bool = false
+        ) {
+            self.route = route
+            self.inside = inside
+            self.includedApps = includedApps
+            self.exceptedWindows = exceptedWindows
+            self.sameBundleIncluded = sameBundleIncluded
+        }
+    }
+
     public struct Result: Equatable, Sendable {
         public var foundWindow: Bool
-        public var unfiltered: Double
-        public var withoutProcess: Double
-        public var withoutWindow: Double
+        public var ownProcessID: Int32
+        public var ownerProcessID: Int32
+        public var ownerBundleID: String
+        public var sameBundleProcessIDs: [Int32]
+        public var shots: [Shot]
         public var elsewhere: Double
 
         public init(
             foundWindow: Bool,
-            unfiltered: Double = 0,
-            withoutProcess: Double = 0,
-            withoutWindow: Double = 0,
+            ownProcessID: Int32 = 0,
+            ownerProcessID: Int32 = 0,
+            ownerBundleID: String = "",
+            sameBundleProcessIDs: [Int32] = [],
+            shots: [Shot] = [],
             elsewhere: Double = 0
         ) {
             self.foundWindow = foundWindow
-            self.unfiltered = unfiltered
-            self.withoutProcess = withoutProcess
-            self.withoutWindow = withoutWindow
+            self.ownProcessID = ownProcessID
+            self.ownerProcessID = ownerProcessID
+            self.ownerBundleID = ownerBundleID
+            self.sameBundleProcessIDs = sameBundleProcessIDs
+            self.shots = shots
             self.elsewhere = elsewhere
+        }
+
+        public func share(_ route: Route) -> Double? {
+            shots.first { $0.route == route }?.inside
         }
     }
 
     public static func run(exclusions: ExclusionList = .defaults) async throws -> Result {
         let ownProcessID = ProcessInfo.processInfo.processIdentifier
-        let (content, processPlan) = try await CaptureSurvey(exclusions: exclusions).take()
-        let windowPlan = CaptureSurvey(exclusions: exclusions, ownProcessID: -1).plan(of: content)
+        let content = try await SCShareableContent.everything()
         guard
             let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
                 ?? content.displays.first
@@ -44,33 +87,119 @@ public enum ExclusionCheck {
             }),
             window.isOnScreen
         else {
-            return Result(foundWindow: false)
+            return Result(foundWindow: false, ownProcessID: ownProcessID)
         }
+        let apps = content.screenApps()
+        let windows = content.screenWindows()
+        let owner = window.owningApplication
+        let ownerBundleID = owner?.bundleIdentifier ?? ""
+        let browsers = Set(
+            apps.filter { BrowserURLReader.isBrowser(bundleID: $0.bundleID) }.map(\.processID)
+        )
+        let urls = BrowserWindowAddresses().read(windows: windows, browserPIDs: browsers)
+        let plans = Self.plans(
+            apps: apps,
+            windows: windows,
+            exclusions: exclusions,
+            ownProcessID: ownProcessID,
+            windowID: window.windowID,
+            ownerBundleID: ownerBundleID,
+            browserURLs: urls
+        )
+        let siblings = Self.sameBundle(as: ownerBundleID, in: apps, besides: ownProcessID)
         let configuration = SCStreamConfiguration()
         configuration.width = display.width
         configuration.height = display.height
         configuration.showsCursor = false
-        let everyApp = SCContentFilter(display: display, excludingWindows: [])
-        let shots = [
-            everyApp,
-            content.filter(for: display, plan: processPlan),
-            content.filter(for: display, plan: windowPlan),
-        ]
-        var counts: [MagentaCount] = []
-        for filter in shots {
+        var shots: [Shot] = []
+        var elsewhere = 0.0
+        for route in Route.allCases {
+            let filter: SCContentFilter
+            var shot = Shot(route: route, inside: 0)
+            if route == .everyApp {
+                filter = SCContentFilter(display: display, excludingWindows: [])
+                shot.includedApps = apps.count
+            } else if let plan = plans[route] {
+                filter = content.filter(for: display, plan: plan)
+                shot.includedApps = plan.includedProcessIDs.count
+                shot.exceptedWindows = plan.exceptedWindowIDs.count
+                shot.sameBundleIncluded = !plan.includedProcessIDs.isDisjoint(with: siblings)
+            } else {
+                continue
+            }
             let image = try await SCScreenshotManager.captureImage(
                 contentFilter: filter,
                 configuration: configuration
             )
             let area = pixelRect(of: window.frame, on: display.frame, in: image)
-            counts.append(MagentaCount(image: image, area: area))
+            let count = MagentaCount(image: image, area: area)
+            shot.inside = count.inside
+            if route == .everyApp { elsewhere = count.outside }
+            shots.append(shot)
         }
         return Result(
             foundWindow: true,
-            unfiltered: counts[0].inside,
-            withoutProcess: counts[1].inside,
-            withoutWindow: counts[2].inside,
-            elsewhere: counts[0].outside
+            ownProcessID: ownProcessID,
+            ownerProcessID: owner?.processID ?? 0,
+            ownerBundleID: ownerBundleID,
+            sameBundleProcessIDs: siblings.sorted(),
+            shots: shots,
+            elsewhere: elsewhere
+        )
+    }
+
+    static func plans(
+        apps: [ScreenApp],
+        windows: [ScreenWindow],
+        exclusions: ExclusionList,
+        ownProcessID: Int32,
+        windowID: UInt32,
+        ownerBundleID: String,
+        browserURLs: [UInt32: String]
+    ) -> [Route: CaptureFilterPlan] {
+        let keepEveryProcess: Int32 = -1
+        var plans: [Route: CaptureFilterPlan] = [:]
+        if !ownerBundleID.isEmpty {
+            var listed = exclusions
+            listed.bundleIDs.insert(ownerBundleID)
+            let excluded = CaptureFilterPlan.make(
+                apps: apps,
+                windows: windows,
+                exclusions: listed,
+                ownProcessID: keepEveryProcess,
+                browserURLs: browserURLs
+            )
+            plans[.excludedApp] = excluded
+            var doubled = excluded
+            doubled.exceptedWindowIDs.insert(windowID)
+            plans[.excludedAppAndWindow] = doubled
+        }
+        plans[.windowID] = CaptureFilterPlan.make(
+            apps: apps,
+            windows: windows,
+            exclusions: exclusions,
+            ownProcessID: keepEveryProcess,
+            browserURLs: browserURLs
+        )
+        plans[.ownProcessOnly] = CaptureFilterPlan.make(
+            apps: apps,
+            windows: windows,
+            exclusions: exclusions,
+            ownProcessID: ownProcessID,
+            browserURLs: browserURLs
+        )
+        return plans
+    }
+
+    static func sameBundle(as bundleID: String, in apps: [ScreenApp], besides processID: Int32)
+        -> Set<Int32>
+    {
+        guard !bundleID.isEmpty else { return [] }
+        return Set(
+            apps.filter {
+                $0.processID != processID && $0.bundleID.lowercased() == bundleID.lowercased()
+            }
+            .map(\.processID)
         )
     }
 
