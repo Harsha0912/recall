@@ -1121,3 +1121,13 @@ The comment strip moved these reasons out of the code. ARCHITECTURE.md, "Details
 - **RRF uses k = 60.** The value comes from Cormack, Clarke and Büttcher (2009). A larger k flattens the difference between ranks.
 - **Dependencies.** SQLCipher comes as a prebuilt framework, so nobody installs it with Homebrew. FluidAudio is pinned to the version bench/ measured with only the Diarizer trait, which leaves out text to speech and a prebuilt text normalizer, and only `RecallAudio/Engines` imports it. Embedding models download on first use, never at build time. `RecallKeychain` is its own module so storage code and its tests cannot reach the Keychain by accident.
 - **CI runs on every pull request, whatever its base.** Stacked pull requests get checked too. A new push to the same branch cancels the run still going.
+
+## Milestone 2: Second review of PR 32
+
+**A failing streak gets a second chance on a fresh worker.** Three rows in a row that fail to embed used to stop indexing as a model fault, so three bad rows at the head of the queue stalled the index for good. Now the indexer restarts the worker, embeds a fixed probe text it knows is good, and retries each row of the streak once. A row that still fails is marked failed, and only a failing probe counts as a model fault, which marks nothing and backs off as before.
+
+**Browser launches fire before any window watch is set up.** A launch used to reach the audio filter only if Recall could also attach an Accessibility observer, so a failed observer or a missing permission lost the event. The launch watch now runs from the start, observers that fail are retried after 0.25, 0.5, 1, 2 and 4 seconds and then every 30 seconds, a quit browser is forgotten, and a permission granted mid-session is picked up within 5 seconds.
+
+**A place with fewer Accessibility windows than snapshot windows is unreadable unless titles pair one to one.** When two browser windows share a frame and Accessibility lists only one, the listed window can carry the title of the unlisted one, which gave a blocked window an allowed address. Titles pair one to one only when every listed title is unique among both lists and every on-screen window at the place has a listed title, because Accessibility lists every window on the current Space. Any other mix makes every window at that place unreadable, which silences system audio rather than guessing.
+
+**`EmbeddingIndexer.stop()` returns only after the loop has ended.** Stop used to cancel the loop and return, so the loop could still be inside a request or start a worker afterwards. Stop now cancels the loop, stops the worker so a request in flight fails at once instead of waiting out its 120-second timeout, waits for the loop, and stops the worker again.
