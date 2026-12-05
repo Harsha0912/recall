@@ -75,8 +75,15 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return nil
         }
 
+        // Without the title we cannot tell whether this is a private window,
+        // so when the read fails, for example because the app did not answer
+        // in time, read nothing at all.
+        guard let windowTitle = Self.windowTitle(from: window.readString(kAXTitleAttribute))
+        else {
+            return nil
+        }
+
         let appName = app.localizedName ?? bundleID
-        let windowTitle = window.title ?? ""
         var snapshot = ScreenSnapshot(
             appName: appName,
             bundleID: bundleID,
@@ -108,6 +115,19 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         }
         snapshot.text = walker.collectText(from: window)
         return snapshot
+    }
+
+    /// The window title to use, or nil when reading it failed. A window that
+    /// really has no title gets an empty string.
+    static func windowTitle(from read: AttributeRead) -> String? {
+        switch read {
+        case .value(let title):
+            return title
+        case .missing:
+            return ""
+        case .failed:
+            return nil
+        }
     }
 
     /// Sets `messagingTimeout` for every accessibility element this process
