@@ -6,6 +6,7 @@ struct CaptureSurvey: Sendable {
     var exclusions: ExclusionList
     var addresses = BrowserWindowAddresses()
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
+    var ownBundleID: String? = Bundle.main.bundleIdentifier
 
     func take() async throws -> (SCShareableContent, CaptureFilterPlan) {
         let content = try await SCShareableContent.everything()
@@ -22,7 +23,8 @@ struct CaptureSurvey: Sendable {
         return content.capturePlan(
             exclusions: exclusions,
             browserURLs: urls,
-            ownProcessID: ownProcessID
+            ownProcessID: ownProcessID,
+            ownBundleID: ownBundleID
         )
     }
 }

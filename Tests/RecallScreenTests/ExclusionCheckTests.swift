@@ -77,3 +77,56 @@ private func picture(width: Int, height: Int, magenta: CGRect) -> CGImage? {
     #expect(plan.includedProcessIDs == [30])
     #expect(plan.exceptedWindowIDs == [300])
 }
+
+@Test func theCheckLeavesItsWindowOutTheWayAnExcludedAppIsLeftOut() throws {
+    let recall = "io.github.harsha0912.recall"
+    let apps = [
+        ScreenApp(processID: 30, bundleID: recall),
+        ScreenApp(processID: 31, bundleID: recall),
+        ScreenApp(processID: 32, bundleID: "com.apple.Notes"),
+    ]
+    let windows = [
+        ScreenWindow(windowID: 300, processID: 30, title: ExclusionCheck.windowTitle),
+        ScreenWindow(windowID: 310, processID: 31, title: "Recall"),
+        ScreenWindow(windowID: 320, processID: 32, title: "Groceries"),
+    ]
+
+    let plans = ExclusionCheck.plans(
+        apps: apps,
+        windows: windows,
+        exclusions: .defaults,
+        ownProcessID: 30,
+        windowID: 300,
+        ownerBundleID: recall,
+        browserURLs: [:]
+    )
+
+    let excluded = try #require(plans[.excludedApp])
+    #expect(excluded.includedProcessIDs == [32])
+    #expect(excluded.exceptedWindowIDs.isEmpty)
+    let byWindow = try #require(plans[.windowID])
+    #expect(byWindow.includedProcessIDs == [30, 31, 32])
+    #expect(byWindow.exceptedWindowIDs == [300])
+    let ownProcess = try #require(plans[.ownProcessOnly])
+    #expect(ownProcess.includedProcessIDs == [31, 32])
+    let doubled = try #require(plans[.excludedAppAndWindow])
+    #expect(doubled.includedProcessIDs == [32])
+    #expect(doubled.exceptedWindowIDs == [300])
+    #expect(ExclusionCheck.sameBundle(as: recall, in: apps, besides: 30) == [31])
+}
+
+@Test func theCheckHasNoExcludedAppRouteWithoutABundleID() {
+    let plans = ExclusionCheck.plans(
+        apps: [ScreenApp(processID: 30, bundleID: "")],
+        windows: [ScreenWindow(windowID: 300, processID: 30, title: ExclusionCheck.windowTitle)],
+        exclusions: .defaults,
+        ownProcessID: 30,
+        windowID: 300,
+        ownerBundleID: "",
+        browserURLs: [:]
+    )
+
+    #expect(plans[.excludedApp] == nil)
+    #expect(plans[.excludedAppAndWindow] == nil)
+    #expect(plans[.windowID]?.exceptedWindowIDs == [300])
+}

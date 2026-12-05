@@ -1266,3 +1266,38 @@ How an ordinary Chrome window ends up unread, from the code:
 
 A text field inside page content no longer counts as the address bar, even when its label matches. The page's own web area address still wins over anything in a bar.
 
+
+## 2026-12-05: The video leaves out apps by bundle ID, and the check measures that route
+
+What was observed, all on the same code. `recall visual check-exclusion` passed twice (0.00% through "filter leaving out this process") when run from the signed bundle while another Recall build with the same bundle ID, from a different bundle path, was running. It failed twice for a second tester ("every app 100.00%", "leaving out this process 100.00%", "leaving out a private title 0.00%") when run from a copied signed bundle while a RecallApp from that same copied bundle was running and recording, started from a script with `RECALL_DATA_DIR` and `RECALL_KEYCHAIN_SERVICE` set. Older builds failed the same way under the same conditions. Leaving a window out by window ID worked in every run.
+
+What is proven by those runs: an include filter that drops only the check's own process ID does not always drop the check's window. Excepting a window whose app is in the include list does drop it. The earlier section "`recall visual check-exclusion` measures its own window" concluded that ScreenCaptureKit matches by process ID. That holds for two bundles at different paths and not, it seems, for two processes from the same bundle path.
+
+What is still a guess: that ScreenCaptureKit matches the include list by application identity (bundle path, or the LaunchServices application the process belongs to) rather than by process ID, so the CLI's window counts as the running RecallApp's. Nothing here proves which key it uses.
+
+What Apple's headers say (`SCStream.h`, macOS SDK in Xcode on this Mac). `initWithDisplay:includingApplications:exceptingWindows:` "captures all windows owned by the passed in SCRunningApplications. Any windows that are an exception to the filter will not be shown if their owning application is in the provided list and will be shown otherwise." `SCRunningApplication` (`SCShareableContent.h`) has only `bundleIdentifier`, `applicationName` and `processID`, and `SCWindow.owningApplication` is nullable. Nothing documents how two running applications with one bundle are told apart.
+
+That header sentence decided the hardening. The first plan was to also list every window of a left-out app in `exceptingWindows`. Under the header's own words, an excepted window whose owner is not in the include list is shown. Where ScreenCaptureKit matches by process ID, listing a password manager's windows there would put them into the video. So Recall does not list them. The check measures this with a diagnostic line, so a real run can say whether the header means it.
+
+Case by case, for the include-list filter:
+
+- An excluded app with several processes or instances. Every process whose bundle ID equals an excluded one is left out of the include list, whatever its path. A window of any of them is captured only if ScreenCaptureKit attributes it to an included app, and no included app shares the bundle ID. Left out under either matching rule.
+- A helper process with a different bundle ID. Before this change it was included. A helper whose bundle ID starts with the excluded ID and a dot, or whose parent process is a left-out process (followed down the tree), is now left out. A helper started by launchd with an unrelated bundle ID (an XPC service) is still included. In practice those draw through the main app's windows rather than owning windows; nobody has checked a real password manager.
+- A window whose `owningApplication` is nil. The include filter captures windows owned by listed applications, so it should not capture it. The plan records it with owner 0 in `appLeftOutWindowIDs` and does not except it.
+- An app that is running but missing from `applications`. It is not in the include list, so its windows are not captured. Fail closed.
+- Two apps sharing a bundle ID from different paths where only one should be left out. Exclusions are by bundle ID, so both are left out. Recall has no way to name one path.
+- Recall's own windows. Before, only the current process ID was left out. Now every process with Recall's own bundle ID (`Bundle.main.bundleIdentifier`, which is the app's ID for the CLI inside `Recall.app/Contents/MacOS`) and every child of the current process is left out. An unbundled debug build has no bundle ID and leaves out its own process only.
+
+What can still reach the video: a left-out app's window would leak only if ScreenCaptureKit attributes it to an included app whose bundle ID differs from it. The check prints the bundle ID ScreenCaptureKit reports for its own window's owner, so a run shows whether that ever happens.
+
+The gap between surveys. The filter refreshes every 2 seconds and on every app launch or quit. A new window of a left-out app is not captured even before the refresh, because the include list names apps, not windows. A new app is not in the list until the refresh, so it is missing from the video for up to 2 seconds. A new private window of an included browser can appear for up to 2 seconds, as README says.
+
+The check now takes five shots of its magenta window and prints no titles:
+
+- every app, which must be at least 90% magenta or the run is inconclusive.
+- the app left out by bundle ID: the bundle ID ScreenCaptureKit reports for the window's owner is added to the exclusion list, with no process left out by ID. This is the route an excluded app takes, and it decides the result.
+- the window left out by ID, through its private title, with every process included. This decides the result too.
+- diagnostic: only the check's own process ID left out. This is the old line and does not decide anything.
+- diagnostic: the app left out by bundle ID and its window also excepted. This tests the header sentence above and does not decide anything.
+
+It also prints its own process ID, the owner process ID and bundle ID ScreenCaptureKit reports, how many other processes share that bundle ID and their process IDs, and for each shot the number of included apps, the number of excepted windows, and whether a process with the same bundle ID is in the include list. A leak on a deciding line prints a line starting with `LEAK:` and exits with code 2. No permission, a window not on screen, a half-covered window, or an owner with no bundle ID print `Inconclusive` and exit with 1. A pass exits with 0.
