@@ -151,43 +151,73 @@ public actor EmbeddingIndexer: CaptureSource {
         let moments = try await index(
             try store.pendingMoments(model: model, settledBefore: settled, limit: batchSize),
             engine: engine,
-            chunks: { EmbeddingText.chunks(of: $0.moment, maxCharacters: engine.maxCharacters) },
-            save: { try store.save($0, for: $1, model: model) },
+            plan: { try Self.momentPlan($0, store: store, engine: engine) },
             markFailed: { try store.markFailed($0, model: model) }
         )
         let transcripts = try await index(
             try store.pendingTranscripts(model: model, settledBefore: settled, limit: batchSize),
             engine: engine,
-            chunks: { EmbeddingText.chunks(of: $0.record, maxCharacters: engine.maxCharacters) },
-            save: { try store.save($0, for: $1, model: model) },
+            plan: { pending in
+                let pieces = EmbeddingText.chunks(
+                    of: pending.record,
+                    maxCharacters: engine.maxCharacters
+                )
+                guard !pieces.isEmpty else { return nil }
+                return EmbedPlan(pieces: pieces) { try store.save($0, for: pending, model: model) }
+            },
             markFailed: { try store.markFailed($0, model: model) }
         )
         return moments + transcripts
     }
 
+    static func momentPlan(
+        _ pending: PendingMoment,
+        store: EmbeddingStore,
+        engine: any EmbeddingEngine
+    ) throws -> EmbedPlan? {
+        let model = engine.modelID
+        let pieces = EmbeddingText.chunks(of: pending.moment, maxCharacters: engine.maxCharacters)
+        guard !pieces.isEmpty else { return nil }
+        let keys = pieces.map { EmbeddingStore.chunkKey(model: model, text: $0) }
+        var known = try store.storedChunkKeys(keys)
+        var missing: [(key: Data, text: String)] = []
+        for (key, text) in zip(keys, pieces) where known.insert(key).inserted {
+            missing.append((key, text))
+        }
+        return EmbedPlan(pieces: missing.map(\.text)) { vectors in
+            let fresh = Dictionary(
+                zip(missing.map(\.key), vectors),
+                uniquingKeysWith: { first, _ in first }
+            )
+            let chunks = keys.map { ChunkVector(key: $0, vector: fresh[$0]) }
+            return try store.save(chunks, for: pending, model: model)
+        }
+    }
+
     private func index<Pending>(
         _ rows: [Pending],
         engine: any EmbeddingEngine,
-        chunks: (Pending) -> [String],
-        save: ([[Float]], Pending) throws -> Bool,
+        plan: (Pending) throws -> EmbedPlan?,
         markFailed: (Pending) throws -> Bool
     ) async throws -> IndexRound {
         var round = IndexRound()
         var streak: [Pending] = []
         for row in rows {
-            let pieces = chunks(row)
-            guard !pieces.isEmpty else {
+            guard let work = try plan(row) else {
                 round.failed += try markFailed(row) ? 1 : 0
                 continue
             }
-            guard let vectors = try await vectors(for: pieces, engine: engine) else {
+            if work.pieces.isEmpty {
+                round.embedded += try work.save([]) ? 1 : 0
+                continue
+            }
+            guard let vectors = try await vectors(for: work.pieces, engine: engine) else {
                 streak.append(row)
                 if streak.count >= Self.faultStreak {
                     round += try await retryAfterRestart(
                         streak,
                         engine: engine,
-                        chunks: chunks,
-                        save: save,
+                        plan: plan,
                         markFailed: markFailed
                     )
                     streak = []
@@ -198,14 +228,13 @@ public actor EmbeddingIndexer: CaptureSource {
                 round.failed += try markFailed(failed) ? 1 : 0
             }
             streak = []
-            round.embedded += try save(vectors, row) ? 1 : 0
+            round.embedded += try work.save(vectors) ? 1 : 0
         }
         if !streak.isEmpty {
             round += try await retryAfterRestart(
                 streak,
                 engine: engine,
-                chunks: chunks,
-                save: save,
+                plan: plan,
                 markFailed: markFailed
             )
         }
@@ -215,17 +244,16 @@ public actor EmbeddingIndexer: CaptureSource {
     private func retryAfterRestart<Pending>(
         _ streak: [Pending],
         engine: any EmbeddingEngine,
-        chunks: (Pending) -> [String],
-        save: ([[Float]], Pending) throws -> Bool,
+        plan: (Pending) throws -> EmbedPlan?,
         markFailed: (Pending) throws -> Bool
     ) async throws -> IndexRound {
         await engine.stop()
         try await requireHealthy(engine, streak: streak.count)
         var round = IndexRound()
         for row in streak {
-            let pieces = chunks(row)
-            if let vectors = try await embedOnce(pieces, engine: engine) {
-                round.embedded += try save(vectors, row) ? 1 : 0
+            guard let work = try plan(row) else { continue }
+            if let vectors = try await embedOnce(work.pieces, engine: engine) {
+                round.embedded += try work.save(vectors) ? 1 : 0
                 continue
             }
             try await requireHealthy(engine, streak: streak.count)
@@ -283,6 +311,11 @@ public actor EmbeddingIndexer: CaptureSource {
         let indexed = counts.indexedMoments + counts.indexedTranscripts
         return "\(indexed) indexed, \(counts.pendingTotal) waiting, \(counts.failedTotal) failed"
     }
+}
+
+struct EmbedPlan {
+    var pieces: [String]
+    var save: ([[Float]]) throws -> Bool
 }
 
 struct IndexRound {

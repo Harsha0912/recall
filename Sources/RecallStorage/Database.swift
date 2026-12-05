@@ -90,6 +90,24 @@ final class Database {
         }
     }
 
+    func inWriteScope<Result>(_ body: () throws -> Result) throws -> Result {
+        try locked {
+            guard sqlite3_get_autocommit(handle) == 0 else {
+                return try inTransaction(body)
+            }
+            try execute("SAVEPOINT recall_write")
+            do {
+                let result = try body()
+                try execute("RELEASE recall_write")
+                return result
+            } catch {
+                try? execute("ROLLBACK TO recall_write")
+                try? execute("RELEASE recall_write")
+                throw error
+            }
+        }
+    }
+
     private func requireSQLCipher() throws {
         let statement = try prepare("PRAGMA cipher_version")
         guard try statement.step(), statement.string(at: 0) != nil else {

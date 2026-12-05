@@ -125,6 +125,11 @@ final class Statement {
         isNull(at: column) ? nil : string(at: column)
     }
 
+    func reset() throws {
+        try check(sqlite3_reset(handle))
+        try check(sqlite3_clear_bindings(handle))
+    }
+
     private func check(_ status: Int32) throws {
         if status != SQLITE_OK {
             throw StorageError.sqlite(code: status, message: database.lastErrorMessage)
