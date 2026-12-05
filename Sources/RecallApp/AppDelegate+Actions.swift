@@ -105,7 +105,8 @@ extension AppDelegate {
         let job = RetentionJob(
             database: context.database,
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory),
-            policy: context.retention
+            policy: context.retention,
+            mediaFiles: context.mediaFiles
         )
         Task {
             defer { isRetentionRunning = false }

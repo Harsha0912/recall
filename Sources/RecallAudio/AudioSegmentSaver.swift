@@ -28,6 +28,7 @@ struct AudioSegmentSaver: Sendable {
             startedAt: chunk.startedAt,
             fileExtension: AACFileWriter.fileExtension
         )
+        var pending: MediaRow?
         do {
             let size =
                 try FileManager.default.attributesOfItem(
@@ -40,10 +41,13 @@ struct AudioSegmentSaver: Sendable {
                 endedAt: chunk.endedAt,
                 bytes: size ?? 0
             )
+            pending = .audio(segment)
             return try busyRetry.run { try database.audioSegments.insert(segment) }
         } catch {
             if !BusyRetry.isBusy(error) {
                 try? store.delete(file)
+            } else if let pending {
+                PendingMediaRows.keepOrRecordLoss(pending, in: store)
             }
             throw error
         }

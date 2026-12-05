@@ -39,7 +39,12 @@ private struct BusyRig {
             width: 64,
             height: 36,
             movie: Data(repeating: 7, count: 64),
-            frames: []
+            frames: [
+                KeptFrame(
+                    capturedAt: Date(timeIntervalSinceReferenceDate: 800_000_010),
+                    offsetMilliseconds: 10_000
+                )
+            ]
         )
     }
 
@@ -91,4 +96,34 @@ private struct BusyRig {
     #expect(BusyRetry.isBusy(StorageError.sqlite(code: 517, message: "")))
     #expect(!BusyRetry.isBusy(StorageError.sqlite(code: 19, message: "")))
     #expect(!BusyRetry.isBusy(StorageError.wrongKey))
+}
+
+@Test func aSegmentWhoseInsertStayedBusyIsAddedAtTheNextSweep() throws {
+    let rig = try BusyRig()
+    defer { rig.cleanUp() }
+    try rig.writer.database.execute("BEGIN IMMEDIATE")
+    #expect(throws: StorageError.self) {
+        try SegmentSaver(
+            database: rig.saver,
+            mediaFiles: rig.mediaFiles,
+            busyRetry: .init(attempts: 2)
+        )
+        .save(rig.segment)
+    }
+    try rig.writer.database.execute("COMMIT")
+    let sweep = MediaSweep(
+        database: rig.writer,
+        mediaFolder: MediaFolder(dataDirectory: rig.folder),
+        playbackFolder: rig.folder.appendingPathComponent("playback"),
+        mediaFiles: rig.mediaFiles
+    )
+    let report = try sweep.run(now: Date().addingTimeInterval(3600))
+    #expect(report.recovered == 1)
+    #expect(report.removed == 0)
+    let saved = try rig.writer.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.count == 1)
+    #expect(saved.first?.width == 64)
+    #expect(try rig.writer.video.frameCount() == 1)
+    #expect(rig.mediaFileCount() == 1)
+    #expect(PendingMediaRows.count(in: MediaFolder(dataDirectory: rig.folder)) == 0)
 }

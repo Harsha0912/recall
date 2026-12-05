@@ -2,7 +2,7 @@ import Foundation
 import RecallStorage
 
 public struct SegmentSaver: Sendable {
-    public static let momentLinkAllowance: TimeInterval = 2
+    public static let momentLinkAllowance = PendingMediaRows.momentLinkAllowance
 
     private let database: RecallDatabase
     private let mediaFiles: LazyMediaFiles
@@ -27,49 +27,30 @@ public struct SegmentSaver: Sendable {
             startedAt: segment.startedAt,
             fileExtension: "mp4"
         )
+        let frames = segment.frames.map {
+            PendingFrame(capturedAt: $0.capturedAt, offsetMilliseconds: $0.offsetMilliseconds)
+        }
+        var pending: MediaRow?
         do {
-            let bytes = try files.folder.url(for: path).fileSize()
-            return try busyRetry.run { try insert(segment, path: path, bytes: bytes) }
+            let row = VideoSegment(
+                displayID: segment.displayID,
+                file: path,
+                startedAt: segment.startedAt,
+                endedAt: segment.endedAt,
+                bytes: try files.folder.url(for: path).fileSize(),
+                width: segment.width,
+                height: segment.height
+            )
+            pending = .video(row, frames: frames)
+            return try busyRetry.run { try database.insertVideo(row, frames: frames) }
         } catch {
             if !BusyRetry.isBusy(error) {
                 try? files.delete(path)
+            } else if let pending {
+                PendingMediaRows.keepOrRecordLoss(pending, in: files)
             }
             throw error
         }
-    }
-
-    private func insert(_ segment: ClosedSegment, path: String, bytes: Int) throws -> VideoSegment {
-        try database.inTransaction {
-            let saved = try database.video.insertSegment(
-                VideoSegment(
-                    displayID: segment.displayID,
-                    file: path,
-                    startedAt: segment.startedAt,
-                    endedAt: segment.endedAt,
-                    bytes: bytes,
-                    width: segment.width,
-                    height: segment.height
-                )
-            )
-            for frame in segment.frames {
-                try saveFrame(frame, of: saved)
-            }
-            return saved
-        }
-    }
-
-    private func saveFrame(_ frame: KeptFrame, of segment: VideoSegment) throws {
-        guard let segmentID = segment.id else { return }
-        let linkTime = frame.capturedAt.addingTimeInterval(Self.momentLinkAllowance)
-        try database.video.insertFrame(
-            FrameRecord(
-                capturedAt: frame.capturedAt,
-                displayID: segment.displayID,
-                videoSegmentID: segmentID,
-                offsetMilliseconds: frame.offsetMilliseconds,
-                momentRowID: try database.moments.rowID(atOrBefore: linkTime)
-            )
-        )
     }
 }
 

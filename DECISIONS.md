@@ -1189,3 +1189,13 @@ The main branch brought in kanjali17's rules, exclusions and scripts with commen
 ## 2026-12-05: Each data folder has its own playback folder
 
 The leftover sweep emptied `$TMPDIR/recall-playback`, which every copy of Recall on the Mac shared. A `retention run` on a throwaway folder, or a test copy of the app, could delete the real app's playback copies. Playback copies now go to `$TMPDIR/recall-playback/<id>`, where the id is the first 8 bytes of a SHA-256 of the data folder path, the same id the audio work folder uses. A sweep only empties its own folder. Copies left at the top of the old shared folder by an older build are no longer swept by anyone; macOS clears the temporary folder on its own.
+
+## 2026-12-05: Media whose row stayed busy is added later
+
+When the database stayed busy through every retry, the saver kept the video segment or audio chunk but never inserted its row, so the next sweep deleted the file as an orphan. Now the saver writes the row it could not insert beside the file, as `.<id>.row`, encrypted with the media key like the file itself. The sweep at app start and at the end of a retention run reads it, checks that the file has the recorded size and decrypts from start to end, inserts the row (with its frames, linked to screen moments the same way a live save does), and removes the `.row` file. A sweep that cannot read the media key keeps both files. A file that is missing, damaged, or whose row cannot be read counts as lost: it is written to `media-lost.log` in the data folder, and the sweep then removes the file. If the `.row` file itself cannot be written, the loss is logged at once.
+
+`recall status` says plainly when media waits for its row and when media was lost, with a count and the time of the last loss. `recall delete --last` also removes waiting media written since the start of the deleted stretch, judged by the file's modification time, which is when the segment closed. That can remove a waiting segment that ended just before the stretch, which is the safe direction. A row is never written in plain text, so the folder shows only that a file waits, not when it was recorded beyond the day folder it already sits in.
+
+## 2026-12-05: `recall status` shows an unfinished scrub
+
+A delete whose scrub did not finish left only the `recall.db-purge-pending` file as a trace. `recall status` now prints a "Scrub pending" line while that file exists, and says Recall finishes it at its next start, delete or retention run.

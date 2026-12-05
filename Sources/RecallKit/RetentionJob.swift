@@ -6,11 +6,18 @@ public struct RetentionJob: Sendable {
     private let database: RecallDatabase
     private let mediaFolder: MediaFolder
     private let policy: RetentionPolicy
+    private let mediaFiles: LazyMediaFiles?
 
-    public init(database: RecallDatabase, mediaFolder: MediaFolder, policy: RetentionPolicy) {
+    public init(
+        database: RecallDatabase,
+        mediaFolder: MediaFolder,
+        policy: RetentionPolicy,
+        mediaFiles: LazyMediaFiles? = nil
+    ) {
         self.database = database
         self.mediaFolder = mediaFolder
         self.policy = policy
+        self.mediaFiles = mediaFiles
     }
 
     public func run(now: Date = Date(), dryRun: Bool = false) throws -> RetentionReport {
@@ -73,7 +80,11 @@ public struct RetentionJob: Sendable {
 
     private func sweepLeftovers(into report: inout RetentionReport) {
         do {
-            let sweep = try MediaSweep(database: database, mediaFolder: mediaFolder).run()
+            let sweep = try MediaSweep(
+                database: database,
+                mediaFolder: mediaFolder,
+                mediaFiles: mediaFiles
+            ).run()
             report.sweptFiles = sweep.removed
             report.fileErrors += sweep.errors
         } catch {

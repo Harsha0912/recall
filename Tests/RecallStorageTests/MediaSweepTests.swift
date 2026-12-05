@@ -137,3 +137,81 @@ private struct SweepFixture {
     #expect(sweep.playbackFolder == store.playbackFolder)
     #expect(sweep.playbackFolder != EncryptedFileStore.playbackFolder(for: two))
 }
+
+private func pendingAudio(_ fixture: SweepFixture) throws -> (media: URL, sidecar: URL) {
+    let path = try fixture.mediaFile(withRow: false)
+    let media = fixture.folder.appendingPathComponent(path)
+    let bytes = try EncryptedFileStore.size(of: media)
+    let segment = AudioSegment(
+        stream: .mic,
+        file: path,
+        startedAt: fixture.now,
+        endedAt: fixture.now,
+        bytes: bytes
+    )
+    try PendingMediaRows.keep(.audio(segment), in: fixture.files)
+    let sidecar = fixture.folder.appendingPathComponent(PendingMediaRows.sidecarPath(for: path))
+    return (media, sidecar)
+}
+
+@Test func aSweepWithoutTheKeyKeepsAMediaFileThatWaitsForItsRow() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let pending = try pendingAudio(fixture)
+    try fixture.age(pending.media, by: 3_600)
+    try fixture.age(pending.sidecar, by: 3_600)
+
+    let report = try fixture.sweep.run(now: fixture.now)
+
+    #expect(fixture.exists(pending.media))
+    #expect(fixture.exists(pending.sidecar))
+    #expect(report.removed == 0)
+    #expect(PendingMediaRows.count(in: MediaFolder(dataDirectory: fixture.folder)) == 1)
+}
+
+@Test func aDamagedPendingFileIsCountedLostAndThenSwept() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let pending = try pendingAudio(fixture)
+    let handle = try FileHandle(forWritingTo: pending.media)
+    try handle.truncate(atOffset: 10)
+    try handle.close()
+    try fixture.age(pending.media, by: 3_600)
+    let files = fixture.files
+    let sweep = MediaSweep(
+        database: fixture.database,
+        mediaFolder: MediaFolder(dataDirectory: fixture.folder),
+        playbackFolder: fixture.playback,
+        mediaFiles: LazyMediaFiles { files }
+    )
+
+    let report = try sweep.run(now: fixture.now)
+
+    #expect(report.recovered == 0)
+    #expect(report.lost == 1)
+    #expect(!fixture.exists(pending.sidecar))
+    #expect(!fixture.exists(pending.media))
+    #expect(MediaLossLog(dataDirectory: fixture.folder).entries().count == 1)
+    #expect(
+        try fixture.database.audioSegments.segments(from: .distantPast, to: .distantFuture).isEmpty
+    )
+}
+
+@Test func discardRemovesPendingMediaWrittenSinceTheStart() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let old = try pendingAudio(fixture)
+    let recent = try pendingAudio(fixture)
+    try fixture.age(old.media, by: 3_600)
+
+    let removed = PendingMediaRows.discard(
+        in: MediaFolder(dataDirectory: fixture.folder),
+        writtenSince: fixture.now.addingTimeInterval(-600)
+    )
+
+    #expect(removed == 2)
+    #expect(fixture.exists(old.media))
+    #expect(fixture.exists(old.sidecar))
+    #expect(!fixture.exists(recent.media))
+    #expect(!fixture.exists(recent.sidecar))
+}
