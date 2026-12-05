@@ -1,6 +1,6 @@
 import Foundation
 
-final class WorkerProcess: @unchecked Sendable {
+public final class WorkerProcess: @unchecked Sendable {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -9,7 +9,7 @@ final class WorkerProcess: @unchecked Sendable {
     private var buffer = Data()
     private var timedOut = false
 
-    init(launch: EmbeddingWorkerLaunch) throws {
+    public init(launch: EmbeddingWorkerLaunch) throws {
         process.executableURL = launch.executable
         process.arguments = launch.arguments
         process.environment = launch.environment
@@ -24,9 +24,9 @@ final class WorkerProcess: @unchecked Sendable {
         stop()
     }
 
-    var processIdentifier: Int32 { process.processIdentifier }
+    public var processIdentifier: Int32 { process.processIdentifier }
 
-    func exchange(_ line: String, timeout: Duration) async throws -> String {
+    public func exchange(_ line: String, timeout: Duration) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 continuation.resume(
@@ -36,7 +36,7 @@ final class WorkerProcess: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    public func stop() {
         try? input.fileHandleForWriting.close()
         if process.isRunning {
             kill(process.processIdentifier, SIGKILL)

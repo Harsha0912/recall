@@ -53,6 +53,15 @@ let package = Package(
             ]
         ),
 
+        .binaryTarget(
+            name: "llama",
+            url:
+                "https://github.com/ggml-org/llama.cpp/releases/download/b12569/llama-b12569-xcframework.zip",
+            checksum: "fe2a7281d3b36f2f003effb82b094dfcf03d08d26c3d47e133e6106c4bf17d2b"
+        ),
+
+        .target(name: "RecallLlama", dependencies: ["llama"]),
+
         .target(
             name: "RecallKit",
             dependencies: [
@@ -78,6 +87,7 @@ let package = Package(
                 "RecallAudio",
                 "RecallStorage",
                 "RecallKeychain",
+                "RecallLlama",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),

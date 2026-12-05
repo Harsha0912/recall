@@ -26,26 +26,48 @@ public struct ModelFolder: Sendable {
     }
 
     public func url(for model: EmbeddingModel) -> URL {
-        root.appendingPathComponent(model.repository).appendingPathComponent(model.revision)
+        url(repository: model.repository, revision: model.revision)
+    }
+
+    public func url(repository: String, revision: String) -> URL {
+        root.appendingPathComponent(repository).appendingPathComponent(revision)
     }
 
     public func isDownloaded(_ model: EmbeddingModel) -> Bool {
-        FileManager.default.fileExists(atPath: url(for: model).path)
+        isDownloaded(repository: model.repository, revision: model.revision)
+    }
+
+    public func isDownloaded(repository: String, revision: String) -> Bool {
+        FileManager.default.fileExists(atPath: url(repository: repository, revision: revision).path)
     }
 
     @discardableResult
     public func download(_ model: EmbeddingModel) async throws -> URL {
-        let finalURL = url(for: model)
-        if isDownloaded(model) {
+        try await download(
+            repository: model.repository,
+            revision: model.revision,
+            files: model.files
+        )
+    }
+
+    @discardableResult
+    public func download(
+        repository: String,
+        revision: String,
+        files: [EmbeddingModel.File]
+    ) async throws -> URL {
+        let finalURL = url(repository: repository, revision: revision)
+        if isDownloaded(repository: repository, revision: revision) {
             return finalURL
         }
         let fileManager = FileManager.default
         let partial = finalURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(model.revision).\(UUID().uuidString).partial")
+            .appendingPathComponent(".\(revision).\(UUID().uuidString).partial")
         try fileManager.createDirectory(at: partial, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: partial) }
-        for file in model.files {
-            let downloaded = try await fetch(try Self.remoteURL(of: file, in: model))
+        for file in files {
+            let address = try Self.remoteURL(of: file, repository: repository, revision: revision)
+            let downloaded = try await fetch(address)
             try Self.check(downloaded, against: file)
             let target = partial.appendingPathComponent(file.path)
             try fileManager.createDirectory(
@@ -56,14 +78,21 @@ public struct ModelFolder: Sendable {
         }
         do {
             try fileManager.moveItem(at: partial, to: finalURL)
-        } catch  where isDownloaded(model) {
+        } catch  where isDownloaded(repository: repository, revision: revision) {
         }
         return finalURL
     }
 
     static func remoteURL(of file: EmbeddingModel.File, in model: EmbeddingModel) throws -> URL {
-        let address =
-            "https://huggingface.co/\(model.repository)/resolve/\(model.revision)/\(file.path)"
+        try remoteURL(of: file, repository: model.repository, revision: model.revision)
+    }
+
+    static func remoteURL(
+        of file: EmbeddingModel.File,
+        repository: String,
+        revision: String
+    ) throws -> URL {
+        let address = "https://huggingface.co/\(repository)/resolve/\(revision)/\(file.path)"
         guard let url = URL(string: address) else {
             throw ModelDownloadError.badAddress(address)
         }

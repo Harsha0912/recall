@@ -26,6 +26,7 @@ struct RecallCommand: AsyncParsableCommand {
             ServerCommand.self,
             UICommand.self,
             MCPCommand.self,
+            DigestCommand.self,
             VisualCommand.self,
             FrameCommand.self,
             VersionCommand.self,

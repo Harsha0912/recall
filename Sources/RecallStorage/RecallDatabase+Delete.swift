@@ -3,6 +3,7 @@ import Foundation
 public struct DeletedRecords: Equatable, Sendable {
     public var moments: Int
     public var transcriptSegments: Int
+    public var digests: Int
     public var frames: Int
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
@@ -11,6 +12,7 @@ public struct DeletedRecords: Equatable, Sendable {
     public init(
         moments: Int = 0,
         transcriptSegments: Int = 0,
+        digests: Int = 0,
         frames: Int = 0,
         audioSegments: [AudioSegment] = [],
         videoSegments: [VideoSegment] = [],
@@ -18,6 +20,7 @@ public struct DeletedRecords: Equatable, Sendable {
     ) {
         self.moments = moments
         self.transcriptSegments = transcriptSegments
+        self.digests = digests
         self.frames = frames
         self.audioSegments = audioSegments
         self.videoSegments = videoSegments
@@ -36,6 +39,7 @@ extension RecallDatabase {
             deleted.moments = try moments.delete(from: start, to: end)
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
+            deleted.digests = try digests.delete(from: start, to: end)
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false
