@@ -4,7 +4,7 @@ import RecallKit
 import RecallStorage
 import Testing
 
-private let locked = SessionProbe(screenLocked: true, onConsole: true)
+private let locked = SessionProbe(screenLocked: true, onConsole: true, displayAsleep: false)
 
 @MainActor
 @Test func anUnknownProbeNeverClearsALock() async throws {
@@ -182,4 +182,47 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true)
 
     #expect((before != nil) == !caseSensitive)
     #expect((after != nil) == !caseSensitive)
+}
+
+@MainActor
+@Test func aDarkWakeKeepsEverySourceStoppedUntilTheDisplayWakes() async throws {
+    let rig = try LifecycleRig { try $0.update { $0.callMode = true } }
+    await rig.started()
+    await rig.send(.sleep)
+
+    rig.system.seen = SessionProbe(screenLocked: false, onConsole: true, displayAsleep: true)
+    await rig.send(.wake)
+
+    #expect(await rig.source.lastApplied?.isStopped == true)
+    #expect(rig.coordinator.status.away == ["awake without the display"])
+    #expect(rig.coordinator.status.subsystems.audio == "away (awake without the display)")
+    #expect(rig.coordinator.status.subsystems.indexer == "away (awake without the display)")
+
+    rig.system.seen = .unlocked
+    await rig.send(.displayWake)
+    #expect(await rig.source.lastApplied?.isStopped == false)
+    #expect(await rig.source.lastApplied?.recordsSystemAudio == true)
+    await rig.finish()
+}
+
+@MainActor
+@Test func aWakeThatCannotReadTheDisplayFailsTowardNotCapturing() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+    await rig.send(.sleep)
+
+    rig.system.seen = .unknown
+    await rig.send(.wake)
+    #expect(await rig.source.lastApplied?.isStopped == true)
+
+    rig.coordinator.reconcile()
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.isStopped == true)
+
+    rig.system.seen = .unlocked
+    rig.coordinator.reconcile()
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.isStopped == false)
+    #expect(rig.coordinator.status.away.isEmpty)
+    await rig.finish()
 }

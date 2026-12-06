@@ -53,7 +53,7 @@ import Testing
     await rig.started()
 
     await rig.send(.sleep)
-    rig.system.seen = SessionProbe(screenLocked: true, onConsole: true)
+    rig.system.seen = SessionProbe(screenLocked: true, onConsole: true, displayAsleep: false)
     await rig.send(.wake)
 
     #expect(await rig.source.lastApplied?.isAway == true)

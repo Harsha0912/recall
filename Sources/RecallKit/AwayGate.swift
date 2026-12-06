@@ -7,6 +7,7 @@ public enum AwayReason: String, CaseIterable, Sendable {
     case otherUser = "another user is active"
     case displayAsleep = "display asleep"
     case simulatedLock = "screen locked (simulated)"
+    case darkWake = "awake without the display"
 
     public var stopsAudio: Bool { self != .displayAsleep }
 }

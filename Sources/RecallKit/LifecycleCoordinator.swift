@@ -181,6 +181,7 @@ public final class LifecycleCoordinator {
             setAway(.displayAsleep, true)
         case .displayWake:
             setAway(.displayAsleep, false)
+            setAway(.darkWake, false)
         case .screensaverStart:
             setAway(.screensaver, true)
         case .screensaverStop:
@@ -225,6 +226,11 @@ public final class LifecycleCoordinator {
     public func reconcile() {
         guard !asleep else { return }
         let seen = probe()
+        if seen.showsDisplayAwake, gate.contains(.darkWake) {
+            setAway(.darkWake, false)
+            status.note = "the display came on without a notice, so capture resumed"
+            publish()
+        }
         if seen.showsLocked || seen.showsOtherUser {
             unlockedProbes = 0
             let hadCallMode = (try? control.read())?.callMode == true
@@ -265,7 +271,9 @@ public final class LifecycleCoordinator {
     private func wakeUp() -> String {
         guard asleep else { return "ignored: already awake" }
         asleep = false
-        lockWins()
+        let seen = probe()
+        setAway(.darkWake, !seen.showsDisplayAwake)
+        lockWins(seen)
         if resumeOnWake, sources != nil {
             running = true
             enqueue({ [control] in await $0.start(control: control) }, transition: true)
