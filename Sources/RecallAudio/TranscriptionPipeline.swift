@@ -1,0 +1,131 @@
+import Foundation
+import RecallCore
+import RecallStorage
+
+public final class TranscriptionPipeline: AudioChunkHandler {
+    public static let defaultQueueCapacity = 4
+
+    private let micWorker: StreamWorker
+    private let systemWorker: StreamWorker
+
+    public init(
+        engine: any TranscriptionEngine,
+        makeDiarizer: (AudioStream) -> (any Diarizer)?,
+        makeStretchDiarizer: (AudioStream) -> (any Diarizer)? = { _ in nil },
+        database: RecallDatabase,
+        storedAudio: (any StoredAudioReader)?,
+        queueCapacity: Int = TranscriptionPipeline.defaultQueueCapacity,
+        redactor: TranscriptRedactor = TranscriptRedactor()
+    ) {
+        func makeWorker(for stream: AudioStream) -> StreamWorker {
+            StreamWorker(
+                stream: stream,
+                transcriber: ChunkTranscriber(
+                    engine: engine,
+                    diarizer: makeDiarizer(stream),
+                    redactor: redactor
+                ),
+                saver: TranscriptSaver(database: database),
+                storedAudio: storedAudio,
+                stretchDiarizer: makeStretchDiarizer(stream),
+                capacity: queueCapacity
+            )
+        }
+        micWorker = makeWorker(for: .mic)
+        systemWorker = makeWorker(for: .system)
+    }
+
+    public convenience init(context: CaptureContext) {
+        let offline =
+            TierDefaults.forTier(context.tier).relabelsSpeakers
+            ? SpeechModels.offlineDiarizer() : nil
+        self.init(
+            engine: SpeechModels.engine(
+                for: context.tier,
+                multilingual: context.config.audio.multilingual ?? false
+            ),
+            makeDiarizer: { _ in SpeechModels.liveDiarizer() },
+            makeStretchDiarizer: { _ in offline },
+            database: context.database,
+            storedAudio: EncryptedAudioReader(mediaFiles: context.mediaFiles)
+        )
+    }
+
+    public func handle(_ chunk: AudioChunk) async throws {
+        await worker(for: chunk.stream).submit(chunk)
+    }
+
+    public func catchUp() async {
+        for stream in AudioStream.allCases {
+            await worker(for: stream).catchUp()
+        }
+    }
+
+    public func finishStretches() async {
+        for stream in AudioStream.allCases {
+            await worker(for: stream).finishStretch()
+        }
+    }
+
+    public func discardBuffered() async {
+        for stream in AudioStream.allCases {
+            await worker(for: stream).discardBuffered()
+        }
+    }
+
+    public func discardWaiting() async -> [Int64] {
+        var dropped: [Int64] = []
+        for stream in AudioStream.allCases {
+            dropped += await worker(for: stream).dropWaiting()
+        }
+        return dropped
+    }
+
+    public func waitUntilIdle() async {
+        for stream in AudioStream.allCases {
+            await worker(for: stream).waitUntilIdle()
+        }
+    }
+
+    public func counts() async -> TranscriptionCounts {
+        var total = TranscriptionCounts()
+        for stream in AudioStream.allCases {
+            total = total.adding(await worker(for: stream).counts)
+        }
+        return total
+    }
+
+    public func queuedCount() async -> Int {
+        var waiting = 0
+        for stream in AudioStream.allCases {
+            waiting += await worker(for: stream).queuedCount
+        }
+        return waiting
+    }
+
+    public func statusLine() async -> String {
+        let counts = await counts()
+        var parts = ["\(counts.transcribed + counts.caughtUp) chunks transcribed"]
+        let waiting = await queuedCount()
+        if waiting > 0 {
+            parts.append("\(waiting) waiting")
+        }
+        if counts.deferred > 0 {
+            parts.append("\(counts.deferred) left on disk")
+        }
+        if counts.emptyWithSound > 0 {
+            parts.append("\(counts.emptyWithSound) empty with sound")
+        }
+        if counts.failed > 0, let lastError = counts.lastError {
+            parts.append("\(counts.failed) failed, last: \(lastError)")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func worker(for stream: AudioStream) -> StreamWorker {
+        switch stream {
+        case .mic: micWorker
+        case .system: systemWorker
+        }
+    }
+}

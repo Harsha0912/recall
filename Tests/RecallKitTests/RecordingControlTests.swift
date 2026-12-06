@@ -8,7 +8,6 @@ private func tempFolder() -> URL {
         .appendingPathComponent("recall-control-tests-\(UUID().uuidString)")
 }
 
-/// Thread-safe box the observer callback can write into.
 private final class Seen: @unchecked Sendable {
     private let lock = NSLock()
     private var states: [RecordingState] = []
@@ -58,11 +57,8 @@ private final class Seen: @unchecked Sendable {
     let observation = control.observe(every: 0.1) { seen.add($0) }
     defer { observation.cancel() }
 
-    // A second value, like the CLI writing while the app watches.
     try RecordingControl(dataDirectory: control.dataDirectory).update { $0.paused = true }
-    for _ in 0..<20 where seen.all.isEmpty {
-        try await Task.sleep(for: .milliseconds(50))
-    }
+    try await waitFor { !seen.all.isEmpty }
 
     #expect(seen.all == [RecordingState(paused: true)])
 }
@@ -74,4 +70,20 @@ private final class Seen: @unchecked Sendable {
     #expect(RecordingState().recordsScreenPixels)
     #expect(!RecordingState(visualRecordEnabled: false).recordsScreenPixels)
     #expect(!RecordingState(paused: true).recordsScreenPixels)
+}
+
+@Test func aTimedPauseIsSavedAndAnyPauseOrResumeEndsIt() throws {
+    let control = RecordingControl(dataDirectory: tempFolder())
+    let end = Date(timeIntervalSince1970: 1_800_000_900)
+
+    try control.update {
+        $0.paused = true
+        $0.pausedUntil = end
+    }
+    #expect(try control.read().pausedUntil == end)
+    #expect(try control.read().timedPauseIsOver(at: end))
+
+    try control.update { $0.paused = true }
+    #expect(try control.read().pausedUntil == nil)
+    #expect(try !control.read().timedPauseIsOver(at: end))
 }

@@ -6,7 +6,6 @@ import RecallScreen
 import RecallStorage
 import Testing
 
-/// A source that remembers every call, in order.
 private actor RecordingSource: CaptureSource {
     nonisolated let name: String
     private let failsToStart: Bool
@@ -29,6 +28,7 @@ private actor RecordingSource: CaptureSource {
         calls.append(state.paused ? "paused" : "recording")
     }
     func statusLine() async -> String { "fine" }
+    func discardBuffered() async { calls.append("discard") }
 }
 
 private func tempFolder() -> URL {
@@ -44,9 +44,7 @@ private func tempFolder() -> URL {
 
     await live.start(control: control)
     try control.update { $0.paused = false }
-    for _ in 0..<40 where await source.calls.count < 3 {
-        try await Task.sleep(for: .milliseconds(50))
-    }
+    try await waitFor { await source.calls.count >= 3 }
     await live.stop()
 
     #expect(await source.calls == ["paused", "start", "recording", "stop"])
@@ -75,7 +73,11 @@ private func tempFolder() -> URL {
         hardware: .light,
         database: database,
         mediaFiles: LazyMediaFiles {
-            try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+            try EncryptedFileStore(
+                dataDirectory: folder,
+                key: DatabaseKey.random(),
+                playbackFolder: folder.appendingPathComponent("playback")
+            )
         }
     )
     let screen = ScreenTextSource(
@@ -89,7 +91,7 @@ private func tempFolder() -> URL {
 
     let names = LiveSources.standard(context: context, screenText: screen).map(\.name)
 
-    #expect(names == ["Screen text", "Audio", "Visual record"])
+    #expect(names == ["Screen text", "Audio", "Visual record", "Transcription"])
 }
 
 @Test func screenTextSkipsCapturingWhilePaused() async throws {

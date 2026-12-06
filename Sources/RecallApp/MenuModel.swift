@@ -1,0 +1,104 @@
+import RecallCore
+
+enum MenuModel {
+    static let deleteChoices = [5, 15, 60]
+    static let pauseChoices = [(15, "Pause for 15 minutes"), (60, "Pause for 1 hour")]
+
+    static func entries(for state: MenuState) -> [MenuEntry] {
+        var entries = header(state)
+        entries.append(.separator)
+        entries += switches(state)
+        entries.append(.separator)
+        entries += deleteItems(state)
+        if !state.sourceLines.isEmpty {
+            entries.append(.separator)
+            entries += state.sourceLines.map { MenuEntry.info($0) }
+        }
+        entries.append(.separator)
+        entries += [
+            .loginItem,
+            button("Request permissions…", .requestPermissions),
+            button("Open Accessibility Settings…", .openAccessibilitySettings),
+            button("Open data folder", .openDataFolder),
+            .separator,
+            button("Quit Recall", .quit),
+        ]
+        return entries
+    }
+
+    private static func header(_ state: MenuState) -> [MenuEntry] {
+        var entries: [MenuEntry] = [
+            .info("Recall \(RecallVersion.current)"), .info(state.stateLine),
+        ]
+        if let count = state.momentCount {
+            entries.append(.info("\(count) moments saved"))
+        }
+        if state.openFailure != nil {
+            entries.append(button("Retry", .retry))
+        }
+        return entries
+    }
+
+    private static func switches(_ state: MenuState) -> [MenuEntry] {
+        var entries: [MenuEntry] = []
+        if state.control.paused {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Resume recording",
+                        action: .control(.resume),
+                        shortcut: state.pauseHotKey
+                    )
+                )
+            )
+        } else {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Pause recording",
+                        action: .control(.pause),
+                        shortcut: state.pauseHotKey
+                    )
+                )
+            )
+            for (minutes, title) in pauseChoices {
+                entries.append(button(title, .control(.pauseFor(minutes: minutes))))
+            }
+        }
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Call mode (record system audio)",
+                    action: .control(.toggleCallMode),
+                    isChecked: state.control.callMode
+                )
+            )
+        )
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Visual record (off means text only)",
+                    action: .control(.toggleVisualRecord),
+                    isChecked: state.control.visualRecordEnabled
+                )
+            )
+        )
+        return entries
+    }
+
+    private static func deleteItems(_ state: MenuState) -> [MenuEntry] {
+        deleteChoices.map { minutes in
+            .button(
+                MenuButton(
+                    title: "Delete last \(minutes) minutes…",
+                    action: .deleteLast(minutes: minutes),
+                    isEnabled: state.isDatabaseOpen
+                )
+            )
+        }
+    }
+
+    private static func button(_ title: String, _ action: MenuAction) -> MenuEntry {
+        .button(MenuButton(title: title, action: action))
+    }
+}

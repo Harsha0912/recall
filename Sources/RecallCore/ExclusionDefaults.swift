@@ -1,30 +1,47 @@
-/// The starting values for `ExclusionList.defaults`.
-///
-/// They live in their own file so adding an app or a site is a one-line change
-/// that is easy to review.
 extension ExclusionList {
-    /// Password managers. Their windows are full of secrets, so we skip the
-    /// whole app instead of trusting the redactor to catch everything.
     static let defaultBundleIDs: Set<String> = [
-        "com.1password.1password",  // 1Password 8
-        "com.agilebits.onepassword7",  // 1Password 7
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
         "com.bitwarden.desktop",
         "com.apple.keychainaccess",
-        "com.apple.Passwords",  // the Passwords app in macOS 15 and newer
+        "com.apple.Passwords",
         "com.lastpass.LastPass",
-        "com.dashlane.dashlanephonefinal",  // Dashlane from the Mac App Store
+        "com.dashlane.dashlanephonefinal",
         "org.keepassxc.keepassxc",
         "com.hicknhacksoftware.MacPass",
         "com.keepersecurity.passwordmanager",
         "in.sinew.Enpass-Desktop",
         "me.proton.pass.electron",
+        "com.markmcguill.strongbox",
+        "com.markmcguill.strongbox.pro",
+        "com.markmcguill.strongbox.mac",
+        "com.markmcguill.strongbox.mac.pro",
+        "com.keepassium.ios",
+        "com.keepassium.ios.pro",
+        "com.keepassium.intune",
+        "com.nordsec.nordpass",
+        "com.sibersystems.RoboFormMac",
+        "com.SiberSystems.RoboForm",
+        "com.authy.authy-mac",
     ]
 
-    /// A small starter list of banking and health sites. It is not meant to be
-    /// complete. People add their own bank and doctor's portal to
-    /// `excludedHosts` in `config.json` (see `UserSettings`).
     static let defaultHosts: [String] = [
-        // Banking and payments
+        "1password.com",
+        "1password.ca",
+        "1password.eu",
+        "vault.bitwarden.com",
+        "vault.bitwarden.eu",
+        "lastpass.com",
+        "lastpass.eu",
+        "passwords.google.com",
+        "app.dashlane.com",
+        "keepersecurity.com",
+        "keepersecurity.eu",
+        "keepersecurity.com.au",
+        "keepersecurity.ca",
+        "keepersecurity.jp",
+        "keepersecurity.us",
+        "pass.proton.me",
         "chase.com",
         "bankofamerica.com",
         "wellsfargo.com",
@@ -38,17 +55,59 @@ extension ExclusionList {
         "schwab.com",
         "fidelity.com",
         "vanguard.com",
-        // Health
         "healthcare.gov",
         "kp.org",
     ]
 
-    /// Words browsers put in the title of a private window.
-    /// Firefox says "Private Browsing", Chrome and Arc say "Incognito",
-    /// Edge says "InPrivate".
     static let defaultPrivateWindowMarkers: [String] = [
         "Private Browsing",
         "Incognito",
         "InPrivate",
+        "(Private)",
+        "(anonym)",
+        "(incógnito)",
+        "(Modo anônimo)",
+        "(Navegação anónima)",
+        "（シークレット モード）",
+        "(시크릿 모드)",
+        "（无痕）",
+        "(無痕模式)",
+        "(инкогнито)",
+        "(Gizli mod)",
+        "(Inkognito)",
+        "(Anonymní režim)",
+        "(Анонімний перегляд)",
+        "Privater Modus",
+        "Navigation privée",
+        "Navegación privada",
+        "Navigazione anonima",
+        "Navegação privativa",
+        "Navegação privada",
+        "Privénavigatie",
+        "プライベートブラウジング",
+        "사생활 보호 모드",
+        "隐私浏览",
+        "隱私瀏覽模式",
+        "Приватный просмотр",
+        "Tryb prywatny",
+        "Gizli Gezinti",
+        "Privat surfning",
+        "Privat browsing",
+        "Privat nettlesing",
+        "Yksityinen selaus",
+        "Anonymní prohlížení",
+        "Приватний перегляд",
+        "(Privat)",
+        "(Privado)",
+        "(Privato)",
+        "(Privé)",
+        "(プライベート)",
+        "(시크릿)",
+        "(Приватное)",
+        "(Prywatny)",
+        "(Kişisel)",
+        "(Yksityinen)",
+        "(Soukomé)",
+        "(Приватне)",
     ]
 }

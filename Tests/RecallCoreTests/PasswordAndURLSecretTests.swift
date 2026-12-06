@@ -23,10 +23,45 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
     #expect(redactor.redact(text) == text)
 }
 
+private let longPassword = String(repeating: "x", count: 100)
+
+@Test(arguments: [
+    ("password: \"\(longPassword)\"", "password: [REDACTED:password]"),
+    ("password: \"hunter2\nnext line stays", "password: [REDACTED:password]\nnext line stays"),
+    ("password='hunter 2", "password=[REDACTED:password]"),
+    ("my password is \"hunter 2", "my password is [REDACTED:password]"),
+    ("password:          hunter2", "password:          [REDACTED:password]"),
+    ("DB_PASS=hunter2", "DB_PASS=[REDACTED:password]"),
+    ("SMTP_PASS: hunter2", "SMTP_PASS: [REDACTED:password]"),
+    ("mysqladmin --password hunter2 status", "mysqladmin --password [REDACTED:password] status"),
+    ("app --db-password \"x y\" -v", "app --db-password [REDACTED:password] -v"),
+    ("<password>hunter2</password>", "<password>[REDACTED:password]</password>"),
+    ("<DB_PASS>hunter2</DB_PASS>", "<DB_PASS>[REDACTED:password]</DB_PASS>"),
+])
+func masksPasswordsInMoreFormats(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
+@Test(arguments: [
+    "bypass: true",
+    "compass=north",
+    "first_pass: true",
+    "docker login --password-stdin",
+    "usage: tool --password <password>",
+    "tool --password -v",
+    "psql --no-password mydb",
+    "ansible-playbook --ask-pass site.yml",
+    "<passenger>Ada</passenger>",
+])
+func leavesPasswordLookalikesAlone(text: String) {
+    #expect(redactor.redact(text) == text)
+}
+
 @Test(arguments: [
     "pass=hunter2", "pw=abc", "password=hunter2", "token=abcdef", "code=4f9Kq2xZ",
     "sig=Zm9vYmFy", "signature=Zm9vYmFy", "X-Amz-Signature=0123456789abcdef",
-    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef",
+    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef", "refresh_token=abcdef123",
+    "id_token=abcdef123", "x-amz-security-token=abcdef123", "api_key=abcdef123", "pwd=hunter2",
 ])
 func masksSecretsInURLQueries(parameter: String) {
     let name = parameter.split(separator: "=")[0]
@@ -56,9 +91,9 @@ func masksSecretsInURLQueries(parameter: String) {
 }
 
 @Test(arguments: [
-    "mysql -h db -u root -p shop",  // -p alone asks for the password
-    "mysql -P 3306 -h db.local",  // capital P is the port
-    "tar -pcf backup.tar notes/",  // -p in another command
+    "mysql -h db -u root -p shop",
+    "mysql -P 3306 -h db.local",
+    "tar -pcf backup.tar notes/",
 ])
 func leavesOtherFlagsAlone(command: String) {
     #expect(redactor.redact(command) == command)
@@ -82,7 +117,6 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
     #expect(redactor.redact(url) == url)
 }
 
-/// A long key that wrapped at the edge of a narrow terminal.
 @Test func masksAPIKeyThatWrapsOntoTheNextLine() {
     let key = FakeSecrets.openAI
     let splitAt = key.index(key.startIndex, offsetBy: 24)

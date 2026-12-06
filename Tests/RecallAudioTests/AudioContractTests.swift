@@ -4,7 +4,6 @@ import RecallCore
 import RecallStorage
 import Testing
 
-/// A stand-in engine, the way CI tests transcription without a model.
 private struct FakeEngine: TranscriptionEngine {
     let tier = HardwareTier.light
     func prepare() async throws {}
@@ -26,7 +25,11 @@ private func makeContext() throws -> CaptureContext {
         hardware: .light,
         database: database,
         mediaFiles: LazyMediaFiles {
-            try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+            try EncryptedFileStore(
+                dataDirectory: folder,
+                key: DatabaseKey.random(),
+                playbackFolder: folder.appendingPathComponent("playback")
+            )
         }
     )
 }
@@ -51,13 +54,9 @@ private func makeContext() throws -> CaptureContext {
     #expect(try await FakeEngine().transcribe(samples: []).isEmpty)
 }
 
-@Test func placeholderRecorderFollowsTheSwitchesAndSaysItIsNotBuilt() async throws {
+@Test func recorderIsNamedAudioAndIsOffBeforeStart() async throws {
     let recorder = AudioRecorder(context: try makeContext())
 
-    try await recorder.start()
-    await recorder.apply(RecordingState(paused: true))
-    await recorder.stop()
-
     #expect(recorder.name == "Audio")
-    #expect(await recorder.statusLine() == "not built yet")
+    #expect(await recorder.statusLine() == "mic off, system off, 0 clips saved")
 }

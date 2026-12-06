@@ -1,23 +1,8 @@
 import Foundation
 
-/// What a person can change in `<data folder>/config.json`.
-///
-/// Every field is optional in the file. Apps and hosts listed here are added
-/// on top of the defaults; they never remove a default. A file looks like:
-///
-///     {
-///       "excludedBundleIDs": ["com.example.MyBankApp"],
-///       "excludedHosts": ["mycreditunion.org"],
-///       "captureIntervalSeconds": 5,
-///       "transcriptionTier": "light",
-///       "visualRecord": {"enabled": true, "retentionDays": 7},
-///       "audio": {"retentionDays": 30}
-///     }
 public struct UserSettings: Equatable, Codable, Sendable {
-    /// The file name inside the data folder.
     public static let fileName = "config.json"
 
-    /// The shortest capture interval we accept, the same as `recall capture`.
     public static let minimumCaptureInterval: Double = 0.5
 
     public var excludedBundleIDs: [String]
@@ -26,6 +11,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var transcriptionTier: TranscriptionTier?
     public var visualRecord: VisualRecordSettings?
     public var audio: AudioSettings?
+    public var server: ServerSettings?
+    public var hotKeys: HotKeySettings?
 
     public init(
         excludedBundleIDs: [String] = [],
@@ -33,7 +20,9 @@ public struct UserSettings: Equatable, Codable, Sendable {
         captureIntervalSeconds: Double? = nil,
         transcriptionTier: TranscriptionTier? = nil,
         visualRecord: VisualRecordSettings? = nil,
-        audio: AudioSettings? = nil
+        audio: AudioSettings? = nil,
+        server: ServerSettings? = nil,
+        hotKeys: HotKeySettings? = nil
     ) {
         self.excludedBundleIDs = excludedBundleIDs
         self.excludedHosts = excludedHosts
@@ -41,6 +30,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         self.transcriptionTier = transcriptionTier
         self.visualRecord = visualRecord
         self.audio = audio
+        self.server = server
+        self.hotKeys = hotKeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,13 +52,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
             forKey: .visualRecord
         )
         audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio)
+        server = try container.decodeIfPresent(ServerSettings.self, forKey: .server)
+        hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
     }
 
-    /// Reads settings from the bytes of a `config.json` file.
-    ///
-    /// A misspelled key is an error instead of being ignored, at the top
-    /// level and inside `visualRecord` and `audio`. Otherwise a typo like
-    /// `excludedHost` would silently leave your bank unblocked.
     public static func decode(from data: Data) throws -> UserSettings {
         let object: Any
         do {
@@ -86,6 +74,14 @@ public struct UserSettings: Equatable, Codable, Sendable {
         if let audio = fields[CodingKeys.audio.rawValue] as? [String: Any] {
             let allowed = AudioSettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(audio, allowed: allowed, prefix: "audio.")
+        }
+        if let server = fields[CodingKeys.server.rawValue] as? [String: Any] {
+            let allowed = ServerSettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(server, allowed: allowed, prefix: "server.")
+        }
+        if let hotKeys = fields[CodingKeys.hotKeys.rawValue] as? [String: Any] {
+            let allowed = HotKeySettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(hotKeys, allowed: allowed, prefix: "hotKeys.")
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
@@ -106,8 +102,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
     }
 
-    /// `config` with these settings added on top. Throws when a number is
-    /// outside the range in `SettingLimits`.
     public func applied(to config: RecallConfig) throws -> RecallConfig {
         var result = config
         result.exclusions.bundleIDs.formUnion(excludedBundleIDs)
@@ -132,6 +126,14 @@ public struct UserSettings: Equatable, Codable, Sendable {
                 "audio.retentionDays"
             )
             result.audio = audio
+        }
+        if let server {
+            try Self.check(server.port, in: ServerSettings.portRange, "server.port")
+            result.server = server
+        }
+        if let hotKeys {
+            try hotKeys.check()
+            result.hotKeys = hotKeys
         }
         return result
     }
@@ -175,5 +177,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case transcriptionTier
         case visualRecord
         case audio
+        case server
+        case hotKeys
     }
 }

@@ -1,0 +1,239 @@
+import CoreGraphics
+import RecallCore
+
+public struct CaptureFilterPlan: Equatable, Sendable {
+    public var includedProcessIDs: Set<Int32>
+    public var exceptedWindowIDs: Set<UInt32>
+    public var browserProcessIDs: Set<Int32> = []
+    public var clearedBrowserWindows: [UInt32: String] = [:]
+    public var leftOutProcessIDs: Set<Int32> = []
+    public var titleCheckedProcessIDs: Set<Int32> = []
+    public var clearedWindows: [UInt32: String] = [:]
+
+    public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
+        self.includedProcessIDs = includedProcessIDs
+        self.exceptedWindowIDs = exceptedWindowIDs
+    }
+
+    public var videoDoubts: [AudioDoubt] = []
+
+    static func make(
+        apps: [ScreenApp],
+        windows: [ScreenWindow],
+        exclusions: ExclusionList,
+        ownProcessID: Int32,
+        ownBundleID: String? = nil,
+        browserReads: BrowserWindowReads = BrowserWindowReads(),
+        titleReads: WindowTitleReads = WindowTitleReads()
+    ) -> CaptureFilterPlan {
+        var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
+        plan.leftOutProcessIDs = leftOut(
+            apps: apps,
+            exclusions: exclusions,
+            ownProcessID: ownProcessID,
+            ownBundleID: ownBundleID
+        )
+        var included: [Int32: ScreenApp] = [:]
+        for app in apps where !plan.leftOutProcessIDs.contains(app.processID) {
+            plan.includedProcessIDs.insert(app.processID)
+            included[app.processID] = app
+            if app.isBrowser {
+                plan.browserProcessIDs.insert(app.processID)
+            } else if titleReads.trusted {
+                plan.titleCheckedProcessIDs.insert(app.processID)
+            }
+        }
+        var doubts = Set<AudioDoubt>()
+        for window in windows {
+            guard let app = included[window.processID] else { continue }
+            guard plan.browserProcessIDs.contains(window.processID) else {
+                let read = otherAppRead(
+                    window: window,
+                    app: app,
+                    exclusions: exclusions,
+                    titleReads: titleReads
+                )
+                switch read {
+                case .leftOut(let doubt):
+                    plan.exceptedWindowIDs.insert(window.windowID)
+                    if let doubt { doubts.insert(doubt) }
+                case .cleared:
+                    if titleReads.trusted, window.isNormalOnScreen {
+                        plan.clearedWindows[window.windowID] = window.title
+                    }
+                }
+                continue
+            }
+            switch BrowserVideoRead(
+                window: window,
+                app: app,
+                reads: browserReads,
+                exclusions: exclusions
+            ) {
+            case .cleared:
+                plan.clearedBrowserWindows[window.windowID] = window.title
+            case .leftOut(let doubt):
+                plan.exceptedWindowIDs.insert(window.windowID)
+                if let doubt, window.isOnScreen, window.mayHoldAPage(among: windows),
+                    doubt != .unreadWindow(app: app.displayName) || window.mayShowAPage
+                {
+                    doubts.insert(doubt)
+                }
+            }
+        }
+        plan.videoDoubts = doubts.sorted()
+        return plan
+    }
+
+    static func otherAppRead(
+        window: ScreenWindow,
+        app: ScreenApp,
+        exclusions: ExclusionList,
+        titleReads: WindowTitleReads
+    ) -> BrowserVideoRead {
+        if exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: window.title, url: nil)
+            != nil
+        {
+            return .leftOut(nil)
+        }
+        if titleReads.isPrivate(window, exclusions: exclusions) {
+            return .leftOut(.privateWindow(app: app.displayName))
+        }
+        if titleReads.trusted, titleReads.unread.contains(window.windowID) {
+            return .leftOut(.unreadWindow(app: app.displayName))
+        }
+        return .cleared
+    }
+
+    public func tightens(from old: CaptureFilterPlan) -> Bool {
+        streamChange(from: old) == .tightens
+    }
+
+    public enum StreamChange: Equatable, Sendable {
+        case none
+        case widens
+        case tightens
+    }
+
+    public func streamChange(from shown: CaptureFilterPlan) -> StreamChange {
+        if !exceptedWindowIDs.isSubset(of: shown.exceptedWindowIDs)
+            || !leftOutProcessIDs.isDisjoint(with: shown.includedProcessIDs)
+        {
+            return .tightens
+        }
+        if !includedProcessIDs.isSubset(of: shown.includedProcessIDs)
+            || !shown.exceptedWindowIDs.isSubset(of: exceptedWindowIDs)
+        {
+            return .widens
+        }
+        return .none
+    }
+
+    public var leftOutNote: String? {
+        let parts = videoDoubts.map { doubt in
+            doubt == .noAccessibility
+                ? "every browser window (Accessibility is not granted)" : doubt.reason
+        }
+        guard let last = parts.last else { return nil }
+        let listed =
+            parts.count > 1 ? parts.dropLast().joined(separator: ", ") + " and " + last : last
+        return "leaving out of the video \(listed)"
+    }
+
+    static func leftOut(
+        apps: [ScreenApp],
+        exclusions: ExclusionList,
+        ownProcessID: Int32,
+        ownBundleID: String?
+    ) -> Set<Int32> {
+        var bundles = exclusions.bundleIDs.map { $0.lowercased() }
+        if let ownBundleID, !ownBundleID.isEmpty {
+            bundles.append(ownBundleID.lowercased())
+        }
+        var leftOut = Set(
+            apps.filter { app in
+                app.processID == ownProcessID
+                    || Self.belongs(bundleID: app.bundleID, toAnyOf: bundles)
+            }
+            .map(\.processID)
+        )
+        var grew = true
+        while grew {
+            let children = apps.filter {
+                !leftOut.contains($0.processID) && leftOut.contains($0.parentProcessID)
+            }
+            leftOut.formUnion(children.map(\.processID))
+            grew = !children.isEmpty
+        }
+        return leftOut
+    }
+
+    static func belongs(bundleID: String, toAnyOf bundles: [String]) -> Bool {
+        let id = bundleID.lowercased()
+        guard !id.isEmpty else { return false }
+        return bundles.contains { id == $0 || id.hasPrefix($0 + ".") }
+    }
+}
+
+public struct ScreenApp: Equatable, Sendable {
+    public var processID: Int32
+    public var bundleID: String
+    public var name: String
+    public var parentProcessID: Int32
+    public var kind: AppKind
+
+    public init(
+        processID: Int32,
+        bundleID: String,
+        name: String = "",
+        parentProcessID: Int32 = 0,
+        kind: AppKind? = nil
+    ) {
+        self.processID = processID
+        self.bundleID = bundleID
+        self.name = name
+        self.parentProcessID = parentProcessID
+        self.kind = kind ?? (BrowserDetection.isListed(bundleID: bundleID) ? .browser : .other)
+    }
+
+    public var isBrowser: Bool { kind == .browser }
+
+    var displayName: String { name.isEmpty ? bundleID : name }
+}
+
+public struct ScreenWindow: Equatable, Sendable {
+    public var windowID: UInt32
+    public var processID: Int32
+    public var title: String
+    public var frame: CGRect
+    public var isOnScreen: Bool
+    public var layer: Int
+
+    public init(
+        windowID: UInt32,
+        processID: Int32,
+        title: String,
+        frame: CGRect = .zero,
+        isOnScreen: Bool = true,
+        layer: Int = 0
+    ) {
+        self.windowID = windowID
+        self.processID = processID
+        self.title = title
+        self.frame = frame
+        self.isOnScreen = isOnScreen
+        self.layer = layer
+    }
+
+    static let noOwner: Int32 = 0
+
+    static let normalMinimumSide: CGFloat = 100
+
+    static let floatingLayer = 3
+
+    var mayShowAPage: Bool {
+        guard title.isEmpty else { return true }
+        return (0...Self.floatingLayer).contains(layer) && frame.width >= Self.normalMinimumSide
+            && frame.height >= Self.normalMinimumSide
+    }
+}

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Recall search</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#results">Skip to results</a>
+  <header>
+    <h1>Recall</h1>
+    <form id="search-form" role="search">
+      <label class="query">
+        <span class="visually-hidden">Search your history</span>
+        <input id="query" type="search" name="q" placeholder="Search what you saw or heard"
+               autocomplete="off" maxlength="500" required>
+      </label>
+      <button type="submit">Search</button>
+
+      <div class="filters">
+        <label>Mode
+          <select id="mode" name="mode">
+            <option value="hybrid">Words and meaning</option>
+            <option value="keyword">Exact words</option>
+            <option value="meaning">Meaning only</option>
+          </select>
+        </label>
+        <label>When
+          <select id="when" name="when">
+            <option value="any">Any time</option>
+            <option value="hour">Last hour</option>
+            <option value="today">Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="week">Last 7 days</option>
+            <option value="custom">Custom…</option>
+          </select>
+        </label>
+        <label class="custom-time" hidden>From
+          <input id="from" type="datetime-local" name="from">
+        </label>
+        <label class="custom-time" hidden>To
+          <input id="to" type="datetime-local" name="to">
+        </label>
+        <label>Kind
+          <select id="kind" name="kind">
+            <option value="all">Screen and audio</option>
+            <option value="screen">Screen</option>
+            <option value="audio">Audio</option>
+          </select>
+        </label>
+        <label>App
+          <select id="app" name="app">
+            <option value="">Any app</option>
+          </select>
+        </label>
+        <label>Speaker
+          <select id="speaker" name="speaker">
+            <option value="">Anyone</option>
+          </select>
+        </label>
+      </div>
+      <p id="mode-note" class="note" hidden></p>
+    </form>
+  </header>
+
+  <main>
+    <section class="results-column" aria-labelledby="results-heading">
+      <h2 id="results-heading" class="visually-hidden">Results</h2>
+      <p id="status" role="status"></p>
+      <div id="results" tabindex="-1"></div>
+    </section>
+
+    <section id="detail" class="detail" aria-labelledby="detail-heading" hidden>
+      <div class="detail-top">
+        <h2 id="detail-heading" tabindex="-1"></h2>
+        <button id="detail-close" type="button">Close</button>
+      </div>
+
+      <h3>Screen</h3>
+      <div id="frame-area"></div>
+
+      <h3>What was said around then</h3>
+      <div id="transcript-area"></div>
+    </section>
+  </main>
+
+  <footer>
+    <p>This page talks only to the Recall server on this Mac. Nothing leaves it.</p>
+  </footer>
+</body>
+</html>

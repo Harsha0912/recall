@@ -1,18 +1,14 @@
-# SwiftPM and Xcode build output
 .build/
 .swiftpm/
 DerivedData/
 *.xcuserstate
 xcuserdata/
 
-# Recall.app is built into build/ by scripts/build-app.sh
 build/
 *.app
 
-# Git worktrees for parallel branches
 .worktrees/
 
-# Benchmark recordings and downloaded speech models (large, never committed)
 bench/data/
 bench/results/raw/
 models/
@@ -20,5 +16,6 @@ models/
 *.onnx
 *.gguf
 
-# macOS
+__pycache__/
+
 .DS_Store

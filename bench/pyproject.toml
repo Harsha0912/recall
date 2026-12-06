@@ -1,0 +1,18 @@
+[project]
+name = "recall-bench"
+version = "0.1.0"
+description = "Speech-to-text and diarization benchmark scripts for Recall"
+requires-python = ">=3.11"
+dependencies = [
+    "jiwer==4.0.0",
+    "psutil==7.2.2",
+    "pyannote-metrics==4.2.0",
+    "whisper-normalizer==1.0.1",
+]
+
+[dependency-groups]
+diarization = ["sherpa-onnx==2.0.1"]
+parakeet = ["parakeet-mlx==0.8.0"]
+
+[tool.uv]
+package = false

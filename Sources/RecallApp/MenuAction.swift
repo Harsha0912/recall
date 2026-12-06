@@ -1,0 +1,35 @@
+import RecallCore
+
+enum ControlAction: Equatable {
+    case pause
+    case resume
+    case togglePause
+    case pauseFor(minutes: Int)
+    case toggleCallMode
+    case toggleVisualRecord
+}
+
+enum MenuAction: Equatable {
+    case control(ControlAction)
+    case deleteLast(minutes: Int)
+    case requestPermissions
+    case openAccessibilitySettings
+    case openDataFolder
+    case retry
+    case quit
+}
+
+enum MenuEntry: Equatable {
+    case info(String)
+    case button(MenuButton)
+    case separator
+    case loginItem
+}
+
+struct MenuButton: Equatable {
+    var title: String
+    var action: MenuAction
+    var isChecked = false
+    var isEnabled = true
+    var shortcut: HotKeyCombo?
+}

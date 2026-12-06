@@ -1,21 +1,27 @@
-/// The shared on and off switches every recorder follows.
-///
-/// `RecordingControl` in RecallKit keeps this in `<data folder>/control.json`
-/// so the app, the CLI and the local server all see the same switches. A
-/// missing key in the file takes the default below, so older files still load.
-public struct RecordingState: Equatable, Codable, Sendable {
-    /// True stops every recorder. Nothing is captured while paused.
-    public var paused: Bool
-    /// System audio (the other side of a call) records only while this is
-    /// true. The microphone does not depend on it.
-    public var callMode: Bool
-    /// False means text only: the screen's pixels are not recorded.
-    public var visualRecordEnabled: Bool
+import Foundation
 
-    public init(paused: Bool = false, callMode: Bool = false, visualRecordEnabled: Bool = true) {
+public struct RecordingState: Equatable, Codable, Sendable {
+    public var paused: Bool {
+        didSet { pausedUntil = nil }
+    }
+    public var pausedUntil: Date?
+    public var callMode: Bool
+    public var visualRecordEnabled: Bool
+    public var discardBuffersRequestedAt: Date?
+    public var isAway = false
+
+    public init(
+        paused: Bool = false,
+        callMode: Bool = false,
+        visualRecordEnabled: Bool = true,
+        discardBuffersRequestedAt: Date? = nil,
+        pausedUntil: Date? = nil
+    ) {
         self.paused = paused
+        self.pausedUntil = pausedUntil
         self.callMode = callMode
         self.visualRecordEnabled = visualRecordEnabled
+        self.discardBuffersRequestedAt = discardBuffersRequestedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -26,20 +32,27 @@ public struct RecordingState: Equatable, Codable, Sendable {
         visualRecordEnabled =
             try container.decodeIfPresent(Bool.self, forKey: .visualRecordEnabled)
             ?? defaults.visualRecordEnabled
+        discardBuffersRequestedAt = try container.decodeIfPresent(
+            Date.self,
+            forKey: .discardBuffersRequestedAt
+        )
+        pausedUntil = try container.decodeIfPresent(Date.self, forKey: .pausedUntil)
     }
 
-    /// What a recorder does when `control.json` cannot be read: stop. If the
-    /// user had paused and the file broke, recording again would be worse
-    /// than a gap.
     public static let unreadable = RecordingState(paused: true)
 
-    /// Whether system audio should record right now.
-    public var recordsSystemAudio: Bool { !paused && callMode }
+    public func timedPauseIsOver(at now: Date) -> Bool {
+        guard paused, let pausedUntil else { return false }
+        return now >= pausedUntil
+    }
 
-    /// Whether the visual record should capture right now.
-    public var recordsScreenPixels: Bool { !paused && visualRecordEnabled }
+    public var isStopped: Bool { paused || isAway }
+
+    public var recordsSystemAudio: Bool { !isStopped && callMode }
+
+    public var recordsScreenPixels: Bool { !isStopped && visualRecordEnabled }
 
     private enum CodingKeys: String, CodingKey {
-        case paused, callMode, visualRecordEnabled
+        case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
     }
 }

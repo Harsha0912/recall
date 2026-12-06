@@ -4,7 +4,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// A fresh database file in a temp folder, with its own in-memory key.
 struct TempDatabase {
     let url: URL
     let keyStore: InMemoryKeyStore
@@ -206,8 +205,6 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
 
 @Test func databaseFileIsEncryptedAtRest() throws {
     let database = try TempDatabase()
-    // The store closes at the end of this block, so everything reaches the
-    // main file and not just the write-ahead log.
     do {
         let store = try database.open()
         for index in 0..<50 {

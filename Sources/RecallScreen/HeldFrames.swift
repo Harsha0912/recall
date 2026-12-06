@@ -1,0 +1,76 @@
+import CoreVideo
+import Foundation
+
+final class HeldFrames: @unchecked Sendable {
+    static let longestHold: TimeInterval = 10
+    static let maxBytes = 256 * 1_024 * 1_024
+
+    private let lock = NSLock()
+    private var hold: FrameHold<ScreenFrame>
+    private let ledger: FrameLedger
+
+    init(maxFramesPerSecond: Double, displays: Int = 1, ledger: FrameLedger = FrameLedger()) {
+        hold = FrameHold(
+            maxItems: Self.capacity(maxFramesPerSecond: maxFramesPerSecond, displays: displays),
+            maxBytes: Self.maxBytes
+        )
+        self.ledger = ledger
+    }
+
+    static func capacity(maxFramesPerSecond: Double, displays: Int) -> Int {
+        let perDisplay = Int((longestHold * maxFramesPerSecond).rounded(.up)) + 1
+        return perDisplay * max(1, displays)
+    }
+
+    var dropped: Int { lock.withLock { hold.dropped } }
+
+    var count: Int { lock.withLock { hold.count } }
+
+    func add(_ frame: ScreenFrame) {
+        guard let copy = PixelBuffers.copy(frame.pixelBuffer) else {
+            ledger.dropped(.copyFailed)
+            return
+        }
+        var held = frame
+        held.pixelBuffer = copy
+        let bytes = CVPixelBufferGetDataSize(copy)
+        if tracking({ $0.add(held, capturedAt: frame.heldAt, bytes: bytes) }) { ledger.held() }
+    }
+
+    func windowAppeared(at time: ContinuousClock.Instant) {
+        tracking { $0.windowAppeared(at: time) }
+    }
+
+    func surveyFinished(
+        startedAt: ContinuousClock.Instant,
+        appliedAt: ContinuousClock.Instant?,
+        tightened: Bool
+    ) -> [ScreenFrame] {
+        let released = tracking {
+            $0.surveyFinished(startedAt: startedAt, appliedAt: appliedAt, tightened: tightened)
+        }
+        ledger.released(released.count)
+        return released
+    }
+
+    func dropAll(because reason: FrameDrop) {
+        tracking { $0.dropAll(because: reason) }
+    }
+
+    func reset() {
+        lock.withLock { hold.reset() }
+    }
+
+    private func tracking<Result>(_ work: (inout FrameHold<ScreenFrame>) -> Result) -> Result {
+        let (result, drops) = lock.withLock {
+            let before = hold.drops
+            let result = work(&hold)
+            let added = hold.drops.reduce(into: [FrameDrop: Int]()) {
+                $0[$1.key] = $1.value - (before[$1.key] ?? 0)
+            }
+            return (result, added)
+        }
+        ledger.dropped(drops)
+        return result
+    }
+}

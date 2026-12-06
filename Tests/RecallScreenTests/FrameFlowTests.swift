@@ -1,0 +1,212 @@
+import CoreGraphics
+import Foundation
+import RecallCore
+import Testing
+
+@testable import RecallScreen
+
+private let display = CGRect(x: 0, y: 0, width: 1_000, height: 700)
+private let origin = ContinuousClock.now
+
+private func at(_ seconds: Double) -> ContinuousClock.Instant {
+    origin + .milliseconds(Int((seconds * 1_000).rounded()))
+}
+
+private final class Lines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var written: [String] = []
+    private var time = origin
+
+    func write(_ line: String) {
+        lock.withLock { written.append(line) }
+    }
+
+    var all: [String] { lock.withLock { written } }
+
+    func set(_ instant: ContinuousClock.Instant) {
+        lock.withLock { time = instant }
+    }
+
+    var now: ContinuousClock.Instant { lock.withLock { time } }
+}
+
+private func makeFlow(lines: Lines = Lines(), fps: Double = 1) -> FrameFlow {
+    FrameFlow(
+        maxFramesPerSecond: fps,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(now: { lines.now }, write: { lines.write($0) }),
+        listWindows: { [] },
+        now: { lines.now }
+    )
+}
+
+private func frame(at seconds: Double) -> ScreenFrame {
+    var frame = squareFrame(x: 10, at: seconds)
+    frame.heldAt = at(seconds)
+    return frame
+}
+
+private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> CaptureFilterPlan {
+    CaptureFilterPlan(includedProcessIDs: apps, exceptedWindowIDs: windows)
+}
+
+@Test func aSurveySlowerThanTheHoldStillLetsFramesThroughTheLiveWiring() async {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    let steady = plan(apps: [10])
+    await flow.started(plan: steady, displays: [1])
+    for second in 0..<30 {
+        _ = flow.arrived(frame(at: Double(second) + 0.25), onDisplayAt: display)
+    }
+    lines.set(at(30))
+    let result = await flow.surveyed(startedAt: at(5), plan: steady, displays: [1]) { _ in true }
+    #expect(!result.released.isEmpty)
+    #expect(result.released.allSatisfy { $0.heldAt <= at(5) })
+    let tally = flow.ledger.snapshot
+    #expect(tally.received == 30)
+    #expect(tally.released == result.released.count)
+    #expect(tally.lastSurvey == .seconds(25))
+}
+
+@Test func appsComingAndGoingNeverCloseTheGateOrDropFrames() async {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    let applies = Counter()
+    var released = 0
+    var time = 0.0
+    for round in 0..<12 {
+        let apps: Set<Int32> = round.isMultiple(of: 2) ? [10, 20 + Int32(round)] : [10]
+        _ = flow.arrived(frame(at: time + 0.1), onDisplayAt: display)
+        let startedAt = at(time + 0.5)
+        let during = frame(at: time + 1.4)
+        lines.set(at(time + 1.5))
+        let result = await flow.surveyed(
+            startedAt: startedAt,
+            plan: plan(apps: apps),
+            displays: [1]
+        ) { _ in
+            applies.add()
+            #expect(flow.arrived(during, onDisplayAt: display) == false)
+            return true
+        }
+        released += result.released.count
+        time += 2
+    }
+    let tally = flow.ledger.snapshot
+    #expect(tally.dropped == 0)
+    #expect(applies.value == 6)
+    #expect(released == tally.held - flow.held.count)
+    #expect(released >= 12)
+}
+
+@Test func aWindowNewlyLeftOutStillClosesTheGateAndSettles() async {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    _ = flow.arrived(frame(at: 0.1), onDisplayAt: display)
+    lines.set(at(1.5))
+    let result = await flow.surveyed(
+        startedAt: at(0.5),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in
+        _ = flow.arrived(frame(at: 1.4), onDisplayAt: display)
+        return true
+    }
+    #expect(result.released.isEmpty)
+    #expect(result.filterChanged)
+    let drops = flow.ledger.snapshot.drops
+    #expect(drops[.filterChanging] == 1)
+    #expect(drops[.settle] == 1)
+}
+
+@Test func aFrameRefusedWhileTheFilterChangesDoesNotAskForAnotherSurvey() async {
+    let flow = makeFlow()
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    flow.gate.filterChanging()
+    #expect(flow.arrived(frame(at: 0.1), onDisplayAt: display) == false)
+    #expect(flow.ledger.snapshot.drops == [.filterChanging: 1])
+}
+
+@Test func noSurveyRunsWhileAFailedFilterUpdateWaitsToRetry() async {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    #expect(await flow.maySurvey)
+    let failed = await flow.surveyed(
+        startedAt: at(0),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in false }
+    #expect(failed.retryIn == .milliseconds(500))
+    lines.set(at(0.4))
+    #expect(await !flow.maySurvey)
+    lines.set(at(0.5))
+    #expect(await flow.maySurvey)
+    _ = await flow.surveyed(
+        startedAt: at(0.5),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in true }
+    lines.set(at(0.6))
+    #expect(await flow.maySurvey)
+}
+
+@Test func aStopAndStartDuringASurveyKeepTheNewSessionsPlan() async {
+    let flow = makeFlow()
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    let restarted = plan(apps: [30], leavingOut: [9])
+    let result = await flow.surveyed(
+        startedAt: at(0),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in
+        await flow.stopped()
+        await flow.started(plan: restarted, displays: [1])
+        return true
+    }
+    #expect(result.released.isEmpty && !result.filterChanged)
+    #expect(await flow.plan == restarted)
+    #expect(flow.gate.verdict(onDisplayAt: display) == .allowed(FilterInEffect(restarted)))
+    let applies = Counter()
+    _ = await flow.surveyed(startedAt: at(1), plan: restarted, displays: [1]) { _ in
+        applies.add()
+        return true
+    }
+    #expect(applies.value == 0)
+}
+
+@Test func theLedgerLogsAtMostOnceASecondWithCountsOnly() {
+    let lines = Lines()
+    let ledger = FrameLedger(now: { lines.now }, write: { lines.write($0) })
+    ledger.released(2)
+    ledger.dropped(.filterChanging, count: 3)
+    lines.set(at(0.5))
+    ledger.dropped(.holdFull)
+    lines.set(at(1.2))
+    ledger.released(1)
+    #expect(
+        lines.all == [
+            "visual frames: 2 released",
+            "visual frames: 1 released, 4 dropped (3 filter changing, 1 hold full)",
+        ]
+    )
+    #expect(
+        ledger.snapshot.lines == [
+            "frames: 0 received, 0 held, 3 released, dropped 3 filter changing, 1 hold full"
+        ]
+    )
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func add() {
+        lock.withLock { count += 1 }
+    }
+
+    var value: Int { lock.withLock { count } }
+}

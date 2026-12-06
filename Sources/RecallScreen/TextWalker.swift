@@ -1,13 +1,7 @@
 import Foundation
 
-/// Collects the visible text under one accessibility node, within limits.
-///
-/// It reads text elements' values, headings' and links' titles and images'
-/// labels. It skips password fields completely, including everything inside
-/// them, and drops strings it has already seen so repeated labels count once.
 public struct TextWalker {
     public var limits: TextWalkLimits
-    /// Returns the current time. Tests pass a fake clock to test the time limit.
     var now: () -> ContinuousClock.Instant
 
     public init(limits: TextWalkLimits = .standard) {
@@ -19,7 +13,6 @@ public struct TextWalker {
         self.now = now
     }
 
-    /// The text under `root`, one string per line, in reading order.
     public func collectText<Node: AccessibilityNode>(from root: Node) -> String {
         var state = WalkState(deadline: now() + limits.maxDuration)
         visit(root, depth: 0, state: &state)
@@ -45,11 +38,11 @@ public struct TextWalker {
         }
         state.nodeCount += 1
 
-        // Check before reading anything else, so a password is never read.
-        if node.isSecureTextField {
+        let role = node.role
+        if node.isSecureTextField(role: role) {
             return
         }
-        if let text = visibleText(of: node) {
+        if let text = visibleText(of: node, role: role) {
             add(text, to: &state)
         }
         for child in node.children {
@@ -57,9 +50,8 @@ public struct TextWalker {
         }
     }
 
-    /// The one string worth keeping from this node, if any.
-    private func visibleText<Node: AccessibilityNode>(of node: Node) -> String? {
-        switch node.role {
+    private func visibleText<Node: AccessibilityNode>(of node: Node, role: String?) -> String? {
+        switch role {
         case AccessibilityRole.staticText, AccessibilityRole.textField,
             AccessibilityRole.textArea, AccessibilityRole.comboBox:
             return node.value

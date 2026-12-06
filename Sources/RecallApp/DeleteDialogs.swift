@@ -1,0 +1,32 @@
+import AppKit
+
+@MainActor
+enum DeleteDialogs {
+    static func confirm(minutes: Int) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete the last \(minutes) minutes?"
+        alert.informativeText =
+            "Recall deletes the screen text, transcripts, audio and video it saved "
+            + "in the last \(minutes) minutes. A recording that only partly falls in "
+            + "that time is deleted whole. This cannot be undone."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        return show(alert) == .alertFirstButtonReturn
+    }
+
+    static func showResult(_ text: String, failed: Bool) {
+        let alert = NSAlert()
+        alert.alertStyle = failed ? .critical : .informational
+        alert.messageText = failed ? "Recall could not delete everything" : "Deleted"
+        alert.informativeText = text
+        alert.addButton(withTitle: "OK")
+        show(alert)
+    }
+
+    @discardableResult
+    private static func show(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        NSApp.activate()
+        return alert.runModal()
+    }
+}

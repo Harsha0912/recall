@@ -1,29 +1,10 @@
 import Foundation
 
-/// Decides which screen moments Recall must never save.
-///
-/// We check this before redaction and before storage, so excluded text is
-/// dropped right away and never written anywhere.
 public struct ExclusionList: Equatable, Codable, Sendable {
-    /// Apps to skip, by bundle ID (for example `com.1password.1password`).
-    /// Matching ignores upper and lower case, like macOS does for bundle IDs.
     public var bundleIDs: Set<String>
 
-    /// Websites to skip. `bank.com` blocks `bank.com` and every subdomain,
-    /// such as `www.bank.com`, but not `notbank.com`. Users add their own
-    /// entries in `config.json` (see `UserSettings`).
     public var hosts: [String]
 
-    /// Words that show up in the title of a private browser window.
-    /// Matching ignores upper and lower case.
-    ///
-    /// Known gap: the title is the only signal we use. Safari ships the
-    /// strings "%@, Private Browsing" and "Private Browsing (window title)",
-    /// which hints that it adds "Private Browsing" to the title the
-    /// accessibility API reports, but nobody has opened a Safari private
-    /// window to check. Brave is not checked either. A private window whose
-    /// title lacks these words is captured like any other window. README.md
-    /// lists this gap.
     public var privateWindowMarkers: [String]
 
     public init(bundleIDs: Set<String>, hosts: [String], privateWindowMarkers: [String]) {
@@ -32,18 +13,12 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         self.privateWindowMarkers = privateWindowMarkers
     }
 
-    /// A safe starting list: password managers, a few banking and health
-    /// sites, and the private window titles of the common browsers.
     public static let defaults = ExclusionList(
         bundleIDs: defaultBundleIDs,
         hosts: defaultHosts,
         privateWindowMarkers: defaultPrivateWindowMarkers
     )
 
-    /// Returns why this moment must not be saved, or nil when it is fine to keep.
-    ///
-    /// The app check runs first because it needs no window title or URL, so a
-    /// password manager is dropped even when its window cannot be read.
     public func exclusionReason(
         bundleID: String,
         windowTitle: String,
@@ -66,25 +41,47 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         return bundleIDs.contains { $0.lowercased() == wanted }
     }
 
-    func isPrivateWindow(title: String) -> Bool {
+    public func isPrivateWindow(title: String) -> Bool {
         privateWindowMarkers.contains { marker in
             title.localizedCaseInsensitiveContains(marker)
         }
     }
 
-    /// The list entry that blocks this URL, if any.
-    ///
-    /// `chase.com.` with a trailing dot is the same host as `chase.com` to
-    /// DNS and to the browser, so trailing dots are dropped on both sides.
     private func blockedHost(for url: String?) -> String? {
         guard let url, let rawHost = URL(string: url)?.host() else {
             return nil
         }
         let host = Self.normalized(rawHost)
         return hosts.first { entry in
-            let blockedHost = Self.normalized(entry)
+            let blockedHost = Self.normalizedEntry(entry)
+            guard !blockedHost.isEmpty else { return false }
             return host == blockedHost || host.hasSuffix("." + blockedHost)
         }
+    }
+
+    static func normalizedEntry(_ entry: String) -> String {
+        var host = Substring(entry.trimmingCharacters(in: .whitespacesAndNewlines))
+        let isPathCharacter: (Character) -> Bool = { "/?#".contains($0) }
+        if let scheme = host.range(of: "://"),
+            !host[..<scheme.lowerBound].contains(where: isPathCharacter)
+        {
+            host = host[scheme.upperBound...]
+        }
+        if let end = host.firstIndex(where: isPathCharacter) {
+            host = host[..<end]
+        }
+        if let at = host.lastIndex(of: "@") {
+            host = host[host.index(after: at)...]
+        }
+        if host.hasPrefix("[") {
+            if let close = host.firstIndex(of: "]") {
+                host = host[host.index(after: host.startIndex)..<close]
+            }
+        } else if let colon = host.firstIndex(of: ":") {
+            host = host[..<colon]
+        }
+        host = host.drop(while: { $0 == "*" }).drop(while: { $0 == "." })
+        return normalized(String(host))
     }
 
     private static func normalized(_ host: String) -> String {

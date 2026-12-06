@@ -6,7 +6,10 @@ import Testing
     let names = RecallCommand.configuration.subcommands.compactMap {
         $0.configuration.commandName
     }
-    for name in ["pause", "resume", "call-mode", "delete", "status", "permissions"] {
+    for name in [
+        "pause", "resume", "call-mode", "delete", "retention", "status", "permissions",
+        "server", "mcp", "login-item", "ui",
+    ] {
         #expect(names.contains(name), "missing recall \(name)")
     }
 }

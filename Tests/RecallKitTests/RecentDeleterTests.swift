@@ -1,14 +1,19 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import RecallStorage
 import Testing
 
-@Test func deletingTheLastMinutesRemovesRowsFilesAndSearch() throws {
+@Test func deletingTheLastMinutesRemovesRowsFilesVectorsAndSearch() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
-    let files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+    let files = try EncryptedFileStore(
+        dataDirectory: folder,
+        key: DatabaseKey.random(),
+        playbackFolder: folder.appendingPathComponent("playback")
+    )
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let twoMinutesAgo = now.addingTimeInterval(-120)
     let anHourAgo = now.addingTimeInterval(-3_600)
@@ -58,7 +63,6 @@ import Testing
             text: "the surprise is on friday"
         )
     )
-    // A video segment that started before the range and runs into it.
     let videoStart = now.addingTimeInterval(-400)
     let videoPath = try files.write(
         Data("video bytes".utf8),
@@ -86,6 +90,12 @@ import Testing
         )
     )
 
+    let engine = HashingEmbeddingEngine()
+    try await EmbeddingIndexer(database: database, engine: engine, battery: .never)
+        .indexAll(now: { now.addingTimeInterval(3_600) })
+    let vectorsBefore = try database.embeddings.vectorCount()
+    #expect(vectorsBefore >= 3)
+
     let report = try RecentDeleter(database: database, mediaFolder: files.folder)
         .deleteLast(minutes: 5, now: now)
 
@@ -100,6 +110,13 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: audioPath).path))
     #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: videoPath).path))
     #expect(try database.video.frameCount() == 0)
+    let counts = try database.embeddings.counts(model: engine.modelID)
+    #expect(counts.indexedMoments == 1)
+    #expect(counts.indexedTranscripts == 0)
+    #expect(try database.embeddings.vectorCount() < vectorsBefore)
+    let service = SearchService(database: database, engine: engine)
+    let found = try await service.search(SearchRequest(query: "surprise friday", mode: .meaning))
+    #expect(found.items.allSatisfy { $0.snippet.contains("older") })
 }
 
 @Test(arguments: [("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120)])
@@ -110,4 +127,13 @@ func recentDurationsRead(text: String, minutes: Int) {
 @Test(arguments: ["", "5", "0m", "-5m", "5s", "abc", "100000h"])
 func badRecentDurationsAreRejected(text: String) {
     #expect(RecentDuration.minutes(from: text) == nil)
+}
+
+@Test func aDeleteWhosePurgeDidNotFinishSaysSo() {
+    let unfinished = DeletionReport(records: DeletedRecords(moments: 3, purged: false))
+    #expect(!unfinished.summary.hasPrefix("Deleted"))
+    #expect(unfinished.summary.contains("gone from search"))
+    #expect(unfinished.summary.contains("finish it later"))
+    let finished = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
+    #expect(finished.summary.hasPrefix("Deleted 3 screen moments"))
 }

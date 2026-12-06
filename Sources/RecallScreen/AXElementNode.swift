@@ -1,9 +1,5 @@
 import ApplicationServices
 
-/// An `AccessibilityNode` backed by a real macOS accessibility element.
-///
-/// Every property asks the other app over IPC, so each read costs time.
-/// That is why the walker reads only what it needs.
 struct AXElementNode: AccessibilityNode {
     let element: AXUIElement
 
@@ -14,26 +10,30 @@ struct AXElementNode: AccessibilityNode {
     var label: String? { string(kAXDescriptionAttribute) }
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
+    var placeholder: String? { string(kAXPlaceholderValueAttribute) }
 
-    var children: [AXElementNode] {
-        guard let elements = attribute(kAXChildrenAttribute) as? [AXUIElement] else {
-            return []
-        }
-        return elements.map { AXElementNode(element: $0) }
+    var children: [AXElementNode] { nodes(kAXChildrenAttribute) }
+
+    var frame: CGRect? { AXBrowserWindow.frame(of: element) }
+
+    func nodes(_ name: String) -> [AXElementNode] {
+        guard let elements = attribute(name) as? [AXUIElement] else { return [] }
+        return elements.map(Self.bounded)
     }
 
-    /// Another element this one points at, such as the app's focused window.
     func node(_ name: String) -> AXElementNode? {
         guard let value = attribute(name), CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return nil
         }
-        // The type ID check above makes this cast safe.
         // swift-format-ignore: NeverForceUnwrap
-        return AXElementNode(element: value as! AXUIElement)
+        return Self.bounded(value as! AXUIElement)
     }
 
-    /// Reads a text attribute. Address attributes come back as URLs, so we turn
-    /// those into strings too.
+    static func bounded(_ element: AXUIElement) -> AXElementNode {
+        AXUIElementSetMessagingTimeout(element, AccessibilityReader.messagingTimeout)
+        return AXElementNode(element: element)
+    }
+
     private func string(_ name: String) -> String? {
         switch attribute(name) {
         case let text as String:

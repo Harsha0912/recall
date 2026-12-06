@@ -1,13 +1,5 @@
 import Foundation
 
-/// Masks secrets in captured text before it reaches the database.
-///
-/// Card numbers, API keys, private keys and passwords should never be saved,
-/// even encrypted. Redacting before storage means a leaked database or a bad
-/// search result cannot expose them.
-///
-/// Rules run in order. Earlier rules cover bigger things, such as a whole
-/// private key, so later rules do not mask pieces of it first.
 public struct Redactor: Sendable {
     public let rules: [RedactionRule]
 
@@ -15,10 +7,6 @@ public struct Redactor: Sendable {
         self.rules = rules
     }
 
-    /// Returns `text` with every secret replaced by a mask such as `[REDACTED:card]`.
-    ///
-    /// Running it twice gives the same result as running it once, because no
-    /// rule matches a mask.
     public func redact(_ text: String) -> String {
         var result = text
         for rule in rules {
@@ -34,7 +22,6 @@ public struct Redactor: Sendable {
             range: NSRange(location: 0, length: original.length)
         )
         let output = NSMutableString(string: original)
-        // Replace from the end backwards so earlier ranges stay valid.
         for match in matches.reversed() {
             let range = match.range(at: rule.secretGroup)
             guard range.location != NSNotFound else { continue }
