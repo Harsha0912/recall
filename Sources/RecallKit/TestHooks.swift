@@ -13,7 +13,7 @@ public enum TestHooks {
         guard environment[environmentKey] == "1" else {
             return "test hooks are off. Set \(environmentKey)=1 for both Recall.app and recall."
         }
-        if canonical(dataDirectory) == canonical(defaultDirectory) {
+        if sameFolder(dataDirectory, defaultDirectory) {
             return "test hooks never run on the default data folder "
                 + "\(defaultDirectory.path). Use a throwaway RECALL_DATA_DIR."
         }
@@ -24,8 +24,42 @@ public enum TestHooks {
         return nil
     }
 
+    static func sameFolder(_ first: URL, _ second: URL) -> Bool {
+        let one = canonical(first)
+        let other = canonical(second)
+        if one == other || sameItem(first, second) {
+            return true
+        }
+        guard !isCaseSensitive(near: second) else { return false }
+        return one.caseInsensitiveCompare(other) == .orderedSame
+    }
+
     private static func canonical(_ url: URL) -> String {
         url.standardizedFileURL.resolvingSymlinksInPath().path
+            .precomposedStringWithCanonicalMapping
+    }
+
+    private static func sameItem(_ first: URL, _ second: URL) -> Bool {
+        let key: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+        guard
+            let one = try? first.resourceValues(forKeys: key).fileResourceIdentifier,
+            let other = try? second.resourceValues(forKeys: key).fileResourceIdentifier
+        else { return false }
+        return one.isEqual(other)
+    }
+
+    private static func isCaseSensitive(near url: URL) -> Bool {
+        var folder = url.standardizedFileURL
+        while true {
+            if let values = try? folder.resourceValues(forKeys: [
+                .volumeSupportsCaseSensitiveNamesKey
+            ]), let sensitive = values.volumeSupportsCaseSensitiveNames {
+                return sensitive
+            }
+            let parent = folder.deletingLastPathComponent()
+            guard parent.path != folder.path else { return false }
+            folder = parent
+        }
     }
 }
 

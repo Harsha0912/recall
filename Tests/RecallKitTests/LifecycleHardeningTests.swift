@@ -153,3 +153,33 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true)
     }
     #expect(await waits.values.isEmpty)
 }
+
+@Test func testHooksAreRefusedOnTheDefaultFolderSpelledInAnotherCase() throws {
+    let parent = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-hooks-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: parent) }
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    let caseSensitive =
+        try parent.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+        .volumeSupportsCaseSensitiveNames ?? true
+    let hooks = [
+        "RECALL_TEST_HOOKS": "1", "RECALL_KEYCHAIN_SERVICE": "io.github.harsha0912.recall.verify",
+    ]
+    let standard = parent.appendingPathComponent("Recall")
+    let shouted = parent.appendingPathComponent("RECALL")
+
+    let before = TestHooks.refusal(
+        environment: hooks,
+        dataDirectory: shouted,
+        defaultDirectory: standard
+    )
+    try FileManager.default.createDirectory(at: standard, withIntermediateDirectories: true)
+    let after = TestHooks.refusal(
+        environment: hooks,
+        dataDirectory: shouted,
+        defaultDirectory: standard
+    )
+
+    #expect((before != nil) == !caseSensitive)
+    #expect((after != nil) == !caseSensitive)
+}
