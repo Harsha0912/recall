@@ -69,6 +69,7 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
     public var note: String?
     public var power: String?
     public var stillStopping: [String]?
+    public var lockCheck: String?
 
     public init(
         lastTransition: String? = nil,
@@ -82,7 +83,8 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
         refusedRequest: String? = nil,
         note: String? = nil,
         power: String? = nil,
-        stillStopping: [String]? = nil
+        stillStopping: [String]? = nil,
+        lockCheck: String? = nil
     ) {
         self.lastTransition = lastTransition
         self.origin = origin
@@ -96,6 +98,7 @@ public struct LifecycleStatus: Codable, Equatable, Sendable {
         self.note = note
         self.power = power
         self.stillStopping = stillStopping
+        self.lockCheck = lockCheck
     }
 
     public var subsystemLine: String {

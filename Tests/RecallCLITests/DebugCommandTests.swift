@@ -37,7 +37,8 @@ import Testing
                 indexer: "away (screen locked (simulated))"
             ),
             note: "call mode turned off because the screen locked",
-            stillStopping: ["Visual record"]
+            stillStopping: ["Visual record"],
+            lockCheck: "confirmed on this macOS build (25A100)"
         ),
         loginItem: .enabled,
         appPath: "/Applications/Recall.app"
@@ -50,6 +51,7 @@ import Testing
         lines.contains { $0.hasPrefix("  Subsystems: capture away (screen locked (simulated));") }
     )
     #expect(lines.contains("  Away: screen locked (simulated)"))
+    #expect(lines.contains("  Lock check: confirmed on this macOS build (25A100)"))
     #expect(lines.contains("  Note: call mode turned off because the screen locked"))
     #expect(lines.contains("  Start at login: enabled, app at /Applications/Recall.app"))
     #expect(

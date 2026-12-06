@@ -62,6 +62,9 @@ enum AppStatusLines {
                         + "(stop did not finish within \(Int(LiveSources.stopTimeout)) s)"
                 )
             }
+            if let lockCheck = lifecycle.lockCheck {
+                lines.append("  Lock check: \(lockCheck)")
+            }
             if let power = lifecycle.power {
                 lines.append("  Power: \(power)")
             }

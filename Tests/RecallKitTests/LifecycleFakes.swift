@@ -172,6 +172,32 @@ final class Signal: Sendable {
     }
 }
 
+final class MemoryLockCheckStore: LockCheckStore {
+    var saved: LockCheckCalibration?
+    private(set) var writes = 0
+
+    init(_ saved: LockCheckCalibration? = nil) {
+        self.saved = saved
+    }
+
+    func read() -> LockCheckCalibration? { saved }
+
+    func write(_ calibration: LockCheckCalibration?) {
+        saved = calibration
+        writes += 1
+    }
+}
+
+final class FakeBuild: SystemBuildSource {
+    var current: String?
+
+    init(_ current: String? = "25A100") {
+        self.current = current
+    }
+
+    func build() -> String? { current }
+}
+
 @MainActor
 struct LifecycleRig {
     let folder: URL
@@ -181,9 +207,17 @@ struct LifecycleRig {
     let other = LifecycleSource(name: "Other")
     let system = FakeSystem()
     let deadline = ManualDeadline()
+    let lockStore: MemoryLockCheckStore
+    let builds: FakeBuild
     let coordinator: LifecycleCoordinator
 
-    init(setUp: (RecordingControl) throws -> Void = { _ in }) throws {
+    init(
+        lockStore: MemoryLockCheckStore = MemoryLockCheckStore(),
+        builds: FakeBuild = FakeBuild(),
+        setUp: (RecordingControl) throws -> Void = { _ in }
+    ) throws {
+        self.lockStore = lockStore
+        self.builds = builds
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-lifecycle-tests-\(UUID().uuidString)")
         control = RecordingControl(dataDirectory: folder)
@@ -192,6 +226,8 @@ struct LifecycleRig {
         coordinator = LifecycleCoordinator(
             gate: gate,
             control: control,
+            lockCheckStore: lockStore,
+            builds: builds,
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
             wait: { try await deadline.wait($0) }
         )

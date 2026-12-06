@@ -18,7 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hotKeys = GlobalHotKeys()
     lazy var lifecycleCoordinator = LifecycleCoordinator(
         gate: awayGate,
-        control: controller.control
+        control: controller.control,
+        lockCheckStore: FileLockCheckStore(dataDirectory: dataDirectory),
+        builds: MacOSBuild()
     )
     let sessionWatcher = SessionWatcher()
     var context: CaptureContext?

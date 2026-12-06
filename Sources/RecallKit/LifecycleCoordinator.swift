@@ -42,10 +42,14 @@ public final class LifecycleCoordinator {
     private var stillStopping: [String] = []
     private var transitionsInFlight = 0
     private var vetoedNotices: Set<AwayReason> = []
+    private var lockNoticed = false
+    private let lockCheck: LockCheck
 
     public init(
         gate: AwayGate,
         control: RecordingControl,
+        lockCheckStore: any LockCheckStore,
+        builds: any SystemBuildSource,
         now: @escaping () -> Date = Date.init,
         wait: @escaping @Sendable (TimeInterval) async throws -> Void = {
             try await Task.sleep(for: .seconds($0))
@@ -55,6 +59,7 @@ public final class LifecycleCoordinator {
         self.control = control
         self.now = now
         self.wait = wait
+        lockCheck = LockCheck(store: lockCheckStore, builds: builds, now: now)
         handledSimulation = control.currentOrPaused().simulation?.requestedAt
         status = LifecycleStatus(
             subsystems: SubsystemStates.derive(
@@ -175,6 +180,10 @@ public final class LifecycleCoordinator {
         case .wake:
             outcome = wakeUp()
         case .lock:
+            if origin == .system {
+                lockNoticed = true
+                lockCheck.lockNoticeArrived(probe())
+            }
             enterLocked(lockReason)
         case .unlock:
             leave(lockReason, vetoed: origin == .system && probe().showsLocked)
@@ -234,6 +243,9 @@ public final class LifecycleCoordinator {
         }
         if seen.showsLocked || seen.showsOtherUser {
             unlockedProbes = 0
+            if seen.showsLocked, lockNoticed {
+                lockCheck.confirm()
+            }
             let hadCallMode = (try? control.read())?.callMode == true
             if lockWins(seen) {
                 let ended = hadCallMode && (try? control.read())?.callMode == false
@@ -253,7 +265,8 @@ public final class LifecycleCoordinator {
             publish()
             return
         }
-        guard seen.showsUnlocked, gate.contains(.screenLocked) || gate.contains(.otherUser)
+        guard lockCheck.readsUnlocked(seen),
+            gate.contains(.screenLocked) || gate.contains(.otherUser)
         else {
             unlockedProbes = 0
             return
@@ -356,6 +369,9 @@ public final class LifecycleCoordinator {
     }
 
     private func setAway(_ reason: AwayReason, _ active: Bool) {
+        if reason == .screenLocked, !active {
+            lockNoticed = false
+        }
         guard gate.set(reason, active: active), running, !asleep else { return }
         enqueue { [control] in await $0.apply(control.currentOrPaused()) }
     }
@@ -380,6 +396,7 @@ public final class LifecycleCoordinator {
         status.asleep = asleep
         status.away = gate.activeReasons.map(\.rawValue)
         status.stillStopping = stillStopping.isEmpty ? nil : stillStopping
+        status.lockCheck = lockCheck.line
         status.subsystems = SubsystemStates.derive(
             wanted: running,
             running: transitionsInFlight == 0 ? sourcesRunning : nil,
