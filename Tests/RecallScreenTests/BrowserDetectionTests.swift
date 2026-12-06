@@ -132,6 +132,26 @@ private final class Counter: @unchecked Sendable {
     #expect(lookups.count == 2)
 }
 
+@Test func anUpdatedBundleAtTheSamePathIsInspectedAgain() throws {
+    let bundle = try FakeBundle(name: "Fork", files: forkFiles)
+    defer { bundle.remove() }
+    let inspections = Counter()
+    let detection = BrowserDetection(inspect: { url in
+        inspections.add()
+        return BundleInspection.engine(ofBundleAt: url)
+    })
+    #expect(detection.kind(bundleID: "com.example.fork", bundleURL: bundle.url) == .browser)
+    #expect(detection.kind(bundleID: "com.example.fork", bundleURL: bundle.url) == .browser)
+    #expect(inspections.count == 1)
+    try FileManager.default.removeItem(at: bundle.url.appending(path: "Contents/Frameworks"))
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSinceNow: 60)],
+        ofItemAtPath: bundle.url.appending(path: "Contents/Info.plist").path
+    )
+    #expect(detection.kind(bundleID: "com.example.fork", bundleURL: bundle.url) == .other)
+    #expect(inspections.count == 2)
+}
+
 @Test func theWindowWatcherCoversADetectedBrowserButNotAnElectronApp() throws {
     let fork = try FakeBundle(name: "Fork", files: forkFiles)
     let chat = try FakeBundle(name: "Chat", files: electronFiles)
