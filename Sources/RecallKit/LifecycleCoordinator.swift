@@ -41,6 +41,7 @@ public final class LifecycleCoordinator {
     private var sourcesRunning = false
     private var stillStopping: [String] = []
     private var transitionsInFlight = 0
+    private var vetoedNotices: Set<AwayReason> = []
 
     public init(
         gate: AwayGate,
@@ -176,7 +177,7 @@ public final class LifecycleCoordinator {
         case .lock:
             enterLocked(lockReason)
         case .unlock:
-            setAway(lockReason, false)
+            leave(lockReason, vetoed: origin == .system && probe().showsLocked)
         case .displaySleep:
             setAway(.displayAsleep, true)
         case .displayWake:
@@ -189,7 +190,7 @@ public final class LifecycleCoordinator {
         case .sessionResign:
             enterLocked(.otherUser)
         case .sessionActive:
-            setAway(.otherUser, false)
+            leave(.otherUser, vetoed: probe().showsOtherUser)
         case .powerAdapter:
             status.power = "power adapter"
         case .powerBattery:
@@ -241,6 +242,15 @@ public final class LifecycleCoordinator {
                     + (ended ? " and call mode turned off" : "")
                 publish()
             }
+            return
+        }
+        if !vetoedNotices.isEmpty {
+            let pending = vetoedNotices
+            vetoedNotices = []
+            pending.forEach { setAway($0, false) }
+            status.note =
+                "the session reads as unlocked after an earlier notice, so capture resumed"
+            publish()
             return
         }
         guard seen.showsUnlocked, gate.contains(.screenLocked) || gate.contains(.otherUser)
@@ -324,7 +334,20 @@ public final class LifecycleCoordinator {
         return changed
     }
 
+    private func leave(_ reason: AwayReason, vetoed: Bool) {
+        guard vetoed, gate.contains(reason) else {
+            vetoedNotices.remove(reason)
+            setAway(reason, false)
+            return
+        }
+        vetoedNotices.insert(reason)
+        status.note =
+            "a notice said the session came back while it still reads as away, "
+            + "so capture stays stopped"
+    }
+
     private func enterLocked(_ reason: AwayReason) {
+        vetoedNotices.remove(reason)
         setAway(reason, true)
         endCallMode(
             because: reason == .otherUser

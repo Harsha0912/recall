@@ -226,3 +226,41 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true, displayAs
     #expect(rig.coordinator.status.away.isEmpty)
     await rig.finish()
 }
+
+@MainActor
+@Test func anUnlockNoticeWhileAsleepDoesNotOpenALockedScreen() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+    await rig.send(.lock)
+    await rig.send(.sleep)
+
+    rig.system.seen = locked
+    await rig.send(.unlock)
+    rig.system.seen = .unknown
+    await rig.send(.wake)
+
+    #expect(rig.coordinator.status.away.contains("screen locked"))
+    #expect(await rig.source.lastApplied?.isAway == true)
+    await rig.finish()
+}
+
+@MainActor
+@Test func anUnlockNoticeTheProbeContradictsKeepsCaptureStopped() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+    await rig.send(.lock)
+
+    rig.system.seen = locked
+    await rig.send(.unlock)
+    #expect(rig.coordinator.status.away == ["screen locked"])
+    rig.coordinator.reconcile()
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.isAway == true)
+
+    rig.system.seen = SessionProbe(onConsole: true, displayAsleep: false)
+    rig.coordinator.reconcile()
+    await rig.coordinator.idle()
+    #expect(rig.coordinator.status.away.isEmpty)
+    #expect(await rig.source.lastApplied?.isAway == false)
+    await rig.finish()
+}
