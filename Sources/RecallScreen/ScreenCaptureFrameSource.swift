@@ -109,7 +109,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func refreshOnce() async {
-        guard !streams.isEmpty, let flow else { return }
+        guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
         let startedAt = ContinuousClock.now
         guard let (content, plan) = try? await survey(), !streams.isEmpty, self.flow === flow
         else { return }

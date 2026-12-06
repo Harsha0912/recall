@@ -130,6 +130,30 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(flow.ledger.snapshot.drops == [.filterChanging: 1])
 }
 
+@Test func noSurveyRunsWhileAFailedFilterUpdateWaitsToRetry() async {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    #expect(await flow.maySurvey)
+    let failed = await flow.surveyed(
+        startedAt: at(0),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in false }
+    #expect(failed.retryIn == .milliseconds(500))
+    lines.set(at(0.4))
+    #expect(await !flow.maySurvey)
+    lines.set(at(0.5))
+    #expect(await flow.maySurvey)
+    _ = await flow.surveyed(
+        startedAt: at(0.5),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in true }
+    lines.set(at(0.6))
+    #expect(await flow.maySurvey)
+}
+
 @Test func theLedgerLogsAtMostOnceASecondWithCountsOnly() {
     let lines = Lines()
     let ledger = FrameLedger(now: { lines.now }, write: { lines.write($0) })

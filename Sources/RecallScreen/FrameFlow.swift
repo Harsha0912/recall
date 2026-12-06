@@ -38,6 +38,11 @@ actor FrameFlow {
 
     var filterNote: String? { sync.note }
 
+    var maySurvey: Bool {
+        guard sync.isFailing, let retryAt = sync.retryAt else { return true }
+        return now() >= retryAt
+    }
+
     func started(plan: CaptureFilterPlan, displays: [UInt32]) {
         session += 1
         self.plan = plan
