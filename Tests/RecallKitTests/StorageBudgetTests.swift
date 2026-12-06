@@ -50,16 +50,33 @@ private struct BudgetFixture {
         )
     }
 
-    func addAudio(hoursAgo hours: Double) throws {
+    @discardableResult
+    func addAudio(hoursAgo hours: Double, transcribed: Bool = true) throws -> AudioSegment {
         let start = hoursAgo(hours)
         let path = try write(.audio, at: start, fileExtension: "m4a")
-        _ = try database.audioSegments.insert(
+        let segment = try database.audioSegments.insert(
             AudioSegment(
                 stream: .mic,
                 file: path,
                 startedAt: start,
                 endedAt: start.addingTimeInterval(20),
                 bytes: fileBytes
+            )
+        )
+        if transcribed {
+            try transcribe(segment)
+        }
+        return segment
+    }
+
+    func transcribe(_ segment: AudioSegment) throws {
+        _ = try database.transcripts.insert(
+            TranscriptRecord(
+                audioSegmentID: segment.id,
+                stream: .mic,
+                startedAt: segment.startedAt,
+                endedAt: segment.endedAt,
+                text: ""
             )
         )
     }
@@ -81,6 +98,24 @@ private struct BudgetFixture {
         try StorageUsage.measure(dataDirectory: folder, database: database, now: now).sizes.total
     }
 
+    func addLongText(moments count: Int, fromHoursAgo first: Double) throws {
+        for index in 0..<count {
+            try addMoment(
+                hoursAgo: first - Double(index),
+                text: "note \(index) " + String(repeating: "lorem ipsum \(index) ", count: 40)
+            )
+        }
+    }
+
+    func plan(budget: Int64, deletesOldText: Bool = false) throws -> BudgetPlan {
+        try StorageBudget(
+            database: database,
+            mediaFolder: media,
+            budget: budget,
+            deletesOldText: deletesOldText
+        ).plan(now: now)
+    }
+
     func run(budget: Int64, deletesOldText: Bool = false) throws -> RetentionReport {
         try RetentionJob(
             database: database,
@@ -97,7 +132,7 @@ private struct BudgetFixture {
 
 @Test func overBudgetDeletesTheOldestVideoFirstAndStopsUnder() throws {
     let fixture = try BudgetFixture()
-    for hours in [10.0, 8, 6, 4] {
+    for hours in [100.0, 80, 60, 40] {
         try fixture.addVideo(hoursAgo: hours)
         try fixture.addAudio(hoursAgo: hours + 1)
     }
@@ -107,7 +142,7 @@ private struct BudgetFixture {
     let report = try fixture.run(budget: start - Int64(fileBytes) * 5 / 2)
 
     let budget = try #require(report.budget)
-    #expect(budget.videoSegments.map(\.startedAt) == [10.0, 8, 6].map(fixture.hoursAgo))
+    #expect(budget.videoSegments.map(\.startedAt) == [100.0, 80, 60].map(fixture.hoursAgo))
     #expect(budget.audioSegments.isEmpty)
     #expect(!budget.isOver)
     #expect(try fixture.total() <= start - Int64(fileBytes) * 5 / 2)
@@ -117,7 +152,7 @@ private struct BudgetFixture {
 
 @Test func whenVideoIsNotEnoughTheOldestAudioGoesNextAndTextStays() throws {
     let fixture = try BudgetFixture()
-    for hours in [10.0, 8, 6, 4] {
+    for hours in [100.0, 80, 60, 40] {
         try fixture.addVideo(hoursAgo: hours)
         try fixture.addAudio(hoursAgo: hours + 1)
     }
@@ -128,20 +163,15 @@ private struct BudgetFixture {
 
     let budget = try #require(report.budget)
     #expect(budget.videoSegments.count == 4)
-    #expect(budget.audioSegments.map(\.startedAt) == [11.0, 9].map(fixture.hoursAgo))
+    #expect(budget.audioSegments.map(\.startedAt) == [101.0, 81].map(fixture.hoursAgo))
     #expect(fixture.media.bytes(of: .audio) == Int64(fileBytes) * 2)
     #expect(try fixture.database.moments.count() == 1)
     #expect(report.summary.contains("Disk use"))
 }
 
-@Test func onlyTextOverBudgetKeepsTheTextAndSaysRecordingContinues() throws {
+@Test func onlyTextOverBudgetKeepsTheTextAndSaysWhyNothingWasDeleted() throws {
     let fixture = try BudgetFixture()
-    for hour in 0..<200 {
-        try fixture.addMoment(
-            hoursAgo: Double(200 - hour),
-            text: "note \(hour) " + String(repeating: "lorem ipsum \(hour) ", count: 40)
-        )
-    }
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
 
     let report = try fixture.run(budget: 1_000)
 
@@ -149,25 +179,83 @@ private struct BudgetFixture {
     #expect(budget.isOver)
     #expect(budget.textRecords == 0)
     #expect(try fixture.database.moments.count() == 200)
-    #expect(budget.summary.contains("Recording continues"))
+    #expect(budget.summary.contains("Nothing was deleted"))
     #expect(budget.summary.contains("storage.deleteOldTextWhenFull is off"))
-    let usage = try StorageUsage.measure(
-        dataDirectory: fixture.folder,
-        database: fixture.database,
-        now: fixture.now
+    #expect(!budget.summary.contains("Recording continues"))
+}
+
+@Test func whenOnlyTextCanMeetTheBudgetNoVideoOrAudioIsDeleted() throws {
+    let fixture = try BudgetFixture()
+    for hours in [100.0, 60, 2] {
+        try fixture.addVideo(hoursAgo: hours)
+        try fixture.addAudio(hoursAgo: hours + 1)
+    }
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
+    let start = try fixture.total()
+    let media = Int64(fileBytes) * 6
+
+    let report = try fixture.run(budget: start - media)
+
+    let budget = try #require(report.budget)
+    #expect(budget.videoSegments.isEmpty)
+    #expect(budget.audioSegments.isEmpty)
+    #expect(budget.shortfall == .textIsKept(mediaBytes: Int64(fileBytes) * 4))
+    #expect(fixture.media.bytes(of: .video) == Int64(fileBytes) * 3)
+    #expect(fixture.media.bytes(of: .audio) == Int64(fileBytes) * 3)
+    #expect(report.summary.contains("Nothing was deleted"))
+    #expect(!report.summary.contains("Recording continues"))
+    let plan = try fixture.plan(budget: start - media)
+    let line = try #require(plan.statusLine)
+    #expect(line.hasPrefix("Over budget:"))
+    #expect(line.contains("deletes nothing"))
+    #expect(line.contains("storage.deleteOldTextWhenFull is off"))
+}
+
+@Test func theLastDayAndAudioNotYetTranscribedAreNeverDeleted() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addVideo(hoursAgo: 100)
+    try fixture.addVideo(hoursAgo: 2)
+    try fixture.addAudio(hoursAgo: 90)
+    let waiting = try fixture.addAudio(hoursAgo: 80, transcribed: false)
+    try fixture.addAudio(hoursAgo: 3)
+    let start = try fixture.total()
+
+    let report = try fixture.run(budget: start - Int64(fileBytes) * 2)
+
+    let budget = try #require(report.budget)
+    #expect(budget.videoSegments.map(\.startedAt) == [fixture.hoursAgo(100)])
+    #expect(budget.audioSegments.map(\.startedAt) == [fixture.hoursAgo(90)])
+    #expect(!budget.isOver)
+    let audioLeft = try fixture.database.audioSegments.segments(
+        from: .distantPast,
+        to: .distantFuture
     )
-    let lines = usage.lines(budget: 1_000, deletesOldText: false)
-    #expect(lines.contains { $0.hasPrefix("Over budget:") && $0.contains("keeps recording") })
+    #expect(audioLeft.map(\.startedAt) == [80.0, 3].map(fixture.hoursAgo))
+    try fixture.transcribe(waiting)
+    #expect(try fixture.database.transcripts.count() == 3)
+}
+
+@Test func aBudgetTheLastDayAloneExceedsDeletesNothing() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addVideo(hoursAgo: 100)
+    for hours in [20.0, 10, 2] {
+        try fixture.addVideo(hoursAgo: hours)
+    }
+    let start = try fixture.total()
+
+    let report = try fixture.run(budget: start - Int64(fileBytes) * 2, deletesOldText: true)
+
+    let budget = try #require(report.budget)
+    #expect(budget.videoSegments.isEmpty)
+    #expect(budget.textRecords == 0)
+    #expect(budget.shortfall != nil)
+    #expect(fixture.media.bytes(of: .video) == Int64(fileBytes) * 4)
+    #expect(budget.summary.contains("last 24 hours"))
 }
 
 @Test func theTextSettingDeletesTheOldestTextUntilUnderBudget() throws {
     let fixture = try BudgetFixture()
-    for hour in 0..<200 {
-        try fixture.addMoment(
-            hoursAgo: Double(200 - hour),
-            text: "note \(hour) " + String(repeating: "lorem ipsum \(hour) ", count: 40)
-        )
-    }
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
     let start = try fixture.total()
 
     let report = try fixture.run(budget: start / 2, deletesOldText: true)
@@ -227,7 +315,7 @@ private struct BudgetFixture {
 
     #expect(young == nil)
     let usage = StorageUsage(sizes: StoreSizes(text: 1))
-    #expect(usage.lines(budget: nil, deletesOldText: false).last?.contains("not enough") == true)
+    #expect(usage.lines(budget: nil).last?.contains("not enough") == true)
 }
 
 @Test func statusLinesShowEachStoreTheTotalAndTheDaysLeft() {
@@ -246,7 +334,7 @@ private struct BudgetFixture {
         )
     )
 
-    let lines = usage.lines(budget: 50_000_000_000, deletesOldText: false)
+    let lines = usage.lines(budget: 50_000_000_000)
 
     #expect(
         lines == [

@@ -38,7 +38,8 @@ public struct StorageUsage: Equatable, Sendable {
     public static func measure(
         dataDirectory: URL,
         database: RecallDatabase?,
-        now: Date = Date()
+        now: Date = Date(),
+        growth includesGrowth: Bool = true
     ) throws -> StorageUsage {
         let media = MediaFolder(dataDirectory: dataDirectory)
         let stored = try database?.databaseBytes() ?? DatabaseBytes(text: 0, vectors: 0)
@@ -49,7 +50,7 @@ public struct StorageUsage: Equatable, Sendable {
             audio: media.bytes(of: .audio)
         )
         let since = now.addingTimeInterval(-growthWindow)
-        guard let recent = try database?.recentRows(since: since) else {
+        guard includesGrowth, let recent = try database?.recentRows(since: since) else {
             return StorageUsage(sizes: sizes)
         }
         return StorageUsage(sizes: sizes, perDay: growth(sizes, recent: recent, now: now))
@@ -70,7 +71,7 @@ public struct StorageUsage: Equatable, Sendable {
         )
     }
 
-    public func lines(budget: Int64?, deletesOldText: Bool) -> [String] {
+    public func lines(budget: Int64?, plan: BudgetPlan? = nil) -> [String] {
         let against = budget.map { " of \(Bytes.text($0)) budget" } ?? ""
         var lines = ["Disk use:      \(sizes.parts), total \(Bytes.text(sizes.total))\(against)"]
         if let perDay {
@@ -82,8 +83,8 @@ public struct StorageUsage: Equatable, Sendable {
         } else {
             lines.append("Growth:        not enough history yet to say")
         }
-        if let budget, sizes.total > budget {
-            lines.append(overBudgetLine(budget: budget, deletesOldText: deletesOldText))
+        if let line = plan?.statusLine {
+            lines.append(line)
         }
         return lines
     }
@@ -91,20 +92,6 @@ public struct StorageUsage: Equatable, Sendable {
     func daysLeft(budget: Int64) -> Int? {
         guard let perDay, perDay.total > 0, sizes.total < budget else { return nil }
         return max(1, Int((Double(budget - sizes.total) / Double(perDay.total)).rounded(.down)))
-    }
-
-    private func overBudgetLine(budget: Int64, deletesOldText: Bool) -> String {
-        let start = "Over budget:   \(Bytes.text(sizes.total)) of \(Bytes.text(budget)). "
-        if sizes.video + sizes.audio > 0 {
-            let text = deletesOldText ? ", then the oldest text." : "."
-            return start + "Recall keeps recording; its next retention run deletes the oldest "
-                + "video, then the oldest audio" + text
-        }
-        if deletesOldText {
-            return start + "Recall keeps recording; its next retention run deletes the oldest text."
-        }
-        return start + "Only text is left and old text is kept (storage.deleteOldTextWhenFull is "
-            + "off), so Recall keeps recording past the budget."
     }
 }
 

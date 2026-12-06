@@ -46,23 +46,25 @@ public struct RetentionJob: Sendable {
                 frames: framesBefore - (try database.video.frameCount())
             )
         }
-        if !dryRun {
-            _ = try? database.purgeDeletedContent(textDeleted: false)
-            deleteFiles(of: &report)
-            sweepLeftovers(into: &report)
-            report.budget = try enforceBudget(now: now)
+        if dryRun {
+            return report
         }
+        _ = try? database.purgeDeletedContent(textDeleted: false)
+        deleteFiles(of: &report)
+        sweepLeftovers(into: &report)
+        report.budget = storageBudget?.enforce(now: now)
         return report
     }
 
-    private func enforceBudget(now: Date) throws -> BudgetReport? {
-        guard let budget = policy.budgetBytes else { return nil }
-        return try StorageBudget(
-            database: database,
-            mediaFolder: mediaFolder,
-            budget: budget,
-            deletesOldText: policy.deletesOldTextWhenFull
-        ).enforce(now: now)
+    private var storageBudget: StorageBudget? {
+        policy.budgetBytes.map { budget in
+            StorageBudget(
+                database: database,
+                mediaFolder: mediaFolder,
+                budget: budget,
+                deletesOldText: policy.deletesOldTextWhenFull
+            )
+        }
     }
 
     static func deletionEnd(cutoff: Date, spans: [(start: Date, end: Date)]) -> Date {

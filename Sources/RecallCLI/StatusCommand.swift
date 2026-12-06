@@ -31,10 +31,17 @@ struct StatusCommand: ParsableCommand {
             hardware: HardwareTier.current()
         )
         let usage = try StorageUsage.measure(dataDirectory: directory, database: database)
-        for line in usage.lines(
-            budget: policy.budgetBytes,
-            deletesOldText: policy.deletesOldTextWhenFull
-        ) {
+        let plan = try database.flatMap { database in
+            try policy.budgetBytes.map { budget in
+                try StorageBudget(
+                    database: database,
+                    mediaFolder: MediaFolder(dataDirectory: directory),
+                    budget: budget,
+                    deletesOldText: policy.deletesOldTextWhenFull
+                ).plan(now: Date(), sizes: usage.sizes)
+            }
+        }
+        for line in usage.lines(budget: policy.budgetBytes, plan: plan) {
             print(line)
         }
         for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
