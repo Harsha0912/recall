@@ -25,7 +25,7 @@ struct SystemAudioRig {
         withMic: Bool = false,
         silence: AudioSilence = AudioSilence(bundleIDs: ["com.example.player"]),
         outputWatch: (any AudioOutputWatch)? = nil,
-        alsoRunning: [String] = []
+        alsoRunning: [ListedApp] = []
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let clock = TestClock(start)
@@ -39,7 +39,7 @@ struct SystemAudioRig {
             silencedApps: { await survey.answer() },
             source: source,
             windowEvents: windowEvents,
-            runningBundleIDs: { source.bundleIDs + alsoRunning },
+            runningApps: { source.listed + alsoRunning },
             clock: { clock.now },
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),

@@ -629,3 +629,27 @@ Found and fixed in this pass:
 Clocks: waits between retries and the screen text loop use `Task.sleep`, which measures with the continuous clock, so a wait that spans sleep ends once at wake rather than firing many times. The 5-second housekeeping `Timer` and the 0.5-second `control.json` watcher are coalescing timers and also fire once after wake. Timed pauses end at a wall-clock time on purpose: "pause for an hour" at 2 pm ends at 3 pm even if the Mac slept in between. The retention schedule treats a clock that went backwards as due. Held system audio is ordered by the timestamps of the samples themselves and is dropped whenever system audio stops, so a jump does not release audio early.
 
 Test hooks: with `RECALL_TEST_HOOKS=1`, a data folder that is not `~/Recall` and a `RECALL_KEYCHAIN_SERVICE` that is not the default, `recall debug simulate <transition>` writes a `simulation` request into `control.json`, the same file `recall pause` and `recall call-mode` write. The app reads it on its next poll, checks the same three conditions itself, runs the transition through the coordinator as `simulated`, waits until the sources have followed, and writes the answer to `app-status.json`. A simulated lock uses its own away reason, so a real unlock or a probe that sees an unlocked screen does not end it. A request already in `control.json` when the app starts is not replayed. `recall debug rows --from --to` counts moments, frames and audio clips stamped inside a time range, for the check that nothing was saved while locked.
+
+## Held frames and the Accessibility title
+
+The visual record's frame path has one more step since the private window fix (DECISIONS.md, "Private browser windows are judged by their Accessibility title").
+
+```
+ DisplayStream frame
+        |
+        v
+ CaptureGate (window list now vs the plan)  -- refuses --> asks for a survey
+        |
+        v
+ HeldFrames / FrameHold (a copy, waits in memory)
+        |   released by a survey that started after the frame was captured
+        |   dropped by a survey that leaves out a new window, a window event,
+        |   a failed filter update, stop, or the 10 s / 256 MB cap
+        v
+ FrameRecorder (front window check, FrameKeeper, OpenSegment)
+```
+
+- `ScreenCaptureFrameSource.refreshOnce()` stamps the time before it asks ScreenCaptureKit for the windows, builds the plan, applies a changed filter to every display, and only then tells `HeldFrames` what the survey found: when it started, when the filter was applied, and whether the new plan leaves out a window the old one did not (`CaptureFilterPlan.tightens(from:)`). The frames it releases go to `FrameRecorder` in capture order.
+- `BrowserWindowEvents` runs once for the video too. A window-created event or a browser launch marks the held frames from 1 second before it and asks for a survey.
+- `CaptureFilterPlan.make` takes `BrowserWindowReads`, not a list of addresses. `BrowserVideoRead` decides each browser window: cleared, or left out with an `AudioDoubt` for the status. `CaptureFilterPlan.videoDoubts` holds the on-screen ones, and `leftOutNote` turns them into the visual record's status text through `FrameSource.leftOutNote()`.
+- `BrowserWindowReads.accessibilityTitles` carries the Accessibility title of each matched window, and `titlePrivacy(of:exclusions:)` says private, not private or unknown. `BrowserWindowAddresses.titleMatches` pairs an Accessibility title with a window list title.

@@ -6,12 +6,17 @@ extension SystemAudioInput {
             lock.withLock { history = OutputHistory() }
             return
         }
-        let watching = outputWatch.start { [weak self] in self?.outputChanged() }
-        let processes = watching ? outputWatch.processes() : nil
+        lock.withLock { history = OutputHistory(watching: true) }
+        let watching = outputWatch.start { [weak self] in self?.outputChanged($0) }
+        guard watching else {
+            lock.withLock { history = OutputHistory() }
+            return
+        }
+        let started = clock()
+        let processes = outputWatch.processes()
         let now = clock()
         lock.withLock {
-            history = OutputHistory(watching: watching)
-            history.record(processes, at: now, heardLive: true)
+            history.record(processes, startedAt: started, finishedAt: now, event: nil)
         }
     }
 
@@ -19,14 +24,15 @@ extension SystemAudioInput {
         of wanted: [PlaybackSilence],
         surveyedAt: Date
     ) -> (unmapped: [PlaybackSilence], loud: [PlaybackSilence]) {
+        let started = clock()
         let processes = outputWatch?.processes()
         let now = clock()
         return lock.withLock {
             if outputWatch != nil {
-                history.record(processes, at: now, heardLive: false)
+                history.record(processes, startedAt: started, finishedAt: now, event: nil)
             }
             history.settle(surveyStartedAt: surveyedAt, finishedAt: now)
-            history.forget(settledBefore: now.addingTimeInterval(-HeldSystemAudio.longestHold - 1))
+            history.forget(settledBefore: oldestHeard(at: now).addingTimeInterval(-1))
             return (
                 wanted.filter { !history.isMapped($0) },
                 wanted.filter { history.isLoud($0) }
@@ -34,34 +40,62 @@ extension SystemAudioInput {
         }
     }
 
+    func replaceGuards(with next: [PlaybackSilence], at now: Date) {
+        for old in guards where !next.contains(old) {
+            formerGuards[old] = now
+        }
+        for app in next {
+            formerGuards[app] = nil
+        }
+        guards = next
+        let oldest = oldestHeard(at: now)
+        formerGuards = formerGuards.filter { $0.value >= oldest }
+    }
+
+    private func oldestHeard(at now: Date) -> Date {
+        min(now.addingTimeInterval(-HeldSystemAudio.longestHold), held.oldest ?? now)
+    }
+
     func guardsUnsafe() -> Bool {
         guards.contains { history.isLoud($0) || !history.isMapped($0) }
     }
 
     func playbackRanges() -> [ClosedRange<Date>] {
-        guards.flatMap { history.ranges(for: $0) }
+        (guards + formerGuards.keys).flatMap { history.ranges(for: $0) }
     }
 
-    func outputChanged() {
+    func outputChanged(_ event: AudioOutputEvent) {
         guard let outputWatch else { return }
+        let started = clock()
         let processes = outputWatch.processes()
         let now = clock()
         let silenced = lock.withLock { () -> Int? in
+            history.record(processes, startedAt: started, finishedAt: now, event: event)
             guard filter != nil else { return nil }
-            history.record(processes, at: now, heardLive: true)
-            guard filter != .hearingNothing, guardsUnsafe() else { return nil }
-            held.drop(overlapping: playbackRanges())
-            filter = .hearingNothing
-            silencedForPlayback = guards.allSatisfy { history.isMapped($0) }
-            let loud = guards.filter { history.isLoud($0) }
-            note =
-                silencedForPlayback
-                ? "silenced: " + loud.map(\.playingLine).joined(separator: "; ")
-                : "silenced: " + Self.joined(Array(Set(guards.map(\.fallback))).sorted())
-            return session
+            return silenceIfUnsafe()
         }
         guard let silenced else { return }
         Task { [weak self] in await self?.applySilence(session: silenced) }
+    }
+
+    func silenceIfUnsafe() -> Int? {
+        guard guardsUnsafe() else { return nil }
+        let mapped = guards.allSatisfy { history.isMapped($0) }
+        if mapped {
+            held.drop(overlapping: playbackRanges())
+        } else {
+            held.dropAll()
+        }
+        let wasSilent = filter == .hearingNothing
+        if wasSilent, mapped || !silencedForPlayback { return nil }
+        filter = .hearingNothing
+        silencedForPlayback = mapped
+        let loud = guards.filter { history.isLoud($0) }
+        note =
+            silencedForPlayback
+            ? "silenced: " + loud.map(\.playingLine).joined(separator: "; ")
+            : "silenced: " + Self.joined(Array(Set(guards.map(\.fallback))).sorted())
+        return wasSilent ? nil : session
     }
 
     private func applySilence(session current: Int) async {

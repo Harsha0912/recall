@@ -98,6 +98,11 @@ struct ExclusionCheckRun: Sendable {
         }
         notes(result, write: write)
         write("Passed: both routes that decide the result removed the window.")
+        write(
+            "This proves the filter removes a window it has chosen to leave out. It does not prove "
+                + "that Recall recognises a real private browser window: that choice reads the "
+                + "browser's Accessibility title, which this check's own window does not have."
+        )
         return .passed
     }
 

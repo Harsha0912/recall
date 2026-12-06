@@ -296,7 +296,9 @@ private func remembered(
     exclusions.hosts.append("bank.example.com")
     let fresh = BrowserWindowReads(
         addresses: read,
-        unreadable: read[window.windowID] == nil ? [window.windowID] : []
+        unreadable: read[window.windowID] == nil ? [window.windowID] : [],
+        accessibilityTitles: read[window.windowID] == nil
+            ? [:] : [window.windowID: ["\(window.title) - Google Chrome"]]
     )
     return AudioPrivacySurvey.privacy(
         apps: apps,
@@ -364,4 +366,14 @@ private func remembered(
     _ = remembered(memory, untitled, read: [20: "https://docs.example.com"])
 
     #expect(remembered(memory, untitled, read: [:]).browserInDoubt)
+}
+
+@Test func anOnScreenWindowThatCannotBeReadIsNotTrustedFromMemory() {
+    let memory = BrowserAddressMemory()
+    var onScreen = offSpace
+    onScreen.isOnScreen = true
+    _ = remembered(memory, onScreen, read: [20: "https://docs.example.com"])
+
+    #expect(remembered(memory, onScreen, read: [:]).doubt == .unreadWindow(app: "Google Chrome"))
+    #expect(remembered(memory, offSpace, read: [:]).doubt == .unreadWindow(app: "Google Chrome"))
 }

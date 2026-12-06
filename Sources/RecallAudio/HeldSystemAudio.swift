@@ -14,6 +14,10 @@ struct HeldSystemAudio: Sendable {
         self.keptFrom = keptFrom
     }
 
+    var oldest: Date? {
+        pieces.map(\.startedAt).min()
+    }
+
     var heldSeconds: TimeInterval {
         Double(heldSamples) / Self.rate
     }

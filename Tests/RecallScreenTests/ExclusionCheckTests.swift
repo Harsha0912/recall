@@ -98,7 +98,7 @@ private func picture(width: Int, height: Int, magenta: CGRect) -> CGImage? {
         ownProcessID: 30,
         windowID: 300,
         ownerBundleID: recall,
-        browserURLs: [:]
+        browserReads: BrowserWindowReads()
     )
 
     let excluded = try #require(plans[.excludedApp])
@@ -123,7 +123,7 @@ private func picture(width: Int, height: Int, magenta: CGRect) -> CGImage? {
         ownProcessID: 30,
         windowID: 300,
         ownerBundleID: "",
-        browserURLs: [:]
+        browserReads: BrowserWindowReads()
     )
 
     #expect(plans[.excludedApp] == nil)

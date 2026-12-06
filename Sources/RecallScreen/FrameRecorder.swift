@@ -7,6 +7,7 @@ public actor FrameRecorder: CaptureSource {
 
     public static let defaultSegmentDuration: TimeInterval = 300
     public static let segmentSecondsKey = "RECALL_VIDEO_SEGMENT_SECONDS"
+    static let frameBuffer = 16
 
     public static func segmentDuration(environment: [String: String]) -> TimeInterval {
         guard let text = environment[segmentSecondsKey], let seconds = TimeInterval(text),
@@ -130,6 +131,9 @@ public actor FrameRecorder: CaptureSource {
         var line = "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
         if let skipping = privacySkip.note(now: now()) {
             line += ", \(skipping)"
+        }
+        if let leftOut = await source.leftOutNote() {
+            line += ", \(leftOut)"
         }
         guard let lastFailure else { return line }
         return line + ", last failure: \(lastFailure)"

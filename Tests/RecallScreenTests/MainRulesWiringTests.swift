@@ -45,7 +45,7 @@ private func surveyed(
         windows: [window],
         exclusions: .defaults,
         ownProcessID: 1,
-        browserURLs: [2: "https://example.com"]
+        browserReads: BrowserWindowReads(addresses: [2: "https://example.com"])
     )
     #expect(plan.exceptedWindowIDs == [2])
 }
@@ -80,7 +80,7 @@ private func surveyed(
         windows: [window],
         exclusions: .defaults,
         ownProcessID: 1,
-        browserURLs: vault
+        browserReads: BrowserWindowReads(addresses: vault)
     )
     #expect(plan.exceptedWindowIDs == [5])
 }

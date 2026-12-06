@@ -36,7 +36,7 @@ extension FrameRecorder {
         let current = captureCount
         let (frames, continuation) = AsyncStream.makeStream(
             of: CheckedFrame.self,
-            bufferingPolicy: .bufferingNewest(2)
+            bufferingPolicy: .bufferingNewest(FrameRecorder.frameBuffer)
         )
         let settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,

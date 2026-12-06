@@ -19,7 +19,13 @@ public enum ScreenPrivacy {
         if BrowserURLReader.isBrowser(bundleID: bundleID) && url == nil {
             return .browserURLUnavailable
         }
-        return nil
+        return isAlwaysPrivate(bundleID: bundleID) ? .privateWindow : nil
+    }
+
+    public static let alwaysPrivateBundleIDs: Set<String> = ["org.torproject.torbrowser"]
+
+    public static func isAlwaysPrivate(bundleID: String) -> Bool {
+        alwaysPrivateBundleIDs.contains { $0.caseInsensitiveCompare(bundleID) == .orderedSame }
     }
 }
 

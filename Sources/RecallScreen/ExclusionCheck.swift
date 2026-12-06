@@ -96,7 +96,7 @@ public enum ExclusionCheck {
         let browsers = Set(
             apps.filter { BrowserURLReader.isBrowser(bundleID: $0.bundleID) }.map(\.processID)
         )
-        let urls = BrowserWindowAddresses().read(windows: windows, browserPIDs: browsers)
+        let reads = BrowserWindowAddresses().reads(windows: windows, browserPIDs: browsers)
         let plans = Self.plans(
             apps: apps,
             windows: windows,
@@ -104,7 +104,7 @@ public enum ExclusionCheck {
             ownProcessID: ownProcessID,
             windowID: window.windowID,
             ownerBundleID: ownerBundleID,
-            browserURLs: urls
+            browserReads: reads
         )
         let siblings = Self.sameBundle(as: ownerBundleID, in: apps, besides: ownProcessID)
         let configuration = SCStreamConfiguration()
@@ -155,7 +155,7 @@ public enum ExclusionCheck {
         ownProcessID: Int32,
         windowID: UInt32,
         ownerBundleID: String,
-        browserURLs: [UInt32: String]
+        browserReads: BrowserWindowReads
     ) -> [Route: CaptureFilterPlan] {
         let keepEveryProcess: Int32 = -1
         var plans: [Route: CaptureFilterPlan] = [:]
@@ -167,7 +167,7 @@ public enum ExclusionCheck {
                 windows: windows,
                 exclusions: listed,
                 ownProcessID: keepEveryProcess,
-                browserURLs: browserURLs
+                browserReads: browserReads
             )
             plans[.excludedApp] = excluded
             var doubled = excluded
@@ -179,14 +179,14 @@ public enum ExclusionCheck {
             windows: windows,
             exclusions: exclusions,
             ownProcessID: keepEveryProcess,
-            browserURLs: browserURLs
+            browserReads: browserReads
         )
         plans[.ownProcessOnly] = CaptureFilterPlan.make(
             apps: apps,
             windows: windows,
             exclusions: exclusions,
             ownProcessID: ownProcessID,
-            browserURLs: browserURLs
+            browserReads: browserReads
         )
         return plans
     }

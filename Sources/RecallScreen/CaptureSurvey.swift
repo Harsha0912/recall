@@ -19,10 +19,10 @@ struct CaptureSurvey: Sendable {
                 .filter { BrowserURLReader.isBrowser(bundleID: $0.bundleIdentifier) }
                 .map(\.processID)
         )
-        let urls = addresses.read(windows: content.screenWindows(), browserPIDs: browsers)
+        let reads = addresses.reads(windows: content.screenWindows(), browserPIDs: browsers)
         return content.capturePlan(
             exclusions: exclusions,
-            browserURLs: urls,
+            browserReads: reads,
             ownProcessID: ownProcessID,
             ownBundleID: ownBundleID
         )
