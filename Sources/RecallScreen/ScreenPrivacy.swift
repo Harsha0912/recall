@@ -32,18 +32,76 @@ public enum ScreenPrivacy {
     }
 }
 
-public protocol FrontWindowCheck: Sendable {
-    func blockingReason() -> ExclusionReason?
-    func frontAppName() -> String?
+public struct FrontWindowBlock: Equatable, Sendable {
+    public var reason: ExclusionReason
+    public var app: String?
+
+    public init(reason: ExclusionReason, app: String?) {
+        self.reason = reason
+        self.app = app
+    }
 }
 
-extension FrontWindowCheck {
-    public func frontAppName() -> String? { nil }
+public protocol FrontWindowCheck: Sendable {
+    func block(for frame: ScreenFrame) -> FrontWindowBlock?
 }
 
 public struct NoFrontWindowCheck: FrontWindowCheck {
     public init() {}
-    public func blockingReason() -> ExclusionReason? { nil }
+    public func block(for frame: ScreenFrame) -> FrontWindowBlock? { nil }
+}
+
+struct FrontApp: Equatable, Sendable {
+    var processID: Int32
+    var bundleID: String
+    var name: String?
+    var isBrowser: Bool
+}
+
+struct FrontWindowRead: Equatable, Sendable {
+    var title: String
+    var url: String?
+}
+
+enum FrontWindowJudge {
+    static func frontWindow(in windows: [OnScreenWindow], ownProcessID: Int32) -> OnScreenWindow? {
+        windows.first { window in
+            window.layer == 0 && window.processID != ownProcessID
+                && window.frame.width >= ScreenWindow.normalMinimumSide
+                && window.frame.height >= ScreenWindow.normalMinimumSide
+        }
+    }
+
+    static func block(
+        windows: [OnScreenWindow],
+        ownProcessID: Int32,
+        filter: FilterInEffect?,
+        exclusions: ExclusionList,
+        app: (Int32) -> FrontApp?,
+        read: (FrontApp, OnScreenWindow) -> FrontWindowRead?
+    ) -> FrontWindowBlock? {
+        guard let front = frontWindow(in: windows, ownProcessID: ownProcessID),
+            filter?.hides(windowID: front.windowID, processID: front.processID) != true,
+            let owner = app(front.processID)
+        else { return nil }
+        let block = { (reason: ExclusionReason) in FrontWindowBlock(reason: reason, app: owner.name)
+        }
+        if let reason = exclusions.exclusionReason(
+            bundleID: owner.bundleID,
+            windowTitle: "",
+            url: nil
+        ) {
+            return block(reason)
+        }
+        let seen = read(owner, front)
+        return ScreenPrivacy.reason(
+            bundleID: owner.bundleID,
+            windowTitle: seen?.title ?? front.title,
+            url: seen?.url,
+            exclusions: exclusions,
+            isBrowser: owner.isBrowser
+        ).map(block)
+    }
 }
 
 public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
@@ -55,45 +113,48 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
         self.urlReader = urlReader
     }
 
-    public func frontAppName() -> String? {
-        NSWorkspace.shared.frontmostApplication?.localizedName
+    public func block(for frame: ScreenFrame) -> FrontWindowBlock? {
+        FrontWindowJudge.block(
+            windows: OnScreenWindow.all(),
+            ownProcessID: ProcessInfo.processInfo.processIdentifier,
+            filter: frame.filter,
+            exclusions: exclusions,
+            app: Self.app(processID:),
+            read: read(_:window:)
+        )
     }
 
-    public func blockingReason() -> ExclusionReason? {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-            let bundleID = app.bundleIdentifier
-        else {
-            return nil
-        }
-        if let reason = exclusions.exclusionReason(
+    static func app(processID: Int32) -> FrontApp? {
+        guard let running = NSRunningApplication(processIdentifier: processID),
+            let bundleID = running.bundleIdentifier
+        else { return nil }
+        return FrontApp(
+            processID: processID,
             bundleID: bundleID,
-            windowTitle: "",
-            url: nil
-        ) {
-            return reason
-        }
-        var title = ""
-        var url: String?
-        let isBrowser = BrowserDetection.shared.isBrowser(
-            bundleID: bundleID,
-            bundleURL: app.bundleURL
+            name: running.localizedName,
+            isBrowser: BrowserDetection.shared.isBrowser(
+                bundleID: bundleID,
+                bundleURL: running.bundleURL
+            )
         )
-        if AccessibilityReader.isTrusted {
-            let appElement = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetMessagingTimeout(appElement, AccessibilityReader.messagingTimeout)
-            if let window = AXElementNode(element: appElement).node(kAXFocusedWindowAttribute) {
-                title = window.title ?? ""
-                if isBrowser {
-                    url = urlReader.url(in: window)
-                }
-            }
-        }
-        return ScreenPrivacy.reason(
-            bundleID: bundleID,
-            windowTitle: title,
-            url: url,
-            exclusions: exclusions,
-            isBrowser: isBrowser
+    }
+
+    func read(_ app: FrontApp, window: OnScreenWindow) -> FrontWindowRead? {
+        guard AccessibilityReader.isTrusted else { return nil }
+        let appElement = AXUIElementCreateApplication(app.processID)
+        AXUIElementSetMessagingTimeout(appElement, AccessibilityReader.messagingTimeout)
+        let root = AXElementNode(element: appElement)
+        let focused = root.node(kAXFocusedWindowAttribute).map { [$0] } ?? []
+        let candidates = focused + root.nodes(kAXWindowsAttribute)
+        guard
+            let match = candidates.first(where: { candidate in
+                candidate.frame.map { BrowserWindowAddresses.isSamePlace($0, window.frame) }
+                    ?? false
+            })
+        else { return nil }
+        return FrontWindowRead(
+            title: match.title ?? "",
+            url: app.isBrowser ? urlReader.url(in: match) : nil
         )
     }
 }

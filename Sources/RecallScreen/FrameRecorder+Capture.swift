@@ -52,12 +52,12 @@ extension FrameRecorder {
             try await source.start(
                 settings: settings,
                 onFrame: { frame in
-                    let reason = frontWindow.blockingReason()
+                    let block = frontWindow.block(for: frame)
                     inbox.put(
                         CheckedFrame(
                             frame: frame,
-                            blockedBy: reason,
-                            blockedApp: reason == nil ? nil : frontWindow.frontAppName()
+                            blockedBy: block?.reason,
+                            blockedApp: block?.app
                         )
                     )
                 },

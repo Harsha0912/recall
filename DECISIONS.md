@@ -1525,3 +1525,9 @@ Three changes:
 Helper processes come and go every few seconds, and each one changed the plan's app list, so each survey updated the stream filter with the gate closed. Every frame refused in that time asked for another survey, which usually found another app list.
 
 `CaptureFilterPlan.streamChange(from:)` now sorts a new plan into three kinds against the plan the stream is on. It tightens when a window is newly left out or an included app becomes left out. It widens when an app is added or a window is let in. Otherwise the stream filter is already right, for example when an app quit. Only a tightening update closes the gate, drops held frames on failure and waits 2 seconds. A widening update gives the gate the new plan first, then updates the stream with the gate open, since a wider filter cannot show anything the survey left out. A plan whose stream filter matches what is shown only goes to the gate. A frame refused because the filter is changing no longer asks for a survey. Only a window the plan has not judged does.
+
+### The front window check judges the window that is in front
+
+The recorder asked the frontmost app for its focused window. With a system dialog up, macOS can still report the browser behind it as frontmost, and its focused window was the private one, so frames stopped although the filter already left that window out.
+
+The check now takes the first normal window, layer 0 and at least 100 points on each side, from the on-screen window list, which is ordered front to back, and skips Recall's own windows. It judges that window's app, and reads the Accessibility window at the same place. If the filter the frame was captured with already leaves that window or its app out, the frame passes. Each held frame carries that filter.
