@@ -46,6 +46,7 @@ extension FrameRecorder {
             exclusions: context.config.exclusions
         )
         let frontWindow = self.frontWindow
+        let isAway = self.isAway
         do {
             try await source.start(
                 settings: settings,
@@ -55,7 +56,8 @@ extension FrameRecorder {
                         CheckedFrame(
                             frame: frame,
                             blockedBy: reason,
-                            blockedApp: reason == nil ? nil : frontWindow.frontAppName()
+                            blockedApp: reason == nil ? nil : frontWindow.frontAppName(),
+                            capturedWhileAway: isAway()
                         )
                     )
                 },
@@ -132,4 +134,5 @@ struct CheckedFrame: Sendable {
     var frame: ScreenFrame
     var blockedBy: ExclusionReason?
     var blockedApp: String?
+    var capturedWhileAway = false
 }

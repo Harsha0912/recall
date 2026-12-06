@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import RecallStorage
 import Security
 
@@ -19,15 +20,17 @@ public struct KeychainKeyStore: KeyStore, Sendable {
     public static let defaultAccount = KeyName.database.rawValue
 
     public let service: String
+    public let allowsInteraction: Bool
     let calls: KeychainCalls
 
-    public init(service: String = defaultService) {
-        self.init(service: service, calls: .system)
+    public init(service: String = defaultService, allowsInteraction: Bool = true) {
+        self.init(service: service, calls: .system, allowsInteraction: allowsInteraction)
     }
 
-    init(service: String, calls: KeychainCalls) {
+    init(service: String, calls: KeychainCalls, allowsInteraction: Bool = true) {
         self.service = service
         self.calls = calls
+        self.allowsInteraction = allowsInteraction
     }
 
     public func readKey(named name: KeyName) throws -> Data? {
@@ -79,10 +82,16 @@ public struct KeychainKeyStore: KeyStore, Sendable {
     }
 
     private func baseQuery(_ name: KeyName) -> [CFString: Any] {
-        [
+        var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: name.rawValue,
         ]
+        if !allowsInteraction {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext] = context
+        }
+        return query
     }
 }

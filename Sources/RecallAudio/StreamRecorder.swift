@@ -13,6 +13,7 @@ actor StreamRecorder {
     private let input: any AudioInput
     private let saver: AudioSegmentSaver
     private let timing: RetryTiming
+    private let isAway: @Sendable () -> Bool
     private var chunker: AudioChunker
     private var queue: ChunkQueue?
 
@@ -34,13 +35,15 @@ actor StreamRecorder {
         input: any AudioInput,
         saver: AudioSegmentSaver,
         chunker: AudioChunker,
-        timing: RetryTiming
+        timing: RetryTiming,
+        isAway: @escaping @Sendable () -> Bool
     ) {
         self.stream = chunker.stream
         self.input = input
         self.saver = saver
         self.chunker = chunker
         self.timing = timing
+        self.isAway = isAway
     }
 
     func turnOn(sendingTo queue: ChunkQueue) async {
@@ -100,9 +103,13 @@ actor StreamRecorder {
         session += 1
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
+        let isAway = self.isAway
         do {
             try await input.start(
-                onSamples: { continuation.yield($0) },
+                onSamples: { piece in
+                    guard !isAway() else { return }
+                    continuation.yield(piece)
+                },
                 onStop: { [weak self] reason in
                     Task { await self?.inputStopped(reason, session: current) }
                 }

@@ -5,6 +5,10 @@ extension FrameRecorder {
         let frame = checked.frame
         counts.seen += 1
         guard frame.capturedAt > discardedUntil else { return }
+        if checked.capturedWhileAway || isAway() {
+            counts.droppedWhileAway += 1
+            return
+        }
         if checked.blockedBy != nil {
             counts.droppedForPrivacy += 1
             privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt)
@@ -87,6 +91,7 @@ public struct FrameCounts: Equatable, Sendable {
     public var seen = 0
     public var kept = 0
     public var droppedForPrivacy = 0
+    public var droppedWhileAway = 0
     public var segmentsSaved = 0
     public var bytesWritten = 0
     public var skippedUnchanged = 0

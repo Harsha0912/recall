@@ -16,14 +16,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
+    lazy var lifecycleCoordinator = LifecycleCoordinator(
+        gate: awayGate,
+        control: controller.control,
+        lockCheckStore: FileLockCheckStore(dataDirectory: dataDirectory),
+        builds: MacOSBuild()
+    )
+    let sessionWatcher = SessionWatcher()
     var context: CaptureContext?
-    var sources: LiveSources?
-    var lifecycle: Task<Void, Never>?
+    var sources: LiveSources? { lifecycleCoordinator.sources }
     var retention = RetentionSchedule()
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
     private var controlObservation: RecordingObservation?
-    private var sessionWatcher: SessionWatcher?
     private var housekeeping: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusWriter.write(controller.state)
         showOnboardingIfNeeded()
         watchControlFile()
-        sessionWatcher = makeSessionWatcher()
+        attachLifecycle()
         startHousekeeping()
         start()
     }
@@ -50,13 +55,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         housekeeping?.invalidate()
-        sessionWatcher?.stop()
+        lifecycleCoordinator.detach()
         controlObservation?.cancel()
         guard sources != nil else { return .terminateNow }
-        queueLifecycle { await $0.stop() }
-        let last = lifecycle
+        lifecycleCoordinator.stopSources()
+        let coordinator = lifecycleCoordinator
         Task {
-            await last?.value
+            await coordinator.idle()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -68,15 +73,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)
-                let context = try await Task.detached { try CaptureContext.live(config: config) }
-                    .value
+                let context = try await openContext(config: config)
                 let live = try makeSources(context: context)
                 self.context = context
-                sources = live
+                lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
+                lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
                 controller.update { $0.isDatabaseOpen = true }
-                queueLifecycle { [control = controller.control] in await $0.start(control: control)
-                }
+                lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 runRetentionIfDue()
             } catch {
@@ -86,13 +90,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func openContext(config: RecallConfig) async throws -> CaptureContext {
+        let retry = StartupRetry()
+        let context = try await retry.run(
+            onRetry: { [weak self] attempt, delay, error in
+                await self?.startupWaits(attempt: attempt, delay: delay, error: error)
+            },
+            onGiveUp: { [weak self] _ in
+                await self?.lifecycleCoordinator.setNote(nil)
+            },
+            { interactive in
+                try await Task.detached {
+                    try CaptureContext.live(config: config, interactive: interactive)
+                }.value
+            }
+        )
+        lifecycleCoordinator.setNote(nil)
+        return context
+    }
+
+    private func startupWaits(attempt: Int, delay: TimeInterval, error: any Error) {
+        let note =
+            "the Keychain is not ready yet (\(error)), try \(attempt) of "
+            + "\(StartupRetry().delays.count), trying again in \(Int(delay)) s"
+        logger.log("\(note, privacy: .public)")
+        lifecycleCoordinator.setNote(note)
+    }
+
     func queueLifecycle(_ work: @escaping @Sendable (LiveSources) async -> Void) {
-        guard let sources else { return }
-        let previous = lifecycle
-        lifecycle = Task {
-            await previous?.value
-            await work(sources)
-        }
+        lifecycleCoordinator.enqueue(work)
     }
 
     func handle(_ report: ScreenTextSource.Report) {
@@ -131,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     "control.json changed: paused \(state.paused), call mode \(state.callMode)"
                 )
                 self?.controller.controlChanged(state)
+                self?.followSimulation(state)
                 self?.refreshSourceLines()
             }
         }
