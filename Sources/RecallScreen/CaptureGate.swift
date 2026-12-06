@@ -6,6 +6,7 @@ final class CaptureGate: @unchecked Sendable {
     private let lock = NSLock()
     private var plan: CaptureFilterPlan?
     private var isUpdating = false
+    private var resets = 0
     private var exclusions: ExclusionList
     private let listWindows: @Sendable () -> [OnScreenWindow]
 
@@ -21,8 +22,15 @@ final class CaptureGate: @unchecked Sendable {
         lock.withLock { isUpdating = true }
     }
 
-    func filterApplied(_ plan: CaptureFilterPlan, exclusions: ExclusionList) {
+    var generation: Int { lock.withLock { resets } }
+
+    func filterApplied(
+        _ plan: CaptureFilterPlan,
+        exclusions: ExclusionList,
+        generation: Int? = nil
+    ) {
         lock.withLock {
+            guard generation == nil || generation == resets else { return }
             self.plan = plan
             self.exclusions = exclusions
             isUpdating = false
@@ -31,6 +39,7 @@ final class CaptureGate: @unchecked Sendable {
 
     func reset() {
         lock.withLock {
+            resets += 1
             plan = nil
             isUpdating = false
         }
