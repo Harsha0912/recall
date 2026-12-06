@@ -23,12 +23,16 @@ public protocol BrowserWatchHost: Sendable {
 }
 
 public struct LiveBrowserWatchHost: BrowserWatchHost {
-    public init() {}
+    let detection: BrowserDetection
+
+    public init(detection: BrowserDetection = .shared) {
+        self.detection = detection
+    }
 
     public var isTrusted: Bool { AccessibilityReader.isTrusted }
 
     public func runningBrowsers() -> [Int32] {
-        NSWorkspace.shared.runningApplications.compactMap(Self.browserProcessID)
+        NSWorkspace.shared.runningApplications.compactMap(browserProcessID)
     }
 
     public func observeBrowsers(
@@ -36,19 +40,20 @@ public struct LiveBrowserWatchHost: BrowserWatchHost {
         quit: @escaping @Sendable (Int32) -> Void
     ) -> any BrowserWatchToken {
         let center = NSWorkspace.shared.notificationCenter
+        let host = self
         let launch = center.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
             object: nil,
             queue: nil
         ) { note in
-            if let processID = Self.browserProcessID(in: note) { launched(processID) }
+            if let processID = host.browserProcessID(in: note) { launched(processID) }
         }
         let termination = center.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: nil,
             queue: nil
         ) { note in
-            if let processID = Self.browserProcessID(in: note) { quit(processID) }
+            if let processID = host.browserProcessID(in: note) { quit(processID) }
         }
         return NotificationToken(observers: [launch, termination])
     }
@@ -86,15 +91,20 @@ public struct LiveBrowserWatchHost: BrowserWatchHost {
         return WorkItemToken(item: item)
     }
 
-    private static func browserProcessID(in note: Notification) -> Int32? {
+    private func browserProcessID(in note: Notification) -> Int32? {
         (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
             .flatMap(browserProcessID)
     }
 
-    private static func browserProcessID(_ app: NSRunningApplication) -> Int32? {
-        guard let bundleID = app.bundleIdentifier, BrowserURLReader.isBrowser(bundleID: bundleID)
+    private func browserProcessID(_ app: NSRunningApplication) -> Int32? {
+        guard let bundleID = app.bundleIdentifier,
+            watches(bundleID: bundleID, bundleURL: app.bundleURL)
         else { return nil }
         return app.processIdentifier
+    }
+
+    func watches(bundleID: String, bundleURL: URL?) -> Bool {
+        detection.isBrowser(bundleID: bundleID, bundleURL: bundleURL)
     }
 }
 

@@ -7,7 +7,8 @@ public enum ScreenPrivacy {
         bundleID: String,
         windowTitle: String,
         url: String?,
-        exclusions: ExclusionList
+        exclusions: ExclusionList,
+        isBrowser: Bool? = nil
     ) -> ExclusionReason? {
         if let reason = exclusions.exclusionReason(
             bundleID: bundleID,
@@ -16,13 +17,15 @@ public enum ScreenPrivacy {
         ) {
             return reason
         }
-        if BrowserURLReader.isBrowser(bundleID: bundleID) && url == nil {
+        if isBrowser ?? BrowserDetection.isListed(bundleID: bundleID), url == nil {
             return .browserURLUnavailable
         }
         return isAlwaysPrivate(bundleID: bundleID) ? .privateWindow : nil
     }
 
-    public static let alwaysPrivateBundleIDs: Set<String> = ["org.torproject.torbrowser"]
+    public static let alwaysPrivateBundleIDs: Set<String> = [
+        "org.torproject.torbrowser", "net.mullvad.mullvadbrowser",
+    ]
 
     public static func isAlwaysPrivate(bundleID: String) -> Bool {
         alwaysPrivateBundleIDs.contains { $0.caseInsensitiveCompare(bundleID) == .orderedSame }
@@ -71,12 +74,16 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
         }
         var title = ""
         var url: String?
+        let isBrowser = BrowserDetection.shared.isBrowser(
+            bundleID: bundleID,
+            bundleURL: app.bundleURL
+        )
         if AccessibilityReader.isTrusted {
             let appElement = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(appElement, AccessibilityReader.messagingTimeout)
             if let window = AXElementNode(element: appElement).node(kAXFocusedWindowAttribute) {
                 title = window.title ?? ""
-                if BrowserURLReader.isBrowser(bundleID: bundleID) {
+                if isBrowser {
                     url = urlReader.url(in: window)
                 }
             }
@@ -85,7 +92,8 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             bundleID: bundleID,
             windowTitle: title,
             url: url,
-            exclusions: exclusions
+            exclusions: exclusions,
+            isBrowser: isBrowser
         )
     }
 }

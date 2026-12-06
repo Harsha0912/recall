@@ -6,7 +6,11 @@ struct BrowserWindowAddresses: Sendable {
     var urlReader = BrowserURLReader()
     var budget: Duration = .milliseconds(1_500)
 
-    func reads(windows: [ScreenWindow], browserPIDs: Set<Int32>) -> BrowserWindowReads {
+    func reads(
+        windows: [ScreenWindow],
+        browserPIDs: Set<Int32>,
+        deadline: ContinuousClock.Instant? = nil
+    ) -> BrowserWindowReads {
         let browserWindows = windows.filter { browserPIDs.contains($0.processID) }
         guard AccessibilityReader.isTrusted else {
             return BrowserWindowReads(
@@ -14,7 +18,7 @@ struct BrowserWindowAddresses: Sendable {
                 trusted: false
             )
         }
-        let deadline = ContinuousClock.now + budget
+        let deadline = deadline ?? ContinuousClock.now + budget
         return Self.reads(
             windows: browserWindows,
             inTime: { ContinuousClock.now < deadline },
@@ -98,13 +102,14 @@ struct BrowserWindowAddresses: Sendable {
         {
             return (.unreadable, facts)
         }
-        let matching =
-            isAlone
-            ? samePlace
-            : samePlace.filter {
-                Self.titleMatches(accessibility: $0.title, windowList: window.title)
-            }
-        guard !matching.isEmpty else { return (nil, facts) }
+        let matching = samePlace.filter {
+            Self.titleMatches(accessibility: $0.title, windowList: window.title)
+        }
+        guard !matching.isEmpty else {
+            guard isAlone else { return (nil, facts) }
+            facts.accessibilityTitles = samePlace.map { $0.title ?? "" }
+            return (.unreadable, facts)
+        }
         facts.accessibilityTitles = matching.map { $0.title ?? "" }
         let titleTwins = placeTwins.filter { twin in
             matching.contains {
@@ -258,7 +263,7 @@ struct AXBrowserWindow: WindowAddressSource {
         return value as? Bool
     }
 
-    private static func title(of element: AXUIElement) -> String? {
+    static func title(of element: AXUIElement) -> String? {
         var value: CFTypeRef?
         guard
             AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value)
@@ -267,7 +272,7 @@ struct AXBrowserWindow: WindowAddressSource {
         return value as? String
     }
 
-    private static func frame(of element: AXUIElement) -> CGRect? {
+    static func frame(of element: AXUIElement) -> CGRect? {
         var origin = CGPoint.zero
         var size = CGSize.zero
         guard let position = axValue(element, kAXPositionAttribute),

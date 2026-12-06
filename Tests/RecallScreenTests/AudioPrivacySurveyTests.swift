@@ -22,7 +22,12 @@ private func privacy(
     return AudioPrivacySurvey.privacy(
         apps: apps,
         windows: windows,
-        reads: BrowserWindowReads(addresses: urls, unreadable: unreadable, trusted: trusted),
+        reads: BrowserWindowReads(
+            addresses: urls,
+            unreadable: unreadable,
+            trusted: trusted,
+            accessibilityTitles: urls.mapValues { _ in ["Page - Google Chrome"] }
+        ),
         exclusions: exclusions
     )
 }

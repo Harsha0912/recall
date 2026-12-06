@@ -4,8 +4,10 @@ import Testing
 
 @testable import RecallScreen
 
-private func at(_ seconds: TimeInterval) -> Date {
-    Date(timeIntervalSince1970: 1_800_000_000 + seconds)
+private let start = ContinuousClock.now
+
+private func at(_ seconds: TimeInterval) -> ContinuousClock.Instant {
+    start + .milliseconds(Int((seconds * 1_000).rounded()))
 }
 
 private func hold(_ times: [TimeInterval], maxItems: Int = 100) -> FrameHold<TimeInterval> {

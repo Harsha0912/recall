@@ -9,8 +9,15 @@ final class HeldFrames: @unchecked Sendable {
     private var hold: FrameHold<ScreenFrame>
 
     init(maxFramesPerSecond: Double, displays: Int = 1) {
-        let perDisplay = Int((Self.longestHold * maxFramesPerSecond).rounded(.up)) + 1
-        hold = FrameHold(maxItems: perDisplay * max(1, displays), maxBytes: Self.maxBytes)
+        hold = FrameHold(
+            maxItems: Self.capacity(maxFramesPerSecond: maxFramesPerSecond, displays: displays),
+            maxBytes: Self.maxBytes
+        )
+    }
+
+    static func capacity(maxFramesPerSecond: Double, displays: Int) -> Int {
+        let perDisplay = Int((longestHold * maxFramesPerSecond).rounded(.up)) + 1
+        return perDisplay * max(1, displays)
     }
 
     var dropped: Int { lock.withLock { hold.dropped } }
@@ -20,17 +27,22 @@ final class HeldFrames: @unchecked Sendable {
         let held = ScreenFrame(
             pixelBuffer: copy,
             capturedAt: frame.capturedAt,
-            displayID: frame.displayID
+            displayID: frame.displayID,
+            heldAt: frame.heldAt
         )
         let bytes = CVPixelBufferGetDataSize(copy)
-        lock.withLock { hold.add(held, capturedAt: frame.capturedAt, bytes: bytes) }
+        lock.withLock { hold.add(held, capturedAt: frame.heldAt, bytes: bytes) }
     }
 
-    func windowAppeared(at time: Date) {
+    func windowAppeared(at time: ContinuousClock.Instant) {
         lock.withLock { hold.windowAppeared(at: time) }
     }
 
-    func surveyFinished(startedAt: Date, appliedAt: Date?, tightened: Bool) -> [ScreenFrame] {
+    func surveyFinished(
+        startedAt: ContinuousClock.Instant,
+        appliedAt: ContinuousClock.Instant?,
+        tightened: Bool
+    ) -> [ScreenFrame] {
         lock.withLock {
             hold.surveyFinished(startedAt: startedAt, appliedAt: appliedAt, tightened: tightened)
         }

@@ -34,11 +34,18 @@ public struct ScreenFrame: @unchecked Sendable {
     public var pixelBuffer: CVPixelBuffer
     public var capturedAt: Date
     public var displayID: UInt32
+    public var heldAt: ContinuousClock.Instant
 
-    public init(pixelBuffer: CVPixelBuffer, capturedAt: Date, displayID: UInt32) {
+    public init(
+        pixelBuffer: CVPixelBuffer,
+        capturedAt: Date,
+        displayID: UInt32,
+        heldAt: ContinuousClock.Instant = .now
+    ) {
         self.pixelBuffer = pixelBuffer
         self.capturedAt = capturedAt
         self.displayID = displayID
+        self.heldAt = heldAt
     }
 
     public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }

@@ -34,9 +34,11 @@ extension FrameRecorder {
         keeper.reset()
         captureCount += 1
         let current = captureCount
-        let (frames, continuation) = AsyncStream.makeStream(
-            of: CheckedFrame.self,
-            bufferingPolicy: .bufferingNewest(FrameRecorder.frameBuffer)
+        let inbox = FrameInbox(
+            capacity: FrameInbox.capacity(
+                maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
+                displays: FrameInbox.activeDisplays()
+            )
         )
         let settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
@@ -50,7 +52,7 @@ extension FrameRecorder {
                 settings: settings,
                 onFrame: { frame in
                     let reason = frontWindow.blockingReason()
-                    continuation.yield(
+                    inbox.put(
                         CheckedFrame(
                             frame: frame,
                             blockedBy: reason,
@@ -64,15 +66,15 @@ extension FrameRecorder {
                 }
             )
         } catch {
-            continuation.finish()
+            inbox.finish()
             scheduleRestart(because: "\(error)")
             return
         }
         problem = nil
         capturing = true
-        self.continuation = continuation
+        self.inbox = inbox
         consumer = Task {
-            for await frame in frames {
+            for await frame in inbox.frames {
                 await self.handle(frame)
             }
         }
@@ -82,8 +84,9 @@ extension FrameRecorder {
         capturing = false
         privacySkip.allowed()
         await source.stop()
-        continuation?.finish()
-        continuation = nil
+        inbox?.finish()
+        droppedBehind += inbox?.dropped ?? 0
+        inbox = nil
         await consumer?.value
         consumer = nil
         if keepOpenSegments {
