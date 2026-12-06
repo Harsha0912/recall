@@ -165,6 +165,9 @@ fi
 
 simulate display-sleep
 expect "after display sleep" lifecycle.subsystems.capture "away (display asleep)"
+expect "after display sleep" lifecycle.subsystems.video "away (display asleep)"
+expect "after display sleep" lifecycle.subsystems.audio "mic on*"
+expect "after display sleep" lifecycle.subsystems.indexer running
 simulate display-wake
 expect_awake "after display wake"
 
