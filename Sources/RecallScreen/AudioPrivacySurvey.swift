@@ -84,7 +84,7 @@ public enum AudioDoubt: Hashable, Sendable, Comparable {
 public enum AudioPrivacySurvey {
     public static func current(
         exclusions: ExclusionList,
-        memory: BrowserAddressMemory? = nil
+        memory: WindowRecords? = nil
     ) async -> AudioPrivacy {
         guard CGPreflightScreenCaptureAccess(),
             let content = try? await SCShareableContent.everything()

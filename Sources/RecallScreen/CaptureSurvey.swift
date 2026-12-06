@@ -5,6 +5,7 @@ import ScreenCaptureKit
 struct CaptureSurvey: Sendable {
     var exclusions: ExclusionList
     var addresses = BrowserWindowAddresses()
+    var records = WindowRecords()
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     var ownBundleID: String? = Bundle.main.bundleIdentifier
 
@@ -17,13 +18,18 @@ struct CaptureSurvey: Sendable {
         let apps = content.screenApps()
         let windows = content.screenWindows()
         let deadline = ContinuousClock.now + addresses.budget
-        let titleReads = WindowTitleReads.live(
+        let titleReads = WindowTitleReads.recorded(
             windows: windows,
             processIDs: titledProcessIDs(apps: apps),
+            records: records,
             deadline: min(deadline, ContinuousClock.now + WindowTitleReads.budget)
         )
-        let browsers = Set(apps.filter(\.isBrowser).map(\.processID))
-        let reads = addresses.reads(windows: windows, browserPIDs: browsers, deadline: deadline)
+        let reads = addresses.recordedReads(
+            windows: windows,
+            browserPIDs: Set(apps.filter(\.isBrowser).map(\.processID)),
+            records: records,
+            deadline: deadline
+        )
         return CaptureFilterPlan.make(
             apps: apps,
             windows: windows,

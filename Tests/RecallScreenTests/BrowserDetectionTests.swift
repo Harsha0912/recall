@@ -167,7 +167,7 @@ private func plan(
         inTime: { true },
         candidates: { _ in browserCandidates }
     )
-    let titleReads = WindowTitleReads.reads(
+    let titleReads = WindowRecords().titleReads(
         windows: windows,
         processIDs: Set(apps.filter { !$0.isBrowser }.map(\.processID)),
         inTime: { true },
@@ -294,7 +294,7 @@ private func plan(
         ScreenWindow(windowID: 10, processID: 34, title: "Off", frame: front, isOnScreen: false),
     ]
     let asked = Counter()
-    let reads = WindowTitleReads.reads(
+    let reads = WindowRecords().titleReads(
         windows: windows,
         processIDs: [34, 35],
         inTime: { asked.count == 0 },

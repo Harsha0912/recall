@@ -136,7 +136,7 @@ private func planned(
 }
 
 @Test func aWindowNotOnScreenIsLeftOutEvenWithARememberedAddress() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     var window = ScreenWindow(windowID: 8, processID: 12, title: "Docs", frame: front)
     _ = memory.recall(
         BrowserWindowReads(
@@ -155,7 +155,7 @@ private func planned(
 }
 
 @Test func aRememberedPrivateWindowStaysPrivateOnAnotherSpace() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     var window = ScreenWindow(windowID: 9, processID: 12, title: "Plain page", frame: front)
     _ = memory.recall(
         BrowserWindowReads(
@@ -171,7 +171,7 @@ private func planned(
 }
 
 @Test func anAddressReadWithoutAnAccessibilityTitleIsNotRemembered() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     var window = ScreenWindow(windowID: 10, processID: 12, title: "Plain page", frame: front)
     _ = memory.recall(
         BrowserWindowReads(addresses: [10: "http://plain.example.com/"]),
