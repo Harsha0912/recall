@@ -15,7 +15,6 @@ enum EmbeddingText {
         let pieces = blocks.split(moment.text)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-            .prefix(maxChunks)
         guard !pieces.isEmpty else { return [header] }
         return pieces.map { header + "\n" + $0 }
     }
@@ -23,8 +22,6 @@ enum EmbeddingText {
     static func chunks(of record: TranscriptRecord, maxCharacters: Int) -> [String] {
         chunker(maxCharacters: maxCharacters).chunks(of: record.text)
     }
-
-    static let maxChunks = 16
 
     private static func chunker(maxCharacters: Int) -> TextChunker {
         TextChunker(maxCharacters: maxCharacters, overlap: min(200, maxCharacters / 4))
