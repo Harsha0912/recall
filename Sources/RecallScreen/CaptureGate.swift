@@ -60,6 +60,10 @@ final class CaptureGate: @unchecked Sendable {
                 guard plan.clearedBrowserWindows[window.windowID] == window.title else {
                     return .unjudgedWindow
                 }
+            } else if plan.titleCheckedProcessIDs.contains(window.processID), window.isNormal,
+                plan.clearedWindows[window.windowID] != window.title
+            {
+                return .unjudgedWindow
             } else if exclusions.exclusionReason(
                 bundleID: "",
                 windowTitle: window.title,
@@ -78,6 +82,12 @@ struct OnScreenWindow: Equatable, Sendable {
     var title: String
     var frame: CGRect
     var layer = 0
+
+    var isNormal: Bool {
+        (0...ScreenWindow.floatingLayer).contains(layer)
+            && frame.width >= ScreenWindow.normalMinimumSide
+            && frame.height >= ScreenWindow.normalMinimumSide
+    }
 
     @Sendable static func all() -> [OnScreenWindow] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]

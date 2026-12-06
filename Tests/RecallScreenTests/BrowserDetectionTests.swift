@@ -262,7 +262,7 @@ private func plan(
     #expect(result.exceptedWindowIDs == [3, 4])
 }
 
-@Test func anElectronAppStaysInTheVideoAndIsLeftOutOnlyWhenItsTitleCannotBeRead() {
+@Test func anElectronAppAndAnOrdinaryAppAreLeftOutOnlyWhileTheirTitleIsUnread() {
     let chat = ScreenApp(
         processID: 32,
         bundleID: "com.example.chat",
@@ -277,14 +277,55 @@ private func plan(
     let read = plan(
         apps: [chat, notes],
         windows: windows,
-        titles: [32: [WindowTitle(frame: front, title: "General")]]
+        titles: [
+            32: [WindowTitle(frame: front, title: "General")],
+            33: [WindowTitle(frame: corner, title: "List")],
+        ]
     )
     #expect(read.exceptedWindowIDs.isEmpty)
     #expect(read.browserProcessIDs.isEmpty)
     #expect(read.includedProcessIDs == [32, 33])
+    #expect(read.clearedWindows == [6: "General", 7: "List"])
     let unread = plan(apps: [chat, notes], windows: windows)
-    #expect(unread.exceptedWindowIDs == [6])
-    #expect(unread.videoDoubts == [.unreadWindow(app: "Chat")])
+    #expect(unread.exceptedWindowIDs == [6, 7])
+    #expect(unread.videoDoubts == [.unreadWindow(app: "Chat"), .unreadWindow(app: "Notes")])
+}
+
+@Test func anUnreadWindowOfAnOrdinaryAppIsHeldOutUntilReadThenTrustedUntilItsTitleChanges() {
+    let notes = ScreenApp(processID: 33, bundleID: "com.example.notes", name: "Notes", kind: .other)
+    let menu = ScreenWindow(
+        windowID: 8,
+        processID: 33,
+        title: "",
+        frame: CGRect(x: 0, y: 0, width: 40, height: 20),
+        layer: 101
+    )
+    var list = ScreenWindow(windowID: 7, processID: 33, title: "List", frame: corner)
+    let records = WindowRecords()
+    func survey(_ found: [WindowTitle]?) -> CaptureFilterPlan {
+        CaptureFilterPlan.make(
+            apps: [notes],
+            windows: [list, menu],
+            exclusions: .defaults,
+            ownProcessID: 1,
+            titleReads: records.titleReads(
+                windows: [list, menu],
+                processIDs: [33],
+                inTime: { true },
+                candidates: { _ in found }
+            )
+        )
+    }
+    let unread = survey(nil)
+    #expect(unread.exceptedWindowIDs == [7])
+    #expect(unread.videoDoubts == [.unreadWindow(app: "Notes")])
+    #expect(unread.titleCheckedProcessIDs == [33])
+    let read = survey([WindowTitle(frame: corner, title: "List")])
+    #expect(read.exceptedWindowIDs.isEmpty)
+    #expect(read.clearedWindows == [7: "List"])
+    #expect(survey(nil) == read)
+    list.title = "Payroll"
+    #expect(survey(nil).exceptedWindowIDs == [7])
 }
 
 @Test func titleReadsStopAtTheDeadlineAndSkipWindowsThatAreNotNormal() {

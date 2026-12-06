@@ -66,6 +66,28 @@ private func gate(_ list: WindowList) -> CaptureGate {
     #expect(!gate(list).allowsFrame(onDisplayAt: display))
 }
 
+@Test func aWindowOfAnOrdinaryAppHoldsFramesBackUntilThePlanHasReadItsTitle() {
+    let list = WindowList()
+    var checked = plan()
+    checked.titleCheckedProcessIDs = [10]
+    checked.clearedWindows = [400: "Groceries"]
+    let gate = CaptureGate(exclusions: .defaults, listWindows: { list.get() })
+    gate.filterApplied(checked, exclusions: .defaults)
+    let menu = OnScreenWindow(
+        windowID: 402,
+        processID: 10,
+        title: "",
+        frame: CGRect(x: 0, y: 0, width: 50, height: 50),
+        layer: 101
+    )
+    list.set([OnScreenWindow(windowID: 400, processID: 10, title: "Groceries", frame: place), menu])
+    #expect(gate.allowsFrame(onDisplayAt: display))
+    list.set([OnScreenWindow(windowID: 400, processID: 10, title: "Payroll", frame: place)])
+    #expect(!gate.allowsFrame(onDisplayAt: display))
+    list.set([OnScreenWindow(windowID: 401, processID: 10, title: "Groceries", frame: place)])
+    #expect(!gate.allowsFrame(onDisplayAt: display))
+}
+
 @Test func windowsOnAnotherDisplayDoNotMatter() {
     let list = WindowList()
     list.set([chromeWindow(201, "New Tab", at: place.offsetBy(dx: 1_000, dy: 0))])
