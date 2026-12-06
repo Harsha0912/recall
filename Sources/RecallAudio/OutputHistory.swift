@@ -45,11 +45,6 @@ struct OutputHistory: Sendable {
         readable = true
         lastRead = start
         let seen = Set(processes.map(\.key))
-        if event == .list {
-            unattributed.append(Interval(on: .distantPast, off: end))
-        } else if let previous, seen != live {
-            unattributed.append(Interval(on: previous, off: end))
-        }
         for process in processes {
             known[process.key] = process
             note(process, startedAt: start, finishedAt: end, previous: previous, event: event)
@@ -58,7 +53,27 @@ struct OutputHistory: Sendable {
             if isOpen(gone) { close(gone, at: end) }
             seenOff[gone] = nil
         }
+        if previous != nil || event == .list {
+            noteListChange(seen: seen, since: previous ?? .distantPast, until: end, event: event)
+        }
         live = seen
+    }
+
+    private mutating func noteListChange(
+        seen: Set<AudioProcess.Key>,
+        since: Date,
+        until end: Date,
+        event: AudioOutputEvent?
+    ) {
+        let changed = seen.symmetricDifference(live)
+        let unknownOwner = changed.contains { (known[$0]?.processID ?? 0) <= 1 }
+        if unknownOwner || (changed.isEmpty && event == .list) {
+            unattributed.append(Interval(on: since, off: end))
+            return
+        }
+        for key in changed where !isOpen(key) {
+            intervals[key, default: []].append(Interval(on: since, off: end))
+        }
     }
 
     private mutating func note(

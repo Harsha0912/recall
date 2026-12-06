@@ -494,3 +494,71 @@ private func startedRig(
     let chunks = await rig.finish()
     #expect(louderPieces(in: chunks) == 0)
 }
+
+private func churn(
+    _ rig: SystemAudioRig,
+    watch: FakeOutputWatch,
+    base: [AudioProcess],
+    newcomer: AudioProcess,
+    seconds: Int
+) async {
+    for tenth in 0..<(seconds * 10) {
+        let time = Double(tenth) / 10
+        rig.clock.set(rig.at(time))
+        if tenth % 10 == 5 {
+            watch.set(tenth % 20 == 5 ? base + [newcomer] : base)
+        }
+        rig.source.play([call.processID: callLevel], seconds: 0.1, from: rig.at(time))
+        if tenth % 20 == 19 {
+            await rig.survey(at: time + 0.1)
+        }
+    }
+}
+
+@Test func otherAppsAudioProcessesComingAndGoingDoNotDropAudioWhileABrowserIsQuiet() async throws {
+    let player = AudioProcess(
+        objectID: 20,
+        processID: 50,
+        parentProcessID: 1,
+        isRunningOutput: true
+    )
+    let base = [helper(on: false), player]
+    let watch = FakeOutputWatch(base)
+    let rig = try await startedRig(watch: watch)
+
+    let newcomer = AudioProcess(objectID: 21, processID: 60, parentProcessID: 1)
+    await churn(rig, watch: watch, base: base, newcomer: newcomer, seconds: 20)
+
+    #expect(rig.input.statusNote()?.hasPrefix("Google Chrome has a window") == true)
+    let chunks = await rig.finish()
+    #expect(callPieces(in: chunks) == 200)
+}
+
+@Test func aBrowserHelperThatAppearsBetweenReadsDropsSinceTheLastRead() async throws {
+    let base = [helper(on: false)]
+    let watch = FakeOutputWatch(base)
+    let rig = try await startedRig(watch: watch)
+
+    let newcomer = AudioProcess(
+        objectID: 22,
+        processID: 32,
+        parentProcessID: 30,
+        bundleID: "com.google.Chrome.helper"
+    )
+    await churn(rig, watch: watch, base: base, newcomer: newcomer, seconds: 4)
+
+    let chunks = await rig.finish()
+    #expect(callPieces(in: chunks) < 20)
+}
+
+@Test func anAudioProcessWhoseOwnerCannotBeReadDropsSinceTheLastRead() async throws {
+    let base = [helper(on: false)]
+    let watch = FakeOutputWatch(base)
+    let rig = try await startedRig(watch: watch)
+
+    let newcomer = AudioProcess(objectID: 23, processID: 0)
+    await churn(rig, watch: watch, base: base, newcomer: newcomer, seconds: 4)
+
+    let chunks = await rig.finish()
+    #expect(callPieces(in: chunks) < 20)
+}
