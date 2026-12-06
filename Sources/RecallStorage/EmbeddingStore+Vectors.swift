@@ -9,9 +9,10 @@ extension EmbeddingStore {
         try database.locked {
             let statement = try database.prepare(
                 """
-                SELECT e.moment_rowid, e.chunk, e.vector
+                SELECT e.moment_rowid, e.chunk, coalesce(v.vector, e.vector)
                 FROM moment_embeddings AS e
                 JOIN moments AS m ON m.rowid = e.moment_rowid
+                LEFT JOIN embedding_vectors AS v ON v.id = e.vector_id
                 WHERE e.model = ?1
                   AND (?2 IS NULL OR m.app_name = ?2 COLLATE NOCASE OR m.bundle_id = ?2)
                   AND (?3 IS NULL OR m.timestamp >= ?3)

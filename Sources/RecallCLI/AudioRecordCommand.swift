@@ -59,7 +59,8 @@ struct AudioRecordCommand: ParsableCommand {
                 [exclusions = context.config.exclusions, memory = BrowserAddressMemory()] in
                 await SystemAudioPrivacy.silence(exclusions: exclusions, memory: memory)
             },
-            windowEvents: BrowserWindowEvents()
+            windowEvents: BrowserWindowEvents(),
+            speechCheck: SileroSpeechCheck()
         )
         let state = RecordingState(callMode: stream.streams.contains(.system))
         let startedAt = Date()

@@ -1,0 +1,331 @@
+import Foundation
+import RecallCore
+import RecallStorage
+
+public enum BudgetShortfall: Equatable, Sendable {
+    case textIsKept(mediaBytes: Int64)
+    case newestDayIsKept(olderBytes: Int64)
+
+    var sentence: String {
+        switch self {
+        case .textIsKept(let media):
+            "Video and audio older than 24 hours add up to only \(Bytes.text(media)), and the rest "
+                + "is text, which is kept because storage.deleteOldTextWhenFull is off"
+        case .newestDayIsKept(let older):
+            "Everything older than 24 hours adds up to only \(Bytes.text(older)), and the last 24 "
+                + "hours and anything not yet transcribed are always kept"
+        }
+    }
+
+    var advice: String {
+        switch self {
+        case .textIsKept: "Raise storage.budgetGB or turn storage.deleteOldTextWhenFull on."
+        case .newestDayIsKept: "Raise storage.budgetGB."
+        }
+    }
+}
+
+public struct BudgetPlan: Equatable, Sendable {
+    public var budget: Int64
+    public var sizes: StoreSizes
+    public var deletesOldText: Bool
+    public var videoSegments: [VideoSegment] = []
+    public var audioSegments: [AudioSegment] = []
+    public var needsText = false
+    public var textCutoff: Date
+    public var shortfall: BudgetShortfall?
+
+    public var isOver: Bool { sizes.total > budget }
+
+    public var statusLine: String? {
+        guard isOver else { return nil }
+        let start = "Over budget:   \(Bytes.text(sizes.total)) of \(Bytes.text(budget)). "
+        if let shortfall {
+            return start + "The next retention run deletes nothing: " + shortfall.sentence + ". "
+                + shortfall.advice
+        }
+        var steps: [String] = []
+        if !videoSegments.isEmpty { steps.append("the oldest video") }
+        if !audioSegments.isEmpty { steps.append("the oldest audio") }
+        if needsText { steps.append("the oldest text") }
+        return start + "The next retention run deletes " + steps.joined(separator: ", then ")
+            + ", keeping the last 24 hours."
+    }
+}
+
+public struct BudgetReport: Equatable, Sendable {
+    public var budget: Int64
+    public var before: Int64
+    public var after: Int64
+    public var dryRun = false
+    public var videoSegments: [VideoSegment] = []
+    public var audioSegments: [AudioSegment] = []
+    public var textRecords = 0
+    public var needsText = false
+    public var deletesOldText: Bool
+    public var shortfall: BudgetShortfall?
+    public var errors: [String] = []
+
+    public init(budget: Int64, before: Int64, after: Int64, deletesOldText: Bool) {
+        self.budget = budget
+        self.before = before
+        self.after = after
+        self.deletesOldText = deletesOldText
+    }
+
+    public var isOver: Bool { after > budget }
+
+    public var summary: String {
+        let failures =
+            errors.isEmpty ? "" : " It stopped on an error: \(errors.joined(separator: "; "))."
+        guard before > budget else {
+            return "Disk use \(Bytes.text(before)) is under the \(Bytes.text(budget)) budget."
+                + failures
+        }
+        let over = "Disk use \(Bytes.text(before)) is over the \(Bytes.text(budget)) budget."
+        if let shortfall {
+            return over + " Nothing was deleted: " + shortfall.sentence + ". " + shortfall.advice
+                + failures
+        }
+        if dryRun {
+            var parts = [
+                "\(videoSegments.count) video files", "\(audioSegments.count) audio files",
+            ]
+            if needsText { parts.append("the oldest text") }
+            return over + " Would delete " + parts.joined(separator: ", ")
+                + ", oldest first, keeping the last 24 hours."
+        }
+        var deleted = [
+            "\(videoSegments.count) video files", "\(audioSegments.count) audio files",
+        ]
+        if textRecords > 0 {
+            deleted.append("\(textRecords) text records")
+        }
+        let line =
+            over + " Deleted " + deleted.joined(separator: ", ")
+            + ", oldest first, now \(Bytes.text(after))."
+        guard isOver else { return line + failures }
+        return line + " Still over budget." + failures
+    }
+}
+
+public struct StorageBudget: Sendable {
+    public static let newestKept: TimeInterval = 24 * 60 * 60
+
+    let database: RecallDatabase
+    let mediaFolder: MediaFolder
+    let budget: Int64
+    let deletesOldText: Bool
+
+    public init(
+        database: RecallDatabase,
+        mediaFolder: MediaFolder,
+        budget: Int64,
+        deletesOldText: Bool
+    ) {
+        self.database = database
+        self.mediaFolder = mediaFolder
+        self.budget = budget
+        self.deletesOldText = deletesOldText
+    }
+
+    public func plan(
+        now: Date,
+        sizes measured: StoreSizes? = nil,
+        leaving gone: (video: [VideoSegment], audio: [AudioSegment]) = ([], [])
+    ) throws -> BudgetPlan {
+        var sizes = try measured ?? measure(now: now)
+        sizes.video = max(0, sizes.video - gone.video.reduce(0) { $0 + Int64($1.bytes) })
+        sizes.audio = max(0, sizes.audio - gone.audio.reduce(0) { $0 + Int64($1.bytes) })
+        let keepAfter = now.addingTimeInterval(-Self.newestKept)
+        var plan = BudgetPlan(
+            budget: budget,
+            sizes: sizes,
+            deletesOldText: deletesOldText,
+            textCutoff: try textCutoff(keepAfter: keepAfter)
+        )
+        guard plan.isOver else { return plan }
+        let goneVideo = Set(gone.video.compactMap(\.id))
+        let goneAudio = Set(gone.audio.compactMap(\.id))
+        let video = try database.video.segments(from: .distantPast, to: keepAfter)
+            .filter { $0.endedAt <= keepAfter && !goneVideo.contains($0.id ?? -1) }
+            .sorted { $0.endedAt < $1.endedAt }
+        let audio = try database.audioSegments.transcribedSegments(endedBy: keepAfter)
+            .filter { !goneAudio.contains($0.id ?? -1) }
+        let excess = sizes.total - budget
+        let mediaBytes = Self.bytes(video) + Self.bytes(audio)
+        if mediaBytes >= excess {
+            plan.videoSegments = Self.prefix(of: video, covering: excess) { Int64($0.bytes) }
+            let rest = excess - Self.bytes(plan.videoSegments)
+            if rest > 0 {
+                plan.audioSegments = Self.prefix(of: audio, covering: rest) { Int64($0.bytes) }
+            }
+            return plan
+        }
+        guard deletesOldText else {
+            plan.shortfall = .textIsKept(mediaBytes: mediaBytes)
+            return plan
+        }
+        let olderText = try textBytes(before: plan.textCutoff, sizes: sizes)
+        guard mediaBytes + olderText >= excess else {
+            plan.shortfall = .newestDayIsKept(olderBytes: mediaBytes + olderText)
+            return plan
+        }
+        plan.videoSegments = video
+        plan.audioSegments = audio
+        plan.needsText = true
+        return plan
+    }
+
+    func enforce(now: Date) -> BudgetReport {
+        var report = BudgetReport(
+            budget: budget,
+            before: 0,
+            after: 0,
+            deletesOldText: deletesOldText
+        )
+        do {
+            let plan = try plan(now: now)
+            report.before = plan.sizes.total
+            report.after = plan.sizes.total
+            report.shortfall = plan.shortfall
+            guard plan.isOver, plan.shortfall == nil else { return report }
+            try deleteVideo(plan.videoSegments, into: &report)
+            try deleteAudio(plan.audioSegments, into: &report)
+            var sizes = try measure(now: now)
+            if plan.needsText, sizes.total > budget {
+                try deleteOldestText(
+                    over: sizes.total - budget,
+                    before: plan.textCutoff,
+                    sizes: sizes,
+                    into: &report
+                )
+                sizes = try measure(now: now)
+            }
+            report.after = sizes.total
+        } catch {
+            report.errors.append("\(error)")
+        }
+        return report
+    }
+
+    func dryRun(now: Date, leaving gone: (video: [VideoSegment], audio: [AudioSegment]))
+        -> BudgetReport
+    {
+        var report = BudgetReport(
+            budget: budget,
+            before: 0,
+            after: 0,
+            deletesOldText: deletesOldText
+        )
+        report.dryRun = true
+        do {
+            let plan = try plan(now: now, leaving: gone)
+            report.before = plan.sizes.total
+            report.after = plan.sizes.total
+            report.shortfall = plan.shortfall
+            report.videoSegments = plan.videoSegments
+            report.audioSegments = plan.audioSegments
+            report.needsText = plan.needsText
+        } catch {
+            report.errors.append("\(error)")
+        }
+        return report
+    }
+
+    private func measure(now: Date) throws -> StoreSizes {
+        try StorageUsage.measure(
+            dataDirectory: mediaFolder.dataDirectory,
+            database: database,
+            now: now,
+            growth: false
+        ).sizes
+    }
+
+    private func textCutoff(keepAfter: Date) throws -> Date {
+        let waiting = try database.transcripts.pendingAudioSegments(limit: 1).first?.startedAt
+        return min(keepAfter, waiting ?? keepAfter)
+    }
+
+    private func textBytes(before cutoff: Date, sizes: StoreSizes) throws -> Int64 {
+        let rows = try database.recentRows(since: cutoff)
+        let older = rows.allTextRows - rows.textRows
+        guard rows.allTextRows > 0, older > 0 else { return 0 }
+        return (sizes.text + sizes.vectors) * Int64(older) / Int64(rows.allTextRows)
+    }
+
+    private func deleteVideo(_ chosen: [VideoSegment], into report: inout BudgetReport) throws {
+        for segment in chosen {
+            guard let id = segment.id,
+                let deleted = try database.inTransaction({
+                    try database.video.deleteSegment(id: id)
+                })
+            else { continue }
+            report.videoSegments.append(deleted)
+            deleteFile(deleted.file, into: &report)
+        }
+    }
+
+    private func deleteAudio(_ chosen: [AudioSegment], into report: inout BudgetReport) throws {
+        for segment in chosen {
+            guard let id = segment.id,
+                let deleted = try database.inTransaction({
+                    try database.audioSegments.delete(id: id)
+                })
+            else { continue }
+            report.audioSegments.append(deleted)
+            deleteFile(deleted.file, into: &report)
+        }
+    }
+
+    private func deleteOldestText(
+        over excess: Int64,
+        before cutoff: Date,
+        sizes: StoreSizes,
+        into report: inout BudgetReport
+    ) throws {
+        let rows = try database.recentRows(since: .distantFuture).allTextRows
+        guard rows > 0 else { return }
+        let perRecord = max(1, (sizes.text + sizes.vectors) / Int64(rows))
+        let wanted = Int((excess + perRecord - 1) / perRecord)
+        let end = min(cutoff, try database.momentTime(oldestPlus: wanted) ?? cutoff)
+        let deleted = try database.deleteRecords(from: .distantPast, to: end)
+        report.textRecords += deleted.moments + deleted.transcriptSegments
+        report.videoSegments += deleted.videoSegments
+        report.audioSegments += deleted.audioSegments
+        for file in deleted.videoSegments.map(\.file) + deleted.audioSegments.map(\.file) {
+            deleteFile(file, into: &report)
+        }
+    }
+
+    private func deleteFile(_ file: String, into report: inout BudgetReport) {
+        do {
+            try mediaFolder.delete(file)
+        } catch {
+            report.errors.append("\(file): \(error)")
+        }
+    }
+
+    private static func bytes<Item>(_ items: [Item]) -> Int64 where Item: SizedMedia {
+        items.reduce(0) { $0 + Int64($1.bytes) }
+    }
+
+    static func prefix<Item>(of items: [Item], covering excess: Int64, bytes: (Item) -> Int64)
+        -> [Item]
+    {
+        var chosen: [Item] = []
+        var freed: Int64 = 0
+        for item in items where freed < excess {
+            chosen.append(item)
+            freed += bytes(item)
+        }
+        return chosen
+    }
+}
+
+protocol SizedMedia {
+    var bytes: Int { get }
+}
+
+extension VideoSegment: SizedMedia {}
+extension AudioSegment: SizedMedia {}

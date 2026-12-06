@@ -34,7 +34,7 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
 
     let upgraded = try temp.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 4)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     #expect(try upgraded.moments.count() == 1)
     let pending = try upgraded.embeddings.pendingMoments(
         model: model,
