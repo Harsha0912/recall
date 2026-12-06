@@ -56,6 +56,14 @@ extension Schema {
             FROM moment_texts WHERE moment_rowid = old.rowid;
         END;
 
+        DROP TRIGGER moment_embeddings_after_text_change;
+        CREATE TRIGGER moment_embeddings_after_title_change
+        AFTER UPDATE OF window_title ON moments
+        WHEN old.window_title IS NOT new.window_title
+        BEGIN
+            DELETE FROM moment_embeddings WHERE moment_rowid = old.rowid;
+        END;
+
         CREATE TABLE embedding_vectors (
             id        INTEGER PRIMARY KEY,
             chunk_key BLOB NOT NULL UNIQUE,

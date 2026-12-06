@@ -295,3 +295,67 @@ private func checkIndex(_ database: RecallDatabase) throws {
     #expect(fresh.count <= 4)
     #expect(after.count > 20)
 }
+
+@Test func touchingAnOldInlineMomentWithTheSameTextKeepsItsVectors() throws {
+    let temp = try TempDatabase()
+    let key = try temp.keyStore.loadOrCreateKey()
+    let id = UUID()
+    do {
+        let connection = try Database(url: temp.url, key: key)
+        try Schema.migrate(connection, steps: Array(Schema.migrations.prefix(4)))
+        try connection.execute(
+            """
+            INSERT INTO moments (id, timestamp, app_name, bundle_id, window_title, text, source)
+            VALUES ('\(id.uuidString)', 1000, 'Notes', 'com.apple.Notes', 'Old',
+                    'an inline note about \(sharedMarker)', 'accessibility');
+            INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector)
+            VALUES (1, '\(model)', 0, x'003C0000');
+            """
+        )
+    }
+    let database = try temp.openDatabase()
+    var same = try #require(
+        try database.moments.moments(from: .distantPast, to: .distantFuture).first
+    )
+    #expect(same.id == id)
+
+    same.updatedAt = Date(timeIntervalSince1970: 1_060)
+    try database.moments.update(same)
+
+    #expect(try database.embeddings.vectorCount() == 1)
+    #expect(try database.moments.search(sharedMarker).map(\.moment.text) == [same.text])
+    try checkIndex(database)
+
+    var retitled = same
+    retitled.windowTitle = "New title"
+    try database.moments.update(retitled)
+    #expect(try database.embeddings.vectorCount() == 0)
+}
+
+@Test func changingTheTextOfAnOldInlineMomentDropsItsVectors() throws {
+    let temp = try TempDatabase()
+    let key = try temp.keyStore.loadOrCreateKey()
+    do {
+        let connection = try Database(url: temp.url, key: key)
+        try Schema.migrate(connection, steps: Array(Schema.migrations.prefix(4)))
+        try connection.execute(
+            """
+            INSERT INTO moments (id, timestamp, app_name, bundle_id, window_title, text, source)
+            VALUES ('\(UUID().uuidString)', 1000, 'Notes', 'com.apple.Notes', 'Old',
+                    'an inline note', 'accessibility');
+            INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector)
+            VALUES (1, '\(model)', 0, x'003C0000');
+            """
+        )
+    }
+    let database = try temp.openDatabase()
+    var grown = try #require(
+        try database.moments.moments(from: .distantPast, to: .distantFuture).first
+    )
+
+    grown.text += " that grew about \(sharedMarker)"
+    try database.moments.update(grown)
+
+    #expect(try database.embeddings.vectorCount() == 0)
+    #expect(try database.moments.search(sharedMarker).count == 1)
+}
