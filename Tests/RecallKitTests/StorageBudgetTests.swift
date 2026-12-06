@@ -378,3 +378,83 @@ private func backupStamp(_ date: Date) -> String {
     formatter.dateFormat = "yyyyMMdd-HHmmss"
     return formatter.string(from: date)
 }
+
+@Test func aDryRunShowsWhatTheBudgetWouldDeleteAndDeletesNothing() throws {
+    let fixture = try BudgetFixture()
+    for hours in [100.0, 80, 60] {
+        try fixture.addVideo(hoursAgo: hours)
+    }
+    let start = try fixture.total()
+
+    let report = try RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(
+            videoDays: 3_650,
+            audioDays: 3_650,
+            budgetBytes: start - Int64(fileBytes) * 3 / 2
+        )
+    ).run(now: fixture.now, dryRun: true)
+
+    let budget = try #require(report.budget)
+    #expect(budget.dryRun)
+    #expect(budget.videoSegments.map(\.startedAt) == [100.0, 80].map(fixture.hoursAgo))
+    #expect(budget.summary.contains("Would delete 2 video files"))
+    #expect(fixture.media.bytes(of: .video) == Int64(fileBytes) * 3)
+}
+
+@Test func deletingOldTextForTheBudgetAlsoRemovesTheFilesOfMediaInThatRange() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
+    let start = fixture.hoursAgo(40)
+    let path = try fixture.write(.video, at: start, fileExtension: "mov")
+    _ = try fixture.database.video.insertSegment(
+        VideoSegment(
+            displayID: 1,
+            file: path,
+            startedAt: start,
+            endedAt: fixture.hoursAgo(23.9),
+            bytes: fileBytes,
+            width: 2,
+            height: 2
+        )
+    )
+    let sizes = try StorageUsage.measure(
+        dataDirectory: fixture.folder,
+        database: fixture.database,
+        now: fixture.now
+    ).sizes
+
+    let report = try fixture.run(
+        budget: sizes.total - (sizes.text + sizes.vectors) * 85 / 100,
+        deletesOldText: true
+    )
+
+    let budget = try #require(report.budget)
+    #expect(budget.textRecords > 0)
+    #expect(budget.videoSegments.map(\.file) == [path])
+    #expect(fixture.media.bytes(of: .video) == 0)
+}
+
+@Test func aFileThatCannotBeDeletedIsReportedAndTheRestOfTheReportKept() throws {
+    let fixture = try BudgetFixture()
+    for hours in [100.0, 80] {
+        try fixture.addVideo(hoursAgo: hours)
+    }
+    let start = try fixture.total()
+    let first = try #require(
+        try fixture.database.video.segments(from: .distantPast, to: .distantFuture).first
+    )
+    let day = try fixture.media.url(for: first.file).deletingLastPathComponent()
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: day.path)
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: day.path)
+    }
+
+    let report = try fixture.run(budget: start - Int64(fileBytes) * 3 / 2)
+
+    let budget = try #require(report.budget)
+    #expect(budget.videoSegments.count == 2)
+    #expect(budget.errors.count == 1)
+    #expect(budget.summary.contains("It stopped on an error"))
+}

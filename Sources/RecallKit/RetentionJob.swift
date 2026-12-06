@@ -49,6 +49,10 @@ public struct RetentionJob: Sendable {
         let directory = mediaFolder.dataDirectory
         report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
         if dryRun {
+            report.budget = storageBudget?.dryRun(
+                now: now,
+                leaving: (report.videoSegments, report.audioSegments)
+            )
             return report
         }
         _ = try? database.purgeDeletedContent(textDeleted: false)

@@ -209,6 +209,30 @@ public struct StorageBudget: Sendable {
         return report
     }
 
+    func dryRun(now: Date, leaving gone: (video: [VideoSegment], audio: [AudioSegment]))
+        -> BudgetReport
+    {
+        var report = BudgetReport(
+            budget: budget,
+            before: 0,
+            after: 0,
+            deletesOldText: deletesOldText
+        )
+        report.dryRun = true
+        do {
+            let plan = try plan(now: now, leaving: gone)
+            report.before = plan.sizes.total
+            report.after = plan.sizes.total
+            report.shortfall = plan.shortfall
+            report.videoSegments = plan.videoSegments
+            report.audioSegments = plan.audioSegments
+            report.needsText = plan.needsText
+        } catch {
+            report.errors.append("\(error)")
+        }
+        return report
+    }
+
     private func measure(now: Date) throws -> StoreSizes {
         try StorageUsage.measure(
             dataDirectory: mediaFolder.dataDirectory,
@@ -267,6 +291,11 @@ public struct StorageBudget: Sendable {
         let end = min(cutoff, try database.momentTime(oldestPlus: wanted) ?? cutoff)
         let deleted = try database.deleteRecords(from: .distantPast, to: end)
         report.textRecords += deleted.moments + deleted.transcriptSegments
+        report.videoSegments += deleted.videoSegments
+        report.audioSegments += deleted.audioSegments
+        for file in deleted.videoSegments.map(\.file) + deleted.audioSegments.map(\.file) {
+            deleteFile(file, into: &report)
+        }
     }
 
     private func deleteFile(_ file: String, into report: inout BudgetReport) {
