@@ -9,8 +9,15 @@ final class HeldFrames: @unchecked Sendable {
     private var hold: FrameHold<ScreenFrame>
 
     init(maxFramesPerSecond: Double, displays: Int = 1) {
-        let perDisplay = Int((Self.longestHold * maxFramesPerSecond).rounded(.up)) + 1
-        hold = FrameHold(maxItems: perDisplay * max(1, displays), maxBytes: Self.maxBytes)
+        hold = FrameHold(
+            maxItems: Self.capacity(maxFramesPerSecond: maxFramesPerSecond, displays: displays),
+            maxBytes: Self.maxBytes
+        )
+    }
+
+    static func capacity(maxFramesPerSecond: Double, displays: Int) -> Int {
+        let perDisplay = Int((longestHold * maxFramesPerSecond).rounded(.up)) + 1
+        return perDisplay * max(1, displays)
     }
 
     var dropped: Int { lock.withLock { hold.dropped } }

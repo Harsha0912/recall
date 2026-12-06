@@ -7,7 +7,6 @@ public actor FrameRecorder: CaptureSource {
 
     public static let defaultSegmentDuration: TimeInterval = 300
     public static let segmentSecondsKey = "RECALL_VIDEO_SEGMENT_SECONDS"
-    static let frameBuffer = 16
 
     public static func segmentDuration(environment: [String: String]) -> TimeInterval {
         guard let text = environment[segmentSecondsKey], let seconds = TimeInterval(text),
@@ -36,7 +35,8 @@ public actor FrameRecorder: CaptureSource {
     var state = RecordingState()
     var started = false
     var capturing = false
-    var continuation: AsyncStream<CheckedFrame>.Continuation?
+    var inbox: FrameInbox?
+    var droppedBehind = 0
     var consumer: Task<Void, Never>?
     var lastChange: Task<Void, Never>?
     var captureCount = 0
@@ -128,6 +128,10 @@ public actor FrameRecorder: CaptureSource {
         }
         if let leftOut = await source.leftOutNote() {
             line += ", \(leftOut)"
+        }
+        let behind = droppedBehind + (inbox?.dropped ?? 0)
+        if behind > 0 {
+            line += ", \(behind) frames dropped because saving fell behind"
         }
         guard let lastFailure else { return line }
         return line + ", last failure: \(lastFailure)"
