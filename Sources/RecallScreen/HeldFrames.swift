@@ -20,17 +20,22 @@ final class HeldFrames: @unchecked Sendable {
         let held = ScreenFrame(
             pixelBuffer: copy,
             capturedAt: frame.capturedAt,
-            displayID: frame.displayID
+            displayID: frame.displayID,
+            heldAt: frame.heldAt
         )
         let bytes = CVPixelBufferGetDataSize(copy)
-        lock.withLock { hold.add(held, capturedAt: frame.capturedAt, bytes: bytes) }
+        lock.withLock { hold.add(held, capturedAt: frame.heldAt, bytes: bytes) }
     }
 
-    func windowAppeared(at time: Date) {
+    func windowAppeared(at time: ContinuousClock.Instant) {
         lock.withLock { hold.windowAppeared(at: time) }
     }
 
-    func surveyFinished(startedAt: Date, appliedAt: Date?, tightened: Bool) -> [ScreenFrame] {
+    func surveyFinished(
+        startedAt: ContinuousClock.Instant,
+        appliedAt: ContinuousClock.Instant?,
+        tightened: Bool
+    ) -> [ScreenFrame] {
         lock.withLock {
             hold.surveyFinished(startedAt: startedAt, appliedAt: appliedAt, tightened: tightened)
         }

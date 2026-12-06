@@ -112,7 +112,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private func refreshOnce() async {
         guard !streams.isEmpty else { return }
-        let startedAt = Date()
+        let startedAt = ContinuousClock.now
         guard let (content, plan) = try? await survey(), !streams.isEmpty else { return }
         let previous = lastPlan
         let byDisplay = Dictionary(uniqueKeysWithValues: streams.map { ($0.displayID, $0) })
@@ -136,14 +136,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         guard !streams.isEmpty else { return }
         filterSync = sync
-        var appliedAt: Date?
+        var appliedAt: ContinuousClock.Instant?
         var tightened = false
         switch outcome {
         case .unchanged:
             break
         case .applied:
             tightened = previous.map { plan.tightens(from: $0) } ?? true
-            appliedAt = Date()
+            appliedAt = ContinuousClock.now
             lastPlan = plan
             Self.log(plan)
         case .failed(let delay):
@@ -183,7 +183,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
         let held = self.held
         windowEvents.start { [weak self] in
-            held.windowAppeared(at: Date())
+            held.windowAppeared(at: ContinuousClock.now)
             Task { await self?.refresh() }
         }
         observers.append(

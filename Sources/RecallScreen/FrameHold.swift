@@ -1,15 +1,15 @@
-import Foundation
-
 struct FrameHold<Item> {
-    static var settle: TimeInterval { 2 }
-    static var lookback: TimeInterval { 1 }
+    typealias Instant = ContinuousClock.Instant
+
+    static var settle: Duration { .seconds(2) }
+    static var lookback: Duration { .seconds(1) }
 
     var maxItems: Int
     var maxBytes: Int
-    private var items: [(item: Item, at: Date, bytes: Int)] = []
-    private var dropBefore = Date.distantPast
-    private var unaccountedSince: Date?
-    private var lastEvent: Date?
+    private var items: [(item: Item, at: Instant, bytes: Int)] = []
+    private var dropBefore: Instant?
+    private var unaccountedSince: Instant?
+    private var lastEvent: Instant?
     private(set) var dropped = 0
 
     init(maxItems: Int, maxBytes: Int = .max) {
@@ -19,10 +19,12 @@ struct FrameHold<Item> {
 
     var count: Int { items.count }
 
-    var heldTimes: [Date] { items.map(\.at) }
+    var heldTimes: [Instant] { items.map(\.at) }
 
-    mutating func add(_ item: Item, capturedAt: Date, bytes: Int = 0) {
-        guard capturedAt >= dropBefore, capturedAt < (unaccountedSince ?? .distantFuture) else {
+    mutating func add(_ item: Item, capturedAt: Instant, bytes: Int = 0) {
+        let tooEarly = dropBefore.map { capturedAt < $0 } ?? false
+        let unaccounted = unaccountedSince.map { capturedAt >= $0 } ?? false
+        guard !tooEarly, !unaccounted else {
             dropped += 1
             return
         }
@@ -34,29 +36,27 @@ struct FrameHold<Item> {
         }
     }
 
-    mutating func windowAppeared(at time: Date) {
-        let from = time.addingTimeInterval(-Self.lookback)
+    mutating func windowAppeared(at time: Instant) {
+        let from = time - Self.lookback
         unaccountedSince = min(unaccountedSince ?? from, from)
         lastEvent = max(lastEvent ?? time, time)
         remove { $0 >= from }
     }
 
-    mutating func surveyFinished(startedAt: Date, appliedAt: Date?, tightened: Bool) -> [Item] {
+    mutating func surveyFinished(startedAt: Instant, appliedAt: Instant?, tightened: Bool)
+        -> [Item]
+    {
         var released: [Item] = []
         if tightened {
-            let cutoff = max(dropBefore, (appliedAt ?? startedAt).addingTimeInterval(Self.settle))
-            dropBefore = cutoff
-            remove { $0 < cutoff }
+            raiseDropBefore(to: (appliedAt ?? startedAt) + Self.settle)
         } else {
             released = items.filter { $0.at <= startedAt }.map(\.item)
             items.removeAll { $0.at <= startedAt }
         }
         if let lastEvent, startedAt > lastEvent {
-            let cutoff = max(dropBefore, appliedAt ?? startedAt)
-            dropBefore = cutoff
             unaccountedSince = nil
             self.lastEvent = nil
-            remove { $0 < cutoff }
+            raiseDropBefore(to: appliedAt ?? startedAt)
         }
         return released
     }
@@ -68,12 +68,18 @@ struct FrameHold<Item> {
 
     mutating func reset() {
         items.removeAll()
-        dropBefore = .distantPast
+        dropBefore = nil
         unaccountedSince = nil
         lastEvent = nil
     }
 
-    private mutating func remove(where test: (Date) -> Bool) {
+    private mutating func raiseDropBefore(to time: Instant) {
+        let cutoff = max(dropBefore ?? time, time)
+        dropBefore = cutoff
+        remove { $0 < cutoff }
+    }
+
+    private mutating func remove(where test: (Instant) -> Bool) {
         let before = items.count
         items.removeAll { test($0.at) }
         dropped += before - items.count
