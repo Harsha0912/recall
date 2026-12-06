@@ -15,7 +15,11 @@ import Testing
         now: { moment(3_601) }
     )
 
-    let still = squareFrame(x: 0, at: 0)
+    let buffer = PixelBuffers.make(width: 32, height: 20) { context in
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(CGRect(x: 4, y: 4, width: 10, height: 10))
+    }
+    let still = ScreenFrame(pixelBuffer: try #require(buffer), capturedAt: moment(0), displayID: 1)
     for second in 0...3_600 {
         await frames.handle(
             ScreenFrame(

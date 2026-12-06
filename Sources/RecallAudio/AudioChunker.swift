@@ -112,6 +112,7 @@ public struct AudioChunker: Sendable {
         guard speech || !rules.gatesOnSpeech else { return nil }
         defer { preRoll = [] }
         guard !preRoll.isEmpty else { return OpenChunk(startedAt: date) }
+        trimPreRoll(to: sampleCount(for: rules.preRoll))
         return OpenChunk(
             startedAt: preRollStart,
             samples: preRoll,
@@ -124,11 +125,17 @@ public struct AudioChunker: Sendable {
             preRollStart = date
         }
         preRoll.append(contentsOf: frame)
-        let extra = preRoll.count - sampleCount(for: rules.preRoll)
-        if extra > 0 {
-            preRoll.removeFirst(extra)
-            preRollStart = preRollStart.addingTimeInterval(Double(extra) / sampleRate)
+        let limit = sampleCount(for: rules.preRoll)
+        if preRoll.count >= 2 * max(limit, frame.count) {
+            trimPreRoll(to: limit)
         }
+    }
+
+    private mutating func trimPreRoll(to limit: Int) {
+        let extra = preRoll.count - limit
+        guard extra > 0 else { return }
+        preRoll.removeFirst(extra)
+        preRollStart = preRollStart.addingTimeInterval(Double(extra) / sampleRate)
     }
 
     private func keepUnlessSilent(_ chunk: OpenChunk) -> AudioChunk? {
