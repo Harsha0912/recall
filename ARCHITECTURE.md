@@ -617,3 +617,9 @@ The visual record's frame path has one more step since the private window fix (D
 - `BrowserWindowEvents` runs once for the video too. A window-created event or a browser launch marks the held frames from 1 second before it and asks for a survey.
 - `CaptureFilterPlan.make` takes `BrowserWindowReads`, not a list of addresses. `BrowserVideoRead` decides each browser window: cleared, or left out with an `AudioDoubt` for the status. `CaptureFilterPlan.videoDoubts` holds the on-screen ones, and `leftOutNote` turns them into the visual record's status text through `FrameSource.leftOutNote()`.
 - `BrowserWindowReads.accessibilityTitles` carries the Accessibility title of each matched window, and `titlePrivacy(of:exclusions:)` says private, not private or unknown. `BrowserWindowAddresses.titleMatches` pairs an Accessibility title with a window list title.
+
+## Database upgrades
+
+`RecallDatabase.connect` holds the schema lock, reads `user_version` and, for an existing file below the latest version, hands it to `DatabaseUpgrade`. That opens the file in exclusive locking mode (which fails while any other process has it open), checkpoints, copies it to `recall.db-backup-*`, and runs the migrations with a progress callback. The app passes a callback that sets `MenuState.upgrade`; CLI commands print progress to standard error; `recall status` reads `recall.db-upgrading.json` while the lock is held. `RetentionJob` removes backups older than `DatabaseUpgrade.backupDays`.
+
+`StorageBudget.plan` decides the budget step from current sizes, deletable media (ended over 24 hours ago, audio only once transcribed) and, when allowed, older text. `enforce` carries it out, `dryRun` reports it, and `recall status` prints `BudgetPlan.statusLine`.

@@ -1622,3 +1622,51 @@ The audio log category gets at most one "system audio hold:" line a second with 
 The failing runs showed "system recording" for ten minutes while nothing was saved. The audio line now reads "system saving nothing (...)" when call mode has run for at least 30 seconds and none of the system audio received in the last 30 seconds was released. The reason is the drop reason with the most seconds in that window, "no system audio arrived" when nothing came from the stream, or "nothing released yet" when audio is held but no survey has released it. The survey's own note follows the reason.
 
 When a guard silences everything because its sound process cannot be mapped, the note names the app, the rule and what is missing, for example "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen". The other two endings are "its sound process cannot be watched" and "sound processes cannot be read". Browser names and bundle IDs only, never a title or address.
+
+## 2026-12-05: Addendum to "Store repeated screen text once, write nothing in silence, and keep disk use under a budget"
+
+Review fixes for PR #92.
+
+### The budget never deletes the last day or audio waiting for a transcript
+
+Before, when the database alone was over the budget, every retention run deleted all video and all audio, including a file saved a minute earlier and audio still queued for transcription. The transcript insert for that audio then failed on its foreign key and the words were lost, and the summary said "Recording continues" as if all was well.
+
+Now `StorageBudget.plan` works out the whole step before deleting anything. Video counts as deletable only when it ended more than 24 hours ago. Audio counts only when it ended more than 24 hours ago and has a transcript row (an empty row marks audio with no words). Text counts only before the older of those 24 hours and the start of the oldest audio still waiting for a transcript, and only with `storage.deleteOldTextWhenFull` on. If the deletable bytes cannot cover the excess, the job deletes nothing and says why: either the rest is text that is kept, or the last 24 hours alone are over. Deleting some video to stay over the budget anyway frees space nobody asked for and loses video for nothing. `recall status` prints the same plan in its "Over budget" line, with what to change. Media goes by row id, oldest first, one transaction per row.
+
+The defaults are as the code has them: 50 GB on the heavy tier (this Mac) and 20 GB on the light tier.
+
+`retention run --dry-run` now runs the plan too, leaving out what the age rules would already delete. Text deletion goes through `deleteRecords`, which also removes video and audio rows in that range; their files are now deleted with them. A failure in the budget step no longer throws away the list of what was already deleted: the report keeps it and adds the error.
+
+### A backup before every database upgrade, and no upgrade while an older program holds the file
+
+The owner's real data goes through migration 5, so it gets a copy first. When `RecallDatabase` finds an existing file at an older schema version, it closes its first connection and opens one in SQLite's exclusive locking mode. In WAL mode every connection holds a shared lock on the database file for as long as it is open, so the exclusive open fails with `SQLITE_BUSY` while any other process, an older Recall.app or `recall mcp` for example, still has the file open. Recall then stops with "another process still has it open ... Quit Recall" and changes nothing. That is the enforcement for "quit Recall before upgrading"; the installer's own check only covers a copy running from the install folder. The schema lock file still makes new Recall programs wait their turn, and they now print that another process is upgrading.
+
+With the exclusive lock held, Recall checkpoints the WAL (`TRUNCATE`) and copies `recall.db`, and `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS`. The copy is the encrypted file, so it needs the same Keychain key. Before copying it checks that the disk has twice the file's size free. If the check or the copy fails, the partial copy is removed and the open fails with the reason; Recall cannot run on the old schema because its writes use the new tables, so stopping with a message is the only safe choice. The retention run deletes backups older than 7 days, and `recall status` lists them until then.
+
+Migration 5 used to rebuild `moments_fts` with one `'rebuild'` command, which gives no progress. It now fills the index from `moment_texts` in rowid ranges of 1,000, in the same transaction, and reports after each range. The app shows "Upgrading the database: N of M moments (P%)" as its menu state and in `app-status.json`; the upgrading process also writes the progress to `recall.db-upgrading.json`, and `recall status` prints it while the schema lock is held and skips the database. A file left behind by a crash is ignored because the lock is free.
+
+Measured with `UpgradeBenchTests` (`RECALL_UPGRADE_BENCH=out.json`) on a made-up version 4 database of 100,000 moments, about 3,000 characters each (316 MB of text) and 3 vectors of 384 dimensions per moment: the file was 1.18 GB, the upgrade took 30.1 s with a debug build, and the backup was 1.18 GB. A release build should be faster; I did not measure it.
+
+### The trigger that dropped vectors on an unchanged old moment
+
+Schema 4 has a trigger that deletes a moment's vectors when its `text` column changes. Updating a moment saved before migration 5 moves its text into blocks and writes `text = ''`, so the trigger fired even when the text was the same and good vectors were lost. Migration 5 now drops that trigger and adds one that fires only on a window title change. `MomentStore.update` already deletes the vectors itself when the text changes. Migration 5 is not on `m2-integration` yet, so I changed it in place rather than adding a migration 6.
+
+### Every chunk of a long moment is embedded
+
+The block chunker kept at most 16 chunks. Its chunks aim at 60% of the model's room, so 16 of them cover about 11,000 characters, less than the old overlapping chunker's 16 (about 16,000). The tail of a long page was never in meaning search. I removed the cap rather than documenting it, because the sharing makes the cost one-time: an unchanged chunk is never embedded again. Cost in the bench hour: chunks sent to the model 1,474 before, 1,723 after (17% more, all in the document scenario, whose moments run past 16 chunks); database 5,058,560 bytes before, 5,345,280 after (6% more). A 20,000-character moment now has about 29 chunks and 29 vectors of 1.5 KB. The 16 fixed keyword queries return identical results before and after in every scenario.
+
+`MeaningFixtureTests` (`RECALL_MEANING_FIXTURE=out.json`, runs bge-small from the model folder) is the made-up version of the stew report. Query "a hot meal of meat and vegetables", hybrid mode: a recipe page with a sentence about beef stew ranks above a Finder row of file names, best chunk similarity 0.661 against 0.445. I could not reproduce the reported order with a short page on either chunker (the old chunker gives the stew page 0.634). With the stew sentence at the end of a 20,000-character page, the capped chunker never embeds it: best similarity 0.451, a hair over the Finder row's 0.445, and the snippet is boilerplate. Without the cap it is 0.664 with the stew sentence as the snippet. The test fails on the capped code on that snippet check. "Slow cooked beef dinner" behaves the same.
+
+The 200-character overlap stays gone, as written above: screen text is split at line ends, so a sentence on one line is never cut in two, and an overlap would move with the text and break the sharing.
+
+### Call mode and quiet speech
+
+The README now says that call mode keeps system audio only around speech, so music or a video with no talking is not saved, and where the gate sits: -55 dBFS and 10 dB over the noise floor per 30 ms frame, 0.15 s of such frames, and a Silero probability of 0.5 in one 256 ms window.
+
+### Lines over 2,048 bytes
+
+They are cut at fixed byte counts, so an edit early in such a line makes every later piece new. Filed as #94.
+
+### Slower tests
+
+The suite went from about 12 s to 47 s on this branch. The worst was `anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile` at 47 s: every frame compared its 160 by 90 thumbnail twice, element by element. The recorder now compares once, the comparison walks raw buffers, and identical thumbnails return at once through `memcmp`; the test uses a small frame. The chunker trimmed its 1 second pre-roll with `removeFirst` on every 30 ms frame, moving 16,000 samples each time; it now trims when the buffer reaches twice the pre-roll and once more when a chunk opens, so the chunks are the same. Full suite: 46.9 s before, 17.3 s after the merge (903 tests). The longest test left is `tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck` at about 13 s under parallel load, which pushes 631 s of audio through the detector.

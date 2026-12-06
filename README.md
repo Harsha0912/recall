@@ -500,7 +500,7 @@ Measured on this Mac (M5 Max, 64 GB, heavy tier, 4112 x 2658 display). "A day" i
 | Store | Per active hour | Per day | Kept for | Steady state with default settings |
 | --- | --- | --- | --- | --- |
 | Screen text and its keyword index | 3.1 MB | 25 MB | forever | grows about 9 GB a year |
-| Meaning search vectors | 1.9 MB | 15 MB | forever | grows about 6 GB a year |
+| Meaning search vectors | 2.2 MB | 18 MB | forever | grows about 6.5 GB a year |
 | Video, busy screen | 155 MB | 1.2 GB | 14 days | 17 GB |
 | Video, nearly idle screen | 4 MB | 32 MB | 14 days | 0.5 GB |
 | Audio, per stream, while someone speaks | 4.5 MB | 9 MB for 2 hours of speech | 30 days | 0.3 GB for one stream, 0.5 GB for both |
