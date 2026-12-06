@@ -60,7 +60,7 @@ extension SystemAudioInput {
         guards.contains { history.isLoud($0) || !history.isMapped($0) }
     }
 
-    func playbackRanges() -> [ClosedRange<Date>] {
+    func playbackRanges() -> [DropStretch] {
         (guards + formerGuards.keys).flatMap { history.ranges(for: $0) }
     }
 
@@ -82,15 +82,19 @@ extension SystemAudioInput {
         guard guardsUnsafe() else { return nil }
         let mapped = guards.allSatisfy { history.isMapped($0) }
         if mapped {
-            held.drop(overlapping: playbackRanges())
+            ledger.dropped(held.drop(overlapping: playbackRanges()))
         } else {
-            held.dropAll()
+            ledger.dropped(.silenced, held.dropAll())
         }
         let wasSilent = filter == .hearingNothing
         if wasSilent, mapped || !silencedForPlayback { return nil }
         filter = .hearingNothing
         silencedForPlayback = mapped
         let loud = guards.filter { history.isLoud($0) }
+        silencedBy =
+            mapped
+            ? (loud.lazy.compactMap { self.history.loudReason($0) }.first ?? .guardPlaying)
+            : .silenced
         note =
             silencedForPlayback
             ? "silenced: " + loud.map(\.playingLine).joined(separator: "; ")

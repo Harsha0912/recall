@@ -216,7 +216,7 @@ private func startedRig(
     )
 
     #expect(
-        history.ranges(for: chrome)
+        history.ranges(for: chrome).map(\.range)
             == [
                 start.addingTimeInterval(-0.25)...Date.distantFuture,
                 start.addingTimeInterval(0.25)...Date.distantFuture,
@@ -227,7 +227,7 @@ private func startedRig(
         finishedAt: start.addingTimeInterval(2.1)
     )
     #expect(
-        history.ranges(for: chrome)
+        history.ranges(for: chrome).map(\.range)
             == [
                 start.addingTimeInterval(-0.25)...start.addingTimeInterval(2.1),
                 start.addingTimeInterval(0.25)...start.addingTimeInterval(2.1),

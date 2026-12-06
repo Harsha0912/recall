@@ -58,6 +58,9 @@ extension SystemAudioInput {
                 noteDetails = note.details
                 replaceGuards(with: note.guards, at: clock())
                 silencedForPlayback = note.forPlayback
+                if filter != .hearingNothing {
+                    silencedBy = note.forPlayback ? .surveyLoud : .silenced
+                }
                 return true
             }
             if isCurrent { remember(note) }
@@ -77,16 +80,18 @@ extension SystemAudioInput {
             () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
             guard session == current else { return ([], nil) }
             guard filter != .hearingNothing || silencedForPlayback else {
-                held.dropAll()
+                ledger.dropped(silencedBy, held.dropAll())
                 return ([], nil)
             }
             let suspectFrom = windowEventTimes.filter { $0 <= surveyedAt }.min()
             windowEventTimes.removeAll { $0 <= surveyedAt }
-            let released = held.release(
+            let (released, dropped) = held.release(
                 surveyedAt: surveyedAt,
                 suspectFrom: suspectFrom,
                 dropping: playbackRanges()
             )
+            ledger.dropped(dropped)
+            ledger.released(released.reduce(0) { $0 + $1.seconds })
             return (released, onSamples)
         }
         if let deliver {
@@ -129,7 +134,7 @@ extension SystemAudioInput {
         }
         let settled = clock().addingTimeInterval(HeldSystemAudio.filterSettleTime)
         lock.withLock {
-            if session == current { held.drop(capturedBefore: settled) }
+            if session == current { ledger.dropped(.settling, held.drop(capturedBefore: settled)) }
         }
     }
 
@@ -162,7 +167,7 @@ extension SystemAudioInput {
             guard session == current else { return }
             note = "silenced: the privacy check \(reason)"
             noteDetails = []
-            held.dropAll()
+            ledger.dropped(.surveyFailed, held.dropAll())
         }
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
     }

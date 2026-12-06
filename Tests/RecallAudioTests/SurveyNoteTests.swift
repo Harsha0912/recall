@@ -58,6 +58,11 @@ private let unreadChrome = AudioSilence(
             "system audio survey: nothing silenced",
         ]
     )
-    #expect(details == unreadChrome.details)
+    #expect(
+        details
+            == unreadChrome.details + [
+                "system audio hold: 0.0 s received, 0.0 s held, 0.0 s released, none dropped"
+            ]
+    )
     #expect(input.statusDetails().isEmpty)
 }

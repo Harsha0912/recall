@@ -1539,3 +1539,9 @@ Three real runs in call mode with Chrome in doubt saved no system audio while an
 A list change is now tied to the objects that appeared or went away, from the last read to this one. Those stretches only count for a guard that owns the object, by process tree or bundle. The stretch stays tied to no app when an object's owner cannot be read (process id 0 or 1), and when a `.list` event arrives with no visible change, since a client could have come and gone between reads. Both now start at the last read, not at the beginning of time, so they drop what was held since that read and no more.
 
 `otherAppsAudioProcessesComingAndGoingDoNotDropAudioWhileABrowserIsQuiet` feeds that input through `AudioRecorder`, `SystemAudioInput` and `OutputHistory` with a fake process list: a quiet browser helper, a player that is running, and another app's object that appears and goes away every second, with a survey every 2 seconds. Before the change it saved 0 of 200 pieces. After it, all 200.
+
+### Counting where held system audio goes
+
+The failing runs could not say whether system audio never arrived, was dropped in the hold, or was released and lost later. `AudioHoldLedger` now counts seconds of system audio received, released and dropped, with one reason per drop: guard playing, list change, read failed, pulse, window event, survey loud, survey failed, silenced by a rule, filter settling, hold full, away and stopped. A stretch in `OutputHistory` carries the reason it was added for, so a sample dropped because it overlaps a stretch is counted under that stretch's reason. Audio that arrives while the filter is silenced is counted under the reason the filter was silenced.
+
+The audio log category gets at most one "system audio hold:" line a second with the counts since the last line. `recall status` shows the totals since call mode started, and how much is held now, as a detail line under the audio line. Both hold counts and durations only.

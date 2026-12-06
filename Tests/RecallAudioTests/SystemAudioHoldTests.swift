@@ -210,16 +210,19 @@ private let perSecond = AudioChunk.transcriptionSampleRate
 @Test func heldSystemAudioIsBoundedWhenNoSurveyComes() {
     let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     var held = HeldSystemAudio(keptFrom: start)
+    var trimmed: TimeInterval = 0
     for index in 0..<150 {
-        held.hold(
-            AudioSamples(
-                samples: Array(repeating: 0.2, count: perSecond / 10),
-                startedAt: start.addingTimeInterval(Double(index) / 10)
-            )
-        )
+        trimmed +=
+            held.hold(
+                AudioSamples(
+                    samples: Array(repeating: 0.2, count: perSecond / 10),
+                    startedAt: start.addingTimeInterval(Double(index) / 10)
+                )
+            )[.holdFull] ?? 0
     }
     #expect(held.heldSeconds <= HeldSystemAudio.longestHold)
-    let released = held.release(surveyedAt: start.addingTimeInterval(15))
+    #expect(abs(trimmed - 5) < 0.001)
+    let released = held.release(surveyedAt: start.addingTimeInterval(15)).released
     #expect(released.first?.startedAt == start.addingTimeInterval(5))
 }
 
