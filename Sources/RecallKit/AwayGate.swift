@@ -37,6 +37,10 @@ public final class AwayGate: @unchecked Sendable {
         return Self.audioStops(reasons)
     }
 
+    public var audioCheck: @Sendable () -> Bool {
+        { [self] in stopsAudio }
+    }
+
     public var isAway: Bool {
         lock.lock()
         defer { lock.unlock() }

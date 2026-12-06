@@ -57,7 +57,8 @@ public actor LiveSources {
     public static func standard(
         context: CaptureContext,
         screenText: ScreenTextSource,
-        isAway: @escaping @Sendable () -> Bool = { false }
+        isAway: @escaping @Sendable () -> Bool = { false },
+        audioAway: @escaping @Sendable () -> Bool = { false }
     ) -> [any CaptureSource] {
         let transcription = TranscribingChunkHandler(context: context)
         return [
@@ -70,7 +71,8 @@ public actor LiveSources {
                     await SystemAudioPrivacy.silence(exclusions: exclusions, memory: memory)
                 },
                 windowEvents: BrowserWindowEvents(),
-                watchesSleep: false
+                watchesSleep: false,
+                isAway: audioAway
             ),
             FrameRecorder(context: context, isAway: isAway),
             TranscriptionStatusSource(handler: transcription, database: context.database),

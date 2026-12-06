@@ -23,7 +23,8 @@ extension AppDelegate {
         let recorders = LiveSources.standard(
             context: context,
             screenText: screenText,
-            isAway: isAway
+            isAway: isAway,
+            audioAway: gate.audioCheck
         ).map { AwayAwareSource(wrapping: $0, gate: gate) as any CaptureSource }
         let meaning = MeaningSetup(tier: context.tier)
         let engine = meaning.engine()

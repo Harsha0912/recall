@@ -41,6 +41,21 @@ private final class EmptyEncoder: VideoSegmentEncoder, @unchecked Sendable {
 private final class HandMicrophone: AudioInput, @unchecked Sendable {
     private let lock = NSLock()
     private var onSamples: (@Sendable (AudioSamples) -> Void)?
+    private var stopHangs = false
+    private var stopEntered = false
+    private var heldStop: CheckedContinuation<Void, Never>?
+
+    var isStopping: Bool { lock.withLock { stopEntered } }
+
+    func hangNextStop() { lock.withLock { stopHangs = true } }
+
+    func releaseStop() {
+        let held = lock.withLock {
+            defer { heldStop = nil }
+            return heldStop
+        }
+        held?.resume()
+    }
 
     func permission() -> AudioPermission { .granted }
 
@@ -51,7 +66,21 @@ private final class HandMicrophone: AudioInput, @unchecked Sendable {
         lock.withLock { self.onSamples = onSamples }
     }
 
-    func stop() async { lock.withLock { onSamples = nil } }
+    func stop() async {
+        let hangs = lock.withLock {
+            defer { stopHangs = false }
+            return stopHangs
+        }
+        if hangs {
+            await withCheckedContinuation { continuation in
+                lock.withLock {
+                    heldStop = continuation
+                    stopEntered = true
+                }
+            }
+        }
+        lock.withLock { onSamples = nil }
+    }
 
     func playTone(seconds: Double, startingAt start: Date) {
         let samples = (0..<Int(seconds * 16_000)).map { Float(sin(Double($0) * 0.2) * 0.3) }
@@ -62,6 +91,34 @@ private final class HandMicrophone: AudioInput, @unchecked Sendable {
 
 private struct IgnoringHandler: AudioChunkHandler {
     func handle(_ chunk: AudioChunk) async throws {}
+}
+
+private final class CountingHandler: AudioChunkHandler, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handled = 0
+
+    var count: Int { lock.withLock { handled } }
+
+    func handle(_ chunk: AudioChunk) async throws {
+        lock.withLock { handled += 1 }
+    }
+}
+
+private func makeAudioRecorder(
+    context: CaptureContext,
+    mic: HandMicrophone,
+    handler: any AudioChunkHandler,
+    gate: AwayGate
+) -> AudioRecorder {
+    AudioRecorder(
+        context: context,
+        chunkHandler: handler,
+        inputs: [.mic: mic],
+        options: AudioRecorderOptions(streams: [.mic]),
+        workFolder: context.dataDirectory.appendingPathComponent("work"),
+        watchesSleep: false,
+        isAway: gate.audioCheck
+    )
 }
 
 private func makeContext() throws -> CaptureContext {
@@ -133,4 +190,54 @@ private func makeContext() throws -> CaptureContext {
     #expect(saved.count == 1)
     #expect(await !recorder.isHoldingAudio())
     await wrapped.stop()
+}
+
+@Test func audioThatArrivesWhileLockedIsNotSavedOrTranscribedWhenTheStopHangs() async throws {
+    let context = try makeContext()
+    let mic = HandMicrophone()
+    let handler = CountingHandler()
+    let gate = AwayGate()
+    let recorder = makeAudioRecorder(context: context, mic: mic, handler: handler, gate: gate)
+    let wrapped = AwayAwareSource(wrapping: recorder, gate: gate)
+    try await wrapped.start()
+
+    mic.hangNextStop()
+    gate.set(.screenLocked, active: true)
+    let locking = Task { await wrapped.apply(RecordingState()) }
+    try await waitFor { mic.isStopping }
+    mic.playTone(seconds: 40, startingAt: Date())
+
+    gate.set(.screenLocked, active: false)
+    mic.playTone(seconds: 5, startingAt: Date())
+    try await waitFor { await recorder.isHoldingAudio() }
+
+    let saved = try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.isEmpty)
+    #expect(handler.count == 0)
+    mic.releaseStop()
+    await locking.value
+    await wrapped.stop()
+}
+
+@Test func displaySleepAloneKeepsSavingAudio() async throws {
+    let context = try makeContext()
+    let mic = HandMicrophone()
+    let gate = AwayGate()
+    let recorder = makeAudioRecorder(
+        context: context,
+        mic: mic,
+        handler: IgnoringHandler(),
+        gate: gate
+    )
+    let wrapped = AwayAwareSource(wrapping: recorder, gate: gate)
+    try await wrapped.start()
+
+    gate.set(.displayAsleep, active: true)
+    await wrapped.apply(RecordingState())
+    mic.playTone(seconds: 5, startingAt: Date().addingTimeInterval(-5))
+    try await waitFor { await recorder.isHoldingAudio() }
+    await wrapped.stop()
+
+    let saved = try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.count == 1)
 }
