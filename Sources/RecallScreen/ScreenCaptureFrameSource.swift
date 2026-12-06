@@ -11,6 +11,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var exclusions = ExclusionList.defaults
     private var lastPlan: CaptureFilterPlan?
     private var refreshTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var filterSync = FilterSync()
     private var observers: [NSObjectProtocol] = []
     private let gate = CaptureGate(exclusions: .defaults)
     private let addresses = BrowserWindowAddresses()
@@ -22,7 +24,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
     public init() {}
 
     public func leftOutNote() -> String? {
-        lastPlan?.leftOutNote
+        let notes = [filterSync.note, lastPlan?.leftOutNote].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: ", ")
     }
 
     public func start(
@@ -42,6 +45,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             displays: content.displays.count
         )
         lastPlan = plan
+        filterSync.started(on: content.displays.map(\.displayID), plan: plan)
         gate.filterApplied(plan, exclusions: exclusions)
         Self.log(plan)
         do {
@@ -66,6 +70,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
     public func stop() async {
         refreshTask?.cancel()
         refreshTask = nil
+        retryTask?.cancel()
+        retryTask = nil
         refresher = nil
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -80,6 +86,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         held.reset()
         deliver = nil
         lastPlan = nil
+        filterSync.reset()
         gate.reset()
     }
 
@@ -107,32 +114,50 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard !streams.isEmpty else { return }
         let startedAt = Date()
         guard let (content, plan) = try? await survey(), !streams.isEmpty else { return }
+        let previous = lastPlan
+        let byDisplay = Dictionary(uniqueKeysWithValues: streams.map { ($0.displayID, $0) })
+        nonisolated(unsafe) let filters = Dictionary(
+            uniqueKeysWithValues: content.displays.map {
+                ($0.displayID, content.filter(for: $0, plan: plan))
+            }
+        )
+        var sync = filterSync
+        let outcome = await sync.sync(
+            to: plan,
+            displays: streams.map(\.displayID),
+            now: ContinuousClock.now,
+            gate: gate,
+            exclusions: exclusions
+        ) { displayID in
+            guard let stream = byDisplay[displayID], let filter = filters[displayID] else {
+                return false
+            }
+            return await stream.update(filter)
+        }
+        guard !streams.isEmpty else { return }
+        filterSync = sync
         var appliedAt: Date?
         var tightened = false
-        if plan != lastPlan {
-            tightened = lastPlan.map { plan.tightens(from: $0) } ?? true
-            gate.filterChanging()
-            var applied = true
-            for stream in streams {
-                guard
-                    let display = content.displays.first(where: {
-                        $0.displayID == stream.displayID
-                    })
-                else {
-                    applied = false
-                    continue
-                }
-                nonisolated(unsafe) let filter = content.filter(for: display, plan: plan)
-                applied = await stream.update(filter) && applied
-            }
-            guard applied else {
-                held.dropAll()
-                return
-            }
+        switch outcome {
+        case .unchanged:
+            break
+        case .applied:
+            tightened = previous.map { plan.tightens(from: $0) } ?? true
             appliedAt = Date()
             lastPlan = plan
-            gate.filterApplied(plan, exclusions: exclusions)
             Self.log(plan)
+        case .failed(let delay):
+            held.dropAll()
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await self?.refresh()
+            }
+            return
+        case .waiting:
+            held.dropAll()
+            return
         }
         let released = held.surveyFinished(
             startedAt: startedAt,
