@@ -1507,3 +1507,21 @@ A survey releases its held frames at once, into a buffer of 16. With more than o
 
 - The 45 MB figure is for the heavy tier's reduced scale. The hold's limit is 256 MB.
 - The Dock draws the thumbnail of a minimized window, and the Dock is recorded, so a minimized private window's thumbnail can reach the video. This is a known limit.
+
+### Where frames go, and why the video kept nothing
+
+A real run at c8027d3 kept 0 frames for five minutes while the filter plan sat unchanged. The status had no other note, so frames never reached the recorder: they were refused by the gate, dropped by the hold, or never released. Nothing counted them, so the run could not say which.
+
+The hold only releases a frame once a survey that started after it has finished. It kept the newest frames and threw away the oldest when full, and it holds about 10 seconds of frames. A survey that takes longer than that releases nothing, since every frame captured before it started has already been thrown away, and it says nothing. The title pass added in d48270e made that likely. `AXWindowTitles.all` read every window of an app before checking the deadline again, and only the app element had the 0.25 second Accessibility timeout. The window elements had the system default of several seconds, so one busy app, for example the one running a call, could hold a survey for far longer than 10 seconds.
+
+Three changes:
+
+- Every element derived from an app element now gets the 0.25 second timeout (`AXElementNode.bounded`), and the title pass checks its deadline before each window, not only before each app.
+- When the hold is full it drops the newer frame of the closest pair instead of the oldest frame. A slow survey now releases sparser frames from before it started instead of none.
+- A ledger counts frames received, held, released and dropped by reason. The visual log category gets at most one line a second, counts only, and `recall status` shows the totals and how long the last and longest surveys took under the visual record line.
+
+### App churn no longer closes the gate
+
+Helper processes come and go every few seconds, and each one changed the plan's app list, so each survey updated the stream filter with the gate closed. Every frame refused in that time asked for another survey, which usually found another app list.
+
+`CaptureFilterPlan.streamChange(from:)` now sorts a new plan into three kinds against the plan the stream is on. It tightens when a window is newly left out or an included app becomes left out. It widens when an app is added or a window is let in. Otherwise the stream filter is already right, for example when an app quit. Only a tightening update closes the gate, drops held frames on failure and waits 2 seconds. A widening update gives the gate the new plan first, then updates the stream with the gate open, since a wider filter cannot show anything the survey left out. A plan whose stream filter matches what is shown only goes to the gate. A frame refused because the filter is changing no longer asks for a survey. Only a window the plan has not judged does.

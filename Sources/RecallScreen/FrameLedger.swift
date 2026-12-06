@@ -1,0 +1,146 @@
+import Foundation
+import OSLog
+
+public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
+    case filterChanging = "filter changing"
+    case unjudgedWindow = "window not judged yet"
+    case windowAppeared = "window appeared"
+    case settle = "filter settling"
+    case holdFull = "hold full"
+    case filterFailed = "filter update failed"
+    case copyFailed = "copy failed"
+    case savingBehind = "saving fell behind"
+    case frontWindow = "private window in front"
+
+    public static func < (lhs: FrameDrop, rhs: FrameDrop) -> Bool {
+        allCases.firstIndex(of: lhs) ?? 0 < allCases.firstIndex(of: rhs) ?? 0
+    }
+}
+
+public struct FrameTally: Equatable, Sendable {
+    public var received = 0
+    public var held = 0
+    public var released = 0
+    public var drops: [FrameDrop: Int] = [:]
+    public var lastSurvey: Duration?
+    public var longestSurvey: Duration?
+
+    public init() {}
+
+    public var dropped: Int { drops.values.reduce(0, +) }
+
+    static func dropList(_ drops: [FrameDrop: Int]) -> String {
+        drops.keys.sorted().compactMap { reason in
+            drops[reason].flatMap { $0 > 0 ? "\($0) \(reason.rawValue)" : nil }
+        }
+        .joined(separator: ", ")
+    }
+
+    public var lines: [String] {
+        var frames = "frames: \(received) received, \(held) held, \(released) released"
+        let dropped = Self.dropList(drops)
+        frames += dropped.isEmpty ? ", none dropped" : ", dropped \(dropped)"
+        guard let lastSurvey, let longestSurvey else { return [frames] }
+        return [
+            frames,
+            "filter surveys: last took \(Self.seconds(lastSurvey)), longest \(Self.seconds(longestSurvey))",
+        ]
+    }
+
+    static func seconds(_ duration: Duration) -> String {
+        let value =
+            Double(duration.components.seconds)
+            + Double(duration.components.attoseconds) / 1e18
+        return String(format: "%.1f s", value)
+    }
+}
+
+public final class FrameLedger: @unchecked Sendable, Equatable {
+    public static let logInterval: Duration = .seconds(1)
+
+    private let lock = NSLock()
+    private var tally = FrameTally()
+    private var pendingReleased = 0
+    private var pendingDrops: [FrameDrop: Int] = [:]
+    private var lastLog: ContinuousClock.Instant?
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let write: @Sendable (String) -> Void
+
+    public init(
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        write: @escaping @Sendable (String) -> Void = FrameLedger.log
+    ) {
+        self.now = now
+        self.write = write
+    }
+
+    public static func == (lhs: FrameLedger, rhs: FrameLedger) -> Bool {
+        lhs === rhs
+    }
+
+    @Sendable public static func log(_ line: String) {
+        Logger(subsystem: "io.github.harsha0912.recall", category: "visual").log(
+            "\(line, privacy: .public)"
+        )
+    }
+
+    public var snapshot: FrameTally { lock.withLock { tally } }
+
+    func received() {
+        lock.withLock { tally.received += 1 }
+    }
+
+    func held() {
+        lock.withLock { tally.held += 1 }
+    }
+
+    func released(_ count: Int) {
+        guard count > 0 else { return }
+        lock.withLock {
+            tally.released += count
+            pendingReleased += count
+        }
+        report()
+    }
+
+    func dropped(_ reason: FrameDrop, count: Int = 1) {
+        guard count > 0 else { return }
+        lock.withLock {
+            tally.drops[reason, default: 0] += count
+            pendingDrops[reason, default: 0] += count
+        }
+        report()
+    }
+
+    func dropped(_ drops: [FrameDrop: Int]) {
+        for (reason, count) in drops {
+            dropped(reason, count: count)
+        }
+    }
+
+    func surveyTook(_ duration: Duration) {
+        lock.withLock {
+            tally.lastSurvey = duration
+            tally.longestSurvey = max(tally.longestSurvey ?? duration, duration)
+        }
+    }
+
+    func report() {
+        let time = now()
+        let line: String? = lock.withLock {
+            guard pendingReleased > 0 || !pendingDrops.isEmpty else { return nil }
+            if let lastLog, time - lastLog < Self.logInterval { return nil }
+            lastLog = time
+            var parts: [String] = []
+            if pendingReleased > 0 { parts.append("\(pendingReleased) released") }
+            let dropped = pendingDrops.values.reduce(0, +)
+            if dropped > 0 {
+                parts.append("\(dropped) dropped (\(FrameTally.dropList(pendingDrops)))")
+            }
+            pendingReleased = 0
+            pendingDrops = [:]
+            return "visual frames: " + parts.joined(separator: ", ")
+        }
+        if let line { write(line) }
+    }
+}

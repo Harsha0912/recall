@@ -233,7 +233,7 @@ struct AXBrowserWindow: WindowAddressSource {
         else { return [] }
         return elements.map { element in
             AXBrowserWindow(
-                node: AXElementNode(element: element),
+                node: AXElementNode.bounded(element),
                 urlReader: urlReader,
                 frame: frame(of: element),
                 title: title(of: element),

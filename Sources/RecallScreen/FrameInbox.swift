@@ -8,8 +8,10 @@ final class FrameInbox: @unchecked Sendable {
     private let continuation: AsyncStream<CheckedFrame>.Continuation
     private let lock = NSLock()
     private var drops = 0
+    private let ledger: FrameLedger?
 
-    init(capacity: Int) {
+    init(capacity: Int, ledger: FrameLedger? = nil) {
+        self.ledger = ledger
         (frames, continuation) = AsyncStream.makeStream(
             of: CheckedFrame.self,
             bufferingPolicy: .bufferingNewest(max(1, capacity))
@@ -34,6 +36,7 @@ final class FrameInbox: @unchecked Sendable {
     func put(_ frame: CheckedFrame) {
         if case .dropped = continuation.yield(frame) {
             lock.withLock { drops += 1 }
+            ledger?.dropped(.savingBehind)
         }
     }
 

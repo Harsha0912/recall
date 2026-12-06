@@ -99,7 +99,27 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     }
 
     public func tightens(from old: CaptureFilterPlan) -> Bool {
-        !exceptedWindowIDs.isSubset(of: old.exceptedWindowIDs)
+        streamChange(from: old) == .tightens
+    }
+
+    public enum StreamChange: Equatable, Sendable {
+        case none
+        case widens
+        case tightens
+    }
+
+    public func streamChange(from shown: CaptureFilterPlan) -> StreamChange {
+        if !exceptedWindowIDs.isSubset(of: shown.exceptedWindowIDs)
+            || !leftOutProcessIDs.isDisjoint(with: shown.includedProcessIDs)
+        {
+            return .tightens
+        }
+        if !includedProcessIDs.isSubset(of: shown.includedProcessIDs)
+            || !shown.exceptedWindowIDs.isSubset(of: exceptedWindowIDs)
+        {
+            return .widens
+        }
+        return .none
     }
 
     public var leftOutNote: String? {

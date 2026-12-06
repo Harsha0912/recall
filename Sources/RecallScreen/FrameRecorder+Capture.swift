@@ -38,12 +38,14 @@ extension FrameRecorder {
             capacity: FrameInbox.capacity(
                 maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
                 displays: FrameInbox.activeDisplays()
-            )
+            ),
+            ledger: ledger
         )
         let settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
             maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
-            exclusions: context.config.exclusions
+            exclusions: context.config.exclusions,
+            ledger: ledger
         )
         let frontWindow = self.frontWindow
         do {
@@ -83,7 +85,6 @@ extension FrameRecorder {
         privacySkip.allowed()
         await source.stop()
         inbox?.finish()
-        droppedBehind += inbox?.dropped ?? 0
         inbox = nil
         await consumer?.value
         consumer = nil

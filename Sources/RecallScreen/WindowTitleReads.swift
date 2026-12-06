@@ -31,7 +31,7 @@ struct WindowTitleReads: Equatable, Sendable {
             windows: windows,
             processIDs: processIDs,
             inTime: { ContinuousClock.now < deadline },
-            candidates: AXWindowTitles.all(of:)
+            candidates: { AXWindowTitles.all(of: $0, until: deadline) }
         )
     }
 
@@ -97,17 +97,24 @@ extension ScreenWindow {
 }
 
 enum AXWindowTitles {
-    static func all(of processID: Int32) -> [WindowTitle]? {
+    static func all(of processID: Int32, until deadline: ContinuousClock.Instant) -> [WindowTitle]?
+    {
         let app = AXUIElementCreateApplication(processID)
         AXUIElementSetMessagingTimeout(app, AccessibilityReader.messagingTimeout)
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
         guard result == .success, let elements = value as? [AXUIElement] else { return nil }
-        return elements.map { element in
-            WindowTitle(
-                frame: AXBrowserWindow.frame(of: element),
-                title: AXBrowserWindow.title(of: element)
+        var titles: [WindowTitle] = []
+        for element in elements {
+            guard ContinuousClock.now < deadline else { return nil }
+            AXUIElementSetMessagingTimeout(element, AccessibilityReader.messagingTimeout)
+            titles.append(
+                WindowTitle(
+                    frame: AXBrowserWindow.frame(of: element),
+                    title: AXBrowserWindow.title(of: element)
+                )
             )
         }
+        return titles
     }
 }
