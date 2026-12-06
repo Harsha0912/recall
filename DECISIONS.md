@@ -1439,3 +1439,186 @@ The screen path already wrote nothing for an unchanged screen: `ChangeDetector` 
 After the age rules, the retention job measures disk use and, while it is over the budget, deletes the oldest video, then the oldest audio, through the same delete paths and file removal the age rules use. Text goes only if `deleteOldTextWhenFull` is true, through `deleteRecords`, the same path as `recall delete`, so the scrub and the purge marker work as before. Recording never stops. When the budget is still exceeded, the retention summary says so ("Still over budget ... Recording continues") and `recall status` prints an "Over budget" line saying what the next run will delete or that only text is left.
 
 Database bytes are counted as used pages (`page_count - freelist_count`, which already counts pages still in the WAL), so deleting text counts at once even though the file keeps its free pages for reuse. Vectors are the `dbstat` size of the vector tables and their indexes; text is the rest of the database. Video and audio are the file sizes under `media/video` and `media/audio`. Growth per day comes from the last 3 days (or less, but at least an hour): media from the `bytes` of rows started in that window, text and vectors from the share of moments and transcripts added in it. Sizes print in decimal MB and GB, like Finder.
+
+## 2026-12-05: Addendum to "A browser in doubt silences system audio only while it plays"
+
+A review of PR 32 found two ways the rule could keep audio from a source in doubt, and three places where a timestamp was later than the sound. The rule now holds to one principle. A wrong silence is acceptable, keeping a sample from a doubtful source is not.
+
+### Quiet means seen and quiet
+
+`OutputHistory.isMapped` used to say yes when no process object belonged to the app at all. An excluded menu bar app with no window, or a browser whose sound helper had not registered yet or had exited, then counted as quiet, and anything it played through another process was kept. An app now counts as mapped only when a watched process object is the app's own process or has the app in its parent chain. `CoreAudioOutputWatch` walks the whole chain with `proc_pidinfo`, up to 16 steps, instead of reading only the parent. A matching bundle ID still counts for silencing (its stretches drop audio, and an unwatched one still unmaps the app), but it no longer identifies the app. An excluded app with no window is tracked by the process ID `NSWorkspace` gives for it, not by its bundle ID. Without an identified process it silences everything, as it did before the rule.
+
+### Every app in doubt during the held span counts
+
+Held audio used to be released against the stretches of the apps in doubt at release time only. If a private window played, its stretch was not yet known or not yet applied, and the window closed before the next survey, that survey found no doubt and released the private samples. The input now keeps each app that left the guard list, with the time it left, for as long as any held audio or the longest hold reaches back that far. Drop ranges come from current and former guards. The survey also reads the process list on every pass, not only when something is in doubt, so a former guard's stretches stay current. The window event mark stays.
+
+### Start times
+
+- A stretch reported by a listener event starts at the start of the last read that saw that object quiet. If the object was not in the list at the last read, it starts at the start of that read. Reads are stamped before Core Audio is asked, so a busy audio daemon only widens the stretch.
+- A listener event whose read shows the flag off, with no open stretch, means the flag went on and off unseen. The rule from the review was to start that pulse at the last quiet read. That is not enough: the event can arrive after an unrelated read has already seen the flag off again, so the pulse can lie before that read. The pulse now starts at the beginning of time, which drops everything held. A test walks that order.
+- A list change event, and any event whose read fails, adds a stretch that belongs to no app and also starts at the beginning of time. It drops everything held and silences until a survey settles it, but only while an app is in doubt. A process can appear, play and go between two reads, and nothing ties it to an app. A list change seen only by a survey's own read starts at the previous read, since the object did not exist before it.
+- When a guard is unmapped, the listener now drops everything held instead of only the known stretches.
+- Events that arrive before the filter exists are recorded. The history exists before the watch starts. After the first survey the input checks the guards once more before it starts the stream, in case an event landed between the survey's read and the filter.
+- Stretches are forgotten only once they were settled before the oldest held sample, or before the longest hold, whichever is earlier.
+
+### Other changes
+
+- `BrowserAddressMemory` is used only for a window that is not on screen. When a window on the current Space cannot be read, its entry is deleted.
+- `CaptureFilterPlan.appLeftOutWindowIDs` was set and never read, so it is gone.
+
+### What still gets through
+
+- A pulse whose listener event never arrives and that no read catches. That needs Core Audio to lose a notification.
+- Sound an excluded or in doubt app hands to a shared service (the system sound server, a WebKit process parented to launchd) while its own identified process is quiet.
+- A private window that opens, plays and closes between two surveys with no window event. This predates the rule.
+- A sample delivered more than the longest hold after it was captured.
+
+All of this is driven by unit tests with a fake watch, late and missing events and an injected clock. None of it ran against real Core Audio.
+
+## 2026-12-05: Private browser windows are judged by their Accessibility title
+
+A real run with Recall recording saved a Chrome Incognito window in the video. It was a second Chrome instance started with `--incognito` in the background, 900 by 400, showing a plain http page, and never in front. The text side saved nothing and the status said nothing. It happened twice.
+
+### The cause
+
+The window name macOS gives through the window server (`kCGWindowName`, and ScreenCaptureKit's `SCWindow.title`, which reads the same field) is only the page title for a Chrome Incognito window. A probe on a throwaway Incognito window measured a 10 character window list name, equal to the page title, and a 38 character Accessibility title, the page title followed by " - Google Chrome (Incognito)". The video plan tested the private markers against the ScreenCaptureKit title only (`screenWindows()` in `SCShareableContent+Plan.swift`, then `CaptureFilterPlan.make` and `ScreenPrivacy.reason`). `BrowserWindowAddresses` read the window's address through Accessibility, the address was allowed, and the plan kept the window. A private window in front was left out only because the front window check reads the Accessibility title. The audio survey had the same hole: a private window on the current Space with an allowed address raised no doubt. This is older than today's work.
+
+The same fact broke the twin matching. `BrowserWindowAddresses` pairs Accessibility windows with ScreenCaptureKit windows by frame, and windows with the same frame by title equality. For Chrome the two titles are never equal, so same-frame twins were always unread. That failed closed, but it was wrong.
+
+### The rule
+
+- `BrowserWindowReads.accessibilityTitles` keeps, for each ScreenCaptureKit window matched to an Accessibility window, that Accessibility window's own title. A title that contains a private marker makes the window private. Tor Browser windows are always private, because Tor puts no marker in its titles and every Tor window is a private window.
+- Titles pair when the Accessibility title equals the window list title, or starts with it followed by " - ", an em dash or an en dash with spaces. The window list title must not be empty. One-to-one pairing is still required, so two windows that could take the same Accessibility title stay unread.
+- A browser window is in the video only when this survey read it through Accessibility as not private and not blocked: it is on screen, its address was read, every matched Accessibility title is non-empty and free of private markers, and the site is allowed. Everything else of a browser is left out by window ID: a private title in either list, a blocked site, no address, an internal page, no Accessibility title, a window Accessibility did not list, a walk that hit its limit, a survey that ran out of time, no Accessibility permission, and every window not on screen. The size rules for companion strips and tiny windows only decide what the status reports. They never put a window in the video.
+- The audio survey counts a window as private when its matched Accessibility title is private, even with an allowed address. That sits beside the existing rule and changes nothing else.
+- `BrowserAddressMemory` remembers a read only when the Accessibility titles were read too, and gives them back with the read. A window that was private when it was read stays private on another Space. The video never uses the memory, and leaves every window that is not on screen out anyway.
+
+### New windows between surveys
+
+`CaptureGate` already drops a frame when the window list shows a browser window the plan did not clear, so a new window is never kept while it is on screen and unaccounted for. Three holes were left. A filter change takes effect a moment after `updateContentFilter` returns, and frames from that moment passed the gate because the plan already listed the window as left out. A page that turned into a blocked site without changing its title stayed in the video until the next survey. And a failed filter update was ignored.
+
+Now every frame waits in memory (`FrameHold`, behind `HeldFrames`) after the gate and before `FrameRecorder` sees it. A survey that started at time S and found nothing new releases every held frame captured by S. A survey whose plan leaves out a window the previous plan did not (`CaptureFilterPlan.tightens(from:)`) drops every held frame and every frame captured before the new filter was applied plus 2 seconds. A window-created event or a browser launch (`BrowserWindowEvents`, the same watcher the audio side uses) asks for a survey at once and drops every frame captured from 1 second before the event until the filter from a survey that started after the event is in place. A filter update that fails drops everything held, keeps the gate closed and leaves the old plan, so the next survey tries again. The hold keeps at most 10 seconds of frames per display and 256 MB; past that the oldest frames go. Pause, stop, lock and quit drop what is held.
+
+The frames are copied out of ScreenCaptureKit's buffer pool before they wait, so the stream never runs out of buffers. `FrameRecorder` now buffers 16 frames instead of 2, because a survey releases several at once.
+
+### What it costs
+
+The tests drive the hold with a made-up clock: frames once a second, surveys every 3.5 seconds (the 2 second timer plus 1.5 seconds of address reads, the worst case), and two window events in 60 seconds. A frame waits about 3.2 seconds on average and 4.86 at most, and 52 of 60 frames are kept. A new window that turns out to be allowed costs 2 frames (the 1 second before the event and the survey after it). A new private window costs 6: what was held since the last survey, the event's frames, and 2 seconds after the new filter. The worst wait is 2 seconds plus two surveys, about 5 seconds. At the heavy tier's 1 frame a second on a 3024 by 1964 picture, a held frame is about 8.9 MB, so the hold uses about 45 MB at most.
+
+The last 2 to 5 seconds before a stop are lost, because nothing has checked them.
+
+### Measured and inferred
+
+Measured on a real Mac: only the Chrome Incognito title shapes above, from the lead's probe. Inferred from browser strings and not checked: Chrome with a profile (" - Google Chrome - Work"), Edge InPrivate ("InPrivate" somewhere in the title), Brave ("(Private)"), Firefox (the page title, an em dash and "Mozilla Firefox Private Browsing", in both lists), Safari (the page title in both lists), and Tor (the page title, an em dash and "Tor Browser"). If Safari puts no marker in a private window's title, a Safari Private window on the current Space is still recorded. The 2 second settle copies the time the audio run measured for ScreenCaptureKit to apply a filter. Nobody measured it for video.
+
+### What still gets through
+
+- A window that opens and is captured, and closes again before both the gate's window list and the next survey see it. The gate lists windows when each frame arrives, a few milliseconds after capture, so that window lives for milliseconds.
+- A private window whose Accessibility title has no marker in any language Recall knows.
+- Safari's picture in picture, which `PIPAgent` draws, not Safari. It is not a browser to Recall, so its window is kept unless its title has a marker.
+- A page in a cleared window that turns into a blocked site and back between two surveys without changing its window title.
+
+## 2026-12-05: Addendum to "Private browser windows are judged by their Accessibility title"
+
+A review of that fix found five gaps. Two of them could put a private window in the video or stop the video for good, so they were fixed before PR 32 merged. The rule behind every choice here: leaving a window out by mistake is acceptable, recording a private window is not.
+
+### Browsers that are not on the list
+
+The fix only helped browsers on `BrowserURLReader.browserBundleIDs`. Every other app was checked against the ScreenCaptureKit title, which for a Chromium window is the page title alone, so an unlisted Chromium fork brought the original leak back. The window-created watcher had the same gap.
+
+`BrowserDetection` now decides whether an app is a browser, in this order:
+
+1. Its bundle ID is on the list, or on `ScreenPrivacy.alwaysPrivateBundleIDs` (Tor Browser and now Mullvad Browser).
+2. It is an Electron or CEF app: its bundle has `Contents/Frameworks/Electron Framework.framework`, `Contents/Frameworks/Chromium Embedded Framework.framework`, `Contents/Resources/app.asar` or `Contents/Resources/app`. These embed Chromium but are not browsers. The app's kind is "embeds Chromium" and the rule stops here, even when the app registers for http or https.
+3. It is a Gecko app: `Contents/MacOS/XUL` or `Contents/Frameworks/XUL.framework`. Thunderbird is the one exception.
+4. It is a Chromium browser: some framework under `Contents/Frameworks` holds `chrome_100_percent.pak` in `Resources` or `Versions/Current/Resources`. Chrome keeps it in "Google Chrome Framework.framework", Edge in "Microsoft Edge Framework.framework", and so on.
+5. Its `Info.plist` lists `http` or `https` under `CFBundleURLTypes`, which is how a WebKit browser such as Orion or SigmaOS registers as a web handler. LaunchServices reads the same key.
+
+Each answer is cached per bundle ID and bundle path, and each process's bundle path per process ID and bundle ID, so one survey costs a dictionary lookup per app after the first. All of it is file reads inside the app bundle. Nothing is launched. `screenApps()` sets `ScreenApp.kind` from this. The video plan, the audio survey, the exclusion check, the front window check, the text reader and the window-created watcher use it, so a browser that launches after Recall is watched too.
+
+Why app.asar and not the framework name. On this Mac, ChatGPT.app (`com.openai.codex`) is an Electron app whose framework is called "Codex Framework.framework", and it registers for http and https. A rule on the framework name or on http registration alone would call it a browser and leave all its windows out. Every Electron app checked here (Slack, Discord, Claude, Cursor, Notion, Obsidian and ChatGPT) ships `app.asar` or `Resources/app`. Chrome and Tor Browser do not.
+
+What the rule misses:
+
+- A browser built on Electron, such as Min, is "embeds Chromium", not a browser. Its windows are kept unless their Accessibility title has a private marker or cannot be read (next section).
+- A WebKit browser that does not register for http or https and is not listed.
+- A Chromium browser that keeps its framework outside `Contents/Frameworks` and does not register for http or https.
+
+What it leaves out by mistake: an app that registers for http or https without being a browser, such as a browser picker, and any Gecko app other than Thunderbird. Their windows are left out of the video unless an address is read.
+
+Added to the list, with the Homebrew cask that names each ID: Comet `ai.perplexity.comet` (inferred from the cask's zap paths), ChatGPT Atlas `com.openai.atlas` (the cask's `uninstall quit`), Thorium `org.chromium.Thorium` (inferred), Helium `net.imput.helium` (inferred), Yandex Browser `ru.yandex.desktop.yandex-browser` (`uninstall quit`), SigmaOS `com.sigmaos.sigmaos.macos` (inferred), Ungoogled Chromium `io.ungoogled-software.ungoogled-chromium` (`uninstall quit`), Opera Air `com.operasoftware.OperaAir` (inferred), Mullvad Browser `net.mullvad.mullvadbrowser` (`uninstall quit`), LibreWolf `io.gitlab.librewolf-community.librewolf` and `net.librewolf.librewolf` (inferred), and Waterfox `net.waterfox.waterfox` (`uninstall quit`). The casks live at `formulae.brew.sh/api/cask/<name>.json`. "Inferred" means the ID appears only in preference and saved state paths. Floorp and Opera Neon had no ID to cite and are left to the bundle rule.
+
+### Every other app's Accessibility title
+
+Browser detection can miss, so the survey now also reads the Accessibility title of every included app's normal on-screen windows (`WindowTitleReads`): on screen, window layer 0 to 3, at least 100 points on each side. It reads the app's window list and each window's title, position and size, and pairs them with ScreenCaptureKit windows by frame or by title. A window is left out when a paired title has a private marker. An Accessibility window with a private marker that pairs with nothing leaves out every normal on-screen window of that app, since Recall cannot tell which one it is. A window of an app that embeds Chromium whose title could not be read is left out too, and the status names it as a window that could not be read. For any other app an unread title keeps the window, because failing closed there would drop most of the screen whenever one app is slow to answer.
+
+These reads come first and stop after 250 ms. The browser address reads that follow keep the same 1.5 second deadline as before, counted from the start of the title reads, so the survey takes no longer than it did. Each call has the 0.25 second Accessibility timeout, so one app that does not answer can use up the 250 ms. The title pass does not set `AXManualAccessibility`, which would make Electron apps build their whole web tree.
+
+Measured on this Mac with a standalone probe that makes the same calls (the app was not running, and the probe printed only counts and times): 1 app had a normal on-screen window, 4 Accessibility windows were read, and the pass took 0.8 ms median and 22.4 ms at most over 20 runs, the first run being the slow one. A busy desktop with 10 apps and 30 windows was not measured. At about 0.2 ms a window it would be some 6 ms, well inside the 250 ms cap.
+
+### A failed filter update stopped the video for good
+
+`refreshOnce` closed the gate, and on a failed `updateContentFilter` dropped the held frames and returned. If the next survey found the same plan as the last applied one, nothing reopened the gate, so the video stopped without a word, and two displays could sit on different filters.
+
+`FilterSync` now tracks the plan each display's stream is on. A survey updates only the streams that are behind the new plan. Until every stream is on the same plan the gate stays closed, held frames are dropped, and the status says "the screen filter could not be updated, retrying". It retries after 0.5, 1, 2, 4, 8 and then every 15 seconds, and the 2 second survey timer does not retry sooner. Once every stream agrees, the gate opens, even when that plan equals the last one. A filter that never updates keeps the video stopped and the status says so.
+
+### The frame hold uses the monotonic clock
+
+`FrameHold` compared wall clock times, so a clock step back could release a frame under a survey that started before the frame was captured. Each frame now carries `heldAt`, a `ContinuousClock` instant taken with its wall clock time, and the hold, the surveys and the window events use only that. The saved timestamp is still wall time.
+
+### Audio requires a title read as not private
+
+The audio survey raised doubt only for a private title, so a window with an allowed address and an empty or missing Accessibility title cleared. Now a window that was read, by address or as a browser's own page, still raises doubt unless its titles were read as not private, as the video requires. `BrowserWindowAddresses` also no longer reads a lone window's address through the only Accessibility window at its place when the titles do not match. It keeps that Accessibility window's title, so a private marker still counts, and the window counts as unread.
+
+### Released frames are no longer dropped silently
+
+A survey releases its held frames at once, into a buffer of 16. With more than one display and a slow survey, older frames went without a count. `FrameInbox` now holds as many frames as the hold can release at once (`HeldFrames.capacity`, at least 16, for the active displays when recording starts), counts what it still drops, and the status adds "N frames dropped because saving fell behind".
+
+### Notes on the earlier section
+
+- The 45 MB figure is for the heavy tier's reduced scale. The hold's limit is 256 MB.
+- The Dock draws the thumbnail of a minimized window, and the Dock is recorded, so a minimized private window's thumbnail can reach the video. This is a known limit.
+
+### Where frames go, and why the video kept nothing
+
+A real run at c8027d3 kept 0 frames for five minutes while the filter plan sat unchanged. The status had no other note, so frames never reached the recorder: they were refused by the gate, dropped by the hold, or never released. Nothing counted them, so the run could not say which.
+
+The hold only releases a frame once a survey that started after it has finished. It kept the newest frames and threw away the oldest when full, and it holds about 10 seconds of frames. A survey that takes longer than that releases nothing, since every frame captured before it started has already been thrown away, and it says nothing. The title pass added in d48270e made that likely. `AXWindowTitles.all` read every window of an app before checking the deadline again, and only the app element had the 0.25 second Accessibility timeout. The window elements had the system default of several seconds, so one busy app, for example the one running a call, could hold a survey for far longer than 10 seconds.
+
+Three changes:
+
+- Every element derived from an app element now gets the 0.25 second timeout (`AXElementNode.bounded`), and the title pass checks its deadline before each window, not only before each app.
+- When the hold is full it drops the newer frame of the closest pair instead of the oldest frame. A slow survey now releases sparser frames from before it started instead of none.
+- A ledger counts frames received, held, released and dropped by reason. The visual log category gets at most one line a second, counts only, and `recall status` shows the totals and how long the last and longest surveys took under the visual record line.
+
+### App churn no longer closes the gate
+
+Helper processes come and go every few seconds, and each one changed the plan's app list, so each survey updated the stream filter with the gate closed. Every frame refused in that time asked for another survey, which usually found another app list.
+
+`CaptureFilterPlan.streamChange(from:)` now sorts a new plan into three kinds against the plan the stream is on. It tightens when a window is newly left out or an included app becomes left out. It widens when an app is added or a window is let in. Otherwise the stream filter is already right, for example when an app quit. Only a tightening update closes the gate, drops held frames on failure and waits 2 seconds. A widening update gives the gate the new plan first, then updates the stream with the gate open, since a wider filter cannot show anything the survey left out. A plan whose stream filter matches what is shown only goes to the gate. A frame refused because the filter is changing no longer asks for a survey. Only a window the plan has not judged does.
+
+### The front window check judges the window that is in front
+
+The recorder asked the frontmost app for its focused window. With a system dialog up, macOS can still report the browser behind it as frontmost, and its focused window was the private one, so frames stopped although the filter already left that window out.
+
+The check now takes the first normal window, layer 0 and at least 100 points on each side, from the on-screen window list, which is ordered front to back, and skips Recall's own windows. It judges that window's app, and reads the Accessibility window at the same place. If the filter the frame was captured with already leaves that window or its app out, the frame passes. Each held frame carries that filter.
+
+### Other apps' sound processes no longer drop held system audio
+
+Three real runs in call mode with Chrome in doubt saved no system audio while another app played a clip. Status said Chrome was mapped and quiet. The cause was in `OutputHistory.record`. Since d6647ab, any change to Core Audio's process list, from any app, added a stretch tied to no app. A `.list` event's stretch started at the beginning of time. Every guard counted that stretch as its own playback, so each change dropped all held audio and silenced the stream until a survey that started after it. Process objects appear and disappear for many reasons that have nothing to do with the browser: short-lived clients, the player itself, helpers of other apps. When they change about as often as the 2 second survey runs, no sample is ever released.
+
+A list change is now tied to the objects that appeared or went away, from the last read to this one. Those stretches only count for a guard that owns the object, by process tree or bundle. The stretch stays tied to no app when an object's owner cannot be read (process id 0 or 1), and when a `.list` event arrives with no visible change, since a client could have come and gone between reads. Both now start at the last read, not at the beginning of time, so they drop what was held since that read and no more.
+
+`otherAppsAudioProcessesComingAndGoingDoNotDropAudioWhileABrowserIsQuiet` feeds that input through `AudioRecorder`, `SystemAudioInput` and `OutputHistory` with a fake process list: a quiet browser helper, a player that is running, and another app's object that appears and goes away every second, with a survey every 2 seconds. Before the change it saved 0 of 200 pieces. After it, all 200.
+
+### Counting where held system audio goes
+
+The failing runs could not say whether system audio never arrived, was dropped in the hold, or was released and lost later. `AudioHoldLedger` now counts seconds of system audio received, released and dropped, with one reason per drop: guard playing, list change, read failed, pulse, window event, survey loud, survey failed, silenced by a rule, filter settling, hold full, away and stopped. A stretch in `OutputHistory` carries the reason it was added for, so a sample dropped because it overlaps a stretch is counted under that stretch's reason. Audio that arrives while the filter is silenced is counted under the reason the filter was silenced.
+
+The audio log category gets at most one "system audio hold:" line a second with the counts since the last line. `recall status` shows the totals since call mode started, and how much is held now, as a detail line under the audio line. Both hold counts and durations only.
+
+### Status says when system audio saves nothing, and which rule silenced it
+
+The failing runs showed "system recording" for ten minutes while nothing was saved. The audio line now reads "system saving nothing (...)" when call mode has run for at least 30 seconds and none of the system audio received in the last 30 seconds was released. The reason is the drop reason with the most seconds in that window, "no system audio arrived" when nothing came from the stream, or "nothing released yet" when audio is held but no survey has released it. The survey's own note follows the reason.
+
+When a guard silences everything because its sound process cannot be mapped, the note names the app, the rule and what is missing, for example "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen". The other two endings are "its sound process cannot be watched" and "sound processes cannot be read". Browser names and bundle IDs only, never a title or address.

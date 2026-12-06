@@ -10,17 +10,51 @@ public protocol FrameSource: AnyObject, Sendable {
     ) async throws
 
     func stop() async
+
+    func leftOutNote() async -> String?
+}
+
+extension FrameSource {
+    public func leftOutNote() async -> String? { nil }
 }
 
 public struct FrameSourceSettings: Equatable, Sendable {
     public var resolutionScale: Double
     public var maxFramesPerSecond: Double
     public var exclusions: ExclusionList
+    public var ledger: FrameLedger
 
-    public init(resolutionScale: Double, maxFramesPerSecond: Double, exclusions: ExclusionList) {
+    public init(
+        resolutionScale: Double,
+        maxFramesPerSecond: Double,
+        exclusions: ExclusionList,
+        ledger: FrameLedger = FrameLedger()
+    ) {
         self.resolutionScale = resolutionScale
         self.maxFramesPerSecond = maxFramesPerSecond
         self.exclusions = exclusions
+        self.ledger = ledger
+    }
+}
+
+public struct FilterInEffect: Equatable, Sendable {
+    public var includedProcessIDs: Set<Int32>
+    public var exceptedWindowIDs: Set<UInt32>
+
+    public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
+        self.includedProcessIDs = includedProcessIDs
+        self.exceptedWindowIDs = exceptedWindowIDs
+    }
+
+    init(_ plan: CaptureFilterPlan) {
+        self.init(
+            includedProcessIDs: plan.includedProcessIDs,
+            exceptedWindowIDs: plan.exceptedWindowIDs
+        )
+    }
+
+    public func hides(windowID: UInt32, processID: Int32) -> Bool {
+        !includedProcessIDs.contains(processID) || exceptedWindowIDs.contains(windowID)
     }
 }
 
@@ -28,11 +62,19 @@ public struct ScreenFrame: @unchecked Sendable {
     public var pixelBuffer: CVPixelBuffer
     public var capturedAt: Date
     public var displayID: UInt32
+    public var heldAt: ContinuousClock.Instant
+    public var filter: FilterInEffect?
 
-    public init(pixelBuffer: CVPixelBuffer, capturedAt: Date, displayID: UInt32) {
+    public init(
+        pixelBuffer: CVPixelBuffer,
+        capturedAt: Date,
+        displayID: UInt32,
+        heldAt: ContinuousClock.Instant = .now
+    ) {
         self.pixelBuffer = pixelBuffer
         self.capturedAt = capturedAt
         self.displayID = displayID
+        self.heldAt = heldAt
     }
 
     public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }

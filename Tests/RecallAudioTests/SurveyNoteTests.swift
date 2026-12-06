@@ -32,7 +32,7 @@ private let unreadChrome = AudioSilence(
     let input = SystemAudioInput(
         silencedApps: { await survey.answer() },
         source: source,
-        runningBundleIDs: { source.bundleIDs },
+        runningApps: { source.listed },
         refreshInterval: nil,
         deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
         logSurvey: { log.add($0) }
@@ -58,6 +58,11 @@ private let unreadChrome = AudioSilence(
             "system audio survey: nothing silenced",
         ]
     )
-    #expect(details == unreadChrome.details)
+    #expect(
+        details
+            == unreadChrome.details + [
+                "system audio hold: 0.0 s received, 0.0 s held, 0.0 s released, none dropped"
+            ]
+    )
     #expect(input.statusDetails().isEmpty)
 }

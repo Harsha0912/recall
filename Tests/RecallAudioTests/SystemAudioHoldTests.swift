@@ -25,7 +25,8 @@ struct SystemAudioRig {
         withMic: Bool = false,
         silence: AudioSilence = AudioSilence(bundleIDs: ["com.example.player"]),
         outputWatch: (any AudioOutputWatch)? = nil,
-        alsoRunning: [String] = [],
+        alsoRunning: [ListedApp] = [],
+        ledger: AudioHoldLedger = AudioHoldLedger(write: { _ in }),
         keepsSilence: Bool = true
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -40,11 +41,12 @@ struct SystemAudioRig {
             silencedApps: { await survey.answer() },
             source: source,
             windowEvents: windowEvents,
-            runningBundleIDs: { source.bundleIDs + alsoRunning },
+            runningApps: { source.listed + alsoRunning },
             clock: { clock.now },
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
-            outputWatch: outputWatch
+            outputWatch: outputWatch,
+            ledger: ledger
         )
         self.clock = clock
         self.survey = survey
@@ -211,16 +213,19 @@ private let perSecond = AudioChunk.transcriptionSampleRate
 @Test func heldSystemAudioIsBoundedWhenNoSurveyComes() {
     let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     var held = HeldSystemAudio(keptFrom: start)
+    var trimmed: TimeInterval = 0
     for index in 0..<150 {
-        held.hold(
-            AudioSamples(
-                samples: Array(repeating: 0.2, count: perSecond / 10),
-                startedAt: start.addingTimeInterval(Double(index) / 10)
-            )
-        )
+        trimmed +=
+            held.hold(
+                AudioSamples(
+                    samples: Array(repeating: 0.2, count: perSecond / 10),
+                    startedAt: start.addingTimeInterval(Double(index) / 10)
+                )
+            )[.holdFull] ?? 0
     }
     #expect(held.heldSeconds <= HeldSystemAudio.longestHold)
-    let released = held.release(surveyedAt: start.addingTimeInterval(15))
+    #expect(abs(trimmed - 5) < 0.001)
+    let released = held.release(surveyedAt: start.addingTimeInterval(15)).released
     #expect(released.first?.startedAt == start.addingTimeInterval(5))
 }
 

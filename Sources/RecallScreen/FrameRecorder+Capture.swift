@@ -34,26 +34,30 @@ extension FrameRecorder {
         keeper.reset()
         captureCount += 1
         let current = captureCount
-        let (frames, continuation) = AsyncStream.makeStream(
-            of: CheckedFrame.self,
-            bufferingPolicy: .bufferingNewest(2)
+        let inbox = FrameInbox(
+            capacity: FrameInbox.capacity(
+                maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
+                displays: FrameInbox.activeDisplays()
+            ),
+            ledger: ledger
         )
         let settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
             maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
-            exclusions: context.config.exclusions
+            exclusions: context.config.exclusions,
+            ledger: ledger
         )
         let frontWindow = self.frontWindow
         do {
             try await source.start(
                 settings: settings,
                 onFrame: { frame in
-                    let reason = frontWindow.blockingReason()
-                    continuation.yield(
+                    let block = frontWindow.block(for: frame)
+                    inbox.put(
                         CheckedFrame(
                             frame: frame,
-                            blockedBy: reason,
-                            blockedApp: reason == nil ? nil : frontWindow.frontAppName()
+                            blockedBy: block?.reason,
+                            blockedApp: block?.app
                         )
                     )
                 },
@@ -62,15 +66,15 @@ extension FrameRecorder {
                 }
             )
         } catch {
-            continuation.finish()
+            inbox.finish()
             scheduleRestart(because: "\(error)")
             return
         }
         problem = nil
         capturing = true
-        self.continuation = continuation
+        self.inbox = inbox
         consumer = Task {
-            for await frame in frames {
+            for await frame in inbox.frames {
                 await self.handle(frame)
             }
         }
@@ -80,8 +84,8 @@ extension FrameRecorder {
         capturing = false
         privacySkip.allowed()
         await source.stop()
-        continuation?.finish()
-        continuation = nil
+        inbox?.finish()
+        inbox = nil
         await consumer?.value
         consumer = nil
         if keepOpenSegments {

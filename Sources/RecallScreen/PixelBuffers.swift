@@ -48,4 +48,57 @@ public enum PixelBuffers {
         chroma.initializeMemory(as: UInt8.self, repeating: 128, count: chromaBytes)
         return buffer
     }
+
+    public static func copy(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(source)
+        let height = CVPixelBufferGetHeight(source)
+        var made: CVPixelBuffer?
+        let attributes: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:]]
+        guard
+            CVPixelBufferCreate(
+                nil,
+                width,
+                height,
+                CVPixelBufferGetPixelFormatType(source),
+                attributes as CFDictionary,
+                &made
+            ) == kCVReturnSuccess, let copy = made
+        else { return nil }
+        CVPixelBufferLockBaseAddress(source, .readOnly)
+        CVPixelBufferLockBaseAddress(copy, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(copy, [])
+            CVPixelBufferUnlockBaseAddress(source, .readOnly)
+        }
+        let planes = CVPixelBufferIsPlanar(source) ? CVPixelBufferGetPlaneCount(source) : 0
+        guard planes == (CVPixelBufferIsPlanar(copy) ? CVPixelBufferGetPlaneCount(copy) : 0)
+        else { return nil }
+        for plane in 0..<max(planes, 1) {
+            let planar = planes > 0
+            guard
+                let from = planar
+                    ? CVPixelBufferGetBaseAddressOfPlane(source, plane)
+                    : CVPixelBufferGetBaseAddress(source),
+                let to = planar
+                    ? CVPixelBufferGetBaseAddressOfPlane(copy, plane)
+                    : CVPixelBufferGetBaseAddress(copy)
+            else { return nil }
+            let fromRow =
+                planar
+                ? CVPixelBufferGetBytesPerRowOfPlane(source, plane)
+                : CVPixelBufferGetBytesPerRow(source)
+            let toRow =
+                planar
+                ? CVPixelBufferGetBytesPerRowOfPlane(copy, plane)
+                : CVPixelBufferGetBytesPerRow(copy)
+            let rows =
+                planar
+                ? CVPixelBufferGetHeightOfPlane(source, plane) : CVPixelBufferGetHeight(source)
+            let length = min(fromRow, toRow)
+            for row in 0..<rows {
+                (to + row * toRow).copyMemory(from: from + row * fromRow, byteCount: length)
+            }
+        }
+        return copy
+    }
 }

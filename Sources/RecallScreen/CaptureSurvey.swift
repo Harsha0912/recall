@@ -14,17 +14,36 @@ struct CaptureSurvey: Sendable {
     }
 
     func plan(of content: SCShareableContent) -> CaptureFilterPlan {
-        let browsers = Set(
-            content.applications
-                .filter { BrowserURLReader.isBrowser(bundleID: $0.bundleIdentifier) }
-                .map(\.processID)
+        let apps = content.screenApps()
+        let windows = content.screenWindows()
+        let deadline = ContinuousClock.now + addresses.budget
+        let titleReads = WindowTitleReads.live(
+            windows: windows,
+            processIDs: titledProcessIDs(apps: apps),
+            deadline: min(deadline, ContinuousClock.now + WindowTitleReads.budget)
         )
-        let urls = addresses.read(windows: content.screenWindows(), browserPIDs: browsers)
-        return content.capturePlan(
+        let browsers = Set(apps.filter(\.isBrowser).map(\.processID))
+        let reads = addresses.reads(windows: windows, browserPIDs: browsers, deadline: deadline)
+        return CaptureFilterPlan.make(
+            apps: apps,
+            windows: windows,
             exclusions: exclusions,
-            browserURLs: urls,
+            ownProcessID: ownProcessID,
+            ownBundleID: ownBundleID,
+            browserReads: reads,
+            titleReads: titleReads
+        )
+    }
+
+    func titledProcessIDs(apps: [ScreenApp]) -> Set<Int32> {
+        let leftOut = CaptureFilterPlan.leftOut(
+            apps: apps,
+            exclusions: exclusions,
             ownProcessID: ownProcessID,
             ownBundleID: ownBundleID
+        )
+        return Set(
+            apps.filter { !$0.isBrowser && !leftOut.contains($0.processID) }.map(\.processID)
         )
     }
 }

@@ -12,11 +12,13 @@ struct AXElementNode: AccessibilityNode {
     var document: String? { string(kAXDocumentAttribute) }
     var placeholder: String? { string(kAXPlaceholderValueAttribute) }
 
-    var children: [AXElementNode] {
-        guard let elements = attribute(kAXChildrenAttribute) as? [AXUIElement] else {
-            return []
-        }
-        return elements.map { AXElementNode(element: $0) }
+    var children: [AXElementNode] { nodes(kAXChildrenAttribute) }
+
+    var frame: CGRect? { AXBrowserWindow.frame(of: element) }
+
+    func nodes(_ name: String) -> [AXElementNode] {
+        guard let elements = attribute(name) as? [AXUIElement] else { return [] }
+        return elements.map(Self.bounded)
     }
 
     func node(_ name: String) -> AXElementNode? {
@@ -24,7 +26,12 @@ struct AXElementNode: AccessibilityNode {
             return nil
         }
         // swift-format-ignore: NeverForceUnwrap
-        return AXElementNode(element: value as! AXUIElement)
+        return Self.bounded(value as! AXUIElement)
+    }
+
+    static func bounded(_ element: AXUIElement) -> AXElementNode {
+        AXUIElementSetMessagingTimeout(element, AccessibilityReader.messagingTimeout)
+        return AXElementNode(element: element)
     }
 
     private func string(_ name: String) -> String? {

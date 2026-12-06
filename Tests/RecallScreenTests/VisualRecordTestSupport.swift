@@ -76,6 +76,15 @@ actor FakeFrameSource: FrameSource {
     private(set) var settings: FrameSourceSettings?
     private var onFrame: (@Sendable (ScreenFrame) -> Void)?
     private var onStop: (@Sendable (String) -> Void)?
+    private var note: String?
+
+    func setLeftOutNote(_ note: String?) {
+        self.note = note
+    }
+
+    func leftOutNote() -> String? {
+        note
+    }
 
     func start(
         settings: FrameSourceSettings,
@@ -112,14 +121,10 @@ final class FakeFrontWindow: FrontWindowCheck, @unchecked Sendable {
         self.reason = reason
     }
 
-    func blockingReason() -> ExclusionReason? {
+    func block(for frame: ScreenFrame) -> FrontWindowBlock? {
         lock.lock()
         defer { lock.unlock() }
-        return reason
-    }
-
-    func frontAppName() -> String? {
-        "Google Chrome"
+        return reason.map { FrontWindowBlock(reason: $0, app: "Google Chrome") }
     }
 }
 

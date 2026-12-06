@@ -593,3 +593,27 @@ Meaning index: `EmbeddingIndexer.momentPlan` chunks a moment with `TextBlocks`, 
 Audio: `AudioChunker` holds a 1 second pre-roll while nobody speaks and opens a chunk on the first speech frame. A chunk closes after 3 seconds without speech. `StreamRecorder.save` asks the `SpeechCheck` (Silero VAD through FluidAudio in the app and `recall audio record`) before writing; "no speech" drops the chunk, an unknown answer keeps it, and a pause or delete during the check drops it.
 
 Disk use: `RecallDatabase.databaseBytes` splits used database pages into vectors (`dbstat` over the vector tables) and text. `MediaFolder.bytes(of:)` adds up files. `StorageUsage` turns these and the rows of the last 3 days into the `recall status` lines. `RetentionJob` runs `StorageBudget` after the age rules: oldest video, then oldest audio, then, only when `storage.deleteOldTextWhenFull` is true, oldest text through `deleteRecords`.
+
+## Held frames and the Accessibility title
+
+The visual record's frame path has one more step since the private window fix (DECISIONS.md, "Private browser windows are judged by their Accessibility title").
+
+```
+ DisplayStream frame
+        |
+        v
+ CaptureGate (window list now vs the plan)  -- refuses --> asks for a survey
+        |
+        v
+ HeldFrames / FrameHold (a copy, waits in memory)
+        |   released by a survey that started after the frame was captured
+        |   dropped by a survey that leaves out a new window, a window event,
+        |   a failed filter update, stop, or the 10 s / 256 MB cap
+        v
+ FrameRecorder (front window check, FrameKeeper, OpenSegment)
+```
+
+- `ScreenCaptureFrameSource.refreshOnce()` stamps the time before it asks ScreenCaptureKit for the windows, builds the plan, applies a changed filter to every display, and only then tells `HeldFrames` what the survey found: when it started, when the filter was applied, and whether the new plan leaves out a window the old one did not (`CaptureFilterPlan.tightens(from:)`). The frames it releases go to `FrameRecorder` in capture order.
+- `BrowserWindowEvents` runs once for the video too. A window-created event or a browser launch marks the held frames from 1 second before it and asks for a survey.
+- `CaptureFilterPlan.make` takes `BrowserWindowReads`, not a list of addresses. `BrowserVideoRead` decides each browser window: cleared, or left out with an `AudioDoubt` for the status. `CaptureFilterPlan.videoDoubts` holds the on-screen ones, and `leftOutNote` turns them into the visual record's status text through `FrameSource.leftOutNote()`.
+- `BrowserWindowReads.accessibilityTitles` carries the Accessibility title of each matched window, and `titlePrivacy(of:exclusions:)` says private, not private or unknown. `BrowserWindowAddresses.titleMatches` pairs an Accessibility title with a window list title.

@@ -1,0 +1,130 @@
+import CoreGraphics
+import RecallCore
+
+actor FrameFlow {
+    struct Surveyed: Sendable {
+        var released: [ScreenFrame] = []
+        var retryIn: Duration?
+        var filterChanged = false
+    }
+
+    nonisolated let gate: CaptureGate
+    nonisolated let held: HeldFrames
+    nonisolated let ledger: FrameLedger
+    private let exclusions: ExclusionList
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private var sync = FilterSync()
+    private var session = 0
+    private(set) var plan: CaptureFilterPlan?
+
+    init(
+        maxFramesPerSecond: Double,
+        displays: Int,
+        exclusions: ExclusionList,
+        ledger: FrameLedger,
+        listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
+        gate = CaptureGate(exclusions: exclusions, listWindows: listWindows)
+        held = HeldFrames(
+            maxFramesPerSecond: maxFramesPerSecond,
+            displays: displays,
+            ledger: ledger
+        )
+        self.ledger = ledger
+        self.exclusions = exclusions
+        self.now = now
+    }
+
+    var filterNote: String? { sync.note }
+
+    func started(plan: CaptureFilterPlan, displays: [UInt32]) {
+        session += 1
+        self.plan = plan
+        sync.started(on: displays, plan: plan)
+        gate.filterApplied(plan, exclusions: exclusions)
+    }
+
+    func stopped() {
+        session += 1
+        plan = nil
+        sync.reset()
+        gate.reset()
+        held.reset()
+    }
+
+    nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
+        ledger.received()
+        switch gate.verdict(onDisplayAt: displayFrame) {
+        case .allowed(let filter):
+            var stamped = frame
+            stamped.filter = filter
+            held.add(stamped)
+            return false
+        case .filterChanging:
+            ledger.dropped(.filterChanging)
+            return false
+        case .unjudgedWindow:
+            ledger.dropped(.unjudgedWindow)
+            return true
+        }
+    }
+
+    nonisolated func windowAppeared(at time: ContinuousClock.Instant) {
+        held.windowAppeared(at: time)
+    }
+
+    func surveyed(
+        startedAt: ContinuousClock.Instant,
+        plan target: CaptureFilterPlan,
+        displays: [UInt32],
+        apply: @Sendable (UInt32) async -> Bool
+    ) async -> Surveyed {
+        let current = session
+        ledger.surveyTook(now() - startedAt)
+        var state = sync
+        let outcome = await state.sync(
+            to: target,
+            displays: displays,
+            now: now(),
+            gate: gate,
+            exclusions: exclusions,
+            apply: apply
+        )
+        guard current == session else { return Surveyed() }
+        sync = state
+        var result = Surveyed()
+        var appliedAt: ContinuousClock.Instant?
+        var tightened = false
+        switch outcome {
+        case .unchanged:
+            break
+        case .adopted:
+            plan = target
+        case .applied(let tighter):
+            tightened = tighter
+            appliedAt = now()
+            plan = target
+            result.filterChanged = true
+        case .failed(let delay, let tighter):
+            result.retryIn = delay
+            guard !tighter else {
+                held.dropAll(because: .filterFailed)
+                return result
+            }
+            plan = target
+        case .waiting(let tighter):
+            guard !tighter else {
+                held.dropAll(because: .filterFailed)
+                return result
+            }
+        }
+        result.released = held.surveyFinished(
+            startedAt: startedAt,
+            appliedAt: appliedAt,
+            tightened: tightened
+        )
+        ledger.report()
+        return result
+    }
+}

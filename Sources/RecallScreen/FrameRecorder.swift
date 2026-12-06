@@ -35,7 +35,8 @@ public actor FrameRecorder: CaptureSource {
     var state = RecordingState()
     var started = false
     var capturing = false
-    var continuation: AsyncStream<CheckedFrame>.Continuation?
+    var inbox: FrameInbox?
+    let ledger: FrameLedger
     var consumer: Task<Void, Never>?
     var lastChange: Task<Void, Never>?
     var captureCount = 0
@@ -88,6 +89,7 @@ public actor FrameRecorder: CaptureSource {
         self.segmentDuration = segmentDuration
         self.now = now
         self.keeper = FrameKeeper(maxFramesPerSecond: context.visualRecord.maxFramesPerSecond)
+        self.ledger = FrameLedger()
     }
 
     public func start() async throws {
@@ -125,6 +127,13 @@ public actor FrameRecorder: CaptureSource {
         if let skipping = privacySkip.note(now: now()) {
             line += ", \(skipping)"
         }
+        if let leftOut = await source.leftOutNote() {
+            line += ", \(leftOut)"
+        }
+        let behind = ledger.snapshot.drops[.savingBehind] ?? 0
+        if behind > 0 {
+            line += ", \(behind) frames dropped because saving fell behind"
+        }
         guard let lastFailure else { return line }
         return line + ", last failure: \(lastFailure)"
     }
@@ -133,6 +142,11 @@ public actor FrameRecorder: CaptureSource {
         discardedUntil = max(discardedUntil, now())
         discardOpenSegments()
         keeper.reset()
+    }
+
+    public func statusDetails() -> [String] {
+        guard capturing || ledger.snapshot.received > 0 else { return [] }
+        return ledger.snapshot.lines
     }
 
     func problemLine() -> String? {

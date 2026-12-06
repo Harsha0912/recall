@@ -9,14 +9,22 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
-    private var lastPlan: CaptureFilterPlan?
     private var refreshTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
-    private let gate = CaptureGate(exclusions: .defaults)
     private let addresses = BrowserWindowAddresses()
     private var refresher: CoalescingRefresh?
+    private var flow: FrameFlow?
+    private var deliver: (@Sendable (ScreenFrame) -> Void)?
+    private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
 
     public init() {}
+
+    public func leftOutNote() async -> String? {
+        guard let flow else { return nil }
+        let notes = [await flow.filterNote, await flow.plan?.leftOutNote].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: ", ")
+    }
 
     public func start(
         settings: FrameSourceSettings,
@@ -27,10 +35,19 @@ public actor ScreenCaptureFrameSource: FrameSource {
             throw FrameSourceError.permissionMissing
         }
         exclusions = settings.exclusions
+        deliver = onFrame
+        let startedAt = ContinuousClock.now
         let (content, plan) = try await survey()
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
-        lastPlan = plan
-        gate.filterApplied(plan, exclusions: exclusions)
+        let flow = FrameFlow(
+            maxFramesPerSecond: settings.maxFramesPerSecond,
+            displays: content.displays.count,
+            exclusions: exclusions,
+            ledger: settings.ledger
+        )
+        self.flow = flow
+        settings.ledger.surveyTook(ContinuousClock.now - startedAt)
+        await flow.started(plan: plan, displays: content.displays.map(\.displayID))
         Self.log(plan)
         do {
             for display in content.displays {
@@ -38,7 +55,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     display: display,
                     filter: content.filter(for: display, plan: plan),
                     settings: settings,
-                    onFrame: gated(onFrame, displayFrame: display.frame),
+                    onFrame: gated(flow: flow, displayFrame: display.frame),
                     onStop: onStop
                 )
                 try await stream.start()
@@ -48,12 +65,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await stop()
             throw error
         }
-        watchForChanges(onStop: onStop)
+        watchForChanges(flow: flow, onStop: onStop)
     }
 
     public func stop() async {
         refreshTask?.cancel()
         refreshTask = nil
+        retryTask?.cancel()
+        retryTask = nil
         refresher = nil
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -64,23 +83,19 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await stream.stop()
         }
         streams = []
-        lastPlan = nil
-        gate.reset()
+        windowEvents.stop()
+        await flow?.stopped()
+        flow = nil
+        deliver = nil
     }
 
     func refresh() async {
         await refresher?.request()
     }
 
-    private func gated(
-        _ onFrame: @escaping @Sendable (ScreenFrame) -> Void,
-        displayFrame: CGRect
-    ) -> @Sendable (ScreenFrame) -> Void {
-        let gate = self.gate
-        return { [weak self] frame in
-            if gate.allowsFrame(onDisplayAt: displayFrame) {
-                onFrame(frame)
-            } else {
+    private func gated(flow: FrameFlow, displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
+        { [weak self] frame in
+            if flow.arrived(frame, onDisplayAt: displayFrame) {
                 Task { await self?.refresh() }
             }
         }
@@ -91,19 +106,41 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func refreshOnce() async {
-        guard !streams.isEmpty, let (content, plan) = try? await survey(), !streams.isEmpty
+        guard !streams.isEmpty, let flow else { return }
+        let startedAt = ContinuousClock.now
+        guard let (content, plan) = try? await survey(), !streams.isEmpty, self.flow === flow
         else { return }
-        guard plan != lastPlan else { return }
-        gate.filterChanging()
-        for stream in streams {
-            guard let display = content.displays.first(where: { $0.displayID == stream.displayID })
-            else { continue }
-            nonisolated(unsafe) let filter = content.filter(for: display, plan: plan)
-            await stream.update(filter)
+        let byDisplay = Dictionary(uniqueKeysWithValues: streams.map { ($0.displayID, $0) })
+        nonisolated(unsafe) let filters = Dictionary(
+            uniqueKeysWithValues: content.displays.map {
+                ($0.displayID, content.filter(for: $0, plan: plan))
+            }
+        )
+        let result = await flow.surveyed(
+            startedAt: startedAt,
+            plan: plan,
+            displays: streams.map(\.displayID)
+        ) { displayID in
+            guard let stream = byDisplay[displayID], let filter = filters[displayID] else {
+                return false
+            }
+            return await stream.update(filter)
         }
-        lastPlan = plan
-        gate.filterApplied(plan, exclusions: exclusions)
-        Self.log(plan)
+        guard self.flow === flow else { return }
+        if result.filterChanged {
+            Self.log(plan)
+        }
+        if let delay = result.retryIn {
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await self?.refresh()
+            }
+        }
+        for frame in result.released {
+            deliver?(frame)
+        }
     }
 
     private static func log(_ plan: CaptureFilterPlan) {
@@ -116,8 +153,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         )
     }
 
-    private func watchForChanges(onStop: @escaping @Sendable (String) -> Void) {
+    private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
         refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
+        windowEvents.start { [weak self] in
+            flow.windowAppeared(at: ContinuousClock.now)
+            Task { await self?.refresh() }
+        }
         observers.append(
             NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,

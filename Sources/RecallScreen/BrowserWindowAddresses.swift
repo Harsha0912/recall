@@ -1,15 +1,16 @@
 import ApplicationServices
 import CoreGraphics
+import RecallCore
 
 struct BrowserWindowAddresses: Sendable {
     var urlReader = BrowserURLReader()
     var budget: Duration = .milliseconds(1_500)
 
-    func read(windows: [ScreenWindow], browserPIDs: Set<Int32>) -> [UInt32: String] {
-        reads(windows: windows, browserPIDs: browserPIDs).addresses
-    }
-
-    func reads(windows: [ScreenWindow], browserPIDs: Set<Int32>) -> BrowserWindowReads {
+    func reads(
+        windows: [ScreenWindow],
+        browserPIDs: Set<Int32>,
+        deadline: ContinuousClock.Instant? = nil
+    ) -> BrowserWindowReads {
         let browserWindows = windows.filter { browserPIDs.contains($0.processID) }
         guard AccessibilityReader.isTrusted else {
             return BrowserWindowReads(
@@ -17,7 +18,7 @@ struct BrowserWindowAddresses: Sendable {
                 trusted: false
             )
         }
-        let deadline = ContinuousClock.now + budget
+        let deadline = deadline ?? ContinuousClock.now + budget
         return Self.reads(
             windows: browserWindows,
             inTime: { ContinuousClock.now < deadline },
@@ -48,6 +49,9 @@ struct BrowserWindowAddresses: Sendable {
             case .sourceView(let address): reads.sourceViews[window.windowID] = address
             case .unreadable: reads.unreadable.insert(window.windowID)
             case nil: break
+            }
+            if let titles = facts.accessibilityTitles {
+                reads.accessibilityTitles[window.windowID] = titles
             }
         }
         return reads
@@ -83,7 +87,9 @@ struct BrowserWindowAddresses: Sendable {
             $0.windowID != window.windowID && $0.processID == window.processID
                 && Self.isSamePlace($0.frame, window.frame)
         }
-        let sameTitle = candidates.filter { !window.title.isEmpty && $0.title == window.title }
+        let sameTitle = candidates.filter {
+            Self.titleMatches(accessibility: $0.title, windowList: window.title)
+        }
         var facts = WindowReadFacts(
             listed: !samePlace.isEmpty || !sameTitle.isEmpty,
             minimized: (samePlace + sameTitle).first?.minimized,
@@ -92,14 +98,25 @@ struct BrowserWindowAddresses: Sendable {
         let isAlone = placeTwins.isEmpty && window.isOnScreen && samePlace.count == 1
         let placeWindows = placeTwins + [window]
         if !samePlace.isEmpty, samePlace.count < placeWindows.count,
-            !Self.pairsOneToOne(placeWindows, samePlace.map { $0.title ?? "" })
+            !Self.pairsOneToOne(placeWindows, samePlace.map(\.title))
         {
             return (.unreadable, facts)
         }
-        let matching = isAlone ? samePlace : samePlace.filter { ($0.title ?? "") == window.title }
-        guard !matching.isEmpty else { return (nil, facts) }
-        let titleTwins = placeTwins.filter { $0.title == window.title }.count
-        guard matching.count > titleTwins else { return (.unreadable, facts) }
+        let matching = samePlace.filter {
+            Self.titleMatches(accessibility: $0.title, windowList: window.title)
+        }
+        guard !matching.isEmpty else {
+            guard isAlone else { return (nil, facts) }
+            facts.accessibilityTitles = samePlace.map { $0.title ?? "" }
+            return (.unreadable, facts)
+        }
+        facts.accessibilityTitles = matching.map { $0.title ?? "" }
+        let titleTwins = placeTwins.filter { twin in
+            matching.contains {
+                Self.titleMatches(accessibility: $0.title, windowList: twin.title)
+            }
+        }
+        guard matching.count > titleTwins.count else { return (.unreadable, facts) }
         let walks = matching.map { $0.walk() }
         facts.walk = walks.first
         facts.walk?.hitLimit = walks.contains { $0.hitLimit }
@@ -113,11 +130,23 @@ struct BrowserWindowAddresses: Sendable {
         }
     }
 
-    static func pairsOneToOne(_ windows: [ScreenWindow], _ titles: [String]) -> Bool {
-        let paired = titles.allSatisfy { title in
-            titles.count { $0 == title } == 1 && windows.count { $0.title == title } == 1
+    static func pairsOneToOne(_ windows: [ScreenWindow], _ titles: [String?]) -> Bool {
+        let titlesPair = titles.allSatisfy { title in
+            windows.count { titleMatches(accessibility: title, windowList: $0.title) } == 1
         }
-        return paired && windows.allSatisfy { !$0.isOnScreen || titles.contains($0.title) }
+        let windowsPair = windows.allSatisfy { window in
+            let count = titles.count { titleMatches(accessibility: $0, windowList: window.title) }
+            return count == 1 || (count == 0 && !window.isOnScreen)
+        }
+        return titlesPair && windowsPair
+    }
+
+    static let titleSeparators = [" - ", " \u{2014} ", " \u{2013} "]
+
+    static func titleMatches(accessibility: String?, windowList: String) -> Bool {
+        guard let accessibility, !windowList.isEmpty else { return false }
+        return accessibility == windowList
+            || titleSeparators.contains { accessibility.hasPrefix(windowList + $0) }
     }
 
     static func isSamePlace(_ one: CGRect, _ other: CGRect) -> Bool {
@@ -140,6 +169,19 @@ struct BrowserWindowReads: Equatable, Sendable {
     var internalPages: Set<UInt32> = []
     var sourceViews: [UInt32: String] = [:]
     var facts: [UInt32: WindowReadFacts] = [:]
+    var accessibilityTitles: [UInt32: [String]] = [:]
+
+    func titlePrivacy(of windowID: UInt32, exclusions: ExclusionList) -> TitlePrivacy {
+        guard let titles = accessibilityTitles[windowID], !titles.isEmpty else { return .unknown }
+        if titles.contains(where: exclusions.isPrivateWindow) { return .privateWindow }
+        return titles.contains(where: \.isEmpty) ? .unknown : .notPrivate
+    }
+}
+
+enum TitlePrivacy: Equatable, Sendable {
+    case privateWindow
+    case notPrivate
+    case unknown
 }
 
 struct WindowReadFacts: Equatable, Sendable {
@@ -148,6 +190,7 @@ struct WindowReadFacts: Equatable, Sendable {
     var walk: PageWalk?
     var sharesFrame = false
     var outOfTime = false
+    var accessibilityTitles: [String]?
 }
 
 protocol WindowAddressSource {
@@ -190,7 +233,7 @@ struct AXBrowserWindow: WindowAddressSource {
         else { return [] }
         return elements.map { element in
             AXBrowserWindow(
-                node: AXElementNode(element: element),
+                node: AXElementNode.bounded(element),
                 urlReader: urlReader,
                 frame: frame(of: element),
                 title: title(of: element),
@@ -220,7 +263,7 @@ struct AXBrowserWindow: WindowAddressSource {
         return value as? Bool
     }
 
-    private static func title(of element: AXUIElement) -> String? {
+    static func title(of element: AXUIElement) -> String? {
         var value: CFTypeRef?
         guard
             AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value)
@@ -229,7 +272,7 @@ struct AXBrowserWindow: WindowAddressSource {
         return value as? String
     }
 
-    private static func frame(of element: AXUIElement) -> CGRect? {
+    static func frame(of element: AXUIElement) -> CGRect? {
         var origin = CGPoint.zero
         var size = CGSize.zero
         guard let position = axValue(element, kAXPositionAttribute),

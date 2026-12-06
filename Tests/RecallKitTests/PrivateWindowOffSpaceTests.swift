@@ -51,9 +51,9 @@ private final class Source: SystemAudioSource, @unchecked Sendable {
 private final class Watch: AudioOutputWatch, @unchecked Sendable {
     private let lock = NSLock()
     private var playing = false
-    private var onChange: (@Sendable () -> Void)?
+    private var onChange: (@Sendable (AudioOutputEvent) -> Void)?
 
-    func start(onChange: @escaping @Sendable () -> Void) -> Bool {
+    func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool {
         lock.withLock { self.onChange = onChange }
         return true
     }
@@ -80,7 +80,7 @@ private final class Watch: AudioOutputWatch, @unchecked Sendable {
             playing = true
             return self.onChange
         }
-        onChange?()
+        onChange?(.output(objectID: 4))
     }
 }
 
@@ -140,7 +140,12 @@ private final class Clock: @unchecked Sendable {
     let input = SystemAudioInput(
         silencedApps: { silence },
         source: source,
-        runningBundleIDs: { ["us.zoom.xos", "com.google.Chrome"] },
+        runningApps: {
+            [
+                ListedApp(processID: 10, bundleID: "us.zoom.xos"),
+                ListedApp(processID: 30, bundleID: "com.google.Chrome"),
+            ]
+        },
         clock: { clock.now },
         refreshInterval: nil,
         outputWatch: watch
@@ -150,6 +155,8 @@ private final class Clock: @unchecked Sendable {
     let call: Float = 0.2
     let callAndPrivate: Float = 0.7
     source.play(call, seconds: 2, from: start)
+    clock.set(start.addingTimeInterval(1.5))
+    await input.refreshFilter()
     clock.set(start.addingTimeInterval(2))
     watch.startPlaying()
     source.play(callAndPrivate, seconds: 2, from: start.addingTimeInterval(2))
@@ -159,6 +166,6 @@ private final class Clock: @unchecked Sendable {
 
     let pieces = heard.all
     #expect(pieces.allSatisfy { $0.samples.allSatisfy { abs($0 - call) < 0.0001 } })
-    #expect(pieces.allSatisfy { $0.startedAt < start.addingTimeInterval(1.75) })
-    #expect(pieces.count == 17)
+    #expect(pieces.allSatisfy { $0.startedAt < start.addingTimeInterval(1.5) })
+    #expect(pieces.count == 15)
 }
