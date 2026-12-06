@@ -157,6 +157,15 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, Mom
     #expect(try store.count() == 0)
 }
 
+@Test func aDetectedBrowserThatIsNotListedSavesNothingWithoutAnAddress() throws {
+    var page = makeSnapshot("", app: "Fork", bundleID: "com.example.fork", title: "Statement")
+    page.isBrowser = true
+    let (pipeline, store) = try makePipeline([page])
+
+    #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
+    #expect(try store.count() == 0)
+}
+
 @Test(arguments: [
     "com.google.Chrome.beta",
     "com.google.Chrome.dev",
