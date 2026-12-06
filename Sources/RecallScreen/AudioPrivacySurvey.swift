@@ -172,15 +172,15 @@ public enum AudioPrivacySurvey {
         case .some: return .blockedSite(app: name)
         case nil: break
         }
-        if reads.titlePrivacy(of: window.windowID, exclusions: exclusions) == .privateWindow
-            || ScreenPrivacy.isAlwaysPrivate(bundleID: app.bundleID)
-        {
+        let titlePrivacy = reads.titlePrivacy(of: window.windowID, exclusions: exclusions)
+        if titlePrivacy == .privateWindow || ScreenPrivacy.isAlwaysPrivate(bundleID: app.bundleID) {
             return .privateWindow(app: name)
         }
+        let isInternal = reads.internalPages.contains(window.windowID)
         let unread =
             reads.unreadable.contains(window.windowID)
-            || (address == nil && !reads.internalPages.contains(window.windowID)
-                && window.mayShowAPage)
+            || (address == nil && !isInternal && window.mayShowAPage)
+            || ((address != nil || isInternal) && titlePrivacy != .notPrivate)
         guard unread, window.mayHoldAPage(among: windows) else { return nil }
         return reads.trusted ? .unreadWindow(app: name) : .noAccessibility
     }

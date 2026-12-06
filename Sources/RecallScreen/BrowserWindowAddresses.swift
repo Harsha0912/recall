@@ -102,13 +102,14 @@ struct BrowserWindowAddresses: Sendable {
         {
             return (.unreadable, facts)
         }
-        let matching =
-            isAlone
-            ? samePlace
-            : samePlace.filter {
-                Self.titleMatches(accessibility: $0.title, windowList: window.title)
-            }
-        guard !matching.isEmpty else { return (nil, facts) }
+        let matching = samePlace.filter {
+            Self.titleMatches(accessibility: $0.title, windowList: window.title)
+        }
+        guard !matching.isEmpty else {
+            guard isAlone else { return (nil, facts) }
+            facts.accessibilityTitles = samePlace.map { $0.title ?? "" }
+            return (.unreadable, facts)
+        }
         facts.accessibilityTitles = matching.map { $0.title ?? "" }
         let titleTwins = placeTwins.filter { twin in
             matching.contains {
