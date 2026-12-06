@@ -17,8 +17,15 @@ struct StatusCommand: ParsableCommand {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
 
+        if let upgrade = DatabaseUpgrade.running(in: directory) {
+            print("Database:      \(upgrade.line). Recall starts recording when it finishes.")
+            for line in AppStatusLines.lines(in: directory) {
+                print(line)
+            }
+            return
+        }
         var purgePending = false
-        let database = try RecallDatabase.openExisting(in: directory)
+        let database = try RecallDatabase.openExisting(in: directory, upgrade: .printing)
         if let database {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")

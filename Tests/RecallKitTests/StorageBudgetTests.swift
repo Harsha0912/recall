@@ -345,3 +345,36 @@ private struct BudgetFixture {
         ]
     )
 }
+
+@Test func theRetentionRunRemovesDatabaseBackupsOlderThanAWeek() throws {
+    let fixture = try BudgetFixture()
+    var names: [String] = []
+    for days in [8.0, 2] {
+        let date = fixture.now.addingTimeInterval(-days * 86_400)
+        let name = "recall.db-backup-" + backupStamp(date)
+        try Data("x".utf8).write(to: fixture.folder.appendingPathComponent(name))
+        names.append(name)
+    }
+
+    let dry = try RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(videoDays: 14, audioDays: 30)
+    ).run(now: fixture.now, dryRun: true)
+    let report = try fixture.run(budget: 1_000_000_000)
+
+    #expect(dry.backups == [names[0]])
+    #expect(report.backups == [names[0]])
+    #expect(report.summary.contains("Deleted 1 database backups older than 7 days"))
+    let left = try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path)
+    #expect(!left.contains(names[0]))
+    #expect(left.contains(names[1]))
+}
+
+private func backupStamp(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "UTC")
+    formatter.dateFormat = "yyyyMMdd-HHmmss"
+    return formatter.string(from: date)
+}

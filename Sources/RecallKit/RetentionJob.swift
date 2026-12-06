@@ -46,12 +46,21 @@ public struct RetentionJob: Sendable {
                 frames: framesBefore - (try database.video.frameCount())
             )
         }
+        let directory = mediaFolder.dataDirectory
+        report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
         if dryRun {
             return report
         }
         _ = try? database.purgeDeletedContent(textDeleted: false)
         deleteFiles(of: &report)
         sweepLeftovers(into: &report)
+        for name in report.backups {
+            do {
+                try DatabaseUpgrade.removeBackup(named: name, in: directory)
+            } catch {
+                report.fileErrors.append("\(name): \(error)")
+            }
+        }
         report.budget = storageBudget?.enforce(now: now)
         return report
     }

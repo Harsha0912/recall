@@ -12,6 +12,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var fileErrors: [String] = []
     public var sweptFiles = 0
     public var budget: BudgetReport?
+    public var backups: [String] = []
 
     public init(
         policy: RetentionPolicy,
@@ -34,6 +35,10 @@ public struct RetentionReport: Equatable, Sendable {
         let frameText = dryRun ? "" : " (\(frames) frames)"
         let ages = "\(verb) \(audio) and \(video)\(frameText)."
         let kept = (budget?.textRecords ?? 0) == 0 ? " Text is kept." : ""
-        return ages + kept + (budget.map { " " + $0.summary } ?? "")
+        let backupDays = DatabaseUpgrade.backupDays
+        let removed =
+            backups.isEmpty
+            ? "" : " \(verb) \(backups.count) database backups older than \(backupDays) days."
+        return ages + kept + removed + (budget.map { " " + $0.summary } ?? "")
     }
 }

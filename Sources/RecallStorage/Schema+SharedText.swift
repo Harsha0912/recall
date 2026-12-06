@@ -44,7 +44,6 @@ extension Schema {
             content_rowid = 'moment_rowid',
             tokenize = 'unicode61 remove_diacritics 2'
         );
-        INSERT INTO moments_fts(moments_fts) VALUES ('rebuild');
 
         CREATE TRIGGER moments_after_insert AFTER INSERT ON moments WHEN new.text != '' BEGIN
             INSERT INTO moments_fts(rowid, text, window_title, app_name, url)

@@ -68,8 +68,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)
-                let context = try await Task.detached { try CaptureContext.live(config: config) }
-                    .value
+                let upgrade = DatabaseUpgrade(progress: { [weak self] step in
+                    Task { @MainActor in self?.controller.update { $0.upgrade = step } }
+                })
+                let context = try await Task.detached {
+                    try CaptureContext.live(config: config, upgrade: upgrade)
+                }
+                .value
                 let live = try makeSources(context: context)
                 self.context = context
                 sources = live

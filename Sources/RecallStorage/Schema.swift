@@ -50,7 +50,14 @@ enum Schema {
 
     static var latestVersion: Int { migrations.count }
 
-    static func migrate(_ database: Database, steps: [String] = migrations) throws {
+    static let sharedTextVersion = 5
+    static let indexBatch: Int64 = 1_000
+
+    static func migrate(
+        _ database: Database,
+        steps: [String] = migrations,
+        progress: (UpgradeProgress) -> Void = { _ in }
+    ) throws {
         var current = try version(of: database)
         guard current <= steps.count else {
             throw StorageError.unknownSchemaVersion(current)
@@ -63,9 +70,40 @@ enum Schema {
                 }
                 guard found < steps.count else { return found }
                 try database.execute(steps[found])
+                if found + 1 == sharedTextVersion {
+                    try fillMomentIndex(database) { done, total in
+                        progress(UpgradeProgress(toVersion: found + 1, done: done, total: total))
+                    }
+                }
                 try database.execute("PRAGMA user_version = \(found + 1)")
                 return found + 1
             }
+        }
+    }
+
+    static func fillMomentIndex(_ database: Database, progress: (Int, Int) -> Void) throws {
+        let bounds = try database.prepare("SELECT count(*), min(rowid), max(rowid) FROM moments")
+        guard try bounds.step(), bounds.int(at: 0) > 0 else { return }
+        let total = bounds.int(at: 0)
+        var low = bounds.int64(at: 1)
+        let high = bounds.int64(at: 2)
+        let insert = try database.prepare(
+            """
+            INSERT INTO moments_fts(rowid, text, window_title, app_name, url)
+            SELECT moment_rowid, text, window_title, app_name, url
+            FROM moment_texts WHERE moment_rowid BETWEEN ?1 AND ?2
+            """
+        )
+        var done = 0
+        progress(done, total)
+        while low <= high {
+            try insert.reset()
+            try insert.bind(low, at: 1)
+            try insert.bind(low + indexBatch - 1, at: 2)
+            _ = try insert.step()
+            done += database.changes
+            progress(done, total)
+            low += indexBatch
         }
     }
 
