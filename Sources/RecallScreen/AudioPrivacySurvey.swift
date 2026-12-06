@@ -94,7 +94,7 @@ public enum AudioPrivacySurvey {
         let apps = content.screenApps()
         let windows = content.screenWindows()
         let browsers = Set(
-            apps.filter { BrowserURLReader.isBrowser(bundleID: $0.bundleID) }.map(\.processID)
+            apps.filter(\.isBrowser).map(\.processID)
         )
         let fresh = BrowserWindowAddresses().reads(windows: windows, browserPIDs: browsers)
         let browserWindows = windows.filter { browsers.contains($0.processID) }
@@ -110,7 +110,7 @@ public enum AudioPrivacySurvey {
     ) -> AudioPrivacy {
         var browsers: [Int32: ScreenApp] = [:]
         for app in apps
-        where BrowserURLReader.isBrowser(bundleID: app.bundleID)
+        where app.isBrowser
             && exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: "", url: nil) == nil
         {
             browsers[app.processID] = app

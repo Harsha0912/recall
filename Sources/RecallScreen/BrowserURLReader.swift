@@ -29,6 +29,18 @@ public struct BrowserURLReader: Sendable {
         "com.duckduckgo.mobile.ios",
         "app.zen-browser.zen",
         "com.kagi.kagimacOS",
+        "ai.perplexity.comet",
+        "com.openai.atlas",
+        "org.chromium.Thorium",
+        "net.imput.helium",
+        "ru.yandex.desktop.yandex-browser",
+        "com.sigmaos.sigmaos.macos",
+        "io.ungoogled-software.ungoogled-chromium",
+        "com.operasoftware.OperaAir",
+        "net.mullvad.mullvadbrowser",
+        "io.gitlab.librewolf-community.librewolf",
+        "net.librewolf.librewolf",
+        "net.waterfox.waterfox",
     ]
 
     public static let browserBundleIDPrefixes: [String] = [

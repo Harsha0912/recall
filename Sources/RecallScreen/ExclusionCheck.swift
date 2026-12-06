@@ -94,7 +94,7 @@ public enum ExclusionCheck {
         let owner = window.owningApplication
         let ownerBundleID = owner?.bundleIdentifier ?? ""
         let browsers = Set(
-            apps.filter { BrowserURLReader.isBrowser(bundleID: $0.bundleID) }.map(\.processID)
+            apps.filter(\.isBrowser).map(\.processID)
         )
         let reads = BrowserWindowAddresses().reads(windows: windows, browserPIDs: browsers)
         let plans = Self.plans(

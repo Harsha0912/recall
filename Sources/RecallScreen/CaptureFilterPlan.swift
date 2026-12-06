@@ -21,7 +21,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         exclusions: ExclusionList,
         ownProcessID: Int32,
         ownBundleID: String? = nil,
-        browserReads: BrowserWindowReads = BrowserWindowReads()
+        browserReads: BrowserWindowReads = BrowserWindowReads(),
+        titleReads: WindowTitleReads = WindowTitleReads()
     ) -> CaptureFilterPlan {
         var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
         plan.leftOutProcessIDs = leftOut(
@@ -34,7 +35,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         for app in apps where !plan.leftOutProcessIDs.contains(app.processID) {
             plan.includedProcessIDs.insert(app.processID)
             included[app.processID] = app
-            if BrowserURLReader.isBrowser(bundleID: app.bundleID) {
+            if app.isBrowser {
                 plan.browserProcessIDs.insert(app.processID)
             }
         }
@@ -42,12 +43,15 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         for window in windows {
             guard let app = included[window.processID] else { continue }
             guard plan.browserProcessIDs.contains(window.processID) else {
-                if exclusions.exclusionReason(
-                    bundleID: app.bundleID,
-                    windowTitle: window.title,
-                    url: nil
-                ) != nil {
+                let read = otherAppRead(
+                    window: window,
+                    app: app,
+                    exclusions: exclusions,
+                    titleReads: titleReads
+                )
+                if case .leftOut(let doubt) = read {
                     plan.exceptedWindowIDs.insert(window.windowID)
+                    if let doubt { doubts.insert(doubt) }
                 }
                 continue
             }
@@ -70,6 +74,28 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         }
         plan.videoDoubts = doubts.sorted()
         return plan
+    }
+
+    static func otherAppRead(
+        window: ScreenWindow,
+        app: ScreenApp,
+        exclusions: ExclusionList,
+        titleReads: WindowTitleReads
+    ) -> BrowserVideoRead {
+        if exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: window.title, url: nil)
+            != nil
+        {
+            return .leftOut(nil)
+        }
+        if titleReads.isPrivate(window, exclusions: exclusions) {
+            return .leftOut(.privateWindow(app: app.displayName))
+        }
+        if app.kind == .embedsChromium, titleReads.trusted,
+            titleReads.unread.contains(window.windowID)
+        {
+            return .leftOut(.unreadWindow(app: app.displayName))
+        }
+        return .cleared
     }
 
     public func tightens(from old: CaptureFilterPlan) -> Bool {
@@ -127,13 +153,23 @@ public struct ScreenApp: Equatable, Sendable {
     public var bundleID: String
     public var name: String
     public var parentProcessID: Int32
+    public var kind: AppKind
 
-    public init(processID: Int32, bundleID: String, name: String = "", parentProcessID: Int32 = 0) {
+    public init(
+        processID: Int32,
+        bundleID: String,
+        name: String = "",
+        parentProcessID: Int32 = 0,
+        kind: AppKind? = nil
+    ) {
         self.processID = processID
         self.bundleID = bundleID
         self.name = name
         self.parentProcessID = parentProcessID
+        self.kind = kind ?? (BrowserDetection.isListed(bundleID: bundleID) ? .browser : .other)
     }
+
+    public var isBrowser: Bool { kind == .browser }
 
     var displayName: String { name.isEmpty ? bundleID : name }
 }

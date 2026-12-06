@@ -73,7 +73,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return snapshot
         }
 
-        if BrowserURLReader.isBrowser(bundleID: bundleID) {
+        if BrowserDetection.shared.isBrowser(bundleID: bundleID, bundleURL: app.bundleURL) {
             snapshot.url = urlReader.url(in: window)
             let reason = exclusions.exclusionReason(
                 bundleID: bundleID,

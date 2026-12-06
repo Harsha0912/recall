@@ -8,29 +8,17 @@ extension SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
     }
 
-    func capturePlan(
-        exclusions: ExclusionList,
-        browserReads: BrowserWindowReads = BrowserWindowReads(),
-        ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier,
-        ownBundleID: String? = Bundle.main.bundleIdentifier
-    ) -> CaptureFilterPlan {
-        CaptureFilterPlan.make(
-            apps: screenApps(),
-            windows: screenWindows(),
-            exclusions: exclusions,
-            ownProcessID: ownProcessID,
-            ownBundleID: ownBundleID,
-            browserReads: browserReads
-        )
-    }
-
     func screenApps() -> [ScreenApp] {
         applications.map {
             ScreenApp(
                 processID: $0.processID,
                 bundleID: $0.bundleIdentifier,
                 name: $0.applicationName,
-                parentProcessID: ParentProcess.of($0.processID)
+                parentProcessID: ParentProcess.of($0.processID),
+                kind: BrowserDetection.shared.kind(
+                    processID: $0.processID,
+                    bundleID: $0.bundleIdentifier
+                )
             )
         }
     }
