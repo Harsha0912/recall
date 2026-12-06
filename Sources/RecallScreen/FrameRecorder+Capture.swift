@@ -48,6 +48,7 @@ extension FrameRecorder {
             ledger: ledger
         )
         let frontWindow = self.frontWindow
+        ledger.watching()
         do {
             try await source.start(
                 settings: settings,

@@ -63,6 +63,8 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     private var pendingReleased = 0
     private var pendingDrops: [FrameDrop: Int] = [:]
     private var lastLog: ContinuousClock.Instant?
+    private var watchedSince: ContinuousClock.Instant?
+    private var lastFrame: ContinuousClock.Instant?
     private let now: @Sendable () -> ContinuousClock.Instant
     private let write: @Sendable (String) -> Void
 
@@ -87,7 +89,26 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     public var snapshot: FrameTally { lock.withLock { tally } }
 
     func received() {
-        lock.withLock { tally.received += 1 }
+        let time = now()
+        lock.withLock {
+            tally.received += 1
+            lastFrame = time
+        }
+    }
+
+    func watching() {
+        let time = now()
+        lock.withLock {
+            watchedSince = time
+            lastFrame = nil
+        }
+    }
+
+    func quiet() -> Duration? {
+        let time = now()
+        return lock.withLock {
+            (lastFrame ?? watchedSince).map { time - $0 }
+        }
     }
 
     func held() {

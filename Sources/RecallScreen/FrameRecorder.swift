@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import RecallCore
 import RecallStorage
@@ -7,6 +8,7 @@ public actor FrameRecorder: CaptureSource {
 
     public static let defaultSegmentDuration: TimeInterval = 300
     public static let segmentSecondsKey = "RECALL_VIDEO_SEGMENT_SECONDS"
+    static let quietLimit: Duration = .seconds(20)
 
     public static func segmentDuration(environment: [String: String]) -> TimeInterval {
         guard let text = environment[segmentSecondsKey], let seconds = TimeInterval(text),
@@ -43,6 +45,7 @@ public actor FrameRecorder: CaptureSource {
     var failuresInARow = 0
     var restartTask: Task<Void, Never>?
     let restartTiming: RestartTiming
+    let displaysAwake: @Sendable () -> Bool
 
     public init(context: CaptureContext) {
         self.init(
@@ -78,7 +81,9 @@ public actor FrameRecorder: CaptureSource {
         segmentDuration: TimeInterval,
         now: @escaping @Sendable () -> Date,
         makeEncoder: @escaping MakeVideoEncoder,
-        restartTiming: RestartTiming = RestartTiming()
+        restartTiming: RestartTiming = RestartTiming(),
+        ledger: FrameLedger = FrameLedger(),
+        displaysAwake: @escaping @Sendable () -> Bool = FrameRecorder.anyDisplayAwake
     ) {
         self.makeEncoder = makeEncoder
         self.restartTiming = restartTiming
@@ -89,7 +94,23 @@ public actor FrameRecorder: CaptureSource {
         self.segmentDuration = segmentDuration
         self.now = now
         self.keeper = FrameKeeper(maxFramesPerSecond: context.visualRecord.maxFramesPerSecond)
-        self.ledger = FrameLedger()
+        self.ledger = ledger
+        self.displaysAwake = displaysAwake
+    }
+
+    @Sendable static func anyDisplayAwake() -> Bool {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return false }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return false }
+        return displays.prefix(Int(count)).contains { CGDisplayIsAsleep($0) == 0 }
+    }
+
+    func activity() -> String {
+        guard let quiet = ledger.quiet(), quiet >= Self.quietLimit, displaysAwake() else {
+            return "recording"
+        }
+        return "no frames from macOS for \(quiet.components.seconds) s"
     }
 
     public func start() async throws {
@@ -123,7 +144,8 @@ public actor FrameRecorder: CaptureSource {
             return problem
         }
         guard capturing else { return "stopped" }
-        var line = "recording, \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
+        var line = activity()
+        line += ", \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
         if let skipping = privacySkip.note(now: now()) {
             line += ", \(skipping)"
         }

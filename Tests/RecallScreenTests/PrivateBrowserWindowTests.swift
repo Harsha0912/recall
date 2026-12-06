@@ -331,6 +331,54 @@ func eachBrowsersPrivateTitleKeepsItsWindowOutOfTheVideo(_ item: BrowserCase) {
     await frames.stop()
 }
 
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = ContinuousClock.now
+    private var awake = true
+
+    var now: ContinuousClock.Instant { lock.withLock { time } }
+    var isAwake: Bool { lock.withLock { awake } }
+
+    func advance(_ seconds: Int) {
+        lock.withLock { time += .seconds(seconds) }
+    }
+
+    func sleep() {
+        lock.withLock { awake = false }
+    }
+}
+
+@Test func theStatusSaysWhenMacOSSentNoFramesForTwentySecondsWithADisplayAwake() async throws {
+    let test = try VisualTestFolder()
+    let clock = Clock()
+    let ledger = FrameLedger(now: { clock.now }, write: { _ in })
+    let frames = FrameRecorder(
+        context: test.context,
+        source: FakeFrameSource(),
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { moment(100) },
+        makeEncoder: makeHEVCEncoder,
+        ledger: ledger,
+        displaysAwake: { clock.isAwake }
+    )
+    try await frames.start()
+    clock.advance(19)
+    #expect(await frames.statusLine() == "recording, 0 frames kept, 0 segments saved")
+    clock.advance(26)
+    #expect(
+        await frames.statusLine()
+            == "no frames from macOS for 45 s, 0 frames kept, 0 segments saved"
+    )
+    ledger.received()
+    clock.advance(5)
+    #expect(await frames.statusLine().hasPrefix("recording,"))
+    clock.advance(30)
+    clock.sleep()
+    #expect(await frames.statusLine().hasPrefix("recording,"))
+    await frames.stop()
+}
+
 @Test func aPlanTightensOnlyWhenItLeavesOutAWindowItDidNotBefore() {
     var old = CaptureFilterPlan(includedProcessIDs: [10, 12], exceptedWindowIDs: [2])
     old.clearedBrowserWindows = [1: "Docs"]
