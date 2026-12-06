@@ -1446,3 +1446,64 @@ Measured on a real Mac: only the Chrome Incognito title shapes above, from the l
 - A private window whose Accessibility title has no marker in any language Recall knows.
 - Safari's picture in picture, which `PIPAgent` draws, not Safari. It is not a browser to Recall, so its window is kept unless its title has a marker.
 - A page in a cleared window that turns into a blocked site and back between two surveys without changing its window title.
+
+## 2026-12-05: Addendum to "Private browser windows are judged by their Accessibility title"
+
+A review of that fix found five gaps. Two of them could put a private window in the video or stop the video for good, so they were fixed before PR 32 merged. The rule behind every choice here: leaving a window out by mistake is acceptable, recording a private window is not.
+
+### Browsers that are not on the list
+
+The fix only helped browsers on `BrowserURLReader.browserBundleIDs`. Every other app was checked against the ScreenCaptureKit title, which for a Chromium window is the page title alone, so an unlisted Chromium fork brought the original leak back. The window-created watcher had the same gap.
+
+`BrowserDetection` now decides whether an app is a browser, in this order:
+
+1. Its bundle ID is on the list, or on `ScreenPrivacy.alwaysPrivateBundleIDs` (Tor Browser and now Mullvad Browser).
+2. It is an Electron or CEF app: its bundle has `Contents/Frameworks/Electron Framework.framework`, `Contents/Frameworks/Chromium Embedded Framework.framework`, `Contents/Resources/app.asar` or `Contents/Resources/app`. These embed Chromium but are not browsers. The app's kind is "embeds Chromium" and the rule stops here, even when the app registers for http or https.
+3. It is a Gecko app: `Contents/MacOS/XUL` or `Contents/Frameworks/XUL.framework`. Thunderbird is the one exception.
+4. It is a Chromium browser: some framework under `Contents/Frameworks` holds `chrome_100_percent.pak` in `Resources` or `Versions/Current/Resources`. Chrome keeps it in "Google Chrome Framework.framework", Edge in "Microsoft Edge Framework.framework", and so on.
+5. Its `Info.plist` lists `http` or `https` under `CFBundleURLTypes`, which is how a WebKit browser such as Orion or SigmaOS registers as a web handler. LaunchServices reads the same key.
+
+Each answer is cached per bundle ID and bundle path, and each process's bundle path per process ID and bundle ID, so one survey costs a dictionary lookup per app after the first. All of it is file reads inside the app bundle. Nothing is launched. `screenApps()` sets `ScreenApp.kind` from this. The video plan, the audio survey, the exclusion check, the front window check, the text reader and the window-created watcher use it, so a browser that launches after Recall is watched too.
+
+Why app.asar and not the framework name. On this Mac, ChatGPT.app (`com.openai.codex`) is an Electron app whose framework is called "Codex Framework.framework", and it registers for http and https. A rule on the framework name or on http registration alone would call it a browser and leave all its windows out. Every Electron app checked here (Slack, Discord, Claude, Cursor, Notion, Obsidian and ChatGPT) ships `app.asar` or `Resources/app`. Chrome and Tor Browser do not.
+
+What the rule misses:
+
+- A browser built on Electron, such as Min, is "embeds Chromium", not a browser. Its windows are kept unless their Accessibility title has a private marker or cannot be read (next section).
+- A WebKit browser that does not register for http or https and is not listed.
+- A Chromium browser that keeps its framework outside `Contents/Frameworks` and does not register for http or https.
+
+What it leaves out by mistake: an app that registers for http or https without being a browser, such as a browser picker, and any Gecko app other than Thunderbird. Their windows are left out of the video unless an address is read.
+
+Added to the list, with the Homebrew cask that names each ID: Comet `ai.perplexity.comet` (inferred from the cask's zap paths), ChatGPT Atlas `com.openai.atlas` (the cask's `uninstall quit`), Thorium `org.chromium.Thorium` (inferred), Helium `net.imput.helium` (inferred), Yandex Browser `ru.yandex.desktop.yandex-browser` (`uninstall quit`), SigmaOS `com.sigmaos.sigmaos.macos` (inferred), Ungoogled Chromium `io.ungoogled-software.ungoogled-chromium` (`uninstall quit`), Opera Air `com.operasoftware.OperaAir` (inferred), Mullvad Browser `net.mullvad.mullvadbrowser` (`uninstall quit`), LibreWolf `io.gitlab.librewolf-community.librewolf` and `net.librewolf.librewolf` (inferred), and Waterfox `net.waterfox.waterfox` (`uninstall quit`). The casks live at `formulae.brew.sh/api/cask/<name>.json`. "Inferred" means the ID appears only in preference and saved state paths. Floorp and Opera Neon had no ID to cite and are left to the bundle rule.
+
+### Every other app's Accessibility title
+
+Browser detection can miss, so the survey now also reads the Accessibility title of every included app's normal on-screen windows (`WindowTitleReads`): on screen, window layer 0 to 3, at least 100 points on each side. It reads the app's window list and each window's title, position and size, and pairs them with ScreenCaptureKit windows by frame or by title. A window is left out when a paired title has a private marker. An Accessibility window with a private marker that pairs with nothing leaves out every normal on-screen window of that app, since Recall cannot tell which one it is. A window of an app that embeds Chromium whose title could not be read is left out too, and the status names it as a window that could not be read. For any other app an unread title keeps the window, because failing closed there would drop most of the screen whenever one app is slow to answer.
+
+These reads come first and stop after 250 ms. The browser address reads that follow keep the same 1.5 second deadline as before, counted from the start of the title reads, so the survey takes no longer than it did. Each call has the 0.25 second Accessibility timeout, so one app that does not answer can use up the 250 ms. The title pass does not set `AXManualAccessibility`, which would make Electron apps build their whole web tree.
+
+Measured on this Mac with a standalone probe that makes the same calls (the app was not running, and the probe printed only counts and times): 1 app had a normal on-screen window, 4 Accessibility windows were read, and the pass took 0.8 ms median and 22.4 ms at most over 20 runs, the first run being the slow one. A busy desktop with 10 apps and 30 windows was not measured. At about 0.2 ms a window it would be some 6 ms, well inside the 250 ms cap.
+
+### A failed filter update stopped the video for good
+
+`refreshOnce` closed the gate, and on a failed `updateContentFilter` dropped the held frames and returned. If the next survey found the same plan as the last applied one, nothing reopened the gate, so the video stopped without a word, and two displays could sit on different filters.
+
+`FilterSync` now tracks the plan each display's stream is on. A survey updates only the streams that are behind the new plan. Until every stream is on the same plan the gate stays closed, held frames are dropped, and the status says "the screen filter could not be updated, retrying". It retries after 0.5, 1, 2, 4, 8 and then every 15 seconds, and the 2 second survey timer does not retry sooner. Once every stream agrees, the gate opens, even when that plan equals the last one. A filter that never updates keeps the video stopped and the status says so.
+
+### The frame hold uses the monotonic clock
+
+`FrameHold` compared wall clock times, so a clock step back could release a frame under a survey that started before the frame was captured. Each frame now carries `heldAt`, a `ContinuousClock` instant taken with its wall clock time, and the hold, the surveys and the window events use only that. The saved timestamp is still wall time.
+
+### Audio requires a title read as not private
+
+The audio survey raised doubt only for a private title, so a window with an allowed address and an empty or missing Accessibility title cleared. Now a window that was read, by address or as a browser's own page, still raises doubt unless its titles were read as not private, as the video requires. `BrowserWindowAddresses` also no longer reads a lone window's address through the only Accessibility window at its place when the titles do not match. It keeps that Accessibility window's title, so a private marker still counts, and the window counts as unread.
+
+### Released frames are no longer dropped silently
+
+A survey releases its held frames at once, into a buffer of 16. With more than one display and a slow survey, older frames went without a count. `FrameInbox` now holds as many frames as the hold can release at once (`HeldFrames.capacity`, at least 16, for the active displays when recording starts), counts what it still drops, and the status adds "N frames dropped because saving fell behind".
+
+### Notes on the earlier section
+
+- The 45 MB figure is for the heavy tier's reduced scale. The hold's limit is 256 MB.
+- The Dock draws the thumbnail of a minimized window, and the Dock is recorded, so a minimized private window's thumbnail can reach the video. This is a known limit.
