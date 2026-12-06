@@ -538,9 +538,9 @@ Recall stops before your Mac sleeps and starts again when it wakes. macOS waits 
 
 While the screen is locked, the screensaver runs or another user has the screen, Recall records nothing: no screen text, no video, no audio. The meaning index stops too and gives back the memory its model used. A lock always wins over wake. If the Mac wakes to a locked screen, Recall waits for the unlock. If the Mac wakes without turning the display on, as Power Nap does, Recall records nothing until the display comes on.
 
-When only the display sleeps and the screen is not locked, Recall stops screen text and video but keeps the microphone going, and system audio too if call mode is on. A call you take with the display off is still recorded. Lock the screen if you want everything to stop.
+When only the display sleeps and the screen is not locked, Recall stops screen text and video but keeps the microphone going, and system audio too if call mode is on. A call you take with the display off is still recorded. Lock the screen if you want everything to stop. While the screen is locked the audio recorder drops every sample it receives, so even a microphone that is slow to let go records nothing.
 
-Every 5 seconds Recall also checks the session. A lock it finds there stops everything at once, even without a notice. Only an unlock notice, or a check that clearly reads unlocked, starts recording again. A check that cannot tell never does, so a missed unlock notice leaves Recall stopped until the next unlock.
+Every 5 seconds Recall also checks the session. A lock it finds there stops everything at once, even without a notice. Only an unlock notice, or a check that clearly reads unlocked, starts recording again. On current macOS the lock flag simply disappears when the screen is unlocked, so Recall learns what that means on your Mac first: once it has seen the flag set while macOS said the screen locked, a missing flag counts as unlocked and a missed unlock notice is caught within about 10 seconds. Until then, after a macOS update, or if a lock ever arrives without the flag, only the unlock notice counts, and a missed one leaves Recall stopped until the next unlock. `recall status` shows which it is as "Lock check: confirmed on this macOS build" or "Lock check: notices only". Waking from sleep without a lock starts recording at once.
 
 Locking the screen or switching to another user turns call mode off, including a lock Recall found by checking rather than by a notice. Turn it on again after you come back. A pause you chose stays a pause through sleep and lock. A timed pause ends at the time you picked, even if the Mac was asleep then.
 
@@ -552,6 +552,7 @@ At login, Recall waits for the Keychain if it is not unlocked yet. It tries 8 ti
   Last transition: wake (system): handled at 08:14:03
   Subsystems: capture away (screen locked); video away (screen locked); audio away (screen locked); indexer away (screen locked)
   Away: screen locked
+  Lock check: confirmed on this macOS build (25A100)
   Note: every source stopped and saved before sleep
   Start at login: enabled, app at /Applications/Recall.app
 ```

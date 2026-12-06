@@ -1549,3 +1549,30 @@ A survey releases its held frames at once, into a buffer of 16. With more than o
 
 - The 45 MB figure is for the heavy tier's reduced scale. The hold's limit is 256 MB.
 - The Dock draws the thumbnail of a minimized window, and the Dock is recorded, so a minimized private window's thumbnail can reach the video. This is a known limit.
+
+## 2026-12-05: Addendum to "Sleep and lock hardening after review", the lock check and the audio away check
+
+A second review of PR 91 asked for two more changes.
+
+### The lock check learns the key on this Mac
+
+On this Mac, with the screen unlocked, the session dictionary is there, the user is on the console, and `CGSSessionScreenIsLocked` is absent rather than false. Under the earlier rule that meant the probe never cleared a lock, so a missed unlock notice left Recall stopped until the next lock and unlock. Treating "absent" as unlocked everywhere would fix that and also unlock the day Apple renames the key. Neither is good enough, so the probe now calibrates itself.
+
+- "Dictionary present, on console, key absent" counts as unlocked only after Recall has seen the key present and true while a lock notice said locked, on the macOS build it is running now. The check happens when the lock notice arrives and again at each 5-second probe while that lock holds, so a key that turns true a moment after the notice still counts.
+- The confirmation is stored in `lock-check.json` in the data folder with the build number (`kern.osversion`) and the time. A different build number throws it away at launch.
+- A lock notice that arrives while the probe does not read locked throws it away too. If the key then turns true while the same lock holds, the next probe confirms it again. While no confirmation is held, only an unlock notice clears a lock, as before.
+- `recall status` shows the mode: "Lock check: confirmed on this macOS build (build)" or "Lock check: notices only".
+- The store and the build number source sit behind `LockCheckStore` and `SystemBuildSource`, so tests fake both.
+
+I traced the plain wake with no lock at all, the common case of a Mac that asks for no password on wake. At wake the coordinator reads the probe once. With the key absent it reads neither locked nor another user, so `lockWins` adds nothing to the gate, and the sources start at once, before and after calibration. Nothing was broken there, and two tests now hold it. A lock exists only if a lock notice arrived or a probe read locked. A wake after a lock notice stays stopped.
+
+### The audio recorder has its own away check
+
+Before, a source whose stop hung kept doing what it was doing. Frames and screen text ticks read the gate directly, but audio had no such check, so a microphone whose stop hung could keep saving clips through a lock.
+
+- Each stream recorder now checks the gate's audio check (`AwayGate.audioCheck`, true for lock, screensaver, another user and dark wake, false for display sleep alone) in the callback where an input hands it samples, before they reach the chunker. A sample that arrives while away is dropped there. Nothing from it is saved or sent to transcription, however long the stop takes. The check runs at arrival, not when the drain gets to the sample, because a sample queued during the lock could otherwise be processed after unlock and saved.
+- System audio released from the privacy hold after the lock goes through the same callback and is dropped. A normal stop of the system input also drops the hold, as before.
+- The microphone is released on lock the same way as before: the lock reaches the recorder, which stops the input, removes the tap and stops the `AVAudioEngine`. If that stop hangs, the drop above still holds.
+- Display sleep alone still keeps audio, as decided in the earlier addendum.
+
+Still open: the hold check needs the sample to arrive during the lock. System audio captured during a lock and still held when the session comes back would be released if the lock never reached the recorder at all, because `SystemAudioInput` stops holding only when its own stop runs. That needs both a hung stop of an earlier source and a lock shorter than the hold. A real run should confirm the key behaviour on a real lock and unlock, and that `lock-check.json` appears after the first lock.
