@@ -119,7 +119,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: a Google Chrome window that could not be read")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: Google Chrome has a window that could not be read, and sound processes cannot be read"
+    )
     #expect(rig.source.filters.last == .hearingNothing)
     #expect(await rig.finish().isEmpty)
 }
@@ -140,7 +143,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: a Google Chrome window that could not be read")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: Google Chrome has a window that could not be read, and its sound process cannot be watched"
+    )
     #expect(await rig.finish().isEmpty)
 }
 
@@ -456,7 +462,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: an excluded app plays with no window")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen"
+    )
     #expect(rig.source.filters.last == .hearingNothing)
     #expect(await rig.finish().isEmpty)
 }
@@ -467,7 +476,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: a Google Chrome window that could not be read")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: Google Chrome has a window that could not be read, and its sound process has not been seen"
+    )
     #expect(rig.source.filters.last == .hearingNothing)
     #expect(await rig.finish().isEmpty)
 }

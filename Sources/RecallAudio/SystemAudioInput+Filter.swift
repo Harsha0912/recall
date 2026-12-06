@@ -202,8 +202,7 @@ extension SystemAudioInput {
             return (.leavingOut(excluded), SurveyNote(text: nil, details: silence.details))
         }
         if !unmapped.isEmpty {
-            let reasons = Array(Set(unmapped.map(\.fallback))).sorted()
-            let text = "silenced: " + Self.joined(reasons)
+            let text = "silenced: " + Array(Set(unmapped)).sorted().joined(separator: "; ")
             return (.hearingNothing, SurveyNote(text: text, details: silence.details))
         }
         if !loud.isEmpty {
@@ -218,12 +217,6 @@ extension SystemAudioInput {
             .leavingOut(excluded),
             SurveyNote(text: text, details: silence.details, guards: wanted)
         )
-    }
-
-    static func joined(_ reasons: [String]) -> String {
-        guard let last = reasons.last else { return "privacy" }
-        guard reasons.count > 1 else { return last }
-        return reasons.dropLast().joined(separator: ", ") + " and " + last
     }
 
     static func log(_ filter: SystemAudioFilter) {

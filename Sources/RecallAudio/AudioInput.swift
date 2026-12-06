@@ -30,6 +30,8 @@ protocol AudioInput: AnyObject, Sendable {
 
     func statusDetails() -> [String]
 
+    func savingNothing() -> String?
+
     func discardHeld()
 }
 
@@ -37,6 +39,8 @@ extension AudioInput {
     func statusNote() -> String? { nil }
 
     func statusDetails() -> [String] { [] }
+
+    func savingNothing() -> String? { nil }
 
     func discardHeld() {}
 }

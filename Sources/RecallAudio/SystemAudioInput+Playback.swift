@@ -23,7 +23,7 @@ extension SystemAudioInput {
     func checkPlayback(
         of wanted: [PlaybackSilence],
         surveyedAt: Date
-    ) -> (unmapped: [PlaybackSilence], loud: [PlaybackSilence]) {
+    ) -> (unmapped: [String], loud: [PlaybackSilence]) {
         let started = clock()
         let processes = outputWatch?.processes()
         let now = clock()
@@ -34,7 +34,7 @@ extension SystemAudioInput {
             history.settle(surveyStartedAt: surveyedAt, finishedAt: now)
             history.forget(settledBefore: oldestHeard(at: now).addingTimeInterval(-1))
             return (
-                wanted.filter { !history.isMapped($0) },
+                wanted.filter { !history.isMapped($0) }.map(unmappedLine),
                 wanted.filter { history.isLoud($0) }
             )
         }
@@ -54,6 +54,10 @@ extension SystemAudioInput {
 
     private func oldestHeard(at now: Date) -> Date {
         min(now.addingTimeInterval(-HeldSystemAudio.longestHold), held.oldest ?? now)
+    }
+
+    func unmappedLine(_ app: PlaybackSilence) -> String {
+        "\(app.name) \(app.situation), and \(history.unmappedReason(app))"
     }
 
     func guardsUnsafe() -> Bool {
@@ -98,7 +102,9 @@ extension SystemAudioInput {
         note =
             silencedForPlayback
             ? "silenced: " + loud.map(\.playingLine).joined(separator: "; ")
-            : "silenced: " + Self.joined(Array(Set(guards.map(\.fallback))).sorted())
+            : "silenced: "
+                + Array(Set(guards.filter { !history.isMapped($0) }.map(unmappedLine))).sorted()
+                .joined(separator: "; ")
         return wasSilent ? nil : session
     }
 

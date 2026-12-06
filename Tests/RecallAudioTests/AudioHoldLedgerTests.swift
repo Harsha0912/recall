@@ -109,3 +109,41 @@ final class LedgerLines: @unchecked Sendable {
     #expect(rig.input.statusDetails().last?.hasPrefix("system audio hold: 4.0 s received") == true)
     _ = await rig.finish()
 }
+
+@Test func statusSaysSavingNothingAndNamesTheRuleWhenEverythingIsDropped() async throws {
+    let ledgerClock = LedgerClock()
+    let rig = try SystemAudioRig(
+        silence: AudioSilence(
+            bundleIDs: [],
+            whilePlaying: [
+                PlaybackSilence(
+                    processID: 30,
+                    bundleID: "com.google.Chrome",
+                    name: "Google Chrome",
+                    situation: "has a window that could not be read",
+                    fallback: "a Google Chrome window that could not be read"
+                )
+            ]
+        ),
+        outputWatch: FakeOutputWatch([]),
+        ledger: AudioHoldLedger(now: { ledgerClock.now }, write: { _ in })
+    )
+    rig.source.setApps([ListedApp(processID: 10, bundleID: "com.example.call")])
+    try await rig.recorder.start()
+    await rig.recorder.apply(RecordingState(callMode: true))
+
+    for second in 0..<30 {
+        rig.source.play([10: 0.2], seconds: 1, from: rig.at(Double(second)))
+        ledgerClock.advance(.seconds(1))
+        await rig.survey(at: Double(second + 1))
+    }
+
+    let line = await rig.recorder.statusLine()
+    #expect(
+        line
+            == "system saving nothing (mostly silenced by a rule; silenced: Google Chrome has a "
+            + "window that could not be read, and its sound process has not been seen), 0 clips saved"
+    )
+    #expect(!line.contains("recording"))
+    _ = await rig.finish()
+}

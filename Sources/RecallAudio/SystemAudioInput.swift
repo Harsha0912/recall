@@ -77,6 +77,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
+    func savingNothing() -> String? {
+        lock.withLock { filter == nil ? nil : ledger.savingNothing() }
+    }
+
     func permission() -> AudioPermission {
         source.permission()
     }
