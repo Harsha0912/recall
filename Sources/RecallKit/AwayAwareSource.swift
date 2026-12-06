@@ -4,6 +4,8 @@ public actor AwayAwareSource: CaptureSource {
     public nonisolated let name: String
     private let wrapped: any CaptureSource
     private let gate: AwayGate
+    private var requested: RecordingState?
+    private var sent: RecordingState?
 
     public init(wrapping source: any CaptureSource, gate: AwayGate) {
         self.name = source.name
@@ -13,6 +15,12 @@ public actor AwayAwareSource: CaptureSource {
 
     public func start() async throws {
         try await wrapped.start()
+        guard let requested else { return }
+        let current = gate.adjusted(requested)
+        if current != sent {
+            sent = current
+            await wrapped.apply(current)
+        }
     }
 
     public func stop() async {
@@ -20,7 +28,10 @@ public actor AwayAwareSource: CaptureSource {
     }
 
     public func apply(_ state: RecordingState) async {
-        await wrapped.apply(gate.adjusted(state))
+        requested = state
+        let adjusted = gate.adjusted(state)
+        sent = adjusted
+        await wrapped.apply(adjusted)
     }
 
     public func statusLine() async -> String {

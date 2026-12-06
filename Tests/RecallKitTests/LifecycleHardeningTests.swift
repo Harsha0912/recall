@@ -264,3 +264,26 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true, displayAs
     #expect(await rig.source.lastApplied?.isAway == false)
     await rig.finish()
 }
+
+@MainActor
+@Test func aLockDuringTheWakeRestartReachesEverySourceBeforeTheNextStarts() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+    await rig.send(.sleep)
+    await rig.source.holdNextStart()
+    await rig.other.holdNextStart()
+
+    rig.system.send(.wake)
+    await rig.source.waitUntilStartIsEntered()
+    rig.system.send(.lock)
+    await rig.source.releaseStart()
+    await rig.other.waitUntilStartIsEntered()
+
+    #expect(await rig.source.lastApplied?.isAway == true)
+
+    await rig.other.releaseStart()
+    await rig.coordinator.idle()
+    #expect(await rig.other.lastApplied?.isAway == true)
+    #expect(rig.coordinator.status.subsystems.capture == "away (screen locked)")
+    await rig.finish()
+}
