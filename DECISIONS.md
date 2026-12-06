@@ -1551,3 +1551,71 @@ The audio log category gets at most one "system audio hold:" line a second with 
 The failing runs showed "system recording" for ten minutes while nothing was saved. The audio line now reads "system saving nothing (...)" when call mode has run for at least 30 seconds and none of the system audio received in the last 30 seconds was released. The reason is the drop reason with the most seconds in that window, "no system audio arrived" when nothing came from the stream, or "nothing released yet" when audio is held but no survey has released it. The survey's own note follows the reason.
 
 When a guard silences everything because its sound process cannot be mapped, the note names the app, the rule and what is missing, for example "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen". The other two endings are "its sound process cannot be watched" and "sound processes cannot be read". Browser names and bundle IDs only, never a title or address.
+
+## 2026-12-05: Per-window Accessibility records and the V-1 to V-5 review follow-ups
+
+### One record per window instead of reading every window every survey
+
+The title pass and the browser address pass read every included app's windows on every survey, every 2 seconds. That woke every app's main thread each time, cost more than a hundred Accessibility calls, and when one app was slow it always ran out the clock for the same apps behind it.
+
+`WindowRecords` now keeps, per ScreenCaptureKit window ID, the last Accessibility read: the Accessibility titles, the page for a browser window (an address, an internal page or a source view), ScreenCaptureKit's title and frame at that moment, and when it was read. The private mark is worked out from the stored titles against the exclusion list each time, so a changed exclusion list applies at once. A survey reads only:
+
+- windows with no record,
+- windows whose ScreenCaptureKit title or frame changed since their record,
+- the oldest record, and up to one more of the same app, in turn.
+
+Apps are read in order of when they were last tried, so an app that ran out the clock goes to the back and the others are read first next time. The time caps stay as they were: 0.25 seconds for the title pass and 1.5 seconds for the whole survey. Records go when their window leaves the window list, and all of them go when the visual record stops.
+
+What a record may do:
+
+- It clears a window only if it was a positive read and ScreenCaptureKit's title still matches. A changed title makes the window unread at once, even before it is read again.
+- A read that completes and finds nothing deletes the record. A read that did not happen, because time ran out or the app's window list could not be read, keeps it.
+- A frame change makes the window due for a read but keeps the record, since the title is what the private check uses.
+- Only browser windows that are on screen and could show a page are read. Off-screen browser windows are left out of the video anyway.
+
+Window events from browsers carry no window ID, so an event cannot name a window. A new window has no record, so the survey the event starts reads it first.
+
+A rebuilt plan with the same windows and the same records is equal to the last one, so `FilterSync` returns `.unchanged` and neither the stream nor the gate is touched. `aRebuiltPlanWithTheSameWindowsAndRecordsLeavesTheStreamAndGateAlone` runs the second survey with no time at all and gets the same plan.
+
+The audio survey's memory for windows on another Space (`BrowserAddressMemory`) is now `WindowRecords.recall`, the same record type with the same rule: a remembered read is used only for a window that is not on screen, while its title is unchanged, and never for the video. Its tests are unchanged apart from the type name. The audio survey and the video survey each keep their own records.
+
+Measured with fake Accessibility windows in `aDeskWithNothingChangingCostsAFewAccessibilityCallsPerSurveyAfterTheFirst`: 12 apps and 40 windows, 10 ordinary apps with 32 windows and 2 browsers with 4 windows each, one of them off screen. A call is one Accessibility round trip, counted as 1 for an app's window list plus 3 per window (position, size and title) for an ordinary app, and for a browser 2 (turning on web accessibility and the window list) plus 4 per window (position, size, title and minimized). A page walk is the address-bar search in one browser window, which costs tens of calls on its own.
+
+| | Calls per survey | Page walks per survey |
+|---|---|---|
+| Before, every survey (run at c75c458) | 142 | 8 |
+| After, first survey | 142 | 6 |
+| After, nothing changing | 28 to 31, mean 28.75 over 16 surveys | 2 |
+
+So about a fifth of the calls and a quarter of the walks, and every ordinary app is read once in 10 surveys instead of every survey. These are counts against fakes, not CPU time. The real cost per call needs the benchmark run listed in the PR.
+
+### W2: an ordinary app's unread window is held out of the video
+
+Before, only apps that embed Chromium had an unread window left out. Any other app's window was kept, because failing closed meant dropping most of the screen whenever one app was slow. With records, a window is read once and then trusted until its title changes, so the cost is paid once per window. Now every included app that is not a browser works like this when Accessibility is granted: a normal on-screen window with no positive record is left out and the status names it as a window that could not be read. The plan lists the windows it cleared, with their titles, in `clearedWindows`. The gate refuses a frame when a normal window of such an app is on screen and the plan has not cleared it under its current title, and asks for a survey. Menus, tooltips and other windows that are not normal size or layer are not read and not held. Without Accessibility the window-list title alone decides, as before, since holding everything would leave no video at all.
+
+The deadline check inside `AXWindowTitles.all` that the review also asked for was already in place at c75c458.
+
+### W1: the text path knows a detected browser
+
+`ScreenSnapshot` carries `isBrowser`, set by `AccessibilityReader` from `BrowserDetection`, and `CapturePipeline` passes it to `ScreenPrivacy.reason`. A detected but unlisted browser without a readable address now saves nothing, like a listed one.
+
+### W4: no surveys while a failed filter update waits
+
+`FrameFlow.maySurvey` is false while the filter is failing and its retry time has not come. `ScreenCaptureFrameSource.refreshOnce` returns at once then, so frames refused in that time, window events and the 2 second timer no longer run surveys back to back. The retry task still runs the survey when the wait ends.
+
+### W5: a survey that outlives a stop and start
+
+`FrameFlow.surveyed` already threw away a survey's result when the session changed during it. The test for that race found one more write: `FilterSync` handed its target to the gate after the stream update returned, so a survey from before a stop and start could put its old plan on the new session's gate. `CaptureGate.reset` now counts up a generation, and `FilterSync` passes the generation it started with, so a late update is ignored.
+
+### W8: the browser detection cache sees app updates
+
+The bundle inspection cache key now includes the modification time of the bundle's `Contents/Info.plist`, so an app updated in place is inspected again.
+
+### Visual status says when no frames arrive
+
+`FrameLedger` keeps when the last frame arrived and when the stream started. When a display is awake (`CGDisplayIsAsleep` on the online displays) and 20 seconds pass with no frame, the visual record line starts with "no frames from macOS for N s" instead of "recording". A still screen can send few frames, so the wording states the fact, and nothing restarts the stream because of it.
+
+### Left for later
+
+- W6, a config list to treat an app as a browser or not and a "treated as a browser" note in status, touches the config file format, the shared `BrowserDetection` and both status lines. It is listed under known limits.
+- W7, browsers built on Electron, is issue #95 and a known limit.
