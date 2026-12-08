@@ -26,7 +26,12 @@ public enum SinceParser {
     }
 
     private static func relativeDate(from input: String, now: Date) -> Date? {
-        guard let unit = input.last, let amount = Double(input.dropLast()), amount >= 0 else {
+        // Only digits and a decimal point. Double() alone also reads "inf", "1e400" and "0x10".
+        // A very long run of digits still overflows to infinity, so check that too.
+        let number = input.dropLast()
+        guard let unit = input.last, number.allSatisfy({ "0123456789.".contains($0) }),
+            let amount = Double(number), amount.isFinite
+        else {
             return nil
         }
         let secondsPerUnit: [Character: Double] = ["m": 60, "h": 3_600, "d": 86_400]
