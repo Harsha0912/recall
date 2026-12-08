@@ -166,7 +166,8 @@ extension RedactionRule {
     public static let basicAuthorization = RedactionRule(
         name: "Basic authorization",
         label: "password",
-        regex: #"\bAuthorization:[ \t]{0,5}Basic[ \t]{1,5}([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
+        regex: #"\bAuthorization:[ \t]{0,5}Basic[ \t]{1,5}"#
+            + #"([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
         caseInsensitive: true,
         secretGroup: 1
     )
