@@ -20,5 +20,8 @@ models/
 *.onnx
 *.gguf
 
+# Python bytecode from the scripts
+__pycache__/
+
 # macOS
 .DS_Store

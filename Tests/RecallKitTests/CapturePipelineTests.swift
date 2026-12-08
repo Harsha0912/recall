@@ -162,6 +162,36 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, Mom
     #expect(try store.count() == 0)
 }
 
+/// Beta, nightly and less common browsers, and web apps that browsers make,
+/// must count as browsers too.
+/// Otherwise a page whose address we cannot read, such as a bank, is saved
+/// as if it came from a plain app.
+@Test(arguments: [
+    "com.google.Chrome.beta",
+    "com.google.Chrome.dev",
+    "com.microsoft.edgemac.Beta",
+    "com.microsoft.edgemac.Dev",
+    "com.microsoft.edgemac.Canary",
+    "com.brave.Browser.beta",
+    "com.brave.Browser.nightly",
+    "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly",
+    "org.torproject.torbrowser",
+    "com.duckduckgo.macos.browser",
+    "com.duckduckgo.mobile.ios",
+    "com.operasoftware.OperaGX",
+    "com.apple.Safari.WebApp.6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+    "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+])
+func pageInLessCommonBrowserWithNoReadableURLIsNotStored(bundleID: String) throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("balance $1,234", app: "Browser", bundleID: bundleID, url: nil)
+    ])
+
+    #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
+    #expect(try store.count() == 0)
+}
+
 @Test func browserPageOnBlockedHostWithTrailingDotIsNotStored() throws {
     let (pipeline, store) = try makePipeline([
         makeSnapshot(

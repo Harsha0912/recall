@@ -4,7 +4,8 @@
 #
 # Usage:
 #   ./run_diarization.sh                  every diarizer on the 10 minute clip
-#   ./run_diarization.sh --smoke          every diarizer on the 60 second clip
+#   ./run_diarization.sh --smoke          every diarizer on the 60 second clip,
+#                                         written to results/smoke/
 #   ./run_diarization.sh --engines a,b    only the diarizers with these ids
 #   ./run_diarization.sh --list           print the diarizer ids and stop
 #
@@ -48,11 +49,13 @@ done
 
 if [[ "$mode" == "smoke" ]]; then
   clip="ami_60s"
+  results_dir="$bench_dir/results/smoke"
 else
   clip="ami_10min"
+  results_dir="$bench_dir/results"
 fi
 clips_dir="$bench_dir/.cache/clips"
-engines_dir="$bench_dir/results/diarization"
+engines_dir="$results_dir/diarization"
 
 echo "== checking tools"
 for tool in uv ffmpeg swift curl; do

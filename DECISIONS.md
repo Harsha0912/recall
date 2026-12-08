@@ -359,6 +359,10 @@ Issues #11 and #18 ask for real CPU, memory, battery and disk numbers for the RE
 - **Nearest-rank p95, time-weighted average.** The average equals total CPU seconds over total time even if a sample runs late. Nearest-rank is the simplest percentile to check by hand.
 - **CI runs the math test only.** It reads a made-up run with hand-worked answers and takes under a second. The live sampler test starts busy processes for about 30 seconds, so it runs only with `--self-test`.
 
+## 2026-11-30: `--since YYYY-MM-DD` is always a Gregorian date
+
+On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `2026` as a year in that calendar, so `--since 2026-11-28` landed centuries off. The `YYYY-MM-DD` form is ISO 8601, which is Gregorian by definition, so `SinceParser` now reads it with a fixed Gregorian calendar and keeps only the system time zone. `today` and `yesterday` still use the system calendar, since every calendar agrees on where midnight falls.
+
 # Terminal output
 
 ## 2026-11-30: `recall search` strips control and bidi characters

@@ -24,6 +24,10 @@ private let hostileUnits = [
     "curl -u ",
     "mysql -p",
     "password ",
+    "password:\"",
+    "--password ",
+    "<password>",
+    "DB_PASS=",
     "?token=",
 ]
 

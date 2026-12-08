@@ -23,10 +23,45 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
     #expect(redactor.redact(text) == text)
 }
 
+private let longPassword = String(repeating: "x", count: 100)
+
+@Test(arguments: [
+    ("password: \"\(longPassword)\"", "password: [REDACTED:password]"),
+    ("password: \"hunter2\nnext line stays", "password: [REDACTED:password]\nnext line stays"),
+    ("password='hunter 2", "password=[REDACTED:password]"),
+    ("my password is \"hunter 2", "my password is [REDACTED:password]"),
+    ("password:          hunter2", "password:          [REDACTED:password]"),
+    ("DB_PASS=hunter2", "DB_PASS=[REDACTED:password]"),
+    ("SMTP_PASS: hunter2", "SMTP_PASS: [REDACTED:password]"),
+    ("mysqladmin --password hunter2 status", "mysqladmin --password [REDACTED:password] status"),
+    ("app --db-password \"x y\" -v", "app --db-password [REDACTED:password] -v"),
+    ("<password>hunter2</password>", "<password>[REDACTED:password]</password>"),
+    ("<DB_PASS>hunter2</DB_PASS>", "<DB_PASS>[REDACTED:password]</DB_PASS>"),
+])
+func masksPasswordsInMoreFormats(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
+@Test(arguments: [
+    "bypass: true",  // pass alone needs an uppercase name like DB_PASS
+    "compass=north",
+    "first_pass: true",
+    "docker login --password-stdin",  // a flag, not a value
+    "usage: tool --password <password>",  // a placeholder
+    "tool --password -v",  // the next flag
+    "psql --no-password mydb",  // a switch with no value
+    "ansible-playbook --ask-pass site.yml",
+    "<passenger>Ada</passenger>",
+])
+func leavesPasswordLookalikesAlone(text: String) {
+    #expect(redactor.redact(text) == text)
+}
+
 @Test(arguments: [
     "pass=hunter2", "pw=abc", "password=hunter2", "token=abcdef", "code=4f9Kq2xZ",
     "sig=Zm9vYmFy", "signature=Zm9vYmFy", "X-Amz-Signature=0123456789abcdef",
-    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef",
+    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef", "refresh_token=abcdef123",
+    "id_token=abcdef123", "x-amz-security-token=abcdef123", "api_key=abcdef123", "pwd=hunter2",
 ])
 func masksSecretsInURLQueries(parameter: String) {
     let name = parameter.split(separator: "=")[0]
