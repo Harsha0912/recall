@@ -7,6 +7,9 @@ import Foundation
 public struct ExclusionList: Equatable, Codable, Sendable {
     /// Apps to skip, by bundle ID (for example `com.1password.1password`).
     /// Matching ignores upper and lower case, like macOS does for bundle IDs.
+    /// A browser's installed web apps use the browser's ID plus `.app.`
+    /// (Chromium) or `.WebApp.` (Safari) and an app ID, so skipping
+    /// `com.google.Chrome` skips its web apps too.
     public var bundleIDs: Set<String>
 
     /// Websites to skip. `bank.com` blocks `bank.com` and every subdomain,
@@ -64,7 +67,11 @@ public struct ExclusionList: Equatable, Codable, Sendable {
 
     func excludesApp(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
-        return bundleIDs.contains { $0.lowercased() == wanted }
+        return bundleIDs.contains { excluded in
+            let lowered = excluded.lowercased()
+            return wanted == lowered || wanted.hasPrefix(lowered + ".app.")
+                || wanted.hasPrefix(lowered + ".webapp.")
+        }
     }
 
     func isPrivateWindow(title: String) -> Bool {
