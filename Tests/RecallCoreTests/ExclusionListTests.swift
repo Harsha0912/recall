@@ -97,13 +97,22 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
         "com.lastpass.LastPass",
         "org.keepassxc.keepassxc",
         "com.markmcguill.strongbox",
+        "com.markmcguill.strongbox.pro",
         "com.markmcguill.strongbox.mac",
+        "com.markmcguill.strongbox.mac.pro",
         "com.keepassium.ios",
         "com.keepassium.ios.pro",
+        "com.keepassium.intune",
         "com.nordsec.nordpass",
         "com.sibersystems.RoboFormMac",
         "com.SiberSystems.RoboForm",
         "com.authy.authy-mac",
+        "com.agilebits.onepassword7",
+        "com.dashlane.dashlanephonefinal",
+        "com.hicknhacksoftware.MacPass",
+        "com.keepersecurity.passwordmanager",
+        "in.sinew.Enpass-Desktop",
+        "me.proton.pass.electron",
     ]
     for bundleID in passwordManagers {
         #expect(ExclusionList.defaults.excludesApp(bundleID: bundleID))
@@ -122,13 +131,19 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
 @Test(arguments: [
     ("https://my.1password.com/vaults", "1password.com"),
     ("https://acme.1password.eu/signin", "1password.eu"),
+    ("https://acme.1password.ca/signin", "1password.ca"),
     ("https://vault.bitwarden.com/#/vault", "vault.bitwarden.com"),
     ("https://vault.bitwarden.eu/#/vault", "vault.bitwarden.eu"),
     ("https://lastpass.com/vault/", "lastpass.com"),
+    ("https://lastpass.eu/vault/", "lastpass.eu"),
     ("https://passwords.google.com/", "passwords.google.com"),
     ("https://app.dashlane.com/passwords", "app.dashlane.com"),
     ("https://keepersecurity.com/vault/", "keepersecurity.com"),
     ("https://keepersecurity.com.au/vault/", "keepersecurity.com.au"),
+    ("https://keepersecurity.eu/vault/", "keepersecurity.eu"),
+    ("https://keepersecurity.ca/vault/", "keepersecurity.ca"),
+    ("https://keepersecurity.jp/vault/", "keepersecurity.jp"),
+    ("https://govcloud.keepersecurity.us/vault/", "keepersecurity.us"),
     ("https://pass.proton.me/u/0", "pass.proton.me"),
 ])
 func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {

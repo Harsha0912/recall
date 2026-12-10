@@ -24,11 +24,12 @@ public protocol AccessibilityNode {
     /// The document a window shows, often a file or page address (`AXDocument`).
     var document: String? { get }
     var children: [Self] { get }
+    /// True for password fields. Their value must never be read.
+    var isSecureTextField: Bool { get }
 }
 
 extension AccessibilityNode {
-    /// True for password fields. Their value must never be read.
-    var isSecureTextField: Bool {
+    public var isSecureTextField: Bool {
         role == AccessibilityRole.secureTextField || subrole == AccessibilityRole.secureTextField
     }
 
