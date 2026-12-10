@@ -46,11 +46,12 @@ extension RedactionRule {
     /// to the end of the line, up to 64 characters. It stops early at a comma
     /// or semicolon followed by a space, so `password: x, port: 22` keeps the
     /// port. It never crosses a line break. A value that starts with `[` is
-    /// left alone, because it is already a mask from an earlier rule.
+    /// left alone, because it is already a mask from an earlier rule. The
+    /// gaps also take U+00A0, which is what web pages turn `&nbsp;` into.
     public static let passwordAssignment = RedactionRule(
         name: "Password assignment",
         label: "password",
-        regex: #"\b"# + passwordName + #"["']?[ \t]{0,40}[:=][ \t]{0,40}"#
+        regex: #"\b"# + passwordName + #"["']?[ \t\u00A0]{0,40}[:=][ \t\u00A0]{0,40}"#
             + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
         caseInsensitive: true,
         secretGroup: 1
@@ -61,7 +62,7 @@ extension RedactionRule {
     public static let passwordSentence = RedactionRule(
         name: "Password in a sentence",
         label: "password",
-        regex: #"\b(?:password|passcode|passphrase)[ \t]{1,3}(?:is|was)[ \t:]{1,3}"#
+        regex: #"\b(?:password|passcode|passphrase)[ \t\u00A0]{1,3}(?:is|was)[ \t\u00A0:]{1,3}"#
             + #"("# + quotedPassword + #"|[^\s"'\[]{1,64})"#,
         caseInsensitive: true,
         secretGroup: 1

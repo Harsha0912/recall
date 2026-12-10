@@ -152,11 +152,12 @@ extension RedactionRule {
         regex: #"\bnpm_[A-Za-z0-9]{36}\b"#
     )
 
-    /// The token after `Bearer` in an HTTP Authorization header.
+    /// The token after `Bearer` in an HTTP Authorization header. The gap may
+    /// be a non-breaking space (U+00A0), as web pages write `&nbsp;`.
     public static let bearerToken = RedactionRule(
         name: "Bearer token",
         label: "token",
-        regex: #"\bBearer[ \t]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
+        regex: #"\bBearer[ \t\u00A0]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
         caseInsensitive: true,
         secretGroup: 1
     )
