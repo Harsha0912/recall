@@ -26,3 +26,14 @@ func masksMoreTokenFormats(token: String) {
     let text = "Basic dXNlcjpodW50ZXIy is the plan name"
     #expect(redactor.redact(text) == text)
 }
+
+/// Code often writes the header as a quoted key, as in a dict or JSON object.
+@Test(arguments: [
+    ("{'Authorization': 'Basic ", "'}"),
+    ("\"Authorization\": \"Basic ", "\""),
+    ("{headers: {Authorization: 'Basic ", "'}}"),
+])
+func masksBasicAuthorizationInCode(before: String, after: String) {
+    let code = before + "dXNlcjpodW50ZXIy" + after
+    #expect(redactor.redact(code) == before + "[REDACTED:password]" + after)
+}

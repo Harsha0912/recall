@@ -163,10 +163,11 @@ extension RedactionRule {
 
     /// The base64 `user:password` after `Authorization: Basic`. Only the
     /// header form counts, because the word Basic is common in plain text.
+    /// Quotes are allowed around both, as in `{'Authorization': 'Basic ...'}`.
     public static let basicAuthorization = RedactionRule(
         name: "Basic authorization",
         label: "password",
-        regex: #"\bAuthorization:[ \t]{0,5}Basic[ \t]{1,5}"#
+        regex: #"\bAuthorization["']?:[ \t]{0,5}["']?Basic[ \t]{1,5}"#
             + #"([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
         caseInsensitive: true,
         secretGroup: 1
