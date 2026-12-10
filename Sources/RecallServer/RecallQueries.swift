@@ -59,7 +59,7 @@ public struct RecallQueries: Sendable {
     public func timeline(_ parameters: QueryParameters) throws -> RecordPage {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
-        let limit = try parameters.limit(default: 200, max: 1_000)
+        let limit = try parameters.limit(default: 30, max: 1_000)
         let moments = try database.moments.moments(
             from: range.since,
             to: range.until,

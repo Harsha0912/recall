@@ -34,7 +34,7 @@ struct MCPTools: Sendable {
     }
 
     private static func result(_ value: some Encodable) throws -> JSONValue {
-        let data = try ServerJSON.prettyEncoder.encode(value)
+        let data = try ServerJSON.encoder.encode(value)
         let text = String(data: data, encoding: .utf8) ?? "{}"
         return .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
     }
@@ -72,7 +72,7 @@ struct MCPTools: Sendable {
             properties: [
                 "since": time("Start time. Defaults to one hour before until."),
                 "until": time("End time. Defaults to now."),
-                "limit": count("At most this many entries (default 200, at most 1000)."),
+                "limit": count("At most this many entries (default 30, at most 1000)."),
             ]
         ),
         tool(
