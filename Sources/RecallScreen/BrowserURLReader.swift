@@ -35,6 +35,10 @@ public struct BrowserURLReader: Sendable {
         "com.duckduckgo.mobile.ios",  // DuckDuckGo from the Mac App Store
         "app.zen-browser.zen",
         "com.kagi.kagimacOS",  // Orion
+        "net.imput.helium",
+        "ai.perplexity.comet",
+        "org.chromium.Thorium",
+        "ru.yandex.desktop.yandex-browser",
     ]
 
     /// Starts of bundle IDs that browsers give the web apps they make, beyond
