@@ -51,6 +51,33 @@ private func moment(_ hour: Int, _ minute: Int, _ app: String, _ title: String) 
     #expect(DigestInput.text(for: [], calendar: utc) == "")
 }
 
+@Test(arguments: [Int.min, -1, 0])
+func nonpositiveDigestBudgetsGiveNoText(limit: Int) {
+    let moments = [moment(14, 0, "Notes", "Plan")]
+
+    #expect(DigestInput.text(for: moments, calendar: utc, maximumCharacters: limit).isEmpty)
+    #expect(DigestInput.text(for: [], calendar: utc, maximumCharacters: limit).isEmpty)
+}
+
+@Test(arguments: 1..<DigestInput.cutNote.count)
+func aCutNoteThatCannotFitIsOmitted(limit: Int) {
+    let moments = [moment(14, 0, "Notes", String(repeating: "x", count: 100))]
+
+    #expect(DigestInput.text(for: moments, calendar: utc, maximumCharacters: limit).isEmpty)
+}
+
+@Test func aCutNoteExactlyAtTheLimitIsKept() {
+    let moments = [moment(14, 0, "Notes", String(repeating: "x", count: 100))]
+
+    let text = DigestInput.text(
+        for: moments,
+        calendar: utc,
+        maximumCharacters: DigestInput.cutNote.count
+    )
+
+    #expect(text == DigestInput.cutNote)
+}
+
 @Test func busyDayIsCutAtWholeLines() {
     let moments = (0..<24).map { moment($0, 0, "Notes", "Plan for hour \($0)") }
 
