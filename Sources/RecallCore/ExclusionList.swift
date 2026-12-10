@@ -78,7 +78,11 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     /// Entries are typed by people, so each one is cleaned up first (see
     /// `normalizedEntry`). An entry that is empty after cleanup blocks nothing.
     private func blockedHost(for url: String?) -> String? {
-        guard let url, let rawHost = URL(string: url)?.host() else {
+        // `URL` percent-encodes a Unicode host, as in an address typed from
+        // the address bar, so decode it to compare it like an entry.
+        guard let url = url.flatMap(URL.init(string:)),
+            let rawHost = url.host(percentEncoded: false) ?? url.host()
+        else {
             return nil
         }
         let host = Self.normalized(rawHost)
@@ -126,6 +130,10 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     /// `xn--bcher-kva.de`, but people type it the way the address bar shows it.
     private static func normalized(_ host: String) -> String {
         var host = host.lowercased().precomposedStringWithCanonicalMapping
+        // IDNA reads the ideographic and fullwidth full stops as dots.
+        for fullStop in ["\u{3002}", "\u{FF0E}", "\u{FF61}"] {
+            host = host.replacingOccurrences(of: fullStop, with: ".")
+        }
         while host.hasSuffix(".") {
             host.removeLast()
         }
