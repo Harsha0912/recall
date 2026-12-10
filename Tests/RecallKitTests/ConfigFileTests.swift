@@ -18,6 +18,17 @@ private func folder(withConfig json: String?) throws -> URL {
     #expect(try ConfigFile.load(dataDirectory: directory) == RecallConfig(dataDirectory: directory))
 }
 
+@Test func configLinkToMissingFileIsAnError() throws {
+    let directory = try folder(withConfig: nil)
+    try FileManager.default.createSymbolicLink(
+        atPath: ConfigFile.url(in: directory).path,
+        withDestinationPath: directory.appendingPathComponent("missing/config.json").path
+    )
+    #expect(throws: ConfigFileError.self) {
+        _ = try ConfigFile.load(dataDirectory: directory)
+    }
+}
+
 @Test func configFileAddsAppsAndHostsOnTopOfTheDefaults() throws {
     let directory = try folder(
         withConfig: """

@@ -16,7 +16,9 @@ public enum ConfigFile {
     public static func load(dataDirectory: URL) throws -> RecallConfig {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+        // attributesOfItem does not follow links, so a config.json link to a
+        // missing file is read below and throws instead of meaning defaults.
+        guard (try? FileManager.default.attributesOfItem(atPath: fileURL.path)) != nil else {
             return defaults
         }
         do {
