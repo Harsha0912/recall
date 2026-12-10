@@ -42,6 +42,8 @@ struct Router: Sendable {
                 return .json(try queries.digest(parameters))
             case ("GET", "/v1/apps"):
                 return .json(try queries.apps(parameters))
+            case ("GET", "/v1/activity"):
+                return .json(try queries.recentActivity(parameters))
             case ("GET", "/v1/searches"):
                 return .json(try queries.webSearches(parameters))
             case ("GET", "/v1/speakers"):
@@ -83,7 +85,7 @@ struct Router: Sendable {
         "/v1/health": "GET", "/v1/search": "GET", "/v1/timeline": "GET",
         "/v1/transcript": "GET", "/v1/digest": "GET", "/v1/control": "POST", "/mcp": "POST",
         "/v1/apps": "GET", "/v1/speakers": "GET", "/v1/search/modes": "GET", "/v1/searches": "GET",
-        "/v1/frames": "GET", "/v1/frame": "GET", "/v1/context": "GET",
+        "/v1/activity": "GET", "/v1/frames": "GET", "/v1/frame": "GET", "/v1/context": "GET",
         "/v1/ui/ticket": "POST", "/v1/ui/session": "POST",
     ]
 

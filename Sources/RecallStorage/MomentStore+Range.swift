@@ -52,5 +52,5 @@ extension MomentStore {
         }
     }
 
-    private static let overlapsSQL = "timestamp < ?2 AND coalesce(updated_at, timestamp) >= ?1"
+    static let overlapsSQL = "timestamp < ?2 AND coalesce(updated_at, timestamp) >= ?1"
 }
