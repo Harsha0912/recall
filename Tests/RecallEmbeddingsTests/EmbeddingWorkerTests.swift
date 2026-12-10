@@ -48,8 +48,12 @@ private func reply(to request: EmbeddingWorkerRequest) async throws -> Embedding
     let text = "a\u{85}b\u{2028}c\u{2029}d\u{2028}\u{301}e"
     let line = try EmbeddingWorkerLine.encode(EmbeddingWorkerRequest.embed(text, as: .document))
 
-    #expect(!line.unicodeScalars.contains { $0.properties.isPatternWhitespace && $0 != " " })
-    #expect(try EmbeddingWorkerLine.decode(EmbeddingWorkerRequest.self, from: line).text == text)
+    let decoded = try EmbeddingWorkerLine.decode(EmbeddingWorkerRequest.self, from: line)
+    let breaksLine = line.unicodeScalars.contains {
+        $0.properties.isPatternWhitespace && $0 != " "
+    }
+    #expect(!breaksLine)
+    #expect(decoded.text == text)
 }
 
 @Test func aLineBreakBeforeAnAccentKeepsRequestsAndRepliesInStep() async throws {
