@@ -14,6 +14,8 @@ struct AXElementNode: AccessibilityNode {
     var label: String? { string(kAXDescriptionAttribute) }
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
+    var urlRead: AttributeRead { readString(kAXURLAttribute) }
+    var documentRead: AttributeRead { readString(kAXDocumentAttribute) }
 
     /// Also true when we cannot tell, for example because the app did not
     /// answer in time. Then we skip the node, so a password is never read.

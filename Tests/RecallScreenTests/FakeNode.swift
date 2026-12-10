@@ -12,6 +12,9 @@ final class FakeNode: AccessibilityNode {
     let url: String?
     let document: String?
     let children: [FakeNode]
+    /// Makes `urlRead` or `documentRead` fail, as if the app did not answer.
+    let urlFails: Bool
+    let documentFails: Bool
     private let storedValue: String?
     private(set) var valueWasRead = false
 
@@ -23,7 +26,9 @@ final class FakeNode: AccessibilityNode {
         label: String? = nil,
         url: String? = nil,
         document: String? = nil,
-        children: [FakeNode] = []
+        children: [FakeNode] = [],
+        urlFails: Bool = false,
+        documentFails: Bool = false
     ) {
         self.role = role
         self.subrole = subrole
@@ -33,7 +38,12 @@ final class FakeNode: AccessibilityNode {
         self.url = url
         self.document = document
         self.children = children
+        self.urlFails = urlFails
+        self.documentFails = documentFails
     }
+
+    var urlRead: AttributeRead { urlFails ? .failed : AttributeRead(url) }
+    var documentRead: AttributeRead { documentFails ? .failed : AttributeRead(document) }
 
     var value: String? {
         valueWasRead = true
