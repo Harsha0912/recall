@@ -33,6 +33,9 @@ private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
     ("app --password\u{202F}hunter2 -v", "hunter2"),
     ("Authorization: Basic\u{00A0}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
     ("Authorization: Basic\u{3000}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
+    ("curl -u\u{00A0}admin:hunter2 https://api.example.com", "hunter2"),
+    ("curl --user\u{3000}admin:hunter2 https://api.example.com", "hunter2"),
+    ("mysql -u root\u{00A0}-phunter2 shop", "hunter2"),
 ]
 
 @Test(arguments: secretsAfterOddSpaces)

@@ -9,7 +9,7 @@ extension RedactionRule {
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
-        regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[ \t]{1,5}|=)("#
+        regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[\t\p{Zs}]{1,5}|=)("#
             + #""[^"\r\n:]{0,64}:(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
             + #"|'[^'\r\n:]{0,64}:(?:(?:[^'\\\r\n]|\\.){0,128}'|[^\r\n]{1,128})"#
             + #"|[^\s"':]{0,64}:[^\s"']{1,128})"#,
@@ -25,7 +25,7 @@ extension RedactionRule {
     public static let mysqlPasswordFlag = RedactionRule(
         name: "MySQL password flag",
         label: "password",
-        regex: #"\bmysql(?:dump|admin|sh)?\b[^\n]{0,200}?[ \t]-p("#
+        regex: #"\bmysql(?:dump|admin|sh)?\b[^\n]{0,200}?[\t\p{Zs}]-p("#
             + quotedPassword + #"|[^\s-]\S{0,63})"#,
         secretGroup: 1
     )
