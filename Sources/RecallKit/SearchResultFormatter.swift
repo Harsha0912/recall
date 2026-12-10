@@ -12,11 +12,13 @@ public enum SearchResultFormatter {
         let blocks = hits.map { hit in
             let moment = hit.moment
             let time = formatter.string(from: moment.timestamp)
-            var lines = ["\(time)  \(moment.appName)  |  \(moment.windowTitle)"]
+            let app = TerminalText.clean(moment.appName)
+            let title = TerminalText.clean(moment.windowTitle)
+            var lines = ["\(time)  \(app)  |  \(title)"]
             if let url = moment.url {
-                lines.append("  \(url)")
+                lines.append("  \(TerminalText.clean(url))")
             }
-            lines.append("  \(oneLine(hit.snippet))")
+            lines.append("  \(TerminalText.clean(oneLine(hit.snippet)))")
             return lines.joined(separator: "\n")
         }
         return blocks.joined(separator: "\n\n")

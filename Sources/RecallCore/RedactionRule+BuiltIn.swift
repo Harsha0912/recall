@@ -15,11 +15,15 @@ extension RedactionRule {
         awsAccessKey,
         googleAPIKey,
         slackToken,
+        gitLabToken,
+        webhookSecret,
+        googleOAuthClientSecret,
         huggingFaceToken,
         stripeKey,
         sendGridKey,
         npmToken,
         bearerToken,
+        basicAuthorization,
         keyAssignment,
         curlUserPassword,
         mysqlPasswordFlag,
@@ -49,8 +53,8 @@ extension RedactionRule {
     public static let gitHubToken = RedactionRule(
         name: "GitHub token",
         label: "api-key",
-        regex: #"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"#
-            + wrapped("[A-Za-z0-9_]")
+        regex: #"\b(?:gh[pousr]_[A-Za-z0-9|\u00D8]{36,}|github_pat_[A-Za-z0-9_|\u00D8]{22,})"#
+            + wrapped(#"[A-Za-z0-9_|\u00D8]"#)
     )
 
     public static let awsAccessKey = RedactionRule(
@@ -68,7 +72,26 @@ extension RedactionRule {
     public static let slackToken = RedactionRule(
         name: "Slack token",
         label: "api-key",
-        regex: #"\bxox[abposr]-[A-Za-z0-9-]{10,}"# + wrapped("[A-Za-z0-9-]")
+        regex: #"\b(?:x[o0]x[abposre]|xapp)-[A-Za-z0-9|\u00D8-]{10,}"#
+            + wrapped(#"[A-Za-z0-9|\u00D8-]"#)
+    )
+
+    public static let gitLabToken = RedactionRule(
+        name: "GitLab token",
+        label: "api-key",
+        regex: #"\bglpat-[A-Za-z0-9_-]{20,}(?:\.[0-9a-z]{2,12}){0,2}"# + wrapped("[A-Za-z0-9_-]")
+    )
+
+    public static let webhookSecret = RedactionRule(
+        name: "Webhook signing secret",
+        label: "api-key",
+        regex: #"\bwhsec_[A-Za-z0-9+/=]{24,}"# + wrapped("[A-Za-z0-9+/=]")
+    )
+
+    public static let googleOAuthClientSecret = RedactionRule(
+        name: "Google OAuth client secret",
+        label: "api-key",
+        regex: #"\bGOCSPX-[A-Za-z0-9_-]{24,}"#
     )
 
     public static let huggingFaceToken = RedactionRule(
@@ -98,7 +121,16 @@ extension RedactionRule {
     public static let bearerToken = RedactionRule(
         name: "Bearer token",
         label: "token",
-        regex: #"\bBearer[ \t]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
+        regex: #"\bBearer[\t\p{Zs}]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
+        caseInsensitive: true,
+        secretGroup: 1
+    )
+
+    public static let basicAuthorization = RedactionRule(
+        name: "Basic authorization",
+        label: "password",
+        regex: #"\bAuthorization["']?:[\t\p{Zs}]{0,5}["']?Basic[\t\p{Zs}]{1,5}"#
+            + #"([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
         caseInsensitive: true,
         secretGroup: 1
     )

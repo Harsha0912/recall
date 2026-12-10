@@ -6,10 +6,14 @@ public enum ConfigFile {
         dataDirectory.appendingPathComponent(UserSettings.fileName)
     }
 
+    public static func exists(in dataDirectory: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url(in: dataDirectory).path)) != nil
+    }
+
     public static func load(dataDirectory: URL) throws -> RecallConfig {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+        guard exists(in: dataDirectory) else {
             return defaults
         }
         do {
