@@ -471,13 +471,14 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 scripts/uninstall.sh
 ```
 
-It quits Recall, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
+It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
 
 Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can never be opened again.
 
-Two things the script leaves behind:
+Three things the script leaves behind:
 
 - The downloaded models. Delete `~/Library/Application Support/Recall/models` and `~/Library/Application Support/FluidAudio/Models` if you like. Other apps that use FluidAudio may share the second folder.
+- The assistant's setting. Remove it with `claude mcp remove recall`, or delete the `recall` entry in Claude Desktop's config.
 - The permission switches. To clear them, run `tccutil reset All io.github.harsha0912.recall` yourself. That also clears the switches of any other Recall build on the Mac.
 
 ## Troubleshooting
