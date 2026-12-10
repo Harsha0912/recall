@@ -209,6 +209,9 @@ private func toolText(_ reply: [String: Any]) -> String {
 @Test func toolAnswersDropHiddenCharacters() {
     let hidden = "a\u{202E}b\u{2066}c\u{200B}d\u{FEFF}e\u{E0041}\u{E0042}f"
     #expect(MCPTools.visible(hidden) == "abcdef")
+    let more = "g\u{85}\u{9B}h\u{E0100}i\u{2061}\u{AD}j\u{180E}\u{34F}\u{3164}k"
+    #expect(MCPTools.visible(more) == "ghijk")
+    #expect(MCPTools.visible("\u{2764}\u{FE0F}") == "\u{2764}\u{FE0F}")
     #expect(MCPTools.visible("café 👩‍💻 日本") == "café 👩‍💻 日本")
 }
 
