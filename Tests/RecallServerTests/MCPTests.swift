@@ -87,6 +87,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(tools?.count == MCPTools.names.count)
     #expect((reply["result"] as? [String: Any])?["isError"] as? Bool == true)
     #expect(toolText(reply) == MCPTools.nothingRecorded)
+    #expect(toolText(reply).contains("when this server started"))
 }
 
 @Test func toolsCallSearchUsesTheSameLogicAsREST() async throws {
