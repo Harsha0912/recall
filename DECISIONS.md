@@ -415,7 +415,64 @@ Placeholder. Decisions about transcription and speaker labels go here.
 
 ## Milestone 2: Visual record
 
-Placeholder. Decisions about the visual record go here.
+### 2026-11-29: The plain video never touches the disk
+
+The brief allowed a plaintext segment in a 0700 temp folder for up to 5 minutes. We did better: `SegmentEncoder` sets AVAssetWriter's `outputFileTypeProfile` to `mpeg4AppleHLS` and gives it a delegate, so the writer hands over fragmented MP4 pieces in memory instead of writing a file. At the end of a segment the joined bytes go straight into `EncryptedFileStore.write(_:kind:startedAt:fileExtension:)`. While a 10-minute live spike ran, `lsof` on the process showed no open file besides the throwaway `recall.db` files, and a test checks that the data folder holds only the database and `.mp4.enc` files. The decrypted file for reading a frame is the one plaintext file, 0600 in a 0700 folder, deleted before `FrameReader.image(of:)` returns. A fragmented MP4 joined back together plays in AVFoundation, and AVAssetImageGenerator finds exact frames in it (a test round-trips one).
+
+The cost: a crash loses the open segment, up to 5 minutes of video, and the segment sits in memory. At the busy heavy rate measured below (155 MB an hour) a 5-minute segment is about 13 MB per display; the worst case at the frame cap is about 38 MB. We kept 5-minute segments because shorter ones make more files and more key frames for the same video.
+
+### 2026-11-29: Spike results, measured before writing the README
+
+Screen Recording turned out to be available both to binaries started from this Mac's shell and to `Recall.app` itself, so the spike ran on the real screen. `recall visual spike` writes into a new folder under `$TMPDIR` with an in-memory key (no Keychain item), prints numbers only, and deletes the folder. Release build, M5 Max, 4112 x 2658 main display, 10 minutes per run:
+
+| Run | Seen | Kept | Bytes per kept frame | Disk per hour | CPU average | CPU peak (1 s) | Energy |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Heavy (1.0, 1 fps), real, busy | 603 | 442 | 58 KB | 155 MB | 2.07% | 9.0% | 36 mW |
+| Heavy (1.0, 1 fps), real, nearly idle | 611 | 2 | 344 KB | 4 MB | 1.64% | 7.6% | 57 mW |
+| Light (0.5, 0.5 fps), real, busy | 304 | 293 | 28 KB | 49 MB | 1.39% | 9.9% | 19 mW |
+| Light (0.5, 0.5 fps), real, light use | 307 | 21 | 38 KB | 5 MB | 1.06% | 7.1% | 38 mW |
+| Heavy, synthetic | 600 | 199 | 125 KB | 149 MB | 0.38% | n/a | n/a |
+| Light, synthetic | 300 | 149 | 77 KB | 69 MB | 0.06% | n/a | n/a |
+
+CPU is user plus system time of the recorder process from `getrusage`, sampled each second; energy is `ri_energy_nj` from `proc_pid_rusage`. Neither needs sudo. Neither counts WindowServer's share of the capture. The synthetic runs feed `SyntheticScreen` (13-point text: typing, scrolling, idle with a blinking cursor, page switches) through the same recorder with made-up timestamps, and subtract the time spent drawing it. They show encoder cost and bytes, not ScreenCaptureKit's cost. A first frame of a segment is a key frame and costs the most, which is why the nearly idle run shows 344 KB per frame. Most of the live CPU is receiving one frame a second from ScreenCaptureKit and shrinking it; encoding runs on the media engine.
+
+We did not change the tier defaults. A busy heavy day of 8 hours is about 1.2 GB and 14 days about 17 GB, which fits a 64 GB Mac's disk. The light tier at half resolution and 0.5 fps wrote about a third of the bytes of the heavy tier when busy and used a little less CPU, because most of the CPU goes to receiving frames, not encoding them. Energy varied between runs (19 to 57 mW) more than between tiers, so treat it as "tens of milliwatts". These light numbers come from this Mac, not the 8 GB Air.
+
+### 2026-11-29: Change threshold: 0.1% of 160 x 90 blocks, 12 levels
+
+`LumaThumbnail` shrinks the brightness plane to 160 x 90 with `vImageScale_Planar8`, which averages each block, so a changed word moves its block even when no single sample lands on it. A block counts as changed above 12 of 255 levels, and a frame is kept when 0.1% of blocks (14) changed since the last *kept* frame. Comparing with the last kept frame lets slow typing add up until it crosses the line. In the synthetic run a 2-pixel cursor never moved a block past 12 levels, typing six characters a second was kept every few seconds, and every scrolled or switched page was kept. In the busy live run 70 frames were unchanged, 12 changed under 0.02% (cursor or clock sized) and 57 under 0.1%. We kept 0.1%: dropping it to 0.02% would add those 57 small changes, about 13% more frames, mostly a few words at a time that the next kept frame shows anyway.
+
+### 2026-11-29: Encoder settings
+
+HEVC, quality 0.6, a key frame at least every 30 seconds, no frame reordering. 0.6 keeps 13-point text readable in the frames we read back. A 30-second key frame interval caps how much video one lookup decodes. The pointer is not captured, because every mouse move would count as a change. When the encoder is still busy, `append` waits up to a second instead of dropping the frame; a test that fed frames faster than real time lost frames before that change.
+
+### 2026-11-29: The capture filter lists the apps to include
+
+`SCContentFilter(display:including:exceptingWindows:)` with every app except the excluded ones and Recall itself, minus windows whose title marks them as private. A list of apps to leave out would record an app launched after the filter was built, until the next update. With an include list a new app is missing from the video instead, which is the safe mistake. The filter is rebuilt when an app launches or quits, and every 2 seconds for new private windows, and swapped with `updateContentFilter` only when the plan changed. `CaptureFilterPlan.make` is a plain function so the rules are tested in CI. `recall visual check-exclusion` proved the mechanism on the real screen: a magenta window from the command's own process covered 4.65% of an unfiltered screenshot and 0.00% of one taken through Recall's filter, which leaves out its own process the same way it leaves out a password manager.
+
+### 2026-11-29: The frame path checks the front window itself, with the text path's rule
+
+The filter cannot see URLs, so a blocked site needs another check. The brief suggested reusing the screen text tick's decision. That decision can be 2 seconds old, which is two frames on the heavy tier. Instead the rule moved into `ScreenPrivacy.reason` in RecallScreen, `CapturePipeline` calls it (the only edit to that file), and `AccessibilityFrontWindowCheck` asks it for each frame that would be kept, reading the front app, the window title and, for browsers, the address. It reads no page text, so it costs a few milliseconds. Without Accessibility, every browser is blocked and other apps pass, the same fail-closed rule as the text path. In the busy live run it dropped 22 frames.
+
+### 2026-11-29: Pause throws the open segment away; quit and text-only save it
+
+Pausing is what you do right before something private, so the minutes before it may be private too. Quitting and turning the visual record off are not privacy actions, so the open segment is saved. Call mode does not change the video; it is about audio.
+
+### 2026-11-29: Range delete and retention
+
+`RecentDeleter` from the shared contracts already deletes overlapping segments whole with their frames and files; we kept that and added a test with a real encrypted file. Re-encoding the part of a segment outside the range would mean decrypting, decoding and re-encoding up to 5 minutes, for a delete that is about seconds of extra video. `VideoRetention.purgeVideo(olderThan:)` deletes segments that *ended* before the cutoff, so a segment still running at the cutoff stays until it is fully old. `FrameRecorder.purgeVideo(olderThan:)` forwards to it for the retention job. A delete from the CLI cannot reach the segment still in memory in the app; pausing first throws it away.
+
+### 2026-11-29: A frame links to the moment that started up to 2 seconds after it
+
+`frames.moment_rowid` is `MomentStore.rowID(atOrBefore: capturedAt + 2 s)`. Screen text is read every 2 seconds, so the moment describing a frame is often saved a second after the pixels. There is no upper limit on how old the moment can be, because unchanged text means that moment is still what is on screen. Rows are written when the segment closes, so the moments already exist.
+
+### 2026-11-29: No OCR blur for now
+
+`recall visual spike --synthetic --ocr` timed Vision's text recognition on 4112 x 2658 synthetic frames: 77 ms per frame in fast mode and 324 ms in accurate mode, against 3.3 ms for everything else the recorder does per frame. At the heavy cap that is up to 8% or 32% of a core, before drawing the blur, and fast mode misreads enough characters that the redactor would miss secrets. Not cheap, so not adopted. Follow-up: run accurate OCR only on frames whose screen text moment was redacted, which the text path already knows.
+
+### 2026-11-29: `recall frame` takes the time `recall search` prints
+
+The brief said not to edit `recall search`. A hit already prints `yyyy-MM-dd HH:mm:ss`, so `recall frame --at` accepts exactly that, plus `10m` style times, and `--moment <id>` for a moment's linked frames. We did not add `--for-search`; copying the time is one step and keeps search in one place.
 
 ## Milestone 2: Meaning search
 
