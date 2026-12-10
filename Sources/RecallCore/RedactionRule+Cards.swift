@@ -34,6 +34,12 @@ extension RedactionRule {
 /// A card whose groups sit more than 3 characters apart must use every group
 /// in the run. A padded card stands alone between labels, but a padded table
 /// row always has cells left over, so a table of numbers is never masked.
+///
+/// A card that crosses a line break may have a group shorter than 4 digits
+/// only at its end. Cards print in groups of 4, or 4-6-5 for Amex, with at
+/// most a short last group, so checkout boxes still match. A list of phone
+/// numbers one per line does not: one line's last group and the next line's
+/// `415-555` would otherwise pass as a card about half the time.
 enum CardNumberFinder {
     /// More separator characters than this between two groups is a wide gap.
     private static let narrowGapLimit = 3
@@ -43,6 +49,7 @@ enum CardNumberFinder {
         var range: Range<String.Index>
         var digits: [Int]
         var followsWideGap: Bool
+        var followsLineBreak: Bool
     }
 
     @Sendable static func cardRanges(in candidate: String) -> [Range<String.Index>] {
@@ -74,17 +81,25 @@ enum CardNumberFinder {
     private static func longestCard(startingAt start: Int, in groups: [DigitGroup]) -> Int? {
         var digits: [Int] = []
         var crossesWideGap = false
+        var crossesLineBreak = false
+        var hasShortGroupBeforeEnd = false
         var best: Int?
         for end in start..<groups.count {
-            if end > start && groups[end].followsWideGap {
-                crossesWideGap = true
+            if end > start {
+                crossesWideGap = crossesWideGap || groups[end].followsWideGap
+                crossesLineBreak = crossesLineBreak || groups[end].followsLineBreak
+                hasShortGroupBeforeEnd = hasShortGroupBeforeEnd || groups[end - 1].digits.count < 4
             }
             digits += groups[end].digits
             if digits.count > 19 {
                 break
             }
             let coversWholeRun = start == 0 && end == groups.count - 1
-            if SecretChecks.isCardNumber(digits: digits) && (!crossesWideGap || coversWholeRun) {
+            let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
+            if SecretChecks.isCardNumber(digits: digits)
+                && (!crossesWideGap || coversWholeRun)
+                && hasCardGroups
+            {
                 best = end
             }
         }
@@ -99,11 +114,12 @@ enum CardNumberFinder {
                 index = text.index(after: index)
                 continue
             }
-            let gap = groups.last.map { text.distance(from: $0.range.upperBound, to: index) } ?? 0
+            let separator = groups.last.map { text[$0.range.upperBound..<index] } ?? ""
             var group = DigitGroup(
                 range: index..<index,
                 digits: [first],
-                followsWideGap: gap > narrowGapLimit
+                followsWideGap: separator.count > narrowGapLimit,
+                followsLineBreak: separator.contains { $0.isNewline }
             )
             var end = text.index(after: index)
             while end < text.endIndex, text[end].isASCII, let digit = text[end].wholeNumberValue {
