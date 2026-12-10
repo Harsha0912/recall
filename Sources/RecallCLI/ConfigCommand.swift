@@ -36,7 +36,7 @@ struct ConfigCommand: ParsableCommand {
 
         func run() throws {
             let fileURL = ConfigFile.url(in: data.directory)
-            let exists = FileManager.default.fileExists(atPath: fileURL.path)
+            let exists = ConfigFile.exists(in: data.directory)
             print("Config file:   \(fileURL.path)\(exists ? "" : " (not found, using defaults)")")
 
             let config = try ConfigFile.load(dataDirectory: data.directory)

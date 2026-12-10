@@ -9,6 +9,12 @@ public enum ConfigFile {
         dataDirectory.appendingPathComponent(UserSettings.fileName)
     }
 
+    /// Whether `config.json` is there. attributesOfItem does not follow links, so a
+    /// link to a missing file counts and is an error instead of meaning defaults.
+    public static func exists(in dataDirectory: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url(in: dataDirectory).path)) != nil
+    }
+
     /// The defaults plus whatever `config.json` adds.
     ///
     /// No file means the defaults. A file that cannot be read or makes no
@@ -16,9 +22,7 @@ public enum ConfigFile {
     public static func load(dataDirectory: URL) throws -> RecallConfig {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
-        // attributesOfItem does not follow links, so a config.json link to a
-        // missing file is read below and throws instead of meaning defaults.
-        guard (try? FileManager.default.attributesOfItem(atPath: fileURL.path)) != nil else {
+        guard exists(in: dataDirectory) else {
             return defaults
         }
         do {

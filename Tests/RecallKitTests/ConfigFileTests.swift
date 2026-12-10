@@ -29,6 +29,16 @@ private func folder(withConfig json: String?) throws -> URL {
     }
 }
 
+@Test func configLinkToMissingFileStillCountsAsAFile() throws {
+    let directory = try folder(withConfig: nil)
+    #expect(!ConfigFile.exists(in: directory))
+    try FileManager.default.createSymbolicLink(
+        atPath: ConfigFile.url(in: directory).path,
+        withDestinationPath: directory.appendingPathComponent("missing/config.json").path
+    )
+    #expect(ConfigFile.exists(in: directory))
+}
+
 @Test func configFileAddsAppsAndHostsOnTopOfTheDefaults() throws {
     let directory = try folder(
         withConfig: """
