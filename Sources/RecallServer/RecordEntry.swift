@@ -54,8 +54,6 @@ public struct TimelinePage: Codable, Equatable, Sendable {
     public var hasMore: Bool
     public var nextUntil: Date?
 
-    /// An entry left out can start before `since` when it runs into the range, so
-    /// `nextUntil` stays after `since` and the next page is still a valid range.
     init(newestFirst all: [RecordEntry], limit: Int, since: Date) {
         entries = Array(all.prefix(limit))
         hasMore = all.count > limit
