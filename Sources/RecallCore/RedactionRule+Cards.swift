@@ -4,18 +4,20 @@ extension RedactionRule {
     /// Payment card numbers, the way people and web pages write them.
     ///
     /// The regex finds a run of digit groups of 3 to 19 digits, joined by up
-    /// to 3 separator characters: spaces, non-breaking spaces, line breaks,
-    /// dots or dashes. That covers `4242.4242.4242.4242`, `4242 - 4242 - ...`
-    /// and a checkout form whose four boxes the text walker joins with line
-    /// breaks. `(?<![0-9])` and `(?![0-9])` stand in for `\b`, so a number
-    /// glued to a word (`card4242...`) still counts.
+    /// to 8 separator characters: spaces, tabs, non-breaking spaces, line
+    /// breaks, dots or dashes. That covers `4242.4242.4242.4242`,
+    /// `4242 - 4242 - ...`, groups spread out with wide padding the way PDFs
+    /// and screen text often lay them out, and a checkout form whose four
+    /// boxes the text walker joins with line breaks. `(?<![0-9])` and
+    /// `(?![0-9])` stand in for `\b`, so a number glued to a word
+    /// (`card4242...`) still counts.
     ///
     /// `CardNumberFinder` then masks only the groups that form a real card:
     /// 13 to 19 digits that start like a card and pass the Luhn check.
     public static let cardNumber = RedactionRule(
         name: "Payment card number",
         label: "card",
-        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,3}[0-9]{3,19})*(?![0-9])"#,
+        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*(?![0-9])"#,
         secretParts: CardNumberFinder.cardRanges
     )
 }
@@ -24,14 +26,32 @@ extension RedactionRule {
 ///
 /// A run can hold more than a card, such as `4242 4242 4242 4242 123` with
 /// the security code after it. We try each group as a start and take the
-/// longest stretch of whole groups that is a valid card. Groups are never
-/// split, so a long column of numbers only matches where whole cells line up
-/// into a valid card.
+/// longest stretch of whole groups that is a valid card, widened to any card
+/// that starts inside that stretch and reaches further. Groups are never split, so a
+/// long column of numbers only matches where whole cells line up into a
+/// valid card.
+///
+/// A card whose groups sit more than 3 characters apart must use every group
+/// in the run. A padded card stands alone between labels, but a padded table
+/// row always has cells left over, so a table of numbers is never masked.
+///
+/// A card that crosses a line break may have a group shorter than 4 digits
+/// only at its end, or at its start when that group ends its line. Cards
+/// print in groups of 4, or 4-6-5 for Amex, with at most a short last group,
+/// so checkout boxes and a card hard-wrapped after its first 3 digits still
+/// match. A list of phone numbers one per line does not: one line's last
+/// group and the next line's `415-555` would otherwise pass as a card about
+/// half the time.
 enum CardNumberFinder {
+    /// More separator characters than this between two groups is a wide gap.
+    private static let narrowGapLimit = 3
+
     /// One run of digits inside the candidate.
     private struct DigitGroup {
         var range: Range<String.Index>
         var digits: [Int]
+        var followsWideGap: Bool
+        var followsLineBreak: Bool
     }
 
     @Sendable static func cardRanges(in candidate: String) -> [Range<String.Index>] {
@@ -39,7 +59,17 @@ enum CardNumberFinder {
         var found: [Range<String.Index>] = []
         var start = 0
         while start < groups.count {
-            if let end = longestCard(startingAt: start, in: groups) {
+            if var end = longestCard(startingAt: start, in: groups) {
+                // A phone number just before a card can join the card's first
+                // groups and pass Luhn by chance. Widen to any card that starts
+                // inside the stretch and reaches further, so no card digits stay.
+                var later = start + 1
+                while later <= end {
+                    if let laterEnd = longestCard(startingAt: later, in: groups), laterEnd > end {
+                        end = laterEnd
+                    }
+                    later += 1
+                }
                 found.append(groups[start].range.lowerBound..<groups[end].range.upperBound)
                 start = end + 1
             } else {
@@ -52,13 +82,28 @@ enum CardNumberFinder {
     /// The last group of the longest valid card that starts at `start`.
     private static func longestCard(startingAt start: Int, in groups: [DigitGroup]) -> Int? {
         var digits: [Int] = []
+        var crossesWideGap = false
+        var crossesLineBreak = false
+        var hasShortGroupBeforeEnd = false
         var best: Int?
         for end in start..<groups.count {
+            if end > start {
+                crossesWideGap = crossesWideGap || groups[end].followsWideGap
+                crossesLineBreak = crossesLineBreak || groups[end].followsLineBreak
+                let wrappedStart = end - 1 == start && groups[end].followsLineBreak
+                let short = groups[end - 1].digits.count < 4 && !wrappedStart
+                hasShortGroupBeforeEnd = hasShortGroupBeforeEnd || short
+            }
             digits += groups[end].digits
             if digits.count > 19 {
                 break
             }
-            if SecretChecks.isCardNumber(digits: digits) {
+            let coversWholeRun = start == 0 && end == groups.count - 1
+            let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
+            if SecretChecks.isCardNumber(digits: digits)
+                && (!crossesWideGap || coversWholeRun)
+                && hasCardGroups
+            {
                 best = end
             }
         }
@@ -73,7 +118,13 @@ enum CardNumberFinder {
                 index = text.index(after: index)
                 continue
             }
-            var group = DigitGroup(range: index..<index, digits: [first])
+            let separator = groups.last.map { text[$0.range.upperBound..<index] } ?? ""
+            var group = DigitGroup(
+                range: index..<index,
+                digits: [first],
+                followsWideGap: separator.count > narrowGapLimit,
+                followsLineBreak: separator.contains { $0.isNewline }
+            )
             var end = text.index(after: index)
             while end < text.endIndex, text[end].isASCII, let digit = text[end].wholeNumberValue {
                 group.digits.append(digit)

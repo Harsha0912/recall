@@ -29,10 +29,14 @@ private let insertSQL = """
     try first.value.execute("BEGIN IMMEDIATE")
     try first.value.execute(insertSQL)
     let committed = DispatchSemaphore(value: 0)
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+    // A thread of its own, so a busy shared pool (other tests run in
+    // parallel) can't delay the commit past the busy timeout.
+    let committer = Thread {
+        Thread.sleep(forTimeInterval: 0.3)
         try? first.value.execute("COMMIT")
         committed.signal()
     }
+    committer.start()
 
     // Without a busy timeout this fails at once with "database is locked".
     try second.execute(insertSQL)

@@ -1,0 +1,13 @@
+# Downloaded audio, annotations and models. Never commit these.
+.cache/
+# Python virtual environment made by uv.
+.venv/
+__pycache__/
+# Per-engine outputs (hypotheses, timing of each run). The summary files
+# right inside results/ (asr.json, asr.md, diarization.json, diarization.md,
+# conditions.json, RESULTS.md) are small and committed.
+results/asr/
+results/diarization/
+# A smoke run writes the same files here instead, so it never replaces the
+# committed full results.
+results/smoke/

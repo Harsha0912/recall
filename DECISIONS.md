@@ -323,9 +323,25 @@ Privacy rules:
 
 Tier defaults: heavy gets near-native resolution, up to 1 frame per second on change, kept 14 days. Light (the 8 GB M2 Air) gets half resolution, up to 0.5 frames per second, kept 7 days. The visual record is on by default, with a text-only mode. Disk and CPU numbers come from a measured 10-minute spike before the README promises anything.
 
-## 2026-11-28: Transcription engine per tier is chosen from the benchmark in bench/ (PR #21)
+## 2026-11-29: Speech engine per tier, from the benchmark in bench/
 
-Which speech engine runs on the light and the heavy tier is decided by the benchmark in `bench/` from PR #21, not by guesswork. `bench/README.md` holds the table. The numbers are added there once the benchmark runs on both machines.
+Both tiers use FluidAudio Parakeet v2 for speech to text, fed 30 second chunks, and FluidAudio's offline diarizer for speaker labels. The measurements are in `bench/results/RESULTS.md` and the reasoning is in `bench/README.md`.
+
+Why Parakeet v2:
+
+- The choice rests on the chunked test, because Recall transcribes live in chunks. In 30 s chunks on this M5 Max, Parakeet v2 scored 17.8% WER on a four-person meeting with heavy crosstalk (AMI ES2004a) and 3.6% on clean read speech (LibriSpeech). Text arrived a median 0.18 s after a chunk ended. Peak memory was 152 MB.
+- WhisperKit large-v3-turbo was better on clean speech (1.8%) and worse on the meeting (21.0%), and its text arrived a median 1.3 s after the chunk, 3.2 s at the 95th percentile.
+- Parakeet v3, the multilingual model, was worse than v2 in every chunked condition and returned empty text for some chunks that had speech. If Recall needs a language other than English, the heavy tier should switch to WhisperKit large-v3-turbo, not to Parakeet v3.
+- FluidAudio is a Swift package that runs on CoreML, so it goes into the app with no Python runtime.
+
+Why 30 second chunks: 30 s matched or beat 15 s for every engine. Cutting at pauses with a voice detector helped clean speech but cost 5 to 13 points on the meeting, because the detector dropped 14% of the spoken words. So the recorder should cut chunks near 30 s and must not throw away audio a voice detector calls silence, apart from stretches that are plainly silent.
+
+Why the offline diarizer: 26.9% DER and 4 of 4 speakers found on the meeting, against 34.4% for FluidAudio's streaming mode and 34.0% for sherpa-onnx after tuning its threshold on a different meeting. Recall runs it over finished stretches of audio.
+
+What is an estimate: the light tier. Nobody has run this on the 8 GB M2 Air. The pick rests on the memory measured here and on speed measured here times an assumed slowdown of 10. Issue #17 replaces the estimate with a run on the Air.
+
+Limits of the measurement: two clips of about 10 minutes, one machine, and the machine was not idle. Meeting WER is dominated by overlapped speech, where every engine drops 37% to 48% of the words.
+
 
 # Milestone 2
 
@@ -416,3 +432,63 @@ Placeholder. Decisions about the server and MCP go here.
 ## Milestone 2: Install and start at login
 
 Placeholder. Decisions about installing and starting at login go here.
+
+# Resource measurement
+
+## 2026-11-29: How scripts/measure-resources.sh measures Recall
+
+Issues #11 and #18 ask for real CPU, memory, battery and disk numbers for the README. These are the choices behind the script. `bench/resources/README.md` explains how to run it.
+
+- **Python behind a bash wrapper.** The exact numbers come from two macOS functions, `proc_pid_rusage` and `proc_pidinfo`, and from `host_statistics` for the whole Mac. Python's built-in ctypes can call them, as `bench/measure.py` already does. Bash would have to parse `top`, and one `top` call cost about 0.8 s of CPU here, more than the app it measures. The script uses only the standard library on Xcode's `/usr/bin/python3`, so nothing needs installing. `scripts/measure-resources.sh` stays the command people type.
+- **CPU from differences of the kernel's running totals.** `ps` reports a decaying average and `top`'s first sample counts from process start. Reading total CPU time at each sample and dividing the change by the seconds between gives the real use in that interval.
+- **The whole process tree counts.** Helpers such as a model runner belong to Recall's cost. The tree comes from `proc_listchildpids`, because `ps -A` cost about 15 ms of CPU per sample.
+- **Footprint, not RSS, for the README.** Physical footprint is Activity Monitor's number and counts GPU memory. RSS includes shared libraries and was about 4 times larger in the trial (65 MB against 17 MB).
+- **No `top` POWER column.** It is a unitless score and too expensive to sample. The kernel's own per-process energy estimate (`ri_energy_nj`) is recorded instead and labelled as an estimate.
+- **Battery numbers are whole-Mac, and a baseline gives Recall's share.** The battery cannot attribute power to apps. `--baseline` runs the same sampling with Recall quit, and `--compare` subtracts. On AC power the summary refuses to print a drain.
+- **Default interval 10 s.** Every sample runs `pmset` twice, `ioreg` twice, `du` and `pgrep`. At 10 s that costs well under 1% of one core, measured and printed in every summary, against a 10% target for the app.
+- **Nearest-rank p95, time-weighted average.** The average equals total CPU seconds over total time even if a sample runs late. Nearest-rank is the simplest percentile to check by hand.
+- **CI runs the math test only.** It reads a made-up run with hand-worked answers and takes under a second. The live sampler test starts busy processes for about 30 seconds, so it runs only with `--self-test`.
+
+## 2026-11-30: `--since YYYY-MM-DD` is always a Gregorian date
+
+On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `2026` as a year in that calendar, so `--since 2026-11-28` landed centuries off. The `YYYY-MM-DD` form is ISO 8601, which is Gregorian by definition, so `SinceParser` now reads it with a fixed Gregorian calendar and keeps only the system time zone. `today` and `yesterday` still use the system calendar, since every calendar agrees on where midnight falls.
+
+# Terminal output
+
+## 2026-11-30: `recall search` strips control and bidi characters
+
+Window titles, URLs and screen text come from other apps, so a web page title can hold `ESC [ 2 J` or an OSC sequence that clears the terminal or renames its window. `TerminalText.clean` removes C0 and C1 controls, DEL and the bidi marks, embeddings, overrides and isolates before text output prints them. Tabs and line breaks become a space so words stay apart. Characters are removed rather than shown as `\u{1B}`, because the text is for reading and the visible leftovers (`[31m`) are harmless. JSON output is not cleaned: it is for scripts, which should get the text as captured, and the encoder escapes ESC. It does not escape C1 controls or bidi marks, so a script that prints JSON fields to a terminal should clean them itself.
+
+# Screen capture
+
+## 2026-12-10: Accessibility reads fail closed on timeout
+
+Every question to another app now gives up after 0.25 s, set on the system-wide element so it covers windows and children too. A frozen app would otherwise stall each snapshot for seconds per element. A short timeout makes failed reads common, so a failed read must never count as "nothing there". If the window title cannot be read, the snapshot is dropped, because without the title we cannot tell a private window. If a node's role or subrole cannot be read, the walker treats it as a password field and skips it. A browser page whose address cannot be read is already skipped. The address bar stands in only when every read in the search for the page worked, including each list of children and each role, because it shows what the user is typing. Only `kAXErrorNoValue` and `kAXErrorAttributeUnsupported` mean the attribute is really empty. On a stopped test app every read came back as `kAXErrorCannotComplete` after 0.25 s, which counts as failed.
+
+## 2026-12-10: The text cap drops a number left at the end
+
+When a walk reaches the 50,000-character cap, `TextWalker` cuts the last line at a space instead of mid-word, and then drops whole words made only of digits, dots and dashes from the end of the text, across lines. A card number cut in half leaves too few digits for the card rule to catch, and the rest of it sits past the cap where the redactor never sees it. Dropping the numbers stores nothing instead of half a card. Words with a letter in them stay, so a key that ends in digits and a private key's `-----END ... KEY-----` line stay whole for their own rules.
+
+The cost: text that ends in a number right at the cap loses that number, even when it was not a card. The drop has no limit, because any limit could stop in the middle of a card. So a window whose last part is all numbers, such as a spreadsheet column, loses everything back to the last word with a letter in it. The partial word at the cut is lost too, so a single line longer than the room with no space in it is not stored at all.
+
+Two follow-ups close the gaps the plain cut also had. A card glued to a label, as in `Card:4111-1111-1111-` with the last group on the next line, now loses its digits too: a run of digits, dots and dashes at the end of the last word is dropped when a symbol such as `:`, `#` or `(` comes right before it. A letter, `_`, `+`, `/`, `=`, `~` or `@` before the run keeps it, so keys, tokens and URL hosts such as `user:pass@10.0.0.1` stay whole. And when the cap cuts a private key's END line short or leaves it out, the base64 key body above it is dropped, starting at the first line of 40 or more base64 characters, so short one-word lines above the key stay. Both cost a little text in the safe direction: `version:1.5.2` at the cap becomes `version:`, and a cut `-----END CERTIFICATE` or a run of 40-character hashes at the cap goes entirely.
+
+Not covered: a card after `=` or `/`, as in `Card=4111-1111-1111-`, keeps 12 digits, because keys and tokens use those characters. A card glued straight to letters (`card4111-...`) is not told apart from a token's tail either. If only a key's short last line is in view above a cut END line, those few characters are stored. An indented key, as in YAML, is not masked even below the cap.
+
+## 2026-12-10: Exclusion hosts compare in Punycode
+
+Browsers report `bücher.de` as `xn--bcher-kva.de`, but people type the name the address bar shows. `ExclusionList` now writes every non-ASCII label in Punycode on both sides before comparing. Foundation has no public IDNA call on macOS 14, and whether `URL` encodes a Unicode host differs between macOS versions, so we use a short RFC 3492 encoder instead of a new dependency. It lowercases and composes accents first, but it does not apply the full IDNA mapping table, so rare names that IDNA would rewrite may still not match. It does read the ideographic and fullwidth full stops as dots, since Japanese and Chinese keyboards type them, and it decodes a percent-encoded host, which is what `URL` makes of a Unicode name taken from the address bar.
+
+## 2026-12-10: A growing line merges only where it sits
+
+When a window's text grows, such as a chat reply streaming in, `MomentMerge` updates the last moment instead of saving a copy. If exactly one old line is gone, it counts as grown only when the line at the same position on screen starts with it and is new. Before, any new line that started with it counted, so `Hi` followed later by a new `History of Greece` line overwrote the moment and `Hi` could no longer be found. The cost: when a line appears above a line that is growing in the same capture, such as a status row over a chat reply, Recall saves a near-copy instead of merging. An extra row loses nothing, while a wrong merge loses text.
+
+# Redaction
+
+## 2026-12-10: A card next to another number widens the mask
+
+`CardNumberFinder` took the first stretch of groups that passed as a card. A phone number right before a card, `415-555-0005` then `5555 5555 5555 4444`, joined the card's first two groups into 18 digits that pass Luhn, so the card's last 8 digits stayed visible. Now the finder widens a stretch to any card that starts inside it and reaches further. The cost: the number next to the card is masked too. The widening repeats, so a run of numbers that keep forming cards with each other can be masked as one, as in a long column of 4-digit cells or a list of phone numbers one per line. Skipping the earlier start instead would keep the phone number, but then a security code after a card could pass Luhn with the card's later groups and leave its first group visible.
+
+## 2026-12-10: A card across a line break needs card-sized groups
+
+A list of US phone numbers one per line lost about half its lines to card masks. One line's last group joined the next line's `415-555`, as in `0107\n415-555`, and about one such join in ten passes Luhn and starts like a card. Now a stretch that crosses a line break may hold a group shorter than 4 digits only as its last group, or as its first group when that group is alone at the end of its line. Cards print in groups of 4, or 4-6-5 for Amex and 4-6-4 for Diners, with at most a short last group as in 4-4-4-4-3, so checkout boxes and a card wrapped onto the next line still match. The short first group keeps a card written without spaces and hard-wrapped after its first 3 digits, `424\n2424242424242`, masked. A phone line never ends in a short group, so this does not bring phone lists back. A phone number before a card on the line above now mostly stays visible: only its last 4 digits can still join the card, as in `415-555-3008` above `5555 5555 5555 4444`, and then those 4 digits are masked with it. On one line nothing changes. Lines of bare 4-digit numbers, such as a spreadsheet column, can still form a false card.

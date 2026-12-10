@@ -18,15 +18,87 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
     #expect(redactor.redact(input) == expected)
 }
 
-@Test func passwordLabelWithNothingAfterItLeavesTheNextLineAlone() {
-    let text = "Password:\nForgot your password?"
+// Web pages turn `&nbsp;` into U+00A0, so it can be the gap before a secret.
+// Thin (U+202F) and wide (U+3000) spaces show up the same way.
+private let fakeBearerToken = "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3"
+private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
+    ("Password:\u{00A0}hunter2", "hunter2"),
+    ("Password:\u{202F}hunter2", "hunter2"),
+    ("Password:\u{3000}hunter2", "hunter2"),
+    ("my password is\u{202F}hunter2", "hunter2"),
+    ("my password is\u{00A0}hunter2", "hunter2"),
+    ("Authorization: Bearer\u{00A0}" + fakeBearerToken, fakeBearerToken),
+    ("Authorization: Bearer\u{3000}" + fakeBearerToken, fakeBearerToken),
+    ("app --password\u{00A0}hunter2 -v", "hunter2"),
+    ("app --password\u{202F}hunter2 -v", "hunter2"),
+    ("Authorization: Basic\u{00A0}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
+    ("Authorization: Basic\u{3000}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
+]
+
+@Test(arguments: secretsAfterOddSpaces)
+func masksSecretsAfterAWideOrNonBreakingSpace(input: String, secret: String) {
+    let result = redactor.redact(input)
+    #expect(!result.contains(secret))
+    #expect(result.contains("[REDACTED:"))
+}
+
+@Test(arguments: [
+    "Password:\nForgot your password?",
+    "Password:\u{3000}\nForgot your password?",
+])
+func passwordLabelWithNothingAfterItLeavesTheNextLineAlone(text: String) {
+    #expect(redactor.redact(text) == text)
+}
+
+private let longPassword = String(repeating: "x", count: 100)
+
+@Test(arguments: [
+    ("password: \"\(longPassword)\"", "password: [REDACTED:password]"),
+    ("password: \"hunter2\nnext line stays", "password: [REDACTED:password]\nnext line stays"),
+    ("password='hunter 2", "password=[REDACTED:password]"),
+    ("my password is \"hunter 2", "my password is [REDACTED:password]"),
+    ("password:          hunter2", "password:          [REDACTED:password]"),
+    ("DB_PASS=hunter2", "DB_PASS=[REDACTED:password]"),
+    ("SMTP_PASS: hunter2", "SMTP_PASS: [REDACTED:password]"),
+    ("mysqladmin --password hunter2 status", "mysqladmin --password [REDACTED:password] status"),
+    ("app --db-password \"x y\" -v", "app --db-password [REDACTED:password] -v"),
+    ("<password>hunter2</password>", "<password>[REDACTED:password]</password>"),
+    ("<DB_PASS>hunter2</DB_PASS>", "<DB_PASS>[REDACTED:password]</DB_PASS>"),
+])
+func masksPasswordsInMoreFormats(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
+@Test func masksJSONPasswordWithEscapedQuote() {
+    let json = #"{"password": "abc\"def123"}"#
+    #expect(redactor.redact(json) == #"{"password": [REDACTED:password]}"#)
+}
+
+@Test func masksOpenQuotedPasswordWithEscapedQuote() {
+    let text = "password: \"abc\\\"def\\\"ghi\nnext line stays"
+    #expect(redactor.redact(text) == "password: [REDACTED:password]\nnext line stays")
+}
+
+@Test(arguments: [
+    "bypass: true",  // pass alone needs an uppercase name like DB_PASS
+    "compass=north",
+    "first_pass: true",
+    "docker login --password-stdin",  // a flag, not a value
+    "usage: tool --password <password>",  // a placeholder
+    "tool --password -v",  // the next flag
+    "psql --no-password mydb",  // a switch with no value
+    "ansible-playbook --ask-pass site.yml",
+    "<passenger>Ada</passenger>",
+])
+func leavesPasswordLookalikesAlone(text: String) {
     #expect(redactor.redact(text) == text)
 }
 
 @Test(arguments: [
     "pass=hunter2", "pw=abc", "password=hunter2", "token=abcdef", "code=4f9Kq2xZ",
     "sig=Zm9vYmFy", "signature=Zm9vYmFy", "X-Amz-Signature=0123456789abcdef",
-    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef",
+    "access_token=ya29abcdef", "client_secret=GOCSPX-abcdef", "refresh_token=abcdef123",
+    "id_token=abcdef123", "x-amz-security-token=abcdef123", "api_key=abcdef123", "pwd=hunter2",
 ])
 func masksSecretsInURLQueries(parameter: String) {
     let name = parameter.split(separator: "=")[0]
@@ -53,6 +125,22 @@ func masksSecretsInURLQueries(parameter: String) {
 @Test func masksMySQLPasswordFlag() {
     let command = "mysql -h db -u root -pS3cretPass shop"
     #expect(redactor.redact(command) == "mysql -h db -u root -p[REDACTED:password] shop")
+}
+
+@Test(arguments: [
+    (
+        "curl -u 'admin:correct horse' https://api.example.com",
+        "curl -u [REDACTED:password] https://api.example.com"
+    ),
+    (
+        #"curl -u "admin:a\"b c" https://api.example.com"#,
+        "curl -u [REDACTED:password] https://api.example.com"
+    ),
+    (#"curl -u "admin:a\"b c"#, "curl -u [REDACTED:password]"),  // quote never closed
+    ("mysql -u root -p\"correct horse\" shop", "mysql -u root -p[REDACTED:password] shop"),
+])
+func masksQuotedCommandPasswordsWithSpaces(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
 }
 
 @Test(arguments: [
