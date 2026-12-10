@@ -29,9 +29,10 @@ extension RedactionRule {
         secretGroup: 1
     )
 
-    /// A password after the colon of `curl -u`: plain, or one quoted string.
+    /// A password after the colon of `curl -u`: up to 4 plain or quoted
+    /// pieces that the shell joins, as in `x'y z'` or `$'y z'`.
     private static let shellPassword =
-        #"(?:[^\s"']{1,128}|'[^'\r\n]{0,128}'|"(?:[^"\\\r\n]|\\.){0,128}")"#
+        #"(?:[^\s"']{1,128}|'[^'\r\n]{0,128}'|"(?:[^"\\\r\n]|\\.){0,128}"){1,4}"#
 
     /// `mysql -pPASSWORD`, where the password is glued to `-p`.
     ///
