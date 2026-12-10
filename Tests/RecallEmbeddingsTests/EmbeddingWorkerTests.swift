@@ -48,6 +48,7 @@ private func reply(to request: EmbeddingWorkerRequest) async throws -> Embedding
     let line = try EmbeddingWorkerLine.encode(EmbeddingWorkerRequest.embed(text, as: .document))
 
     let decoded = try EmbeddingWorkerLine.decode(EmbeddingWorkerRequest.self, from: line)
-    #expect(!line.contains(where: \.isNewline))
+    let breaksLine = line.contains(where: \.isNewline)
+    #expect(!breaksLine)
     #expect(decoded.text == text)
 }
