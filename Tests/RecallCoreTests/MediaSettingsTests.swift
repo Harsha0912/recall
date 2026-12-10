@@ -1,0 +1,74 @@
+import Foundation
+import Testing
+
+@testable import RecallCore
+
+private func config(from json: String) throws -> RecallConfig {
+    try UserSettings.decode(from: Data(json.utf8)).applied(to: RecallConfig())
+}
+
+@Test func tierDefaultsMatchThePlan() {
+    #expect(TierDefaults.heavy.resolutionScale == 1.0)
+    #expect(TierDefaults.heavy.maxFramesPerSecond == 1.0)
+    #expect(TierDefaults.heavy.videoRetentionDays == 14)
+    #expect(TierDefaults.light.resolutionScale == 0.5)
+    #expect(TierDefaults.light.maxFramesPerSecond == 0.5)
+    #expect(TierDefaults.light.videoRetentionDays == 7)
+    #expect(TierDefaults.light.audioRetentionDays == 30)
+}
+
+@Test func noSettingsGiveTheTierDefaultsAndTextForever() {
+    let config = RecallConfig()
+
+    let light = RetentionPolicy.resolve(config: config, hardware: .light)
+    #expect(light == RetentionPolicy(videoDays: 7, audioDays: 30, textDays: nil))
+    let heavy = VisualRecordPolicy.resolve(config: config, hardware: .heavy)
+    #expect(
+        heavy == VisualRecordPolicy(enabled: true, resolutionScale: 1.0, maxFramesPerSecond: 1.0)
+    )
+}
+
+@Test func theTierSettingOverridesTheHardware() throws {
+    let config = try config(from: #"{"transcriptionTier": "light"}"#)
+
+    #expect(config.transcriptionTier == .light)
+    let policy = VisualRecordPolicy.resolve(config: config, hardware: .heavy)
+    #expect(policy.resolutionScale == 0.5)
+}
+
+@Test func configValuesWinOverTierDefaults() throws {
+    let config = try config(
+        from: """
+            {"visualRecord": {"enabled": false, "resolutionScale": 0.75,
+                              "maxFramesPerSecond": 2, "retentionDays": 3},
+             "audio": {"retentionDays": 10}}
+            """
+    )
+
+    let visual = VisualRecordPolicy.resolve(config: config, hardware: .light)
+    #expect(
+        visual == VisualRecordPolicy(enabled: false, resolutionScale: 0.75, maxFramesPerSecond: 2)
+    )
+    let retention = RetentionPolicy.resolve(config: config, hardware: .light)
+    #expect(retention == RetentionPolicy(videoDays: 3, audioDays: 10))
+}
+
+@Test(arguments: [
+    (#"{"visualRecord": {"retention": 3}}"#, "Unknown keys: visualRecord.retention"),
+    (#"{"audio": {"days": 3}}"#, "Unknown keys: audio.days"),
+    (#"{"visualRecord": {"resolutionScale": 50}}"#, "visualRecord.resolutionScale is 50"),
+    (#"{"visualRecord": {"maxFramesPerSecond": 0}}"#, "maxFramesPerSecond is 0"),
+    (#"{"audio": {"retentionDays": 0}}"#, "audio.retentionDays is 0"),
+    (#"{"transcriptionTier": "huge"}"#, "transcriptionTier one of auto"),
+    (#"{"visualRecord": true}"#, "visualRecord and audio objects"),
+])
+func badMediaSettingsAreClearErrors(json: String, expectedText: String) {
+    do {
+        _ = try config(from: json)
+        Issue.record("expected an error for \(json)")
+    } catch let error as UserSettingsError {
+        #expect(error.description.contains(expectedText), "\(error.description)")
+    } catch {
+        Issue.record("unexpected \(error)")
+    }
+}

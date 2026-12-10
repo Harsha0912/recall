@@ -31,18 +31,23 @@ let package = Package(
         ),
 
         // Reads what is on screen: app, window title, text, browser URL.
-        .target(name: "RecallScreen", dependencies: ["RecallCore"]),
+        // Milestone 2 adds the visual record, which saves through RecallStorage.
+        .target(name: "RecallScreen", dependencies: ["RecallCore", "RecallStorage"]),
 
-        // Milestone 2: audio capture and transcription.
-        .target(name: "RecallAudio", dependencies: ["RecallCore"]),
-
-        // Milestone 2: localhost REST and MCP server.
-        .target(name: "RecallServer", dependencies: ["RecallCore"]),
+        // Milestone 2: audio capture and transcription. Saves through RecallStorage.
+        .target(name: "RecallAudio", dependencies: ["RecallCore", "RecallStorage"]),
 
         // Glue shared by the app and the CLI.
         .target(
             name: "RecallKit",
             dependencies: ["RecallCore", "RecallStorage", "RecallScreen", "RecallAudio"]
+        ),
+
+        // Milestone 2: localhost REST and MCP server. It sits on top of
+        // RecallKit so it can pause recording and delete recent history.
+        .target(
+            name: "RecallServer",
+            dependencies: ["RecallCore", "RecallStorage", "RecallKit"]
         ),
 
         .executableTarget(
@@ -53,15 +58,34 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
-        .executableTarget(name: "RecallApp", dependencies: ["RecallKit", "RecallCore"]),
+        .executableTarget(
+            name: "RecallApp",
+            dependencies: ["RecallKit", "RecallCore", "RecallStorage", "RecallServer"]
+        ),
 
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(name: "RecallStorageTests", dependencies: ["RecallStorage", "RecallCore"]),
-        .testTarget(name: "RecallScreenTests", dependencies: ["RecallScreen", "RecallCore"]),
-        .testTarget(name: "RecallAudioTests", dependencies: ["RecallAudio", "RecallCore"]),
+        .testTarget(
+            name: "RecallScreenTests",
+            dependencies: ["RecallScreen", "RecallCore", "RecallStorage"]
+        ),
+        .testTarget(
+            name: "RecallAudioTests",
+            dependencies: ["RecallAudio", "RecallCore", "RecallStorage"]
+        ),
         .testTarget(
             name: "RecallKitTests",
-            dependencies: ["RecallKit", "RecallCore", "RecallStorage", "RecallScreen"]
+            dependencies: [
+                "RecallKit", "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio",
+            ]
         ),
+        .testTarget(
+            name: "RecallServerTests",
+            dependencies: ["RecallServer", "RecallKit", "RecallCore", "RecallStorage"]
+        ),
+        // The two programs keep their logic in RecallKit, so these only
+        // check the wiring that has to live in the program itself.
+        .testTarget(name: "RecallCLITests", dependencies: ["RecallCLI", "RecallKit"]),
+        .testTarget(name: "RecallAppTests", dependencies: ["RecallApp", "RecallKit"]),
     ]
 )
