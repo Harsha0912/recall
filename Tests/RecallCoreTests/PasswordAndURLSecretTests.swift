@@ -19,24 +19,34 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
 }
 
 // Web pages turn `&nbsp;` into U+00A0, so it can be the gap before a secret.
-@Test(arguments: [
+// Thin (U+202F) and wide (U+3000) spaces show up the same way.
+private let fakeBearerToken = "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3"
+private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
     ("Password:\u{00A0}hunter2", "hunter2"),
+    ("Password:\u{202F}hunter2", "hunter2"),
+    ("Password:\u{3000}hunter2", "hunter2"),
+    ("my password is\u{202F}hunter2", "hunter2"),
     ("my password is\u{00A0}hunter2", "hunter2"),
-    (
-        "Authorization: Bearer\u{00A0}" + "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3",
-        "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3"
-    ),
+    ("Authorization: Bearer\u{00A0}" + fakeBearerToken, fakeBearerToken),
+    ("Authorization: Bearer\u{3000}" + fakeBearerToken, fakeBearerToken),
     ("app --password\u{00A0}hunter2 -v", "hunter2"),
+    ("app --password\u{202F}hunter2 -v", "hunter2"),
     ("Authorization: Basic\u{00A0}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
-])
-func masksSecretsAfterANonBreakingSpace(input: String, secret: String) {
+    ("Authorization: Basic\u{3000}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
+]
+
+@Test(arguments: secretsAfterOddSpaces)
+func masksSecretsAfterAWideOrNonBreakingSpace(input: String, secret: String) {
     let result = redactor.redact(input)
     #expect(!result.contains(secret))
     #expect(result.contains("[REDACTED:"))
 }
 
-@Test func passwordLabelWithNothingAfterItLeavesTheNextLineAlone() {
-    let text = "Password:\nForgot your password?"
+@Test(arguments: [
+    "Password:\nForgot your password?",
+    "Password:\u{3000}\nForgot your password?",
+])
+func passwordLabelWithNothingAfterItLeavesTheNextLineAlone(text: String) {
     #expect(redactor.redact(text) == text)
 }
 
