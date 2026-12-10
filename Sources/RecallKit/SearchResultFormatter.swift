@@ -4,7 +4,11 @@ import RecallStorage
 /// Turns search hits into the text `recall search` prints.
 ///
 /// It lives here instead of in the CLI so tests can check the output
-/// without running the command.
+/// without running the command. Text output passes every captured field
+/// through `TerminalText.clean`, so captured text cannot send escape codes
+/// to the terminal. JSON output keeps the captured text as it is, for
+/// scripts. The encoder escapes ESC and the other C0 controls, but not C1
+/// controls such as U+009B or bidi marks, so JSON is not safe to print raw.
 public enum SearchResultFormatter {
     /// One block per hit: time, app and window on the first line, then the
     /// URL if there is one, then the snippet.
@@ -18,11 +22,13 @@ public enum SearchResultFormatter {
         let blocks = hits.map { hit in
             let moment = hit.moment
             let time = formatter.string(from: moment.timestamp)
-            var lines = ["\(time)  \(moment.appName)  |  \(moment.windowTitle)"]
+            let app = TerminalText.clean(moment.appName)
+            let title = TerminalText.clean(moment.windowTitle)
+            var lines = ["\(time)  \(app)  |  \(title)"]
             if let url = moment.url {
-                lines.append("  \(url)")
+                lines.append("  \(TerminalText.clean(url))")
             }
-            lines.append("  \(oneLine(hit.snippet))")
+            lines.append("  \(TerminalText.clean(oneLine(hit.snippet)))")
             return lines.joined(separator: "\n")
         }
         return blocks.joined(separator: "\n\n")
