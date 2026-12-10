@@ -18,8 +18,9 @@ extension RedactionRule {
     ///
     /// The END line is not secret, but the base64 lines right above it are
     /// the key. This masks those lines and the END line. It walks up through
-    /// at most 400 lines of up to 100 base64 characters each. Each line may be
-    /// indented by up to 40 spaces or tabs, as in a YAML `key: |` block.
+    /// at most 400 lines of up to 100 base64 characters each. Each line may
+    /// start with indentation or a quote or list marker (`keyLinePrefix`) and
+    /// end in spaces or tabs.
     ///
     /// The lookbehind stops a match from starting in the middle of the key:
     /// a line may only start one when the line above it is not base64. So
@@ -28,10 +29,19 @@ extension RedactionRule {
     public static let privateKeyTail = RedactionRule(
         name: "End of a private key",
         label: "private-key",
-        regex: #"(?m)^(?<!^[ \t]{0,40}[A-Za-z0-9+/=]{1,100}\r?\n)"#
-            + #"(?:[ \t]{0,40}[A-Za-z0-9+/=]{1,100}\r?\n){1,400}"#
-            + #"[ \t]{0,40}-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
+        regex: #"(?m)^(?<!^"# + keyLinePrefix + keyLine + #")"#
+            + #"(?:"# + keyLinePrefix + keyLine + #"){1,400}"#
+            + keyLinePrefix + #"-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
     )
+
+    /// What may come before a key line: indentation, as in a YAML `key: |`
+    /// block, a `> ` quote marker, as in a replied-to email or Markdown, or
+    /// a `- ` list marker. The pieces start with different characters, and
+    /// none of them can start a base64 line, so matching stays linear.
+    private static let keyLinePrefix = #"(?:[ \t>]|- ){0,40}"#
+
+    /// One base64 line of a key, which may end in spaces or tabs.
+    private static let keyLine = #"[A-Za-z0-9+/=]{1,100}[ \t]{0,40}\r?\n"#
 
     /// The private half of a PuTTY key file (`.ppk`).
     ///

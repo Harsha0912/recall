@@ -76,3 +76,25 @@ private enum FakeKeys {
         .joined(separator: "\n")
     #expect(redactor.redact(text) == "[REDACTED:private-key]")
 }
+
+/// A key quoted in a reply, with its BEGIN line scrolled off.
+@Test func masksAQuotedPEMBodyWhenOnlyTheEndLineIsVisible() {
+    let text = [
+        "> Here is the key:", "> \(FakeKeys.body)", "> > \(FakeKeys.body)",
+        "> \(FakeKeys.lastLine)", "> \(FakeSecrets.pemEnd)", "Thanks",
+    ].joined(separator: "\n")
+    #expect(redactor.redact(text) == "> Here is the key:\n[REDACTED:private-key]\nThanks")
+}
+
+@Test func masksAPEMBodyInAListItemWhenOnlyTheEndLineIsVisible() {
+    let text = [
+        "Keys:", "- \(FakeKeys.body)", "  \(FakeKeys.lastLine)", "  \(FakeSecrets.pemEnd)",
+    ].joined(separator: "\n")
+    #expect(redactor.redact(text) == "Keys:\n[REDACTED:private-key]")
+}
+
+@Test func masksAPEMBodyWhoseLinesEndInSpaces() {
+    let text = ["notes:", "\(FakeKeys.body)  ", "\(FakeKeys.lastLine)\t", FakeSecrets.pemEnd]
+        .joined(separator: "\n")
+    #expect(redactor.redact(text) == "notes:\n[REDACTED:private-key]")
+}
