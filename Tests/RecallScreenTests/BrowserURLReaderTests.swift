@@ -92,6 +92,18 @@ func keepsWebAddressInAddressBar(text: String, expected: String) {
     #expect(BrowserURLReader.isBrowser(bundleID: "com.operasoftware.Opera"))
 }
 
+@Test(arguments: [
+    "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.microsoft.edgemac.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.brave.Browser.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.google.Chrome.beta.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "org.chromium.Chromium.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.apple.Safari.WebApp.5A6B7C8D-0000-0000-0000-000000000000",
+])
+func knowsWebAppsMadeByBrowsers(bundleID: String) {
+    #expect(BrowserURLReader.isBrowser(bundleID: bundleID))
+}
+
 /// A window whose web area sits after `fillerCount` plain elements.
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
     let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
@@ -136,4 +148,102 @@ private final class SteppingClock: @unchecked Sendable {
     let webArea = FakeNode(role: "AXWebArea", url: "https://real.example/")
     let window = FakeNode(role: "AXWindow", children: [addressBar, .group([webArea])])
     #expect(reader.url(in: window) == "https://real.example/")
+}
+
+@Test func ignoresAddressBarWhenThePageAddressReadFails() {
+    // The user is typing a new address while the page did not answer in
+    // time. The typed address must not be stored for the page on screen.
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "github.com",
+        label: "Address and search bar"
+    )
+    let page = FakeNode(role: "AXWebArea", urlFails: true)
+    let window = FakeNode(role: "AXWindow", children: [addressBar, page])
+    #expect(reader.url(in: window) == nil)
+}
+
+@Test func ignoresAddressBarWhenTheWindowDocumentReadFails() {
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "github.com",
+        label: "Address and search bar"
+    )
+    let window = FakeNode(role: "AXWindow", children: [addressBar], documentFails: true)
+    #expect(reader.url(in: window) == nil)
+}
+
+@Test func usesThePageAddressEvenWhenTheDocumentReadFails() {
+    let page = FakeNode(role: "AXWebArea", url: "https://swift.org/")
+    let window = FakeNode(role: "AXWindow", children: [page], documentFails: true)
+    #expect(reader.url(in: window) == "https://swift.org/")
+}
+
+@Test func usesAddressBarWhenThePageHasNoAddress() {
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "github.com",
+        label: "Address and search bar"
+    )
+    let page = FakeNode(role: "AXWebArea")
+    let window = FakeNode(role: "AXWindow", children: [addressBar, page])
+    #expect(reader.url(in: window) == "https://github.com")
+}
+
+@Test func ignoresAddressBarWhenTheWalkStopsEarly() {
+    var limited = BrowserURLReader()
+    limited.maxNodes = 3
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "github.com",
+        label: "Address and search bar"
+    )
+    let filler = (0..<5).map { _ in FakeNode(role: "AXGroup") }
+    let window = FakeNode(role: "AXWindow", children: [addressBar] + filler)
+    #expect(limited.url(in: window) == nil)
+}
+
+@Test func ignoresAddressBarWhenANodeIsSkipped() {
+    // A real node reports this when its role could not be read.
+    let skipped = FakeNode(role: "AXSecureTextField")
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "github.com",
+        label: "Address and search bar"
+    )
+    let window = FakeNode(role: "AXWindow", children: [addressBar, skipped])
+    #expect(reader.url(in: window) == nil)
+}
+
+@Test func doesNotUseAFrameAddressWhenThePageAddressReadFails() {
+    let frame = FakeNode(role: "AXWebArea", url: "https://ads.example/")
+    let page = FakeNode(role: "AXWebArea", children: [frame], urlFails: true)
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [page])) == nil)
+}
+
+@Test func ignoresAddressBarWhenAChildrenReadFails() {
+    // The browser did not answer when asked for the children of the group
+    // that holds the page, so the walk never saw the page.
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "github.com",
+        label: "Address and search bar"
+    )
+    let page = FakeNode(role: "AXWebArea", url: "https://bank.example/")
+    let content = FakeNode(role: "AXGroup", children: [page], childrenFail: true)
+    let window = FakeNode(role: "AXWindow", children: [addressBar, content])
+    #expect(reader.url(in: window) == nil)
+}
+
+@Test func doesNotUseAFrameAddressWhenThePageRoleStopsAnswering() {
+    // The role answers for the password check, then times out, so the page
+    // no longer looks like a web area and the walk goes on into its frames.
+    let frame = FakeNode(role: "AXWebArea", url: "https://ads.example/")
+    let page = FakeNode(
+        role: "AXWebArea",
+        url: "https://bank.example/",
+        children: [frame],
+        roleAnswersOnce: true
+    )
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [page])) == nil)
 }

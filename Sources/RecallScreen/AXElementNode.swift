@@ -14,6 +14,8 @@ struct AXElementNode: AccessibilityNode {
     var label: String? { string(kAXDescriptionAttribute) }
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
+    var urlRead: AttributeRead { readString(kAXURLAttribute) }
+    var documentRead: AttributeRead { readString(kAXDocumentAttribute) }
 
     /// Also true when we cannot tell, for example because the app did not
     /// answer in time. Then we skip the node, so a password is never read.
@@ -31,6 +33,19 @@ struct AXElementNode: AccessibilityNode {
             return []
         }
         return elements.map { AXElementNode(element: $0) }
+    }
+
+    var childrenRead: [AXElementNode]? {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            element,
+            kAXChildrenAttribute as CFString,
+            &value
+        )
+        if let elements = value as? [AXUIElement], result == .success {
+            return elements.map { AXElementNode(element: $0) }
+        }
+        return AttributeRead(error: result) == .failed ? nil : []
     }
 
     /// Another element this one points at, such as the app's focused window.

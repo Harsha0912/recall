@@ -62,3 +62,21 @@ import Testing
 
     #expect(try store.count() == 2)
 }
+
+/// "Hi" scrolls away and the line left on screen only starts with "Hi".
+@Test func lineThatScrolledAwayIsNotTakenForAGrownLine() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("Hi\nHistory of Rome", at: 0),
+        makeSnapshot("History of Rome", at: 2),
+    ])
+
+    try pipeline.captureOnce()
+    let second = try pipeline.captureOnce()
+
+    guard case .saved = second else {
+        Issue.record("expected a new moment, got \(second)")
+        return
+    }
+    #expect(try store.count() == 2)
+    #expect(try store.search("Hi").count == 1)
+}
