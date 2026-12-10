@@ -22,17 +22,30 @@ extension RedactionRule {
     /// start with indentation or a quote or list marker (`keyLinePrefix`) and
     /// end in spaces or tabs.
     ///
+    /// A line with a quote or list marker counts as key body only when it has
+    /// at least 40 base64 characters, so a list like `- Inbox` or a reply
+    /// like `> cheers` above a key stays visible. The key's last line and a
+    /// PGP `=Ab3d` checksum line may be short.
+    ///
     /// The lookbehind stops a match from starting in the middle of the key:
-    /// a line may only start one when the line above it is not base64. So
+    /// a line may only start one when the line above it is not key body. So
     /// each key is scanned once, from its first line. Without it, every line
     /// would scan all the lines below it.
     public static let privateKeyTail = RedactionRule(
         name: "End of a private key",
         label: "private-key",
-        regex: #"(?m)^(?<!^"# + keyLinePrefix + keyLine + #")"#
-            + #"(?:"# + keyLinePrefix + keyLine + #"){1,400}"#
+        regex: #"(?m)^(?<!^"# + keyBodyLine + #")"#
+            + #"(?:"# + keyBodyLine + #"){0,399}"#
+            + keyLinePrefix + keyLine
+            + #"(?:"# + keyLinePrefix + #"=[A-Za-z0-9+/]{4}[ \t]{0,40}\r?\n)?"#
             + keyLinePrefix + #"-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
     )
+
+    /// A key line above the last one: indented only, or marked and long.
+    /// The two start differently, so each line is matched one way.
+    private static let keyBodyLine =
+        #"(?:[ \t]{0,40}"# + keyLine + #"|[ \t]{0,40}(?:>|- )"# + keyLinePrefix
+        + #"[A-Za-z0-9+/=]{40,100}[ \t]{0,40}\r?\n)"#
 
     /// What may come before a key line: indentation, as in a YAML `key: |`
     /// block, a `> ` quote marker, as in a replied-to email or Markdown, or

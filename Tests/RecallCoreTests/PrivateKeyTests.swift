@@ -98,3 +98,28 @@ private enum FakeKeys {
         .joined(separator: "\n")
     #expect(redactor.redact(text) == "notes:\n[REDACTED:private-key]")
 }
+
+/// A list or a reply right above a key is not key body, even when each
+/// line is one base64-looking word.
+@Test(arguments: [
+    (["Folders:", "- Inbox", "- Sent", "- Archive"], "> "),
+    (["Folders:", "- Inbox", "- Sent", "- Archive"], "- "),
+    (["Folders:", "- keep", "- this"], ""),
+    (["Bob wrote:", "> Here you go", "> cheers"], "> "),
+])
+func keepsListAndQuoteLinesAboveAKeyTail(above: [String], marker: String) {
+    let key = [
+        "\(marker)\(FakeKeys.body)", "\(marker)\(FakeKeys.lastLine)",
+        "\(marker)\(FakeSecrets.pemEnd)",
+    ]
+    let text = (above + key).joined(separator: "\n")
+    #expect(redactor.redact(text) == (above + ["[REDACTED:private-key]"]).joined(separator: "\n"))
+}
+
+@Test func masksAQuotedPGPBodyWithItsChecksumWhenOnlyTheEndLineIsVisible() {
+    let text = [
+        "> cheers", "> \(FakeKeys.body)", "> \(FakeKeys.lastLine)", "> =Ab3d",
+        "> \(FakeKeys.pgpEnd)",
+    ].joined(separator: "\n")
+    #expect(redactor.redact(text) == "> cheers\n[REDACTED:private-key]")
+}
