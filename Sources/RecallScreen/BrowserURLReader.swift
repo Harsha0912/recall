@@ -130,7 +130,7 @@ public struct BrowserURLReader: Sendable {
             return PageWalk(page: internalWindow ? .internalPage : .unread, hitLimit: !complete)
         }
         var walk = PageWalk(page: .unread, foundAddressField: true, hitLimit: !complete)
-        guard walker.interfaceDone, !walker.isUnsure, let text = bar.value else {
+        guard complete, !walker.isUnsure, let text = bar.value else {
             return walk
         }
         walk.readAddressField = true

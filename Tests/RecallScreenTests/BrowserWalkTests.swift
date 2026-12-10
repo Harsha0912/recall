@@ -14,7 +14,7 @@ private func heavyPage() -> FakeNode {
     FakeNode(role: "AXWebArea", children: (0..<100).map { _ in .text("row") })
 }
 
-@Test func theToolbarIsWalkedBeforeAHeavyPageThatComesFirst() {
+@Test func aHeavyPageThatCutsTheWalkShortLeavesTheAddressBarUnused() {
     var reader = BrowserURLReader()
     reader.maxNodes = 20
     let window = FakeNode(
@@ -26,7 +26,9 @@ private func heavyPage() -> FakeNode {
 
     let walk = reader.walk(in: window)
 
-    #expect(walk.page == .address("https://docs.example.com"))
+    #expect(walk.page == .unread)
+    #expect(walk.foundAddressField)
+    #expect(!walk.readAddressField)
     #expect(walk.hitLimit)
 }
 
