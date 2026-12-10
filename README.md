@@ -192,7 +192,34 @@ Placeholder.
 
 ### Milestone 2: Transcription and speaker labels
 
-Placeholder.
+Recall turns recorded audio into text on the Mac with NVIDIA's Parakeet TDT 0.6B v2 (English), run by [FluidAudio](https://github.com/FluidInference/FluidAudio) on the Neural Engine, and labels who spoke with FluidAudio's speaker models. Both tiers use the same model. The models download once from Hugging Face on first use (no account), about 490 MB, into `~/Library/Application Support/FluidAudio/Models`.
+
+```sh
+recall transcribe meeting.m4a                     # who said what, with times from the start of the file
+recall transcribe meeting.m4a --json              # the same as JSON
+recall transcribe meeting.m4a --save              # also store it, so `recall transcript` finds it
+recall transcribe meeting.m4a --chunk-seconds 30  # feed it in 30 s chunks, the way the app does
+recall transcribe meeting.m4a --multilingual      # Parakeet v3: 25 European languages, weaker in English
+recall transcribe --pending                       # transcribe recorded audio that has no text yet
+recall transcript                                 # what was said in the last 30 minutes
+recall transcript --since 2h --speaker Me         # only what you said
+recall transcript search budget                   # find words in everything said
+```
+
+On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names stay the same for one run of the app. A few minutes after people speak, Recall labels the whole stretch again with a slower, more accurate pass, so a name can change then.
+
+Measured on this Mac (M5 Max), 10-minute clips:
+
+| Clip | Whole file | 30 s chunks |
+| --- | --- | --- |
+| Four-person meeting (AMI), word error | 16.4% | 17.8% |
+| One reader (LibriSpeech), word error | 1.8% | 3.6% |
+| Meeting, speakers found (4 real) | 4 | 4 |
+| Meeting, time taken including model load | 5.0 s | 8.7 s |
+
+Transcripts go through the same redaction as screen text, and card numbers read out digit by digit ("four two four two ...") are masked too. Numbers said in pairs and passwords spelled letter by letter are not caught.
+
+If the model cannot download, or the Mac is offline, the audio stays saved and `recall transcribe --pending` catches up later.
 
 ### Milestone 2: Visual record
 

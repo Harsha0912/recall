@@ -203,7 +203,39 @@ Placeholder. The audio capture work describes `AudioRecorder` here.
 
 ### Milestone 2: Transcription and speaker labels
 
-Placeholder. The transcription work describes `TranscribingChunkHandler`, the engines and the diarizer here.
+Everything lives in RecallAudio, except the CLI commands and two helpers in RecallKit. Only `RecallAudio/Engines` imports FluidAudio.
+
+```
+AudioRecorder --AudioChunk--> TranscribingChunkHandler --> TranscriptionPipeline
+                                                              |  one StreamWorker per stream
+                                                              v
+   queue (4 chunks) --full, audio saved--> stays pending in audio_segments
+        |                                          |
+        v                                          v  catch-up, when the queue is empty
+   ChunkTranscriber:  engine -> live diarizer -> SpeakerAssignment
+                      -> SpeakerLabels -> chunk times + startedAt -> TranscriptRedactor
+        |
+        v
+   TranscriptSaver --> transcript_segments (+ transcripts_fts)
+        ^
+        |  when a stretch closes: break between chunks, 10 minutes, or finishStretches()
+   StretchRelabeler: offline diarizer over the stretch -> SpeakerRelabel -> updateSpeakers
+```
+
+- `TranscriptionPipeline` is the `AudioChunkHandler`. `handle(_:)` only queues the chunk, so recording never waits on a model. Each stream (mic, system) has its own `StreamWorker` actor, live diarizer and speaker names. Both share the engine and the offline diarizer.
+- `StreamWorker` takes chunks one at a time, in order. When its queue is full, a chunk with saved audio stays pending and the catch-up (`StreamWorker+CatchUp.swift`) transcribes it from the encrypted file later. A chunk without saved audio waits for room. Live chunks always go first.
+- `ChunkTranscriber` is the one place that turns samples into rows, so the live path, the catch-up and `recall transcribe` save the same thing. A diarizer failure keeps the text without speakers.
+- `SpeakerLabels` turns diarizer IDs into "Me", "Speaker 2" and so on, stable for the session. `SpeakerAssignment` gives each segment the speaker who talked longest during it.
+- `SpeechStretch` keeps the audio since the last break (at most 10 minutes, about 38 MB). `StretchRelabeler` runs the offline diarizer over it and `SpeakerRelabel` renames the saved rows while keeping the names already shown. `TranscriptionPipeline.finishStretches()` closes the open stretches; the recorder should call it through `TranscribingChunkHandler.finishStretches()` when it stops or pauses.
+- If the engine returns no text for audio louder than `AudioLevel.soundThreshold`, nothing is saved and the segment stays pending. Silence gets one empty row that marks it done. `TranscriptStore.pendingAudioSegments` finds the segments no row points at.
+- `TranscriptSegmentBuilder` cuts the engine's timed words into segments at a pause of 0.6 s, a sentence end, or 15 s.
+- `TranscriptRedactor` runs the screen-text `Redactor` and also masks card numbers read out as digit words.
+- `Engines/ParakeetEngine` (Parakeet TDT 0.6B, v2 by default, v3 with `multilingual`), `Engines/FluidDiarizer` (live) and `Engines/FluidOfflineDiarizer` (whole files and stretches). `SpeechModels` is the one place that picks them.
+- `EncryptedAudioReader` decrypts a saved segment to a private temporary file and reads it with `AudioFileReader`, which turns anything AVFoundation reads into 16 kHz mono.
+- RecallKit: `FileTranscriber` runs a file whole or in chunks through the pipeline, and `TranscriptFormatter` prints rows as text or JSON.
+- CLI: `TranscribeCommand` and `TranscriptCommand`. `ModelOutputGuard` keeps CoreML's messages off standard output while models run.
+
+To run the real model locally: `RECALL_LIVE_ASR=1 swift test --filter "LiveTranscription|LiveDiarizerMemory"`. It reads `../bench/bench/.cache/clips/ami_60s.wav` unless `RECALL_LIVE_ASR_FILE` names another file, with the reference text in a `.txt` next to it.
 
 ### Milestone 2: Visual record
 
