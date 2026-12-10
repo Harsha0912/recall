@@ -8,7 +8,9 @@ public enum RecentDuration {
         let minutes: Int
         switch unit {
         case "m": minutes = amount
-        case "h": minutes = amount * 60
+        case "h":
+            guard amount <= maximumMinutes / 60 else { return nil }
+            minutes = amount * 60
         default: return nil
         }
         return minutes <= maximumMinutes ? minutes : nil

@@ -119,12 +119,19 @@ import Testing
     #expect(found.items.allSatisfy { $0.snippet.contains("older") })
 }
 
-@Test(arguments: [("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120)])
+@Test(arguments: [
+    ("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120), ("168h", 10_080), ("10080m", 10_080),
+])
 func recentDurationsRead(text: String, minutes: Int) {
     #expect(RecentDuration.minutes(from: text) == minutes)
 }
 
-@Test(arguments: ["", "5", "0m", "-5m", "5s", "abc", "100000h"])
+@Test(
+    arguments: [
+        "", "5", "0m", "-5m", "5s", "abc", "169h", "10081m", "100000h",
+        "999999999999999999h", "\(Int.max)h", "\(Int.max)m", "\(Int.max)0h",
+    ]
+)
 func badRecentDurationsAreRejected(text: String) {
     #expect(RecentDuration.minutes(from: text) == nil)
 }
