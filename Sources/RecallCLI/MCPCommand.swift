@@ -20,6 +20,10 @@ struct MCPCommand: AsyncParsableCommand {
         }
         let state = queries == nil ? "no recordings yet" : "ready"
         FileHandle.standardError.write(Data("recall mcp: \(state), \(data.directory.path)\n".utf8))
+        guard let queries else {
+            await MCPStdio.run(MCPServer(nothingRecordedIn: data.directory))
+            return
+        }
         await MCPStdio.run(MCPServer(queries: queries))
     }
 }

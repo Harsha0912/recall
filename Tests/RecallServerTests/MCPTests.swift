@@ -74,7 +74,8 @@ private func toolText(_ reply: [String: Any]) -> String {
 }
 
 @Test func withNothingRecordedToolsListAndSayWhy() async throws {
-    let server = MCPServer(queries: nil)
+    let folder = URL(fileURLWithPath: "/tmp/recall-empty")
+    let server = MCPServer(nothingRecordedIn: folder)
 
     let list = try await call(server, #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
     let reply = try await call(
@@ -86,8 +87,8 @@ private func toolText(_ reply: [String: Any]) -> String {
     let tools = (list["result"] as? [String: Any])?["tools"] as? [[String: Any]]
     #expect(tools?.count == MCPTools.names.count)
     #expect((reply["result"] as? [String: Any])?["isError"] as? Bool == true)
-    #expect(toolText(reply) == MCPTools.nothingRecorded)
-    #expect(toolText(reply).contains("when this server started"))
+    #expect(toolText(reply) == MCPTools.nothingRecorded(in: folder.path))
+    #expect(toolText(reply).contains("in /tmp/recall-empty when this server started"))
 }
 
 @Test func toolsCallSearchUsesTheSameLogicAsREST() async throws {
