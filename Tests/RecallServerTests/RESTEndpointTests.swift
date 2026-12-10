@@ -17,6 +17,7 @@ import Testing
 
 @Test(arguments: [
     "/v1/search?q=budget", "/v1/timeline", "/v1/transcript", "/v1/digest?date=2026-11-28",
+    "/v1/searches",
 ])
 func everyOtherEndpointNeedsTheToken(path: String) async throws {
     let test = try await TestServer.start()
@@ -216,4 +217,58 @@ func badControlBodiesAre400s(body: String) async throws {
 
     #expect(wrongMethod.status == 405)
     #expect(unknown.status == 404)
+}
+
+@Test func webSearchesListEachSearchOnceNewestFirst() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for (offset, url) in [
+        (-500.0, "https://www.google.com/search?q=Swift+actors"),
+        (-400.0, "https://www.youtube.com/results?search_query=sqlcipher"),
+        (-300.0, "https://example.com/not-a-search"),
+        (-200.0, "https://www.google.com/search?q=swift+actors&start=10"),
+    ] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: test.now.addingTimeInterval(offset),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "Results",
+                url: url,
+                text: "results",
+                source: .accessibility
+            )
+        )
+    }
+
+    let (status, json) = try await test.get("/v1/searches")
+
+    #expect(status == 200)
+    let searches = try #require(json?["searches"] as? [[String: Any]])
+    #expect(searches.compactMap { $0["query"] as? String } == ["swift actors", "sqlcipher"])
+    #expect(searches.compactMap { $0["site"] as? String } == ["www.google.com", "www.youtube.com"])
+}
+
+@Test func webSearchesMaskSecretsTheEscapesHidFromCapture() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let url = "https://www.google.com/search?q=card+4111+1111+1111+1111"
+    let stored = Redactor().redact(url)
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-100),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Results",
+            url: stored,
+            text: "results",
+            source: .accessibility
+        )
+    )
+
+    let (_, json) = try await test.get("/v1/searches")
+
+    #expect(stored == url)
+    let searches = try #require(json?["searches"] as? [[String: Any]])
+    #expect(searches.compactMap { $0["query"] as? String } == ["card [REDACTED:card]"])
 }

@@ -1,6 +1,31 @@
 import Foundation
 
 extension MomentStore {
+    public func pageAddresses(
+        from start: Date,
+        to end: Date,
+        limit: Int
+    ) throws -> [(url: String, seenAt: Date)] {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT url, max(timestamp) FROM moments
+                WHERE url IS NOT NULL AND timestamp >= ?1 AND timestamp < ?2
+                GROUP BY url ORDER BY max(timestamp) DESC LIMIT ?3
+                """
+            )
+            try statement.bind(start, at: 1)
+            try statement.bind(end, at: 2)
+            try statement.bind(limit, at: 3)
+            var pages: [(url: String, seenAt: Date)] = []
+            while try statement.step() {
+                guard let url = statement.string(at: 0) else { continue }
+                pages.append((url, Date(timeIntervalSince1970: statement.double(at: 1))))
+            }
+            return pages
+        }
+    }
+
     public func appNames(limit: Int) throws -> [String] {
         try database.locked {
             let statement = try database.prepare(

@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 
 extension RecallQueries {
     public func apps(_ parameters: QueryParameters) throws -> NameList {
@@ -13,6 +14,28 @@ extension RecallQueries {
         return NameList(names: try database.transcripts.speakerNames(limit: limit))
     }
 
+    public func webSearches(_ parameters: QueryParameters) throws -> WebSearchList {
+        try parameters.requireOnly(["since", "until", "limit"])
+        let range = try parameters.timeRange(defaultSpan: 86_400)
+        let limit = try parameters.limit(default: 20, max: 100)
+        let pages = try database.moments.pageAddresses(
+            from: range.since,
+            to: range.until,
+            limit: 5_000
+        )
+        let redactor = Redactor()
+        var seen: Set<String> = []
+        var searches: [WebSearchList.Search] = []
+        for page in pages where searches.count < limit {
+            guard let query = WebSearch.query(in: page.url).map(redactor.redact),
+                seen.insert(query.lowercased()).inserted
+            else { continue }
+            let site = URLComponents(string: page.url)?.host ?? ""
+            searches.append(WebSearchList.Search(query: query, site: site, searchedAt: page.seenAt))
+        }
+        return WebSearchList(searches: searches)
+    }
+
     public func searchModes(_ parameters: QueryParameters) throws -> SearchModes {
         try parameters.requireOnly([])
         return SearchModes(modes: searcher.supportedModes, meaningNote: searcher.meaningNote)
@@ -21,6 +44,16 @@ extension RecallQueries {
 
 public struct NameList: Codable, Equatable, Sendable {
     public var names: [String]
+}
+
+public struct WebSearchList: Codable, Equatable, Sendable {
+    public var searches: [Search]
+
+    public struct Search: Codable, Equatable, Sendable {
+        public var query: String
+        public var site: String
+        public var searchedAt: Date
+    }
 }
 
 public struct SearchModes: Codable, Equatable, Sendable {
