@@ -97,3 +97,66 @@ private final class StuckStretchHandler: AudioChunkHandler, @unchecked Sendable 
     queue.finish()
     await queue.waitUntilDone()
 }
+
+private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
+    let pipeline: TranscriptionPipeline
+    private let lock = NSLock()
+    private var entered = false
+
+    init(pipeline: TranscriptionPipeline) {
+        self.pipeline = pipeline
+    }
+
+    var hasEntered: Bool { lock.withLock { entered } }
+
+    func handle(_ chunk: AudioChunk) async throws {
+        lock.withLock { entered = true }
+        try? await Task.sleep(for: .milliseconds(200))
+        try await pipeline.handle(chunk)
+    }
+
+    func discardWaiting() async -> [Int64] {
+        await pipeline.discardWaiting()
+    }
+}
+
+@Test func aChunkPauseDropsWhileItIsHandedOverIsNeverTranscribed() async throws {
+    let context = try makeTestContext()
+    let engine = GatedEngine()
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: context.database,
+        storedAudio: nil
+    )
+    let segment = try context.database.audioSegments.insert(
+        AudioSegment(
+            stream: .mic,
+            file: "clip.m4a.enc",
+            startedAt: Date() - 2,
+            endedAt: Date() - 1,
+            bytes: 1
+        )
+    )
+    let id = try #require(segment.id)
+    let handler = SlowHandOver(pipeline: pipeline)
+    let queue = ChunkQueue(handler: handler)
+    queue.send(
+        AudioChunk(stream: .mic, startedAt: Date() - 2, samples: loudSecond, audioSegmentID: id)
+    )
+    #expect(await eventually { handler.hasEntered })
+
+    let dropped = await queue.dropWaiting()
+    for each in dropped {
+        _ = try context.database.audioSegments.delete(id: each)
+    }
+    #expect(await eventually { await engine.waitingCount > 0 || dropped.contains(id) })
+    await engine.openGate()
+    queue.finish()
+    await queue.waitUntilDone()
+    await pipeline.waitUntilIdle()
+
+    let transcribed = await engine.calls > 0
+    #expect(transcribed != dropped.contains(id))
+    #expect(await pipeline.counts().failed == 0)
+}

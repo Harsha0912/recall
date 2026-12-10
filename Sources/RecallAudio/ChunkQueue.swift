@@ -16,6 +16,8 @@ final class ChunkQueue: Sendable {
     private struct Waiting {
         var generation = 0
         var segmentIDs: Set<Int64> = []
+        var handingOver = false
+        var handOverWaiters: [CheckedContinuation<Void, Never>] = []
     }
 
     private let continuation: AsyncStream<Entry>.Continuation
@@ -46,13 +48,17 @@ final class ChunkQueue: Sendable {
         handler: any AudioChunkHandler,
         waiting: OSAllocatedUnfairLock<Waiting>
     ) async {
-        let current = waiting.withLock { $0.generation }
         switch entry.work {
         case .finishStretches:
-            guard entry.generation == current else { return }
+            guard entry.generation == waiting.withLock({ $0.generation }) else { return }
             await handler.finishStretches()
         case .chunk(let chunk):
-            guard entry.generation == current else { return }
+            let handsOver = waiting.withLock { state in
+                if let id = chunk.audioSegmentID { state.segmentIDs.remove(id) }
+                state.handingOver = entry.generation == state.generation
+                return state.handingOver
+            }
+            guard handsOver else { return }
             do {
                 try await handler.handle(chunk)
             } catch {
@@ -60,13 +66,12 @@ final class ChunkQueue: Sendable {
                     "chunk handler failed: \(String(describing: error), privacy: .public)"
                 )
             }
-            let droppedMeanwhile = waiting.withLock { state in
-                if let id = chunk.audioSegmentID { state.segmentIDs.remove(id) }
-                return state.generation != entry.generation
+            let waiters = waiting.withLock { state in
+                state.handingOver = false
+                defer { state.handOverWaiters = [] }
+                return state.handOverWaiters
             }
-            if droppedMeanwhile {
-                _ = await handler.discardWaiting()
-            }
+            waiters.forEach { $0.resume() }
         }
     }
 
@@ -102,8 +107,19 @@ final class ChunkQueue: Sendable {
 
     func dropWaiting() async -> [Int64] {
         let skipped = discardWaiting()
+        await waitForHandOver()
         let fromHandler = await handler.discardWaiting()
         return Array(Set(skipped).union(fromHandler)).sorted()
+    }
+
+    private func waitForHandOver() async {
+        await withCheckedContinuation { reply in
+            let busy = waiting.withLock { state in
+                if state.handingOver { state.handOverWaiters.append(reply) }
+                return state.handingOver
+            }
+            if !busy { reply.resume() }
+        }
     }
 
     func finish() {
