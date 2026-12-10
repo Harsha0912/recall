@@ -49,7 +49,9 @@ public enum WebSearch {
         let labels = host.split(separator: ".")
         guard let index = labels.lastIndex(of: "google") else { return false }
         let ending = labels.count - index - 1
-        guard let last = labels.last, last == "com" || last.count == 2 else { return false }
+        guard let last = labels.last, ["com", "cat"].contains(last) || last.count == 2 else {
+            return false
+        }
         if ending == 1 { return true }
         return ending == 2 && (labels[index + 1] == "co" || labels[index + 1] == "com")
     }
