@@ -7,8 +7,14 @@ import Testing
 
 /// Draws black lines of text on a white image, first line at the top.
 private func image(lines: [String]) throws -> CGImage {
-    let width = 800
-    let height = 100 + lines.count * 80
+    try image(rows: lines.map { [$0] })
+}
+
+/// Draws rows of text, first row at the top. The pieces of a row sit 400
+/// points apart, far enough that Vision reads them as separate lines.
+private func image(rows: [[String]]) throws -> CGImage {
+    let width = 900
+    let height = 100 + rows.count * 80
     let context = try #require(
         CGContext(
             data: nil,
@@ -34,13 +40,15 @@ private func image(lines: [String]) throws -> CGImage {
             alpha: 1
         ),
     ]
-    for (index, line) in lines.enumerated() {
-        let ctLine = CTLineCreateWithAttributedString(
-            NSAttributedString(string: line, attributes: attributes)
-        )
-        // CoreGraphics puts y = 0 at the bottom, so the first line goes highest.
-        context.textPosition = CGPoint(x: 40, y: height - 90 - index * 80)
-        CTLineDraw(ctLine, context)
+    for (index, row) in rows.enumerated() {
+        for (column, piece) in row.enumerated() {
+            let ctLine = CTLineCreateWithAttributedString(
+                NSAttributedString(string: piece, attributes: attributes)
+            )
+            // CoreGraphics puts y = 0 at the bottom, so the first row goes highest.
+            context.textPosition = CGPoint(x: 40 + column * 400, y: height - 90 - index * 80)
+            CTLineDraw(ctLine, context)
+        }
     }
     return try #require(context.makeImage())
 }
@@ -52,4 +60,9 @@ private func image(lines: [String]) throws -> CGImage {
 
 @Test func blankImageGivesEmptyText() throws {
     #expect(try OCRTextReader.text(in: image(lines: [])) == "")
+}
+
+@Test func readsARowLeftToRight() throws {
+    let text = try OCRTextReader.text(in: image(rows: [["Password:", "Hunter2secret"]]))
+    #expect(text == "Password: Hunter2secret")
 }
