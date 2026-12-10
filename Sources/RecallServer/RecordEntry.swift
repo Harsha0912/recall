@@ -57,7 +57,6 @@ public struct TimelinePage: Codable, Equatable, Sendable {
     init(newestFirst all: [RecordEntry], limit: Int) {
         entries = Array(all.prefix(limit))
         hasMore = all.count > limit
-        // JSON times drop fractions of a second, so round up to keep the next entry in range.
         let next = hasMore ? all[limit].startedAt.timeIntervalSince1970 : nil
         nextUntil = next.map { Date(timeIntervalSince1970: $0.rounded(.down) + 1) }
     }
