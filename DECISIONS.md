@@ -368,3 +368,13 @@ On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `202
 ## 2026-11-30: `recall search` strips control and bidi characters
 
 Window titles, URLs and screen text come from other apps, so a web page title can hold `ESC [ 2 J` or an OSC sequence that clears the terminal or renames its window. `TerminalText.clean` removes C0 and C1 controls, DEL and the bidi marks, embeddings, overrides and isolates before text output prints them. Tabs and line breaks become a space so words stay apart. Characters are removed rather than shown as `\u{1B}`, because the text is for reading and the visible leftovers (`[31m`) are harmless. JSON output is not cleaned: it is for scripts, which should get the text as captured, and the encoder escapes ESC. It does not escape C1 controls or bidi marks, so a script that prints JSON fields to a terminal should clean them itself.
+
+# Screen text
+
+## 2026-12-10: The text cap drops a number left at the end
+
+When a walk reaches the 50,000-character cap, `TextWalker` cuts the last line at a space instead of mid-word, and then drops whole words made only of digits, dots and dashes from the end of the text, across lines. A card number cut in half leaves too few digits for the card rule to catch, and the rest of it sits past the cap where the redactor never sees it. Dropping the numbers stores nothing instead of half a card. Words with a letter in them stay, so a key that ends in digits and a private key's `-----END ... KEY-----` line stay whole for their own rules.
+
+The cost: text that ends in a number right at the cap loses that number, even when it was not a card. The drop has no limit, because any limit could stop in the middle of a card. So a window whose last part is all numbers, such as a spreadsheet column, loses everything back to the last word with a letter in it. The partial word at the cut is lost too, so a single line longer than the room with no space in it is not stored at all.
+
+Not covered: a card glued to a label, as in `Card:4111-1111-1111-` with the last group on the next line, keeps its first 12 digits, because the word has letters in it. An END line that the cap cuts in half also stops the private key rule from matching. The old plain cut had the same two gaps.
