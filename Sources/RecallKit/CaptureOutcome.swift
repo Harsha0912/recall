@@ -14,6 +14,7 @@ public enum CaptureOutcome: Equatable, Sendable {
     case excluded(ExclusionReason)
     /// The screen looks the same as the last saved moment.
     case unchanged
-    /// No app is in front, or the window had no title and no text.
+    /// No app is in front, the app did not answer in time, or the window had
+    /// no title and no text.
     case nothingOnScreen
 }
