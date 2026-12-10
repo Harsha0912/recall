@@ -138,3 +138,35 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     }
     #expect(next.action == .requestPermissions)
 }
+
+@Test func theMenuOffersToConnectClaude() {
+    let connect = buttons(MenuModel.entries(for: MenuState())).first {
+        $0.title == "Connect to Claude…"
+    }
+    #expect(connect?.action == .connectClaude)
+}
+
+@Test func theClaudeCommandUsesTheRecallInsideTheApp() {
+    let setup = ClaudeSetup(
+        recall: URL(fileURLWithPath: "/Users/a b/Applications/Recall.app/Contents/MacOS/recall"),
+        dataDirectory: RecallConfig.defaultDataDirectory
+    )
+    #expect(
+        setup.command
+            == "claude mcp add --scope user recall -- "
+            + "'/Users/a b/Applications/Recall.app/Contents/MacOS/recall' mcp"
+    )
+}
+
+@Test func theClaudeCommandPassesAnOtherDataFolder() {
+    let setup = ClaudeSetup(
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        dataDirectory: URL(fileURLWithPath: "/Volumes/it's mine/Recall")
+    )
+    #expect(
+        setup.command
+            == "claude mcp add --scope user recall "
+            + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
+            + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
+    )
+}
