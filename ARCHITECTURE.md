@@ -199,7 +199,30 @@ The pieces every milestone 2 area builds on. They exist so seven people can work
 
 ### Milestone 2: Audio capture
 
-Placeholder. The audio capture work describes `AudioRecorder` here.
+`AudioRecorder` (RecallAudio) is the audio `CaptureSource`. It owns one `StreamRecorder` per stream and turns each on or off when the switches change: the microphone runs unless `paused`, system audio runs only while `recordsSystemAudio`.
+
+```
+MicrophoneInput (AVAudioEngine tap)        SystemAudioInput (ScreenCaptureKit)
+        |  AudioResampler -> 16 kHz mono Float  |
+        v                                       v
+ StreamRecorder (mic)                    StreamRecorder (system)
+   AudioChunker: ~30 s chunks, cut at a pause after 20 s, skip silent chunks
+        |                                       |
+        +---------> AudioSegmentSaver <---------+
+                      AAC .m4a in a 0700 temp folder -> EncryptedFileStore -> delete temp
+                      row in audio_segments
+                            |
+                            v
+                       ChunkQueue (one task) -> AudioChunkHandler (transcription)
+```
+
+- **Inputs.** `AudioInput` is the protocol between a device and a `StreamRecorder`. `MicrophoneInput` and `SystemAudioInput` are the real ones. Tests use `FakeAudioInput`, which hands over generated samples, so CI needs no microphone and no permission. Both real inputs check their permission without a dialog (`AVCaptureDevice.authorizationStatus`, `CGPreflightScreenCaptureAccess`) before every start.
+- **Chunking.** `AudioChunker` is a plain value with no threads or files. It judges every 30 ms frame with a `VoiceActivityDetector` (`EnergyVoiceDetector`, which tracks the room's noise floor) only to find a pause to cut at. Every sample lands in exactly one chunk. The numbers live in `ChunkingRules`.
+- **Saving.** `AudioSegmentSaver` writes the AAC file to `$TMPDIR/recall-audio/<id>/` (0700, one folder per data folder), encrypts it into `media/audio/`, deletes the plain file whether or not that worked, and inserts the `AudioSegment`. It deletes leftovers from a crash at start.
+- **Handing over.** `ChunkQueue` passes saved chunks, with their `audioSegmentID`, to the `AudioChunkHandler` on its own task, so a slow model never holds up recording. It holds at most 40 chunks. Past that, chunks are still saved but not handed over.
+- **Keeping going.** A `StreamRecorder` retries a failed start (for example, another app holds the microphone) after 5 s, doubling to at most 60 s. A device change (`AVAudioEngineConfigurationChange`) saves the open chunk and starts a fresh engine a second later. A missing permission is checked again every 30 s. `SleepWakeObserver` saves the open chunks before sleep and starts again on wake.
+- **Forgetting.** Pause drops the open chunks and the chunks waiting for the handler. `AudioRecorder.discardBufferedAudio()` does the same without stopping, for "delete the last N minutes". Nothing calls it yet; see DECISIONS.md.
+- **CLI.** `recall audio record` runs the same `AudioRecorder` with a handler that prints each chunk. `recall audio export` decrypts one clip with `EncryptedFileStore.forEachChunk`. `AudioSegmentStore.segment(id:)` finds the row.
 
 ### Milestone 2: Transcription and speaker labels
 

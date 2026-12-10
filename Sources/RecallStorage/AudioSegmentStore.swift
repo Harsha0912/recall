@@ -34,6 +34,17 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
+    /// The segment with this `id`, or nil if there is none.
+    public func segment(id: Int64) throws -> AudioSegment? {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT \(Self.columns) FROM audio_segments WHERE id = ?"
+            )
+            try statement.bind(id, at: 1)
+            return try Self.rows(from: statement).first
+        }
+    }
+
     /// Segments that overlap `start..<end`, oldest first.
     public func segments(from start: Date, to end: Date) throws -> [AudioSegment] {
         try database.locked {

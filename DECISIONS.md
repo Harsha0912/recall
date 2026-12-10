@@ -407,7 +407,61 @@ RecallServer, RecallCLI and RecallApp got test targets. The two programs keep th
 
 ## Milestone 2: Audio capture
 
-Placeholder. Decisions about audio capture go here.
+### 2026-11-29: Chunks of about 30 seconds, never trimmed inside
+
+A benchmark on this Mac with the chosen engine (Parakeet v2) settled the chunk rule. Fixed 30 s chunks scored 17.8% word error rate on a four-person meeting and 3.6% on clean speech. 15 s chunks were worse for every engine (24.1% on the meeting) and sometimes came back empty. Chunks cut by a voice detector with the silence removed scored 27.5% on the meeting, because the detector dropped 14% of the spoken words. So `AudioChunker` aims for 30 s with a hard maximum of 30 s. It cuts at the first pause of at least 0.3 s found between 20 and 30 s, so a word is not split, and at 30 s otherwise. It never removes audio inside a chunk because a detector calls it non-speech. This replaces the brief's "cut at silences, drop silence, 15 to 30 s".
+
+### 2026-11-29: Skip a chunk only when the whole chunk is plainly silent
+
+A chunk is skipped only when its loudest 30 ms frame is quieter than -50 dBFS. Speech near a laptop microphone measures well above that, so this errs on the side of keeping audio. On this Mac, two minutes of a quiet room with nobody talking saved no chunks, and an 8 s clip of the same room measured -48.8 dB mean and -32.6 dB peak with ffmpeg. `--keep-silence` on `recall audio record` turns the gate off for testing.
+
+### 2026-11-29: An energy detector finds the pauses, not a model
+
+The detector only picks where to cut. A wrong answer moves a cut by a few seconds and never loses audio, so a model such as Silero would add a download and a dependency for no gain in what gets transcribed. `EnergyVoiceDetector` calls a frame speech when it is 10 dB above a running noise floor and above -55 dBFS. The floor follows quieter frames at once and rises about 3 dB a second, so a fan that starts becomes background within about 6 s. It sits behind `VoiceActivityDetector`, so a model can replace it without touching the chunker, and tests use a fixed-threshold detector so chunk lengths are exact.
+
+### 2026-11-29: The microphone through AVAudioEngine
+
+An input tap on `AVAudioEngine` hands over PCM buffers in the device's format, and `AVAudioConverter` turns them into 16 kHz mono with a proper filter. The engine posts `AVAudioEngineConfigurationChange` when headphones or AirPods change the input, which is the hook device changes need. `AVCaptureSession` would also work but is built around video and sample buffers, which is more code for the same samples.
+
+### 2026-11-29: System audio through ScreenCaptureKit, not Core Audio process taps
+
+An `SCStream` with `capturesAudio` and `excludesCurrentProcessAudio` records everything the Mac plays except Recall itself. It needs Screen Recording, which the visual record needs anyway, so one switch in System Settings covers both. Core Audio process taps (`AudioHardwareCreateProcessTap`, macOS 14.4 and later) have a lighter "System Audio Recording Only" permission, but that would be a second prompt for most users, and the tap needs an aggregate device built through a C API that is hard for a beginner to follow. The cost of ScreenCaptureKit is that a stream must name a display, so it asks for a 2 by 2 pixel picture once a second and ignores it.
+
+### 2026-11-29: excludesCurrentProcessAudio stays off
+
+With `excludesCurrentProcessAudio` on, `recall audio record --stream system` saved digital silence (-91 dB mean and peak) while `afplay`, started from the same terminal, played speech. A test program counted about 300 audio buffers in 6 s from ScreenCaptureKit, every sample exactly zero, at 16 kHz mono and at 48 kHz stereo alike. With the flag off, the same program saw a peak of 0.196. So macOS left out more than Recall's own process: it also silenced a player launched next to it. Recall plays no sound, so there is nothing to exclude, and the flag is off. After the change, the same recording measured -38.7 dB mean and -14.2 dB peak.
+
+### 2026-11-29: AAC in m4a at 24 kbps
+
+AAC is built into macOS, so there is no new library, and QuickTime, AVFoundation and ffmpeg all open the file. Opus is a little better for speech at low bit rates but needs libopus. At 24 kbps mono a 30 s chunk is about 90 KB plus about 23 KB that AVAudioFile reserves for metadata. A silent 20 s test chunk was 25 KB.
+
+### 2026-11-29: The plain m4a lives for a moment in a 0700 temp folder
+
+AVFoundation writes m4a files to disk, not to memory. `AudioSegmentSaver` writes it to `$TMPDIR/recall-audio/<id>/`, a 0700 folder, encrypts it, and deletes it in a `defer`, whether or not encryption worked. Leftovers from a crash are deleted at start. The id is a hash of the data folder's path, so a test build recording into a throwaway folder never deletes the live app's file in the middle of a save. A test checks that no `.m4a` is left anywhere after recording.
+
+### 2026-11-29: Pause throws away buffered audio; call mode off, sleep and quit save it
+
+Pause means "stop recording now", so the chunk in progress and the chunks waiting for the transcription handler are dropped. Turning call mode off, sleep, a device change and quitting are not requests to forget, so they save the open chunk first. A last chunk shorter than 1 s is not saved: it holds part of a word at most.
+
+### 2026-11-29: discardBufferedAudio() exists, but the delete path does not call it yet
+
+"Delete the last N minutes" must not leave audio in memory that later becomes a clip or a transcript. `AudioRecorder.discardBufferedAudio()` drops the open chunks, audio still on its way from the device, and the chunks waiting for the handler, and keeps recording. The shared contracts give no clean place to call it: `RecentDeleter` knows only the database and the media folder, and `recall delete` runs in a different process from the app. The hook it needs is a `discardBuffered()` on `CaptureSource` that `LiveSources` calls after an in-app delete, plus a request in `control.json` (for example a "discard before" time) so a delete from the CLI reaches the app. Until then, `recall pause` before deleting does the same job. The chunk the handler is working on at that moment still finishes.
+
+### 2026-11-29: Retries are slow on purpose
+
+A missing permission is checked again every 30 s, and checking never shows a dialog. A failed start, such as a microphone another app holds, waits 5 s, then 10, 20, 40 and at most 60 s. A device change restarts after 1 s. The count resets after 30 s of good recording. No path loops without a wait.
+
+### 2026-11-29: The CLI is signed with the microphone entitlement too
+
+This changes the shared contracts entry above. `recall audio record` records the microphone, and the hardened runtime blocks it without `com.apple.security.device.audio-input`. Entitlements do not change the designated requirement, so Keychain access is unchanged.
+
+### 2026-11-29: The audio commands take --keychain-service
+
+A throwaway `--data-dir` would still create a media key in the real Keychain item. `--keychain-service <name>` keeps a test's keys in a separate item that can be deleted afterwards.
+
+### 2026-11-29: CPU cost
+
+`/usr/bin/time -l` on a 2 minute `recall audio record --stream both --keep-silence` (both streams, 13 chunks saved): 120.70 s real, 0.87 s user, 0.38 s sys, so about 1% of one core, with 69 MB peak resident memory. The same run with the silence gate on (nothing saved): 0.84 s user, 0.36 s sys. Transcription is not included.
 
 ## Milestone 2: Transcription and speaker labels
 
