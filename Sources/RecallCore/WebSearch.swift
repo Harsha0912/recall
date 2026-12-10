@@ -41,16 +41,28 @@ public enum WebSearch {
         }
         // Forms send a space as "+", so turn those back before decoding.
         let spaced = raw.replacingOccurrences(of: "+", with: " ")
-        guard let decoded = spaced.removingPercentEncoding else { return nil }
+        // A stray "%", as in "100%", is not an escape, so keep the text as typed.
+        let decoded = spaced.removingPercentEncoding ?? spaced
         let words = decoded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return words.isEmpty ? nil : words
     }
 
     private static func matchingSite(for components: URLComponents) -> Site? {
-        guard let host = components.host?.lowercased() else { return nil }
+        guard let typed = components.host?.lowercased() else { return nil }
+        let host = isGoogle(typed) ? "google.com" : typed
         let path = components.path.isEmpty ? "/" : components.path
         return sites.first { site in
             (host == site.host || host.hasSuffix("." + site.host)) && path == site.path
         }
+    }
+
+    /// Google runs the same search on every country domain, such as
+    /// `google.de`, `google.co.uk` and `google.com.au`.
+    private static func isGoogle(_ host: String) -> Bool {
+        let labels = host.split(separator: ".")
+        guard let index = labels.lastIndex(of: "google") else { return false }
+        let ending = labels.count - index - 1
+        if ending == 1 { return true }
+        return ending == 2 && (labels[index + 1] == "co" || labels[index + 1] == "com")
     }
 }
