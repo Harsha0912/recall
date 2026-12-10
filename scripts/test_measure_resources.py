@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -145,6 +146,17 @@ class SummaryMathTest(unittest.TestCase):
         self.assertIsNone(m.signed(None))
 
 
+class AppGoneBeforeFirstSampleTest(unittest.TestCase):
+    def test_summary_is_still_written(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        csv_path = folder / "run.csv"
+        with mock.patch.object(m, "read_tree", return_value=None), mock.patch("signal.signal"):
+            reason = m.sample_loop({"pid": 1}, folder, 1, 1, csv_path, 8)
+        self.assertEqual(reason, "the app was gone before the first sample")
+        self.assertIn("Samples: 0 over 0.0 minutes", m.write_summary(csv_path))
+
+
 @unittest.skipUnless(LIVE, "live sampler test; run scripts/measure-resources.sh --self-test")
 class LiveSamplerTest(unittest.TestCase):
     """Runs the real sampler against processes this test starts."""
@@ -207,9 +219,9 @@ class LiveSamplerTest(unittest.TestCase):
         self.assertGreater(cpu, 25)
         self.assertLess(cpu, 75)
 
-        # 1,000,000 bytes a second is 3,433 MB (of 1,048,576 bytes) an hour.
+        # 1,000,000 bytes a second is 3,600 MB an hour.
         audio = summary["disk_mb_per_hour"]["audio"]
-        print(f"  measured {audio:.0f} audio MB per hour for 3433 written")
+        print(f"  measured {audio:.0f} audio MB per hour for 3600 written")
         self.assertGreater(audio, 2500)
         self.assertLess(audio, 4500)
         self.assertAlmostEqual(summary["disk_mb_per_hour"]["database"], 0)

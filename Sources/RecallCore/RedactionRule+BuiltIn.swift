@@ -35,6 +35,8 @@ extension RedactionRule {
         mysqlPasswordFlag,
         passwordAssignment,
         passwordSentence,
+        passwordFlag,
+        passwordElement,
         // RedactionRule+Cards.swift
         cardNumber,
     ]
