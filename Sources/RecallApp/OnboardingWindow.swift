@@ -27,6 +27,9 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         guard OnboardingRecord.shouldShow(record: record, report: Permissions.current()) else {
             return false
         }
+        if record == nil {
+            _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = true }
+        }
         show()
         return true
     }
