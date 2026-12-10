@@ -50,6 +50,27 @@ final class Statement {
         try check(sqlite3_bind_int64(handle, position, Int64(value)))
     }
 
+    func bind(_ value: Int?, at position: Int32) throws {
+        if let value {
+            try bind(value, at: position)
+        } else {
+            try check(sqlite3_bind_null(handle, position))
+        }
+    }
+
+    func bind(_ value: Int64?, at position: Int32) throws {
+        if let value {
+            try check(sqlite3_bind_int64(handle, position, value))
+        } else {
+            try check(sqlite3_bind_null(handle, position))
+        }
+    }
+
+    /// Binds a `Date` as seconds since 1970, the way every time column is stored.
+    func bind(_ value: Date?, at position: Int32) throws {
+        try bind(value?.timeIntervalSince1970, at: position)
+    }
+
     /// Moves to the next row. Returns false when there are no more rows.
     func step() throws -> Bool {
         let status = sqlite3_step(handle)
@@ -77,6 +98,26 @@ final class Statement {
 
     func int(at column: Int32) -> Int {
         Int(sqlite3_column_int64(handle, column))
+    }
+
+    func optionalInt(at column: Int32) -> Int? {
+        isNull(at: column) ? nil : int(at: column)
+    }
+
+    func int64(at column: Int32) -> Int64 {
+        sqlite3_column_int64(handle, column)
+    }
+
+    func optionalInt64(at column: Int32) -> Int64? {
+        isNull(at: column) ? nil : int64(at: column)
+    }
+
+    func date(at column: Int32) -> Date {
+        Date(timeIntervalSince1970: double(at: column))
+    }
+
+    func optionalString(at column: Int32) -> String? {
+        isNull(at: column) ? nil : string(at: column)
     }
 
     private func check(_ status: Int32) throws {
