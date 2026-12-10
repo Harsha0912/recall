@@ -55,6 +55,10 @@ let package = Package(
         ),
         .executableTarget(name: "RecallApp", dependencies: ["RecallKit", "RecallCore"]),
 
+        .testTarget(
+            name: "RecallCLITests",
+            dependencies: ["RecallCLI", .product(name: "ArgumentParser", package: "swift-argument-parser")]
+        ),
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(name: "RecallStorageTests", dependencies: ["RecallStorage", "RecallCore"]),
         .testTarget(name: "RecallScreenTests", dependencies: ["RecallScreen", "RecallCore"]),
