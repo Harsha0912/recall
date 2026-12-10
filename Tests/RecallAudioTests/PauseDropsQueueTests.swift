@@ -55,3 +55,45 @@ import Testing
         .filter { $0.hasSuffix(".m4a.enc") }
     #expect(clips?.count == 1)
 }
+
+private final class StuckStretchHandler: AudioChunkHandler, @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false
+
+    func release() {
+        lock.withLock { released = true }
+    }
+
+    func handle(_ chunk: AudioChunk) async throws {}
+
+    func finishStretches() async {
+        while !lock.withLock({ released }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
+@Test func pauseDoesNotWaitForAStretchThatIsStillFinishing() async {
+    let handler = StuckStretchHandler()
+    let queue = ChunkQueue(handler: handler)
+    queue.finishStretches()
+
+    let answered = await withTaskGroup(of: Bool.self) { group in
+        group.addTask {
+            _ = await queue.dropWaiting()
+            return true
+        }
+        group.addTask {
+            try? await Task.sleep(for: .seconds(5))
+            return false
+        }
+        let first = await group.next() ?? false
+        handler.release()
+        group.cancelAll()
+        return first
+    }
+
+    #expect(answered)
+    queue.finish()
+    await queue.waitUntilDone()
+}

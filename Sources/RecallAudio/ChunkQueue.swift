@@ -8,7 +8,6 @@ final class ChunkQueue: Sendable {
         enum Work: Sendable {
             case chunk(AudioChunk)
             case finishStretches
-            case dropWaiting(CheckedContinuation<[Int64], Never>)
         }
         var work: Work
         var generation: Int
@@ -54,8 +53,6 @@ final class ChunkQueue: Sendable {
             return state.generation
         }
         switch entry.work {
-        case .dropWaiting(let reply):
-            reply.resume(returning: await handler.discardWaiting())
         case .finishStretches:
             guard entry.generation == current else { return }
             await handler.finishStretches()
@@ -103,12 +100,7 @@ final class ChunkQueue: Sendable {
 
     func dropWaiting() async -> [Int64] {
         let skipped = discardWaiting()
-        let generation = waiting.withLock { $0.generation }
-        let fromHandler = await withCheckedContinuation { reply in
-            let entry = Entry(work: .dropWaiting(reply), generation: generation)
-            if case .enqueued = continuation.yield(entry) { return }
-            Task { [handler] in reply.resume(returning: await handler.discardWaiting()) }
-        }
+        let fromHandler = await handler.discardWaiting()
         return Array(Set(skipped).union(fromHandler)).sorted()
     }
 
