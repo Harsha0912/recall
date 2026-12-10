@@ -174,6 +174,11 @@ func masksQuotedCommandPasswordsWithSpaces(input: String, expected: String) {
     "mysql -h db -u root -p shop",  // -p alone asks for the password
     "mysql -P 3306 -h db.local",  // capital P is the port
     "tar -pcf backup.tar notes/",  // -p in another command
+    "curl https://x\nsudo -u admin:hunter2 id",  // -u on the next command
+    "curl https://x\rsudo -u admin:hunter2 id",
+    "curl https://x\u{2028}sudo -u admin:hunter2 id",
+    "curl https://x\u{0085}sudo -u admin:hunter2 id",
+    "mysql shop\rtar -pcf backup.tar notes/",
 ])
 func leavesOtherFlagsAlone(command: String) {
     #expect(redactor.redact(command) == command)

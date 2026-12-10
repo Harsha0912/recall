@@ -41,8 +41,9 @@ extension RedactionRule {
 
     /// Up to 200 characters between a command's name and its password flag.
     /// They may cross a line break only right after a backslash, where the
-    /// shell continues the command on the next line.
-    private static let restOfCommand = #"(?:[^\n]|\\\r?\n){0,200}?"#
+    /// shell continues the command on the next line. `\v` is any line break,
+    /// such as `\r` or U+2028, so a `-u` on the next command stays visible.
+    private static let restOfCommand = #"(?:[^\v]|\\(?:\r\n|\v)){0,200}?"#
 
     /// A password in quotes, with or without the closing quote.
     ///
