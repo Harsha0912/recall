@@ -19,7 +19,8 @@ final class Statement {
     func bind(_ value: String?, at position: Int32) throws {
         let status: Int32
         if let value {
-            status = sqlite3_bind_text(handle, position, value, -1, Self.copyText)
+            let byteCount = Int32(value.utf8.count)
+            status = sqlite3_bind_text(handle, position, value, byteCount, Self.copyText)
         } else {
             status = sqlite3_bind_null(handle, position)
         }
@@ -88,7 +89,8 @@ final class Statement {
 
     func string(at column: Int32) -> String? {
         guard let text = sqlite3_column_text(handle, column) else { return nil }
-        return String(cString: text)
+        let byteCount = Int(sqlite3_column_bytes(handle, column))
+        return String(decoding: UnsafeBufferPointer(start: text, count: byteCount), as: UTF8.self)
     }
 
     func data(at column: Int32) -> Data {

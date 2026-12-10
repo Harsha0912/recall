@@ -20,14 +20,21 @@ enum MomentMerge {
     }
 
     static func keepsEveryLine(old: String, new: String) -> Bool {
+        let oldLines = lines(of: old)
+        let oldSet = Set(oldLines)
         let newLines = lines(of: new)
         let newSet = Set(newLines)
-        let missing = lines(of: old).filter { !newSet.contains($0) }
+        let missing = oldLines.filter { !newSet.contains($0) }
         switch missing.count {
         case 0:
             return true
         case 1:
-            return newLines.contains { $0.hasPrefix(missing[0]) }
+            guard let index = oldLines.firstIndex(of: missing[0]), index < newLines.count
+            else {
+                return false
+            }
+            let grown = newLines[index]
+            return !oldSet.contains(grown) && grown.hasPrefix(missing[0])
         default:
             return false
         }

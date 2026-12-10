@@ -7,9 +7,13 @@ final class FakeNode: AccessibilityNode {
     let url: String?
     let document: String?
     let placeholder: String?
-    let children: [FakeNode]
+    private let storedChildren: [FakeNode]
     private let storedRole: String?
     private let storedValue: String?
+    let roleAnswersOnce: Bool
+    let childrenFail: Bool
+    let urlFails: Bool
+    let documentFails: Bool
     private(set) var valueWasRead = false
     private(set) var roleReads = 0
 
@@ -22,7 +26,11 @@ final class FakeNode: AccessibilityNode {
         url: String? = nil,
         document: String? = nil,
         placeholder: String? = nil,
-        children: [FakeNode] = []
+        children: [FakeNode] = [],
+        urlFails: Bool = false,
+        documentFails: Bool = false,
+        childrenFail: Bool = false,
+        roleAnswersOnce: Bool = false
     ) {
         self.storedRole = role
         self.subrole = subrole
@@ -32,18 +40,28 @@ final class FakeNode: AccessibilityNode {
         self.url = url
         self.document = document
         self.placeholder = placeholder
-        self.children = children
+        self.storedChildren = children
+        self.urlFails = urlFails
+        self.documentFails = documentFails
+        self.childrenFail = childrenFail
+        self.roleAnswersOnce = roleAnswersOnce
     }
 
     var role: String? {
         roleReads += 1
-        return storedRole
+        return roleAnswersOnce && roleReads > 1 ? nil : storedRole
     }
 
     var value: String? {
         valueWasRead = true
         return storedValue
     }
+
+    var children: [FakeNode] { childrenFail ? [] : storedChildren }
+    var childrenRead: [FakeNode]? { childrenFail ? nil : storedChildren }
+
+    var urlRead: AttributeRead { urlFails ? .failed : AttributeRead(url) }
+    var documentRead: AttributeRead { documentFails ? .failed : AttributeRead(document) }
 
     static func text(_ value: String) -> FakeNode {
         FakeNode(role: "AXStaticText", value: value)

@@ -7,3 +7,28 @@ public enum CaptureOutcome: Equatable, Sendable {
     case unchanged
     case nothingOnScreen
 }
+
+extension CaptureOutcome {
+    public var logLine: String {
+        TerminalText.clean(rawLogLine)
+    }
+
+    private var rawLogLine: String {
+        switch self {
+        case .saved(let moment):
+            return "saved: \(Self.describe(moment))"
+        case .updated(let moment):
+            return "updated: \(Self.describe(moment))"
+        case .excluded(let reason):
+            return "skipped: \(reason)"
+        case .unchanged:
+            return "unchanged"
+        case .nothingOnScreen:
+            return "nothing to read"
+        }
+    }
+
+    private static func describe(_ moment: Moment) -> String {
+        "\(moment.appName) | \(moment.windowTitle) (\(moment.text.count) characters)"
+    }
+}

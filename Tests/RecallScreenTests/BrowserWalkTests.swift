@@ -14,7 +14,7 @@ private func heavyPage() -> FakeNode {
     FakeNode(role: "AXWebArea", children: (0..<100).map { _ in .text("row") })
 }
 
-@Test func theToolbarIsWalkedBeforeAHeavyPageThatComesFirst() {
+@Test func aHeavyPageThatCutsTheWalkShortLeavesTheAddressBarUnused() {
     var reader = BrowserURLReader()
     reader.maxNodes = 20
     let window = FakeNode(
@@ -26,8 +26,29 @@ private func heavyPage() -> FakeNode {
 
     let walk = reader.walk(in: window)
 
-    #expect(walk.page == .address("https://docs.example.com"))
+    #expect(walk.page == .unread)
+    #expect(walk.foundAddressField)
+    #expect(!walk.readAddressField)
     #expect(walk.hitLimit)
+}
+
+@Test func aBlockedFrameBeyondTheLimitIsNotSavedUnderTheTypedAddress() {
+    var reader = BrowserURLReader()
+    reader.maxNodes = 20
+    let frame = FakeNode(role: "AXWebArea", url: "https://blocked.example/")
+    let page = FakeNode(
+        role: "AXWebArea",
+        children: (0..<50).map { _ in .group([]) } + [frame]
+    )
+    let window = FakeNode(
+        role: "AXWindow",
+        children: [page, toolbar([field("news.example", label: "Address and search bar")])]
+    )
+
+    #expect(reader.walk(in: window).page == .unread)
+
+    reader.maxNodes = 2000
+    #expect(reader.walk(in: window).page == .address("https://blocked.example/"))
 }
 
 @Test func aTranslatedAddressFieldIsFoundAsTheOnlyFieldInTheToolbar() {
