@@ -167,7 +167,9 @@ public struct TextWalker {
     /// 16-digit card, too few for the redactor to catch. A checkout form with
     /// one box per line has the same problem when the last box does not fit.
     /// Only whole words go, so a key ending in digits or a private key's
-    /// `-----` end marker stays intact for its own redaction rule.
+    /// `-----` end marker stays intact for its own redaction rule. The one
+    /// exception is a card number glued to the last word, see
+    /// `startOfGluedNumber(in:)`.
     static func dropTrailingDigits(from lines: inout [String]) {
         while let last = lines.popLast() {
             var text = Substring(last)
@@ -180,7 +182,11 @@ public struct TextWalker {
                     wordStart = text.index(after: space)
                 }
                 let word = text[wordStart...]
-                if word.isEmpty || !word.allSatisfy(isCardNumberCharacter) {
+                if word.isEmpty {
+                    break
+                }
+                if !word.allSatisfy(isCardNumberCharacter) {
+                    text = text[..<startOfGluedNumber(in: word)]
                     break
                 }
                 text = text[..<wordStart]
@@ -192,7 +198,36 @@ public struct TextWalker {
         }
     }
 
+    /// Where a card number glued to the end of `word` starts, or the end of
+    /// `word` if there is none.
+    ///
+    /// The card redactor also finds a number glued to a label, such as
+    /// `Card:4111-1111-1111-1111`, so a cut after its third group leaves 12
+    /// digits it cannot catch. The run of digits, dots and dashes at the end
+    /// of the word counts as a card number when a symbol such as `:`, `#` or
+    /// `(` comes right before it. A key ending in digits (`AKIA…123456`) or in
+    /// `KEY-----` has a letter there, so it stays whole. `_`, `+`, `/`, `=`,
+    /// `~` and `@` are not symbols here, because keys, tokens and URLs use
+    /// them: `user:pass@10.0.0.1` must keep its host for the URL rule.
+    static func startOfGluedNumber(in word: Substring) -> Substring.Index {
+        guard let beforeRun = word.lastIndex(where: { !isCardNumberCharacter($0) }) else {
+            return word.startIndex
+        }
+        let runStart = word.index(after: beforeRun)
+        let previous = word[beforeRun]
+        let followsSymbol =
+            !previous.isLetter && !previous.isNumber && !"_+/=~@".contains(previous)
+        if followsSymbol && word[runStart...].contains(where: isDigit) {
+            return runStart
+        }
+        return word.endIndex
+    }
+
+    private static func isDigit(_ character: Character) -> Bool {
+        ("0"..."9").contains(character)
+    }
+
     private static func isCardNumberCharacter(_ character: Character) -> Bool {
-        character == "." || character == "-" || ("0"..."9").contains(character)
+        character == "." || character == "-" || isDigit(character)
     }
 }

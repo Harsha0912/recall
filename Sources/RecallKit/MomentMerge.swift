@@ -36,14 +36,17 @@ enum MomentMerge {
     /// True when each old line is in the new text, apart from at most one old
     /// line that the new text extends.
     static func keepsEveryLine(old: String, new: String) -> Bool {
+        let oldLines = lines(of: old)
+        let oldSet = Set(oldLines)
         let newLines = lines(of: new)
         let newSet = Set(newLines)
-        let missing = lines(of: old).filter { !newSet.contains($0) }
+        let missing = oldLines.filter { !newSet.contains($0) }
         switch missing.count {
         case 0:
             return true
         case 1:
-            return newLines.contains { $0.hasPrefix(missing[0]) }
+            // An old line that only starts with the missing one did not grow.
+            return newLines.contains { !oldSet.contains($0) && $0.hasPrefix(missing[0]) }
         default:
             return false
         }

@@ -188,6 +188,33 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     #expect(lines == ["Total", "Paid"])
 }
 
+@Test func dropsACardGluedToALabelAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 20
+    // The first line fills the cap, so the last group on the next line is left
+    // out. The 12 digits glued to "Card:" are too few for the redactor.
+    let window = FakeNode.group([.text("Card:4111-1111-1111-"), .text("1111")])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Card:")
+}
+
+@Test func dropTrailingDigitsKeepsKeysURLsAndVersionsWhole() {
+    let examples = [
+        "id AKIAZ5ABCDEFGH123456", "-----END RSA PRIVATE KEY-----", "v1.5", "x_12345",
+        "https://user:hunter2@10.0.0.1", "Bearer a1b2c3d4-1234-5678-9012-345678901234",
+    ]
+    for line in examples {
+        var lines = [line]
+        TextWalker.dropTrailingDigits(from: &lines)
+        #expect(lines == [line])
+    }
+}
+
+@Test func dropTrailingDigitsDropsANumberAfterASymbol() {
+    var lines = ["Paid:12.50", "Order #4111-1111"]
+    TextWalker.dropTrailingDigits(from: &lines)
+    #expect(lines == ["Paid:12.50", "Order #"])
+}
+
 @Test func neverSplitsALongSecretAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 12

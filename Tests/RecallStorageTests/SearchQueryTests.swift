@@ -19,6 +19,15 @@ private let rephAndQuote = "\u{0D4E}\""
     #expect(try store.search("re\u{0301}sume\u{0301}").count == 1)
 }
 
+// U+F8FF is Apple's logo, a private-use character. The index keeps it inside the word, so
+// "\u{F8FF}Pay" is stored as one token.
+@Test func searchFindsAWordWithAPrivateUseCharacter() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("Checkout with \u{F8FF}Pay today"))
+
+    #expect(try store.search("\u{F8FF}Pay").count == 1)
+}
+
 @Test(arguments: [rephAndQuote, "a \(rephAndQuote) b", rephAndQuote + "*"])
 func searchWithAQuoteGluedToALetterDoesNotThrow(query: String) throws {
     let store = try TempDatabase().open()

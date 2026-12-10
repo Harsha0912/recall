@@ -94,6 +94,11 @@ func sinceParserRejectsImpossibleDates(text: String) {
     #expect(SinceParser.date(from: text, calendar: utcCalendar) == nil)
 }
 
+@Test(arguments: ["+026-11-28", "2026-+1-05", "2026-11-+5", "2026-+1-+5"])
+func sinceParserRejectsSignedDateParts(text: String) {
+    #expect(SinceParser.date(from: text, calendar: utcCalendar) == nil)
+}
+
 @Test func sinceParserAcceptsLeapDay() {
     #expect(SinceParser.date(from: "2028-02-29", calendar: utcCalendar) != nil)
 }

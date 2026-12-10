@@ -53,7 +53,9 @@ public enum SinceParser {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = systemCalendar.timeZone
         let parts = input.split(separator: "-", omittingEmptySubsequences: false)
+        // Int() alone also reads a leading "+", so "+026" would be the year 26.
         guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+            parts.allSatisfy({ part in part.allSatisfy({ "0123456789".contains($0) }) }),
             let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
         else {
             return nil

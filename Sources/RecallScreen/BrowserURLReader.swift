@@ -37,13 +37,11 @@ public struct BrowserURLReader: Sendable {
         "com.kagi.kagimacOS",  // Orion
     ]
 
-    /// Starts of bundle IDs that browsers give the web apps they make: Safari's
-    /// "Add to Dock" apps and Chrome's installed sites. Each app gets its own
-    /// ID, so we cannot list them one by one.
-    public static let browserBundleIDPrefixes: [String] = [
-        "com.apple.Safari.WebApp.",
-        "com.google.Chrome.app.",
-    ]
+    /// Starts of bundle IDs that browsers give the web apps they make, beyond
+    /// the "<browser ID>.app." form that `isBrowser` checks for every browser.
+    /// Each app gets its own ID, so we cannot list them one by one.
+    /// Safari's "Add to Dock" apps use this form.
+    public static let browserBundleIDPrefixes: [String] = ["com.apple.Safari.WebApp."]
 
     /// Labels browsers give their address bar. Used only when the page itself
     /// does not report an address, and never when asking the page failed.
@@ -65,10 +63,15 @@ public struct BrowserURLReader: Sendable {
     public init() {}
 
     /// Bundle IDs ignore case on macOS, so `com.Google.Chrome` counts too.
-    /// Web apps made by a browser count as that browser.
+    /// Web apps made by a browser count as that browser. Chrome, Edge, Brave
+    /// and other Chromium browsers name an installed site
+    /// "<browser ID>.app.<app ID>".
     public static func isBrowser(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
-        return browserBundleIDs.contains { $0.lowercased() == wanted }
+        return browserBundleIDs.contains { browser in
+            let lowered = browser.lowercased()
+            return wanted == lowered || wanted.hasPrefix(lowered + ".app.")
+        }
             || browserBundleIDPrefixes.contains { wanted.hasPrefix($0.lowercased()) }
     }
 
