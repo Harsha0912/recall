@@ -6,9 +6,12 @@ import Vision
 public enum OCRTextReader {
     /// Returns the rows of text Vision finds, top to bottom, joined with
     /// newlines. Pieces on one row, such as a label and its value, are read
-    /// left to right and joined with a space. An image with no text gives an
-    /// empty string.
+    /// left to right and joined with a space. An image with no text, or too
+    /// small to hold any, gives an empty string.
     public static func text(in image: CGImage) throws -> String {
+        // Vision throws on an image 2 pixels or less on a side, and no text
+        // fits in one anyway.
+        guard image.width > 2, image.height > 2 else { return "" }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         try VNImageRequestHandler(cgImage: image).perform([request])

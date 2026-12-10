@@ -5,16 +5,8 @@ import Testing
 
 @testable import RecallScreen
 
-/// Draws black lines of text on a white image, first line at the top.
-private func image(lines: [String]) throws -> CGImage {
-    try image(rows: lines.map { [$0] })
-}
-
-/// Draws rows of text, first row at the top. The pieces of a row sit 400
-/// points apart, far enough that Vision reads them as separate lines.
-private func image(rows: [[String]]) throws -> CGImage {
-    let width = 900
-    let height = 100 + rows.count * 80
+/// A white image to draw on.
+private func canvas(width: Int, height: Int) throws -> CGContext {
     let context = try #require(
         CGContext(
             data: nil,
@@ -28,6 +20,20 @@ private func image(rows: [[String]]) throws -> CGImage {
     )
     context.setFillColor(CGColor(gray: 1, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    return context
+}
+
+/// Draws black lines of text on a white image, first line at the top.
+private func image(lines: [String]) throws -> CGImage {
+    try image(rows: lines.map { [$0] })
+}
+
+/// Draws rows of text, first row at the top. The pieces of a row sit 400
+/// points apart, far enough that Vision reads them as separate lines.
+private func image(rows: [[String]]) throws -> CGImage {
+    let width = 900
+    let height = 100 + rows.count * 80
+    let context = try canvas(width: width, height: height)
 
     let attributes: [NSAttributedString.Key: Any] = [
         NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName(
@@ -63,6 +69,12 @@ private func image(rows: [[String]]) throws -> CGImage {
 
     @Test func blankImageGivesEmptyText() throws {
         #expect(try OCRTextReader.text(in: image(lines: [])) == "")
+    }
+
+    @Test(arguments: [(1, 1), (2, 2), (2, 50), (50, 2)])
+    func tinyImageGivesEmptyText(width: Int, height: Int) throws {
+        let image = try #require(try canvas(width: width, height: height).makeImage())
+        #expect(try OCRTextReader.text(in: image) == "")
     }
 
     @Test func readsARowLeftToRight() throws {
