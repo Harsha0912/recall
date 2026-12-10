@@ -108,9 +108,26 @@ To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI
 
 ## Benchmarks
 
-Numbers will go here once there is something to measure.
+### Speech to text
 
-| Machine | Tier | CPU while idle | CPU while capturing | Memory | Speech WER |
+Measured on an M5 Max with 64 GB, in 30 second chunks the way the app transcribes. Lower WER is better. "Wait" is the time from the end of a chunk to its text. The full tables, the method and every other engine are in [bench/results/RESULTS.md](bench/results/RESULTS.md) and [bench/README.md](bench/README.md).
+
+| Engine | Meeting with crosstalk, WER | Clean speech, WER | Median wait | Peak memory |
+| --- | --- | --- | --- | --- |
+| FluidAudio Parakeet v2 (used by both tiers) | 17.8% | 3.6% | 0.18 s | 152 MB |
+| FluidAudio Parakeet v3 | 18.5% | 3.9% | 0.20 s | 179 MB |
+| whisper.cpp large-v3-turbo | 20.9% | 2.4% | 0.31 s | 2203 MB |
+| WhisperKit large-v3-turbo | 21.0% | 1.8% | 1.32 s | 703 MB |
+
+Speaker labels use FluidAudio's offline diarizer: 26.9% DER on the meeting, and it found 4 of 4 speakers.
+
+The M2 Air has not been measured yet. Its pick is an estimate until someone runs the benchmark there (issue #17).
+
+### CPU, memory, battery and disk
+
+Not measured yet. See issue #11.
+
+| Machine | Tier | CPU while idle | CPU while capturing | Memory | Disk per hour |
 | --- | --- | --- | --- | --- | --- |
 | M2 Air, 8 GB | light | TBD | TBD | TBD | TBD |
 | M5 Max, 64 GB | heavy | TBD | TBD | TBD | TBD |
