@@ -68,7 +68,8 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_timeline",
-            "Screen text and speech in time order. Defaults to the last hour.",
+            "Screen text and speech, newest first. Defaults to the last hour. "
+                + "When hasMore is true, pass nextUntil as until to read further back.",
             properties: [
                 "since": time("Start time. Defaults to one hour before until."),
                 "until": time("End time. Defaults to now."),

@@ -35,14 +35,16 @@ public final class TranscriptStore: @unchecked Sendable {
         from start: Date,
         to end: Date,
         speaker: String? = nil,
-        limit: Int? = nil
+        limit: Int? = nil,
+        newestFirst: Bool = false
     ) throws -> [TranscriptRecord] {
         try database.locked {
+            let order = newestFirst ? "started_at DESC" : "started_at"
             let statement = try database.prepare(
                 "SELECT \(Self.columns) FROM transcript_segments "
                     + "WHERE \(TimeRange.overlapsSQL) "
                     + "AND (?3 IS NULL OR speaker = ?3 COLLATE NOCASE) "
-                    + "ORDER BY started_at LIMIT ?4"
+                    + "ORDER BY \(order) LIMIT ?4"
             )
             try TimeRange.bind(start, end, to: statement)
             try statement.bind(speaker, at: 3)
