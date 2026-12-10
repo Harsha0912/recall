@@ -11,7 +11,7 @@ extension RedactionRule {
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
-        regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[\t\p{Zs}]{1,5}|=)("#
+        regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[\t\p{Zs}\p{Cf}]{1,5}|=)("#
             + #""(?:[^"\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
             + #"(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
             + #"|'(?:[^'\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
@@ -29,7 +29,7 @@ extension RedactionRule {
     public static let mysqlPasswordFlag = RedactionRule(
         name: "MySQL password flag",
         label: "password",
-        regex: #"\bmysql(?:dump|admin|sh)?\b[^\n]{0,200}?[\t\p{Zs}]-p("#
+        regex: #"\bmysql(?:dump|admin|sh)?\b[^\n]{0,200}?[\t\p{Zs}\p{Cf}]-p("#
             + quotedPassword + #"|[^\s-]\S{0,63})"#,
         secretGroup: 1
     )
@@ -64,11 +64,13 @@ extension RedactionRule {
     /// port. It never crosses a line break. A value that starts with `[` is
     /// left alone, because it is already a mask from an earlier rule. The
     /// gaps take any horizontal space, such as U+00A0 from `&nbsp;` or the
-    /// thin and wide spaces some pages and fonts use, but never a line break.
+    /// thin and wide spaces some pages and fonts use, and zero-width
+    /// characters such as U+200B that copied text often carries, but never
+    /// a line break.
     public static let passwordAssignment = RedactionRule(
         name: "Password assignment",
         label: "password",
-        regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}]{0,40}[:=][\t\p{Zs}]{0,40}"#
+        regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}[:=][\t\p{Zs}\p{Cf}]{0,40}"#
             + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
         caseInsensitive: true,
         secretGroup: 1
@@ -79,7 +81,8 @@ extension RedactionRule {
     public static let passwordSentence = RedactionRule(
         name: "Password in a sentence",
         label: "password",
-        regex: #"\b(?:password|passcode|passphrase)[\t\p{Zs}]{1,3}(?:is|was)[\t\p{Zs}:]{1,3}"#
+        regex: #"\b(?:password|passcode|passphrase)[\t\p{Zs}\p{Cf}]{1,3}(?:is|was)"#
+            + #"[\t\p{Zs}\p{Cf}:]{1,3}"#
             + #"("# + quotedPassword + #"|[^\s"'\[]{1,64})"#,
         caseInsensitive: true,
         secretGroup: 1
@@ -97,7 +100,7 @@ extension RedactionRule {
         name: "Password command-line flag",
         label: "password",
         regex: #"(?<!\S)--(?!(?:no|ask)-)(?:[A-Za-z0-9]{1,20}-){0,3}"#
-            + #"(?:password|passwd|pwd|passphrase)[\t\p{Zs}]{1,5}"#
+            + #"(?:password|passwd|pwd|passphrase)[\t\p{Zs}\p{Cf}]{1,5}"#
             + #"("# + quotedPassword + #"|[^\s"'<\[-]\S{0,127})"#,
         caseInsensitive: true,
         secretGroup: 1
