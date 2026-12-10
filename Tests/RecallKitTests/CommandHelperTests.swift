@@ -147,3 +147,7 @@ private func hit(url: String?) -> SearchHit {
     #expect(rows.first?["url"] as? String == "https://a.com/x")
     #expect(rows.first?["timestamp"] as? String == "1970-01-01T00:00:00Z")
 }
+
+@Test func sinceParserRejectsAmountsWhoseSecondsOverflow() {
+    #expect(SinceParser.date(from: String(repeating: "9", count: 308) + "d") == nil)
+}
