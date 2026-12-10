@@ -1643,3 +1643,7 @@ The "Connect to Claude…" menu item builds `claude mcp add --scope user recall 
 ## 2026-12-10: Pause waits for one hand-over, not for the backlog
 
 Pause asks the transcription workers to drop waiting chunks directly, so it no longer waits behind a stretch that is still finishing. It still waits for a chunk that the queue is in the middle of handing to a worker, which takes only as long as one `submit`. Without that wait the queue reported the chunk as dropped, pause deleted its clip, and the worker transcribed it anyway, then failed to save it. After the wait the worker decides: a chunk still in its queue is dropped and deleted, and a chunk it has already started is finished and kept, like any chunk that was being transcribed when pause came.
+
+## 2026-12-10: Worker messages escape line breaks by code point
+
+`recall worker` reads requests with Foundation's line reader, which also ends a line at U+0085, U+2028 and U+2029 (and at vertical tab and form feed, which `JSONEncoder` already escapes). `EmbeddingWorkerLine.encode` replaces those three with `\uXXXX` escapes. The replacement uses a literal search, because the default search compares whole characters: a line separator followed by an accent or a variation selector is one character, so it was left as it was and the request was still split in two.
