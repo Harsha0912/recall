@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 
 extension RecallQueries {
     public func apps(_ parameters: QueryParameters) throws -> NameList {
@@ -35,6 +36,18 @@ extension RecallQueries {
         return WebSearchList(searches: searches)
     }
 
+    public func recentActivity(_ parameters: QueryParameters) throws -> ActivityList {
+        try parameters.requireOnly(["since", "until", "limit"])
+        let range = try parameters.timeRange(defaultSpan: 7_200)
+        let limit = try parameters.limit(default: 20, max: 100)
+        let windows = try database.moments.windowVisits(
+            from: range.since,
+            to: range.until,
+            limit: limit
+        )
+        return ActivityList(windows: windows)
+    }
+
     public func searchModes(_ parameters: QueryParameters) throws -> SearchModes {
         try parameters.requireOnly([])
         return SearchModes(modes: searcher.supportedModes, meaningNote: searcher.meaningNote)
@@ -53,6 +66,10 @@ public struct WebSearchList: Codable, Equatable, Sendable {
         public var site: String
         public var searchedAt: Date
     }
+}
+
+public struct ActivityList: Codable, Equatable, Sendable {
+    public var windows: [WindowVisit]
 }
 
 public struct SearchModes: Codable, Equatable, Sendable {

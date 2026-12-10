@@ -5,6 +5,7 @@ struct MCPTools: Sendable {
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
+        "get_recent_activity",
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
@@ -15,6 +16,7 @@ struct MCPTools: Sendable {
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
+            case "get_recent_activity": return try Self.result(queries.recentActivity(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
@@ -103,6 +105,18 @@ struct MCPTools: Sendable {
                 "since": time("Start time. Defaults to 24 hours before until."),
                 "until": time("End time. Defaults to now."),
                 "limit": count("At most this many searches (default 20, at most 100)."),
+            ]
+        ),
+        tool(
+            "get_recent_activity",
+            "The apps, windows and web pages the user had in front, most recent first, "
+                + "one entry per window with first and last seen, and no screen text. "
+                + "Defaults to the last 2 hours. Call it first to see what the user is working "
+                + "on, then search or read the timeline for detail.",
+            properties: [
+                "since": time("Start time. Defaults to 2 hours before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many windows (default 20, at most 100)."),
             ]
         ),
     ]
