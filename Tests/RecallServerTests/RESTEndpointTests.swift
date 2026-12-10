@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallServer
@@ -81,7 +82,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(message.contains(expectedText), "\(message)")
 }
 
-@Test func timelineMergesScreenAndSpeechInTimeOrder() async throws {
+@Test func timelineMergesScreenAndSpeechNewestFirst() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
@@ -89,7 +90,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
 
     #expect(status == 200)
     let entries = try #require(json?["entries"] as? [[String: Any]])
-    #expect(entries.compactMap { $0["kind"] as? String } == ["screen", "audio", "screen", "audio"])
+    #expect(entries.compactMap { $0["kind"] as? String } == ["audio", "screen", "audio", "screen"])
     #expect(json?["hasMore"] as? Bool == false)
 }
 
@@ -102,7 +103,44 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     let entries = try #require(json?["entries"] as? [[String: Any]])
     #expect(entries.count == 2)
     #expect(json?["hasMore"] as? Bool == true)
-    #expect(json?["nextSince"] is String)
+    let nextUntil = try #require(json?["nextUntil"] as? String)
+
+    let (_, older) = try await test.get("/v1/timeline?limit=2&until=\(nextUntil)")
+
+    let olderEntries = try #require(older?["entries"] as? [[String: Any]])
+    #expect(entries.compactMap { $0["kind"] as? String } == ["audio", "screen"])
+    #expect(olderEntries.compactMap { $0["kind"] as? String } == ["audio", "screen"])
+    #expect(older?["hasMore"] as? Bool == false)
+}
+
+@Test func timelinePagesBackToAMomentThatStartedBeforeSince() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let since = Date(timeIntervalSince1970: (test.now.timeIntervalSince1970 - 7_200).rounded())
+    for (start, text) in [(-600.0, "started before since"), (50.0, "inside")] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: since.addingTimeInterval(start),
+                appName: "Notes",
+                bundleID: "com.apple.Notes",
+                windowTitle: "Plan",
+                text: text,
+                source: .accessibility,
+                updatedAt: since.addingTimeInterval(100)
+            )
+        )
+    }
+    let range = "since=\(since.ISO8601Format())&limit=1"
+
+    let (_, json) = try await test.get(
+        "/v1/timeline?\(range)&until=\(since.addingTimeInterval(200).ISO8601Format())"
+    )
+    let nextUntil = try #require(json?["nextUntil"] as? String)
+    let (status, older) = try await test.get("/v1/timeline?\(range)&until=\(nextUntil)")
+
+    #expect(status == 200)
+    let entries = try #require(older?["entries"] as? [[String: Any]])
+    #expect(entries.compactMap { $0["text"] as? String } == ["started before since"])
 }
 
 @Test func transcriptFiltersBySpeaker() async throws {

@@ -757,7 +757,7 @@ Superseded at integration: the app, `recall server run` and `recall mcp` pass `S
 
 ### 2026-11-29: Limits are capped, unknown parameters are errors
 
-`limit` above the maximum (100 for search, 1000 for the timeline, 2000 for transcripts) is lowered to the maximum, so a client asking for "everything" still gets an answer. An unknown parameter like `lmit` is a 400, because silently ignoring it would return results the caller did not ask for. Screen text in the timeline is cut to 2,000 characters per moment, marked with `"truncated": true`. `nextSince` is the start of the first entry left out; entries that start at that exact second come back again on the next page.
+`limit` above the maximum (100 for search, 1000 for the timeline, 2000 for transcripts) is lowered to the maximum, so a client asking for "everything" still gets an answer. An unknown parameter like `lmit` is a 400, because silently ignoring it would return results the caller did not ask for. Screen text in the timeline is cut to 2,000 characters per moment, marked with `"truncated": true`. `nextSince` is the start of the first entry left out; entries that start at that exact second come back again on the next page. The timeline goes newest first instead, because an assistant asking what you are doing now needs the present, not the start of the hour. Its `nextUntil` is the second after the start of the first entry left out, so entries in that second can come back again, but none is skipped. An entry that started before `since` and runs into the range counts as starting at `since`, so `nextUntil` never falls before `since`.
 
 ### 2026-11-29: MCP tools only read
 

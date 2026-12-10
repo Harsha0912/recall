@@ -56,24 +56,27 @@ public struct RecallQueries: Sendable {
         return try await searcher.search(request)
     }
 
-    public func timeline(_ parameters: QueryParameters) throws -> RecordPage {
+    public func timeline(_ parameters: QueryParameters) throws -> TimelinePage {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let limit = try parameters.limit(default: 30, max: 1_000)
         let moments = try database.moments.moments(
             from: range.since,
             to: range.until,
-            limit: limit + 1
+            limit: limit + 1,
+            newestFirst: true
         )
         let transcripts = try database.transcripts.segments(
             from: range.since,
             to: range.until,
-            limit: limit + 1
+            limit: limit + 1,
+            newestFirst: true
         )
         let entries =
             moments.map(RecordEntry.init(moment:))
             + transcripts.map(RecordEntry.init(transcript:))
-        return RecordPage(sorted: entries.sorted { $0.startedAt < $1.startedAt }, limit: limit)
+        let newestFirst = entries.sorted { $0.startedAt > $1.startedAt }
+        return TimelinePage(newestFirst: newestFirst, limit: limit, since: range.since)
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
