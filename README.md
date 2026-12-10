@@ -370,7 +370,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | --- | --- |
 | `GET /v1/health` | none, and no token. Returns `{"status": "ok"}` |
 | `GET /v1/search` | `q` (required), `mode` (`hybrid`, `keyword`, `meaning`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
-| `GET /v1/timeline` | `since`, `until`, `limit` (200, at most 1000). Screen text and speech in time order |
+| `GET /v1/timeline` | `since`, `until`, `limit` (30, at most 1000). Screen text and speech in time order |
 | `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
 | `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; 404 until digests exist |
 | `POST /v1/control` | body `{"paused": true}`, `{"callMode": false}` or both |
