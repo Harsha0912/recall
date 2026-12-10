@@ -14,7 +14,8 @@ extension RedactionRule {
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
-        regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[\t\p{Zs}\p{Cf}]{1,5}|=)("#
+        regex: #"\bcurl\b"# + restOfCommand
+            + #"(?<!\S)(?:-u|--user)(?:[\t\p{Zs}\p{Cf}]{1,5}|=)("#
             + #"(?:'[^'\r\n]{0,64}'|"(?:[^"\\\r\n]|\\.){0,64}"):[^\s"']{1,128}"#
             + #"|"(?:[^"\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
             + #"(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
@@ -33,10 +34,15 @@ extension RedactionRule {
     public static let mysqlPasswordFlag = RedactionRule(
         name: "MySQL password flag",
         label: "password",
-        regex: #"\bmysql(?:dump|admin|sh)?\b[^\n]{0,200}?[\t\p{Zs}\p{Cf}]-p("#
+        regex: #"\bmysql(?:dump|admin|sh)?\b"# + restOfCommand + #"[\t\p{Zs}\p{Cf}]-p("#
             + quotedPassword + #"|[^\s-]\S{0,63})"#,
         secretGroup: 1
     )
+
+    /// Up to 200 characters between a command's name and its password flag.
+    /// They may cross a line break only right after a backslash, where the
+    /// shell continues the command on the next line.
+    private static let restOfCommand = #"(?:[^\n]|\\\r?\n){0,200}?"#
 
     /// A password in quotes, with or without the closing quote.
     ///
