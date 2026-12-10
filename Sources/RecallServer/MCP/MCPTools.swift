@@ -5,10 +5,22 @@ struct MCPTools: Sendable {
     let dataFolder: String
 
     static func nothingRecorded(in folder: String) -> String {
-        "Recall had not recorded anything in \(folder) when this server started, and this "
-            + "server does not check again. Open Recall.app and let it record, then start a new "
-            + "session so this server can read the history. If Recall.app records to another "
+        "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
+            + "this server does not check again. Open Recall.app and let it record, then start a "
+            + "new session so this server can read the history. If Recall.app records to another "
             + "folder, set RECALL_DATA_DIR to that folder."
+    }
+
+    static func quoted(_ text: String) -> String {
+        let shown = text.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator:
+                return "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            default:
+                return String(scalar)
+            }
+        }
+        return "\"" + shown.joined() + "\""
     }
 
     static let names = [
