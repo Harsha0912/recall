@@ -27,6 +27,7 @@ import Testing
     #expect(WebSearch.query(in: escaped) == "c++ & résumé")
     #expect(WebSearch.query(in: "https://duckduckgo.com?q=no+slash") == "no slash")
     #expect(WebSearch.query(in: "https://www.google.com/search?q=100%") == "100%")
+    #expect(WebSearch.query(in: "https://www.google.com/search?q=caf%C3%A9+100%") == "café 100%")
 }
 
 @Test func collapsesSpacesAndSkipsEmptySearches() {
@@ -50,6 +51,8 @@ import Testing
         #expect(WebSearch.query(in: "https://\(host)/search?q=swift") == "swift", "\(host)")
     }
     #expect(WebSearch.query(in: "https://google.evil.com/search?q=swift") == nil)
+    #expect(WebSearch.query(in: "https://google.evil/search?q=swift") == nil)
+    #expect(WebSearch.query(in: "https://google.co.evil/search?q=swift") == nil)
 }
 
 @Test func matchesHostsInAnyCase() {

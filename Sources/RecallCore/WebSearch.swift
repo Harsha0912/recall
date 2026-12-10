@@ -23,7 +23,8 @@ public enum WebSearch {
     ]
 
     public static func query(in url: String) -> String? {
-        guard let components = URLComponents(string: url) else { return nil }
+        let escaped = url.replacing(/%(?![0-9A-Fa-f]{2})/, with: "%25")
+        guard let components = URLComponents(string: escaped) else { return nil }
         guard let site = matchingSite(for: components) else { return nil }
         let items = components.percentEncodedQueryItems ?? []
         guard let raw = items.first(where: { $0.name == site.parameter })?.value else {
@@ -48,6 +49,7 @@ public enum WebSearch {
         let labels = host.split(separator: ".")
         guard let index = labels.lastIndex(of: "google") else { return false }
         let ending = labels.count - index - 1
+        guard let last = labels.last, last == "com" || last.count == 2 else { return false }
         if ending == 1 { return true }
         return ending == 2 && (labels[index + 1] == "co" || labels[index + 1] == "com")
     }
