@@ -1,0 +1,113 @@
+import Foundation
+import RecallCore
+import RecallKit
+import RecallStorage
+import Testing
+
+@Test func deletingTheLastMinutesRemovesRowsFilesAndSearch() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let files = try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let twoMinutesAgo = now.addingTimeInterval(-120)
+    let anHourAgo = now.addingTimeInterval(-3_600)
+
+    try database.moments.insert(
+        Moment(
+            timestamp: twoMinutesAgo,
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Plan",
+            text: "surprise party plan",
+            source: .accessibility
+        )
+    )
+    try database.moments.insert(
+        Moment(
+            timestamp: anHourAgo,
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Old",
+            text: "older party notes",
+            source: .accessibility
+        )
+    )
+    let audioPath = try files.write(
+        Data("audio bytes".utf8),
+        kind: .audio,
+        startedAt: twoMinutesAgo,
+        fileExtension: "m4a"
+    )
+    let audio = try database.audioSegments.insert(
+        AudioSegment(
+            stream: .mic,
+            file: audioPath,
+            startedAt: twoMinutesAgo,
+            endedAt: twoMinutesAgo.addingTimeInterval(30),
+            bytes: 11
+        )
+    )
+    try database.transcripts.insert(
+        TranscriptRecord(
+            audioSegmentID: audio.id,
+            stream: .mic,
+            startedAt: twoMinutesAgo,
+            endedAt: twoMinutesAgo.addingTimeInterval(3),
+            speaker: "me",
+            text: "the surprise is on friday"
+        )
+    )
+    // A video segment that started before the range and runs into it.
+    let videoStart = now.addingTimeInterval(-400)
+    let videoPath = try files.write(
+        Data("video bytes".utf8),
+        kind: .video,
+        startedAt: videoStart,
+        fileExtension: "mov"
+    )
+    let video = try database.video.insertSegment(
+        VideoSegment(
+            displayID: 1,
+            file: videoPath,
+            startedAt: videoStart,
+            endedAt: now,
+            bytes: 11,
+            width: 2,
+            height: 2
+        )
+    )
+    try database.video.insertFrame(
+        FrameRecord(
+            capturedAt: videoStart,
+            displayID: 1,
+            videoSegmentID: try #require(video.id),
+            offsetMilliseconds: 0
+        )
+    )
+
+    let report = try RecentDeleter(database: database, mediaFolder: files.folder)
+        .deleteLast(minutes: 5, now: now)
+
+    #expect(report.records.moments == 1)
+    #expect(report.records.transcriptSegments == 1)
+    #expect(report.records.frames == 1)
+    #expect(report.filesDeleted == 2)
+    #expect(report.fileErrors.isEmpty)
+    #expect(try database.moments.search("surprise").isEmpty)
+    #expect(try database.transcripts.search("surprise").isEmpty)
+    #expect(try database.moments.search("older").count == 1)
+    #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: audioPath).path))
+    #expect(!FileManager.default.fileExists(atPath: try files.folder.url(for: videoPath).path))
+    #expect(try database.video.frameCount() == 0)
+}
+
+@Test(arguments: [("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120)])
+func recentDurationsRead(text: String, minutes: Int) {
+    #expect(RecentDuration.minutes(from: text) == minutes)
+}
+
+@Test(arguments: ["", "5", "0m", "-5m", "5s", "abc", "100000h"])
+func badRecentDurationsAreRejected(text: String) {
+    #expect(RecentDuration.minutes(from: text) == nil)
+}

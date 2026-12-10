@@ -343,6 +343,96 @@ What is an estimate: the light tier. Nobody has run this on the 8 GB M2 Air. The
 Limits of the measurement: two clips of about 10 minutes, one machine, and the machine was not idle. Meeting WER is dominated by overlapped speech, where every engine drops 37% to 48% of the words.
 
 
+# Milestone 2
+
+Each milestone 2 area has its own section below. Add entries only under your own heading, newest at the bottom of it, so branches merge without conflicts.
+
+## Milestone 2: Shared contracts
+
+### 2026-11-28: One connection shared by every store
+
+`RecallDatabase` opens `recall.db` once and hands out `MomentStore`, `AudioSegmentStore`, `TranscriptStore` and `VideoStore`. "Delete the last 5 minutes" must change four tables in one transaction, and a transaction belongs to one connection. Several recorders on different threads now share that connection, so `Database` has a recursive lock and every store method runs inside it. Without the lock, an audio insert on one thread could land inside the delete transaction on another and be rolled back with it. The stores are marked `@unchecked Sendable` because the lock, not the compiler, makes them safe. `MomentStore(databaseURL:keyStore:)` and `MomentStore.open(in:)` still work.
+
+### 2026-11-28: Schema version 3 and the reserved version 4
+
+Version 3 adds the four media tables in one step, so an existing version 2 file upgrades in place (tested with a version 2 file built in the test). `frames.moment_rowid` uses the integer `rowid` of `moments`, as the old sketch planned. `PRAGMA foreign_keys` is now on for every connection, because SQLite ignores `ON DELETE` without it. Version 4 is reserved for meaning search, so two branches never both add "the next version". A Recall build from before this change refuses to open a version 3 file. So after the first run of a new build, an old build cannot reopen the database; a build that is already running keeps working until it quits.
+
+### 2026-11-28: Partly overlapping segments are deleted whole
+
+A 5-minute video segment that overlaps "the last 5 minutes" by 30 seconds is deleted whole. Cutting an encrypted file means decrypting, re-encoding and re-encrypting it, and deleting a little too much is the safer mistake. A moment counts as overlapping when any part of its life, from `timestamp` to `updatedAt`, falls in the range, so a chat window that kept growing into the range goes too. Transcripts keep their text when only their audio file is deleted.
+
+### 2026-11-28: Media files are chunked AES-GCM with a separate key
+
+CryptoKit has no streaming AES-GCM, and a 5-minute video must not sit in memory. So `EncryptedFileStore` seals 1 MiB plaintext chunks one by one, each with a fresh random nonce. Each seal authenticates the header (format version, chunk size and a random file ID), the chunk number and a "last chunk" flag. That catches a flipped byte, swapped chunks, a chunk pasted from another file, and a file cut at a chunk boundary. Random 96-bit nonces are safe for far more chunks than one key will ever seal here. The media key is a second Keychain item (account `media-key`) so the database key's account, which the live database depends on, never changes. Files are written to a hidden `.partial` file and renamed, so a crash never leaves half a file at the real path.
+
+### 2026-11-28: The media key is read on first write, not at launch
+
+`CaptureContext.mediaFiles` is a `LazyMediaFiles` that opens the store the first time a recorder asks. A launch that records no media, such as every launch until audio and video land, never reads or creates that Keychain item. Deleting files needs no key at all (`MediaFolder`), so `recall delete` works even if the media key is gone.
+
+### 2026-11-28: control.json is checked twice a second instead of watched
+
+`RecordingControl.observe` reads the file every 0.5 seconds and reports a change. A file system watcher loses the file when it is replaced, which is how an atomic write saves it, and re-arming it is fiddly code for a beginner. Reading a 70-byte file twice a second costs nothing measurable. On this Mac, `recall status` showed the app paused 4 seconds after `recall pause`, the first time we looked (the poll plus the 2-second capture tick). A file that cannot be read counts as paused, because recording again after the user paused is worse than a gap. Two writers in the same instant can lose one change; people flip these switches by hand, so there are no file locks.
+
+### 2026-11-28: CaptureSource lives in RecallCore and takes the whole switch set
+
+The brief named `setPaused`. The protocol has `apply(_ state: RecordingState)` instead, because the audio recorder also needs `callMode` and the frame recorder needs `visualRecordEnabled`, and three methods would grow with every new switch. `CaptureSource` and `RecordingState` are in RecallCore, not RecallKit, because `AudioRecorder` (RecallAudio) and `FrameRecorder` (RecallScreen) must conform, and those modules cannot depend on RecallKit without a cycle.
+
+### 2026-11-28: Recorders get one CaptureContext, and the module graph changed for it
+
+Every recorder takes `init(context: CaptureContext)`. When a recorder needs something new, the field goes into `CaptureContext` and the app's list in `LiveSources.standard` stays the same. `CaptureContext` holds the database and the media files, so it sits in RecallStorage, and RecallAudio and RecallScreen now depend on RecallStorage. RecallServer now depends on RecallKit, so the server can pause and delete through the same code as the CLI. The app adds `LocalServer` to the list itself, because RecallKit cannot import RecallServer.
+
+### 2026-11-28: Audio contracts for live chunks
+
+`TranscriptionEngine.transcribe(samples:)` takes one chunk of 16 kHz mono samples and returns segments with times relative to the chunk. One fixed sample rate means each engine does not need its own resampling. `prepare()` loads the model once, before the first chunk, so the first chunk is not late. `Diarizer.speakerTurns(samples:)` has the same shape; keeping a speaker's label stable across chunks is the diarizer's job. `AudioChunkHandler.handle` is `async throws` and the recorder calls it from its own task, so a slow model never blocks the audio thread. `AudioRecorder` uses `TranscribingChunkHandler` unless a test passes another handler, so the audio and transcription areas meet at that one call.
+
+### 2026-11-28: One tier setting drives every per-tier default
+
+`transcriptionTier` already existed, so it also picks the visual record and retention defaults. "light" on a big Mac then makes all of Recall light, which is what testing the 8 GB Air's settings needs. Every number is in `TierDefaults`. Values outside `SettingLimits` (scale 0.1 to 1, 0.1 to 5 frames per second, 1 to 3,650 days) are errors, and unknown keys inside `visualRecord` and `audio` are errors like top-level ones.
+
+### 2026-11-28: The microphone entitlement goes on the app only
+
+Under the hardened runtime, macOS blocks microphone input unless the app is signed with `com.apple.security.device.audio-input`, even when the switch in System Settings is on. `scripts/build-app.sh` signs only `Recall.app` with `scripts/Recall.entitlements`, because the CLI never records. Entitlements do not change the designated requirement, so the Accessibility grant and the Keychain access list still match. We checked: the new build's designated requirement is the same as the milestone 1 build's, and it captured screen text with Accessibility on a throwaway data folder.
+
+### 2026-11-28: The app reports all three permissions and one line per source
+
+`app-status.json` gained `screenRecording`, `microphone` and `sources`. They are optional, so a file written by a milestone 1 build still loads, and `recall status` prints "unknown" for them. Checking never shows a dialog (`CGPreflightScreenCaptureAccess`, `AVCaptureDevice.authorizationStatus`); only "Request permissions…" in the app asks, and it ends by opening the System Settings page of the first permission still missing, because macOS shows its dialog only once.
+
+### 2026-11-28: `recall delete` needs `--yes`
+
+Without `--yes` it prints what it would delete and exits with an error, so a pasted command cannot wipe history by accident. `--last` takes minutes or hours up to a week, not just 5, 15 and 60, because the same parser serves the menu and the server.
+
+### 2026-11-28: Every module has a test target
+
+RecallServer, RecallCLI and RecallApp got test targets. The two programs keep their logic in RecallKit, so their tests only check wiring that has to live in the program: the command list and which settings page "Request permissions…" opens.
+
+## Milestone 2: Audio capture
+
+Placeholder. Decisions about audio capture go here.
+
+## Milestone 2: Transcription and speaker labels
+
+Placeholder. Decisions about transcription and speaker labels go here.
+
+## Milestone 2: Visual record
+
+Placeholder. Decisions about the visual record go here.
+
+## Milestone 2: Meaning search
+
+Placeholder. Decisions about meaning search go here.
+
+## Milestone 2: Menu bar controls
+
+Placeholder. Decisions about the menu bar controls go here.
+
+## Milestone 2: Server and MCP
+
+Placeholder. Decisions about the server and MCP go here.
+
+## Milestone 2: Install and start at login
+
+Placeholder. Decisions about installing and starting at login go here.
+
 # Resource measurement
 
 ## 2026-11-29: How scripts/measure-resources.sh measures Recall
@@ -404,3 +494,7 @@ When a window's text grows, such as a chat reply streaming in, `MomentMerge` upd
 ## 2026-12-10: A card across a line break needs card-sized groups
 
 A list of US phone numbers one per line lost about half its lines to card masks. One line's last group joined the next line's `415-555`, as in `0107\n415-555`, and about one such join in ten passes Luhn and starts like a card. Now a stretch that crosses a line break may hold a group shorter than 4 digits only as its last group, or as its first group when that group is alone at the end of its line. Cards print in groups of 4, or 4-6-5 for Amex and 4-6-4 for Diners, with at most a short last group as in 4-4-4-4-3, so checkout boxes and a card wrapped onto the next line still match. The short first group keeps a card written without spaces and hard-wrapped after its first 3 digits, `424\n2424242424242`, masked. A phone line never ends in a short group, so this does not bring phone lists back. A phone number before a card on the line above now mostly stays visible: only its last 4 digits can still join the card, as in `415-555-3008` above `5555 5555 5555 4444`, and then those 4 digits are masked with it. On one line nothing changes. Lines of bare 4-digit numbers, such as a spreadsheet column, can still form a false card.
+
+## 2026-12-10: A quoted or listed key line needs 40 base64 characters
+
+When a key's BEGIN line has scrolled off, `privateKeyTail` also masks body lines that start with a `> ` quote or a `- ` list marker. A marked line counts as key body only when it has at least 40 base64 characters, the same length the text cap uses to find a key's first line. Without the limit, a list like `- Inbox`, `- Sent`, `- Archive` or reply lines like `> cheers` right above a key were masked with it, up to 400 lines, even above a key with no markers that main already handled. Key lines are 64 to 76 characters, so real keys still match. The key's last line and a PGP `=Ab3d` checksum line may be short. Lines with no marker keep the old rule, so a one-word line like `Thanks` right above a key is still masked. The cost: a marked line of 40 or more base64 characters, such as `- ` and a full commit hash, right above a key is masked too.

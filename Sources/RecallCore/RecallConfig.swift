@@ -11,18 +11,31 @@ public struct RecallConfig: Equatable, Codable, Sendable {
 
     public var exclusions: ExclusionList
 
+    /// `auto` follows the Mac's memory. It also picks the visual record and
+    /// retention defaults (see `TierDefaults`).
     public var transcriptionTier: TranscriptionTier
+
+    /// What `config.json` set for the visual record. Unset fields fall back
+    /// to `TierDefaults`; read the result with `VisualRecordPolicy.resolve`.
+    public var visualRecord: VisualRecordSettings
+
+    /// What `config.json` set for audio. Read it with `RetentionPolicy.resolve`.
+    public var audio: AudioSettings
 
     public init(
         dataDirectory: URL = RecallConfig.defaultDataDirectory,
         captureInterval: TimeInterval = 2,
         exclusions: ExclusionList = .defaults,
-        transcriptionTier: TranscriptionTier = .auto
+        transcriptionTier: TranscriptionTier = .auto,
+        visualRecord: VisualRecordSettings = VisualRecordSettings(),
+        audio: AudioSettings = AudioSettings()
     ) {
         self.dataDirectory = dataDirectory
         self.captureInterval = captureInterval
         self.exclusions = exclusions
         self.transcriptionTier = transcriptionTier
+        self.visualRecord = visualRecord
+        self.audio = audio
     }
 
     /// `~/Recall`. A plain folder in the home directory is easy to find,

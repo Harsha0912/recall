@@ -41,3 +41,33 @@ private let sample = AppStatus(
 @Test func thisProcessCountsAsRunning() {
     #expect(AppStatus.processIsRunning(ProcessInfo.processInfo.processIdentifier))
 }
+
+@Test func milestoneOneStatusFilesStillLoad() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-status-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let oldFile = """
+        {"accessibilityTrusted": true, "pid": 1, "state": "recording",
+         "version": "0.1.0", "writtenAt": "2026-11-28T10:00:00Z"}
+        """
+    try Data(oldFile.utf8).write(to: AppStatusFile.url(in: folder))
+
+    let status = try #require(try AppStatusFile.read(in: folder))
+
+    #expect(status.screenRecording == nil)
+    #expect(status.microphone == nil)
+    #expect(status.sources == nil)
+}
+
+@Test func permissionReportListsWhatIsMissing() {
+    let report = PermissionReport(
+        accessibility: .granted,
+        screenRecording: .denied,
+        microphone: .notAsked
+    )
+
+    #expect(report.missing == [.screenRecording, .microphone])
+    #expect(
+        Permission.microphone.settingsURL?.absoluteString.hasSuffix("Privacy_Microphone") == true
+    )
+}

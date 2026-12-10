@@ -42,6 +42,52 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     #expect(hit.moment.updatedAt == nil)
 }
 
+@Test func versionTwoFileUpgradesToVersionThreeInPlace() throws {
+    let (database, connection) = try fileAtVersion(2)
+    #expect(try Schema.version(of: connection) == 2)
+
+    let upgraded = try database.openDatabase()
+
+    #expect(try upgraded.schemaVersion() == 3)
+    #expect(try upgraded.moments.search("version").first?.moment.text == "written by version one")
+    let segment = try upgraded.video.insertSegment(
+        VideoSegment(
+            displayID: 1,
+            file: "media/video/x.mov.enc",
+            startedAt: Date(timeIntervalSince1970: 0),
+            endedAt: Date(timeIntervalSince1970: 300),
+            bytes: 10,
+            width: 4,
+            height: 3
+        )
+    )
+    let rowID = try #require(
+        try upgraded.moments.rowID(atOrBefore: Date(timeIntervalSince1970: 2_000))
+    )
+    let frame = try upgraded.video.insertFrame(
+        FrameRecord(
+            capturedAt: Date(timeIntervalSince1970: 1_000),
+            displayID: 1,
+            videoSegmentID: try #require(segment.id),
+            offsetMilliseconds: 0,
+            momentRowID: rowID
+        )
+    )
+    #expect(try upgraded.video.frames(forMomentRowID: rowID) == [frame])
+}
+
+@Test func foreignKeysAreOn() throws {
+    let database = try TempDatabase().openDatabase()
+    let orphan = FrameRecord(
+        capturedAt: Date(),
+        displayID: 1,
+        videoSegmentID: 999,
+        offsetMilliseconds: 0
+    )
+
+    #expect(throws: StorageError.self) { try database.video.insertFrame(orphan) }
+}
+
 @Test func migrationSlotTakesAnExtraStep() throws {
     let (_, connection) = try fileAtVersion(Schema.latestVersion)
 

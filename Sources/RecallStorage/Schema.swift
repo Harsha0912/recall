@@ -7,25 +7,15 @@ import Foundation
 /// To change the schema later, add a new step to `migrations` and never edit
 /// an old one, because people already have files made by the old steps.
 ///
-/// Planned version 3 (milestone 2, GitHub issue #22): the visual record. It
-/// will be one new string at the end of `migrations`, roughly:
+/// Version 3 (milestone 2) adds the media tables: audio and video segment
+/// files, transcript text with its own search index, and frames that point
+/// into a video segment. The SQL is in `Schema+Media.swift`.
 ///
-///     CREATE TABLE frames (
-///         id           INTEGER PRIMARY KEY,
-///         captured_at  REAL NOT NULL,
-///         display_id   INTEGER NOT NULL,
-///         segment_file TEXT NOT NULL,     -- encrypted HEVC segment, ~5 minutes
-///         offset_ms    INTEGER NOT NULL,  -- where the frame sits in that segment
-///         moment_id    INTEGER REFERENCES moments(rowid) ON DELETE SET NULL
-///     );
-///     CREATE INDEX frames_by_time ON frames(captured_at);
+/// Version 4 is RESERVED for the meaning search work (embeddings). Whoever
+/// builds meaning search adds it as the next step; nobody else should take it.
 ///
-/// `moment_id` points at the text moment captured at the same time, and
-/// becomes NULL when that moment is deleted. It uses the integer `rowid`
-/// instead of the `id` UUID text, which is smaller to store and index.
-/// SQLite only acts on `ON DELETE SET NULL` after `PRAGMA foreign_keys = ON`,
-/// which `Database` must turn on when this lands. The table is not created yet.
-/// `migrationSlotTakesAnExtraStep` in the tests proves a step like this runs.
+/// Foreign keys (`REFERENCES ... ON DELETE`) only work because `Database`
+/// turns on `PRAGMA foreign_keys` for every connection.
 enum Schema {
     static let migrations: [String] = [
         // Version 1: moments plus a full-text index over them.
@@ -72,6 +62,9 @@ enum Schema {
         // Version 2: when a moment last grew. The update trigger above keeps
         // the search index in sync when the text of a row changes.
         "ALTER TABLE moments ADD COLUMN updated_at REAL;",
+        // Version 3: audio, transcripts, video segments and frames.
+        mediaTables,
+        // Version 4 is reserved for meaning search (embeddings).
     ]
 
     /// The version a file has after every migration has run.
