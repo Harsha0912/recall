@@ -101,6 +101,17 @@ func masksSecretsInURLQueries(parameter: String) {
 }
 
 @Test(arguments: [
+    (
+        "curl -u 'admin:correct horse' https://api.example.com",
+        "curl -u [REDACTED:password] https://api.example.com"
+    ),
+    ("mysql -u root -p\"correct horse\" shop", "mysql -u root -p[REDACTED:password] shop"),
+])
+func masksQuotedCommandPasswordsWithSpaces(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
+@Test(arguments: [
     "mysql -h db -u root -p shop",  // -p alone asks for the password
     "mysql -P 3306 -h db.local",  // capital P is the port
     "tar -pcf backup.tar notes/",  // -p in another command
