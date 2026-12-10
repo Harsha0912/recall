@@ -46,12 +46,7 @@ final class ChunkQueue: Sendable {
         handler: any AudioChunkHandler,
         waiting: OSAllocatedUnfairLock<Waiting>
     ) async {
-        let current = waiting.withLock { state in
-            if case .chunk(let chunk) = entry.work, let id = chunk.audioSegmentID {
-                state.segmentIDs.remove(id)
-            }
-            return state.generation
-        }
+        let current = waiting.withLock { $0.generation }
         switch entry.work {
         case .finishStretches:
             guard entry.generation == current else { return }
@@ -64,6 +59,13 @@ final class ChunkQueue: Sendable {
                 AudioLog.logger.error(
                     "chunk handler failed: \(String(describing: error), privacy: .public)"
                 )
+            }
+            let droppedMeanwhile = waiting.withLock { state in
+                if let id = chunk.audioSegmentID { state.segmentIDs.remove(id) }
+                return state.generation != entry.generation
+            }
+            if droppedMeanwhile {
+                _ = await handler.discardWaiting()
             }
         }
     }
