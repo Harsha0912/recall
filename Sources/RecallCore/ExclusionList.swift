@@ -120,13 +120,94 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         return normalized(String(host))
     }
 
-    /// Lowercases a host and drops trailing dots. `chase.com.` with a
-    /// trailing dot is the same host as `chase.com` to DNS and the browser.
+    /// Lowercases a host, drops trailing dots and writes non-ASCII labels in
+    /// Punycode. `chase.com.` with a trailing dot is the same host as
+    /// `chase.com` to DNS and the browser. Browsers report `bücher.de` as
+    /// `xn--bcher-kva.de`, but people type it the way the address bar shows it.
     private static func normalized(_ host: String) -> String {
-        var host = host.lowercased()
+        var host = host.lowercased().precomposedStringWithCanonicalMapping
         while host.hasSuffix(".") {
             host.removeLast()
         }
-        return host
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map { label in
+            label.allSatisfy(\.isASCII) ? String(label) : "xn--" + punycode(label)
+        }
+        return labels.joined(separator: ".")
+    }
+
+    /// Encodes one label with the Punycode algorithm from RFC 3492, section 6.3.
+    /// Foundation has no public call for this on macOS 14.
+    private static func punycode(_ label: Substring) -> String {
+        let base = 36
+        let codePoints = label.unicodeScalars.map { Int($0.value) }
+        // DNS labels are at most 63 characters, and capping the length keeps
+        // the sums below from overflowing on a very long junk label.
+        guard codePoints.count <= 63 else {
+            return String(label)
+        }
+        var output = ""
+        for scalar in label.unicodeScalars where scalar.isASCII {
+            output.unicodeScalars.append(scalar)
+        }
+        let basicCount = output.unicodeScalars.count
+        if basicCount > 0 {
+            output += "-"
+        }
+        var handledCount = basicCount
+        var n = 128
+        var delta = 0
+        var bias = 72
+        while handledCount < codePoints.count {
+            let next = codePoints.filter { $0 >= n }.min() ?? n
+            delta += (next - n) * (handledCount + 1)
+            n = next
+            for codePoint in codePoints {
+                if codePoint < n {
+                    delta += 1
+                }
+                if codePoint == n {
+                    var q = delta
+                    var k = base
+                    while true {
+                        let t = k <= bias ? 1 : (k >= bias + 26 ? 26 : k - bias)
+                        if q < t {
+                            break
+                        }
+                        output.append(punycodeDigit(t + (q - t) % (base - t)))
+                        q = (q - t) / (base - t)
+                        k += base
+                    }
+                    output.append(punycodeDigit(q))
+                    bias = punycodeBias(
+                        delta: delta,
+                        pointCount: handledCount + 1,
+                        isFirst: handledCount == basicCount
+                    )
+                    delta = 0
+                    handledCount += 1
+                }
+            }
+            delta += 1
+            n += 1
+        }
+        return output
+    }
+
+    /// The bias adaptation function from RFC 3492, section 6.1.
+    private static func punycodeBias(delta: Int, pointCount: Int, isFirst: Bool) -> Int {
+        var delta = isFirst ? delta / 700 : delta / 2
+        delta += delta / pointCount
+        var k = 0
+        while delta > 455 {
+            delta /= 35
+            k += 36
+        }
+        return k + (36 * delta) / (delta + 38)
+    }
+
+    /// Digits 0 to 25 are `a` to `z`, and 26 to 35 are `0` to `9`.
+    private static func punycodeDigit(_ digit: Int) -> Character {
+        let ascii = digit < 26 ? 97 + digit : 22 + digit
+        return Character(Unicode.Scalar(UInt8(ascii)))
     }
 }
