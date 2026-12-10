@@ -31,6 +31,9 @@ private let redactor = Redactor()
     // RuPay cards can also start with 81 or 82.
     ("rupay 8100 1234 5678 9017", "rupay [REDACTED:card]"),
     ("rupay 8200-9988-7766-5543", "rupay [REDACTED:card]"),
+    // Amex and Diners checkout boxes, one group per line.
+    ("3782\n822463\n10005", "[REDACTED:card]"),
+    ("3056\n930902\n5904", "[REDACTED:card]"),
 ])
 func masksCardNumbersInRealFormats(input: String, expected: String) {
     #expect(redactor.redact(input) == expected)
@@ -67,12 +70,27 @@ func leavesNumbersThatAreNotCardsAlone(text: String) {
 
 /// A phone number just before a card can join the card's first groups and pass
 /// Luhn, and a security code after a card can join its last groups. The whole
-/// card must still be masked, even if the number next to it goes too.
+/// card must still be masked.
+private let cardsNextToOtherNumbers: [(input: String, expected: String)] = [
+    ("415-555-0005\n" + "5555 5555 " + "5555 4444", "415-555-0005\n[REDACTED:card]"),
+    // Checkout boxes.
+    ("415-555-0005\n" + "5555\n5555\n" + "5555\n4444", "415-555-0005\n[REDACTED:card]"),
+    ("4242 4242 " + "4242 4242 002", "[REDACTED:card]"),
+    // A card without spaces, hard-wrapped after its first 3 digits.
+    ("Pay 424\n" + "2424242424242 now", "Pay [REDACTED:card] now"),
+]
+
+@Test(arguments: cardsNextToOtherNumbers)
+func masksWholeCardNextToAnotherNumber(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
+/// One line's last group and the next line's area code and exchange would
+/// pass as a card, so a stretch across a line break needs card-sized groups.
 @Test(arguments: [
-    "415-555-0005\n" + "5555 5555 " + "5555 4444",
-    "415-555-0005\n" + "5555\n5555\n" + "5555\n4444",  // checkout boxes
-    "4242 4242 " + "4242 4242 002",
+    "415-555-0107\n415-555-0108\n415-555-0109\n415-555-0110",
+    "415 555 0114\n415 555 0115\n415 555 0116",
 ])
-func masksWholeCardNextToAnotherNumber(input: String) {
-    #expect(redactor.redact(input) == "[REDACTED:card]")
+func leavesPhoneNumberListAlone(text: String) {
+    #expect(redactor.redact(text) == text)
 }
