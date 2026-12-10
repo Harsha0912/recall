@@ -16,6 +16,13 @@ import Testing
     #expect(DataDirectory.resolve(environment: [:]) == RecallConfig.defaultDataDirectory)
 }
 
+@Test func dataDirectoryBlankFlagFallsBackToEnvironment() {
+    let environment = ["RECALL_DATA_DIR": "/tmp/b"]
+    #expect(DataDirectory.resolve(flag: "", environment: environment).path == "/tmp/b")
+    #expect(DataDirectory.resolve(flag: "  ", environment: environment).path == "/tmp/b")
+    #expect(DataDirectory.resolve(flag: "", environment: [:]) == RecallConfig.defaultDataDirectory)
+}
+
 @Test func dataDirectoryExpandsTilde() {
     let url = DataDirectory.resolve(flag: "~/RecallTest", environment: [:])
     #expect(!url.path.contains("~"))
@@ -50,6 +57,16 @@ private var utcCalendar: Calendar {
     #expect(
         SinceParser.date(from: "1970-01-11", now: now, calendar: calendar) == midnight
     )
+}
+
+@Test(arguments: [Calendar.Identifier.buddhist, .japanese, .islamicUmmAlQura])
+func sinceParserReadsDatesAsGregorianOnAnyCalendar(identifier: Calendar.Identifier) {
+    var calendar = Calendar(identifier: identifier)
+    calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+    let midnight = Date(timeIntervalSince1970: 86_400 * 10)
+
+    #expect(SinceParser.date(from: "1970-01-11", calendar: calendar) == midnight)
+    #expect(SinceParser.date(from: "2026-02-31", calendar: calendar) == nil)
 }
 
 @Test func sinceParserRejectsNonsense() {
