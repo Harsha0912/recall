@@ -53,16 +53,21 @@ private func image(rows: [[String]]) throws -> CGImage {
     return try #require(context.makeImage())
 }
 
-@Test func readsLinesTopToBottom() throws {
-    let text = try OCRTextReader.text(in: image(lines: ["Hello world", "Good morning"]))
-    #expect(text == "Hello world\nGood morning")
-}
+/// One at a time. A Vision request blocks its thread until it is done, and
+/// the CI runner has three cores, so three of these at once left no thread
+/// for the rest of the tests and the whole run hung.
+@Suite(.serialized) struct OCRTextReaderTests {
+    @Test func readsLinesTopToBottom() throws {
+        let text = try OCRTextReader.text(in: image(lines: ["Hello world", "Good morning"]))
+        #expect(text == "Hello world\nGood morning")
+    }
 
-@Test func blankImageGivesEmptyText() throws {
-    #expect(try OCRTextReader.text(in: image(lines: [])) == "")
-}
+    @Test func blankImageGivesEmptyText() throws {
+        #expect(try OCRTextReader.text(in: image(lines: [])) == "")
+    }
 
-@Test func readsARowLeftToRight() throws {
-    let text = try OCRTextReader.text(in: image(rows: [["Password:", "Hunter2secret"]]))
-    #expect(text == "Password: Hunter2secret")
+    @Test func readsARowLeftToRight() throws {
+        let text = try OCRTextReader.text(in: image(rows: [["Password:", "Hunter2secret"]]))
+        #expect(text == "Password: Hunter2secret")
+    }
 }
