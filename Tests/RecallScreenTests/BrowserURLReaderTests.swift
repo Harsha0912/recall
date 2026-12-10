@@ -93,6 +93,16 @@ func keepsWebAddressInAddressBar(text: String, expected: String) {
 }
 
 @Test(arguments: [
+    "net.imput.helium",
+    "ai.perplexity.comet",
+    "org.chromium.Thorium",
+    "ru.yandex.desktop.yandex-browser",
+])
+func knowsMoreChromiumBrowsers(bundleID: String) {
+    #expect(BrowserURLReader.isBrowser(bundleID: bundleID))
+}
+
+@Test(arguments: [
     "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
     "com.microsoft.edgemac.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
     "com.brave.Browser.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
