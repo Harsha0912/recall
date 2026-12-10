@@ -225,6 +225,8 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     let examples = [
         "id AKIAZ5ABCDEFGH123456", "-----END RSA PRIVATE KEY-----", "v1.5", "x_12345",
         "https://user:hunter2@10.0.0.1", "Bearer a1b2c3d4-1234-5678-9012-345678901234",
+        "Basic dXNlcjpwYXNz/123", "whsec_abc+def=123", "id=12345",
+        "Bearer AbCdEfGh/1234-5678", "?token=abc/1.2", "api_key=Xy7Qp2Lm/2024-12-10",
     ]
     for line in examples {
         var lines = [line]
@@ -237,6 +239,29 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     var lines = ["Paid:12.50", "Order #4111-1111"]
     TextWalker.dropTrailingDigits(from: &lines)
     #expect(lines == ["Paid:12.50", "Order #"])
+}
+
+@Test func dropsACardAfterAnEqualsOrSlashAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 20
+    for label in ["Card=", "Card/"] {
+        // The first line fills the cap, so the last group is left out.
+        let window = FakeNode.group([.text("\(label)4111-1111-1111-"), .text("1111")])
+        #expect(TextWalker(limits: limits).collectText(from: window) == "")
+    }
+}
+
+@Test func dropsTheWholeTokenWhenACardLikeRunEndsItAtTheCap() {
+    let examples = [
+        "Bearer abcdef/1234-5678-90", "secret_key=abcdefgh/1234-5678-9012",
+        "https://x.io/cb?token=abc/1234-5678-9012",
+    ]
+    for line in examples {
+        var lines = ["Inbox", line]
+        TextWalker.dropTrailingDigits(from: &lines)
+        let kept = lines.joined(separator: "\n")
+        #expect(["Inbox", "Inbox\nBearer "].contains(kept), "\(line) became \(kept)")
+    }
 }
 
 @Test func neverSplitsALongSecretAtTheCap() {

@@ -213,21 +213,51 @@ public struct TextWalker {
     /// digits it cannot catch. The run of digits, dots and dashes at the end
     /// of the word counts as a card number when a symbol such as `:`, `#` or
     /// `(` comes right before it. A key ending in digits (`AKIA…123456`) or in
-    /// `KEY-----` has a letter there, so it stays whole. `_`, `+`, `/`, `=`,
-    /// `~` and `@` are not symbols here, because keys, tokens and URLs use
-    /// them: `user:pass@10.0.0.1` must keep its host for the URL rule.
+    /// `KEY-----` has a letter there, so it stays whole. `_`, `+`, `~` and `@`
+    /// are not symbols here, because keys, tokens and URLs use them:
+    /// `user:pass@10.0.0.1` must keep its host for the URL rule.
+    ///
+    /// After `=` or `/` the run counts only when it joins digit groups with a
+    /// dot or dash and holds at least 10 digits, as in `Card=4111-1111-1111-`,
+    /// and then the whole word goes. Tokens use `=` and `/`, and some also use
+    /// dots and dashes: cutting only the run of `Bearer abcdef/1234-5678-90`
+    /// would leave a token start too short for its rule. A shorter run such as
+    /// the `1234-5678` in `Bearer AbCdEfGh/1234-5678` stays. Ten digits is the
+    /// most an Amex number cut after its second group leaves.
     static func startOfGluedNumber(in word: Substring) -> Substring.Index {
         guard let beforeRun = word.lastIndex(where: { !isCardNumberCharacter($0) }) else {
             return word.startIndex
         }
         let runStart = word.index(after: beforeRun)
+        let run = word[runStart...]
         let previous = word[beforeRun]
+        if previous == "=" || previous == "/" {
+            let digitCount = run.filter(isDigit).count
+            return joinsDigitGroups(run) && digitCount >= 10 ? word.startIndex : word.endIndex
+        }
         let followsSymbol =
-            !previous.isLetter && !previous.isNumber && !"_+/=~@".contains(previous)
-        if followsSymbol && word[runStart...].contains(where: isDigit) {
+            !previous.isLetter && !previous.isNumber && !"_+~@".contains(previous)
+        if followsSymbol && run.contains(where: isDigit) {
             return runStart
         }
         return word.endIndex
+    }
+
+    /// Whether `run` has a digit, then a dot or dash, then another digit.
+    private static func joinsDigitGroups(_ run: Substring) -> Bool {
+        var sawDigit = false
+        var sawSeparatorAfterDigit = false
+        for character in run {
+            if isDigit(character) {
+                if sawSeparatorAfterDigit {
+                    return true
+                }
+                sawDigit = true
+            } else if sawDigit {
+                sawSeparatorAfterDigit = true
+            }
+        }
+        return false
     }
 
     private static func isDigit(_ character: Character) -> Bool {
