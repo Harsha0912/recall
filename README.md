@@ -53,7 +53,7 @@ recall search invoice --since 2h --limit 5
 recall search invoice --since yesterday --json
 recall search github.com                  # punctuation inside a word is fine
 recall status                             # data folder, moment count, what the app is doing
-recall permissions                        # how to grant Accessibility
+recall permissions                        # how to grant each permission
 ```
 
 `--since` takes `30m`, `2h`, `3d`, `today`, `yesterday` or a date like `2026-11-28`. An impossible date such as `2026-02-31` is an error.
@@ -84,7 +84,7 @@ Run `recall config show` to see the full list in effect. If the file has a typo 
 
 ## Pause recording
 
-Quit Recall from its menu (Quit Recall). Nothing is captured while it is not running. Start it again with `open build/Recall.app`. A real Pause item comes later.
+Run `recall pause`. The app stops capturing within about two seconds, and `recall resume` starts it again. Quitting Recall from its menu also stops everything. See "Milestone 2: Shared contracts" below for the other switches.
 
 ## Where your data lives
 
@@ -140,12 +140,83 @@ Not measured yet. See issue #11.
 - The redactor works on text. It catches common secrets (cards, API keys, private keys, passwords, tokens in URLs) but not every format, and it masks a little too much sometimes, such as a word after "password is".
 - When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
 - No OCR yet. Apps that do not expose their text to Accessibility are saved with only their window title.
-- No Pause item and no search window yet. Quit the app to pause.
+- No Pause item in the menu and no search window yet. Use `recall pause` and `recall resume`.
 - No visual record yet. Milestone 2 plans to keep the screen's pixels next to the text (issue #22). When it lands, a secret that shows on screen in an app that is not excluded will be in the video, because text redaction cannot scrub pixels.
+
+## Milestone 2
+
+Each milestone 2 area has its own section below. Edit only your own section, so branches merge without conflicts.
+
+### Milestone 2: Shared contracts
+
+The switches every recorder follows live in `control.json` in the data folder. Change them from a terminal:
+
+```sh
+recall pause                 # stop all recording
+recall resume                # start again
+recall call-mode on          # also record system audio, the other side of a call
+recall call-mode off         # microphone only (the default)
+recall delete --last 15m     # says what it would delete
+recall delete --last 15m --yes   # deletes screen text, transcripts, audio and video
+```
+
+`--last` takes `5m`, `15m`, `60m`, or any number of minutes (`m`) or hours (`h`) up to a week. A recording that only partly falls in the range is deleted whole. `recall status` shows the switches, all three permissions of the app, and one line per recorder.
+
+Audio and the visual record need two more permissions. Click the Recall icon and pick "Request permissions…". Recall asks for each missing permission and opens the right page of System Settings. Screen Recording takes effect after macOS quits and reopens Recall. `recall permissions` lists the steps.
+
+`config.json` also takes these keys. Every one is optional:
+
+```json
+{
+  "transcriptionTier": "auto",
+  "visualRecord": {"enabled": true, "resolutionScale": 0.5, "maxFramesPerSecond": 0.5, "retentionDays": 7},
+  "audio": {"retentionDays": 30}
+}
+```
+
+`transcriptionTier` is `auto`, `light` or `heavy`, and it picks the defaults for everything else:
+
+| Setting | light (under 16 GB) | heavy |
+| --- | --- | --- |
+| Visual record resolution | 0.5 | 1.0 |
+| Visual record frames per second, at most | 0.5 | 1 |
+| Video kept for | 7 days | 14 days |
+| Audio kept for | 30 days | 30 days |
+| Screen text and transcripts kept for | forever | forever |
+
+Audio and video files go in `media/` in the data folder, encrypted with a second key from the Keychain ("Recall media key", account `media-key`). To uninstall completely, also run `security delete-generic-password -s io.github.harsha0912.recall -a media-key`.
+
+### Milestone 2: Audio capture
+
+Placeholder.
+
+### Milestone 2: Transcription and speaker labels
+
+Placeholder.
+
+### Milestone 2: Visual record
+
+Placeholder.
+
+### Milestone 2: Meaning search
+
+Placeholder.
+
+### Milestone 2: Menu bar controls
+
+Placeholder.
+
+### Milestone 2: Server and MCP
+
+Placeholder.
+
+### Milestone 2: Install and start at login
+
+Placeholder.
 
 ## Contributing
 
-See CONTRIBUTING.md.
+See CONTRIBUTING.md. Before you pick up work, read docs/ROADMAP.md, which covers the goal, the milestones and the two rules every change is checked against.
 
 ## License
 

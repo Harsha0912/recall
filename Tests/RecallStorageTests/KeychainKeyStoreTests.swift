@@ -23,6 +23,12 @@ func keychainStoreSavesAndReadsBackAKey() throws {
     try store.writeKey(replacement)
     #expect(try store.readKey() == replacement)
 
+    let media = try store.loadOrCreateKey(named: .media)
+    defer { try? store.deleteKey(named: .media) }
+    #expect(media != replacement)
+    #expect(try store.readKey(named: .media) == media)
+
     try store.deleteKey()
     #expect(try store.readKey() == nil)
+    #expect(try store.readKey(named: .media) == media)
 }
