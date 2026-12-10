@@ -30,7 +30,8 @@ public enum WebSearch {
             return nil
         }
         let spaced = raw.replacingOccurrences(of: "+", with: " ")
-        let decoded = spaced.removingPercentEncoding ?? spaced
+        let escaped = spaced.replacing(/%(?![0-9A-Fa-f]{2})/, with: "%25")
+        let decoded = escaped.removingPercentEncoding ?? spaced
         let words = decoded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return words.isEmpty ? nil : words
     }
@@ -48,6 +49,7 @@ public enum WebSearch {
         let labels = host.split(separator: ".")
         guard let index = labels.lastIndex(of: "google") else { return false }
         let ending = labels.count - index - 1
+        guard let last = labels.last, last == "com" || last.count == 2 else { return false }
         if ending == 1 { return true }
         return ending == 2 && (labels[index + 1] == "co" || labels[index + 1] == "com")
     }
