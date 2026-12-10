@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 import Testing
 
 @testable import RecallServer
@@ -36,6 +37,20 @@ private func toolText(_ reply: [String: Any]) -> String {
 @Test func instructionsNameTheTimeZone() throws {
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("Asia/Tokyo"))
+}
+
+@Test func instructionsSayDatesStartAtTheUsersMidnight() throws {
+    let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = tokyo
+
+    let start = try #require(SinceParser.date(from: "2026-11-28", calendar: calendar))
+
+    #expect(start.ISO8601Format() == "2026-11-27T15:00:00Z")
+    #expect(
+        MCPServer.instructions(timeZone: tokyo)
+            .contains("A date like 2026-11-28, today or yesterday starts at midnight in Asia/Tokyo")
+    )
 }
 
 @Test func toolsListHasFourToolsWithSchemas() async throws {
