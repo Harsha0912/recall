@@ -139,8 +139,11 @@ public struct TextWalker {
         let lastRow = rows.last.map(withoutLineMarkers) ?? ""
         // A cut can also land between a quote marker and `-----END`, leaving
         // a bare `>` row. Any quoted line cut there looks the same, so it
-        // counts as a left-out END line: the short line above it stays.
-        let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.contains(">") == true
+        // counts as a left-out END line: the short line above it stays. The
+        // same goes for a bare list marker such as `*`, whose space was cut.
+        let lastRowIsMarkerOnly =
+            lastRow.isEmpty && rows.last?.contains(">") == true
+            || listMarkerLength(Substring(lastRow + " ")) != nil
         if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
             end -= 1
             endLineWasCut = true
@@ -170,17 +173,17 @@ public struct TextWalker {
         return !trimmed.isEmpty && trimmed.allSatisfy(isBase64Character)
     }
 
-    /// `line` without the indentation, `> ` quote markers and `- ` list
-    /// markers at its start or the spaces at its end, the same decoration
-    /// the private key rule accepts around a key line. Spaces include
-    /// no-break spaces, which an indented key on a web page may use.
+    /// `line` without the indentation, `> ` quote markers and list markers
+    /// (`- `, `* `, `+ `, `1. `) at its start or the spaces at its end, the
+    /// same decoration the private key rule accepts around a key line. Spaces
+    /// include no-break spaces, which an indented key on a web page may use.
     private static func withoutLineMarkers(_ line: Substring) -> Substring {
         var rest = line
         while let first = rest.first {
             if first.isWhitespace || first == ">" {
                 rest = rest.dropFirst()
-            } else if rest.hasPrefix("- ") {
-                rest = rest.dropFirst(2)
+            } else if let markerLength = listMarkerLength(rest) {
+                rest = rest.dropFirst(markerLength)
             } else {
                 break
             }
@@ -189,6 +192,20 @@ public struct TextWalker {
             rest = rest.dropLast()
         }
         return rest
+    }
+
+    /// The length of the list marker and its space at the start of `line`,
+    /// or nil if there is none.
+    private static func listMarkerLength(_ line: Substring) -> Int? {
+        let marker = line.prefix(while: { $0 != " " })
+        guard line.dropFirst(marker.count).first == " " else {
+            return nil
+        }
+        let digits = marker.dropLast()
+        let isNumbered =
+            marker.last == "." && (1...3).contains(digits.count)
+            && digits.allSatisfy { $0.isASCII && $0.isNumber }
+        return ["-", "*", "+"].contains(marker) || isNumbered ? marker.count + 1 : nil
     }
 
     private static func isBase64Character(_ character: Character) -> Bool {
