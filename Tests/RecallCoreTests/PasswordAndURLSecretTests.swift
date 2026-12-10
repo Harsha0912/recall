@@ -131,6 +131,8 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
     let password = redactor.redactURL("https://example.com/s?q=password%3A+hunter2secret")
     #expect(password.contains("[REDACTED:password]"))
     #expect(!password.contains("hunter2secret"))
+    let phrase = redactor.redactURL("https://x.com/login?pwd=my+secret+phrase")
+    #expect(!phrase.contains("secret"))
 }
 
 @Test func urlsWithoutSecretsKeepTheirEscapes() {

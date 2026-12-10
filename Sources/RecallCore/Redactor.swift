@@ -16,10 +16,11 @@ public struct Redactor: Sendable {
     }
 
     public func redactURL(_ url: String) -> String {
-        let decoded = url.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
-        guard let decoded, decoded != url else { return redact(url) }
+        let escaped = redact(url)
+        let decoded = escaped.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+        guard let decoded, decoded != escaped else { return escaped }
         let redactedDecoded = redact(decoded)
-        return redactedDecoded == decoded ? redact(url) : redactedDecoded
+        return redactedDecoded == decoded ? escaped : redactedDecoded
     }
 
     private func apply(_ rule: RedactionRule, to text: String) -> String {
