@@ -32,6 +32,10 @@ public enum WebSearch {
 
     /// The typed words, with runs of spaces collapsed, or nil when `url` is
     /// not a search results page or the search box was empty.
+    ///
+    /// Run the result through the redactor before showing it. Escapes such
+    /// as `+` and `%3A` can hide a secret from the rules when the address is
+    /// saved, and decoding brings it back in plain form.
     public static func query(in url: String) -> String? {
         // A "%" that does not start an escape, as in "100%", stands for itself. Escaping it
         // first keeps URLComponents from re-escaping every other "%" in the address.
