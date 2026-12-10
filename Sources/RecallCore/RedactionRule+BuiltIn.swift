@@ -121,7 +121,7 @@ extension RedactionRule {
     public static let bearerToken = RedactionRule(
         name: "Bearer token",
         label: "token",
-        regex: #"\bBearer[\t\p{Zs}]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
+        regex: #"\bBearer[\t\p{Zs}\p{Cf}]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
         caseInsensitive: true,
         secretGroup: 1
     )
@@ -129,7 +129,7 @@ extension RedactionRule {
     public static let basicAuthorization = RedactionRule(
         name: "Basic authorization",
         label: "password",
-        regex: #"\bAuthorization["']?:[\t\p{Zs}]{0,5}["']?Basic[\t\p{Zs}]{1,5}"#
+        regex: #"\bAuthorization["']?:[\t\p{Zs}\p{Cf}]{0,5}["']?Basic[\t\p{Zs}\p{Cf}]{1,5}"#
             + #"([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
         caseInsensitive: true,
         secretGroup: 1
