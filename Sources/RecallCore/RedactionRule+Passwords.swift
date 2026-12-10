@@ -11,19 +11,27 @@ extension RedactionRule {
     /// The shell also joins a quoted user name to an unquoted password, as in
     /// `-u 'admin':hunter2` or `-u '':hunter2`. That form is tried first, so
     /// a colon inside such quotes, as in `-u 'a:b':c`, still masks `c`.
+    /// Up to 4 quoted pieces may make up the user name, as in `-u 'a'"b":c`,
+    /// and the password may be unquoted or quoted, as in `-u "me":'x y'` or
+    /// `-u admin:'x y'`.
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
         regex: #"\bcurl\b"# + restOfCommand
             + #"(?<!\S)(?:-u|--user)(?:[\t\p{Zs}\p{Cf}]{1,5}|=)("#
-            + #"(?:'[^'\r\n]{0,64}'|"(?:[^"\\\r\n]|\\.){0,64}"):[^\s"']{1,128}"#
+            + #"(?:'[^'\r\n]{0,64}'|"(?:[^"\\\r\n]|\\.){0,64}"){1,4}:"#
+            + shellPassword
             + #"|"(?:[^"\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
             + #"(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
             + #"|'(?:[^'\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
             + #"(?:(?:[^'\\\r\n]|\\.){0,128}'|[^\r\n]{1,128})"#
-            + #"|[^\s"':]{0,64}:[^\s"']{1,128})"#,
+            + #"|[^\s"':]{0,64}:"# + shellPassword + #")"#,
         secretGroup: 1
     )
+
+    /// A password after the colon of `curl -u`: plain, or one quoted string.
+    private static let shellPassword =
+        #"(?:[^\s"']{1,128}|'[^'\r\n]{0,128}'|"(?:[^"\\\r\n]|\\.){0,128}")"#
 
     /// `mysql -pPASSWORD`, where the password is glued to `-p`.
     ///
@@ -63,7 +71,17 @@ extension RedactionRule {
     /// A bare `pass` is too common a word, and `first_pass` is ordinary code,
     /// so `pass` only counts at the end of an uppercase name like `DB_PASS`.
     private static let passwordName =
-        #"(?:[A-Za-z0-9_]{0,30}(?:password|passwd|pwd|passphrase)|(?-i:[A-Z0-9_]{0,30}_PASS))"#
+        #"(?:[A-Za-z0-9_]{0,30}"# + spelled("password", "passwd", "pwd", "passphrase")
+        + #"|(?-i:[A-Z0-9_]{0,30}"# + spelled("_PASS") + #"))"#
+
+    /// The words as one pattern that also matches them with up to 3 zero-width
+    /// characters between any two letters, as in `pass\u{200B}word`.
+    private static func spelled(_ words: String...) -> String {
+        let spelledWords = words.map { word in
+            word.map { String($0) }.joined(separator: #"\p{Cf}{0,3}"#)
+        }
+        return "(?:" + spelledWords.joined(separator: "|") + ")"
+    }
 
     /// Lines like `password: hunter2`, `DB_PASSWD="..."` or `DB_PASS=...`.
     ///
@@ -93,7 +111,8 @@ extension RedactionRule {
     public static let passwordSentence = RedactionRule(
         name: "Password in a sentence",
         label: "password",
-        regex: #"\b(?:password|passcode|passphrase)[\t\p{Zs}\p{Cf}]{1,6}(?:is|was)"#
+        regex: #"\b"# + spelled("password", "passcode", "passphrase")
+            + #"[\t\p{Zs}\p{Cf}]{1,6}(?:is|was)"#
             + #"[\t\p{Zs}\p{Cf}:]{1,6}"#
             + #"("# + quotedPassword + #"|[^\s"'\[]{1,64})"#,
         caseInsensitive: true,
@@ -112,7 +131,7 @@ extension RedactionRule {
         name: "Password command-line flag",
         label: "password",
         regex: #"(?<!\S)--(?!(?:no|ask)-)(?:[A-Za-z0-9]{1,20}-){0,3}"#
-            + #"(?:password|passwd|pwd|passphrase)[\t\p{Zs}\p{Cf}]{1,5}"#
+            + spelled("password", "passwd", "pwd", "passphrase") + #"[\t\p{Zs}\p{Cf}]{1,5}"#
             + #"("# + quotedPassword + #"|[^\s"'<\[-]\S{0,127})"#,
         caseInsensitive: true,
         secretGroup: 1
