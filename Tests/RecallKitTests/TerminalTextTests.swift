@@ -9,10 +9,8 @@ import Testing
 }
 
 @Test func cleanRemovesEscapeSequenceIntroducers() {
-    // ESC [ 2 J clears the screen; ESC ] 0 ; ... BEL sets the window title.
     #expect(TerminalText.clean("a\u{1B}[2Jb") == "a[2Jb")
     #expect(TerminalText.clean("\u{1B}]0;pwned\u{07}title") == "]0;pwnedtitle")
-    // CSI as a single C1 character, and DEL.
     #expect(TerminalText.clean("x\u{9B}31my\u{7F}") == "x31my")
     #expect(TerminalText.clean("nul\u{0}here") == "nulhere")
 }

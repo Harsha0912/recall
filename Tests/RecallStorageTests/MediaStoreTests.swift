@@ -4,7 +4,6 @@ import Testing
 
 @testable import RecallStorage
 
-/// Seconds since 1970 as a date, to keep the tests short.
 private func at(_ seconds: TimeInterval) -> Date {
     Date(timeIntervalSince1970: seconds)
 }
@@ -40,7 +39,6 @@ private func video(_ start: TimeInterval, _ end: TimeInterval) -> VideoSegment {
     #expect(try database.audioSegments.segments(from: at(10), to: at(20)) == [early])
     #expect(try database.audioSegments.segments(from: at(0), to: at(100)) == [early, late])
 
-    // Touches only the last 5 seconds of `early`, which still goes whole.
     let deleted = try database.audioSegments.delete(from: at(25), to: at(29))
     #expect(deleted == [early])
     #expect(try database.audioSegments.segments(from: at(0), to: at(100)) == [late])

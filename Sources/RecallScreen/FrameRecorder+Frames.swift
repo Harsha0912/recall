@@ -1,0 +1,109 @@
+import Foundation
+
+extension FrameRecorder {
+    func handle(_ checked: CheckedFrame) async {
+        let frame = checked.frame
+        counts.seen += 1
+        guard frame.capturedAt > discardedUntil else { return }
+        if checked.blockedBy != nil {
+            counts.droppedForPrivacy += 1
+            ledger.dropped(.frontWindow)
+            privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt)
+            return
+        }
+        privacySkip.allowed()
+        guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
+            lastFailure = "unexpected pixel format"
+            return
+        }
+        guard keeper.shouldKeep(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
+        else {
+            counts.countSkipped(keeper.changedFraction(thumbnail, displayID: frame.displayID))
+            return
+        }
+        let discardsBefore = discardCount
+        do {
+            guard try await append(frame), discardCount == discardsBefore else { return }
+            keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
+            counts.kept += 1
+            failuresInARow = 0
+        } catch {
+            lastFailure = "could not encode a frame: \(error)"
+        }
+    }
+
+    private func append(_ frame: ScreenFrame) async throws -> Bool {
+        if let open = openSegments[frame.displayID],
+            !open.accepts(frame, maxDuration: segmentDuration)
+        {
+            openSegments[frame.displayID] = nil
+            await save(open, endingAt: frame.capturedAt)
+            guard frame.capturedAt > discardedUntil else { return false }
+        }
+        let segment =
+            try openSegments[frame.displayID]
+            ?? OpenSegment(startingWith: frame, makeEncoder: makeEncoder)
+        openSegments[frame.displayID] = segment
+        return try await segment.append(frame)
+    }
+
+    func saveOpenSegments(endingAt end: Date) async {
+        let segments = openSegments.values
+        openSegments = [:]
+        for segment in segments {
+            await save(segment, endingAt: end)
+        }
+    }
+
+    func discardOpenSegments() {
+        discardCount += 1
+        for segment in openSegments.values {
+            segment.cancel()
+        }
+        openSegments = [:]
+    }
+
+    private func save(_ segment: OpenSegment, endingAt end: Date) async {
+        guard !segment.frames.isEmpty else {
+            segment.cancel()
+            return
+        }
+        let discardsBefore = discardCount
+        do {
+            let closed = try await segment.finish(at: end)
+            guard discardCount == discardsBefore else { return }
+            let saved = try saver.save(closed)
+            lastFailure = nil
+            counts.segmentsSaved += 1
+            counts.bytesWritten += saved.bytes
+        } catch is CancellationError {
+            return
+        } catch {
+            lastFailure = "could not save video: \(error)"
+        }
+    }
+}
+
+public struct FrameCounts: Equatable, Sendable {
+    public var seen = 0
+    public var kept = 0
+    public var droppedForPrivacy = 0
+    public var segmentsSaved = 0
+    public var bytesWritten = 0
+    public var skippedUnchanged = 0
+    public var skippedTinyChange = 0
+    public var skippedSmallChange = 0
+
+    public init() {}
+
+    mutating func countSkipped(_ changedFraction: Double?) {
+        guard let changedFraction else { return }
+        if changedFraction == 0 {
+            skippedUnchanged += 1
+        } else if changedFraction < 0.000_2 {
+            skippedTinyChange += 1
+        } else if changedFraction < FrameKeeper.defaultMinChangedFraction {
+            skippedSmallChange += 1
+        }
+    }
+}

@@ -3,8 +3,6 @@ import Testing
 
 @testable import RecallCore
 
-/// Every secret below is fake. They are glued together from pieces at run time
-/// so that GitHub's secret scanner does not mistake this file for a leak.
 enum FakeSecrets {
     static let body36 = "Ab3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG5"
     static let gitHub = "gh" + "p_" + body36
@@ -112,12 +110,12 @@ func masksPasswordAssignments(input: String, expected: String) {
 }
 
 @Test(arguments: [
-    "order 4111 1111 1111 1112 shipped",  // fails Luhn
-    "I forgot my password again, so I reset it.",  // prose about passwords
-    "commit 3f2a9c1e5b7d4a6f8e0c2b4d6f8a0c2e4b6d8f0a",  // git SHA
-    "id 123e4567-e89b-12d3-a456-426614174000",  // UUID
-    "call +1 415-555-0123 today",  // phone number
-    "Meeting at 2026-11-28 14:30 in room 4",  // date and time
+    "order 4111 1111 1111 1112 shipped",
+    "I forgot my password again, so I reset it.",
+    "commit 3f2a9c1e5b7d4a6f8e0c2b4d6f8a0c2e4b6d8f0a",
+    "id 123e4567-e89b-12d3-a456-426614174000",
+    "call +1 415-555-0123 today",
+    "Meeting at 2026-11-28 14:30 in room 4",
     "The quick brown fox jumps over the lazy dog.",
 ])
 func leavesOrdinaryTextAlone(text: String) {
@@ -160,7 +158,6 @@ func leavesOrdinaryTextAlone(text: String) {
     let seconds = Date().timeIntervalSince(start)
 
     #expect(!result.contains("4111 1111"))
-    // Generous bound so a slow CI runner does not fail. Locally this takes well under 0.5 s.
     #expect(seconds < 2)
 }
 
@@ -168,5 +165,5 @@ func leavesOrdinaryTextAlone(text: String) {
     #expect(SecretChecks.isCardNumber("4111111111111111"))
     #expect(SecretChecks.isCardNumber("5555 5555 5555 4444"))
     #expect(!SecretChecks.isCardNumber("4111111111111112"))
-    #expect(!SecretChecks.isCardNumber("411111111111"))  // too short
+    #expect(!SecretChecks.isCardNumber("411111111111"))
 }

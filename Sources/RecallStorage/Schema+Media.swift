@@ -1,10 +1,4 @@
 extension Schema {
-    /// Schema version 3: the tables for audio, transcripts and the visual record.
-    ///
-    /// Times are seconds since 1970 (REAL), like `moments.timestamp`. File
-    /// paths are relative to the data folder, so moving the folder keeps
-    /// them valid. Every table has an index on its time columns, because
-    /// almost every query asks "what happened between these two times?".
     static let mediaTables = """
         -- One encrypted audio file per row. stream is 'mic' or 'system'.
         CREATE TABLE audio_segments (

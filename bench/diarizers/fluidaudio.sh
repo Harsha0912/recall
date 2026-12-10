@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# Find who spoke when in a WAV file with FluidAudio (CoreML on the Neural Engine).
-#
-# Usage: diarizers/fluidaudio.sh <mode> <input.wav> <output.rttm>
-#   mode: offline (pyannote segmentation, WeSpeaker embeddings, VBx
-#         clustering over the whole file) or streaming (the same models on
-#         10 second chunks, the way a live recorder would see audio)
-#
-# This reuses the FluidAudio command line tool that engines/fluidaudio.sh
-# builds, so the first run may take a few minutes to build it. FluidAudio
-# downloads the diarization models from the FluidInference repos on Hugging
-# Face (no account needed) into ~/Library/Application Support/FluidAudio,
-# because its "process" command has no option to put them elsewhere.
 set -euo pipefail
 
 mode="$1"

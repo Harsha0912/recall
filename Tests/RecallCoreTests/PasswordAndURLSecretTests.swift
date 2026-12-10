@@ -18,9 +18,6 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
     #expect(redactor.redact(input) == expected)
 }
 
-// Web pages turn `&nbsp;` into U+00A0, so it can be the gap before a secret.
-// Thin (U+202F) and wide (U+3000) spaces show up the same way, and copied
-// text can carry zero-width characters such as U+200B.
 private let fakeBearerToken = "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3"
 private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
     ("Password:\u{00A0}hunter2", "hunter2"),
@@ -99,13 +96,13 @@ func masksPasswordsInMoreFormats(input: String, expected: String) {
 }
 
 @Test(arguments: [
-    "bypass: true",  // pass alone needs an uppercase name like DB_PASS
+    "bypass: true",
     "compass=north",
     "first_pass: true",
-    "docker login --password-stdin",  // a flag, not a value
-    "usage: tool --password <password>",  // a placeholder
-    "tool --password -v",  // the next flag
-    "psql --no-password mydb",  // a switch with no value
+    "docker login --password-stdin",
+    "usage: tool --password <password>",
+    "tool --password -v",
+    "psql --no-password mydb",
     "ansible-playbook --ask-pass site.yml",
     "<passenger>Ada</passenger>",
 ])
@@ -155,7 +152,7 @@ func masksSecretsInURLQueries(parameter: String) {
         #"curl -u "admin:a\"b c" https://api.example.com"#,
         "curl -u [REDACTED:password] https://api.example.com"
     ),
-    (#"curl -u "admin:a\"b c"#, "curl -u [REDACTED:password]"),  // quote never closed
+    (#"curl -u "admin:a\"b c"#, "curl -u [REDACTED:password]"),
     (
         #"curl -u "ad\"min:secret" https://x.example"#,
         "curl -u [REDACTED:password] https://x.example"
@@ -183,10 +180,10 @@ func masksQuotedCommandPasswordsWithSpaces(input: String, expected: String) {
 }
 
 @Test(arguments: [
-    "mysql -h db -u root -p shop",  // -p alone asks for the password
-    "mysql -P 3306 -h db.local",  // capital P is the port
-    "tar -pcf backup.tar notes/",  // -p in another command
-    "curl https://x\nsudo -u admin:hunter2 id",  // -u on the next command
+    "mysql -h db -u root -p shop",
+    "mysql -P 3306 -h db.local",
+    "tar -pcf backup.tar notes/",
+    "curl https://x\nsudo -u admin:hunter2 id",
     "curl https://x\rsudo -u admin:hunter2 id",
     "curl https://x\u{2028}sudo -u admin:hunter2 id",
     "curl https://x\u{0085}sudo -u admin:hunter2 id",
@@ -214,10 +211,35 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
     #expect(redactor.redact(url) == url)
 }
 
-/// A long key that wrapped at the edge of a narrow terminal.
 @Test func masksAPIKeyThatWrapsOntoTheNextLine() {
     let key = FakeSecrets.openAI
     let splitAt = key.index(key.startIndex, offsetBy: 24)
     let text = "export KEY=\(key[..<splitAt])\n\(key[splitAt...])\nnext words"
     #expect(redactor.redact(text) == "export KEY=[REDACTED:api-key]\nnext words")
+}
+
+@Test func urlSecretsHiddenByEscapesAreMasked() {
+    let card = redactor.redactURL("https://www.google.com/search?q=4111+1111+1111+1111")
+    #expect(card.contains("[REDACTED:card]"))
+    #expect(!card.contains("1111"))
+    let password = redactor.redactURL("https://example.com/s?q=password%3A+hunter2secret")
+    #expect(password.contains("[REDACTED:password]"))
+    #expect(!password.contains("hunter2secret"))
+    let phrase = redactor.redactURL("https://x.com/login?pwd=my+secret+phrase")
+    #expect(!phrase.contains("secret"))
+}
+
+@Test func urlsWithoutSecretsKeepTheirEscapes() {
+    let url = "https://www.google.com/search?q=swift+actors%3F"
+    #expect(redactor.redactURL(url) == url)
+}
+
+@Test(arguments: [
+    "https://www.google.com/search?q=4111+1111+1111+1111&off=100%",
+    "https://www.google.com/search?q=4111+1111+1111+1111&x=%zz",
+    "https://www.google.com/search?q=4111+1111+1111+1111&x=%C3",
+    "https://www.google.com/search?q=4111%25201111%25201111%25201111",
+])
+func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
+    #expect(!redactor.redactURL(url).contains("1111"))
 }

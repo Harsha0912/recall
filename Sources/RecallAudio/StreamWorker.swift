@@ -1,0 +1,184 @@
+import Foundation
+import OSLog
+import RecallCore
+import RecallStorage
+
+actor StreamWorker {
+    let stream: AudioStream
+    let transcriber: ChunkTranscriber
+    let saver: TranscriptSaver
+    let storedAudio: (any StoredAudioReader)?
+    let relabeler: StretchRelabeler?
+    private let capacity: Int
+
+    var labels: SpeakerLabels
+    private var queue: [AudioChunk] = []
+    private var roomWaiters: [CheckedContinuation<Void, Never>] = []
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    private var isRunning = false
+    var stretch: SpeechStretch?
+    var needsCatchUp = true
+    var skippedSegments: Set<Int64> = []
+    var deferredSegments: Set<Int64> = []
+    var segmentInProgress: Int64?
+    let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "transcription")
+    var counts = TranscriptionCounts()
+
+    init(
+        stream: AudioStream,
+        transcriber: ChunkTranscriber,
+        saver: TranscriptSaver,
+        storedAudio: (any StoredAudioReader)?,
+        stretchDiarizer: (any Diarizer)?,
+        capacity: Int
+    ) {
+        self.stream = stream
+        self.transcriber = transcriber
+        self.saver = saver
+        self.storedAudio = storedAudio
+        self.relabeler = stretchDiarizer.map {
+            StretchRelabeler(diarizer: $0, stream: stream, database: saver.database)
+        }
+        self.capacity = max(1, capacity)
+        self.labels = SpeakerLabels(stream: stream)
+    }
+
+    var queuedCount: Int { queue.count }
+
+    func submit(_ chunk: AudioChunk) async {
+        while queue.count >= capacity {
+            if let id = chunk.audioSegmentID {
+                counts.deferred += 1
+                deferredSegments.insert(id)
+                needsCatchUp = true
+                return
+            }
+            await withCheckedContinuation { roomWaiters.append($0) }
+        }
+        queue.append(chunk)
+        startIfIdle()
+    }
+
+    func dropWaiting() -> [Int64] {
+        var dropped = Set(queue.compactMap(\.audioSegmentID)).union(deferredSegments)
+        if let segmentInProgress {
+            dropped.remove(segmentInProgress)
+        }
+        deferredSegments = []
+        skippedSegments.formUnion(dropped)
+        dropQueue()
+        return dropped.sorted()
+    }
+
+    func dropQueue() {
+        queue.removeAll()
+        let waiters = roomWaiters
+        roomWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    func waitUntilIdle() async {
+        guard isRunning else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
+    }
+
+    func startIfIdle() {
+        guard !isRunning else { return }
+        isRunning = true
+        Task { await run() }
+    }
+
+    private func run() async {
+        while true {
+            if !queue.isEmpty {
+                let chunk = queue.removeFirst()
+                if !roomWaiters.isEmpty {
+                    roomWaiters.removeFirst().resume()
+                }
+                segmentInProgress = chunk.audioSegmentID
+                await process(chunk)
+                segmentInProgress = nil
+            } else if needsCatchUp, storedAudio != nil {
+                needsCatchUp = await catchUpOneSegment()
+            } else {
+                break
+            }
+        }
+        isRunning = false
+        let waiters = idleWaiters
+        idleWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    private func process(_ chunk: AudioChunk) async {
+        guard chunk.sampleRate == AudioChunk.transcriptionSampleRate else {
+            record(failure: "a chunk came at \(chunk.sampleRate) Hz, not 16 kHz")
+            return
+        }
+        await extendStretch(with: chunk)
+        do {
+            if let id = chunk.audioSegmentID,
+                try saver.isTranscribed(
+                    audioSegmentID: id,
+                    from: chunk.startedAt,
+                    to: chunk.endedAt
+                )
+            {
+                return
+            }
+            try await transcribeAndSave(
+                chunk.samples,
+                startedAt: chunk.startedAt,
+                endedAt: chunk.endedAt,
+                audioSegmentID: chunk.audioSegmentID
+            )
+            counts.transcribed += 1
+            counts.lastError = nil
+        } catch TranscriptionError.noTextForSound {
+            if let id = chunk.audioSegmentID {
+                skippedSegments.insert(id)
+            }
+        } catch {
+            needsCatchUp = needsCatchUp || chunk.audioSegmentID != nil
+            record(failure: error.localizedDescription)
+        }
+    }
+
+    func transcribeAndSave(
+        _ samples: [Float],
+        startedAt: Date,
+        endedAt: Date,
+        audioSegmentID: Int64?
+    ) async throws {
+        let heard = try await transcriber.listen(to: samples)
+        let records = transcriber.records(
+            from: heard,
+            stream: stream,
+            startedAt: startedAt,
+            audioSegmentID: audioSegmentID,
+            labels: &labels
+        )
+        if records.isEmpty && AudioLevel.hasSound(samples) {
+            let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))
+            counts.emptyWithSound += 1
+            counts.lastError = error.localizedDescription
+            logger.error(
+                "\(self.stream.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+            throw error
+        }
+        try saver.save(
+            records,
+            stream: stream,
+            audioSegmentID: audioSegmentID,
+            startedAt: startedAt,
+            endedAt: endedAt
+        )
+    }
+
+    func record(failure: String) {
+        logger.error("\(self.stream.rawValue, privacy: .public): \(failure, privacy: .public)")
+        counts.failed += 1
+        counts.lastError = failure
+    }
+}

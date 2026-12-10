@@ -1,0 +1,172 @@
+import Foundation
+import RecallCore
+import RecallKit
+import Testing
+
+@testable import RecallApp
+
+private func buttons(_ entries: [MenuEntry]) -> [MenuButton] {
+    entries.compactMap {
+        if case .button(let button) = $0 { return button }
+        return nil
+    }
+}
+
+private func infoLines(_ entries: [MenuEntry]) -> [String] {
+    entries.compactMap {
+        if case .info(let text) = $0 { return text }
+        return nil
+    }
+}
+
+@Test func whileRecordingTheMenuOffersPauseAndTimedPauses() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.momentCount = 42
+    state.isDatabaseOpen = true
+    state.pauseHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+R")
+
+    let entries = MenuModel.entries(for: state)
+    let titles = buttons(entries).map(\.title)
+
+    #expect(infoLines(entries).contains("Recording"))
+    #expect(infoLines(entries).contains("42 moments saved"))
+    #expect(titles.contains("Pause recording"))
+    #expect(titles.contains("Pause for 15 minutes"))
+    #expect(titles.contains("Pause for 1 hour"))
+    #expect(!titles.contains("Resume recording"))
+    #expect(!titles.contains("Retry"))
+    let pause = buttons(entries).first { $0.action == .control(.pause) }
+    #expect(pause?.shortcut?.symbols == "⌃⌥⌘R")
+    let deletes = buttons(entries).filter {
+        if case .deleteLast = $0.action { return true }
+        return false
+    }
+    #expect(
+        deletes.map(\.title) == [
+            "Delete last 5 minutes…", "Delete last 15 minutes…", "Delete last 60 minutes…",
+        ]
+    )
+    #expect(deletes.allSatisfy { $0.isEnabled })
+    #expect(
+        titles.suffix(4) == [
+            "Request permissions…", "Open Accessibility Settings…", "Open data folder",
+            "Quit Recall",
+        ]
+    )
+}
+
+@Test func theMenuOpensTheSearchPage() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    #expect(search?.action == .openSearchPage)
+    #expect(search?.isEnabled == true)
+}
+
+@Test func withoutAnOpenDatabaseTheSearchItemIsOff() {
+    var state = MenuState()
+    state.openFailure = "recall.db was deleted or replaced while Recall was running"
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    #expect(search?.isEnabled == false)
+}
+
+@Test func whilePausedTheMenuOffersResumeOnly() {
+    var state = MenuState()
+    state.control.paused = true
+    let titles = buttons(MenuModel.entries(for: state)).map(\.title)
+    #expect(titles.contains("Resume recording"))
+    #expect(!titles.contains("Pause recording"))
+    #expect(!titles.contains("Pause for 15 minutes"))
+}
+
+@Test func switchesShowAsCheckmarks() {
+    var state = MenuState()
+    state.control = RecordingState(paused: false, callMode: true, visualRecordEnabled: false)
+    let all = buttons(MenuModel.entries(for: state))
+    #expect(all.first { $0.action == .control(.toggleCallMode) }?.isChecked == true)
+    #expect(all.first { $0.action == .control(.toggleVisualRecord) }?.isChecked == false)
+}
+
+@Test func deleteWaitsForTheDatabaseAndAFailureOffersRetry() {
+    var state = MenuState()
+    state.openFailure = "wrong key"
+    let entries = MenuModel.entries(for: state)
+    #expect(infoLines(entries).contains("Error: wrong key"))
+    #expect(buttons(entries).contains { $0.action == .retry })
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 4)
+}
+
+@Test func sourceLinesAppearAsGreyText() {
+    var state = MenuState()
+    state.sourceLines = ["Screen text: recording, 3 moments", "Audio: not built yet"]
+    let lines = infoLines(MenuModel.entries(for: state))
+    #expect(lines.contains("Screen text: recording, 3 moments"))
+    #expect(lines.contains("Audio: not built yet"))
+}
+
+@Test func thePhaseFollowsAFixedPriority() {
+    var state = MenuState()
+    #expect(state.phase == .starting)
+    state.lastTick = .needsPermission
+    #expect(state.phase == .needsPermission)
+    state.isAway = true
+    #expect(state.phase == .away)
+    state.control.paused = true
+    #expect(state.phase == .paused(until: nil))
+    state.openFailure = "boom"
+    #expect(state.phase == .error("boom"))
+}
+
+@Test func lockedAndPausedReportAsPausedInTheStatusFile() {
+    var state = MenuState()
+    state.isAway = true
+    #expect(state.appStatus.state == .paused)
+    #expect(state.appStatus.message == "screen locked")
+    state.isAway = false
+    state.lastTick = .failed("disk full")
+    #expect(state.appStatus.state == .error)
+    #expect(state.appStatus.message == "disk full")
+}
+
+@Test func startAtLoginSitsAbovePermissions() throws {
+    let entries = MenuModel.entries(for: MenuState())
+    let login = try #require(entries.firstIndex(of: .loginItem))
+    guard case .button(let next) = entries[login + 1] else {
+        Issue.record("expected a button after Start at login")
+        return
+    }
+    #expect(next.action == .requestPermissions)
+}
+
+@Test func theMenuOffersToConnectClaude() {
+    let connect = buttons(MenuModel.entries(for: MenuState())).first {
+        $0.title == "Connect to Claude…"
+    }
+    #expect(connect?.action == .connectClaude)
+}
+
+@Test func theClaudeCommandUsesTheRecallInsideTheApp() {
+    let setup = ClaudeSetup(
+        recall: URL(fileURLWithPath: "/Users/a b/Applications/Recall.app/Contents/MacOS/recall"),
+        dataDirectory: RecallConfig.defaultDataDirectory
+    )
+    #expect(
+        setup.command
+            == "claude mcp add --scope user recall -- "
+            + "'/Users/a b/Applications/Recall.app/Contents/MacOS/recall' mcp"
+    )
+}
+
+@Test func theClaudeCommandPassesAnOtherDataFolder() {
+    let setup = ClaudeSetup(
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        dataDirectory: URL(fileURLWithPath: "/Volumes/it's mine/Recall")
+    )
+    #expect(
+        setup.command
+            == "claude mcp add --scope user recall "
+            + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
+            + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
+    )
+}

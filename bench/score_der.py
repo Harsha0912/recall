@@ -45,8 +45,6 @@ def load_rttm(path: Path) -> Annotation:
 def score(reference: Annotation, hypothesis: Annotation, skip_overlap: bool) -> dict:
     """Return DER and its three parts, each as a share of scored speech time."""
     metric = DiarizationErrorRate(collar=COLLAR_SECONDS, skip_overlap=skip_overlap)
-    # Score from the start of the clip to the last turn in either file.
-    # Saying so up front keeps pyannote from guessing and printing a warning.
     end = max(reference.get_timeline().extent().end, hypothesis.get_timeline().extent().end)
     scored_region = Timeline([Segment(0, end)])
     detail = metric(reference, hypothesis, uem=scored_region, detailed=True)

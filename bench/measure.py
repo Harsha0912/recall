@@ -39,8 +39,6 @@ from pathlib import Path
 
 import psutil
 
-# Five samples per second is enough to catch peaks without the watcher itself
-# using noticeable CPU.
 SAMPLE_SECONDS = 0.2
 
 
@@ -134,7 +132,6 @@ def measure(command: list[str]) -> dict:
         time.sleep(SAMPLE_SECONDS)
 
     wall = time.monotonic() - start
-    # The very first sample is always 0 (see `sample`), so leave it out.
     useful = cpu_samples[1:] or [0.0]
     return {
         "command": command,

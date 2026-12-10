@@ -84,3 +84,21 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
         #expect(error.description.contains("config.json"))
     }
 }
+
+@Test func configShowCoversEveryArea() throws {
+    var config = RecallConfig()
+    config.server = ServerSettings(enabled: true, port: 4040)
+    config.audio = AudioSettings(multilingual: true)
+    config.hotKeys = HotKeySettings(callMode: "")
+
+    let lines = ConfigSummary.lines(config: config, hardware: .light)
+
+    #expect(
+        lines.contains {
+            $0.hasPrefix("Transcription: Parakeet v3") && $0.hasSuffix("no (live names only)")
+        }
+    )
+    #expect(lines.contains("Server:        on at 127.0.0.1:4040, browser origins allowed: none"))
+    #expect(lines.contains("Hot keys:      pause ctrl+opt+cmd+R, call mode off"))
+    #expect(lines.contains { $0.hasPrefix("Visual record: on, scale 0.5") })
+}

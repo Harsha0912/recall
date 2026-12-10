@@ -1,13 +1,5 @@
 import Foundation
 
-/// Masks secrets in captured text before it reaches the database.
-///
-/// Card numbers, API keys, private keys and passwords should never be saved,
-/// even encrypted. Redacting before storage means a leaked database or a bad
-/// search result cannot expose them.
-///
-/// Rules run in order. Earlier rules cover bigger things, such as a whole
-/// private key, so later rules do not mask pieces of it first.
 public struct Redactor: Sendable {
     public let rules: [RedactionRule]
 
@@ -15,16 +7,49 @@ public struct Redactor: Sendable {
         self.rules = rules
     }
 
-    /// Returns `text` with every secret replaced by a mask such as `[REDACTED:card]`.
-    ///
-    /// Running it twice gives the same result as running it once, because no
-    /// rule matches a mask.
     public func redact(_ text: String) -> String {
         var result = text
         for rule in rules {
             result = apply(rule, to: result)
         }
         return result
+    }
+
+    public func redactURL(_ url: String) -> String {
+        let escaped = redact(url)
+        var current = escaped
+        var masked = false
+        for _ in 0..<3 {
+            let decoded = Self.decodingEscapes(current)
+            guard decoded != current else { break }
+            current = redact(decoded)
+            masked = masked || current != decoded
+        }
+        return masked ? current : escaped
+    }
+
+    static func decodingEscapes(_ text: String) -> String {
+        let input = Array(text.utf8)
+        var output: [UInt8] = []
+        output.reserveCapacity(input.count)
+        var index = 0
+        while index < input.count {
+            let byte = input[index]
+            if byte == UInt8(ascii: "%"), index + 2 < input.count,
+                let high = hexValue(input[index + 1]), let low = hexValue(input[index + 2])
+            {
+                output.append(high << 4 | low)
+                index += 3
+            } else {
+                output.append(byte == UInt8(ascii: "+") ? UInt8(ascii: " ") : byte)
+                index += 1
+            }
+        }
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        UInt8(String(UnicodeScalar(byte)), radix: 16)
     }
 
     private func apply(_ rule: RedactionRule, to text: String) -> String {
@@ -34,7 +59,6 @@ public struct Redactor: Sendable {
             range: NSRange(location: 0, length: original.length)
         )
         let output = NSMutableString(string: original)
-        // Replace from the end backwards so earlier ranges stay valid.
         for match in matches.reversed() {
             let range = match.range(at: rule.secretGroup)
             guard range.location != NSNotFound else { continue }

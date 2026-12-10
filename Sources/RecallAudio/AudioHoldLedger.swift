@@ -1,0 +1,155 @@
+import Foundation
+
+public enum AudioDrop: String, CaseIterable, Comparable, Sendable {
+    case guardPlaying = "guard playing"
+    case listChange = "list change"
+    case readFailed = "read failed"
+    case pulse = "pulse"
+    case windowEvent = "window event"
+    case surveyLoud = "survey loud"
+    case surveyFailed = "survey failed"
+    case silenced = "silenced by a rule"
+    case settling = "filter settling"
+    case holdFull = "hold full"
+    case away = "away"
+    case stopped = "stopped"
+
+    public static func < (lhs: AudioDrop, rhs: AudioDrop) -> Bool {
+        allCases.firstIndex(of: lhs) ?? 0 < allCases.firstIndex(of: rhs) ?? 0
+    }
+}
+
+struct AudioTally: Equatable, Sendable {
+    var received: TimeInterval = 0
+    var released: TimeInterval = 0
+    var drops: [AudioDrop: TimeInterval] = [:]
+
+    var dropped: TimeInterval { drops.values.reduce(0, +) }
+
+    mutating func add(_ other: AudioTally) {
+        received += other.received
+        released += other.released
+        drops.merge(other.drops, uniquingKeysWith: +)
+    }
+
+    var mainDrop: AudioDrop? {
+        drops.filter { $0.value > 0 }.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+    }
+
+    static func seconds(_ value: TimeInterval) -> String {
+        String(format: "%.1f s", value)
+    }
+
+    static func dropList(_ drops: [AudioDrop: TimeInterval]) -> String {
+        drops.keys.sorted().compactMap { reason in
+            drops[reason].flatMap { $0 > 0 ? "\(reason.rawValue) \(seconds($0))" : nil }
+        }
+        .joined(separator: ", ")
+    }
+
+    func summary(held: TimeInterval?) -> String {
+        var parts = ["\(Self.seconds(received)) received"]
+        if let held { parts.append("\(Self.seconds(held)) held") }
+        parts.append("\(Self.seconds(released)) released")
+        let list = Self.dropList(drops)
+        parts.append(list.isEmpty ? "none dropped" : "\(Self.seconds(dropped)) dropped (\(list))")
+        return parts.joined(separator: ", ")
+    }
+}
+
+final class AudioHoldLedger: @unchecked Sendable {
+    static let logInterval: Duration = .seconds(1)
+    static let recentWindow: Duration = .seconds(30)
+
+    private let lock = NSLock()
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let write: @Sendable (String) -> Void
+    private var total = AudioTally()
+    private var pending = AudioTally()
+    private var recent: [(at: ContinuousClock.Instant, tally: AudioTally)] = []
+    private var startedAt: ContinuousClock.Instant?
+    private var lastLog: ContinuousClock.Instant?
+
+    init(
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        write: @escaping @Sendable (String) -> Void = { line in
+            AudioLog.logger.log("\(line, privacy: .public)")
+        }
+    ) {
+        self.now = now
+        self.write = write
+    }
+
+    var snapshot: AudioTally { lock.withLock { total } }
+
+    func restart() {
+        let time = now()
+        lock.withLock {
+            total = AudioTally()
+            pending = AudioTally()
+            recent = []
+            startedAt = time
+            lastLog = nil
+        }
+    }
+
+    func received(_ seconds: TimeInterval) {
+        guard seconds > 0 else { return }
+        var tally = AudioTally()
+        tally.received = seconds
+        add(tally)
+    }
+
+    func released(_ seconds: TimeInterval) {
+        guard seconds > 0 else { return }
+        var tally = AudioTally()
+        tally.released = seconds
+        add(tally)
+    }
+
+    func dropped(_ reason: AudioDrop, _ seconds: TimeInterval) {
+        dropped([reason: seconds])
+    }
+
+    func dropped(_ drops: [AudioDrop: TimeInterval]) {
+        let kept = drops.filter { $0.value > 0 }
+        guard !kept.isEmpty else { return }
+        var tally = AudioTally()
+        tally.drops = kept
+        add(tally)
+    }
+
+    func savingNothing() -> String? {
+        let time = now()
+        return lock.withLock {
+            guard let startedAt, time - startedAt >= Self.recentWindow else { return nil }
+            var window = AudioTally()
+            for entry in recent where time - entry.at <= Self.recentWindow {
+                window.add(entry.tally)
+            }
+            guard window.released == 0 else { return nil }
+            guard window.received > 0 else { return "no system audio arrived" }
+            guard let main = window.mainDrop else { return "nothing released yet" }
+            return "mostly \(main.rawValue)"
+        }
+    }
+
+    private func add(_ tally: AudioTally) {
+        let time = now()
+        let line: String? = lock.withLock {
+            total.add(tally)
+            pending.add(tally)
+            if let last = recent.last, time - last.at < .seconds(1) {
+                recent[recent.count - 1].tally.add(tally)
+            } else {
+                recent.append((time, tally))
+                recent.removeAll { time - $0.at > Self.recentWindow + .seconds(1) }
+            }
+            if let lastLog, time - lastLog < Self.logInterval { return nil }
+            lastLog = time
+            defer { pending = AudioTally() }
+            return "system audio hold: " + pending.summary(held: nil)
+        }
+        if let line { write(line) }
+    }
+}

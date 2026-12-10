@@ -4,7 +4,6 @@ import Testing
 
 private let redactor = Redactor()
 
-/// Key types the private key rule covers but no other test names.
 @Test(arguments: ["OPENSSH", "EC"])
 func masksOtherPrivateKeyTypes(type: String) {
     let block = [
@@ -16,7 +15,6 @@ func masksOtherPrivateKeyTypes(type: String) {
     #expect(result == "before\n[REDACTED:private-key]\nafter")
 }
 
-/// A parameter can follow `;` (matrix parameters) or `#` (an OAuth fragment).
 @Test(arguments: [
     ("#access_token=", "token"),
     (";token=", "token"),
@@ -36,6 +34,6 @@ func masksCurlLongUserFlag(flag: String) {
 
 @Test func looksRandomNeedsLettersDigitsAndVariety() {
     #expect(SecretChecks.looksRandom(FakeSecrets.body36))
-    #expect(!SecretChecks.looksRandom("abcdefghijklmnopqrstuvwxyz"))  // no digit
-    #expect(!SecretChecks.looksRandom("password1password1password1"))  // too repetitive
+    #expect(!SecretChecks.looksRandom("abcdefghijklmnopqrstuvwxyz"))
+    #expect(!SecretChecks.looksRandom("password1password1password1"))
 }

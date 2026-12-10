@@ -45,10 +45,6 @@ ANNOTATIONS_URL = (
 )
 LIBRISPEECH_URL = "https://www.openslr.org/resources/12/test-clean.tar.gz"
 
-# Fixed AMI windows: (meeting, start second, length in seconds). Fixed numbers
-# make every run score against exactly the same audio. We skip the first two
-# minutes, which are mostly people settling in. The 10 second clip is only for
-# the warm-up run that downloads and compiles each model before timing starts.
 CLIPS = {
     "ami_10min": ("ES2004a", 120.0, 600.0),
     "ami_60s": ("ES2004a", 120.0, 60.0),
@@ -56,14 +52,11 @@ CLIPS = {
     "ami_dev_10min": ("ES2002a", 120.0, 600.0),
 }
 
-# The LibriSpeech clip: these speakers' utterances in file order, stopping
-# before the total would pass this length, with a short pause between them.
 LIBRISPEECH_CLIP = "librispeech_10min"
 LIBRISPEECH_SPEAKERS = 2
 LIBRISPEECH_SECONDS = 600.0
 LIBRISPEECH_PAUSE_SECONDS = 0.3
 
-# AMI writes XML ids with this namespace prefix ("nite:id").
 NITE = "{http://nite.sourceforge.net/}"
 
 BENCH_DIR = Path(__file__).resolve().parent
@@ -80,16 +73,12 @@ def download(url: str, target: Path) -> None:
         return
     print(f"downloading {url}")
     partial = target.with_suffix(target.suffix + ".part")
-    # The AMI server sometimes answers "403 Forbidden" for a few seconds and
-    # then works again, so curl retries on every error, not only server errors.
-    # "--continue-at -" resumes a half-finished download instead of restarting.
     subprocess.run(
         ["curl", "--fail", "--location", "--continue-at", "-",
          "--retry", "20", "--retry-all-errors", "--retry-delay", "3",
          "--output", str(partial), url],
         check=True,
     )
-    # Rename only after the download finished, so a half file never looks done.
     partial.rename(target)
 
 
@@ -118,7 +107,6 @@ def load_words(zip_path: Path, meeting: str) -> list[tuple[float, float, str, st
                 start = float(element.get("starttime"))
                 end = float(element.get("endtime"))
                 words.append((start, end, speaker, text))
-    # Sort by start time only, so words that start together keep speaker order.
     words.sort(key=lambda word: word[0])
     return words
 
@@ -229,7 +217,6 @@ def write_librispeech_clip(tar_path: Path) -> None:
     """Join LibriSpeech utterances into one clip with its reference text."""
     with tarfile.open(tar_path) as archive:
         members = {member.name: member for member in archive.getmembers() if member.isfile()}
-        # Paths look like LibriSpeech/test-clean/<speaker>/<chapter>/<file>.
         speakers = sorted({name.split("/")[2] for name in members if name.count("/") == 4})
         chosen = speakers[:LIBRISPEECH_SPEAKERS]
         transcripts = {}

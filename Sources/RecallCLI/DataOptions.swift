@@ -2,7 +2,6 @@ import ArgumentParser
 import Foundation
 import RecallKit
 
-/// The `--data-dir` option, shared by every command that reads the database.
 struct DataOptions: ParsableArguments {
     @Option(
         help: ArgumentHelp(

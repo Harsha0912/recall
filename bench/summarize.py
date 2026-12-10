@@ -34,7 +34,6 @@ from pathlib import Path
 from conditions import describe
 
 TIMING_KEYS = ("wall_seconds", "cpu_avg_pct", "cpu_peak_pct", "rss_peak_mb", "footprint_peak_mb")
-# The short clip is the first 60 seconds of the 10 minute clip.
 SHORT_CLIP_SECONDS = 60.0
 
 
@@ -83,7 +82,6 @@ def timing_summary(engine_dir: Path, clip_seconds: float, output_glob: str) -> d
     summary["timed_runs"] = len(runs)
     summary["all_runs_ok"] = all(run["exit_code"] == 0 for run in runs)
     summary["wall_seconds_each_run"] = [run["wall_seconds"] for run in runs]
-    # Real-time factor: 0.05 means 10 minutes of audio took 30 seconds.
     summary["rtf"] = round(summary["wall_seconds"] / clip_seconds, 4)
 
     outputs = {path.read_text() for path in engine_dir.glob(output_glob)}
@@ -217,7 +215,6 @@ def main() -> None:
         "clips": clips,
         "chunked": chunked,
     }
-    # The summary files sit next to the asr folder: results/asr.json.
     results_dir = args.asr_dir.parent
     (results_dir / "asr.json").write_text(json.dumps(summary, indent=2) + "\n")
 

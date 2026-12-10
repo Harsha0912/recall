@@ -1,0 +1,207 @@
+import Foundation
+import RecallCore
+
+actor StreamRecorder {
+    enum Phase: Equatable {
+        case off
+        case recording
+        case needsPermission(String)
+        case waiting(String)
+    }
+
+    nonisolated let stream: AudioStream
+    private let input: any AudioInput
+    private let saver: AudioSegmentSaver
+    private let timing: RetryTiming
+    private var chunker: AudioChunker
+    private var queue: ChunkQueue?
+
+    private(set) var phase = Phase.off
+    private(set) var savedCount = 0
+    private var lastSaveError: String?
+    private var wanted = false
+    private var running = false
+    private var busy = false
+    private var session = 0
+    private var runningSince = Date.distantPast
+    private var discardedUntil = Date.distantPast
+    private var failuresInARow = 0
+    private var samplesIn: AsyncStream<AudioSamples>.Continuation?
+    private var drainTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+
+    init(
+        input: any AudioInput,
+        saver: AudioSegmentSaver,
+        chunker: AudioChunker,
+        timing: RetryTiming
+    ) {
+        self.stream = chunker.stream
+        self.input = input
+        self.saver = saver
+        self.chunker = chunker
+        self.timing = timing
+    }
+
+    func turnOn(sendingTo queue: ChunkQueue) async {
+        self.queue = queue
+        wanted = true
+        guard !running, !busy, retryTask == nil else { return }
+        await tryStart()
+    }
+
+    func turnOff(keepingOpenChunk keep: Bool) async {
+        wanted = false
+        retryTask?.cancel()
+        retryTask = nil
+        await stopInput(keepingOpenChunk: keep)
+        if wanted {
+            await tryStart()
+        } else {
+            phase = .off
+        }
+    }
+
+    var isHoldingAudio: Bool { chunker.isHoldingAudio }
+
+    func discardOpenChunk() {
+        chunker.discard()
+        input.discardHeld()
+        discardedUntil = Date()
+    }
+
+    func statusDetails() -> [String] {
+        guard case .recording = phase else { return [] }
+        return input.statusDetails()
+    }
+
+    func status() -> String {
+        let text: String
+        switch phase {
+        case .off: text = "off"
+        case .recording:
+            let note = input.statusNote()
+            if let reason = input.savingNothing() {
+                text =
+                    "saving nothing ("
+                    + ([reason] + [note].compactMap { $0 }).joined(separator: "; ") + ")"
+            } else {
+                text = note.map { "recording (\($0))" } ?? "recording"
+            }
+        case .needsPermission(let name): text = "needs \(name) permission"
+        case .waiting(let reason): text = "waiting to retry (\(reason))"
+        }
+        guard let lastSaveError else { return text }
+        return "\(text), last save failed: \(lastSaveError)"
+    }
+
+    private func tryStart() async {
+        retryTask = nil
+        guard wanted, !running, !busy else { return }
+        if case .missing(let name) = input.permission() {
+            phase = .needsPermission(name)
+            scheduleRetry(after: timing.permissionCheck)
+            return
+        }
+        busy = true
+        defer { busy = false }
+        session += 1
+        let current = session
+        let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
+        do {
+            try await input.start(
+                onSamples: { continuation.yield($0) },
+                onStop: { [weak self] reason in
+                    Task { await self?.inputStopped(reason, session: current) }
+                }
+            )
+        } catch {
+            continuation.finish()
+            failuresInARow += 1
+            phase = .waiting("\(error)")
+            scheduleRetry(after: timing.delay(afterFailures: failuresInARow))
+            return
+        }
+        guard wanted else {
+            await input.stop()
+            continuation.finish()
+            return
+        }
+        running = true
+        runningSince = Date()
+        samplesIn = continuation
+        phase = .recording
+        drainTask = Task { await self.drain(pieces, session: current) }
+    }
+
+    private func stopInput(keepingOpenChunk keep: Bool) async {
+        guard running, !busy else { return }
+        busy = true
+        defer { busy = false }
+        running = false
+        await input.stop()
+        samplesIn?.finish()
+        samplesIn = nil
+        let drain = drainTask
+        drainTask = nil
+        if keep {
+            await drain?.value
+            if let chunk = chunker.finish() {
+                save(chunk)
+            }
+        } else {
+            session += 1
+            drain?.cancel()
+            chunker.discard()
+        }
+    }
+
+    private func inputStopped(_ reason: String, session stopped: Int) async {
+        guard stopped == session, running else { return }
+        await stopInput(keepingOpenChunk: true)
+        failuresInARow += 1
+        phase = .waiting(reason)
+        scheduleRetry(
+            after: failuresInARow == 1
+                ? timing.afterInterruption : timing.delay(afterFailures: failuresInARow)
+        )
+    }
+
+    private func scheduleRetry(after delay: TimeInterval) {
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self?.tryStart()
+        }
+    }
+
+    private func drain(_ pieces: AsyncStream<AudioSamples>, session drained: Int) async {
+        for await piece in pieces {
+            guard drained == session else { return }
+            guard piece.startedAt >= discardedUntil else { continue }
+            if failuresInARow > 0, Date().timeIntervalSince(runningSince) > 30 {
+                failuresInARow = 0
+            }
+            for chunk in chunker.append(piece.samples, startingAt: piece.startedAt) {
+                save(chunk)
+            }
+        }
+    }
+
+    private func save(_ chunk: AudioChunk) {
+        do {
+            let segment = try saver.save(chunk)
+            savedCount += 1
+            lastSaveError = nil
+            var saved = chunk
+            saved.audioSegmentID = segment.id
+            queue?.send(saved)
+        } catch {
+            lastSaveError = "\(error)"
+            AudioLog.logger.error(
+                "could not save audio: \(String(describing: error), privacy: .public)"
+            )
+        }
+    }
+}

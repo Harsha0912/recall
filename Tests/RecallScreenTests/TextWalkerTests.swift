@@ -65,7 +65,6 @@ private let roomyLimits = TextWalkLimits(
 @Test func stopsAtMaxDepth() {
     var limits = roomyLimits
     limits.maxDepth = 2
-    // Depth 0 is the root group, so text at depth 3 is too deep.
     let window = FakeNode.group([
         .text("level 1"),
         .group([.text("level 2"), .group([.text("level 3")])]),
@@ -77,14 +76,12 @@ private let roomyLimits = TextWalkLimits(
     var limits = roomyLimits
     limits.maxNodes = 3
     let window = FakeNode.group((1...10).map { .text("line \($0)") })
-    // The root group counts as one node, leaving room for two text nodes.
     #expect(TextWalker(limits: limits).collectText(from: window) == "line 1\nline 2")
 }
 
 @Test func stopsAtMaxCharactersAndDropsAPartialWord() {
     var limits = roomyLimits
     limits.maxCharacters = 8
-    // "fghij" does not fit and has no space to cut at, so none of it is kept.
     let window = FakeNode.group([.text("abcde"), .text("fghij"), .text("klmno")])
     #expect(TextWalker(limits: limits).collectText(from: window) == "abcde")
 }
@@ -93,16 +90,12 @@ private let roomyLimits = TextWalkLimits(
     var limits = roomyLimits
     limits.maxCharacters = 22
     let window = FakeNode.group([.text("Card 4111 1111 1111 1111")])
-    // A plain cut at 22 characters would leave 14 digits, and a cut at the last
-    // space would leave 12. Neither is a card the redactor can catch, so the
-    // walker drops the whole digit run.
     #expect(TextWalker(limits: limits).collectText(from: window) == "Card")
 }
 
 @Test func dropsACardSplitAcrossLinesAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 18
-    // A checkout form with one box per line. The last box does not fit.
     let window = FakeNode.group([
         .text("Card"), .text("4111"), .text("1112"), .text("1113"), .text("1114"),
     ])
@@ -112,8 +105,6 @@ private let roomyLimits = TextWalkLimits(
 @Test func keepsAPrivateKeyEndMarkerAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 36
-    // The END line fills the cap exactly. Its "-----" must stay, or the private
-    // key rule no longer matches and the key body above it is stored.
     let window = FakeNode.group([.text("AbC9xyz"), .text("-----END RSA PRIVATE KEY-----")])
     let text = TextWalker(limits: limits).collectText(from: window)
     #expect(text == "AbC9xyz\n-----END RSA PRIVATE KEY-----")
@@ -123,7 +114,6 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
 
 @Test func dropsAKeyWhoseEndLineTheCapCutShort() {
     var limits = roomyLimits
-    // Leaves room for "-----END RSA PRIVATE KEY-----" only up to "PRIVATE".
     limits.maxCharacters = 8 + 64 + 8 + 24
     let window = FakeNode.group([
         .text("Key file"), .text(keyLine), .text("AbC9xyz="),
@@ -167,8 +157,6 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
 
 @Test func dropsAKeysShortLastLineAboveACutEndLine() {
     var limits = roomyLimits
-    // Only the key's short last line is in view, and the cap cuts the END
-    // line after "PRIVATE".
     limits.maxCharacters = 8 + 8 + 24
     let window = FakeNode.group([
         .text("Key file"), .text("AbC9xyz="), .text("-----END RSA PRIVATE KEY-----"),
@@ -182,8 +170,6 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
         "tls:", "  key: |", "    \(keyLine)", "    AbC9xyz=",
         "    -----END RSA PRIVATE KEY-----",
     ].joined(separator: "\n")
-    // Leaves room up to "    -----END RSA PRIVATE KEY", so the cut lands
-    // after "PRIVATE".
     limits.maxCharacters = yaml.count - 5
     let window = FakeNode.group([FakeNode(role: "AXTextArea", value: yaml)])
     #expect(TextWalker(limits: limits).collectText(from: window) == "tls:\n  key: |")
@@ -193,8 +179,6 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     var limits = roomyLimits
     let reply = ["> \(keyLine)", "> AbC9xyz=", "> -----END RSA PRIVATE KEY-----"]
         .joined(separator: "\n")
-    // Leaves room up to "> -----END RSA PRIVATE KEY", so the cut lands after
-    // "PRIVATE".
     limits.maxCharacters = 10 + reply.count - 5
     let window = FakeNode.group([
         .text("Bob wrote:"), FakeNode(role: "AXTextArea", value: reply),
@@ -206,7 +190,6 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     var limits = roomyLimits
     let reply = ["> \(keyLine)", "> AbC9xyz=", "> -----END RSA PRIVATE KEY-----"]
         .joined(separator: "\n")
-    // The cut keeps the END line's "> " marker and nothing after it.
     limits.maxCharacters = 10 + 80
     let window = FakeNode.group([
         .text("Bob wrote:"), FakeNode(role: "AXTextArea", value: reply),
@@ -228,7 +211,6 @@ func dropsAListMarkedKeyBodyWhenTheCapLeavesOutTheEndLine(marker: String) {
 @Test(arguments: ["- ", "* ", "+ ", "1. ", "> * "])
 func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
     var limits = roomyLimits
-    // The cut keeps the END line's marker and nothing after it.
     limits.maxCharacters = 5 + marker.count + 64 + marker.count + 64 + marker.count
     let window = FakeNode.group([
         .text("Keys:"), .text("\(marker)\(keyLine)"), .text("\(marker)\(keyLine.lowercased())"),
@@ -260,7 +242,6 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
 @Test func keepsAShortQuotedLineAboveABareQuoteMarkerAtTheCap() {
     var limits = roomyLimits
     let reply = ["> Hi,", "> Sure", "> thanks", "> Bob Smith"].joined(separator: "\n")
-    // The cut keeps the last line's "> " marker and nothing after it.
     limits.maxCharacters = 10 + 24
     let window = FakeNode.group([
         .text("Bob wrote:"), FakeNode(role: "AXTextArea", value: reply),
@@ -272,8 +253,6 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
 @Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 25
-    // The cut lands right after the key. Stripping its last digits would leave
-    // too few characters for the AWS key rule to match.
     let window = FakeNode.group([.text("aws AKIAZ5ABCDEFGH123456 next")])
     let text = TextWalker(limits: limits).collectText(from: window)
     #expect(text == "aws AKIAZ5ABCDEFGH123456")
@@ -295,8 +274,6 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
 @Test func dropsACardGluedToALabelAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 20
-    // The first line fills the cap, so the last group on the next line is left
-    // out. The 12 digits glued to "Card:" are too few for the redactor.
     let window = FakeNode.group([.text("Card:4111-1111-1111-"), .text("1111")])
     #expect(TextWalker(limits: limits).collectText(from: window) == "Card:")
 }
@@ -325,7 +302,6 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
     var limits = roomyLimits
     limits.maxCharacters = 20
     for label in ["Card=", "Card/"] {
-        // The first line fills the cap, so the last group is left out.
         let window = FakeNode.group([.text("\(label)4111-1111-1111-"), .text("1111")])
         #expect(TextWalker(limits: limits).collectText(from: window) == "")
     }
@@ -358,15 +334,12 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
     var limits = roomyLimits
     limits.maxCharacters = 10
     let window = FakeNode.group([.text("abcde"), .text("fghij"), .text("klmno")])
-    // 5 + 5 characters fill the cap exactly, so "fghij" is kept whole.
     #expect(TextWalker(limits: limits).collectText(from: window) == "abcde\nfghij")
 }
 
 @Test func dropsACardThatExactlyFillsTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 16
-    // The first four boxes fill the cap exactly. The last box is left out, so
-    // the 12 digits kept would slip past the redactor.
     let window = FakeNode.group([
         .text("Card"), .text("4111"), .text("1112"), .text("1113"), .text("1114"),
     ])
@@ -383,14 +356,11 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
 @Test func stopsWhenTimeRunsOut() {
     var limits = roomyLimits
     limits.maxDuration = .milliseconds(35)
-    // The clock moves 10 ms on every read. The walker reads it once to set the
-    // deadline and once per node, so it has time for the root and two lines.
     let walker = TextWalker(limits: limits, now: FakeClock().tick)
     let window = FakeNode.group((1...10).map { .text("line \($0)") })
     #expect(walker.collectText(from: window) == "line 1\nline 2")
 }
 
-/// A clock that moves forward 10 milliseconds every time it is read.
 private final class FakeClock {
     private var current = ContinuousClock.now
 
@@ -398,4 +368,15 @@ private final class FakeClock {
         current += .milliseconds(10)
         return current
     }
+}
+
+@Test func readsEachRoleOnceBecauseEveryReadIsACallIntoTheApp() {
+    let heading = FakeNode(role: "AXHeading", title: "Inbox")
+    let text = FakeNode.text("Lunch on Friday?")
+    let field = FakeNode(role: "AXTextField", value: "Sounds good")
+    let window = FakeNode.group([heading, text, field])
+
+    _ = TextWalker(limits: roomyLimits).collectText(from: window)
+
+    #expect([window, heading, text, field].map(\.roleReads) == [1, 1, 1, 1])
 }

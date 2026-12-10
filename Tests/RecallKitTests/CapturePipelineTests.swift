@@ -5,8 +5,6 @@ import RecallScreen
 import RecallStorage
 import Testing
 
-/// Hands out snapshots from a list, one per call, like a screen that changes
-/// on cue. Returns nil once the list runs out.
 final class FakeSnapshotProvider: ScreenSnapshotProvider {
     private var snapshots: [ScreenSnapshot]
 
@@ -37,9 +35,6 @@ func makeSnapshot(
     )
 }
 
-/// A pipeline over a fresh encrypted database in a temp folder, plus that
-/// database so a test can look inside. The key lives in memory, so tests
-/// never touch the Keychain.
 func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, MomentStore) {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")
@@ -162,10 +157,15 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, Mom
     #expect(try store.count() == 0)
 }
 
-/// Beta, nightly and less common browsers, and web apps that browsers make,
-/// must count as browsers too.
-/// Otherwise a page whose address we cannot read, such as a bank, is saved
-/// as if it came from a plain app.
+@Test func aDetectedBrowserThatIsNotListedSavesNothingWithoutAnAddress() throws {
+    var page = makeSnapshot("", app: "Fork", bundleID: "com.example.fork", title: "Statement")
+    page.isBrowser = true
+    let (pipeline, store) = try makePipeline([page])
+
+    #expect(try pipeline.captureOnce() == .excluded(.browserURLUnavailable))
+    #expect(try store.count() == 0)
+}
+
 @Test(arguments: [
     "com.google.Chrome.beta",
     "com.google.Chrome.dev",

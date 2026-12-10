@@ -1,0 +1,89 @@
+import Foundation
+import Network
+
+final class HTTPConnection: @unchecked Sendable {
+    private let connection: NWConnection
+    private let timeouts: HTTPTimeouts
+    private let handler: HTTPListener.Handler
+    private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server.connection")
+    private var buffer = Data()
+    private var finished = false
+    private var deadline: DispatchWorkItem?
+
+    init(
+        connection: NWConnection,
+        timeouts: HTTPTimeouts,
+        handler: @escaping HTTPListener.Handler
+    ) {
+        self.connection = connection
+        self.timeouts = timeouts
+        self.handler = handler
+    }
+
+    func start() {
+        connection.start(queue: queue)
+        startDeadline(after: timeouts.read) {
+            .error(APIError(status: 408, code: "timeout", message: "Request timed out."))
+        }
+        receive()
+    }
+
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
+            [self] data, _, isComplete, error in
+            if let data {
+                buffer.append(data)
+            }
+            switch HTTPRequestParser.parse(buffer) {
+            case .complete(let request):
+                startDeadline(after: timeouts.handler) {
+                    .error(
+                        APIError(
+                            status: 503,
+                            code: "busy",
+                            message: "Recall took too long to answer. Try again shortly."
+                        )
+                    )
+                }
+                Task { [self] in
+                    let response = await handler(request)
+                    queue.async { self.respond(response) }
+                }
+            case .invalid(let status, let reason):
+                respond(.error(APIError(status: status, code: "bad_request", message: reason)))
+            case .incomplete:
+                if isComplete || error != nil {
+                    close()
+                } else {
+                    receive()
+                }
+            }
+        }
+    }
+
+    private func startDeadline(
+        after seconds: TimeInterval,
+        _ response: @escaping () -> HTTPResponse
+    ) {
+        deadline?.cancel()
+        let item = DispatchWorkItem { [self] in respond(response()) }
+        deadline = item
+        queue.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
+    private func respond(_ response: HTTPResponse) {
+        guard !finished else { return }
+        finished = true
+        deadline?.cancel()
+        connection.send(
+            content: response.serialized(),
+            completion: .contentProcessed { [self] _ in connection.cancel() }
+        )
+    }
+
+    private func close() {
+        finished = true
+        deadline?.cancel()
+        connection.cancel()
+    }
+}

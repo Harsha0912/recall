@@ -1,35 +1,3 @@
-"""Measure how much CPU, memory, battery and disk the running Recall app uses.
-
-scripts/measure-resources.sh starts this file. Run that, not this, and read
-bench/resources/README.md first. Quick reference:
-
-  scripts/measure-resources.sh                       # one hour, the running RecallApp
-  scripts/measure-resources.sh --minutes 5 --interval 10 --note "Xcode open"
-  scripts/measure-resources.sh --pid 12345
-  scripts/measure-resources.sh --app-path build/Recall.app
-  scripts/measure-resources.sh --baseline            # same sampling, no app
-  scripts/measure-resources.sh --compare RUN.csv BASELINE.csv
-  scripts/measure-resources.sh --summarize RUN.csv   # rewrite RUN.md from RUN.csv
-  scripts/measure-resources.sh --self-test           # about 30 seconds
-
-Every run writes three files with the same name:
-  <name>.csv   one row per sample
-  <name>.json  the conditions at the start and at the end
-  <name>.md    the summary, which is also printed
-
-Nothing here needs sudo, and nothing here changes the app or its files. The
-script only reads numbers that macOS hands out to any program run by the same
-user. It never quits, starts or signals any app, Screenpipe included.
-
-Why Python and not bash: the most accurate CPU, memory, thread and energy
-numbers come from two small C functions in macOS (proc_pid_rusage and
-proc_pidinfo). Python can call them with its built-in ctypes module, and the
-repo's speech benchmark (bench/measure.py) already does. Bash would have to
-parse `top`, which costs about 0.8 s of CPU per call, as much as the app we
-are measuring. The script uses only the standard library and runs on the
-/usr/bin/python3 that comes with Xcode's command line tools (Python 3.9).
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -51,7 +19,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# One row per sample. The README in bench/resources explains every column.
 CSV_COLUMNS = [
     "time_utc",
     "elapsed_s",
@@ -82,29 +49,17 @@ CSV_COLUMNS = [
     "sampler_cpu_pct",
 ]
 
-# The goal from the README: Recall should average under about 10% of one core.
 CPU_TARGET_PCT_ONE_CORE = 10.0
 
-# A run shorter than this is a trial. The summary says so in its first line.
 README_RUN_MINUTES = 55
 
 
-# ---------------------------------------------------------------------------
-# Reading the kernel's numbers for one process
-# ---------------------------------------------------------------------------
 
 libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
 libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
 
 
 class RusageInfoV6(ctypes.Structure):
-    """The rusage_info_v6 struct from <sys/resource.h>, field for field.
-
-    ctypes needs every field so the offsets line up, even the ones we never
-    read. We use the CPU times, the physical footprint, the start time and
-    ri_energy_nj, the kernel's own estimate of the energy the process used.
-    """
-
     _fields_ = (
         [("ri_uuid", ctypes.c_uint8 * 16)]
         + [
@@ -135,8 +90,6 @@ RUSAGE_INFO_V6 = 6
 
 
 class ProcTaskInfo(ctypes.Structure):
-    """The proc_taskinfo struct from <sys/proc_info.h>. We read RSS and threads."""
-
     _fields_ = [
         (name, ctypes.c_uint64)
         for name in (
@@ -160,8 +113,6 @@ class MachTimebaseInfo(ctypes.Structure):
     _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
 
 
-# The kernel counts CPU time in "mach ticks", not nanoseconds. On Apple
-# Silicon one tick is 125/3 ns. mach_timebase_info gives the exact ratio.
 _timebase = MachTimebaseInfo()
 libsystem.mach_timebase_info(ctypes.byref(_timebase))
 TICKS_TO_SECONDS = _timebase.numer / _timebase.denom / 1e9
@@ -170,18 +121,13 @@ libsystem.mach_absolute_time.restype = ctypes.c_uint64
 
 
 def mach_now() -> int:
-    """The kernel clock, in the same ticks as a process's start time."""
     return libsystem.mach_absolute_time()
 
 
 class ProcessReading:
-    """What the kernel says about one process at one moment."""
-
     def __init__(self, pid: int, rusage: RusageInfoV6, task: ProcTaskInfo):
         self.pid = pid
-        # Total CPU time since the process started, user plus system.
         self.cpu_seconds = (rusage.ri_user_time + rusage.ri_system_time) * TICKS_TO_SECONDS
-        # The start time tells two processes with the same pid apart.
         self.started_at_ticks = rusage.ri_proc_start_abstime
         self.footprint_bytes = rusage.ri_phys_footprint
         self.energy_joules = rusage.ri_energy_nj / 1e9
@@ -190,7 +136,6 @@ class ProcessReading:
 
 
 def read_process(pid: int) -> ProcessReading | None:
-    """Read one process, or None if it is gone or belongs to another user."""
     rusage = RusageInfoV6()
     if libproc.proc_pid_rusage(pid, RUSAGE_INFO_V6, ctypes.byref(rusage)) != 0:
         return None
@@ -201,14 +146,9 @@ def read_process(pid: int) -> ProcessReading | None:
     return ProcessReading(pid, rusage, task)
 
 
-# ---------------------------------------------------------------------------
-# Reading the whole machine's CPU load
-# ---------------------------------------------------------------------------
 
 
 class HostCpuLoadInfo(ctypes.Structure):
-    """host_cpu_load_info: ticks spent in user, system, idle and nice, all cores."""
-
     _fields_ = [("ticks", ctypes.c_uint32 * 4)]
 
 
@@ -218,12 +158,6 @@ _host = libsystem.mach_host_self()
 
 
 def system_cpu_ticks() -> tuple[int, int]:
-    """Return (busy ticks, total ticks) summed over every core since boot.
-
-    These only mean something as a difference between two readings. `top -l 1`
-    would give the same number, but it lists every process on the Mac to do
-    it, which costs far more CPU than this one call.
-    """
     info = HostCpuLoadInfo()
     count = ctypes.c_uint32(4)
     libsystem.host_statistics(_host, HOST_CPU_LOAD_INFO, ctypes.byref(info), ctypes.byref(count))
@@ -231,13 +165,9 @@ def system_cpu_ticks() -> tuple[int, int]:
     return user + system + nice, user + system + idle + nice
 
 
-# ---------------------------------------------------------------------------
-# Small helpers that run built-in commands
-# ---------------------------------------------------------------------------
 
 
 def run(command: list[str], timeout: float = 10) -> str:
-    """Run a command and return its output, or "" if it fails or is missing."""
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
@@ -246,21 +176,12 @@ def run(command: list[str], timeout: float = 10) -> str:
 
 
 def child_pids(pid: int) -> list[int]:
-    """Direct children of a process, from libproc's proc_listchildpids.
-
-    `ps -A` would give the same answer, but it reads every process on the
-    Mac and costs about 15 ms of CPU per sample. This asks for one process.
-    """
     buffer = (ctypes.c_int * 1024)()
     count = libproc.proc_listchildpids(pid, buffer, ctypes.sizeof(buffer))
     return [p for p in buffer[: max(0, count)] if p > 0]
 
 
 def process_tree(root_pid: int) -> list[int]:
-    """The root pid and every process below it (children, grandchildren...).
-
-    Helpers such as model runners count toward the app.
-    """
     tree, waiting = [], [root_pid]
     while waiting:
         pid = waiting.pop()
@@ -270,16 +191,10 @@ def process_tree(root_pid: int) -> list[int]:
 
 
 def screenpipe_running() -> bool:
-    """True if any process name contains "screenpipe", ignoring case.
-
-    Same check as bench/conditions.py. Screenpipe records the screen all day
-    and uses a lot of CPU, so it skews the system and battery numbers.
-    """
     return subprocess.run(["pgrep", "-i", "screenpipe"], capture_output=True).returncode == 0
 
 
 def ioreg_fields(text: str) -> dict[str, str]:
-    """Turn `"Key" = value` lines from ioreg into a dict. The first key wins."""
     fields: dict[str, str] = {}
     for match in re.finditer(r'^\s*"(\w+)" = (.+)$', text, re.MULTILINE):
         fields.setdefault(match.group(1), match.group(2).strip())
@@ -287,7 +202,6 @@ def ioreg_fields(text: str) -> dict[str, str]:
 
 
 def signed(value: str | None) -> int | None:
-    """ioreg prints negative currents as huge unsigned 64-bit numbers."""
     if value is None or not value.lstrip("-").isdigit():
         return None
     number = int(value)
@@ -295,33 +209,19 @@ def signed(value: str | None) -> int | None:
 
 
 def read_battery() -> dict:
-    """Battery state from `pmset -g batt` and `ioreg -rn AppleSmartBattery`.
-
-    pmset gives the power source and a whole-number percent. ioreg gives the
-    charge in mAh, the voltage and the current, which are far finer. A Mac
-    with no battery returns blanks.
-    """
     pmset = run(["pmset", "-g", "batt"])
     source = re.search(r"drawing from '([^']+)'", pmset)
-    # -InternalBattery-0 (id=1234)	74%; discharging; 3:12 remaining present: true
     line = re.search(r"(\d+)%; ([^;]+);", pmset)
-    # The battery gauge refreshes these fields about once a minute, so several
-    # 10 s samples in a row often repeat the same values. Over an hour that
-    # still gives about 60 independent readings.
     fields = ioreg_fields(run(["ioreg", "-rn", "AppleSmartBattery", "-w0"]))
     voltage_mv = signed(fields.get("Voltage"))
-    # InstantAmperage is the current right now. Amperage is a short average.
-    # Both are negative while the battery drains.
     amperage_ma = signed(fields.get("InstantAmperage", fields.get("Amperage")))
     discharge_w = None
     if voltage_mv is not None and amperage_ma is not None:
-        # Adding 0.0 turns -0.0 (no current at all) into a plain 0.0.
         discharge_w = -(voltage_mv / 1000) * (amperage_ma / 1000) + 0.0
     return {
         "power_source": source.group(1) if source else "unknown",
         "battery_pct": int(line.group(1)) if line else None,
         "battery_state": line.group(2).strip() if line else "no battery",
-        # On Apple Silicon CurrentCapacity is a percent; the raw field is mAh.
         "battery_mah": signed(fields.get("AppleRawCurrentCapacity")),
         "battery_voltage_mv": voltage_mv,
         "battery_amperage_ma": amperage_ma,
@@ -335,18 +235,12 @@ def read_battery() -> dict:
 
 
 def gpu_utilization() -> int | None:
-    """GPU busy percent from the graphics driver, the number Activity Monitor uses.
-
-    It is for the whole Mac. Recall does no GPU work itself, so a high value
-    means something else was busy during that sample.
-    """
     text = run(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"])
     match = re.search(r'"Device Utilization %"=(\d+)', text)
     return int(match.group(1)) if match else None
 
 
 def thermal_state() -> str:
-    """"ok", or what `pmset -g therm` reports when macOS slows the chip down."""
     text = run(["pmset", "-g", "therm"])
     limit = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", text)
     if limit and int(limit.group(1)) < 100:
@@ -358,12 +252,6 @@ def thermal_state() -> str:
 
 
 def disk_usage_kb(data_dir: Path) -> dict[str, int]:
-    """Size on disk of the data folder, split by kind, in kilobytes.
-
-    `du -sk` reads only file sizes, never contents. The kinds follow the app's
-    layout: the database files at the top, media/audio, media/video, and
-    everything else (app-status.json, config.json, models).
-    """
     if not data_dir.is_dir():
         return {"total": 0, "database": 0, "audio": 0, "video": 0, "other": 0}
     database_files = sorted(
@@ -374,7 +262,6 @@ def disk_usage_kb(data_dir: Path) -> dict[str, int]:
     for kind in ("audio", "video"):
         if (data_dir / "media" / kind).is_dir():
             kind_of[str(data_dir / "media" / kind)] = kind
-    # One du call for every path. It prints "<kilobytes>\t<path>" per path.
     sizes = {"total": 0, "database": 0, "audio": 0, "video": 0}
     for line in run(["du", "-sk", *kind_of]).splitlines():
         kilobytes, _, path = line.partition("\t")
@@ -384,9 +271,6 @@ def disk_usage_kb(data_dir: Path) -> dict[str, int]:
     return sizes
 
 
-# ---------------------------------------------------------------------------
-# Conditions: what the Mac was doing at the start and the end
-# ---------------------------------------------------------------------------
 
 
 def sysctl(name: str) -> str:
@@ -394,7 +278,6 @@ def sysctl(name: str) -> str:
 
 
 def displays() -> list[str]:
-    """One line per display, such as "Color LCD 2056 x 1329 @ 120.00Hz"."""
     try:
         data = json.loads(run(["system_profiler", "SPDisplaysDataType", "-json"], timeout=30))
     except ValueError:
@@ -410,7 +293,6 @@ def displays() -> list[str]:
 
 
 def power_mode() -> str:
-    """Low Power Mode or the High Power setting, from `pmset -g`."""
     text = run(["pmset", "-g"])
     low = re.search(r"lowpowermode\s+(\d)", text)
     mode = re.search(r"\bpowermode\s+(\d)", text)
@@ -422,7 +304,6 @@ def power_mode() -> str:
 
 
 def bundle_of(executable: str | None) -> Path | None:
-    """The .app folder that holds an executable path, if there is one."""
     if not executable:
         return None
     for parent in Path(executable).parents:
@@ -441,12 +322,6 @@ def app_version(bundle: Path | None) -> str:
 
 
 def recall_status(bundle: Path | None, data_dir: Path) -> list[str]:
-    """Output of `recall status` from inside the app bundle, or why it is missing.
-
-    `recall status` only reads: its own code promises it creates no folder,
-    file or Keychain key. Today it reports the app's state and Accessibility,
-    not which sources are on. When it gains that, it shows up here unchanged.
-    """
     if bundle is None:
         return ["not available: the app is not inside a .app bundle"]
     cli = bundle / "Contents" / "MacOS" / "recall"
@@ -468,7 +343,6 @@ def recall_status(bundle: Path | None, data_dir: Path) -> list[str]:
 
 
 def conditions(target: dict, data_dir: Path, note: str, with_status: bool) -> dict:
-    """Everything a reader needs to judge a run, read once at the start and end."""
     memory_gb = int(sysctl("hw.memsize") or 0) / 1024**3
     battery = read_battery()
     bundle = bundle_of(target.get("executable"))
@@ -498,19 +372,14 @@ def conditions(target: dict, data_dir: Path, note: str, with_status: bool) -> di
     }
 
 
-# ---------------------------------------------------------------------------
-# Finding the app
-# ---------------------------------------------------------------------------
 
 
 def executable_of(pid: int) -> str | None:
-    """Full path of the program a process runs, from `ps -o comm=`."""
     path = run(["ps", "-o", "comm=", "-p", str(pid)]).strip()
     return path or None
 
 
 def find_target(args: argparse.Namespace) -> dict:
-    """Work out which process to watch. Exits with a clear message if none."""
     if args.pid:
         if read_process(args.pid) is None:
             sys.exit(f"No process {args.pid} that this user can read.")
@@ -523,7 +392,6 @@ def find_target(args: argparse.Namespace) -> dict:
             pid, _, path = line.strip().partition(" ")
             if path.strip().startswith(str(bundle) + "/Contents/MacOS/"):
                 matches.append((int(pid), path.strip()))
-        # The bundle also holds the `recall` CLI. Prefer the app itself.
         apps = [m for m in matches if m[1].endswith("/RecallApp")] or matches
         if not apps:
             sys.exit(f"Nothing from {bundle} is running. Start the app yourself, then run this again.")
@@ -539,20 +407,15 @@ def find_target(args: argparse.Namespace) -> dict:
     return {"pid": pids[0], "executable": executable_of(pids[0])}
 
 
-# ---------------------------------------------------------------------------
-# Sampling
-# ---------------------------------------------------------------------------
 
 
 def own_cpu_seconds() -> float:
-    """CPU time this script and the commands it ran (ps, du, ioreg...) used."""
     me = resource.getrusage(resource.RUSAGE_SELF)
     kids = resource.getrusage(resource.RUSAGE_CHILDREN)
     return me.ru_utime + me.ru_stime + kids.ru_utime + kids.ru_stime
 
 
 def read_tree(root_pid: int) -> dict[int, ProcessReading] | None:
-    """Read every process in the app's tree, or None once the app itself is gone."""
     readings = {}
     for pid in process_tree(root_pid):
         reading = read_process(pid)
@@ -563,13 +426,6 @@ def read_tree(root_pid: int) -> dict[int, ProcessReading] | None:
 
 def used_since(now: dict[int, ProcessReading], before: dict[int, ProcessReading],
                before_ticks: int, attribute: str) -> float:
-    """How much CPU time (or energy) the tree used between two readings.
-
-    The kernel keeps a running total per process, so the difference between
-    two totals is what was used in between. A helper that started after the
-    earlier reading counts in full. A helper that exited in between takes its
-    last slice with it, which under-counts by at most one interval of it.
-    """
     used = 0.0
     for pid, reading in now.items():
         earlier = before.get(pid)
@@ -581,7 +437,7 @@ def used_since(now: dict[int, ProcessReading], before: dict[int, ProcessReading]
 
 
 class StopSampling(Exception):
-    """Raised by Ctrl-C or `kill` so the run ends with a summary."""
+    pass
 
 
 def handle_stop_signal(signum, frame):
@@ -590,23 +446,10 @@ def handle_stop_signal(signum, frame):
 
 def sample_loop(target: dict | None, data_dir: Path, minutes: float, interval: float,
                 csv_path: Path, cpu_cores: int) -> str:
-    """Write one CSV row every `interval` seconds. Returns why it stopped.
-
-    CPU percent is "CPU seconds used during the interval divided by the
-    interval's length". 100% means one core busy for the whole interval, so a
-    Mac with 18 cores can show up to 1800%. The _all_cores columns divide by
-    the core count instead, so 100% there means every core was busy.
-
-    We never use the %CPU column of `ps` or the first sample of `top`. `ps`
-    reports a decaying average over the last minute or so, and top's first
-    sample counts from when the process started. Differences between two
-    readings of the kernel's running totals avoid both problems.
-    """
     root_pid = target["pid"] if target else None
     signal.signal(signal.SIGINT, handle_stop_signal)
     signal.signal(signal.SIGTERM, handle_stop_signal)
 
-    # The zero point. The first row covers the time from here to its sample.
     started = time.monotonic()
     previous_time = started
     previous_ticks = mach_now()
@@ -619,7 +462,6 @@ def sample_loop(target: dict | None, data_dir: Path, minutes: float, interval: f
         writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
         writer.writeheader()
         handle.flush()
-        # Return after the header, so the summary still has a file to read.
         if root_pid and previous_tree is None:
             return "the app was gone before the first sample"
         sample_number = 0
@@ -671,7 +513,6 @@ def sample_loop(target: dict | None, data_dir: Path, minutes: float, interval: f
                     row["battery_discharge_w"] = round(battery["battery_discharge_w"], 3)
                 for kind in ("total", "database", "audio", "video", "other"):
                     row[f"disk_{kind}_mb"] = round(disk[kind] * 1024 / 1e6, 2)
-                # Measured last, so it includes everything this sample cost.
                 own = own_cpu_seconds()
                 row["sampler_cpu_pct"] = round(100 * (own - previous_own) / seconds, 2)
 
@@ -698,9 +539,6 @@ def progress_line(row: dict) -> str:
     return "  ".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# Summary math
-# ---------------------------------------------------------------------------
 
 
 def number(value: str | None) -> float | None:
@@ -717,18 +555,11 @@ def column(rows: list[dict], name: str) -> list[float]:
 
 
 def percentile(values: list[float], fraction: float) -> float:
-    """Nearest-rank percentile: the smallest value that `fraction` of samples
-    are at or below. With 360 samples, p95 is the 342nd smallest."""
     ordered = sorted(values)
     return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
 
 
 def spread(rows: list[dict], name: str) -> dict | None:
-    """Average, median, p95 and max of one column.
-
-    The average weights each sample by the seconds it covers, so it equals
-    total CPU seconds divided by total seconds even if a sample came late.
-    """
     pairs = [(number(r.get(name)), number(r.get("interval_s"))) for r in rows]
     pairs = [(v, w) for v, w in pairs if v is not None and w]
     if not pairs:
@@ -743,7 +574,6 @@ def spread(rows: list[dict], name: str) -> dict | None:
 
 
 def per_hour(rows: list[dict], name: str) -> float | None:
-    """Change in a column from the first to the last sample, scaled to one hour."""
     points = [(number(r.get("elapsed_s")), number(r.get(name))) for r in rows]
     points = [(t, v) for t, v in points if t is not None and v is not None]
     if len(points) < 2 or points[-1][0] <= points[0][0]:
@@ -753,7 +583,6 @@ def per_hour(rows: list[dict], name: str) -> float | None:
 
 
 def summarize(rows: list[dict], start: dict, end: dict) -> dict:
-    """All the numbers the summary prints, as plain values (tests check these)."""
     elapsed = number(rows[-1]["elapsed_s"]) if rows else 0.0
     on_battery = [r for r in rows if r.get("power_source") == "Battery Power"]
     battery_ok = bool(rows) and len(on_battery) == len(rows)
@@ -788,8 +617,6 @@ def summarize(rows: list[dict], start: dict, end: dict) -> dict:
     if battery_ok:
         mah = per_hour(rows, "battery_mah")
         pct = per_hour(rows, "battery_pct")
-        # per_hour gives the change, which is negative while draining. 0.0 minus
-        # it, rather than a plain minus sign, keeps "no change" from printing as -0.0.
         summary["battery_mah_per_hour"] = 0.0 - mah if mah is not None else None
         summary["battery_pct_per_hour"] = 0.0 - pct if pct is not None else None
         summary["battery_discharge_w"] = spread(rows, "battery_discharge_w")
@@ -798,9 +625,6 @@ def summarize(rows: list[dict], start: dict, end: dict) -> dict:
     return summary
 
 
-# ---------------------------------------------------------------------------
-# Writing the summary
-# ---------------------------------------------------------------------------
 
 
 def fmt(value, digits: int = 1, unit: str = "") -> str:
@@ -960,8 +784,6 @@ def write_summary(csv_path: Path) -> str:
 
 
 def compare(path_a: Path, path_b: Path) -> str:
-    """Side by side summary of two runs. A minus B is the app's share if B is
-    a baseline taken under the same conditions."""
     a_rows, a_start, a_end = read_run(path_a)
     b_rows, b_start, b_end = read_run(path_b)
     a = summarize(a_rows, a_start, a_end)
@@ -998,9 +820,6 @@ def compare(path_a: Path, path_b: Path) -> str:
     return "\n".join(out) + "\n"
 
 
-# ---------------------------------------------------------------------------
-# Command line
-# ---------------------------------------------------------------------------
 
 
 def slug(text: str) -> str:
@@ -1008,7 +827,6 @@ def slug(text: str) -> str:
 
 
 def default_out(baseline: bool) -> Path:
-    """bench/resources/<date>-<machine>[-baseline].csv, never overwriting a run."""
     memory_gb = round(int(sysctl("hw.memsize") or 0) / 1024**3)
     machine = slug(f"{sysctl('machdep.cpu.brand_string').replace('Apple ', '')} {memory_gb}gb")
     stem = f"{datetime.now().strftime('%Y-%m-%d')}-{machine}" + ("-baseline" if baseline else "")
@@ -1081,7 +899,6 @@ def main(argv: list[str]) -> int:
           "Ctrl-C stops early and still writes the summary.", flush=True)
     stop_reason = sample_loop(target, data_dir, args.minutes, args.interval, csv_path,
                               start["cpu_cores"] or 1)
-    # Ignore a second Ctrl-C while the end conditions and summary are written.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
     print(f"Sampling ended: {stop_reason}. Reading the conditions at the end...", flush=True)

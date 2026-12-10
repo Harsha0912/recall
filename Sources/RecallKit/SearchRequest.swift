@@ -1,0 +1,91 @@
+import Foundation
+import RecallCore
+import RecallStorage
+
+public enum SearchMode: String, CaseIterable, Sendable, Codable {
+    case hybrid
+    case keyword
+    case meaning
+}
+
+public enum SearchKind: String, CaseIterable, Sendable, Codable {
+    case screen
+    case audio
+    case all
+}
+
+public struct SearchRequest: Equatable, Sendable {
+    public var query: String
+    public var mode: SearchMode
+    public var kind: SearchKind
+    public var app: String?
+    public var speaker: String?
+    public var since: Date?
+    public var until: Date?
+    public var limit: Int
+
+    public init(
+        query: String,
+        mode: SearchMode = .hybrid,
+        kind: SearchKind = .all,
+        app: String? = nil,
+        speaker: String? = nil,
+        since: Date? = nil,
+        until: Date? = nil,
+        limit: Int = 20
+    ) {
+        self.query = query
+        self.mode = mode
+        self.kind = kind
+        self.app = app
+        self.speaker = speaker
+        self.since = since
+        self.until = until
+        self.limit = limit
+    }
+
+    var searchesScreen: Bool { kind != .audio && speaker == nil }
+    var searchesAudio: Bool { kind != .screen && app == nil }
+
+    var vectorFilter: VectorFilter {
+        VectorFilter(app: app, speaker: speaker, since: since, until: until)
+    }
+}
+
+public struct SearchItem: Equatable, Sendable {
+    public enum Source: Equatable, Sendable {
+        case screen(Moment)
+        case audio(TranscriptRecord)
+    }
+
+    public var source: Source
+    public var snippet: String
+    public var score: Double
+    public var foundBy: Set<SearchMode>
+
+    public init(source: Source, snippet: String, score: Double, foundBy: Set<SearchMode>) {
+        self.source = source
+        self.snippet = snippet
+        self.score = score
+        self.foundBy = foundBy
+    }
+
+    public var time: Date {
+        switch source {
+        case .screen(let moment): moment.timestamp
+        case .audio(let record): record.startedAt
+        }
+    }
+}
+
+public struct SearchResponse: Equatable, Sendable {
+    public var items: [SearchItem]
+    public var mode: SearchMode
+    public var note: String?
+
+    public init(items: [SearchItem], mode: SearchMode, note: String? = nil) {
+        self.items = items
+        self.mode = mode
+        self.note = note
+    }
+}

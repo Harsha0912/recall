@@ -1,9 +1,5 @@
 import Foundation
 
-/// What was on screen at one instant, before we decide whether to keep it.
-///
-/// A snapshot becomes a `Moment` only after it passes the exclusion list and
-/// the redactor. Keeping the two types apart makes that order hard to skip.
 public struct ScreenSnapshot: Equatable, Sendable {
     public var appName: String
     public var bundleID: String
@@ -11,6 +7,7 @@ public struct ScreenSnapshot: Equatable, Sendable {
     public var url: String?
     public var text: String
     public var capturedAt: Date
+    public var isBrowser: Bool?
 
     public init(
         appName: String,
@@ -18,7 +15,8 @@ public struct ScreenSnapshot: Equatable, Sendable {
         windowTitle: String,
         url: String? = nil,
         text: String,
-        capturedAt: Date
+        capturedAt: Date,
+        isBrowser: Bool? = nil
     ) {
         self.appName = appName
         self.bundleID = bundleID
@@ -26,5 +24,6 @@ public struct ScreenSnapshot: Equatable, Sendable {
         self.url = url
         self.text = text
         self.capturedAt = capturedAt
+        self.isBrowser = isBrowser
     }
 }

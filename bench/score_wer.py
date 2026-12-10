@@ -54,7 +54,6 @@ def score_by_overlap(words_tsv: str, hypothesis_text: str) -> dict:
     overlapped = []
     for line in words_tsv.splitlines()[1:]:
         start, end, speaker, flag, word = line.split("\t")
-        # One AMI word can become zero words ("um") or several ("20th").
         for normalized_word in normalize(word).split():
             reference_words.append(normalized_word)
             overlapped.append(flag == "1")

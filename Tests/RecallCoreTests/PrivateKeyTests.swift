@@ -4,7 +4,6 @@ import Testing
 
 private let redactor = Redactor()
 
-/// Pieces glued at run time so secret scanners do not flag this file.
 private enum FakeKeys {
     static let pgpBegin = "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"
     static let pgpEnd = "-----END " + "PGP PRIVATE KEY BLOCK-----"
@@ -44,8 +43,6 @@ private enum FakeKeys {
     #expect(result.hasSuffix("\nafter"))
 }
 
-/// The BEGIN line scrolled off the top of the window, so the text starts in
-/// the middle of the key. The lines above the END line are still key material.
 @Test func masksPEMBodyWhenOnlyTheEndLineIsVisible() {
     let text = [
         "notes from the terminal", FakeKeys.body, FakeKeys.body, FakeKeys.lastLine,
@@ -61,8 +58,6 @@ private enum FakeKeys {
     #expect(redactor.redact(text) == "keep this line\n\n[REDACTED:private-key]")
 }
 
-/// A key pasted into a YAML file is indented under its field. With the BEGIN
-/// line scrolled off, the indented body and END line are still the key.
 @Test func masksAnIndentedPEMBodyWhenOnlyTheEndLineIsVisible() {
     let text = [
         "tls:", "  key: |", "    \(FakeKeys.body)", "    \(FakeKeys.body)",
@@ -77,7 +72,6 @@ private enum FakeKeys {
     #expect(redactor.redact(text) == "[REDACTED:private-key]")
 }
 
-/// A key quoted in a reply, with its BEGIN line scrolled off.
 @Test func masksAQuotedPEMBodyWhenOnlyTheEndLineIsVisible() {
     let text = [
         "> Here is the key:", "> \(FakeKeys.body)", "> > \(FakeKeys.body)",
@@ -108,8 +102,6 @@ func masksAPEMBodyInAMarkedListWhenOnlyTheEndLineIsVisible(marker: String) {
     #expect(redactor.redact(text) == "notes:\n[REDACTED:private-key]")
 }
 
-/// A list or a reply right above a key is not key body, even when each
-/// line is one base64-looking word.
 @Test(arguments: [
     (["Folders:", "- Inbox", "- Sent", "- Archive"], "> "),
     (["Folders:", "- Inbox", "- Sent", "- Archive"], "- "),
@@ -136,7 +128,6 @@ func keepsListAndQuoteLinesAboveAKeyTail(above: [String], marker: String) {
     #expect(redactor.redact(text) == "> cheers\n[REDACTED:private-key]")
 }
 
-/// A PuTTY key pasted into an indented block, such as a YAML field.
 @Test func masksIndentedPuTTYPrivateLines() {
     let file = [
         "ppk: |",

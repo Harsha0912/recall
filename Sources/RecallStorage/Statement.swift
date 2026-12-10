@@ -1,18 +1,10 @@
 import Foundation
 import SQLCipher
 
-/// One compiled SQL statement. Bind values by position, then call `step()`
-/// until it returns false.
-///
-/// Positions start at 1 for binding (SQLite's rule) and at 0 for reading
-/// columns (also SQLite's rule).
 final class Statement {
     private let handle: OpaquePointer
-    // Kept so the connection outlives every statement made from it.
     private let database: Database
 
-    /// Tells SQLite to copy bound text right away, so our Swift string can go
-    /// away safely. In C this is the `SQLITE_TRANSIENT` macro.
     private static let copyText = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     init(handle: OpaquePointer, database: Database) {
@@ -27,7 +19,6 @@ final class Statement {
     func bind(_ value: String?, at position: Int32) throws {
         let status: Int32
         if let value {
-            // An explicit byte count, because -1 makes SQLite stop at the first NUL character.
             let byteCount = Int32(value.utf8.count)
             status = sqlite3_bind_text(handle, position, value, byteCount, Self.copyText)
         } else {
@@ -66,12 +57,27 @@ final class Statement {
         }
     }
 
-    /// Binds a `Date` as seconds since 1970, the way every time column is stored.
+    func bind(_ value: Data, at position: Int32) throws {
+        let status = value.withUnsafeBytes { bytes in
+            sqlite3_bind_blob(
+                handle,
+                position,
+                bytes.baseAddress,
+                Int32(bytes.count),
+                Self.copyText
+            )
+        }
+        try check(status)
+    }
+
     func bind(_ value: Date?, at position: Int32) throws {
         try bind(value?.timeIntervalSince1970, at: position)
     }
 
-    /// Moves to the next row. Returns false when there are no more rows.
+    func reset() throws {
+        try check(sqlite3_reset(handle))
+    }
+
     func step() throws -> Bool {
         let status = sqlite3_step(handle)
         switch status {
@@ -83,9 +89,14 @@ final class Statement {
 
     func string(at column: Int32) -> String? {
         guard let text = sqlite3_column_text(handle, column) else { return nil }
-        // Read by byte count, not up to the first NUL, so text with a NUL comes back whole.
         let byteCount = Int(sqlite3_column_bytes(handle, column))
         return String(decoding: UnsafeBufferPointer(start: text, count: byteCount), as: UTF8.self)
+    }
+
+    func data(at column: Int32) -> Data {
+        let count = Int(sqlite3_column_bytes(handle, column))
+        guard count > 0, let bytes = sqlite3_column_blob(handle, column) else { return Data() }
+        return Data(bytes: bytes, count: count)
     }
 
     func double(at column: Int32) -> Double {

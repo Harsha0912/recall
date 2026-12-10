@@ -1,9 +1,5 @@
 import ApplicationServices
 
-/// An `AccessibilityNode` backed by a real macOS accessibility element.
-///
-/// Every property asks the other app over IPC, so each read costs time.
-/// That is why the walker reads only what it needs.
 struct AXElementNode: AccessibilityNode {
     let element: AXUIElement
 
@@ -14,26 +10,20 @@ struct AXElementNode: AccessibilityNode {
     var label: String? { string(kAXDescriptionAttribute) }
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
+    var placeholder: String? { string(kAXPlaceholderValueAttribute) }
     var urlRead: AttributeRead { readString(kAXURLAttribute) }
     var documentRead: AttributeRead { readString(kAXDocumentAttribute) }
 
-    /// Also true when we cannot tell, for example because the app did not
-    /// answer in time. Then we skip the node, so a password is never read.
-    var isSecureTextField: Bool {
-        let role = readString(kAXRoleAttribute)
-        if role == .failed || role == .value(AccessibilityRole.secureTextField) {
+    func isSecureTextField(role: String?) -> Bool {
+        let roleRead = role.map { AttributeRead.value($0) } ?? readString(kAXRoleAttribute)
+        if roleRead == .failed || roleRead == .value(AccessibilityRole.secureTextField) {
             return true
         }
         let subrole = readString(kAXSubroleAttribute)
         return subrole == .failed || subrole == .value(AccessibilityRole.secureTextField)
     }
 
-    var children: [AXElementNode] {
-        guard let elements = attribute(kAXChildrenAttribute) as? [AXUIElement] else {
-            return []
-        }
-        return elements.map { AXElementNode(element: $0) }
-    }
+    var children: [AXElementNode] { nodes(kAXChildrenAttribute) }
 
     var childrenRead: [AXElementNode]? {
         var value: CFTypeRef?
@@ -43,33 +33,35 @@ struct AXElementNode: AccessibilityNode {
             &value
         )
         if let elements = value as? [AXUIElement], result == .success {
-            return elements.map { AXElementNode(element: $0) }
+            return elements.map(Self.bounded)
         }
         return AttributeRead(error: result) == .failed ? nil : []
     }
 
-    /// Another element this one points at, such as the app's focused window.
+    var frame: CGRect? { AXBrowserWindow.frame(of: element) }
+
+    func nodes(_ name: String) -> [AXElementNode] {
+        guard let elements = attribute(name) as? [AXUIElement] else { return [] }
+        return elements.map(Self.bounded)
+    }
+
     func node(_ name: String) -> AXElementNode? {
         guard let value = attribute(name), CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return nil
         }
-        // The type ID check above makes this cast safe.
         // swift-format-ignore: NeverForceUnwrap
-        return AXElementNode(element: value as! AXUIElement)
+        return Self.bounded(value as! AXUIElement)
     }
 
-    /// Reads a text attribute. Address attributes come back as URLs, so we turn
-    /// those into strings too.
+    static func bounded(_ element: AXUIElement) -> AXElementNode {
+        AXUIElementSetMessagingTimeout(element, AccessibilityReader.messagingTimeout)
+        return AXElementNode(element: element)
+    }
+
     private func string(_ name: String) -> String? {
-        if case .value(let text) = readString(name) {
-            return text
-        }
-        return nil
+        readString(name).text
     }
 
-    /// Reads a text attribute, and tells an element that has no such text
-    /// apart from a question that failed, for example because the app did
-    /// not answer in time.
     func readString(_ name: String) -> AttributeRead {
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)

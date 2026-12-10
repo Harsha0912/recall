@@ -1,13 +1,4 @@
-/// Makes captured text safe to print in a terminal.
-///
-/// Window titles, URLs and screen text come from other apps, so anyone can
-/// put bytes in them. Printed raw, an escape sequence such as `ESC [ 2 J`
-/// could clear the screen, change the window title or hide text, and a bidi
-/// override could make a line read differently from what it holds.
 public enum TerminalText {
-    /// Removes control characters and bidi controls. Tabs and line breaks
-    /// become a space, so words on either side stay apart. CR LF counts as
-    /// one line break.
     public static func clean(_ text: String) -> String {
         var scalars = String.UnicodeScalarView()
         var previous: Unicode.Scalar?
@@ -34,11 +25,8 @@ public enum TerminalText {
 
     private static func isUnsafe(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        // C0 controls (ESC is 0x1B), DEL and C1 controls (CSI is 0x9B).
         case 0x00...0x1F, 0x7F...0x9F: true
-        // Arabic letter mark, left-to-right and right-to-left marks.
         case 0x061C, 0x200E, 0x200F: true
-        // Bidi embeddings, overrides and isolates.
         case 0x202A...0x202E, 0x2066...0x2069: true
         default: false
         }

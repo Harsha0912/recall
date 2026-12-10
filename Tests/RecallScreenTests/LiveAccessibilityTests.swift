@@ -4,12 +4,6 @@ import Testing
 
 @testable import RecallScreen
 
-/// Reads real windows on this Mac. Off by default, because CI has no
-/// Accessibility permission and no apps open.
-///
-/// Run it by hand with:
-/// `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`
-/// It prints what it read, so look at the output with your own eyes.
 private let isLiveRun = ProcessInfo.processInfo.environment["RECALL_LIVE_AX"] == "1"
 
 @Suite(.enabled(if: isLiveRun))

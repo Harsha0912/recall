@@ -2,8 +2,6 @@ import Testing
 
 @testable import RecallStorage
 
-// U+0D4E MALAYALAM LETTER DOT REPH is a letter that Unicode glues to the character after
-// it, so "\u{0D4E}\"" is a single Character whose first scalar is a letter.
 private let rephAndQuote = "\u{0D4E}\""
 
 @Test func searchQueryDropsAQuoteGluedToALetter() {
@@ -19,8 +17,6 @@ private let rephAndQuote = "\u{0D4E}\""
     #expect(try store.search("re\u{0301}sume\u{0301}").count == 1)
 }
 
-// U+F8FF is Apple's logo, a private-use character. The index keeps it inside the word, so
-// "\u{F8FF}Pay" is stored as one token.
 @Test func searchFindsAWordWithAPrivateUseCharacter() throws {
     let store = try TempDatabase().open()
     try store.insert(makeMoment("Checkout with \u{F8FF}Pay today"))

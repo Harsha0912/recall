@@ -1,27 +1,21 @@
 @testable import RecallScreen
 
-/// A hand-built accessibility element for tests.
-///
-/// It is a class so a test can check afterwards whether the walker read its
-/// value, which is how we prove password fields are never read.
 final class FakeNode: AccessibilityNode {
-    private let storedRole: String?
-    /// Makes `role` answer only once, as if the app stopped answering after.
-    let roleAnswersOnce: Bool
-    private var roleReads = 0
     let subrole: String?
     let title: String?
     let label: String?
     let url: String?
     let document: String?
+    let placeholder: String?
     private let storedChildren: [FakeNode]
-    /// Makes `childrenRead` fail. Like a real node, `children` is then empty.
+    private let storedRole: String?
+    private let storedValue: String?
+    let roleAnswersOnce: Bool
     let childrenFail: Bool
-    /// Makes `urlRead` or `documentRead` fail, as if the app did not answer.
     let urlFails: Bool
     let documentFails: Bool
-    private let storedValue: String?
     private(set) var valueWasRead = false
+    private(set) var roleReads = 0
 
     init(
         role: String?,
@@ -31,6 +25,7 @@ final class FakeNode: AccessibilityNode {
         label: String? = nil,
         url: String? = nil,
         document: String? = nil,
+        placeholder: String? = nil,
         children: [FakeNode] = [],
         urlFails: Bool = false,
         documentFails: Bool = false,
@@ -44,11 +39,12 @@ final class FakeNode: AccessibilityNode {
         self.label = label
         self.url = url
         self.document = document
+        self.placeholder = placeholder
         self.storedChildren = children
-        self.childrenFail = childrenFail
-        self.roleAnswersOnce = roleAnswersOnce
         self.urlFails = urlFails
         self.documentFails = documentFails
+        self.childrenFail = childrenFail
+        self.roleAnswersOnce = roleAnswersOnce
     }
 
     var role: String? {
@@ -56,16 +52,16 @@ final class FakeNode: AccessibilityNode {
         return roleAnswersOnce && roleReads > 1 ? nil : storedRole
     }
 
+    var value: String? {
+        valueWasRead = true
+        return storedValue
+    }
+
     var children: [FakeNode] { childrenFail ? [] : storedChildren }
     var childrenRead: [FakeNode]? { childrenFail ? nil : storedChildren }
 
     var urlRead: AttributeRead { urlFails ? .failed : AttributeRead(url) }
     var documentRead: AttributeRead { documentFails ? .failed : AttributeRead(document) }
-
-    var value: String? {
-        valueWasRead = true
-        return storedValue
-    }
 
     static func text(_ value: String) -> FakeNode {
         FakeNode(role: "AXStaticText", value: value)

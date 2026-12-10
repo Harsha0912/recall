@@ -2,7 +2,6 @@ import Foundation
 import RecallKit
 import Testing
 
-/// A chat reply streaming into one window, two seconds apart.
 @Test func textThatKeepsGrowingUpdatesOneMoment() throws {
     let (pipeline, store) = try makePipeline([
         makeSnapshot("Question\nThe answer is", at: 0),
@@ -63,7 +62,6 @@ import Testing
     #expect(try store.count() == 2)
 }
 
-/// "Hi" scrolls away and the line left on screen only starts with "Hi".
 @Test func lineThatScrolledAwayIsNotTakenForAGrownLine() throws {
     let (pipeline, store) = try makePipeline([
         makeSnapshot("Hi\nHistory of Rome", at: 0),
@@ -81,7 +79,6 @@ import Testing
     #expect(try store.search("Hi").count == 1)
 }
 
-/// "Hi" scrolls away and a new line that starts with "Hi" appears below.
 @Test func lineThatScrolledAwayIsNotTakenForANewLineBelow() throws {
     let (pipeline, store) = try makePipeline([
         makeSnapshot("Hi\nHistory of Rome", at: 0),

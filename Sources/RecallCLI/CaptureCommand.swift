@@ -4,11 +4,6 @@ import RecallCore
 import RecallKit
 import RecallScreen
 
-/// `recall capture --once` or `recall capture --interval 5`
-///
-/// Runs the same pipeline as the menu bar app, from a terminal. When you run
-/// it from Terminal, macOS checks Terminal's Accessibility permission, not
-/// Recall's. That makes it handy for testing before the app has permission.
 struct CaptureCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "capture",
@@ -47,19 +42,12 @@ struct CaptureCommand: ParsableCommand {
         }
         print("Capturing every \(interval) s into \(config.dataDirectory.path). Control-C stops.")
         while true {
-            // One failed capture, such as a moment when the app holds the
-            // database, should not end a long run. Report it and keep going.
             do {
                 print(try pipeline.captureOnce().logLine)
             } catch {
                 FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
             }
-            // When output goes to a file or a pipe, it is held back in big
-            // chunks. Flushing shows each line right away.
             fflush(stdout)
-            // Running the run loop, instead of sleeping, lets macOS deliver
-            // "the front app changed" updates. Without it a long-running
-            // command keeps seeing the app that was in front at launch.
             RunLoop.main.run(until: Date().addingTimeInterval(interval))
         }
     }

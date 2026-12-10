@@ -1,38 +1,94 @@
+import CoreVideo
 import Foundation
 import RecallCore
 
-/// A sketch for milestone 2's visual record. Nothing implements it yet.
-///
-/// `ScreenSnapshotProvider` stays the source of searchable text. A frame
-/// source will sit beside it and hand out pixels: one ScreenCaptureKit stream
-/// per display, keeping a frame only when the screen changed. Excluded apps
-/// and private windows are removed from the stream by the capture filter,
-/// before any pixel exists, instead of being blurred afterwards.
-///
-/// Design and open questions: https://github.com/Harsha0912/recall/issues/22
-public protocol FrameSource {
-    /// Starts capturing. `onFrame` is called for each kept frame, possibly on
-    /// a background thread.
+public protocol FrameSource: AnyObject, Sendable {
     func start(
-        excluding exclusions: ExclusionList,
-        onFrame: @escaping @Sendable (CapturedFrame) -> Void
-    ) throws
+        settings: FrameSourceSettings,
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws
 
-    /// Stops capturing. No `onFrame` calls happen after this returns.
-    func stop()
+    func stop() async
+
+    func leftOutNote() async -> String?
 }
 
-/// One kept frame of one display.
-///
-/// Only the time and the display for now. The pixels, and where they end up
-/// in an encrypted video segment, arrive in milestone 2.
-public struct CapturedFrame: Equatable, Sendable {
-    public var capturedAt: Date
-    /// The display the frame came from (a `CGDirectDisplayID`).
-    public var displayID: UInt32
+extension FrameSource {
+    public func leftOutNote() async -> String? { nil }
+}
 
-    public init(capturedAt: Date, displayID: UInt32) {
+public struct FrameSourceSettings: Equatable, Sendable {
+    public var resolutionScale: Double
+    public var maxFramesPerSecond: Double
+    public var exclusions: ExclusionList
+    public var ledger: FrameLedger
+
+    public init(
+        resolutionScale: Double,
+        maxFramesPerSecond: Double,
+        exclusions: ExclusionList,
+        ledger: FrameLedger = FrameLedger()
+    ) {
+        self.resolutionScale = resolutionScale
+        self.maxFramesPerSecond = maxFramesPerSecond
+        self.exclusions = exclusions
+        self.ledger = ledger
+    }
+}
+
+public struct FilterInEffect: Equatable, Sendable {
+    public var includedProcessIDs: Set<Int32>
+    public var exceptedWindowIDs: Set<UInt32>
+
+    public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
+        self.includedProcessIDs = includedProcessIDs
+        self.exceptedWindowIDs = exceptedWindowIDs
+    }
+
+    init(_ plan: CaptureFilterPlan) {
+        self.init(
+            includedProcessIDs: plan.includedProcessIDs,
+            exceptedWindowIDs: plan.exceptedWindowIDs
+        )
+    }
+
+    public func hides(windowID: UInt32, processID: Int32) -> Bool {
+        !includedProcessIDs.contains(processID) || exceptedWindowIDs.contains(windowID)
+    }
+}
+
+public struct ScreenFrame: @unchecked Sendable {
+    public var pixelBuffer: CVPixelBuffer
+    public var capturedAt: Date
+    public var displayID: UInt32
+    public var heldAt: ContinuousClock.Instant
+    public var filter: FilterInEffect?
+
+    public init(
+        pixelBuffer: CVPixelBuffer,
+        capturedAt: Date,
+        displayID: UInt32,
+        heldAt: ContinuousClock.Instant = .now
+    ) {
+        self.pixelBuffer = pixelBuffer
         self.capturedAt = capturedAt
         self.displayID = displayID
+        self.heldAt = heldAt
+    }
+
+    public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }
+    public var height: Int { CVPixelBufferGetHeight(pixelBuffer) }
+}
+
+public enum FrameSourceError: Error, Equatable, CustomStringConvertible {
+    case permissionMissing
+    case noDisplays
+
+    public var description: String {
+        switch self {
+        case .permissionMissing: "needs Screen Recording permission"
+        case .noDisplays: "no displays found"
+        }
     }
 }

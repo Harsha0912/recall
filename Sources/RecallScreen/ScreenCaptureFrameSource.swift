@@ -1,0 +1,190 @@
+import AppKit
+import CoreGraphics
+import OSLog
+import RecallCore
+import ScreenCaptureKit
+
+public actor ScreenCaptureFrameSource: FrameSource {
+    public static let refreshInterval: Duration = .seconds(2)
+
+    private var streams: [DisplayStream] = []
+    private var exclusions = ExclusionList.defaults
+    private var refreshTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private let addresses = BrowserWindowAddresses()
+    private let records = WindowRecords()
+    private var refresher: CoalescingRefresh?
+    private var flow: FrameFlow?
+    private var deliver: (@Sendable (ScreenFrame) -> Void)?
+    private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
+
+    public init() {}
+
+    public func leftOutNote() async -> String? {
+        guard let flow else { return nil }
+        let notes = [await flow.filterNote, await flow.plan?.leftOutNote].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: ", ")
+    }
+
+    public func start(
+        settings: FrameSourceSettings,
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw FrameSourceError.permissionMissing
+        }
+        exclusions = settings.exclusions
+        deliver = onFrame
+        let startedAt = ContinuousClock.now
+        let (content, plan) = try await survey()
+        guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        let flow = FrameFlow(
+            maxFramesPerSecond: settings.maxFramesPerSecond,
+            displays: content.displays.count,
+            exclusions: exclusions,
+            ledger: settings.ledger
+        )
+        self.flow = flow
+        settings.ledger.surveyTook(ContinuousClock.now - startedAt)
+        await flow.started(plan: plan, displays: content.displays.map(\.displayID))
+        Self.log(plan)
+        do {
+            for display in content.displays {
+                let stream = try DisplayStream(
+                    display: display,
+                    filter: content.filter(for: display, plan: plan),
+                    settings: settings,
+                    onFrame: gated(flow: flow, displayFrame: display.frame),
+                    onStop: onStop
+                )
+                try await stream.start()
+                streams.append(stream)
+            }
+        } catch {
+            await stop()
+            throw error
+        }
+        watchForChanges(flow: flow, onStop: onStop)
+    }
+
+    public func stop() async {
+        refreshTask?.cancel()
+        refreshTask = nil
+        retryTask?.cancel()
+        retryTask = nil
+        refresher = nil
+        for observer in observers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observers = []
+        for stream in streams {
+            await stream.stop()
+        }
+        streams = []
+        windowEvents.stop()
+        await flow?.stopped()
+        records.forget()
+        flow = nil
+        deliver = nil
+    }
+
+    func refresh() async {
+        await refresher?.request()
+    }
+
+    private func gated(flow: FrameFlow, displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
+        { [weak self] frame in
+            if flow.arrived(frame, onDisplayAt: displayFrame) {
+                Task { await self?.refresh() }
+            }
+        }
+    }
+
+    private func survey() async throws -> (SCShareableContent, CaptureFilterPlan) {
+        try await CaptureSurvey(exclusions: exclusions, addresses: addresses, records: records)
+            .take()
+    }
+
+    private func refreshOnce() async {
+        guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
+        let startedAt = ContinuousClock.now
+        guard let (content, plan) = try? await survey(), !streams.isEmpty, self.flow === flow
+        else { return }
+        let byDisplay = Dictionary(uniqueKeysWithValues: streams.map { ($0.displayID, $0) })
+        nonisolated(unsafe) let filters = Dictionary(
+            uniqueKeysWithValues: content.displays.map {
+                ($0.displayID, content.filter(for: $0, plan: plan))
+            }
+        )
+        let result = await flow.surveyed(
+            startedAt: startedAt,
+            plan: plan,
+            displays: streams.map(\.displayID)
+        ) { displayID in
+            guard let stream = byDisplay[displayID], let filter = filters[displayID] else {
+                return false
+            }
+            return await stream.update(filter)
+        }
+        guard self.flow === flow else { return }
+        if result.filterChanged {
+            Self.log(plan)
+        }
+        if let delay = result.retryIn {
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await self?.refresh()
+            }
+        }
+        for frame in result.released {
+            deliver?(frame)
+        }
+    }
+
+    private static func log(_ plan: CaptureFilterPlan) {
+        let leftOut = plan.exceptedWindowIDs.count
+        Logger(subsystem: "io.github.harsha0912.recall", category: "visual").log(
+            """
+            visual filter: \(plan.includedProcessIDs.count) apps, \(leftOut) windows \
+            left out, \(plan.clearedBrowserWindows.count) browser windows cleared
+            """
+        )
+    }
+
+    private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
+        refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
+        windowEvents.start { [weak self] in
+            flow.windowAppeared(at: ContinuousClock.now)
+            Task { await self?.refresh() }
+        }
+        observers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: nil
+            ) { _ in onStop("the displays changed") }
+        )
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ] {
+            observers.append(
+                center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    Task { await self?.refresh() }
+                }
+            )
+        }
+        refreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.refreshInterval)
+                await self?.refresh()
+            }
+        }
+    }
+}

@@ -1,14 +1,10 @@
 name: CI
 
-# Run on every push to main and on every pull request, whatever branch it
-# targets, so stacked pull requests get checked too.
 on:
   push:
     branches: [main]
   pull_request:
 
-# On a pull request, a new push cancels the run that is still going. Each push
-# to main gets its own group, so every commit there gets a result.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -18,7 +14,6 @@ permissions:
 
 jobs:
   build-lint-test:
-    # macos-26 runs on Apple Silicon and ships Xcode 26 with Swift 6.
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -38,15 +33,17 @@ jobs:
       - name: Lint
         run: swift format lint --strict --recursive Sources Tests Package.swift
 
+      - name: No comments
+        run: scripts/check-no-comments.sh
+
+      - name: No comments self-test
+        run: scripts/check-no-comments.sh --self-test
+
       - name: Test
         run: swift test
 
-      # Checks the summary math of scripts/measure-resources.sh on a made-up
-      # run. It takes under a second and does not sample anything.
       - name: Test resource measurement math
         run: /usr/bin/python3 scripts/test_measure_resources.py
 
-      # The runner has no certificate, so this checks that the app bundle
-      # assembles and passes codesign verification with ad hoc signing.
       - name: Build Recall.app
         run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh

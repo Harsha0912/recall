@@ -4,7 +4,6 @@ import Testing
 
 private let redactor = Redactor()
 
-/// Prefixes glued at run time so secret scanners do not flag this file.
 @Test(arguments: [
     "xa" + "pp-1-A0123BCDEFG-1234567890123-" + FakeSecrets.body36,
     "xo" + "xe-1-" + FakeSecrets.body36,
@@ -17,8 +16,6 @@ func masksMoreTokenFormats(token: String) {
     #expect(redactor.redact("before \(token) after") == "before [REDACTED:api-key] after")
 }
 
-/// Misreads that Vision OCR makes on tokens: `x0xb-` for `xoxb-`, `|` for a
-/// capital I and a slashed O (U+00D8) for a zero.
 @Test(arguments: [
     "x0" + "xb-" + "1234567890-0987654321-" + "AbCdEfGhIjKlMnOp",
     "x0" + "xb-" + "1234567890-\u{D8}987654321-" + "AbCdEfGh|jKlMnOp",
@@ -40,7 +37,6 @@ func masksTokensWithOCRMisreads(token: String) {
     #expect(redactor.redact(text) == text)
 }
 
-/// Code often writes the header as a quoted key, as in a dict or JSON object.
 @Test(arguments: [
     ("{'Authorization': 'Basic ", "'}"),
     ("\"Authorization\": \"Basic ", "\""),

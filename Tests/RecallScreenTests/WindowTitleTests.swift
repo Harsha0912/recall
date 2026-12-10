@@ -12,7 +12,6 @@ import Testing
 }
 
 @Test func readsNothingWhenTheTitleReadFails() {
-    // A private window whose app did not answer in time must not be read.
     #expect(AccessibilityReader.windowTitle(from: .failed) == nil)
 }
 

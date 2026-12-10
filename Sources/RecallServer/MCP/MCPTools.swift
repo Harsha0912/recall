@@ -1,0 +1,191 @@
+import Foundation
+
+struct MCPTools: Sendable {
+    let queries: RecallQueries?
+    let dataFolder: String
+
+    static func nothingRecorded(in folder: String) -> String {
+        "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
+            + "this server does not check again. Open Recall.app and let it record, then start a "
+            + "new session so this server can read the history. If Recall.app records to another "
+            + "folder, set RECALL_DATA_DIR to that folder."
+    }
+
+    static func quoted(_ text: String) -> String {
+        let shown = text.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator:
+                return "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            default:
+                return String(scalar)
+            }
+        }
+        return "\"" + shown.joined() + "\""
+    }
+
+    static let names = [
+        "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
+        "get_recent_activity",
+    ]
+
+    func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
+        guard let queries else { return Self.errorResult(Self.nothingRecorded(in: dataFolder)) }
+        do {
+            let parameters = QueryParameters(try Self.strings(from: arguments))
+            switch name {
+            case "search": return try Self.result(await queries.search(parameters))
+            case "get_timeline": return try Self.result(queries.timeline(parameters))
+            case "get_transcript": return try Self.result(queries.transcript(parameters))
+            case "get_web_searches": return try Self.result(queries.webSearches(parameters))
+            case "get_recent_activity": return try Self.result(queries.recentActivity(parameters))
+            default: return try Self.result(queries.digest(parameters))
+            }
+        } catch let error as APIError {
+            return Self.errorResult(error.message)
+        } catch {
+            return Self.errorResult("\(error)")
+        }
+    }
+
+    static func strings(from arguments: [String: JSONValue]) throws -> [String: String] {
+        try arguments.mapValues { value in
+            switch value {
+            case .string(let text): return text
+            case .integer(let number): return String(number)
+            case .number(let number): return String(number)
+            case .bool(let flag): return String(flag)
+            default: throw APIError.badRequest("Arguments must be strings or numbers.")
+            }
+        }
+    }
+
+    private static func result(_ value: some Encodable) throws -> JSONValue {
+        let data = try ServerJSON.encoder.encode(value)
+        let text = String(data: data, encoding: .utf8) ?? "{}"
+        return .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
+    }
+
+    private static func errorResult(_ message: String) -> JSONValue {
+        .object([
+            "content": .array([.object(["type": "text", "text": .string(message)])]),
+            "isError": .bool(true),
+        ])
+    }
+
+    static let definitions: [JSONValue] = [
+        tool(
+            "search",
+            "Find moments of screen text and speech by words and by meaning. Best matches first.",
+            properties: [
+                "q": text("What to look for, in words or as a question."),
+                "mode": choice(
+                    "hybrid (the default) mixes exact words and meaning. keyword finds only "
+                        + "the exact words. meaning finds related ideas once the model is ready.",
+                    SearchMode.allCases.map(\.rawValue)
+                ),
+                "kind": choice("screen, audio, or all (the default).", ["screen", "audio", "all"]),
+                "app": text("Only screen text from this app, by name or bundle ID."),
+                "speaker": text("Only speech with this speaker label."),
+                "since": time("Only results from this time on."),
+                "until": time("Only results before this time."),
+                "limit": count("At most this many results (default 20, at most 100)."),
+            ],
+            required: ["q"]
+        ),
+        tool(
+            "get_timeline",
+            "Screen text and speech, newest first. Defaults to the last hour. "
+                + "When hasMore is true, pass nextUntil as until to read further back.",
+            properties: [
+                "since": time("Start time. Defaults to one hour before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many entries (default 30, at most 1000)."),
+            ]
+        ),
+        tool(
+            "get_transcript",
+            "What was said, in time order, with speaker labels. Defaults to the last hour.",
+            properties: [
+                "since": time("Start time. Defaults to one hour before until."),
+                "until": time("End time. Defaults to now."),
+                "speaker": text("Only this speaker label."),
+                "limit": count("At most this many segments (default 500, at most 2000)."),
+            ]
+        ),
+        tool(
+            "get_digest",
+            "A short summary of one day: the written digest when there is one, otherwise "
+                + "a recap of that day's apps, windows and searches, without screen text.",
+            properties: ["date": text("The day, like 2026-11-28.")],
+            required: ["date"]
+        ),
+        tool(
+            "get_web_searches",
+            "What the user typed into web searches (Google, YouTube, GitHub and others), "
+                + "newest first, each search once. Defaults to the last 24 hours. "
+                + "Call it to learn what the user has been looking into.",
+            properties: [
+                "since": time("Start time. Defaults to 24 hours before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many searches (default 20, at most 100)."),
+            ]
+        ),
+        tool(
+            "get_recent_activity",
+            "The apps, windows and web pages the user had in front, most recent first, "
+                + "one entry per window with first and last seen, and no screen text. "
+                + "Defaults to the last 2 hours. Call it first to see what the user is working "
+                + "on, then search or read the timeline for detail.",
+            properties: [
+                "since": time("Start time. Defaults to 2 hours before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many windows (default 20, at most 100)."),
+            ]
+        ),
+    ]
+
+    private static func tool(
+        _ name: String,
+        _ description: String,
+        properties: [String: JSONValue],
+        required: [String] = []
+    ) -> JSONValue {
+        .object([
+            "name": .string(name),
+            "description": .string(description),
+            "inputSchema": .object([
+                "type": "object",
+                "properties": .object(properties),
+                "required": .array(required.map(JSONValue.string)),
+                "additionalProperties": .bool(false),
+            ]),
+            "annotations": .object(["readOnlyHint": .bool(true), "openWorldHint": .bool(false)]),
+        ])
+    }
+
+    private static func text(_ description: String) -> JSONValue {
+        .object(["type": "string", "description": .string(description)])
+    }
+
+    private static func time(_ description: String) -> JSONValue {
+        text(description + " ISO 8601, a date like 2026-11-28, today, or 30m, 2h, 3d ago.")
+    }
+
+    private static func count(_ description: String) -> JSONValue {
+        .object(["type": "integer", "minimum": .integer(1), "description": .string(description)])
+    }
+
+    private static func choice(_ description: String, _ options: [String]) -> JSONValue {
+        .object([
+            "type": "string",
+            "enum": .array(options.map(JSONValue.string)),
+            "description": .string(description),
+        ])
+    }
+}
+
+extension JSONValue: ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) {
+        self = .string(value)
+    }
+}

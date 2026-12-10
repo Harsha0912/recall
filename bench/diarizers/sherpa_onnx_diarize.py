@@ -45,8 +45,6 @@ def make_diarizer(
             ),
         ),
         embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding)),
-        # num_clusters -1 means "work out how many speakers there are" using
-        # the threshold.
         clustering=sherpa_onnx.FastClusteringConfig(num_clusters=speakers, threshold=threshold),
         min_duration_on=0.3,
         min_duration_off=0.5,

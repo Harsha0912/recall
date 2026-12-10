@@ -10,7 +10,6 @@ private let utc: Calendar = {
     return calendar
 }()
 
-/// A moment on 2026-11-28 at the given UTC time.
 private func moment(_ hour: Int, _ minute: Int, _ app: String, _ title: String) -> Moment {
     Moment(
         timestamp: Date(timeIntervalSince1970: 1_795_824_000 + Double(hour * 3600 + minute * 60)),
@@ -83,15 +82,12 @@ func aCutNoteThatCannotFitIsOmitted(limit: Int) {
 
     let text = DigestInput.text(for: moments, calendar: utc, maximumCharacters: 70)
 
-    // The note takes 37, "\n00:00" 6 and "\n- Notes: Plan for hour 0" 25,
-    // which makes 68. The next hour's label, 6 more, would pass 70.
     #expect(text == "00:00\n- Notes: Plan for hour 0\n\(DigestInput.cutNote)")
 }
 
 @Test func textExactlyAtTheLimitIsKept() {
     let moments = [moment(14, 0, "Terminal", "")]
 
-    // "14:00\n- Terminal" is 16 characters.
     let text = DigestInput.text(for: moments, calendar: utc, maximumCharacters: 16)
 
     #expect(text == "14:00\n- Terminal")
@@ -111,8 +107,6 @@ func aCutNoteThatCannotFitIsOmitted(limit: Int) {
         moment(1, 0, "Notes", String(repeating: "b", count: 100)),
     ]
 
-    // The note, "\n00:00" and "\n- Notes: aaaa" make 57. "\n01:00" makes 63,
-    // which fits, but the line after it does not.
     let text = DigestInput.text(for: moments, calendar: utc, maximumCharacters: 63)
 
     #expect(text == "00:00\n- Notes: aaaa\n\(DigestInput.cutNote)")

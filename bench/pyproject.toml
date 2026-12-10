@@ -11,10 +11,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-# sherpa-onnx is one of the diarizers. It brings ONNX Runtime with it.
 diarization = ["sherpa-onnx==2.0.1"]
-# parakeet-mlx pulls in MLX and audio libraries. It lives in its own group so
-# the scoring tools stay small, but run_asr.sh installs it by default.
 parakeet = ["parakeet-mlx==0.8.0"]
 
 [tool.uv]
