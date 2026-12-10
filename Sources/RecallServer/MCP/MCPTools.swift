@@ -3,7 +3,9 @@ import Foundation
 struct MCPTools: Sendable {
     let queries: RecallQueries
 
-    static let names = ["search", "get_timeline", "get_transcript", "get_digest"]
+    static let names = [
+        "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
+    ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
         do {
@@ -12,6 +14,7 @@ struct MCPTools: Sendable {
             case "search": return try Self.result(await queries.search(parameters))
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
+            case "get_web_searches": return try Self.result(queries.webSearches(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
@@ -90,6 +93,17 @@ struct MCPTools: Sendable {
             "The written summary of one day, when one exists.",
             properties: ["date": text("The day, like 2026-11-28.")],
             required: ["date"]
+        ),
+        tool(
+            "get_web_searches",
+            "What the user typed into web searches (Google, YouTube, GitHub and others), "
+                + "newest first, each search once. Defaults to the last 24 hours. "
+                + "Call it to learn what the user has been looking into.",
+            properties: [
+                "since": time("Start time. Defaults to 24 hours before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many searches (default 20, at most 100)."),
+            ]
         ),
     ]
 
