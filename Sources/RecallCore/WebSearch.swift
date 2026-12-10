@@ -23,15 +23,15 @@ public enum WebSearch {
     ]
 
     public static func query(in url: String) -> String? {
-        guard let components = URLComponents(string: url) else { return nil }
+        let escaped = url.replacing(/%(?![0-9A-Fa-f]{2})/, with: "%25")
+        guard let components = URLComponents(string: escaped) else { return nil }
         guard let site = matchingSite(for: components) else { return nil }
         let items = components.percentEncodedQueryItems ?? []
         guard let raw = items.first(where: { $0.name == site.parameter })?.value else {
             return nil
         }
         let spaced = raw.replacingOccurrences(of: "+", with: " ")
-        let escaped = spaced.replacing(/%(?![0-9A-Fa-f]{2})/, with: "%25")
-        let decoded = escaped.removingPercentEncoding ?? spaced
+        let decoded = spaced.removingPercentEncoding ?? spaced
         let words = decoded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return words.isEmpty ? nil : words
     }
