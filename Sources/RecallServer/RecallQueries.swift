@@ -102,13 +102,21 @@ public struct RecallQueries: Sendable {
             throw APIError.badRequest("date must look like 2026-11-28.")
         }
         let file = dataDirectory.appendingPathComponent("digests/\(date).md")
-        guard let markdown = try? String(contentsOf: file, encoding: .utf8) else {
-            throw APIError.notFound(
-                "No digest for \(date). Recall does not write digests yet; "
-                    + "a later version adds them."
-            )
+        if let markdown = try? String(contentsOf: file, encoding: .utf8) {
+            return DigestResponse(date: date, markdown: markdown)
         }
-        return DigestResponse(date: date, markdown: markdown)
+        guard let start = SinceParser.date(from: date, now: parameters.now),
+            let end = Calendar.current.date(byAdding: .day, value: 1, to: start)
+        else {
+            throw APIError.badRequest("date must be a real day, like 2026-11-28.")
+        }
+        let recap = DayRecap.markdown(
+            day: date,
+            visits: try database.moments.windowVisits(from: start, to: end, limit: 500),
+            searches: try searches(from: start, to: end, limit: 15),
+            timeZone: .current
+        )
+        return DigestResponse(date: date, markdown: recap)
     }
 
     public func control(body: Data) throws -> RecordingState {
