@@ -39,6 +39,8 @@ swift run RecallApp
 
 ## Pick an issue
 
+Read docs/ROADMAP.md first. It covers what Recall is for, and the two rules every change is checked against.
+
 1. Open the [issues labeled `good first issue`](https://github.com/Harsha0912/recall/labels/good%20first%20issue). Once you know the code, you can pick any open issue.
 2. Pick one nobody is assigned to, and assign yourself so we do not both do it.
 3. If anything in the issue is unclear, ask in a comment before you write code.
