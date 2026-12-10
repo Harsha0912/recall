@@ -189,6 +189,73 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     #expect(TextWalker(limits: limits).collectText(from: window) == "tls:\n  key: |")
 }
 
+@Test func dropsAQuotedKeyWhoseEndLineTheCapCutShort() {
+    var limits = roomyLimits
+    let reply = ["> \(keyLine)", "> AbC9xyz=", "> -----END RSA PRIVATE KEY-----"]
+        .joined(separator: "\n")
+    // Leaves room up to "> -----END RSA PRIVATE KEY", so the cut lands after
+    // "PRIVATE".
+    limits.maxCharacters = 10 + reply.count - 5
+    let window = FakeNode.group([
+        .text("Bob wrote:"), FakeNode(role: "AXTextArea", value: reply),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Bob wrote:")
+}
+
+@Test func dropsAQuotedKeyWhenTheCapLandsRightAfterTheQuoteMarker() {
+    var limits = roomyLimits
+    let reply = ["> \(keyLine)", "> AbC9xyz=", "> -----END RSA PRIVATE KEY-----"]
+        .joined(separator: "\n")
+    // The cut keeps the END line's "> " marker and nothing after it.
+    limits.maxCharacters = 10 + 80
+    let window = FakeNode.group([
+        .text("Bob wrote:"), FakeNode(role: "AXTextArea", value: reply),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Bob wrote:")
+}
+
+@Test func dropsAListMarkedKeyBodyWhenTheCapLeavesOutTheEndLine() {
+    var limits = roomyLimits
+    limits.maxCharacters = 5 + 66 + 66
+    let window = FakeNode.group([
+        .text("Keys:"), .text("- \(keyLine)"), .text("- \(keyLine.lowercased())"),
+        .text("- -----END RSA PRIVATE KEY-----"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Keys:")
+}
+
+@Test func keepsAShortLineAboveASpacesOnlyRowAtTheCap() {
+    var lines = ["Thanks", "   "]
+    TextWalker.dropUnfinishedKeyTail(from: &lines)
+    #expect(lines.joined(separator: "\n") == "Thanks\n   ")
+}
+
+@Test func keepsShortListLinesAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 13
+    let window = FakeNode.group([.text("- Inbox"), .text("- Sent"), .text("- Archive")])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "- Inbox\n- Sent")
+}
+
+@Test func dropsAKeyIndentedWithNoBreakSpacesWhenTheCapCutsItsEndLine() {
+    let indent = "\u{00A0}\u{00A0}"
+    var lines = ["Intro", indent + keyLine, indent + keyLine, indent + "-----END RSA"]
+    TextWalker.dropUnfinishedKeyTail(from: &lines)
+    #expect(lines == ["Intro"])
+}
+
+@Test func keepsAShortQuotedLineAboveABareQuoteMarkerAtTheCap() {
+    var limits = roomyLimits
+    let reply = ["> Hi,", "> Sure", "> thanks", "> Bob Smith"].joined(separator: "\n")
+    // The cut keeps the last line's "> " marker and nothing after it.
+    limits.maxCharacters = 10 + 24
+    let window = FakeNode.group([
+        .text("Bob wrote:"), FakeNode(role: "AXTextArea", value: reply),
+    ])
+    let expected = "Bob wrote:\n> Hi,\n> Sure\n> thanks"
+    #expect(TextWalker(limits: limits).collectText(from: window) == expected)
+}
+
 @Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 25

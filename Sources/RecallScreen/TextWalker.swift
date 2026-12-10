@@ -128,23 +128,31 @@ public struct TextWalker {
     /// alone on a line above that, such as "Inbox", look like base64 too and
     /// stay. The one exception is the line right above a cut END line: that
     /// is the key's last line, which is often short, so it goes too. An END
-    /// line may be indented, as in a YAML file.
+    /// line may be indented, quoted or list-marked, as in a YAML file or a
+    /// reply.
     static func dropUnfinishedKeyTail(from lines: inout [String]) {
         // One entry can hold many lines, such as a text area's value.
         var rows = lines.joined(separator: "\n")
             .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         var end = rows.endIndex
         var endLineWasCut = false
-        let lastRow = rows.last?.trimmingCharacters(in: .whitespaces) ?? ""
+        let lastRow = rows.last.map(withoutLineMarkers) ?? ""
+        // A cut can also land between a quote marker and `-----END`, leaving
+        // a bare `>` row. Any quoted line cut there looks the same, so it
+        // counts as a left-out END line: the short line above it stays.
+        let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.contains(">") == true
         if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
             end -= 1
             endLineWasCut = true
+        } else if lastRowIsMarkerOnly {
+            end -= 1
         }
         var start = end
         while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
             start -= 1
         }
-        if let firstKeyLine = rows[start..<end].firstIndex(where: { $0.count >= 40 }) {
+        let isKeyLength = { (row: Substring) in withoutLineMarkers(row).count >= 40 }
+        if let firstKeyLine = rows[start..<end].firstIndex(where: isKeyLength) {
             end = firstKeyLine
         } else if endLineWasCut && start < end {
             end -= 1
@@ -158,8 +166,29 @@ public struct TextWalker {
     }
 
     private static func isKeyBodyLine(_ line: Substring) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = withoutLineMarkers(line)
         return !trimmed.isEmpty && trimmed.allSatisfy(isBase64Character)
+    }
+
+    /// `line` without the indentation, `> ` quote markers and `- ` list
+    /// markers at its start or the spaces at its end, the same decoration
+    /// the private key rule accepts around a key line. Spaces include
+    /// no-break spaces, which an indented key on a web page may use.
+    private static func withoutLineMarkers(_ line: Substring) -> Substring {
+        var rest = line
+        while let first = rest.first {
+            if first.isWhitespace || first == ">" {
+                rest = rest.dropFirst()
+            } else if rest.hasPrefix("- ") {
+                rest = rest.dropFirst(2)
+            } else {
+                break
+            }
+        }
+        while rest.last?.isWhitespace == true {
+            rest = rest.dropLast()
+        }
+        return rest
     }
 
     private static func isBase64Character(_ character: Character) -> Bool {
