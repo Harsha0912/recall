@@ -101,11 +101,18 @@ enum ServerSetup {
     }
 
     static func queries(dataDirectory: URL) throws -> RecallQueries {
-        guard let database = try RecallDatabase.openExisting(in: dataDirectory) else {
+        guard let queries = try recordedQueries(dataDirectory: dataDirectory) else {
             throw ValidationError(
                 "No recordings yet in \(dataDirectory.path). "
                     + "Start Recall.app, or run `recall capture --once`, first."
             )
+        }
+        return queries
+    }
+
+    static func recordedQueries(dataDirectory: URL) throws -> RecallQueries? {
+        guard let database = try RecallDatabase.openExisting(in: dataDirectory) else {
+            return nil
         }
         return RecallQueries(
             database: database,

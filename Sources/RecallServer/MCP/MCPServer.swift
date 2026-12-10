@@ -5,7 +5,7 @@ public struct MCPServer: Sendable {
 
     let tools: MCPTools
 
-    public init(queries: RecallQueries) {
+    public init(queries: RecallQueries?) {
         tools = MCPTools(queries: queries)
     }
 

@@ -1,7 +1,12 @@
 import Foundation
 
 struct MCPTools: Sendable {
-    let queries: RecallQueries
+    let queries: RecallQueries?
+
+    static let nothingRecorded =
+        "Recall had not recorded anything when this server started, and this server "
+        + "does not check again. Open Recall.app and let it record, then start a new "
+        + "session so this server can read the history."
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
@@ -9,6 +14,7 @@ struct MCPTools: Sendable {
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
+        guard let queries else { return Self.errorResult(Self.nothingRecorded) }
         do {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
