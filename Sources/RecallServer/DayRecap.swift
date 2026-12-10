@@ -36,7 +36,8 @@ enum DayRecap {
                 windows: visits.count
             )
         }
-        for app in apps.sorted(by: { $0.seconds > $1.seconds }).prefix(appLimit) {
+        let ranked = apps.sorted { ($1.seconds, $0.app) < ($0.seconds, $1.app) }
+        for app in ranked.prefix(appLimit) {
             let windows = app.windows == 1 ? "1 window" : "\(app.windows) windows"
             lines.append("- \(oneLine(app.app)): \(span(app.first, app.last)), \(windows)")
         }
@@ -45,15 +46,15 @@ enum DayRecap {
         let longest = visits.sorted { seen($0) > seen($1) }
         for visit in longest.prefix(windowLimit) {
             var line = "- \(oneLine(visit.app)): \(oneLine(visit.windowTitle))"
-            if let host = visit.url.flatMap({ URLComponents(string: $0)?.host }) {
-                line += " (\(host))"
+            if let host = visit.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
+                line += " (\(oneLine(host)))"
             }
             lines.append(line + ", \(span(visit.firstSeen, visit.lastSeen))")
         }
 
         if !searches.isEmpty {
             lines += ["", "## Searches", ""]
-            lines += searches.map { "- \(oneLine($0.query)) (\($0.site))" }
+            lines += searches.map { "- \(oneLine($0.query)) (\(oneLine($0.site)))" }
         }
         return lines.joined(separator: "\n")
     }
@@ -63,10 +64,15 @@ enum DayRecap {
     }
 
     static func oneLine(_ text: String) -> String {
-        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        var kept = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars where !scalar.properties.isBidiControl {
+            kept.append(scalar.properties.generalCategory == .control ? "\n" : scalar)
+        }
+        let flat = String(kept).split(whereSeparator: \.isNewline).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
-        guard flat.count > titleLimit else { return flat.isEmpty ? "(untitled)" : flat }
-        return flat.prefix(titleLimit - 1) + "…"
+        let scalars = flat.unicodeScalars
+        guard scalars.count > titleLimit else { return flat.isEmpty ? "(untitled)" : flat }
+        return String(String.UnicodeScalarView(scalars.prefix(titleLimit - 1))) + "…"
     }
 
     private static func clockFormatter(_ timeZone: TimeZone) -> DateFormatter {
