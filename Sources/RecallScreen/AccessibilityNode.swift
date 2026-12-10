@@ -24,6 +24,17 @@ public protocol AccessibilityNode {
     /// The document a window shows, often a file or page address (`AXDocument`).
     var document: String? { get }
     var children: [Self] { get }
+    /// Like `url`, but tells a web area with no address apart from a read
+    /// that failed, for example because the browser did not answer in time.
+    var urlRead: AttributeRead { get }
+    /// Like `document`, but tells a missing document apart from a failed read.
+    ///
+    /// These two have no default on purpose: a default could not know when a
+    /// read failed, and would quietly report it as missing.
+    var documentRead: AttributeRead { get }
+    /// Like `children`, but nil when the read failed, so a failed read is not
+    /// taken for an element with no children. No default, for the same reason.
+    var childrenRead: [Self]? { get }
     /// True for password fields. Their value must never be read.
     var isSecureTextField: Bool { get }
 }
