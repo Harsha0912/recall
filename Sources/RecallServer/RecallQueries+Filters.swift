@@ -19,11 +19,12 @@ extension RecallQueries {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: 86_400)
         let limit = try parameters.limit(default: 20, max: 100)
-        let pages = try database.moments.pageAddresses(
-            from: range.since,
-            to: range.until,
-            limit: 5_000
-        )
+        let found = try searches(from: range.since, to: range.until, limit: limit)
+        return WebSearchList(searches: found)
+    }
+
+    func searches(from start: Date, to end: Date, limit: Int) throws -> [WebSearchList.Search] {
+        let pages = try database.moments.pageAddresses(from: start, to: end, limit: 5_000)
         let redactor = Redactor()
         var seen: Set<String> = []
         var searches: [WebSearchList.Search] = []
@@ -34,7 +35,7 @@ extension RecallQueries {
             let site = URLComponents(string: page.url)?.host ?? ""
             searches.append(WebSearchList.Search(query: query, site: site, searchedAt: page.seenAt))
         }
-        return WebSearchList(searches: searches)
+        return searches
     }
 
     public func recentActivity(_ parameters: QueryParameters) throws -> ActivityList {

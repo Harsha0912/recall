@@ -114,7 +114,8 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_digest",
-            "The written summary of one day, when one exists.",
+            "A short summary of one day: the written digest when there is one, otherwise "
+                + "a recap of that day's apps, windows and searches, without screen text.",
             properties: ["date": text("The day, like 2026-11-28.")],
             required: ["date"]
         ),

@@ -71,6 +71,7 @@ func everyOtherEndpointNeedsTheToken(path: String) async throws {
     ("/v1/timeline?since=2h&until=3h", "since must be before until"),
     ("/v1/digest?date=../../etc", "date must look like"),
     ("/v1/digest", "date is required"),
+    ("/v1/digest?date=2026-02-30", "date must be a real day"),
 ])
 func badInputIsA400WithAClearMessage(path: String, expectedText: String) async throws {
     let test = try await TestServer.start()
@@ -155,7 +156,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.map { $0["text"] as? String } == ["let us talk about the budget"])
 }
 
-@Test func digestIsA404UntilTheFileExists() async throws {
+@Test func digestReadsTheFileAndOtherwiseBuildsARecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
@@ -169,9 +170,28 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     )
     let found = try await test.get("/v1/digest?date=2026-11-28")
 
-    #expect(missing.status == 404)
+    #expect(missing.status == 200)
+    let empty = missing.json?["markdown"] as? String
+    #expect(empty?.hasSuffix("Nothing was recorded on this day.") == true)
     #expect(found.status == 200)
     #expect(found.json?["markdown"] as? String == "# A quiet day")
+}
+
+@Test func theRecapListsTheDaysAppsAndWindows() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd"
+    let day = formatter.string(from: test.now.addingTimeInterval(-600))
+
+    let (status, json) = try await test.get("/v1/digest?date=\(day)")
+
+    #expect(status == 200)
+    let markdown = try #require(json?["markdown"] as? String)
+    #expect(markdown.hasPrefix("# Recap for \(day)"))
+    #expect(markdown.contains("- Notes: Groceries, "))
+    #expect(!markdown.contains("milk eggs bread"))
 }
 
 @Test func controlPausesThroughControlJSON() async throws {
