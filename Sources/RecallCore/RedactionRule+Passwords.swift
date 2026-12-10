@@ -74,12 +74,12 @@ extension RedactionRule {
     /// that starts with `-` is the next flag, and one that starts with `<` is
     /// a placeholder such as `<password>` in a usage line, so both are left
     /// alone. Flags that start with `no-` or `ask-`, like `--no-password`,
-    /// take no value.
+    /// take no value. The gap may be U+00A0, as in `passwordAssignment`.
     public static let passwordFlag = RedactionRule(
         name: "Password command-line flag",
         label: "password",
         regex: #"(?<!\S)--(?!(?:no|ask)-)(?:[A-Za-z0-9]{1,20}-){0,3}"#
-            + #"(?:password|passwd|pwd|passphrase)[ \t]{1,5}"#
+            + #"(?:password|passwd|pwd|passphrase)[ \t\u00A0]{1,5}"#
             + #"("# + quotedPassword + #"|[^\s"'<\[-]\S{0,127})"#,
         caseInsensitive: true,
         secretGroup: 1

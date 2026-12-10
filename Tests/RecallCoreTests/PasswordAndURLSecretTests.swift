@@ -26,6 +26,8 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
         "Authorization: Bearer\u{00A0}" + "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3",
         "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3"
     ),
+    ("app --password\u{00A0}hunter2 -v", "hunter2"),
+    ("Authorization: Basic\u{00A0}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
 ])
 func masksSecretsAfterANonBreakingSpace(input: String, secret: String) {
     let result = redactor.redact(input)
