@@ -153,11 +153,12 @@ extension RedactionRule {
     )
 
     /// The token after `Bearer` in an HTTP Authorization header. The gap may
-    /// be a non-breaking space (U+00A0), as web pages write `&nbsp;`.
+    /// be any horizontal space, such as U+00A0 from `&nbsp;`, but not a line
+    /// break.
     public static let bearerToken = RedactionRule(
         name: "Bearer token",
         label: "token",
-        regex: #"\bBearer[ \t\u00A0]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
+        regex: #"\bBearer[\t\p{Zs}]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
         caseInsensitive: true,
         secretGroup: 1
     )
@@ -165,11 +166,11 @@ extension RedactionRule {
     /// The base64 `user:password` after `Authorization: Basic`. Only the
     /// header form counts, because the word Basic is common in plain text.
     /// Quotes are allowed around both, as in `{'Authorization': 'Basic ...'}`.
-    /// The gaps may be U+00A0, as for `bearerToken`.
+    /// The gaps may be any horizontal space, as for `bearerToken`.
     public static let basicAuthorization = RedactionRule(
         name: "Basic authorization",
         label: "password",
-        regex: #"\bAuthorization["']?:[ \t\u00A0]{0,5}["']?Basic[ \t\u00A0]{1,5}"#
+        regex: #"\bAuthorization["']?:[\t\p{Zs}]{0,5}["']?Basic[\t\p{Zs}]{1,5}"#
             + #"([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
         caseInsensitive: true,
         secretGroup: 1
