@@ -15,6 +15,13 @@ public struct Redactor: Sendable {
         return result
     }
 
+    public func redactURL(_ url: String) -> String {
+        let decoded = url.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+        guard let decoded, decoded != url else { return redact(url) }
+        let redactedDecoded = redact(decoded)
+        return redactedDecoded == decoded ? redact(url) : redactedDecoded
+    }
+
     private func apply(_ rule: RedactionRule, to text: String) -> String {
         let original = text as NSString
         let matches = rule.pattern.matches(
