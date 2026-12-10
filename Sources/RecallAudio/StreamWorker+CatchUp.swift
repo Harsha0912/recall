@@ -35,7 +35,13 @@ extension StreamWorker {
                     audioSegmentID: id
                 )
             } catch TranscriptionError.noTextForSound {
-                skippedSegments.insert(id)
+                try saver.save(
+                    [],
+                    stream: stream,
+                    audioSegmentID: id,
+                    startedAt: segment.startedAt,
+                    endedAt: segment.endedAt
+                )
                 return true
             }
             counts.caughtUp += 1

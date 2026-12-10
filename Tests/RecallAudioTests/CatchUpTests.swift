@@ -181,3 +181,25 @@ private func echoEngine() -> ScriptedEngine {
     #expect(await pipeline.counts().failed == 1)
     #expect(try database.transcripts.pendingAudioSegments().count == 1)
 }
+
+@Test func catchUpMarksSoundWithoutWordsDoneSoItIsNotTriedOnEveryLaunch() async throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let engine = ScriptedEngine { _ in [] }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio()
+    )
+
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+
+    #expect(await pipeline.counts().emptyWithSound == 1)
+    #expect(await engine.calls == 1)
+    #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+    let saved = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.audioSegmentID) == [segment.id])
+    #expect(saved.map(\.text) == [""])
+}
