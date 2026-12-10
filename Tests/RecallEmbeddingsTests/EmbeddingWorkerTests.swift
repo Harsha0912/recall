@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import RecallEmbeddings
@@ -44,9 +45,31 @@ private func reply(to request: EmbeddingWorkerRequest) async throws -> Embedding
 }
 
 @Test func unicodeLineBreaksStayInsideOneLine() throws {
-    let text = "a\u{85}b\u{2028}c\u{2029}d"
+    let text = "a\u{85}b\u{2028}c\u{2029}d\u{2028}\u{301}e"
     let line = try EmbeddingWorkerLine.encode(EmbeddingWorkerRequest.embed(text, as: .document))
 
-    #expect(!line.contains(where: \.isNewline))
+    #expect(!line.unicodeScalars.contains { $0.properties.isPatternWhitespace && $0 != " " })
     #expect(try EmbeddingWorkerLine.decode(EmbeddingWorkerRequest.self, from: line).text == text)
+}
+
+@Test func aLineBreakBeforeAnAccentKeepsRequestsAndRepliesInStep() async throws {
+    let engine = HashingEmbeddingEngine(dimensions: 8)
+    let texts = ["first", "mid\u{2028}\u{301}dle", "third"]
+    let input = try texts.map {
+        try EmbeddingWorkerLine.encode(EmbeddingWorkerRequest.embed($0, as: .document)) + "\n"
+    }
+    let pipe = Pipe()
+    try pipe.fileHandleForWriting.write(contentsOf: Data(input.joined().utf8))
+    try pipe.fileHandleForWriting.close()
+    var written: [String] = []
+
+    try await EmbeddingWorker(engine: engine).serve(pipe.fileHandleForReading.bytes.lines) {
+        written.append($0)
+    }
+
+    let replies = try written.map {
+        try EmbeddingWorkerLine.decode(EmbeddingWorkerReply.self, from: $0)
+    }
+    let expected = try await engine.embed(texts, as: .document)
+    #expect(replies == expected.map { .vector($0) })
 }
