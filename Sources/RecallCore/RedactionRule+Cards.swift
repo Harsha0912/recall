@@ -3,9 +3,14 @@ import Foundation
 extension RedactionRule {
     /// Payment card numbers, the way people and web pages write them.
     ///
-    /// The regex finds a run of digit groups of 3 to 19 digits, joined by up
-    /// to 8 separator characters: spaces, tabs, non-breaking spaces, line
-    /// breaks, dots or dashes. That covers `4242.4242.4242.4242`,
+    /// The regex finds a run of digit groups, joined by up to 8 separator
+    /// characters: spaces, tabs, non-breaking spaces, line breaks, dots or
+    /// dashes. Groups have 3 to 19 digits, except that the last group may
+    /// have 1 or 2 when it sits at most 3 characters after the one before,
+    /// so a 17 or 18 digit card printed as `4-4-4-4-1` or `4-4-4-4-2` keeps
+    /// its short last group, while a padded card followed far off by a
+    /// month or a count still uses every group in its run. That covers
+    /// `4242.4242.4242.4242`,
     /// `4242 - 4242 - ...`, groups spread out with wide padding the way PDFs
     /// and screen text often lay them out, and a checkout form whose four
     /// boxes the text walker joins with line breaks. `(?<![0-9])` and
@@ -17,7 +22,8 @@ extension RedactionRule {
     public static let cardNumber = RedactionRule(
         name: "Payment card number",
         label: "card",
-        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*(?![0-9])"#,
+        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*"#
+            + #"(?:[\s .\-]{1,3}[0-9]{1,2})?(?![0-9])"#,
         secretParts: CardNumberFinder.cardRanges
     )
 }
@@ -98,7 +104,7 @@ enum CardNumberFinder {
             if digits.count > 19 {
                 break
             }
-            let coversWholeRun = start == 0 && end == groups.count - 1
+            let coversWholeRun = start == 0 && end >= lastNeededGroup(in: groups)
             let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
             if SecretChecks.isCardNumber(digits: digits)
                 && (!crossesWideGap || coversWholeRun)
@@ -108,6 +114,16 @@ enum CardNumberFinder {
             }
         }
         return best
+    }
+
+    /// The last group a padded card must reach to use its whole run.
+    ///
+    /// A 1 or 2 digit last group is optional, so a padded card followed by a
+    /// close month or count, as in `4242      ...      4242 12/28`, still
+    /// counts as using its whole run.
+    private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
+        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 3
+        return groups.count - (hasShortLastGroup ? 2 : 1)
     }
 
     private static func digitGroups(in text: String) -> [DigitGroup] {

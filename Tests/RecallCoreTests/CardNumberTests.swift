@@ -39,6 +39,23 @@ func masksCardNumbersInRealFormats(input: String, expected: String) {
     #expect(redactor.redact(input) == expected)
 }
 
+/// Cards of 17 or 18 digits print in groups of 4 with a short last group.
+/// The first 16 digits alone fail Luhn, so the last group must be included.
+/// A short number far after a padded card stays out of the card's run.
+private let cardsWithShortLastGroup: [(input: String, expected: String)] = [
+    ("card 4242 4242 " + "4242 4241 8 exp", "card [REDACTED:card] exp"),
+    ("card 4242 4242 " + "4242 4241 19 exp", "card [REDACTED:card] exp"),
+    ("4242      4242      " + "4242      4242      12/28", "[REDACTED:card]      12/28"),
+    ("4242      4242      " + "4242      4242      1", "[REDACTED:card]      1"),
+    ("4242      4242      " + "4242      4242 1", "[REDACTED:card] 1"),
+    ("5508      1126      " + "7555      7242 - 7", "[REDACTED:card] - 7"),
+]
+
+@Test(arguments: cardsWithShortLastGroup)
+func masksLongCardsWithShortLastGroup(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
 @Test(arguments: [
     "call +1 415-555-0123 or 415-555-0199",  // phone numbers
     "Meeting 2026-11-28 14:30:05.123",  // date and timestamp
