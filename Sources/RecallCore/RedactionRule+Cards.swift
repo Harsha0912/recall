@@ -104,7 +104,7 @@ enum CardNumberFinder {
             if digits.count > 19 {
                 break
             }
-            let coversWholeRun = start == 0 && end == groups.count - 1
+            let coversWholeRun = start == 0 && end >= lastNeededGroup(in: groups)
             let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
             if SecretChecks.isCardNumber(digits: digits)
                 && (!crossesWideGap || coversWholeRun)
@@ -114,6 +114,16 @@ enum CardNumberFinder {
             }
         }
         return best
+    }
+
+    /// The last group a padded card must reach to use its whole run.
+    ///
+    /// A 1 or 2 digit last group is optional, so a padded card followed by a
+    /// close month or count, as in `4242      ...      4242 12/28`, still
+    /// counts as using its whole run.
+    private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
+        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 3
+        return groups.count - (hasShortLastGroup ? 2 : 1)
     }
 
     private static func digitGroups(in text: String) -> [DigitGroup] {
