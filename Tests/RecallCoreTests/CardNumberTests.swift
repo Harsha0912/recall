@@ -76,6 +76,8 @@ private let cardsNextToOtherNumbers: [(input: String, expected: String)] = [
     // Checkout boxes.
     ("415-555-0005\n" + "5555\n5555\n" + "5555\n4444", "415-555-0005\n[REDACTED:card]"),
     ("4242 4242 " + "4242 4242 002", "[REDACTED:card]"),
+    // A card without spaces, hard-wrapped after its first 3 digits.
+    ("Pay 424\n" + "2424242424242 now", "Pay [REDACTED:card] now"),
 ]
 
 @Test(arguments: cardsNextToOtherNumbers)

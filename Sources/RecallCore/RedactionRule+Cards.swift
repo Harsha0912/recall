@@ -36,10 +36,12 @@ extension RedactionRule {
 /// row always has cells left over, so a table of numbers is never masked.
 ///
 /// A card that crosses a line break may have a group shorter than 4 digits
-/// only at its end. Cards print in groups of 4, or 4-6-5 for Amex, with at
-/// most a short last group, so checkout boxes still match. A list of phone
-/// numbers one per line does not: one line's last group and the next line's
-/// `415-555` would otherwise pass as a card about half the time.
+/// only at its end, or at its start when that group ends its line. Cards
+/// print in groups of 4, or 4-6-5 for Amex, with at most a short last group,
+/// so checkout boxes and a card hard-wrapped after its first 3 digits still
+/// match. A list of phone numbers one per line does not: one line's last
+/// group and the next line's `415-555` would otherwise pass as a card about
+/// half the time.
 enum CardNumberFinder {
     /// More separator characters than this between two groups is a wide gap.
     private static let narrowGapLimit = 3
@@ -88,7 +90,9 @@ enum CardNumberFinder {
             if end > start {
                 crossesWideGap = crossesWideGap || groups[end].followsWideGap
                 crossesLineBreak = crossesLineBreak || groups[end].followsLineBreak
-                hasShortGroupBeforeEnd = hasShortGroupBeforeEnd || groups[end - 1].digits.count < 4
+                let wrappedStart = end - 1 == start && groups[end].followsLineBreak
+                let short = groups[end - 1].digits.count < 4 && !wrappedStart
+                hasShortGroupBeforeEnd = hasShortGroupBeforeEnd || short
             }
             digits += groups[end].digits
             if digits.count > 19 {
