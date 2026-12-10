@@ -15,6 +15,8 @@ public final class RecallDatabase: @unchecked Sendable {
     public let audioSegments: AudioSegmentStore
     public let transcripts: TranscriptStore
     public let video: VideoStore
+    /// Vectors for meaning search.
+    public let embeddings: EmbeddingStore
 
     private let database: Database
 
@@ -31,6 +33,7 @@ public final class RecallDatabase: @unchecked Sendable {
         audioSegments = AudioSegmentStore(database: database)
         transcripts = TranscriptStore(database: database)
         video = VideoStore(database: database)
+        embeddings = EmbeddingStore(database: database)
     }
 
     /// Runs `body` in one transaction: either every change in it is kept or

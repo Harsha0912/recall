@@ -7,7 +7,7 @@ import RecallCore
 /// connection, so it is safe to call from any thread. Search works like
 /// `MomentStore.search`: every typed word must match, best matches first.
 public final class TranscriptStore: @unchecked Sendable {
-    private let database: Database
+    let database: Database
 
     init(database: Database) {
         self.database = database
@@ -125,10 +125,10 @@ public final class TranscriptStore: @unchecked Sendable {
         }
     }
 
-    private static let columns = "id, audio_segment_id, stream, started_at, ended_at, speaker, text"
+    static let columns = "id, audio_segment_id, stream, started_at, ended_at, speaker, text"
 
     /// Reads columns 0 to 6, in the order of `columns`.
-    private static func record(from row: Statement) throws -> TranscriptRecord {
+    static func record(from row: Statement) throws -> TranscriptRecord {
         guard let stream = AudioStream(rawValue: row.string(at: 2) ?? "") else {
             throw StorageError.corruptRow("transcript segment \(row.int64(at: 0))")
         }

@@ -211,7 +211,31 @@ Placeholder. The visual record work describes `FrameRecorder` here.
 
 ### Milestone 2: Meaning search
 
-Placeholder. The meaning search work describes embeddings and schema version 4 here.
+Meaning search turns text into vectors, lists of numbers whose direction says what the text is about, and finds the saved vectors that point closest to the query's.
+
+```
+  moments, transcript_segments            RecallEmbeddings
+           |                          +----------------------+
+           v  rows without vectors    |  EmbeddingEngine     |
+   EmbeddingIndexer (RecallKit) ----> |  potion-base-8M or   |
+   a CaptureSource in the app         |  bge-small-en-v1.5   |
+           |                          +----------------------+
+           v  one vector per chunk
+   moment_embeddings, transcript_embeddings   (schema version 4, inside recall.db)
+           ^
+           |  brute-force cosine            FTS5 bm25
+   SearchService (RecallKit) --------------------------+
+           |  reciprocal rank fusion                    |
+           v                                            v
+   recall search, later the server             moments_fts, transcripts_fts
+```
+
+- **RecallEmbeddings** is a new module. `EmbeddingEngine` is the protocol: `prepare()` loads the model, `embed(_:as:)` returns one vector of length 1 per text, so a dot product is the cosine similarity. `HashingEmbeddingEngine` is the fake every test uses: it hashes words into slots, so texts that share words point the same way, and it needs no model.
+- `EmbeddingModel` describes each real model: the Hugging Face repository, the exact commit and the SHA-256 of every file. `EmbeddingModel.forTier` picks one per hardware tier. `ModelFolder` downloads a model into a hidden folder, checks every file, then renames the folder into place, so a model folder that exists is complete. `HuggingFaceEmbeddingEngine` runs the model with the [swift-embeddings](https://github.com/jkrukowski/swift-embeddings) library on CoreML's `MLTensor`, on the CPU. `EmbeddingEngines` hands out the engine, or nil on macOS 14.
+- `TextChunker` cuts long text into pieces of 1,200 characters that overlap by 200, at most 16 per row. `EmbeddingText` (RecallKit) adds the app and window title to the front of every moment chunk, so the window title helps a match too.
+- **Schema version 4** adds `moment_embeddings` and `transcript_embeddings`: one row per chunk, with the model's name and the vector as 16-bit floats in a BLOB. `ON DELETE CASCADE` deletes the vectors with their row, so `RecentDeleter` leaves none behind. Two triggers delete a row's vectors when its text changes, so a moment that grew looks new to the indexer. `EmbeddingStore` (`RecallDatabase.embeddings`) is the only code that writes this SQL.
+- `EmbeddingIndexer` asks for rows with no vectors from the current model, oldest change at least a minute ago, newest first, 16 at a time. It embeds them and saves the vectors only if the row still has the text it embedded. When nothing is waiting it sleeps 30 seconds. It runs at background priority, waits on low battery (`BatteryCheck`), and keeps running while recording is paused, because it records nothing. When the model changes, it deletes the old model's vectors first.
+- `SearchService.search(_:)` runs up to four searches: keyword (the milestone 1 FTS5 search) and meaning, over screen text and over transcripts. `MeaningSearch` compares the query vector with every stored vector that passes the filters, one at a time, and keeps each row's best chunk. `RankFusion` merges the ranked lists by position, not by score. `ResultLists` makes sure a row found by both searches appears once. `SearchItemFormatter` prints the result.
 
 ### Milestone 2: Menu bar controls
 

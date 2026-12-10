@@ -66,6 +66,20 @@ final class Statement {
         }
     }
 
+    /// Binds raw bytes, such as a vector.
+    func bind(_ value: Data, at position: Int32) throws {
+        let status = value.withUnsafeBytes { bytes in
+            sqlite3_bind_blob(
+                handle,
+                position,
+                bytes.baseAddress,
+                Int32(bytes.count),
+                Self.copyText
+            )
+        }
+        try check(status)
+    }
+
     /// Binds a `Date` as seconds since 1970, the way every time column is stored.
     func bind(_ value: Date?, at position: Int32) throws {
         try bind(value?.timeIntervalSince1970, at: position)
@@ -86,6 +100,13 @@ final class Statement {
         // Read by byte count, not up to the first NUL, so text with a NUL comes back whole.
         let byteCount = Int(sqlite3_column_bytes(handle, column))
         return String(decoding: UnsafeBufferPointer(start: text, count: byteCount), as: UTF8.self)
+    }
+
+    /// The bytes of a BLOB column. Empty for NULL or a zero-length value.
+    func data(at column: Int32) -> Data {
+        let count = Int(sqlite3_column_bytes(handle, column))
+        guard count > 0, let bytes = sqlite3_column_blob(handle, column) else { return Data() }
+        return Data(bytes: bytes, count: count)
     }
 
     func double(at column: Int32) -> Double {
