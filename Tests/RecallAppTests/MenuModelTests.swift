@@ -56,6 +56,21 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
 }
 
+@Test func theMenuOpensTheSearchPage() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    #expect(search?.action == .openSearchPage)
+    #expect(search?.isEnabled == true)
+}
+
+@Test func withoutAnOpenDatabaseTheSearchItemIsOff() {
+    var state = MenuState()
+    state.openFailure = "recall.db was deleted or replaced while Recall was running"
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    #expect(search?.isEnabled == false)
+}
+
 @Test func whilePausedTheMenuOffersResumeOnly() {
     var state = MenuState()
     state.control.paused = true
@@ -79,7 +94,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(infoLines(entries).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 3)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 4)
 }
 
 @Test func sourceLinesAppearAsGreyText() {

@@ -6,6 +6,15 @@ enum MenuModel {
 
     static func entries(for state: MenuState) -> [MenuEntry] {
         var entries = header(state)
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Open search…",
+                    action: .openSearchPage,
+                    isEnabled: state.isDatabaseOpen
+                )
+            )
+        )
         entries.append(.separator)
         entries += switches(state)
         entries.append(.separator)
