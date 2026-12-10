@@ -2,11 +2,26 @@ import Foundation
 
 struct MCPTools: Sendable {
     let queries: RecallQueries?
+    let dataFolder: String
 
-    static let nothingRecorded =
-        "Recall had not recorded anything when this server started, and this server "
-        + "does not check again. Open Recall.app and let it record, then start a new "
-        + "session so this server can read the history."
+    static func nothingRecorded(in folder: String) -> String {
+        "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
+            + "this server does not check again. Open Recall.app and let it record, then start a "
+            + "new session so this server can read the history. If Recall.app records to another "
+            + "folder, set RECALL_DATA_DIR to that folder."
+    }
+
+    static func quoted(_ text: String) -> String {
+        let shown = text.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator:
+                return "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            default:
+                return String(scalar)
+            }
+        }
+        return "\"" + shown.joined() + "\""
+    }
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
@@ -14,7 +29,7 @@ struct MCPTools: Sendable {
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
-        guard let queries else { return Self.errorResult(Self.nothingRecorded) }
+        guard let queries else { return Self.errorResult(Self.nothingRecorded(in: dataFolder)) }
         do {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {

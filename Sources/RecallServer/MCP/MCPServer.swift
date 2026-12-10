@@ -5,8 +5,12 @@ public struct MCPServer: Sendable {
 
     let tools: MCPTools
 
-    public init(queries: RecallQueries?) {
-        tools = MCPTools(queries: queries)
+    public init(queries: RecallQueries) {
+        tools = MCPTools(queries: queries, dataFolder: "")
+    }
+
+    public init(nothingRecordedIn folder: URL) {
+        tools = MCPTools(queries: nil, dataFolder: folder.path)
     }
 
     public func handle(_ message: Data) async -> Data? {
