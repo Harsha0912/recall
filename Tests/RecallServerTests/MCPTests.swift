@@ -29,6 +29,13 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(result["protocolVersion"] as? String == "2025-06-18")
     #expect((result["capabilities"] as? [String: Any])?["tools"] != nil)
     #expect((result["serverInfo"] as? [String: Any])?["name"] as? String == "recall")
+    let instructions = try #require(result["instructions"] as? String)
+    #expect(instructions.contains(TimeZone.current.identifier))
+}
+
+@Test func instructionsNameTheTimeZone() throws {
+    let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    #expect(MCPServer.instructions(timeZone: tokyo).contains("Asia/Tokyo"))
 }
 
 @Test func toolsListHasFourToolsWithSchemas() async throws {
