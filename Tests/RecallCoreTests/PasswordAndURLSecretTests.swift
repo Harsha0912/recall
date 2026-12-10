@@ -19,7 +19,8 @@ func masksPasswordsInSentencesAndLines(input: String, expected: String) {
 }
 
 // Web pages turn `&nbsp;` into U+00A0, so it can be the gap before a secret.
-// Thin (U+202F) and wide (U+3000) spaces show up the same way.
+// Thin (U+202F) and wide (U+3000) spaces show up the same way, and copied
+// text can carry zero-width characters such as U+200B.
 private let fakeBearerToken = "q9Xv2LmT" + "7rB4nW8kZ1pF6sJ3"
 private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
     ("Password:\u{00A0}hunter2", "hunter2"),
@@ -36,6 +37,16 @@ private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
     ("curl -u\u{00A0}admin:hunter2 https://api.example.com", "hunter2"),
     ("curl --user\u{3000}admin:hunter2 https://api.example.com", "hunter2"),
     ("mysql -u root\u{00A0}-phunter2 shop", "hunter2"),
+    ("password\u{200B}: hunter2", "hunter2"),
+    ("password\u{FEFF}: hunter2", "hunter2"),
+    ("my password is\u{2060}hunter2", "hunter2"),
+    ("password is: \u{200B} hunter2", "hunter2"),
+    ("my password\u{200B} \u{200B} is\t\u{FEFF}\u{00A0}\u{2060} hunter2", "hunter2"),
+    ("Authorization: Bearer\u{200B} " + fakeBearerToken, fakeBearerToken),
+    ("app --password\u{200B} hunter2 -v", "hunter2"),
+    ("Authorization:\u{200B} Basic\u{2060}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
+    ("curl -u\u{200B} admin:hunter2 https://api.example.com", "hunter2"),
+    ("mysql -u root\u{200B}-phunter2 shop", "hunter2"),
 ]
 
 @Test(arguments: secretsAfterOddSpaces)
