@@ -28,6 +28,20 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     #expect(mixedCase.excludesApp(bundleID: "com.example.vault"))
 }
 
+@Test func excludedBrowserAlsoExcludesItsWebApps() {
+    let browser = ExclusionList(
+        bundleIDs: ["com.google.Chrome", "com.apple.Safari"],
+        hosts: [],
+        privateWindowMarkers: []
+    )
+    #expect(browser.excludesApp(bundleID: "com.google.Chrome.app.abcdef"))
+    #expect(browser.excludesApp(bundleID: "COM.GOOGLE.CHROME.APP.abcdef"))
+    #expect(browser.excludesApp(bundleID: "com.apple.Safari.WebApp.1234-ABCD"))
+    #expect(!browser.excludesApp(bundleID: "com.google.Chromeapp"))
+    #expect(!browser.excludesApp(bundleID: "com.google.Chrome.helper"))
+    #expect(!browser.excludesApp(bundleID: "com.google.Chrome.apps.abcdef"))
+}
+
 @Test func excludesHostAndItsSubdomains() {
     #expect(reason(url: "https://bank.com/login") == .blockedHost("bank.com"))
     #expect(reason(url: "https://www.bank.com/accounts") == .blockedHost("bank.com"))
