@@ -64,3 +64,15 @@ func leavesNumbersThatAreNotCardsAlone(text: String) {
     let text = column.joined(separator: "\n")
     #expect(redactor.redact(text) == text)
 }
+
+/// A phone number just before a card can join the card's first groups and pass
+/// Luhn, and a security code after a card can join its last groups. The whole
+/// card must still be masked, even if the number next to it goes too.
+@Test(arguments: [
+    "415-555-0005\n" + "5555 5555 " + "5555 4444",
+    "415-555-0005\n" + "5555\n5555\n" + "5555\n4444",  // checkout boxes
+    "4242 4242 " + "4242 4242 002",
+])
+func masksWholeCardNextToAnotherNumber(input: String) {
+    #expect(redactor.redact(input) == "[REDACTED:card]")
+}

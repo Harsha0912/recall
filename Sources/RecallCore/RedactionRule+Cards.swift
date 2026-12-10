@@ -26,9 +26,10 @@ extension RedactionRule {
 ///
 /// A run can hold more than a card, such as `4242 4242 4242 4242 123` with
 /// the security code after it. We try each group as a start and take the
-/// longest stretch of whole groups that is a valid card. Groups are never
-/// split, so a long column of numbers only matches where whole cells line up
-/// into a valid card.
+/// longest stretch of whole groups that is a valid card, widened to any card
+/// that starts inside that stretch and reaches further. Groups are never split, so a
+/// long column of numbers only matches where whole cells line up into a
+/// valid card.
 ///
 /// A card whose groups sit more than 3 characters apart must use every group
 /// in the run. A padded card stands alone between labels, but a padded table
@@ -49,7 +50,17 @@ enum CardNumberFinder {
         var found: [Range<String.Index>] = []
         var start = 0
         while start < groups.count {
-            if let end = longestCard(startingAt: start, in: groups) {
+            if var end = longestCard(startingAt: start, in: groups) {
+                // A phone number just before a card can join the card's first
+                // groups and pass Luhn by chance. Widen to any card that starts
+                // inside the stretch and reaches further, so no card digits stay.
+                var later = start + 1
+                while later <= end {
+                    if let laterEnd = longestCard(startingAt: later, in: groups), laterEnd > end {
+                        end = laterEnd
+                    }
+                    later += 1
+                }
                 found.append(groups[start].range.lowerBound..<groups[end].range.upperBound)
                 start = end + 1
             } else {

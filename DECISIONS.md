@@ -382,3 +382,9 @@ When a walk reaches the 50,000-character cap, `TextWalker` cuts the last line at
 The cost: text that ends in a number right at the cap loses that number, even when it was not a card. The drop has no limit, because any limit could stop in the middle of a card. So a window whose last part is all numbers, such as a spreadsheet column, loses everything back to the last word with a letter in it. The partial word at the cut is lost too, so a single line longer than the room with no space in it is not stored at all.
 
 Not covered: a card glued to a label, as in `Card:4111-1111-1111-` with the last group on the next line, keeps its first 12 digits, because the word has letters in it. An END line that the cap cuts in half also stops the private key rule from matching. The old plain cut had the same two gaps.
+
+# Redaction
+
+## 2026-12-10: A card next to another number widens the mask
+
+`CardNumberFinder` took the first stretch of groups that passed as a card. A phone number right before a card, `415-555-0005` then `5555 5555 5555 4444`, joined the card's first two groups into 18 digits that pass Luhn, so the card's last 8 digits stayed visible. Now the finder widens a stretch to any card that starts inside it and reaches further. The cost: the number next to the card is masked too. Skipping the earlier start instead would keep the phone number, but then a security code after a card could pass Luhn with the card's later groups and leave its first group visible.
