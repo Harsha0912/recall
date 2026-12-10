@@ -86,6 +86,9 @@ let package = Package(
         // The two programs keep their logic in RecallKit, so these only
         // check the wiring that has to live in the program itself.
         .testTarget(name: "RecallCLITests", dependencies: ["RecallCLI", "RecallKit"]),
-        .testTarget(name: "RecallAppTests", dependencies: ["RecallApp", "RecallKit"]),
+        .testTarget(
+            name: "RecallAppTests",
+            dependencies: ["RecallApp", "RecallKit", "RecallCore"]
+        ),
     ]
 )

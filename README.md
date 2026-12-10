@@ -204,7 +204,50 @@ Placeholder.
 
 ### Milestone 2: Menu bar controls
 
-Placeholder.
+The menu bar icon shows what Recall is doing, each state with its own shape:
+
+| Icon | Meaning |
+| --- | --- |
+| Circle with a dot (`record.circle`) | Recording |
+| Circle with two bars (`pause.circle`) | Paused by you |
+| Circle with a padlock (`lock.circle`) | Paused because the screen is locked |
+| Triangle with `!` | Needs the Accessibility permission |
+| Octagon with an X | Stopped with an error |
+| Clock arrow | Starting |
+
+A small phone next to the icon means call mode is on. Hover over the icon to read the state in words.
+
+The menu has:
+
+- Pause recording, or Resume recording when paused. Pausing stops screen text, audio and the visual record.
+- Pause for 15 minutes, and Pause for 1 hour. Recording starts again on its own when the time is up. If Recall quits during a timed pause, it starts paused next time.
+- Call mode (record system audio), a checkmark. Off by default.
+- Visual record, a checkmark. Off means text only.
+- Delete last 5, 15 or 60 minutes. Each asks first, then says what it removed: screen text, transcripts, audio and video.
+- One status line per recorder, the number of moments saved, Request permissions…, Open data folder and Quit.
+
+Every switch goes through `control.json`, so `recall pause` and the menu always agree.
+
+Two shortcuts work in any app. Control-Option-Command-R pauses or resumes, and Control-Option-Command-C turns call mode on or off. They need no permission. Change them in `config.json`, or set one to `""` to turn it off:
+
+```json
+{
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C"}
+}
+```
+
+A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
+
+When the screen locks, the screensaver starts, or another user switches in, Recall pauses screen text, audio and video, and starts again when you come back. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
+
+Old audio and video are deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see the table above). Screen text and transcripts are never deleted. To run it now:
+
+```sh
+recall retention run --dry-run   # says what it would delete
+recall retention run
+```
+
+`recall status` shows the last run.
 
 ### Milestone 2: Server and MCP
 
