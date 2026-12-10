@@ -381,7 +381,9 @@ When a walk reaches the 50,000-character cap, `TextWalker` cuts the last line at
 
 The cost: text that ends in a number right at the cap loses that number, even when it was not a card. The drop has no limit, because any limit could stop in the middle of a card. So a window whose last part is all numbers, such as a spreadsheet column, loses everything back to the last word with a letter in it. The partial word at the cut is lost too, so a single line longer than the room with no space in it is not stored at all.
 
-Not covered: a card glued to a label, as in `Card:4111-1111-1111-` with the last group on the next line, keeps its first 12 digits, because the word has letters in it. An END line that the cap cuts in half also stops the private key rule from matching. The old plain cut had the same two gaps.
+Two follow-ups close the gaps the plain cut also had. A card glued to a label, as in `Card:4111-1111-1111-` with the last group on the next line, now loses its digits too: a run of digits, dots and dashes at the end of the last word is dropped when a symbol such as `:`, `#` or `(` comes right before it. A letter, `_`, `+`, `/`, `=`, `~` or `@` before the run keeps it, so keys, tokens and URL hosts such as `user:pass@10.0.0.1` stay whole. And when the cap cuts a private key's END line short or leaves it out, the base64 key body above it is dropped, starting at the first line of 40 or more base64 characters, so short one-word lines above the key stay. Both cost a little text in the safe direction: `version:1.5.2` at the cap becomes `version:`, and a cut `-----END CERTIFICATE` or a run of 40-character hashes at the cap goes entirely.
+
+Not covered: a card after `=` or `/`, as in `Card=4111-1111-1111-`, keeps 12 digits, because keys and tokens use those characters. A card glued straight to letters (`card4111-...`) is not told apart from a token's tail either. If only a key's short last line is in view above a cut END line, those few characters are stored. An indented key, as in YAML, is not masked even below the cap.
 
 ## 2026-12-10: Exclusion hosts compare in Punycode
 
