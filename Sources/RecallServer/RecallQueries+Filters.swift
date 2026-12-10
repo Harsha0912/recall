@@ -14,7 +14,6 @@ extension RecallQueries {
         return NameList(names: try database.transcripts.speakerNames(limit: limit))
     }
 
-    /// What was typed into web searches, newest first, each search once.
     public func webSearches(_ parameters: QueryParameters) throws -> WebSearchList {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: 86_400)

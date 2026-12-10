@@ -1,7 +1,6 @@
 import Foundation
 
 extension MomentStore {
-    /// Each page address seen in the range once, with the last time it was seen, newest first.
     public func pageAddresses(
         from start: Date,
         to end: Date,
