@@ -123,3 +123,29 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
     let text = "export KEY=\(key[..<splitAt])\n\(key[splitAt...])\nnext words"
     #expect(redactor.redact(text) == "export KEY=[REDACTED:api-key]\nnext words")
 }
+
+@Test func urlSecretsHiddenByEscapesAreMasked() {
+    let card = redactor.redactURL("https://www.google.com/search?q=4111+1111+1111+1111")
+    #expect(card.contains("[REDACTED:card]"))
+    #expect(!card.contains("1111"))
+    let password = redactor.redactURL("https://example.com/s?q=password%3A+hunter2secret")
+    #expect(password.contains("[REDACTED:password]"))
+    #expect(!password.contains("hunter2secret"))
+    let phrase = redactor.redactURL("https://x.com/login?pwd=my+secret+phrase")
+    #expect(!phrase.contains("secret"))
+}
+
+@Test func urlsWithoutSecretsKeepTheirEscapes() {
+    let url = "https://www.google.com/search?q=swift+actors%3F"
+    #expect(redactor.redactURL(url) == url)
+}
+
+@Test(arguments: [
+    "https://www.google.com/search?q=4111+1111+1111+1111&off=100%",
+    "https://www.google.com/search?q=4111+1111+1111+1111&x=%zz",
+    "https://www.google.com/search?q=4111+1111+1111+1111&x=%C3",
+    "https://www.google.com/search?q=4111%25201111%25201111%25201111",
+])
+func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
+    #expect(!redactor.redactURL(url).contains("1111"))
+}

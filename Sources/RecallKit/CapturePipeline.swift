@@ -86,7 +86,7 @@ public final class CapturePipeline {
             appName: snapshot.appName,
             bundleID: snapshot.bundleID,
             windowTitle: redactor.redact(snapshot.windowTitle),
-            url: snapshot.url.map(redactor.redact),
+            url: snapshot.url.map(redactor.redactURL),
             text: redactor.redact(snapshot.text),
             source: .accessibility
         )
