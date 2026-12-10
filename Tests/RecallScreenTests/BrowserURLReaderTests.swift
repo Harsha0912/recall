@@ -208,3 +208,30 @@ private final class SteppingClock: @unchecked Sendable {
     let page = FakeNode(role: "AXWebArea", children: [frame], urlFails: true)
     #expect(reader.url(in: FakeNode(role: "AXWindow", children: [page])) == nil)
 }
+
+@Test func ignoresAddressBarWhenAChildrenReadFails() {
+    // The browser did not answer when asked for the children of the group
+    // that holds the page, so the walk never saw the page.
+    let addressBar = FakeNode(
+        role: "AXTextField",
+        value: "github.com",
+        label: "Address and search bar"
+    )
+    let page = FakeNode(role: "AXWebArea", url: "https://bank.example/")
+    let content = FakeNode(role: "AXGroup", children: [page], childrenFail: true)
+    let window = FakeNode(role: "AXWindow", children: [addressBar, content])
+    #expect(reader.url(in: window) == nil)
+}
+
+@Test func doesNotUseAFrameAddressWhenThePageRoleStopsAnswering() {
+    // The role answers for the password check, then times out, so the page
+    // no longer looks like a web area and the walk goes on into its frames.
+    let frame = FakeNode(role: "AXWebArea", url: "https://ads.example/")
+    let page = FakeNode(
+        role: "AXWebArea",
+        url: "https://bank.example/",
+        children: [frame],
+        roleAnswersOnce: true
+    )
+    #expect(reader.url(in: FakeNode(role: "AXWindow", children: [page])) == nil)
+}

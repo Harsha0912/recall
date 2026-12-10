@@ -83,9 +83,10 @@ public struct BrowserURLReader: Sendable {
     /// So we use it only when we are sure the page has no address of its own:
     /// every read of the page's address worked and the walk saw the whole
     /// window. When a read failed (for example because the browser did not
-    /// answer in time), a node had to be skipped, or the walk stopped early,
-    /// we return nil. Then the pipeline drops the snapshot rather than store
-    /// a page under the wrong address, which could let a blocked page through.
+    /// answer in time), a node or its children had to be skipped, or the walk
+    /// stopped early, we return nil. Then the pipeline drops the snapshot
+    /// rather than store a page under the wrong address, which could let a
+    /// blocked page through.
     public func url<Node: AccessibilityNode>(in window: Node) -> String? {
         let document = window.documentRead
         if case .value(let text) = document, let address = webAddress(text) {
@@ -106,7 +107,14 @@ public struct BrowserURLReader: Sendable {
                 unsure = true
                 continue
             }
-            if node.role == AccessibilityRole.webArea {
+            // Read the role once: a second read can fail even when the
+            // password check above could read it, and the page would be missed.
+            let role = node.role
+            if role == nil {
+                unsure = true
+                continue
+            }
+            if role == AccessibilityRole.webArea {
                 let url = node.urlRead
                 if case .value(let text) = url, let address = webAddress(text) {
                     return address
@@ -117,10 +125,15 @@ public struct BrowserURLReader: Sendable {
                     return nil
                 }
             }
-            if addressBar == nil && isAddressBar(node) {
+            if addressBar == nil && isAddressBar(node, role: role) {
                 addressBar = node
             }
-            queue.append(contentsOf: node.children)
+            guard let children = node.childrenRead else {
+                // The page may be among the children we could not read.
+                unsure = true
+                continue
+            }
+            queue.append(contentsOf: children)
         }
         // Nodes left in the queue mean the walk hit `maxNodes` or the time
         // limit, and the page may be among them.
@@ -130,8 +143,8 @@ public struct BrowserURLReader: Sendable {
         return addressBar.flatMap(addressBarText)
     }
 
-    private func isAddressBar<Node: AccessibilityNode>(_ node: Node) -> Bool {
-        node.role == AccessibilityRole.textField && Self.addressBarLabels.contains(node.label ?? "")
+    private func isAddressBar<Node: AccessibilityNode>(_ node: Node, role: String?) -> Bool {
+        role == AccessibilityRole.textField && Self.addressBarLabels.contains(node.label ?? "")
     }
 
     private func addressBarText<Node: AccessibilityNode>(_ addressBar: Node) -> String? {

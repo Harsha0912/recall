@@ -35,6 +35,19 @@ struct AXElementNode: AccessibilityNode {
         return elements.map { AXElementNode(element: $0) }
     }
 
+    var childrenRead: [AXElementNode]? {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            element,
+            kAXChildrenAttribute as CFString,
+            &value
+        )
+        if let elements = value as? [AXUIElement], result == .success {
+            return elements.map { AXElementNode(element: $0) }
+        }
+        return AttributeRead(error: result) == .failed ? nil : []
+    }
+
     /// Another element this one points at, such as the app's focused window.
     func node(_ name: String) -> AXElementNode? {
         guard let value = attribute(name), CFGetTypeID(value) == AXUIElementGetTypeID() else {

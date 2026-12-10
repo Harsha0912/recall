@@ -32,6 +32,9 @@ public protocol AccessibilityNode {
     /// These two have no default on purpose: a default could not know when a
     /// read failed, and would quietly report it as missing.
     var documentRead: AttributeRead { get }
+    /// Like `children`, but nil when the read failed, so a failed read is not
+    /// taken for an element with no children. No default, for the same reason.
+    var childrenRead: [Self]? { get }
     /// True for password fields. Their value must never be read.
     var isSecureTextField: Bool { get }
 }
