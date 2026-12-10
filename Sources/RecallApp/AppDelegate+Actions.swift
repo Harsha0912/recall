@@ -23,6 +23,8 @@ extension AppDelegate {
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
             openSearchPage()
+        case .connectClaude:
+            showClaudeSetup()
         case .retry:
             controller.update { $0.openFailure = nil }
             start()

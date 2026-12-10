@@ -1,0 +1,26 @@
+import Foundation
+import RecallCore
+
+struct ClaudeSetup: Equatable {
+    var recall: URL
+    var dataDirectory: URL
+
+    var command: String {
+        var parts = ["claude mcp add --scope user"]
+        if let folder = customFolder {
+            parts.append("-e \(Self.quoted("RECALL_DATA_DIR=" + folder))")
+        }
+        parts.append("recall -- \(Self.quoted(recall.path)) mcp")
+        return parts.joined(separator: " ")
+    }
+
+    private var customFolder: String? {
+        let standard = RecallConfig.defaultDataDirectory.standardizedFileURL.path
+        let folder = dataDirectory.standardizedFileURL.path
+        return folder == standard ? nil : folder
+    }
+
+    static func quoted(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
+}
