@@ -144,6 +144,8 @@ func masksSecretsInURLQueries(parameter: String) {
         #"curl -u "ad\"min:secret" https://x.example"#,
         "curl -u [REDACTED:password] https://x.example"
     ),
+    (#"curl -u "admin\:secret" https://x"#, "curl -u [REDACTED:password] https://x"),
+    (#"curl -u 'admin\:secret' https://x"#, "curl -u [REDACTED:password] https://x"),
     ("mysql -u root -p\"correct horse\" shop", "mysql -u root -p[REDACTED:password] shop"),
 ])
 func masksQuotedCommandPasswordsWithSpaces(input: String, expected: String) {
