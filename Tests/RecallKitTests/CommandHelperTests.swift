@@ -75,6 +75,20 @@ func sinceParserReadsDatesAsGregorianOnAnyCalendar(identifier: Calendar.Identifi
     #expect(SinceParser.date(from: "-2h") == nil)
 }
 
+@Test(arguments: ["infh", "1e400h", "0x10h", "nand", "+2h", "1.2.3h", "h"])
+func sinceParserRejectsNumbersThatAreNotPlainDecimals(text: String) {
+    #expect(SinceParser.date(from: text) == nil)
+}
+
+@Test func sinceParserRejectsAmountsTooBigForADouble() {
+    #expect(SinceParser.date(from: String(repeating: "9", count: 400) + "h") == nil)
+}
+
+@Test func sinceParserReadsDecimalAmounts() {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    #expect(SinceParser.date(from: "1.5h", now: now) == now.addingTimeInterval(-5_400))
+}
+
 @Test(arguments: ["2026-02-31", "2026-13-01", "2026-00-10", "2026-2-3", "26-11-28", "2026-11-28x"])
 func sinceParserRejectsImpossibleDates(text: String) {
     #expect(SinceParser.date(from: text, calendar: utcCalendar) == nil)
@@ -132,4 +146,8 @@ private func hit(url: String?) -> SearchHit {
     #expect(rows.first?["app"] as? String == "Safari")
     #expect(rows.first?["url"] as? String == "https://a.com/x")
     #expect(rows.first?["timestamp"] as? String == "1970-01-01T00:00:00Z")
+}
+
+@Test func sinceParserRejectsAmountsWhoseSecondsOverflow() {
+    #expect(SinceParser.date(from: String(repeating: "9", count: 308) + "d") == nil)
 }

@@ -68,3 +68,19 @@ import Testing
     #expect(!json.unicodeScalars.contains { $0.value == 0x1B })
     #expect(json.contains("\\u001b") || json.contains("\\u001B"))
 }
+
+@Test func captureLogLineCleansAppNameAndWindowTitle() {
+    let moment = Moment(
+        timestamp: Date(timeIntervalSince1970: 0),
+        appName: "Evil\u{1B}[31m",
+        bundleID: "com.example.evil",
+        windowTitle: "Title\u{1B}]0;owned\u{07}\u{202E}x",
+        url: nil,
+        text: "hidden",
+        source: .accessibility
+    )
+    let shown = "Evil[31m | Title]0;ownedx (6 characters)"
+    #expect(CaptureOutcome.saved(moment).logLine == "saved: \(shown)")
+    #expect(CaptureOutcome.updated(moment).logLine == "updated: \(shown)")
+    #expect(CaptureOutcome.unchanged.logLine == "unchanged")
+}

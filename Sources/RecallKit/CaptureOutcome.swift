@@ -14,6 +14,36 @@ public enum CaptureOutcome: Equatable, Sendable {
     case excluded(ExclusionReason)
     /// The screen looks the same as the last saved moment.
     case unchanged
-    /// No app is in front, or the window had no title and no text.
+    /// No app is in front, the app did not answer in time, or the window had
+    /// no title and no text.
     case nothingOnScreen
+}
+
+extension CaptureOutcome {
+    /// One line for `recall capture` to print. It names the app and window
+    /// but never the captured text, so a terminal log does not become a
+    /// second copy. Window titles come from other apps and can hold escape
+    /// codes, so the line goes through `TerminalText.clean`.
+    public var logLine: String {
+        TerminalText.clean(rawLogLine)
+    }
+
+    private var rawLogLine: String {
+        switch self {
+        case .saved(let moment):
+            return "saved: \(Self.describe(moment))"
+        case .updated(let moment):
+            return "updated: \(Self.describe(moment))"
+        case .excluded(let reason):
+            return "skipped: \(reason)"
+        case .unchanged:
+            return "unchanged"
+        case .nothingOnScreen:
+            return "nothing to read"
+        }
+    }
+
+    private static func describe(_ moment: Moment) -> String {
+        "\(moment.appName) | \(moment.windowTitle) (\(moment.text.count) characters)"
+    }
 }
