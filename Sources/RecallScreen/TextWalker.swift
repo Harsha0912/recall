@@ -90,9 +90,11 @@ public struct TextWalker {
             state.characterCount += text.count
         }
         // The next line, which the cap leaves out, could hold the rest of a
-        // card number, so trim a number left at the end.
+        // card number or a private key's END line, so trim what the redactor
+        // could no longer recognize without it.
         if state.characterCount >= limits.maxCharacters {
             Self.dropTrailingDigits(from: &state.lines)
+            Self.dropUnfinishedKeyTail(from: &state.lines)
             state.isFull = true
         }
     }
@@ -114,6 +116,47 @@ public struct TextWalker {
         }
         let kept = text[..<space].trimmingCharacters(in: .whitespacesAndNewlines)
         return kept.isEmpty ? nil : kept
+    }
+
+    /// Removes the body of a private key from the end of the text when the cap
+    /// left out its END line or cut that line short.
+    ///
+    /// The redactor finds a key whose BEGIN line scrolled off only by the
+    /// whole END line below it, so without that line the base64 body would be
+    /// stored as it is. A cut END line is dropped, then the run of base64
+    /// lines above it from the first line as long as a key line. Short words
+    /// alone on a line above that, such as "Inbox", look like base64 too and
+    /// stay.
+    static func dropUnfinishedKeyTail(from lines: inout [String]) {
+        // One entry can hold many lines, such as a text area's value.
+        var rows = lines.joined(separator: "\n")
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var end = rows.endIndex
+        if let last = rows.last, last.hasPrefix("-----END"), !last.hasSuffix("-----") {
+            end -= 1
+        }
+        var start = end
+        while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
+            start -= 1
+        }
+        if let firstKeyLine = rows[start..<end].firstIndex(where: { $0.count >= 40 }) {
+            end = firstKeyLine
+        }
+        if end == rows.endIndex {
+            return
+        }
+        rows.removeSubrange(end...)
+        let kept = rows.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        lines = kept.isEmpty ? [] : [kept]
+    }
+
+    private static func isKeyBodyLine(_ line: Substring) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && trimmed.allSatisfy(isBase64Character)
+    }
+
+    private static func isBase64Character(_ character: Character) -> Bool {
+        character.isASCII && (character.isLetter || character.isNumber || "+/=".contains(character))
     }
 
     /// Removes whole words made only of digits, dots and dashes from the end
