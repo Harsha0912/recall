@@ -108,6 +108,7 @@ struct MCPTools: Sendable {
                 "required": .array(required.map(JSONValue.string)),
                 "additionalProperties": .bool(false),
             ]),
+            "annotations": .object(["readOnlyHint": .bool(true), "openWorldHint": .bool(false)]),
         ])
     }
 

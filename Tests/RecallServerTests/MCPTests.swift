@@ -44,6 +44,11 @@ private func toolText(_ reply: [String: Any]) -> String {
     let schema = try #require(search["inputSchema"] as? [String: Any])
     #expect(schema["type"] as? String == "object")
     #expect(schema["required"] as? [String] == ["q"])
+    for tool in tools {
+        let annotations = tool["annotations"] as? [String: Any]
+        #expect(annotations?["readOnlyHint"] as? Bool == true)
+        #expect(annotations?["openWorldHint"] as? Bool == false)
+    }
 }
 
 @Test func toolsCallSearchUsesTheSameLogicAsREST() async throws {
