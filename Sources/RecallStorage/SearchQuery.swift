@@ -34,14 +34,18 @@ enum SearchQuery {
         return isPrefix ? quoted + "*" : quoted
     }
 
-    /// Letters, numbers and combining marks. Marks stay in their word because
-    /// the index folds them away: a typed `résumé` with combining accents is
-    /// stored as `resume`, but splitting at the accents would search `re sume`.
+    /// Letters, numbers, combining marks and private-use characters. Marks stay
+    /// in their word because the index folds them away: a typed `résumé` with
+    /// combining accents is stored as `resume`, but splitting at the accents
+    /// would search `re sume`. Private-use characters, like Apple's logo
+    /// U+F8FF, are part of a word in the index too, so `\u{F8FF}Pay` is stored
+    /// as one token and splitting there would search `pay`.
     private static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
             .nonspacingMark, .spacingMark, .enclosingMark,
-            .decimalNumber, .letterNumber, .otherNumber:
+            .decimalNumber, .letterNumber, .otherNumber,
+            .privateUse:
             return true
         default:
             return false
