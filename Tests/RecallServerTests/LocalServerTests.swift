@@ -73,10 +73,22 @@ private func context(server: ServerSettings) throws -> CaptureContext {
     #expect(try await server.searchPageURL() == nil)
 
     await holder.stop()
-    try await server.start()
+    try await startOnceThePortIsFree(server)
     let url = try #require(try await server.searchPageURL())
     await server.stop()
 
     #expect(url.absoluteString.hasPrefix("http://127.0.0.1:\(port)/ui/#ticket="))
     #expect(try await server.searchPageURL() == nil)
+}
+
+private func startOnceThePortIsFree(_ server: LocalServer) async throws {
+    for _ in 0..<50 {
+        do {
+            try await server.start()
+            return
+        } catch is ServerStartError {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+    try await server.start()
 }

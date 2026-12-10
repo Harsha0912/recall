@@ -15,6 +15,7 @@ enum MenuModel {
                 )
             )
         )
+        entries.append(button("Connect to Claude…", .connectClaude))
         entries.append(.separator)
         entries += switches(state)
         entries.append(.separator)
