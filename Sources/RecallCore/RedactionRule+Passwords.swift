@@ -4,13 +4,14 @@ extension RedactionRule {
     /// `curl -u user:password` or `curl --user user:password`.
     ///
     /// In quotes, the value can hold spaces, as in `-u 'admin:correct horse'`.
-    /// The quotes are masked with it, the same way as in `quotedPassword`.
+    /// The quotes are masked with it, and a backslash escapes the next
+    /// character, the same way as in `quotedPassword`.
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
         regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[ \t]{1,5}|=)("#
-            + #""[^"\r\n:]{0,64}:(?:[^"\r\n]{0,128}"|[^"\r\n]{1,128})"#
-            + #"|'[^'\r\n:]{0,64}:(?:[^'\r\n]{0,128}'|[^'\r\n]{1,128})"#
+            + #""[^"\r\n:]{0,64}:(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
+            + #"|'[^'\r\n:]{0,64}:(?:(?:[^'\\\r\n]|\\.){0,128}'|[^\r\n]{1,128})"#
             + #"|[^\s"':]{0,64}:[^\s"']{1,128})"#,
         secretGroup: 1
     )
