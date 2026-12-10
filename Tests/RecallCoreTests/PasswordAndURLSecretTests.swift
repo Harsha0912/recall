@@ -40,6 +40,8 @@ private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
     ("password\u{200B}: hunter2", "hunter2"),
     ("password\u{FEFF}: hunter2", "hunter2"),
     ("my password is\u{2060}hunter2", "hunter2"),
+    ("password is: \u{200B} hunter2", "hunter2"),
+    ("my password\u{200B} \u{200B} is\t\u{FEFF}\u{00A0}\u{2060} hunter2", "hunter2"),
     ("Authorization: Bearer\u{200B} " + fakeBearerToken, fakeBearerToken),
     ("app --password\u{200B} hunter2 -v", "hunter2"),
     ("Authorization:\u{200B} Basic\u{2060}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),

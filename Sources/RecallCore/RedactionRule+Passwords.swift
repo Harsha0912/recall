@@ -77,12 +77,13 @@ extension RedactionRule {
     )
 
     /// Sentences like "my password is hunter2". Only the next word, or a
-    /// quoted phrase, is masked.
+    /// quoted phrase, is masked. Each gap takes up to 6 characters, so a
+    /// zero-width character next to each of 3 spaces still fits.
     public static let passwordSentence = RedactionRule(
         name: "Password in a sentence",
         label: "password",
-        regex: #"\b(?:password|passcode|passphrase)[\t\p{Zs}\p{Cf}]{1,3}(?:is|was)"#
-            + #"[\t\p{Zs}\p{Cf}:]{1,3}"#
+        regex: #"\b(?:password|passcode|passphrase)[\t\p{Zs}\p{Cf}]{1,6}(?:is|was)"#
+            + #"[\t\p{Zs}\p{Cf}:]{1,6}"#
             + #"("# + quotedPassword + #"|[^\s"'\[]{1,64})"#,
         caseInsensitive: true,
         secretGroup: 1
