@@ -61,12 +61,13 @@ extension RedactionRule {
     /// PuTTY keys have no BEGIN line. The secret is the `Private-Lines: N`
     /// header, the base64 lines under it and the `Private-MAC` line. Each
     /// base64 line must end at a line break, so the match stops cleanly
-    /// before `Private-MAC`.
+    /// before `Private-MAC`. Each line may be indented by up to 40 spaces or
+    /// tabs, as when the file is pasted into a YAML block or a note.
     public static let puttyPrivateKey = RedactionRule(
         name: "PuTTY private key",
         label: "private-key",
-        regex: #"(?m)^Private-Lines: ?[0-9]{1,4}[ \t]*"#
-            + #"(?:\r?\n[A-Za-z0-9+/=]{1,128}(?=[ \t]*(?:\r?\n|\z))[ \t]*){1,200}"#
-            + #"(?:\r?\nPrivate-MAC: ?[0-9A-Fa-f]{1,128})?"#
+        regex: #"(?m)^[ \t]{0,40}Private-Lines: ?[0-9]{1,4}[ \t]*"#
+            + #"(?:\r?\n[ \t]{0,40}[A-Za-z0-9+/=]{1,128}(?=[ \t]*(?:\r?\n|\z))[ \t]*){1,200}"#
+            + #"(?:\r?\n[ \t]{0,40}Private-MAC: ?[0-9A-Fa-f]{1,128})?"#
     )
 }
