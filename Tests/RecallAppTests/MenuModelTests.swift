@@ -56,6 +56,12 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
 }
 
+@Test func theMenuOpensTheSearchPage() {
+    let search = buttons(MenuModel.entries(for: MenuState())).first { $0.title == "Open search…" }
+    #expect(search?.action == .openSearchPage)
+    #expect(search?.isEnabled == true)
+}
+
 @Test func whilePausedTheMenuOffersResumeOnly() {
     var state = MenuState()
     state.control.paused = true

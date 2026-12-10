@@ -108,6 +108,7 @@ A small phone next to the icon means call mode is on. Hover over the icon to rea
 
 The menu has:
 
+- Open search…, which opens the search page in your browser. It needs the local server on (see "Server and MCP").
 - Pause recording, or Resume recording when paused.
 - Pause for 15 minutes, and Pause for 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
@@ -537,7 +538,6 @@ Not measured yet. See issue #11.
 ## Known limits
 
 - Apple Silicon only. Intel Macs are not supported.
-- The search page has no menu item yet. Open it with `recall ui`. `AppDelegate.openSearchPage()` is ready for one.
 - On the search page, screen text that itself contains `**` is highlighted in the wrong place, because the server marks matches with `**`.
 - Every frame on the search page decrypts its whole 5-minute file, so the slider fetches a frame only once you stop dragging.
 - The search page uses the browser's clock and time zone.

@@ -21,6 +21,8 @@ extension AppDelegate {
             }
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
+        case .openSearchPage:
+            openSearchPage()
         case .retry:
             controller.update { $0.openFailure = nil }
             start()
