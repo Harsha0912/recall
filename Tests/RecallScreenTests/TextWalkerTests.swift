@@ -223,7 +223,20 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     for label in ["Card=", "Card/"] {
         // The first line fills the cap, so the last group is left out.
         let window = FakeNode.group([.text("\(label)4111-1111-1111-"), .text("1111")])
-        #expect(TextWalker(limits: limits).collectText(from: window) == label)
+        #expect(TextWalker(limits: limits).collectText(from: window) == "")
+    }
+}
+
+@Test func dropsTheWholeTokenWhenACardLikeRunEndsItAtTheCap() {
+    let examples = [
+        "Bearer abcdef/1234-5678-90", "secret_key=abcdefgh/1234-5678-9012",
+        "https://x.io/cb?token=abc/1234-5678-9012",
+    ]
+    for line in examples {
+        var lines = ["Inbox", line]
+        TextWalker.dropTrailingDigits(from: &lines)
+        let kept = lines.joined(separator: "\n")
+        #expect(["Inbox", "Inbox\nBearer "].contains(kept), "\(line) became \(kept)")
     }
 }
 

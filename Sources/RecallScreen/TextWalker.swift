@@ -211,10 +211,11 @@ public struct TextWalker {
     /// `user:pass@10.0.0.1` must keep its host for the URL rule.
     ///
     /// After `=` or `/` the run counts only when it joins digit groups with a
-    /// dot or dash and holds at least 10 digits, as in `Card=4111-1111-1111-`.
-    /// Tokens use `=` and `/`, and some also use dots and dashes, so a shorter
-    /// run such as the `1234-5678` in `Bearer AbCdEfGh/1234-5678` stays: cutting
-    /// it would leave a token start too short for its rule. Ten digits is the
+    /// dot or dash and holds at least 10 digits, as in `Card=4111-1111-1111-`,
+    /// and then the whole word goes. Tokens use `=` and `/`, and some also use
+    /// dots and dashes: cutting only the run of `Bearer abcdef/1234-5678-90`
+    /// would leave a token start too short for its rule. A shorter run such as
+    /// the `1234-5678` in `Bearer AbCdEfGh/1234-5678` stays. Ten digits is the
     /// most an Amex number cut after its second group leaves.
     static func startOfGluedNumber(in word: Substring) -> Substring.Index {
         guard let beforeRun = word.lastIndex(where: { !isCardNumberCharacter($0) }) else {
@@ -225,7 +226,7 @@ public struct TextWalker {
         let previous = word[beforeRun]
         if previous == "=" || previous == "/" {
             let digitCount = run.filter(isDigit).count
-            return joinsDigitGroups(run) && digitCount >= 10 ? runStart : word.endIndex
+            return joinsDigitGroups(run) && digitCount >= 10 ? word.startIndex : word.endIndex
         }
         let followsSymbol =
             !previous.isLetter && !previous.isNumber && !"_+~@".contains(previous)
