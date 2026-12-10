@@ -73,6 +73,22 @@ private func toolText(_ reply: [String: Any]) -> String {
     }
 }
 
+@Test func withNothingRecordedToolsListAndSayWhy() async throws {
+    let server = MCPServer(queries: nil)
+
+    let list = try await call(server, #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":2,"method":"tools/call","#
+            + #""params":{"name":"search","arguments":{"q":"x"}}}"#
+    )
+
+    let tools = (list["result"] as? [String: Any])?["tools"] as? [[String: Any]]
+    #expect(tools?.count == MCPTools.names.count)
+    #expect((reply["result"] as? [String: Any])?["isError"] as? Bool == true)
+    #expect(toolText(reply) == MCPTools.nothingRecorded)
+}
+
 @Test func toolsCallSearchUsesTheSameLogicAsREST() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
