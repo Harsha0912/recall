@@ -68,8 +68,10 @@ public enum DigestInput {
     /// the whole lines that fit followed by `cutNote`. An hour is not left
     /// without any of its apps.
     private static func capped(_ lines: [String], at limit: Int) -> String {
+        guard limit > 0 else { return "" }
         let whole = lines.joined(separator: "\n")
         guard whole.count > limit else { return whole }
+        guard limit >= cutNote.count else { return "" }
         var kept: [String] = []
         var used = cutNote.count
         for line in lines {
