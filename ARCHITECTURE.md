@@ -48,6 +48,7 @@ Plain data and rules. It does not touch the screen, the microphone or the databa
 - `Redactor` masks secrets with a list of `RedactionRule`s. Each rule is a regex plus an optional check, such as the Luhn checksum for card numbers. The rules live in `RedactionRule+BuiltIn.swift` (API keys), `+PrivateKeys`, `+URLs`, `+Passwords` and `+Cards`. To add one, write a `static let` in the right file and put it in the `builtIn` list. Every repeat in a regex needs an upper bound or a fixed anchor before it, or a page of odd text can take a minute to redact. `RedactorPerformanceTests` feeds each rule 50,000 characters of hostile text and fails if it takes 2 seconds.
 - `HardwareTier` looks at the Mac's memory and picks `light` (under 16 GB) or `heavy`.
 - `TranscriptionTier` is the user's setting: `auto`, `light` or `heavy`.
+- `WebSearch` reads the words typed into a web search back out of a saved page address, such as `swift actors` from `google.com/search?q=swift+actors`. It knows the common search engines plus YouTube, GitHub, Stack Overflow and Wikipedia.
 
 ### RecallStorage
 
