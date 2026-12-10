@@ -138,11 +138,14 @@ public struct TextWalker {
         var endLineWasCut = false
         let lastRow = rows.last.map(withoutLineMarkers) ?? ""
         // A cut can also land between a quote marker and `-----END`, leaving
-        // a bare `>` row.
+        // a bare `>` row. Any quoted line cut there looks the same, so it
+        // counts as a left-out END line: the short line above it stays.
         let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.contains(">") == true
-        if (lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----")) || lastRowIsMarkerOnly {
+        if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
             end -= 1
             endLineWasCut = true
+        } else if lastRowIsMarkerOnly {
+            end -= 1
         }
         var start = end
         while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
@@ -168,12 +171,13 @@ public struct TextWalker {
     }
 
     /// `line` without the indentation, `> ` quote markers and `- ` list
-    /// markers at its start or the spaces and tabs at its end, the same decoration
-    /// the private key rule accepts around a key line.
+    /// markers at its start or the spaces at its end, the same decoration
+    /// the private key rule accepts around a key line. Spaces include
+    /// no-break spaces, which an indented key on a web page may use.
     private static func withoutLineMarkers(_ line: Substring) -> Substring {
         var rest = line
         while let first = rest.first {
-            if first == " " || first == "\t" || first == ">" {
+            if first.isWhitespace || first == ">" {
                 rest = rest.dropFirst()
             } else if rest.hasPrefix("- ") {
                 rest = rest.dropFirst(2)
@@ -181,7 +185,7 @@ public struct TextWalker {
                 break
             }
         }
-        while rest.last == " " || rest.last == "\t" {
+        while rest.last?.isWhitespace == true {
             rest = rest.dropLast()
         }
         return rest
