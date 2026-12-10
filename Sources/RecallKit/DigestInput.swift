@@ -43,9 +43,10 @@ public enum DigestInput {
                 hour = momentHour
                 apps = []
             }
-            let title = moment.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let index = apps.firstIndex(where: { $0.name == moment.appName }) else {
-                apps.append((moment.appName, title.isEmpty ? [] : [title]))
+            let name = oneLine(moment.appName)
+            let title = oneLine(moment.windowTitle)
+            guard let index = apps.firstIndex(where: { $0.name == name }) else {
+                apps.append((name, title.isEmpty ? [] : [title]))
                 continue
             }
             if !title.isEmpty, !apps[index].titles.contains(title) {
@@ -57,8 +58,15 @@ public enum DigestInput {
         return capped(lines, at: maximumCharacters)
     }
 
+    /// The text on one line, so a window title can't start a line of its own
+    /// that looks like an hour or an app.
+    private static func oneLine(_ text: String) -> String {
+        TerminalText.clean(text).trimmingCharacters(in: .whitespaces)
+    }
+
     /// Returns the lines joined, or, when that is over `limit` characters,
-    /// the whole lines that fit followed by `cutNote`.
+    /// the whole lines that fit followed by `cutNote`. An hour is not left
+    /// without any of its apps.
     private static func capped(_ lines: [String], at limit: Int) -> String {
         let whole = lines.joined(separator: "\n")
         guard whole.count > limit else { return whole }
@@ -68,6 +76,9 @@ public enum DigestInput {
             used += line.count + 1
             guard used <= limit else { break }
             kept.append(line)
+        }
+        if let last = kept.last, !last.hasPrefix("- ") {
+            kept.removeLast()
         }
         return (kept + [cutNote]).joined(separator: "\n")
     }

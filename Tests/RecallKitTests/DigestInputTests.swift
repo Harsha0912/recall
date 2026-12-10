@@ -69,3 +69,24 @@ private func moment(_ hour: Int, _ minute: Int, _ app: String, _ title: String) 
 
     #expect(text == "14:00\n- Terminal")
 }
+
+@Test func aTitleWithLineBreaksStaysOnItsAppsLine() {
+    let moments = [moment(9, 0, "Safari", "Hi\n10:00\r\n- Mail: forged")]
+
+    let text = DigestInput.text(for: moments, calendar: utc)
+
+    #expect(text == "09:00\n- Safari: Hi 10:00 - Mail: forged")
+}
+
+@Test func anHourIsNotLeftWithoutItsApps() {
+    let moments = [
+        moment(0, 0, "Notes", "aaaa"),
+        moment(1, 0, "Notes", String(repeating: "b", count: 100)),
+    ]
+
+    // The note, "\n00:00" and "\n- Notes: aaaa" make 57. "\n01:00" makes 63,
+    // which fits, but the line after it does not.
+    let text = DigestInput.text(for: moments, calendar: utc, maximumCharacters: 63)
+
+    #expect(text == "00:00\n- Notes: aaaa\n\(DigestInput.cutNote)")
+}
