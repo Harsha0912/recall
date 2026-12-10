@@ -27,7 +27,9 @@ final class Statement {
     func bind(_ value: String?, at position: Int32) throws {
         let status: Int32
         if let value {
-            status = sqlite3_bind_text(handle, position, value, -1, Self.copyText)
+            // An explicit byte count, because -1 makes SQLite stop at the first NUL character.
+            let byteCount = Int32(value.utf8.count)
+            status = sqlite3_bind_text(handle, position, value, byteCount, Self.copyText)
         } else {
             status = sqlite3_bind_null(handle, position)
         }
@@ -60,7 +62,9 @@ final class Statement {
 
     func string(at column: Int32) -> String? {
         guard let text = sqlite3_column_text(handle, column) else { return nil }
-        return String(cString: text)
+        // Read by byte count, not up to the first NUL, so text with a NUL comes back whole.
+        let byteCount = Int(sqlite3_column_bytes(handle, column))
+        return String(decoding: UnsafeBufferPointer(start: text, count: byteCount), as: UTF8.self)
     }
 
     func double(at column: Int32) -> Double {
