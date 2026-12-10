@@ -76,3 +76,26 @@ private enum FakeKeys {
         .joined(separator: "\n")
     #expect(redactor.redact(text) == "[REDACTED:private-key]")
 }
+
+/// A PuTTY key pasted into an indented block, such as a YAML field.
+@Test func masksIndentedPuTTYPrivateLines() {
+    let file = [
+        "ppk: |",
+        "  Public-Lines: 1",
+        "  \(FakeKeys.body)",
+        "  Private-Lines: 2",
+        "  \(FakeKeys.body)",
+        "\t\(FakeKeys.lastLine)",
+        "  Private-MAC: 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "after",
+    ].joined(separator: "\n")
+
+    let result = redactor.redact(file)
+
+    #expect(result.contains("Public-Lines: 1"))
+    #expect(result.contains("[REDACTED:private-key]"))
+    #expect(!result.contains("Private-Lines"))
+    #expect(!result.contains(FakeKeys.lastLine))
+    #expect(!result.contains("Private-MAC"))
+    #expect(result.hasSuffix("\nafter"))
+}
