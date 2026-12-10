@@ -124,8 +124,9 @@ public struct TextWalker {
     /// The redactor finds a key whose BEGIN line scrolled off only by the
     /// whole END line below it, so without that line the base64 body would be
     /// stored as it is. A cut END line is dropped, then the run of base64
-    /// lines above it if one of them is as long as a key line. Short words
-    /// alone on a line, such as "Inbox", look like base64 too and stay.
+    /// lines above it from the first line as long as a key line. Short words
+    /// alone on a line above that, such as "Inbox", look like base64 too and
+    /// stay.
     static func dropUnfinishedKeyTail(from lines: inout [String]) {
         // One entry can hold many lines, such as a text area's value.
         var rows = lines.joined(separator: "\n")
@@ -138,8 +139,8 @@ public struct TextWalker {
         while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
             start -= 1
         }
-        if rows[start..<end].contains(where: { $0.count >= 40 }) {
-            end = start
+        if let firstKeyLine = rows[start..<end].firstIndex(where: { $0.count >= 40 }) {
+            end = firstKeyLine
         }
         if end == rows.endIndex {
             return

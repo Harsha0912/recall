@@ -157,6 +157,14 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     #expect(TextWalker(limits: limits).collectText(from: window) == "Inbox\nArchive")
 }
 
+@Test func keepsShortWordLinesAboveAHashAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 5 + 7 + 40
+    let hash = "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
+    let window = FakeNode.group([.text("Inbox"), .text("Archive"), .text(hash), .text("Sent")])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Inbox\nArchive")
+}
+
 @Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 25
