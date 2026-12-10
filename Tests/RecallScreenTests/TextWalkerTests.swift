@@ -224,6 +224,12 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     #expect(TextWalker(limits: limits).collectText(from: window) == "Keys:")
 }
 
+@Test func keepsAShortLineAboveASpacesOnlyRowAtTheCap() {
+    var lines = ["Thanks", "   "]
+    TextWalker.dropUnfinishedKeyTail(from: &lines)
+    #expect(lines.joined(separator: "\n") == "Thanks\n   ")
+}
+
 @Test func keepsShortListLinesAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 13

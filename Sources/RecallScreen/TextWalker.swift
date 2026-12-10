@@ -139,7 +139,7 @@ public struct TextWalker {
         let lastRow = rows.last.map(withoutLineMarkers) ?? ""
         // A cut can also land between a quote marker and `-----END`, leaving
         // a bare `>` row.
-        let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.isEmpty == false
+        let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.contains(">") == true
         if (lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----")) || lastRowIsMarkerOnly {
             end -= 1
             endLineWasCut = true
