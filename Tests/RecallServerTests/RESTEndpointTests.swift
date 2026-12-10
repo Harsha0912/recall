@@ -17,7 +17,7 @@ import Testing
 
 @Test(arguments: [
     "/v1/search?q=budget", "/v1/timeline", "/v1/transcript", "/v1/digest?date=2026-11-28",
-    "/v1/searches",
+    "/v1/searches", "/v1/activity",
 ])
 func everyOtherEndpointNeedsTheToken(path: String) async throws {
     let test = try await TestServer.start()
@@ -247,6 +247,40 @@ func badControlBodiesAre400s(body: String) async throws {
     let searches = try #require(json?["searches"] as? [[String: Any]])
     #expect(searches.compactMap { $0["query"] as? String } == ["swift actors", "sqlcipher"])
     #expect(searches.compactMap { $0["site"] as? String } == ["www.google.com", "www.youtube.com"])
+}
+
+@Test func recentActivityListsWindowsNewestFirstWithoutText() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let (status, json) = try await test.get("/v1/activity")
+
+    #expect(status == 200)
+    let windows = try #require(json?["windows"] as? [[String: Any]])
+    #expect(windows.compactMap { $0["app"] as? String } == ["Notes", "Safari"])
+    #expect(windows.compactMap { $0["windowTitle"] as? String } == ["Groceries", "Budget sheet"])
+    #expect(windows.allSatisfy { $0["text"] == nil })
+}
+
+@Test func recentActivityIncludesAWindowThatGrewIntoTheRange() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-10_800),
+            appName: "Pages",
+            bundleID: "com.apple.Pages",
+            windowTitle: "Long essay",
+            text: "a paragraph that kept growing",
+            source: .accessibility,
+            updatedAt: test.now.addingTimeInterval(-60)
+        )
+    )
+
+    let (_, json) = try await test.get("/v1/activity")
+
+    let windows = try #require(json?["windows"] as? [[String: Any]])
+    #expect(windows.first?["windowTitle"] as? String == "Long essay")
 }
 
 @Test func webSearchesMaskSecretsTheEscapesHidFromCapture() async throws {

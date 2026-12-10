@@ -374,6 +374,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
 | `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; 404 until digests exist |
 | `GET /v1/searches` | `since`, `until`, `limit` (20, at most 100). What was typed into web searches, newest first, each search once. The last 24 hours by default |
+| `GET /v1/activity` | `since`, `until`, `limit` (20, at most 100). One entry per app, window and page with first and last seen, newest first, no screen text. The last 2 hours by default |
 | `POST /v1/control` | body `{"paused": true}`, `{"callMode": false}` or both |
 | `POST /mcp` | MCP over HTTP, same token |
 | `GET /v1/apps` | `limit` (100, at most 500). Names of apps with screen text, most recent first |
@@ -393,7 +394,7 @@ Requests from web pages are refused, except from the search page this server ser
 
 ### Use Recall from Claude Code or Claude Desktop
 
-The MCP server has five tools: `search`, `get_timeline`, `get_transcript`, `get_digest` and `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
+The MCP server has six tools: `search`, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
 
 Claude Code:
 
