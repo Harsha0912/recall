@@ -6,11 +6,11 @@ struct ClaudeSetup: Equatable {
     var dataDirectory: URL
 
     var command: String {
-        var parts = ["claude mcp add --scope user"]
+        var parts = ["claude mcp add --scope user recall"]
         if let folder = customFolder {
             parts.append("-e \(Self.quoted("RECALL_DATA_DIR=" + folder))")
         }
-        parts.append("recall -- \(Self.quoted(recall.path)) mcp")
+        parts.append("-- \(Self.quoted(recall.path)) mcp")
         return parts.joined(separator: " ")
     }
 

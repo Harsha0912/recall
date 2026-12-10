@@ -165,7 +165,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         setup.command
-            == #"claude mcp add --scope user -e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
-            + "recall -- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
+            == "claude mcp add --scope user recall "
+            + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
+            + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
 }
