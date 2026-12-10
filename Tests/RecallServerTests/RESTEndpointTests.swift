@@ -225,6 +225,27 @@ func badControlBodiesAre400s(body: String) async throws {
     #expect(windows.allSatisfy { $0["text"] == nil })
 }
 
+@Test func recentActivityIncludesAWindowThatGrewIntoTheRange() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-10_800),
+            appName: "Pages",
+            bundleID: "com.apple.Pages",
+            windowTitle: "Long essay",
+            text: "a paragraph that kept growing",
+            source: .accessibility,
+            updatedAt: test.now.addingTimeInterval(-60)
+        )
+    )
+
+    let (_, json) = try await test.get("/v1/activity")
+
+    let windows = try #require(json?["windows"] as? [[String: Any]])
+    #expect(windows.first?["windowTitle"] as? String == "Long essay")
+}
+
 @Test func webSearchesMaskSecretsTheEscapesHidFromCapture() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

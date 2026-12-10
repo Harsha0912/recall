@@ -32,7 +32,7 @@ extension MomentStore {
                 """
                 SELECT app_name, window_title, url,
                        min(timestamp), max(coalesce(updated_at, timestamp)) AS last_seen
-                FROM moments WHERE timestamp >= ?1 AND timestamp < ?2
+                FROM moments WHERE \(Self.overlapsSQL)
                 GROUP BY app_name, window_title, url ORDER BY last_seen DESC LIMIT ?3
                 """
             )
