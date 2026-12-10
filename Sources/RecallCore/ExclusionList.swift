@@ -38,7 +38,11 @@ public struct ExclusionList: Equatable, Codable, Sendable {
 
     func excludesApp(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
-        return bundleIDs.contains { $0.lowercased() == wanted }
+        return bundleIDs.contains { excluded in
+            let lowered = excluded.lowercased()
+            return wanted == lowered || wanted.hasPrefix(lowered + ".app.")
+                || wanted.hasPrefix(lowered + ".webapp.")
+        }
     }
 
     public func isPrivateWindow(title: String) -> Bool {
