@@ -389,6 +389,10 @@ Not covered: a card after `=` or `/`, as in `Card=4111-1111-1111-`, keeps 12 dig
 
 Browsers report `bücher.de` as `xn--bcher-kva.de`, but people type the name the address bar shows. `ExclusionList` now writes every non-ASCII label in Punycode on both sides before comparing. Foundation has no public IDNA call on macOS 14, and whether `URL` encodes a Unicode host differs between macOS versions, so we use a short RFC 3492 encoder instead of a new dependency. It lowercases and composes accents first, but it does not apply the full IDNA mapping table, so rare names that IDNA would rewrite may still not match. It does read the ideographic and fullwidth full stops as dots, since Japanese and Chinese keyboards type them, and it decodes a percent-encoded host, which is what `URL` makes of a Unicode name taken from the address bar.
 
+## 2026-12-10: A growing line merges only where it sits
+
+When a window's text grows, such as a chat reply streaming in, `MomentMerge` updates the last moment instead of saving a copy. If exactly one old line is gone, it counts as grown only when the line at the same position on screen starts with it and is new. Before, any new line that started with it counted, so `Hi` followed later by a new `History of Greece` line overwrote the moment and `Hi` could no longer be found. The cost: when a line appears above a line that is growing in the same capture, such as a status row over a chat reply, Recall saves a near-copy instead of merging. An extra row loses nothing, while a wrong merge loses text.
+
 # Redaction
 
 ## 2026-12-10: A card next to another number widens the mask
