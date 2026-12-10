@@ -4,7 +4,8 @@ extension RedactionRule {
     public static let cardNumber = RedactionRule(
         name: "Payment card number",
         label: "card",
-        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*(?![0-9])"#,
+        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*"#
+            + #"(?:[\s .\-]{1,3}[0-9]{1,2})?(?![0-9])"#,
         secretParts: CardNumberFinder.cardRanges
     )
 }
@@ -59,7 +60,7 @@ enum CardNumberFinder {
             if digits.count > 19 {
                 break
             }
-            let coversWholeRun = start == 0 && end == groups.count - 1
+            let coversWholeRun = start == 0 && end >= lastNeededGroup(in: groups)
             let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
             if SecretChecks.isCardNumber(digits: digits)
                 && (!crossesWideGap || coversWholeRun)
@@ -69,6 +70,11 @@ enum CardNumberFinder {
             }
         }
         return best
+    }
+
+    private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
+        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 3
+        return groups.count - (hasShortLastGroup ? 2 : 1)
     }
 
     private static func digitGroups(in text: String) -> [DigitGroup] {

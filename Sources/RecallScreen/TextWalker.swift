@@ -104,15 +104,24 @@ public struct TextWalker {
         var rows = lines.joined(separator: "\n")
             .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         var end = rows.endIndex
-        if let last = rows.last, last.hasPrefix("-----END"), !last.hasSuffix("-----") {
+        var endLineWasCut = false
+        let lastRow = rows.last.map(withoutLineMarkers) ?? ""
+        let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.contains(">") == true
+        if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
+            end -= 1
+            endLineWasCut = true
+        } else if lastRowIsMarkerOnly {
             end -= 1
         }
         var start = end
         while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
             start -= 1
         }
-        if let firstKeyLine = rows[start..<end].firstIndex(where: { $0.count >= 40 }) {
+        let isKeyLength = { (row: Substring) in withoutLineMarkers(row).count >= 40 }
+        if let firstKeyLine = rows[start..<end].firstIndex(where: isKeyLength) {
             end = firstKeyLine
+        } else if endLineWasCut && start < end {
+            end -= 1
         }
         if end == rows.endIndex {
             return
@@ -123,8 +132,25 @@ public struct TextWalker {
     }
 
     private static func isKeyBodyLine(_ line: Substring) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = withoutLineMarkers(line)
         return !trimmed.isEmpty && trimmed.allSatisfy(isBase64Character)
+    }
+
+    private static func withoutLineMarkers(_ line: Substring) -> Substring {
+        var rest = line
+        while let first = rest.first {
+            if first.isWhitespace || first == ">" {
+                rest = rest.dropFirst()
+            } else if rest.hasPrefix("- ") {
+                rest = rest.dropFirst(2)
+            } else {
+                break
+            }
+        }
+        while rest.last?.isWhitespace == true {
+            rest = rest.dropLast()
+        }
+        return rest
     }
 
     private static func isBase64Character(_ character: Character) -> Bool {
