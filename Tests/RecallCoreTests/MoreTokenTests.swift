@@ -17,6 +17,15 @@ func masksMoreTokenFormats(token: String) {
     #expect(redactor.redact("before \(token) after") == "before [REDACTED:api-key] after")
 }
 
+/// Misreads that a Vision OCR run produced on real tokens.
+@Test(arguments: [
+    "x0" + "xb-" + "1234567890-0987654321-" + "AbCdEfGhIjKlMnOp",
+    "gh" + "p_" + "Ab3dE5gH7j|9mN1pQ3sT5vW7yZ9bC1dE3fG5",
+])
+func masksTokensWithOCRMisreads(token: String) {
+    #expect(redactor.redact("before \(token) after") == "before [REDACTED:api-key] after")
+}
+
 @Test func masksBasicAuthorizationHeader() {
     let header = "-H 'Authorization: Basic " + "dXNlcjpodW50ZXIy" + "'"
     #expect(redactor.redact(header) == "-H 'Authorization: Basic [REDACTED:password]'")
