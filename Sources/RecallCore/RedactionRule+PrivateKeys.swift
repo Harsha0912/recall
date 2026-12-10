@@ -18,7 +18,8 @@ extension RedactionRule {
     ///
     /// The END line is not secret, but the base64 lines right above it are
     /// the key. This masks those lines and the END line. It walks up through
-    /// at most 400 lines of up to 100 base64 characters each.
+    /// at most 400 lines of up to 100 base64 characters each. Each line may be
+    /// indented by up to 40 spaces or tabs, as in a YAML `key: |` block.
     ///
     /// The lookbehind stops a match from starting in the middle of the key:
     /// a line may only start one when the line above it is not base64. So
@@ -27,8 +28,9 @@ extension RedactionRule {
     public static let privateKeyTail = RedactionRule(
         name: "End of a private key",
         label: "private-key",
-        regex: #"(?m)^(?<!^[A-Za-z0-9+/=]{1,100}\r?\n)(?:[A-Za-z0-9+/=]{1,100}\r?\n){1,400}"#
-            + #"-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
+        regex: #"(?m)^(?<!^[ \t]{0,40}[A-Za-z0-9+/=]{1,100}\r?\n)"#
+            + #"(?:[ \t]{0,40}[A-Za-z0-9+/=]{1,100}\r?\n){1,400}"#
+            + #"[ \t]{0,40}-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
     )
 
     /// The private half of a PuTTY key file (`.ppk`).
