@@ -1,4 +1,5 @@
 const TOKEN_KEY = "recall-token";
+const OPEN_AGAIN = "Choose Open search… in the Recall menu, or run `recall ui`.";
 
 export class PageError extends Error {
   constructor(kind, text) {
@@ -29,7 +30,7 @@ export async function startSession() {
     }
     if (!response.ok) {
       throw new PageError("ticket",
-        "This link was already used or is more than two minutes old. Run `recall ui` again.");
+        "This link was already used or is more than two minutes old. " + OPEN_AGAIN);
     }
     const { token } = await response.json();
     sessionStorage.setItem(TOKEN_KEY, token);
@@ -37,8 +38,8 @@ export async function startSession() {
   const token = sessionStorage.getItem(TOKEN_KEY);
   if (!token) {
     throw new PageError("no-token",
-      "Open this page with `recall ui` in a terminal. Each link works once, so a bookmark "
-      + "or an old link cannot open it.");
+      "Each link to this page works once, so a bookmark or an old link cannot open it. "
+      + OPEN_AGAIN);
   }
   return token;
 }
@@ -64,7 +65,7 @@ async function send(path, params, signal) {
     sessionStorage.removeItem(TOKEN_KEY);
     throw new PageError("unauthorized",
       "The server did not accept this page's token. It may have been rotated. "
-      + "Run `recall ui` again.");
+      + OPEN_AGAIN);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
