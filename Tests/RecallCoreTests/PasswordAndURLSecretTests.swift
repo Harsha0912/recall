@@ -42,6 +42,11 @@ func masksPasswordsInMoreFormats(input: String, expected: String) {
     #expect(redactor.redact(input) == expected)
 }
 
+@Test func masksJSONPasswordWithEscapedQuote() {
+    let json = #"{"password": "abc\"def123"}"#
+    #expect(redactor.redact(json) == #"{"password": [REDACTED:password]}"#)
+}
+
 @Test(arguments: [
     "bypass: true",  // pass alone needs an uppercase name like DB_PASS
     "compass=north",

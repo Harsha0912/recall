@@ -27,9 +27,12 @@ extension RedactionRule {
     /// A closed quote may hold up to 256 characters. When the closing quote
     /// is missing, the value runs to the end of the line instead, so a quote
     /// left open never leaves the password showing. A value longer than that
-    /// is masked for its first 256 characters only.
+    /// is masked for its first 256 characters only. Inside a closed quote a
+    /// backslash escapes the next character, so `"abc\"def"` in JSON is one
+    /// password, not `abc` followed by visible text.
     private static let quotedPassword =
-        #""(?:[^"\r\n]{0,256}"|[^"\r\n]{1,256})|'(?:[^'\r\n]{0,256}'|[^'\r\n]{1,256})"#
+        #""(?:(?:[^"\\\r\n]|\\.){0,256}"|[^"\r\n]{1,256})"#
+        + #"|'(?:(?:[^'\\\r\n]|\\.){0,256}'|[^'\r\n]{1,256})"#
 
     /// A name for a password, such as `password`, `DB_PASSWD` or `SMTP_PASS`.
     ///
