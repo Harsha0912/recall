@@ -1,0 +1,79 @@
+import Foundation
+import RecallStorage
+
+enum DayRecap {
+    static let appLimit = 8
+    static let windowLimit = 12
+    static let titleLimit = 80
+
+    static func markdown(
+        day: String,
+        visits: [WindowVisit],
+        searches: [WebSearchList.Search],
+        timeZone: TimeZone
+    ) -> String {
+        var lines = [
+            "# Recap for \(day)",
+            "",
+            "Built by rules from the apps, windows and searches Recall saw. No model wrote it.",
+        ]
+        guard !visits.isEmpty || !searches.isEmpty else {
+            return (lines + ["", "Nothing was recorded on this day."]).joined(separator: "\n")
+        }
+        let clock = clockFormatter(timeZone)
+        func span(_ first: Date, _ last: Date) -> String {
+            "\(clock.string(from: first)) to \(clock.string(from: last))"
+        }
+
+        lines += ["", "## Apps", ""]
+        let byApp = Dictionary(grouping: visits, by: \.app)
+        let apps = byApp.map { app, visits in
+            (
+                app: app,
+                first: visits.map(\.firstSeen).min() ?? .distantPast,
+                last: visits.map(\.lastSeen).max() ?? .distantPast,
+                seconds: visits.reduce(0) { $0 + seen($1) },
+                windows: visits.count
+            )
+        }
+        for app in apps.sorted(by: { $0.seconds > $1.seconds }).prefix(appLimit) {
+            let windows = app.windows == 1 ? "1 window" : "\(app.windows) windows"
+            lines.append("- \(oneLine(app.app)): \(span(app.first, app.last)), \(windows)")
+        }
+
+        lines += ["", "## Windows, longest from first to last seen", ""]
+        let longest = visits.sorted { seen($0) > seen($1) }
+        for visit in longest.prefix(windowLimit) {
+            var line = "- \(oneLine(visit.app)): \(oneLine(visit.windowTitle))"
+            if let host = visit.url.flatMap({ URLComponents(string: $0)?.host }) {
+                line += " (\(host))"
+            }
+            lines.append(line + ", \(span(visit.firstSeen, visit.lastSeen))")
+        }
+
+        if !searches.isEmpty {
+            lines += ["", "## Searches", ""]
+            lines += searches.map { "- \(oneLine($0.query)) (\($0.site))" }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func seen(_ visit: WindowVisit) -> TimeInterval {
+        visit.lastSeen.timeIntervalSince(visit.firstSeen)
+    }
+
+    static func oneLine(_ text: String) -> String {
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        guard flat.count > titleLimit else { return flat.isEmpty ? "(untitled)" : flat }
+        return flat.prefix(titleLimit - 1) + "…"
+    }
+
+    private static func clockFormatter(_ timeZone: TimeZone) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }
+}

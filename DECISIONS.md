@@ -1647,3 +1647,12 @@ Pause asks the transcription workers to drop waiting chunks directly, so it no l
 ## 2026-12-10: Worker messages escape line breaks by code point
 
 `recall worker` reads requests with Foundation's line reader, which also ends a line at U+0085, U+2028 and U+2029 (and at vertical tab and form feed, which `JSONEncoder` already escapes). `EmbeddingWorkerLine.encode` replaces those three with `\uXXXX` escapes. The replacement uses a literal search, because the default search compares whole characters: a line separator followed by an accent or a variation selector is one character, so it was left as it was and the request was still split in two.
+
+## 2026-12-10: `get_digest` builds a recap by rules until a written digest exists
+
+Until today, `get_digest` and `GET /v1/digest` returned 404 because nothing writes `digests/<date>.md` yet. The model-written digest (#7) needs a model on the Mac, so an assistant asking "what did I do on Tuesday" got nothing back. Now, when the file is missing, `DayRecap` builds a short Markdown recap of that local day from what Recall already stores:
+- the apps, with the first and last time each was seen and how many windows it had;
+- the twelve windows with the longest span from first to last seen;
+- up to fifteen web searches.
+
+It leaves out screen text, so it stays at about 2 KB and passes on nothing the window titles and search words don't already show. A written digest file still wins whenever one exists, so the model digest can take over without changing the tool. Two trade-offs. A window's span runs from when it was first seen to when it was last seen, so a window opened in the morning and glanced at again in the evening looks long. And `windowVisits` keeps only the 500 most recently seen windows of a day, so on a very busy day the earliest windows can drop out. Both are fine for a recap and cost no extra storage.
