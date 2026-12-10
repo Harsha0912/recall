@@ -47,6 +47,11 @@ private let secretsAfterOddSpaces: [(input: String, secret: String)] = [
     ("Authorization:\u{200B} Basic\u{2060}dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
     ("curl -u\u{200B} admin:hunter2 https://api.example.com", "hunter2"),
     ("mysql -u root\u{200B}-phunter2 shop", "hunter2"),
+    ("pass\u{200B}word: hunter2", "hunter2"),
+    ("PASS\u{200B}WORD=hunter2", "hunter2"),
+    ("DB_PA\u{2060}SS=hunter2", "hunter2"),
+    ("my pass\u{FEFF}word is hunter2", "hunter2"),
+    ("app --pass\u{200B}word hunter2 -v", "hunter2"),
 ]
 
 @Test(arguments: secretsAfterOddSpaces)
@@ -162,6 +167,13 @@ func masksSecretsInURLQueries(parameter: String) {
     ("curl -u 'admin':hunter2 https://x", "curl -u [REDACTED:password] https://x"),
     (#"curl -u "my user":hunter2 https://x"#, "curl -u [REDACTED:password] https://x"),
     ("curl -u 'a:b':hunter2 https://x", "curl -u [REDACTED:password] https://x"),
+    ("curl -u admin:'pass word' https://x", "curl -u [REDACTED:password] https://x"),
+    (#"curl -u "user":'pass word' https://x"#, "curl -u [REDACTED:password] https://x"),
+    (#"curl -u 'admin':"pw x" https://x"#, "curl -u [REDACTED:password] https://x"),
+    (#"curl -u 'a'"b":c https://x"#, "curl -u [REDACTED:password] https://x"),
+    ("curl -u admin:$'pass word' https://x", "curl -u [REDACTED:password] https://x"),
+    ("curl -u admin:abc'def ghi' https://x", "curl -u [REDACTED:password] https://x"),
+    (#"curl -u 'me':'pa ss'"wo rd" https://x"#, "curl -u [REDACTED:password] https://x"),
     ("curl https://x \\\n  -u admin:hunter2", "curl https://x \\\n  -u [REDACTED:password]"),
     ("mysqldump shop \\\r\n  -phunter2", "mysqldump shop \\\r\n  -p[REDACTED:password]"),
     ("mysql -u root -p\"correct horse\" shop", "mysql -u root -p[REDACTED:password] shop"),
