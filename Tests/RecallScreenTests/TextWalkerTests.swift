@@ -119,6 +119,44 @@ private let roomyLimits = TextWalkLimits(
     #expect(text == "AbC9xyz\n-----END RSA PRIVATE KEY-----")
 }
 
+private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
+
+@Test func dropsAKeyWhoseEndLineTheCapCutShort() {
+    var limits = roomyLimits
+    // Leaves room for "-----END RSA PRIVATE KEY-----" only up to "PRIVATE".
+    limits.maxCharacters = 8 + 64 + 8 + 24
+    let window = FakeNode.group([
+        .text("Key file"), .text(keyLine), .text("AbC9xyz="),
+        .text("-----END RSA PRIVATE KEY-----"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Key file")
+}
+
+@Test func dropsAKeyInATextAreaWhoseEndLineTheCapCutShort() {
+    var limits = roomyLimits
+    limits.maxCharacters = 8 + 64 + 1 + 8 + 1 + 24
+    let key = "\(keyLine)\nAbC9xyz=\n-----END RSA PRIVATE KEY-----"
+    let window = FakeNode.group([.text("Key file"), FakeNode(role: "AXTextArea", value: key)])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Key file")
+}
+
+@Test func dropsAKeyBodyWhenTheCapLeavesOutTheEndLine() {
+    var limits = roomyLimits
+    limits.maxCharacters = 8 + 64 + 64
+    let window = FakeNode.group([
+        .text("Key file"), .text(keyLine), .text(keyLine.lowercased()),
+        .text("-----END RSA PRIVATE KEY-----"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Key file")
+}
+
+@Test func keepsShortWordLinesAtTheCap() {
+    var limits = roomyLimits
+    limits.maxCharacters = 12
+    let window = FakeNode.group([.text("Inbox"), .text("Archive"), .text("Sent")])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Inbox\nArchive")
+}
+
 @Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 25
