@@ -181,3 +181,32 @@ private func echoEngine() -> ScriptedEngine {
     #expect(await pipeline.counts().failed == 1)
     #expect(try database.transcripts.pendingAudioSegments().count == 1)
 }
+
+@Test func twoSavesOfTheSameClipKeepOnlyTheFirst() throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let id = try #require(segment.id)
+    let saver = TranscriptSaver(database: database)
+    func save(_ text: String) throws {
+        let record = TranscriptRecord(
+            audioSegmentID: id,
+            stream: .system,
+            startedAt: segment.startedAt,
+            endedAt: segment.endedAt,
+            text: text
+        )
+        try saver.save(
+            [record],
+            stream: .system,
+            audioSegmentID: id,
+            startedAt: segment.startedAt,
+            endedAt: segment.endedAt
+        )
+    }
+
+    try save("from the app")
+    try save("from recall transcribe --pending")
+
+    let saved = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.text) == ["from the app"])
+}
