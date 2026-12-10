@@ -8,11 +8,15 @@ extension RedactionRule {
     /// character, the same way as in `quotedPassword`.
     /// A backslash right before the colon does not hide it, because curl
     /// splits the value at its first colon all the same.
+    /// The shell also joins a quoted user name to an unquoted password, as in
+    /// `-u 'admin':hunter2` or `-u '':hunter2`. That form is tried first, so
+    /// a colon inside such quotes, as in `-u 'a:b':c`, still masks `c`.
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
         regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[\t\p{Zs}\p{Cf}]{1,5}|=)("#
-            + #""(?:[^"\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
+            + #"(?:'[^'\r\n]{0,64}'|"(?:[^"\\\r\n]|\\.){0,64}"):[^\s"']{1,128}"#
+            + #"|"(?:[^"\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
             + #"(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
             + #"|'(?:[^'\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
             + #"(?:(?:[^'\\\r\n]|\\.){0,128}'|[^\r\n]{1,128})"#
