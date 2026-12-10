@@ -3,37 +3,28 @@ import OSLog
 import RecallCore
 import RecallKit
 import RecallScreen
+import RecallServer
+import RecallStorage
 
-/// Owns the menu bar icon, its menu, and the capture timer.
+/// Starts the capture sources at launch, stops them at quit, and keeps the
+/// menu and `app-status.json` up to date.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// The pane in System Settings where the Accessibility switch lives.
-    private static let accessibilitySettingsURL = URL(
-        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-    )
-
     /// Writes to the system log. Read it with
     /// `log show --last 5m --predicate 'subsystem == "io.github.harsha0912.recall"'`.
     private let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "capture")
 
     private let dataDirectory = DataDirectory.resolve()
-    private lazy var worker = CaptureWorker(dataDirectory: dataDirectory)
+    private lazy var control = RecordingControl(dataDirectory: dataDirectory)
+    private lazy var statusWriter = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+    private lazy var menu = StatusMenu(
+        onRetry: { [weak self] in self?.start() },
+        onRequestPermissions: { [weak self] in self?.requestPermissions() }
+    )
 
     /// Kept as a property because macOS removes the icon once nothing holds it.
     private var statusItem: NSStatusItem?
-    private let stateItem = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
-    private let countItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private lazy var retryItem = NSMenuItem(
-        title: "Retry",
-        action: #selector(retry),
-        keyEquivalent: ""
-    )
-    private var timer: Timer?
-    /// True while a capture runs, so a slow capture never stacks up behind another.
-    private var isCapturing = false
-    /// The last status written to `app-status.json`, to skip identical writes.
-    private var lastStatus: AppStatus?
-    private var lastCaptureAt: Date?
+    private var sources: LiveSources?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -41,162 +32,111 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             systemSymbolName: "clock.arrow.circlepath",
             accessibilityDescription: "Recall"
         )
-        item.menu = makeMenu()
+        item.menu = menu.menu
         statusItem = item
 
         // Without the permission, ask once at launch. macOS shows its own
         // dialog and adds Recall to the Accessibility list, so the user only
-        // has to flip the switch.
+        // has to flip the switch. The other two wait for "Request permissions…".
         let trusted = AccessibilityReader.isTrusted
         if !trusted {
             AccessibilityReader.requestPermission()
         }
         let folder = dataDirectory.path
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
-        writeStatus(.starting)
+        statusWriter.write(.starting)
         start()
     }
 
-    /// Opens the database once, then starts the timer.
+    /// Stops every source before quitting, so files in progress are finished.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let sources else { return .terminateNow }
+        Task {
+            await sources.stop()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    /// Opens the database once, then starts every source.
     ///
     /// If opening fails we stop and wait for Retry. Trying again on every
     /// tick could show a Keychain password prompt every two seconds.
     private func start() {
+        let directory = dataDirectory
         Task {
             do {
-                let opened = try await worker.open()
-                countItem.title = "\(opened.momentCount) moments saved"
-                logger.log("opened database, \(opened.momentCount, privacy: .public) moments")
-                startTimer(interval: opened.captureInterval)
-                tick()
+                // Opening reads the Keychain, so keep it off the main thread.
+                let context = try await Task.detached {
+                    try CaptureContext.live(config: ConfigFile.load(dataDirectory: directory))
+                }.value
+                let live = try makeSources(context: context)
+                sources = live
+                await live.start(control: control)
+                logger.log("started \(live.sources.count, privacy: .public) sources")
             } catch {
-                stateItem.title = "Could not open: \(error)"
-                retryItem.isHidden = false
-                writeStatus(.error, message: "\(error)")
+                menu.showOpenFailure("\(error)")
+                statusWriter.write(.error, message: "\(error)")
                 logger.error("open failed: \(String(describing: error), privacy: .public)")
             }
         }
     }
 
-    /// Scheduled in the common run loop modes, so the timer keeps firing
-    /// while the menu is open. The default mode pauses during menu tracking.
-    private func startTimer(interval: TimeInterval) {
-        timer?.invalidate()
-        let newTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        RunLoop.main.add(newTimer, forMode: .common)
-        timer = newTimer
-    }
-
-    /// One capture. Runs on every timer tick. The state line is set from the
-    /// result only, so it never flips to "Recording" and back to an error.
-    private func tick() {
-        guard AccessibilityReader.isTrusted else {
-            stateItem.title = "Needs Accessibility permission"
-            writeStatus(.needsPermission)
-            return
-        }
-        guard !isCapturing else { return }
-
-        isCapturing = true
-        Task {
-            defer { isCapturing = false }
-            do {
-                let report = try await worker.captureOnce()
-                stateItem.title = "Recording"
-                lastCaptureAt = Date()
-                writeStatus(.recording)
-                countItem.title = "\(report.momentCount) moments saved"
-                let kind = report.outcome.kind
-                let total = report.momentCount
-                logger.log("capture: \(kind, privacy: .public), total \(total, privacy: .public)")
-            } catch {
-                stateItem.title = "Error: \(error)"
-                writeStatus(.error, message: "\(error)")
-                logger.error("capture failed: \(String(describing: error), privacy: .public)")
+    /// Every source the app runs. Later work fills in the placeholders in
+    /// their own modules; this list stays the same.
+    private func makeSources(context: CaptureContext) throws -> LiveSources {
+        let pipeline = try CapturePipeline.live(
+            config: context.config,
+            store: context.database.moments
+        )
+        let screenText = ScreenTextSource(
+            pipeline: pipeline,
+            interval: context.config.captureInterval,
+            onReport: { [weak self] report in
+                Task { @MainActor in self?.handle(report) }
             }
+        )
+        let list =
+            LiveSources.standard(context: context, screenText: screenText)
+            + [LocalServer(context: context, control: control)]
+        return LiveSources(sources: list)
+    }
+
+    /// Shows one screen text tick in the menu, the status file and the log.
+    /// The log line never includes captured text.
+    private func handle(_ report: ScreenTextSource.Report) {
+        menu.show(report)
+        let state: AppStatus.State
+        var message: String?
+        switch report {
+        case .captured(let outcome, let total):
+            state = .recording
+            statusWriter.captured(at: Date())
+            logger.log(
+                "capture: \(outcome.kind, privacy: .public), total \(total, privacy: .public)"
+            )
+        case .paused:
+            state = .paused
+        case .needsPermission:
+            state = .needsPermission
+        case .failed(let failure):
+            state = .error
+            message = failure
+            logger.error("capture failed: \(failure, privacy: .public)")
+        }
+        Task {
+            if let sources {
+                statusWriter.sourceLines = await sources.statusLines()
+            }
+            statusWriter.write(state, message: message)
         }
     }
 
-    /// Tells `recall status` what the app is doing. Writes when something
-    /// changed, and otherwise at most every `AppStatus.heartbeat` seconds.
-    private func writeStatus(_ state: AppStatus.State, message: String? = nil) {
-        let now = Date()
-        let status = AppStatus(
-            pid: ProcessInfo.processInfo.processIdentifier,
-            version: RecallVersion.current,
-            accessibilityTrusted: AccessibilityReader.isTrusted,
-            state: state,
-            message: message,
-            lastCaptureAt: lastCaptureAt,
-            writtenAt: now
-        )
-        if let last = lastStatus,
-            last.state == status.state,
-            last.message == status.message,
-            last.accessibilityTrusted == status.accessibilityTrusted,
-            now.timeIntervalSince(last.writtenAt) < AppStatus.heartbeat
-        {
-            return
+    private func requestPermissions() {
+        Task {
+            let stillMissing = await PermissionRequester.requestMissing()
+            logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
         }
-        do {
-            try AppStatusFile.write(status, in: dataDirectory)
-            lastStatus = status
-        } catch {
-            logger.error("status write failed: \(String(describing: error), privacy: .public)")
-        }
-    }
-
-    @objc private func retry() {
-        retryItem.isHidden = true
-        stateItem.title = "Starting…"
-        start()
-    }
-
-    private func makeMenu() -> NSMenu {
-        let menu = NSMenu()
-
-        let title = NSMenuItem(
-            title: "Recall \(RecallVersion.current)",
-            action: nil,
-            keyEquivalent: ""
-        )
-        title.isEnabled = false
-        menu.addItem(title)
-        stateItem.isEnabled = false
-        menu.addItem(stateItem)
-        countItem.isEnabled = false
-        menu.addItem(countItem)
-        retryItem.target = self
-        retryItem.isHidden = true
-        menu.addItem(retryItem)
-
-        menu.addItem(.separator())
-
-        let settings = NSMenuItem(
-            title: "Open Accessibility Settings…",
-            action: #selector(openAccessibilitySettings),
-            keyEquivalent: ""
-        )
-        settings.target = self
-        menu.addItem(settings)
-
-        menu.addItem(.separator())
-
-        let quit = NSMenuItem(
-            title: "Quit Recall",
-            action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        )
-        menu.addItem(quit)
-
-        return menu
-    }
-
-    @objc private func openAccessibilitySettings() {
-        guard let url = Self.accessibilitySettingsURL else { return }
-        NSWorkspace.shared.open(url)
     }
 }
 

@@ -18,6 +18,13 @@ final class Database {
 
     private let handle: OpaquePointer
 
+    /// Several recorders share one connection from different threads. SQLite
+    /// is thread safe on its own, but "run this statement, then read how many
+    /// rows it changed" must not be split by another thread's statement. Every
+    /// store method runs inside `locked`, so its steps stay together.
+    /// It is recursive so a transaction can call store methods.
+    private let lock = NSRecursiveLock()
+
     /// Opens (or creates) the file at `url` and unlocks it with `key`.
     ///
     /// Throws `StorageError.wrongKey` when the file exists but `key` does not
@@ -37,6 +44,9 @@ final class Database {
         do {
             try requireSQLCipher()
             try unlock(with: key)
+            // SQLite ignores REFERENCES ... ON DELETE unless this is on, and
+            // it is off by default on every new connection.
+            try execute("PRAGMA foreign_keys = ON")
         } catch {
             sqlite3_close(handle)
             throw error
@@ -73,19 +83,34 @@ final class Database {
         Int(sqlite3_changes(handle))
     }
 
+    /// The `rowid` of the last row this connection inserted.
+    var lastInsertRowID: Int64 {
+        sqlite3_last_insert_rowid(handle)
+    }
+
     var lastErrorMessage: String {
         String(cString: sqlite3_errmsg(handle))
     }
 
+    /// Runs `body` while no other thread can use this connection.
+    func locked<Result>(_ body: () throws -> Result) rethrows -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
     /// Runs `body` inside a transaction. If it throws, nothing it did is kept.
-    func inTransaction(_ body: () throws -> Void) throws {
-        try execute("BEGIN IMMEDIATE")
-        do {
-            try body()
-            try execute("COMMIT")
-        } catch {
-            try? execute("ROLLBACK")
-            throw error
+    func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
+        try locked {
+            try execute("BEGIN IMMEDIATE")
+            do {
+                let result = try body()
+                try execute("COMMIT")
+                return result
+            } catch {
+                try? execute("ROLLBACK")
+                throw error
+            }
         }
     }
 

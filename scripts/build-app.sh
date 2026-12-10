@@ -31,6 +31,7 @@
 set -euo pipefail
 
 BUNDLE_ID="io.github.harsha0912.recall"
+ENTITLEMENTS="scripts/Recall.entitlements"
 
 cd "$(dirname "$0")/.."
 APP="build/Recall.app"
@@ -82,6 +83,9 @@ cat >"$CONTENTS/Info.plist" <<PLIST
     <!-- A menu bar app: no Dock icon, no app menu. -->
     <key>LSUIElement</key>
     <true/>
+    <!-- The text macOS shows when Recall first asks for the microphone. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Recall records your microphone so you can search what was said. The audio and its transcript stay encrypted on this Mac.</string>
     <key>NSHumanReadableCopyright</key>
     <string>MIT License</string>
 </dict>
@@ -126,15 +130,19 @@ sign() {
 }
 
 # Sign from the inside out: framework, then the CLI, then the bundle, whose
-# signature covers everything inside it. Extended attributes (for example a
+# signature covers everything inside it. Only the app gets the entitlements
+# file: it is the one program that records the microphone, and the hardened
+# runtime blocks the microphone without com.apple.security.device.audio-input. Extended attributes (for example a
 # quarantine flag) make codesign fail, so clear them first.
 xattr -cr "$APP"
 sign "$CONTENTS/Frameworks/SQLCipher.framework"
 sign --identifier "$BUNDLE_ID" "$CONTENTS/MacOS/recall"
-sign --identifier "$BUNDLE_ID" "$APP"
+sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 
 echo "==> Verifying"
 codesign --verify --deep --strict --verbose=2 "$APP"
+codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "device.audio-input" ||
+    { echo "error: the app is missing the microphone entitlement"; exit 1; }
 echo ""
 echo "Built $APP"
 echo "Start it with: open $APP"

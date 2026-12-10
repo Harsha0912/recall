@@ -60,7 +60,7 @@ Saving and finding moments.
 - If `recall.db` already holds data but the key store has no key, `MomentStore` throws `keyMissingForExistingDatabase` instead of making a new key, because a new key can never open the old file.
 - `MomentStore` saves and searches moments. It is the only type that writes SQL for moments.
 - `Database` and `Statement` are a thin wrapper over the SQLCipher C functions. They are internal, so other modules cannot run SQL directly.
-- `Schema` holds the tables and upgrades old files. The file's `user_version` is the schema version. Version 2 added `moments.updated_at`. The doc comment in `Schema.swift` sketches version 3, the `frames` table for the visual record.
+- `Schema` holds the tables and upgrades old files. The file's `user_version` is the schema version. Version 2 added `moments.updated_at`. Version 3 added the media tables (see "Milestone 2: Shared contracts" below). Version 4 is reserved for meaning search.
 - `SearchQuery` turns typed text into a safe FTS5 query. Each typed word becomes one quoted phrase, with punctuation turned into spaces, so `github.com` searches for `"github com"`, the two tokens the index stores.
 - Each connection waits up to 5 seconds when another one is writing (`sqlite3_busy_timeout`), so the app and `recall capture` can share the file.
 
@@ -123,7 +123,7 @@ The wiring shared by the app and the CLI.
 
 The two programs people run.
 
-- `RecallApp` is the menu bar app. A timer calls `CaptureWorker` every `captureInterval` seconds (2 by default). `CaptureWorker` is an actor, so the capture runs on a background thread and the menu never freezes while another app's accessibility tree is read. The worker opens the database once at launch and counts the moments once; after that it adds one per saved moment. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. The timer runs in the common run loop modes, so it keeps firing while the menu is open. The menu shows "Recording" or "Needs Accessibility permission", the moment count, a link to the Accessibility settings, and Quit. The app also writes `app-status.json` in the data folder (pid, version, Accessibility trust, state, last capture) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permission. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
+- `RecallApp` is the menu bar app. At launch it opens the database once (off the main thread, because that reads the Keychain), builds a `LiveSources` list and starts it. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. `AppDelegate` owns the lifecycle, `StatusMenu` the menu, `AppStatusWriter` the `app-status.json` file and `PermissionRequester` the "Request permissions…" item. At quit the app stops every source before it exits. The app writes `app-status.json` in the data folder (pid, version, the three permissions, state, last capture, one line per source) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permissions. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
 - `RecallCLI` builds the `recall` command with Apple's swift-argument-parser library. Each subcommand has its own file: `search`, `capture`, `status`, `config`, `permissions` and `version`. Try `recall --help`.
 
 ### Packaging
@@ -150,7 +150,7 @@ Milestone 2 adds the exact pixels of a past moment beside the text (GitHub issue
 - A `frames` table (schema version 3) maps a time to a segment file and an offset, and to the text moment captured at that time.
 - Pause and "delete the last 5, 15 or 60 minutes" delete the matching video too.
 
-What exists today is only room for it: the `FrameSource` protocol and the migration sketch in `Schema.swift`. DECISIONS.md has the reasoning.
+What exists today is only room for it: the `FrameSource` protocol, the `frames` and `video_segments` tables, `VideoStore` and the `FrameRecorder` placeholder. DECISIONS.md has the reasoning.
 
 ## Swift words you will see
 
@@ -161,3 +161,66 @@ What exists today is only room for it: the `FrameSource` protocol and the migrat
 - **`Sendable`**: safe to pass between threads. Swift 6 checks this when you build.
 - **`Codable`**: can be turned into JSON and back.
 - **`throws`**: the function can fail. Callers write `try` in front of the call.
+
+## Milestone 2
+
+Each milestone 2 area has its own section below. Edit only your own section, so branches merge without conflicts.
+
+### Milestone 2: Shared contracts
+
+The pieces every milestone 2 area builds on. They exist so seven people can work at once without editing the same files.
+
+```
+   control.json  <-- recall pause / resume / call-mode, the server, the menu
+        |
+        v  RecordingControl.observe (checks twice a second)
+   LiveSources  (RecallKit, started by the app)
+        |-- ScreenTextSource  (RecallKit)  screen text, milestone 1
+        |-- AudioRecorder     (RecallAudio) -> AudioChunkHandler -> TranscribingChunkHandler
+        |-- FrameRecorder     (RecallScreen)
+        `-- LocalServer       (RecallServer, added by the app)
+                 |
+                 v  each gets one CaptureContext
+   RecallDatabase (one SQLCipher connection)      EncryptedFileStore
+     moments, audioSegments, transcripts, video     media/<kind>/<day>/*.enc
+```
+
+- **One database, many stores.** `RecallDatabase` opens `recall.db` once and hands out `moments`, `audioSegments`, `transcripts` and `video`. They share the connection, and each call locks it, so recorders on different threads can share them and "delete the last 5 minutes" can change every table in one transaction. `MomentStore(databaseURL:keyStore:)` still works for old code.
+- **Schema version 3** adds `audio_segments`, `transcript_segments` with its FTS5 index `transcripts_fts`, `video_segments` and `frames`. Times are seconds since 1970. File paths are relative to the data folder. `Database` turns on `PRAGMA foreign_keys` for every connection, so deleting a video segment deletes its frames, deleting audio clears `transcript_segments.audio_segment_id`, and deleting a moment clears `frames.moment_rowid`. Version 4 is reserved for meaning search.
+- **One overlap rule.** Every store's "from, to" methods use `TimeRange`: a row with a start and an end overlaps `start..<end` when it starts before `end` and ends after `start`. A moment counts from its `timestamp` to its `updatedAt`.
+- **Encrypted media files.** `EncryptedFileStore` writes audio and video under `<data folder>/media/<kind>/<yyyy-mm-dd>/`, 0600 files in 0700 folders. The plaintext is cut into 1 MiB chunks, each sealed with AES-GCM and its own random nonce. Each seal also authenticates the file header, the chunk number and a "last chunk" flag, so moved, cut or swapped chunks fail to decrypt. The media key is a second random 256-bit key in the Keychain (account `media-key`), separate from the database key. `LazyMediaFiles` reads it the first time a recorder writes, so a launch that records no media never touches it. `MediaFolder` deletes files without needing the key.
+- **Switches.** `RecordingState` (RecallCore) holds `paused`, `callMode` and `visualRecordEnabled`. `RecordingControl` (RecallKit) keeps it in `control.json` and checks the file twice a second, so the app notices `recall pause` within about a second. A broken file reads as paused.
+- **Capture sources.** `CaptureSource` (RecallCore) is anything the app starts at launch and stops at quit. `LiveSources` hands every source the switches, starts them, follows changes and stops them in reverse order. A source that fails to start is reported and the others keep running. `AudioRecorder`, `TranscribingChunkHandler`, `FrameRecorder` and `LocalServer` are placeholders that do nothing yet; their areas fill them in inside their own modules.
+- **Context.** Every recorder takes a `CaptureContext` (RecallStorage): the settings, the hardware tier, the database and the media files. Adding something a recorder needs means adding a field there, not changing the app's list.
+- **Deleting recent history.** `RecentDeleter` deletes the rows of every table in one transaction, then the encrypted files. A segment that only partly overlaps the range goes whole.
+- **Audio contracts.** `AudioChunk` is a finished piece of 16 kHz mono audio from one stream. The recorder hands each chunk to an `AudioChunkHandler`. `TranscriptionEngine.transcribe(samples:)` and `Diarizer.speakerTurns(samples:)` both take one chunk's samples and return times relative to the chunk. Both have `prepare()` to load the model once.
+- **Settings.** `config.json` takes `transcriptionTier`, `visualRecord {enabled, resolutionScale, maxFramesPerSecond, retentionDays}` and `audio {retentionDays}`. Unknown keys inside them are errors too. `TierDefaults` holds every per-tier number in one table. `VisualRecordPolicy` and `RetentionPolicy` combine the file with the tier.
+- **Permissions.** `Permissions` (RecallKit) checks Accessibility, Screen Recording and Microphone without a dialog, and `Permissions.request` asks for one. Only the app requests. `scripts/build-app.sh` signs the app with `scripts/Recall.entitlements` (the microphone entitlement the hardened runtime needs) and adds `NSMicrophoneUsageDescription` to its Info.plist.
+
+### Milestone 2: Audio capture
+
+Placeholder. The audio capture work describes `AudioRecorder` here.
+
+### Milestone 2: Transcription and speaker labels
+
+Placeholder. The transcription work describes `TranscribingChunkHandler`, the engines and the diarizer here.
+
+### Milestone 2: Visual record
+
+Placeholder. The visual record work describes `FrameRecorder` here.
+
+### Milestone 2: Meaning search
+
+Placeholder. The meaning search work describes embeddings and schema version 4 here.
+
+### Milestone 2: Menu bar controls
+
+Placeholder. The menu bar controls work describes the new menu items here.
+
+### Milestone 2: Server and MCP
+
+Placeholder. The server work describes `LocalServer`, the REST API and the MCP tools here.
+
+### Milestone 2: Install and start at login
+
+Placeholder. The install work describes installing Recall and starting it at login here.
