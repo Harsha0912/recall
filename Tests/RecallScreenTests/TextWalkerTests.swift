@@ -165,6 +165,30 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     #expect(TextWalker(limits: limits).collectText(from: window) == "Inbox\nArchive")
 }
 
+@Test func dropsAKeysShortLastLineAboveACutEndLine() {
+    var limits = roomyLimits
+    // Only the key's short last line is in view, and the cap cuts the END
+    // line after "PRIVATE".
+    limits.maxCharacters = 8 + 8 + 24
+    let window = FakeNode.group([
+        .text("Key file"), .text("AbC9xyz="), .text("-----END RSA PRIVATE KEY-----"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Key file")
+}
+
+@Test func dropsAnIndentedKeyWhoseEndLineTheCapCutShort() {
+    var limits = roomyLimits
+    let yaml = [
+        "tls:", "  key: |", "    \(keyLine)", "    AbC9xyz=",
+        "    -----END RSA PRIVATE KEY-----",
+    ].joined(separator: "\n")
+    // Leaves room up to "    -----END RSA PRIVATE KEY", so the cut lands
+    // after "PRIVATE".
+    limits.maxCharacters = yaml.count - 5
+    let window = FakeNode.group([FakeNode(role: "AXTextArea", value: yaml)])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "tls:\n  key: |")
+}
+
 @Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
     var limits = roomyLimits
     limits.maxCharacters = 25

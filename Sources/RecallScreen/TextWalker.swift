@@ -126,14 +126,19 @@ public struct TextWalker {
     /// stored as it is. A cut END line is dropped, then the run of base64
     /// lines above it from the first line as long as a key line. Short words
     /// alone on a line above that, such as "Inbox", look like base64 too and
-    /// stay.
+    /// stay. The one exception is the line right above a cut END line: that
+    /// is the key's last line, which is often short, so it goes too. An END
+    /// line may be indented, as in a YAML file.
     static func dropUnfinishedKeyTail(from lines: inout [String]) {
         // One entry can hold many lines, such as a text area's value.
         var rows = lines.joined(separator: "\n")
             .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         var end = rows.endIndex
-        if let last = rows.last, last.hasPrefix("-----END"), !last.hasSuffix("-----") {
+        var endLineWasCut = false
+        let lastRow = rows.last?.trimmingCharacters(in: .whitespaces) ?? ""
+        if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
             end -= 1
+            endLineWasCut = true
         }
         var start = end
         while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
@@ -141,6 +146,8 @@ public struct TextWalker {
         }
         if let firstKeyLine = rows[start..<end].firstIndex(where: { $0.count >= 40 }) {
             end = firstKeyLine
+        } else if endLineWasCut && start < end {
+            end -= 1
         }
         if end == rows.endIndex {
             return
