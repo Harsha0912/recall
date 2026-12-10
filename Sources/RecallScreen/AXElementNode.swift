@@ -15,6 +15,17 @@ struct AXElementNode: AccessibilityNode {
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
 
+    /// Also true when we cannot tell, for example because the app did not
+    /// answer in time. Then we skip the node, so a password is never read.
+    var isSecureTextField: Bool {
+        let role = readString(kAXRoleAttribute)
+        if role == .failed || role == .value(AccessibilityRole.secureTextField) {
+            return true
+        }
+        let subrole = readString(kAXSubroleAttribute)
+        return subrole == .failed || subrole == .value(AccessibilityRole.secureTextField)
+    }
+
     var children: [AXElementNode] {
         guard let elements = attribute(kAXChildrenAttribute) as? [AXUIElement] else {
             return []
@@ -35,13 +46,25 @@ struct AXElementNode: AccessibilityNode {
     /// Reads a text attribute. Address attributes come back as URLs, so we turn
     /// those into strings too.
     private func string(_ name: String) -> String? {
-        switch attribute(name) {
-        case let text as String:
+        if case .value(let text) = readString(name) {
             return text
-        case let url as URL:
-            return url.absoluteString
+        }
+        return nil
+    }
+
+    /// Reads a text attribute, and tells an element that has no such text
+    /// apart from a question that failed, for example because the app did
+    /// not answer in time.
+    func readString(_ name: String) -> AttributeRead {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        switch value {
+        case let text as String where result == .success:
+            return .value(text)
+        case let url as URL where result == .success:
+            return .value(url.absoluteString)
         default:
-            return nil
+            return AttributeRead(error: result)
         }
     }
 

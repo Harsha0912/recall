@@ -369,7 +369,11 @@ On a Mac set to the Buddhist or Japanese calendar, `Calendar.current` reads `202
 
 Window titles, URLs and screen text come from other apps, so a web page title can hold `ESC [ 2 J` or an OSC sequence that clears the terminal or renames its window. `TerminalText.clean` removes C0 and C1 controls, DEL and the bidi marks, embeddings, overrides and isolates before text output prints them. Tabs and line breaks become a space so words stay apart. Characters are removed rather than shown as `\u{1B}`, because the text is for reading and the visible leftovers (`[31m`) are harmless. JSON output is not cleaned: it is for scripts, which should get the text as captured, and the encoder escapes ESC. It does not escape C1 controls or bidi marks, so a script that prints JSON fields to a terminal should clean them itself.
 
-# Screen text
+# Screen capture
+
+## 2026-12-10: Accessibility reads fail closed on timeout
+
+Every question to another app now gives up after 0.25 s, set on the system-wide element so it covers windows and children too. A frozen app would otherwise stall each snapshot for seconds per element. A short timeout makes failed reads common, so a failed read must never count as "nothing there". If the window title cannot be read, the snapshot is dropped, because without the title we cannot tell a private window. If a node's role or subrole cannot be read, the walker treats it as a password field and skips it. A browser page whose address cannot be read is already skipped. Only `kAXErrorNoValue` and `kAXErrorAttributeUnsupported` mean the attribute is really empty. On a stopped test app every read came back as `kAXErrorCannotComplete` after 0.25 s, which counts as failed.
 
 ## 2026-12-10: The text cap drops a number left at the end
 

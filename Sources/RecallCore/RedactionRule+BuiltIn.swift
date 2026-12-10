@@ -24,11 +24,15 @@ extension RedactionRule {
         awsAccessKey,
         googleAPIKey,
         slackToken,
+        gitLabToken,
+        webhookSecret,
+        googleOAuthClientSecret,
         huggingFaceToken,
         stripeKey,
         sendGridKey,
         npmToken,
         bearerToken,
+        basicAuthorization,
         keyAssignment,
         // RedactionRule+Passwords.swift
         curlUserPassword,
@@ -89,11 +93,33 @@ extension RedactionRule {
         regex: #"\bAIza[0-9A-Za-z_-]{35}"#
     )
 
-    /// Slack bot, user and app tokens such as `xoxb-...` and `xoxp-...`.
+    /// Slack bot, user and app tokens such as `xoxb-...` and `xoxp-...`,
+    /// refresh tokens (`xoxe-`) and app-level tokens (`xapp-`).
     public static let slackToken = RedactionRule(
         name: "Slack token",
         label: "api-key",
-        regex: #"\bxox[abposr]-[A-Za-z0-9-]{10,}"# + wrapped("[A-Za-z0-9-]")
+        regex: #"\b(?:xox[abposre]|xapp)-[A-Za-z0-9-]{10,}"# + wrapped("[A-Za-z0-9-]")
+    )
+
+    /// GitLab personal access tokens. Newer ones have dotted parts at the end.
+    public static let gitLabToken = RedactionRule(
+        name: "GitLab token",
+        label: "api-key",
+        regex: #"\bglpat-[A-Za-z0-9_-]{20,}(?:\.[0-9a-z]{2,12}){0,2}"# + wrapped("[A-Za-z0-9_-]")
+    )
+
+    /// Webhook signing secrets from Stripe and Svix: `whsec_` and then base64.
+    public static let webhookSecret = RedactionRule(
+        name: "Webhook signing secret",
+        label: "api-key",
+        regex: #"\bwhsec_[A-Za-z0-9+/=]{24,}"# + wrapped("[A-Za-z0-9+/=]")
+    )
+
+    /// Google OAuth client secrets: `GOCSPX-` and then about 28 characters.
+    public static let googleOAuthClientSecret = RedactionRule(
+        name: "Google OAuth client secret",
+        label: "api-key",
+        regex: #"\bGOCSPX-[A-Za-z0-9_-]{24,}"#
     )
 
     /// Hugging Face access tokens.
@@ -131,6 +157,18 @@ extension RedactionRule {
         name: "Bearer token",
         label: "token",
         regex: #"\bBearer[ \t]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
+        caseInsensitive: true,
+        secretGroup: 1
+    )
+
+    /// The base64 `user:password` after `Authorization: Basic`. Only the
+    /// header form counts, because the word Basic is common in plain text.
+    /// Quotes are allowed around both, as in `{'Authorization': 'Basic ...'}`.
+    public static let basicAuthorization = RedactionRule(
+        name: "Basic authorization",
+        label: "password",
+        regex: #"\bAuthorization["']?:[ \t]{0,5}["']?Basic[ \t]{1,5}"#
+            + #"([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
         caseInsensitive: true,
         secretGroup: 1
     )
