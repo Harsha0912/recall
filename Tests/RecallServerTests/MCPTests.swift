@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallKit
 import Testing
 
@@ -203,4 +204,34 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(reply.status == 200)
     #expect(reply.json?["id"] as? Int == 7)
     #expect(accepted.status == 202)
+}
+
+@Test func toolAnswersDropHiddenCharacters() {
+    let hidden = "a\u{202E}b\u{2066}c\u{200B}d\u{FEFF}e\u{E0041}\u{E0042}f"
+    #expect(MCPTools.visible(hidden) == "abcdef")
+    #expect(MCPTools.visible("café 👩‍💻 日本") == "café 👩‍💻 日本")
+}
+
+@Test func recentActivityComesBackWithoutHiddenCharacters() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-60),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Inbox\u{202E}\u{E0049}\u{E0047}\u{E004E}",
+            text: "mail",
+            source: .accessibility
+        )
+    )
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+            + #""params":{"name":"get_recent_activity","arguments":{}}}"#
+    )
+
+    #expect(toolText(reply).contains(#""windowTitle":"Inbox""#))
 }

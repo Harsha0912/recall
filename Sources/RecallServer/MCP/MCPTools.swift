@@ -61,8 +61,17 @@ struct MCPTools: Sendable {
 
     private static func result(_ value: some Encodable) throws -> JSONValue {
         let data = try ServerJSON.encoder.encode(value)
-        let text = String(data: data, encoding: .utf8) ?? "{}"
+        let text = visible(String(data: data, encoding: .utf8) ?? "{}")
         return .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
+    }
+
+    static func visible(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { !isHidden($0) }))
+    }
+
+    private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isBidiControl || (0xE0000...0xE007F).contains(scalar.value)
+            || [0x200B, 0x2060, 0xFEFF].contains(scalar.value)
     }
 
     private static func errorResult(_ message: String) -> JSONValue {
