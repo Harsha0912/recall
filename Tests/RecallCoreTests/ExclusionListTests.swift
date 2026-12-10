@@ -229,6 +229,41 @@ func defaultsKeepOrdinaryWindowsWithPrivacyWords(title: String) {
     }
 }
 
+/// Browsers report the host in Punycode, but people type the name the
+/// address bar shows.
+@Test func unicodeEntryBlocksPunycodeHost() {
+    let custom = ExclusionList(bundleIDs: [], hosts: ["bücher.de"], privateWindowMarkers: [])
+    #expect(
+        reason(url: "https://www.xn--bcher-kva.de/konto", in: custom)
+            == .blockedHost("bücher.de")
+    )
+    #expect(reason(url: "https://bucher.de", in: custom) == nil)
+}
+
+/// Several non-ASCII letters in one label, with and without ASCII around them.
+@Test(arguments: [
+    ("ελληνικά.gr", "https://xn--hxargifdar.gr/"),
+    ("müller-straße.de", "https://xn--mller-strae-46a18a.de/"),
+])
+func unicodeEntryWithManyLettersBlocksPunycodeHost(entry: String, url: String) {
+    let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+    #expect(reason(url: url, in: custom) == .blockedHost(entry))
+}
+
+/// The address bar shows the Unicode name, and the page address falls back
+/// to it. `URL` percent-encodes such a host instead of writing Punycode.
+@Test(arguments: ["bücher.de", "xn--bcher-kva.de"])
+func entryBlocksUnicodeHost(entry: String) {
+    let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+    #expect(reason(url: "https://www.bücher.de/konto", in: custom) == .blockedHost(entry))
+}
+
+/// Japanese and Chinese keyboards type these full stops between labels.
+@Test(arguments: ["例え。jp", "例え．jp", "例え｡jp"])
+func wideFullStopSeparatesLabels(entry: String) {
+    #expect(ExclusionList.normalizedEntry(entry) == "xn--r8jz45g.jp")
+}
+
 @Test func normalizedEntryStripsSchemePathPortAndWildcard() {
     #expect(ExclusionList.normalizedEntry("https://mybank.com") == "mybank.com")
     #expect(ExclusionList.normalizedEntry("*.mybank.com") == "mybank.com")
