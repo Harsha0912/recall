@@ -139,8 +139,11 @@ public struct TextWalker {
         let lastRow = rows.last.map(withoutLineMarkers) ?? ""
         // A cut can also land between a quote marker and `-----END`, leaving
         // a bare `>` row. Any quoted line cut there looks the same, so it
-        // counts as a left-out END line: the short line above it stays.
-        let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.contains(">") == true
+        // counts as a left-out END line: the short line above it stays. The
+        // same goes for a bare list marker such as `*`, whose space was cut.
+        let lastRowIsMarkerOnly =
+            lastRow.isEmpty && rows.last?.contains(">") == true
+            || listMarkerLength(Substring(lastRow + " ")) != nil
         if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
             end -= 1
             endLineWasCut = true

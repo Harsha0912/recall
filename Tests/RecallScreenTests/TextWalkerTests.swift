@@ -225,6 +225,18 @@ func dropsAListMarkedKeyBodyWhenTheCapLeavesOutTheEndLine(marker: String) {
     #expect(TextWalker(limits: limits).collectText(from: window) == "Keys:")
 }
 
+@Test(arguments: ["- ", "* ", "+ ", "1. ", "> * "])
+func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
+    var limits = roomyLimits
+    // The cut keeps the END line's marker and nothing after it.
+    limits.maxCharacters = 5 + marker.count + 64 + marker.count + 64 + marker.count
+    let window = FakeNode.group([
+        .text("Keys:"), .text("\(marker)\(keyLine)"), .text("\(marker)\(keyLine.lowercased())"),
+        .text("\(marker)-----END RSA PRIVATE KEY-----"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Keys:")
+}
+
 @Test func keepsAShortLineAboveASpacesOnlyRowAtTheCap() {
     var lines = ["Thanks", "   "]
     TextWalker.dropUnfinishedKeyTail(from: &lines)
