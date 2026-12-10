@@ -104,7 +104,7 @@ Audio capture and speech-to-text. For now it holds the `TranscriptionEngine` pro
 
 ### RecallServer (milestone 2)
 
-A web server on `127.0.0.1` only, with a REST API and an MCP server so other tools can search your history. Empty for now.
+A web server on `127.0.0.1` only, with a REST API and an MCP server so other tools can search your history. "Milestone 2: Server and MCP" below describes it.
 
 ### RecallKit
 
@@ -219,7 +219,35 @@ Placeholder. The menu bar controls work describes the new menu items here.
 
 ### Milestone 2: Server and MCP
 
-Placeholder. The server work describes `LocalServer`, the REST API and the MCP tools here.
+RecallServer answers other programs: a REST API and an MCP server. It has no outside dependencies; it uses Apple's Network framework and about 400 lines of HTTP code of its own, in `HTTP/`.
+
+```
+ curl, scripts                Claude Code / Claude Desktop
+      |  HTTP + token               |  stdio (recall mcp)
+      v                             v
+ HTTPListener (127.0.0.1)       MCPStdio
+      |                             |
+ HTTPConnection -> HTTPRequestParser|
+      |                             |
+ Router -> RequestGuard             |
+      |   (Host, Origin, token)     |
+      |-- /v1/... ------------+     |
+      `-- /mcp --> MCPServer -+-----+
+                   MCPTools   |
+                              v
+                        RecallQueries  --> SearchProviding (KeywordSearch today)
+                              |        --> RecallDatabase (moments, transcripts)
+                              |        --> RecordingControl (POST /v1/control only)
+                              `------> <data folder>/digests/<date>.md
+```
+
+- **Two ways in, one set of answers.** `RecallQueries` holds search, timeline, transcript, digest and control. REST query strings and MCP tool arguments both become a `QueryParameters` (a dictionary of strings), so both go through the same checks, limits and error messages. `MCPTools` turns typed JSON arguments into the strings REST would have received.
+- **HTTP.** `HTTPListener` wraps an `NWListener` whose local endpoint is pinned to `127.0.0.1`. `HTTPConnection` reads one request, sends one response and closes, so there is no keep-alive to get wrong. `HTTPRequestParser` accepts only `Content-Length` bodies up to 64 KiB and headers up to 16 KiB, and rejects duplicate `Host`, `Authorization`, `Origin` and `Content-Length` headers.
+- **Checks on every request.** `RequestGuard` runs before any endpoint. It refuses a `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding), any `Origin` not in `server.allowedOrigins` (web pages), and a missing or wrong token (401). It compares the token in constant time and reads the token file on each request, so `recall server rotate-token` applies at once.
+- **Token.** `ServerToken` keeps 32 random bytes as 64 hex characters in `<data folder>/server-token`, created 0600 under a hidden name and renamed into place.
+- **Search seam.** `SearchProviding` is the one thing the server needs from search. `KeywordSearch` uses the FTS5 indexes of `MomentStore` and `TranscriptStore` and takes turns between screen and audio hits, because their scores are not comparable. Meaning search plugs in its own provider through `LocalServer(context:control:searcher:)`.
+- **MCP.** `MCPServer` is a small JSON-RPC 2.0 handler: `initialize`, `ping`, `tools/list`, `tools/call`, and notifications. `MCPStdio` reads one message per line from standard input and writes one reply per line. `POST /mcp` hands the body to the same `MCPServer` and answers with JSON (Streamable HTTP without server-sent events); a notification gets 202.
+- **Who runs it.** `LocalServer` is the app's `CaptureSource`. It starts the HTTP server only when `server.enabled` is true and shows the port or the start error as its status line. `recall server run` starts the same `HTTPServer` in a terminal, and `recall mcp` runs `MCPStdio`. Both CLI commands open the database with `openExisting`, so they never create one.
 
 ### Milestone 2: Install and start at login
 

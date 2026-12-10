@@ -5,31 +5,57 @@ import RecallStorage
 
 /// The REST and MCP server on 127.0.0.1, started and stopped with the app.
 ///
-/// NOT BUILT YET: this is an empty placeholder so the app's list does not
-/// change when the server lands. That work fills it in here and keeps
-/// `init(context:control:)`. It can search through `context.database`,
-/// pause and resume through `control`, and delete recent history with
-/// `RecentDeleter`. It must bind to `RecallServer.bindAddress` only.
+/// It runs only when `config.json` has `"server": {"enabled": true}`. Off
+/// is the default, because while it runs any program on this Mac that can
+/// read the token file can read your history.
 public actor LocalServer: CaptureSource {
     public nonisolated let name = "Local server"
 
-    private let context: CaptureContext
-    private let control: RecordingControl
+    private let settings: ServerSettings
+    private let server: HTTPServer
+    private var status = "off. Turn it on with \"server\": {\"enabled\": true} in config.json"
 
-    public init(context: CaptureContext, control: RecordingControl) {
-        self.context = context
-        self.control = control
+    /// Searches with `searcher`, or with `KeywordSearch` when it is nil.
+    /// Meaning search passes its own searcher here once it lands.
+    public init(
+        context: CaptureContext,
+        control: RecordingControl,
+        searcher: (any SearchProviding)? = nil
+    ) {
+        settings = context.config.server
+        let queries = RecallQueries(
+            database: context.database,
+            searcher: searcher ?? KeywordSearch(database: context.database),
+            control: control,
+            dataDirectory: context.dataDirectory
+        )
+        server = HTTPServer(
+            queries: queries,
+            dataDirectory: context.dataDirectory,
+            allowedOrigins: settings.allowedOrigins ?? []
+        )
     }
 
-    public func start() async throws {}
+    /// Does nothing when the server is off. A busy port throws, and the app
+    /// shows the message as this source's status line.
+    public func start() async throws {
+        guard settings.isEnabled else { return }
+        let port = try await server.start(port: UInt16(settings.resolvedPort))
+        status = "listening on \(RecallServer.bindAddress):\(port)"
+    }
 
-    public func stop() async {}
+    public func stop() async {
+        server.stop()
+        if settings.isEnabled {
+            status = "stopped"
+        }
+    }
 
     /// The server keeps answering while recording is paused, so it ignores
     /// the switches.
     public func apply(_ state: RecordingState) async {}
 
     public func statusLine() async -> String {
-        "not built yet"
+        status
     }
 }
