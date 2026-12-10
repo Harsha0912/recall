@@ -145,7 +145,7 @@ Not measured yet. See issue #11.
 
 ## Contributing
 
-See CONTRIBUTING.md.
+See CONTRIBUTING.md. Before you pick up work, read docs/ROADMAP.md, which covers the goal, the milestones and the two rules every change is checked against.
 
 ## License
 

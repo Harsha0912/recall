@@ -6,12 +6,16 @@ extension RedactionRule {
     /// In quotes, the value can hold spaces, as in `-u 'admin:correct horse'`.
     /// The quotes are masked with it, and a backslash escapes the next
     /// character, the same way as in `quotedPassword`.
+    /// A backslash right before the colon does not hide it, because curl
+    /// splits the value at its first colon all the same.
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
         regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[\t\p{Zs}]{1,5}|=)("#
-            + #""[^"\r\n:]{0,64}:(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
-            + #"|'[^'\r\n:]{0,64}:(?:(?:[^'\\\r\n]|\\.){0,128}'|[^\r\n]{1,128})"#
+            + #""(?:[^"\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
+            + #"(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
+            + #"|'(?:[^'\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
+            + #"(?:(?:[^'\\\r\n]|\\.){0,128}'|[^\r\n]{1,128})"#
             + #"|[^\s"':]{0,64}:[^\s"']{1,128})"#,
         secretGroup: 1
     )
