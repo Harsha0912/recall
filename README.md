@@ -109,6 +109,7 @@ A small phone next to the icon means call mode is on. Hover over the icon to rea
 The menu has:
 
 - Open search…, which opens the search page in your browser. It needs the local server on (see "Server and MCP"), and is greyed out while the database is not open.
+- Connect to Claude…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
 - Pause for 15 minutes, and Pause for 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
