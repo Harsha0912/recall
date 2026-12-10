@@ -386,3 +386,9 @@ Not covered: a card glued to a label, as in `Card:4111-1111-1111-` with the last
 ## 2026-12-10: Exclusion hosts compare in Punycode
 
 Browsers report `bücher.de` as `xn--bcher-kva.de`, but people type the name the address bar shows. `ExclusionList` now writes every non-ASCII label in Punycode on both sides before comparing. Foundation has no public IDNA call on macOS 14, and whether `URL` encodes a Unicode host differs between macOS versions, so we use a short RFC 3492 encoder instead of a new dependency. It lowercases and composes accents first, but it does not apply the full IDNA mapping table, so rare names that IDNA would rewrite may still not match. It does read the ideographic and fullwidth full stops as dots, since Japanese and Chinese keyboards type them, and it decodes a percent-encoded host, which is what `URL` makes of a Unicode name taken from the address bar.
+
+# Redaction
+
+## 2026-12-10: A card next to another number widens the mask
+
+`CardNumberFinder` took the first stretch of groups that passed as a card. A phone number right before a card, `415-555-0005` then `5555 5555 5555 4444`, joined the card's first two groups into 18 digits that pass Luhn, so the card's last 8 digits stayed visible. Now the finder widens a stretch to any card that starts inside it and reaches further. The cost: the number next to the card is masked too. The widening repeats, so a run of numbers that keep forming cards with each other can be masked as one, as in a long column of 4-digit cells or a list of phone numbers one per line. Skipping the earlier start instead would keep the phone number, but then a security code after a card could pass Luhn with the card's later groups and leave its first group visible.
