@@ -42,7 +42,7 @@ struct CaptureCommand: ParsableCommand {
         let pipeline = try CapturePipeline.live(config: config)
 
         guard let interval else {
-            print(describe(try pipeline.captureOnce()))
+            print(try pipeline.captureOnce().logLine)
             return
         }
         print("Capturing every \(interval) s into \(config.dataDirectory.path). Control-C stops.")
@@ -50,7 +50,7 @@ struct CaptureCommand: ParsableCommand {
             // One failed capture, such as a moment when the app holds the
             // database, should not end a long run. Report it and keep going.
             do {
-                print(describe(try pipeline.captureOnce()))
+                print(try pipeline.captureOnce().logLine)
             } catch {
                 FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
             }
@@ -61,25 +61,6 @@ struct CaptureCommand: ParsableCommand {
             // "the front app changed" updates. Without it a long-running
             // command keeps seeing the app that was in front at launch.
             RunLoop.main.run(until: Date().addingTimeInterval(interval))
-        }
-    }
-
-    /// One line per capture. It names the app and window but never prints
-    /// the captured text, so a terminal log does not become a second copy.
-    private func describe(_ outcome: CaptureOutcome) -> String {
-        switch outcome {
-        case .saved(let moment):
-            let size = "\(moment.text.count) characters"
-            return "saved: \(moment.appName) | \(moment.windowTitle) (\(size))"
-        case .updated(let moment):
-            let size = "\(moment.text.count) characters"
-            return "updated: \(moment.appName) | \(moment.windowTitle) (\(size))"
-        case .excluded(let reason):
-            return "skipped: \(reason)"
-        case .unchanged:
-            return "unchanged"
-        case .nothingOnScreen:
-            return "nothing to read"
         }
     }
 }
