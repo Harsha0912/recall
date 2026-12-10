@@ -44,14 +44,17 @@ extension RedactionRule {
     /// A key line above the last one: indented only, or marked and long.
     /// The two start differently, so each line is matched one way.
     private static let keyBodyLine =
-        #"(?:[ \t]{0,40}"# + keyLine + #"|[ \t]{0,40}(?:>|- )"# + keyLinePrefix
-        + #"[A-Za-z0-9+/=]{40,100}[ \t]{0,40}\r?\n)"#
+        #"(?:[ \t]{0,40}"# + keyLine + #"|[ \t]{0,40}(?:>|"# + listMarker + #")"#
+        + keyLinePrefix + #"[A-Za-z0-9+/=]{40,100}[ \t]{0,40}\r?\n)"#
 
     /// What may come before a key line: indentation, as in a YAML `key: |`
     /// block, a `> ` quote marker, as in a replied-to email or Markdown, or
-    /// a `- ` list marker. The pieces start with different characters, and
-    /// none of them can start a base64 line, so matching stays linear.
-    private static let keyLinePrefix = #"(?:[ \t>]|- ){0,40}"#
+    /// a list marker. A marker needs a space after it, which no base64 line
+    /// has, and a numbered marker needs a dot, so matching stays linear.
+    private static let keyLinePrefix = #"(?:[ \t>]|"# + listMarker + #"){0,40}"#
+
+    /// A Markdown list marker: `- `, `* `, `+ ` or a number up to 999 and `. `.
+    private static let listMarker = #"(?:[-*+]|[0-9]{1,3}\.) "#
 
     /// One base64 line of a key, which may end in spaces or tabs.
     private static let keyLine = #"[A-Za-z0-9+/=]{1,100}[ \t]{0,40}\r?\n"#

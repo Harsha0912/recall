@@ -214,12 +214,13 @@ private let keyLine = String(repeating: "MIIEowIBAAKCAQEA", count: 4)
     #expect(TextWalker(limits: limits).collectText(from: window) == "Bob wrote:")
 }
 
-@Test func dropsAListMarkedKeyBodyWhenTheCapLeavesOutTheEndLine() {
+@Test(arguments: ["- ", "* ", "+ ", "1. ", "12. "])
+func dropsAListMarkedKeyBodyWhenTheCapLeavesOutTheEndLine(marker: String) {
     var limits = roomyLimits
-    limits.maxCharacters = 5 + 66 + 66
+    limits.maxCharacters = 5 + marker.count + 64 + marker.count + 64
     let window = FakeNode.group([
-        .text("Keys:"), .text("- \(keyLine)"), .text("- \(keyLine.lowercased())"),
-        .text("- -----END RSA PRIVATE KEY-----"),
+        .text("Keys:"), .text("\(marker)\(keyLine)"), .text("\(marker)\(keyLine.lowercased())"),
+        .text("\(marker)-----END RSA PRIVATE KEY-----"),
     ])
     #expect(TextWalker(limits: limits).collectText(from: window) == "Keys:")
 }
