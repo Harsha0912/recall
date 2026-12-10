@@ -92,6 +92,18 @@ func keepsWebAddressInAddressBar(text: String, expected: String) {
     #expect(BrowserURLReader.isBrowser(bundleID: "com.operasoftware.Opera"))
 }
 
+@Test(arguments: [
+    "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.microsoft.edgemac.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.brave.Browser.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.google.Chrome.beta.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "org.chromium.Chromium.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
+    "com.apple.Safari.WebApp.5A6B7C8D-0000-0000-0000-000000000000",
+])
+func knowsWebAppsMadeByBrowsers(bundleID: String) {
+    #expect(BrowserURLReader.isBrowser(bundleID: bundleID))
+}
+
 /// A window whose web area sits after `fillerCount` plain elements.
 private func windowWithWebAreaAfter(_ fillerCount: Int) -> FakeNode {
     let filler = (0..<fillerCount).map { _ in FakeNode(role: "AXGroup") }
