@@ -211,3 +211,27 @@ func badControlBodiesAre400s(body: String) async throws {
     #expect(searches.compactMap { $0["query"] as? String } == ["swift actors", "sqlcipher"])
     #expect(searches.compactMap { $0["site"] as? String } == ["www.google.com", "www.youtube.com"])
 }
+
+@Test func webSearchesMaskSecretsTheEscapesHidFromCapture() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let url = "https://www.google.com/search?q=card+4111+1111+1111+1111"
+    let stored = Redactor().redact(url)
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-100),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Results",
+            url: stored,
+            text: "results",
+            source: .accessibility
+        )
+    )
+
+    let (_, json) = try await test.get("/v1/searches")
+
+    #expect(stored == url)
+    let searches = try #require(json?["searches"] as? [[String: Any]])
+    #expect(searches.compactMap { $0["query"] as? String } == ["card [REDACTED:card]"])
+}

@@ -23,10 +23,11 @@ extension RecallQueries {
             to: range.until,
             limit: 5_000
         )
+        let redactor = Redactor()
         var seen: Set<String> = []
         var searches: [WebSearchList.Search] = []
         for page in pages where searches.count < limit {
-            guard let query = WebSearch.query(in: page.url),
+            guard let query = WebSearch.query(in: page.url).map(redactor.redact),
                 seen.insert(query.lowercased()).inserted
             else { continue }
             let site = URLComponents(string: page.url)?.host ?? ""
