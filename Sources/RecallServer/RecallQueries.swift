@@ -105,7 +105,7 @@ public struct RecallQueries: Sendable {
         if let markdown = try? String(contentsOf: file, encoding: .utf8) {
             return DigestResponse(date: date, markdown: markdown)
         }
-        guard let start = try parameters.time("date"),
+        guard let start = SinceParser.date(from: date, now: parameters.now),
             let end = Calendar.current.date(byAdding: .day, value: 1, to: start)
         else {
             throw APIError.badRequest("date must be a real day, like 2026-11-28.")
