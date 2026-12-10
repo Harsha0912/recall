@@ -87,6 +87,15 @@ private enum FakeKeys {
     #expect(redactor.redact(text) == "Keys:\n[REDACTED:private-key]")
 }
 
+@Test(arguments: ["* ", "+ ", "1. ", "12. "])
+func masksAPEMBodyInAMarkedListWhenOnlyTheEndLineIsVisible(marker: String) {
+    let text = [
+        "Keys:", "\(marker)\(FakeKeys.body)", "\(marker)\(FakeKeys.lastLine)",
+        "\(marker)\(FakeSecrets.pemEnd)",
+    ].joined(separator: "\n")
+    #expect(redactor.redact(text) == "Keys:\n[REDACTED:private-key]")
+}
+
 @Test func masksAPEMBodyWhoseLinesEndInSpaces() {
     let text = ["notes:", "\(FakeKeys.body)  ", "\(FakeKeys.lastLine)\t", FakeSecrets.pemEnd]
         .joined(separator: "\n")
@@ -96,6 +105,9 @@ private enum FakeKeys {
 @Test(arguments: [
     (["Folders:", "- Inbox", "- Sent", "- Archive"], "> "),
     (["Folders:", "- Inbox", "- Sent", "- Archive"], "- "),
+    (["Folders:", "* Inbox", "* Sent", "* Archive"], "* "),
+    (["Folders:", "+ Inbox", "+ Sent", "+ Archive"], "+ "),
+    (["Steps:", "1. Open", "2. Copy", "3. Paste"], "12. "),
     (["Folders:", "- keep", "- this"], ""),
     (["Bob wrote:", "> Here you go", "> cheers"], "> "),
 ])

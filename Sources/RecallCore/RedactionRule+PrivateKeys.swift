@@ -19,10 +19,12 @@ extension RedactionRule {
     )
 
     private static let keyBodyLine =
-        #"(?:[ \t]{0,40}"# + keyLine + #"|[ \t]{0,40}(?:>|- )"# + keyLinePrefix
-        + #"[A-Za-z0-9+/=]{40,100}[ \t]{0,40}\r?\n)"#
+        #"(?:[ \t]{0,40}"# + keyLine + #"|[ \t]{0,40}(?:>|"# + listMarker + #")"#
+        + keyLinePrefix + #"[A-Za-z0-9+/=]{40,100}[ \t]{0,40}\r?\n)"#
 
-    private static let keyLinePrefix = #"(?:[ \t>]|- ){0,40}"#
+    private static let keyLinePrefix = #"(?:[ \t>]|"# + listMarker + #"){0,40}"#
+
+    private static let listMarker = #"(?:[-*+]|[0-9]{1,3}\.) "#
 
     private static let keyLine = #"[A-Za-z0-9+/=]{1,100}[ \t]{0,40}\r?\n"#
 

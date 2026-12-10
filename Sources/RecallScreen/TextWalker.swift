@@ -106,7 +106,9 @@ public struct TextWalker {
         var end = rows.endIndex
         var endLineWasCut = false
         let lastRow = rows.last.map(withoutLineMarkers) ?? ""
-        let lastRowIsMarkerOnly = lastRow.isEmpty && rows.last?.contains(">") == true
+        let lastRowIsMarkerOnly =
+            lastRow.isEmpty && rows.last?.contains(">") == true
+            || listMarkerLength(Substring(lastRow + " ")) != nil
         if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
             end -= 1
             endLineWasCut = true
@@ -141,8 +143,8 @@ public struct TextWalker {
         while let first = rest.first {
             if first.isWhitespace || first == ">" {
                 rest = rest.dropFirst()
-            } else if rest.hasPrefix("- ") {
-                rest = rest.dropFirst(2)
+            } else if let markerLength = listMarkerLength(rest) {
+                rest = rest.dropFirst(markerLength)
             } else {
                 break
             }
@@ -151,6 +153,18 @@ public struct TextWalker {
             rest = rest.dropLast()
         }
         return rest
+    }
+
+    private static func listMarkerLength(_ line: Substring) -> Int? {
+        let marker = line.prefix(while: { $0 != " " })
+        guard line.dropFirst(marker.count).first == " " else {
+            return nil
+        }
+        let digits = marker.dropLast()
+        let isNumbered =
+            marker.last == "." && (1...3).contains(digits.count)
+            && digits.allSatisfy { $0.isASCII && $0.isNumber }
+        return ["-", "*", "+"].contains(marker) || isNumbered ? marker.count + 1 : nil
     }
 
     private static func isBase64Character(_ character: Character) -> Bool {
