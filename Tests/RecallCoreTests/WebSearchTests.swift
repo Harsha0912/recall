@@ -47,7 +47,7 @@ import Testing
 }
 
 @Test func readsGoogleOnCountryDomains() {
-    for host in ["www.google.de", "www.google.co.uk", "www.google.com.au"] {
+    for host in ["www.google.de", "www.google.co.uk", "www.google.com.au", "www.google.cat"] {
         #expect(WebSearch.query(in: "https://\(host)/search?q=swift") == "swift", "\(host)")
     }
     #expect(WebSearch.query(in: "https://google.evil.com/search?q=swift") == nil)
