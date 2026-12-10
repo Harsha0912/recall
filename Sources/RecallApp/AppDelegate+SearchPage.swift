@@ -23,7 +23,7 @@ extension AppDelegate {
         if enabled {
             alert.informativeText =
                 "The server is turned on but is not running, and the Recall menu says why. "
-                + "If its port is in use, set another \"port\" in config.json, "
+                + "If its port is in use, set \"server\": {\"port\": ...} in config.json, "
                 + "then quit and reopen Recall."
         } else {
             alert.informativeText =
