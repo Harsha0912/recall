@@ -157,6 +157,13 @@ func masksSecretsInURLQueries(parameter: String) {
     ),
     (#"curl -u "admin\:secret" https://x"#, "curl -u [REDACTED:password] https://x"),
     (#"curl -u 'admin\:secret' https://x"#, "curl -u [REDACTED:password] https://x"),
+    ("curl -u '':hunter2 https://x", "curl -u [REDACTED:password] https://x"),
+    (#"curl -u "":hunter2 https://x"#, "curl -u [REDACTED:password] https://x"),
+    ("curl -u 'admin':hunter2 https://x", "curl -u [REDACTED:password] https://x"),
+    (#"curl -u "my user":hunter2 https://x"#, "curl -u [REDACTED:password] https://x"),
+    ("curl -u 'a:b':hunter2 https://x", "curl -u [REDACTED:password] https://x"),
+    ("curl https://x \\\n  -u admin:hunter2", "curl https://x \\\n  -u [REDACTED:password]"),
+    ("mysqldump shop \\\r\n  -phunter2", "mysqldump shop \\\r\n  -p[REDACTED:password]"),
     ("mysql -u root -p\"correct horse\" shop", "mysql -u root -p[REDACTED:password] shop"),
 ])
 func masksQuotedCommandPasswordsWithSpaces(input: String, expected: String) {
@@ -167,6 +174,11 @@ func masksQuotedCommandPasswordsWithSpaces(input: String, expected: String) {
     "mysql -h db -u root -p shop",  // -p alone asks for the password
     "mysql -P 3306 -h db.local",  // capital P is the port
     "tar -pcf backup.tar notes/",  // -p in another command
+    "curl https://x\nsudo -u admin:hunter2 id",  // -u on the next command
+    "curl https://x\rsudo -u admin:hunter2 id",
+    "curl https://x\u{2028}sudo -u admin:hunter2 id",
+    "curl https://x\u{0085}sudo -u admin:hunter2 id",
+    "mysql shop\rtar -pcf backup.tar notes/",
 ])
 func leavesOtherFlagsAlone(command: String) {
     #expect(redactor.redact(command) == command)
