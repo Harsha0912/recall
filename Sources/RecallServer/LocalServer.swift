@@ -5,6 +5,7 @@ import RecallStorage
 
 public actor LocalServer: CaptureSource {
     public nonisolated let name = "Local server"
+    public nonisolated let isEnabled: Bool
 
     private let settings: ServerSettings
     private let server: HTTPServer
@@ -16,6 +17,7 @@ public actor LocalServer: CaptureSource {
         searcher: (any SearchProviding)? = nil
     ) {
         settings = context.config.server
+        isEnabled = settings.isEnabled
         let queries = RecallQueries(
             database: context.database,
             searcher: searcher ?? ServiceSearch(database: context.database, engine: nil),
@@ -31,14 +33,14 @@ public actor LocalServer: CaptureSource {
     }
 
     public func start() async throws {
-        guard settings.isEnabled else { return }
+        guard isEnabled else { return }
         let port = try await server.start(port: UInt16(settings.resolvedPort))
         status = "listening on \(RecallServer.bindAddress):\(port)"
     }
 
     public func stop() async {
         server.stop()
-        if settings.isEnabled {
+        if isEnabled {
             status = "stopped"
         }
     }

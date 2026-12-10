@@ -27,6 +27,7 @@ private func context(server: ServerSettings) throws -> CaptureContext {
 
     try await server.start()
 
+    #expect(!server.isEnabled)
     #expect(await server.statusLine().hasPrefix("off"))
     let tokenFile = ServerToken(dataDirectory: context.dataDirectory).fileURL
     #expect(!FileManager.default.fileExists(atPath: tokenFile.path))
@@ -44,6 +45,7 @@ private func context(server: ServerSettings) throws -> CaptureContext {
     let line = await server.statusLine()
     await server.stop()
 
+    #expect(server.isEnabled)
     #expect(line.hasPrefix("listening on 127.0.0.1:"))
     #expect(await server.statusLine() == "stopped")
 }
