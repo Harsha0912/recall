@@ -71,11 +71,13 @@ extension RedactionRule {
     )
 
     /// GitHub tokens: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` and fine-grained `github_pat_`.
+    /// The `|` and U+00D8 are there because screen OCR reads a capital I as
+    /// `|` and a zero as a slashed O.
     public static let gitHubToken = RedactionRule(
         name: "GitHub token",
         label: "api-key",
-        regex: #"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"#
-            + wrapped("[A-Za-z0-9_]")
+        regex: #"\b(?:gh[pousr]_[A-Za-z0-9|\u00D8]{36,}|github_pat_[A-Za-z0-9_|\u00D8]{22,})"#
+            + wrapped(#"[A-Za-z0-9_|\u00D8]"#)
     )
 
     /// AWS access key IDs. `AKIA` is a long-term key, `ASIA` a temporary one.
@@ -94,11 +96,14 @@ extension RedactionRule {
     )
 
     /// Slack bot, user and app tokens such as `xoxb-...` and `xoxp-...`,
-    /// refresh tokens (`xoxe-`) and app-level tokens (`xapp-`).
+    /// refresh tokens (`xoxe-`) and app-level tokens (`xapp-`). Screen OCR can
+    /// read the first `o` as a zero, as in `x0xb-`, and the rest the same way
+    /// as in `gitHubToken`.
     public static let slackToken = RedactionRule(
         name: "Slack token",
         label: "api-key",
-        regex: #"\b(?:xox[abposre]|xapp)-[A-Za-z0-9-]{10,}"# + wrapped("[A-Za-z0-9-]")
+        regex: #"\b(?:x[o0]x[abposre]|xapp)-[A-Za-z0-9|\u00D8-]{10,}"#
+            + wrapped(#"[A-Za-z0-9|\u00D8-]"#)
     )
 
     /// GitLab personal access tokens. Newer ones have dotted parts at the end.
@@ -153,11 +158,12 @@ extension RedactionRule {
     )
 
     /// The token after `Bearer` in an HTTP Authorization header. The gap may
-    /// be a non-breaking space (U+00A0), as web pages write `&nbsp;`.
+    /// be any horizontal space, such as U+00A0 from `&nbsp;`, but not a line
+    /// break.
     public static let bearerToken = RedactionRule(
         name: "Bearer token",
         label: "token",
-        regex: #"\bBearer[ \t\u00A0]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
+        regex: #"\bBearer[\t\p{Zs}]{1,5}([A-Za-z0-9._~+/=-]{16,})"#,
         caseInsensitive: true,
         secretGroup: 1
     )
@@ -165,11 +171,11 @@ extension RedactionRule {
     /// The base64 `user:password` after `Authorization: Basic`. Only the
     /// header form counts, because the word Basic is common in plain text.
     /// Quotes are allowed around both, as in `{'Authorization': 'Basic ...'}`.
-    /// The gaps may be U+00A0, as for `bearerToken`.
+    /// The gaps may be any horizontal space, as for `bearerToken`.
     public static let basicAuthorization = RedactionRule(
         name: "Basic authorization",
         label: "password",
-        regex: #"\bAuthorization["']?:[ \t\u00A0]{0,5}["']?Basic[ \t\u00A0]{1,5}"#
+        regex: #"\bAuthorization["']?:[\t\p{Zs}]{0,5}["']?Basic[\t\p{Zs}]{1,5}"#
             + #"([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9_-])"#,
         caseInsensitive: true,
         secretGroup: 1
