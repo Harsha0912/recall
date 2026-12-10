@@ -11,8 +11,9 @@ extension RedactionRule {
     public static let privateKeyTail = RedactionRule(
         name: "End of a private key",
         label: "private-key",
-        regex: #"(?m)^(?<!^[A-Za-z0-9+/=]{1,100}\r?\n)(?:[A-Za-z0-9+/=]{1,100}\r?\n){1,400}"#
-            + #"-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
+        regex: #"(?m)^(?<!^[ \t]{0,40}[A-Za-z0-9+/=]{1,100}\r?\n)"#
+            + #"(?:[ \t]{0,40}[A-Za-z0-9+/=]{1,100}\r?\n){1,400}"#
+            + #"[ \t]{0,40}-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"#
     )
 
     public static let puttyPrivateKey = RedactionRule(

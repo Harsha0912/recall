@@ -48,6 +48,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return nil
         }
 
+        Self.setGlobalMessagingTimeout()
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(appElement, Self.messagingTimeout)
         Self.turnOnWebAccessibility(appElement)
@@ -57,8 +58,12 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return nil
         }
 
+        guard let windowTitle = Self.windowTitle(from: window.readString(kAXTitleAttribute))
+        else {
+            return nil
+        }
+
         let appName = app.localizedName ?? bundleID
-        let windowTitle = window.title ?? ""
         var snapshot = ScreenSnapshot(
             appName: appName,
             bundleID: bundleID,
@@ -91,6 +96,21 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         }
         snapshot.text = walker.collectText(from: window)
         return snapshot
+    }
+
+    static func windowTitle(from read: AttributeRead) -> String? {
+        switch read {
+        case .value(let title):
+            return title
+        case .missing:
+            return ""
+        case .failed:
+            return nil
+        }
+    }
+
+    private static func setGlobalMessagingTimeout() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), messagingTimeout)
     }
 
     private static func turnOnWebAccessibility(_ appElement: AXUIElement) {

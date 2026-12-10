@@ -57,3 +57,17 @@ private enum FakeKeys {
     let text = ["keep this line", "", FakeKeys.body, FakeSecrets.pemEnd].joined(separator: "\n")
     #expect(redactor.redact(text) == "keep this line\n\n[REDACTED:private-key]")
 }
+
+@Test func masksAnIndentedPEMBodyWhenOnlyTheEndLineIsVisible() {
+    let text = [
+        "tls:", "  key: |", "    \(FakeKeys.body)", "    \(FakeKeys.body)",
+        "    \(FakeKeys.lastLine)", "    \(FakeSecrets.pemEnd)", "  cert: none",
+    ].joined(separator: "\n")
+    #expect(redactor.redact(text) == "tls:\n  key: |\n[REDACTED:private-key]\n  cert: none")
+}
+
+@Test func masksATabIndentedPEMBodyWhenOnlyTheEndLineIsVisible() {
+    let text = ["\t\(FakeKeys.body)", "\t\(FakeKeys.lastLine)", "\t\(FakeSecrets.pemEnd)"]
+        .joined(separator: "\n")
+    #expect(redactor.redact(text) == "[REDACTED:private-key]")
+}

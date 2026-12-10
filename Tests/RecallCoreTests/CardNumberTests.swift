@@ -26,6 +26,8 @@ private let redactor = Redactor()
     ("mir 2204123456789015", "mir [REDACTED:card]"),
     ("rupay 8100 1234 5678 9017", "rupay [REDACTED:card]"),
     ("rupay 8200-9988-7766-5543", "rupay [REDACTED:card]"),
+    ("3782\n822463\n10005", "[REDACTED:card]"),
+    ("3056\n930902\n5904", "[REDACTED:card]"),
 ])
 func masksCardNumbersInRealFormats(input: String, expected: String) {
     #expect(redactor.redact(input) == expected)
@@ -53,5 +55,25 @@ func leavesNumbersThatAreNotCardsAlone(text: String) {
 @Test func leavesLongNewlineSeparatedNumbersThatFailLuhnAlone() {
     let column = ["4000", "1234", "5678", "9012", "3456", "7890", "4321", "8765"]
     let text = column.joined(separator: "\n")
+    #expect(redactor.redact(text) == text)
+}
+
+private let cardsNextToOtherNumbers: [(input: String, expected: String)] = [
+    ("415-555-0005\n" + "5555 5555 " + "5555 4444", "415-555-0005\n[REDACTED:card]"),
+    ("415-555-0005\n" + "5555\n5555\n" + "5555\n4444", "415-555-0005\n[REDACTED:card]"),
+    ("4242 4242 " + "4242 4242 002", "[REDACTED:card]"),
+    ("Pay 424\n" + "2424242424242 now", "Pay [REDACTED:card] now"),
+]
+
+@Test(arguments: cardsNextToOtherNumbers)
+func masksWholeCardNextToAnotherNumber(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
+@Test(arguments: [
+    "415-555-0107\n415-555-0108\n415-555-0109\n415-555-0110",
+    "415 555 0114\n415 555 0115\n415 555 0116",
+])
+func leavesPhoneNumberListAlone(text: String) {
     #expect(redactor.redact(text) == text)
 }

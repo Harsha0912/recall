@@ -1260,7 +1260,7 @@ How an ordinary Chrome window ends up unread, from the code:
 - A popup opened by a page. Chrome gives it a read-only location bar, so it is usually read. When it is not, it stays in doubt, since it could show a blocked site.
 - Picture in picture. It has no page and no bar, so it stays in doubt. That is needed: the video keeps playing from a tab that may sit in the background on a blocked site.
 - A window still loading. The bar holds the address being loaded, so this is short-lived.
-- A heavy page. The walk was one breadth-first queue, so on a page whose web area had no address, the page's own nodes could use up the 2,000 node or 200 ms limit before the toolbar's text field came up. The walk now goes through the browser's own interface first and the page content after it. It visits the same nodes, under the same limits, in a different order.
+- A heavy page. The walk was one breadth-first queue, so on a page whose web area had no address, the page's own nodes could use up the 2,000 node or 200 ms limit before the toolbar's text field came up. The walk now goes through the browser's own interface first and the page content after it. It visits the same nodes, under the same limits, in a different order. Since main's fail-closed rule was merged in, a walk that the limits cut short never uses the address bar, so a heavy page with no address of its own goes unread. Unvisited page content could hold a frame on a blocked site, and skipping the page is the safer mistake than saving it under the typed address.
 - The survey's overall budget of 1.5 seconds. With many windows open, the windows after the budget runs out stay in doubt. That is not changed here. The new facts say "the survey ran out of time before it" when this happens.
 - A non-English address field label. Recall matched three English labels only. When none matches, the walk now takes the single text field inside a toolbar of the browser's interface, if there is exactly one, and only when its value reads as an address whose host has a dot. Two fields, a field outside a toolbar, or text such as a search word keep the window unread.
 
@@ -1647,6 +1647,46 @@ Pause asks the transcription workers to drop waiting chunks directly, so it no l
 ## 2026-12-10: Worker messages escape line breaks by code point
 
 `recall worker` reads requests with Foundation's line reader, which also ends a line at U+0085, U+2028 and U+2029 (and at vertical tab and form feed, which `JSONEncoder` already escapes). `EmbeddingWorkerLine.encode` replaces those three with `\uXXXX` escapes. The replacement uses a literal search, because the default search compares whole characters: a line separator followed by an accent or a variation selector is one character, so it was left as it was and the request was still split in two.
+
+# Terminal output
+
+## 2026-11-30: `recall search` strips control and bidi characters
+
+Window titles, URLs and screen text come from other apps, so a web page title can hold `ESC [ 2 J` or an OSC sequence that clears the terminal or renames its window. `TerminalText.clean` removes C0 and C1 controls, DEL and the bidi marks, embeddings, overrides and isolates before text output prints them. Tabs and line breaks become a space so words stay apart. Characters are removed rather than shown as `\u{1B}`, because the text is for reading and the visible leftovers (`[31m`) are harmless. JSON output is not cleaned: it is for scripts, which should get the text as captured, and the encoder escapes ESC. It does not escape C1 controls or bidi marks, so a script that prints JSON fields to a terminal should clean them itself.
+
+# Screen capture
+
+## 2026-12-10: Accessibility reads fail closed on timeout
+
+Every question to another app now gives up after 0.25 s, set on the system-wide element so it covers windows and children too. A frozen app would otherwise stall each snapshot for seconds per element. A short timeout makes failed reads common, so a failed read must never count as "nothing there". If the window title cannot be read, the snapshot is dropped, because without the title we cannot tell a private window. If a node's role or subrole cannot be read, the walker treats it as a password field and skips it. A browser page whose address cannot be read is already skipped. The address bar stands in only when every read in the search for the page worked, including each list of children and each role, because it shows what the user is typing. Only `kAXErrorNoValue` and `kAXErrorAttributeUnsupported` mean the attribute is really empty. On a stopped test app every read came back as `kAXErrorCannotComplete` after 0.25 s, which counts as failed.
+
+## 2026-12-10: The text cap drops a number left at the end
+
+When a walk reaches the 50,000-character cap, `TextWalker` cuts the last line at a space instead of mid-word, and then drops whole words made only of digits, dots and dashes from the end of the text, across lines. A card number cut in half leaves too few digits for the card rule to catch, and the rest of it sits past the cap where the redactor never sees it. Dropping the numbers stores nothing instead of half a card. Words with a letter in them stay, so a key that ends in digits and a private key's `-----END ... KEY-----` line stay whole for their own rules.
+
+The cost: text that ends in a number right at the cap loses that number, even when it was not a card. The drop has no limit, because any limit could stop in the middle of a card. So a window whose last part is all numbers, such as a spreadsheet column, loses everything back to the last word with a letter in it. The partial word at the cut is lost too, so a single line longer than the room with no space in it is not stored at all.
+
+Two follow-ups close the gaps the plain cut also had. A card glued to a label, as in `Card:4111-1111-1111-` with the last group on the next line, now loses its digits too: a run of digits, dots and dashes at the end of the last word is dropped when a symbol such as `:`, `#` or `(` comes right before it. A letter, `_`, `+`, `/`, `=`, `~` or `@` before the run keeps it, so keys, tokens and URL hosts such as `user:pass@10.0.0.1` stay whole. And when the cap cuts a private key's END line short or leaves it out, the base64 key body above it is dropped, starting at the first line of 40 or more base64 characters, so short one-word lines above the key stay. Both cost a little text in the safe direction: `version:1.5.2` at the cap becomes `version:`, and a cut `-----END CERTIFICATE` or a run of 40-character hashes at the cap goes entirely.
+
+Not covered: a card after `=` or `/`, as in `Card=4111-1111-1111-`, keeps 12 digits, because keys and tokens use those characters. A card glued straight to letters (`card4111-...`) is not told apart from a token's tail either. If only a key's short last line is in view above a cut END line, those few characters are stored. An indented key, as in YAML, is not masked even below the cap.
+
+## 2026-12-10: Exclusion hosts compare in Punycode
+
+Browsers report `bücher.de` as `xn--bcher-kva.de`, but people type the name the address bar shows. `ExclusionList` now writes every non-ASCII label in Punycode on both sides before comparing. Foundation has no public IDNA call on macOS 14, and whether `URL` encodes a Unicode host differs between macOS versions, so we use a short RFC 3492 encoder instead of a new dependency. It lowercases and composes accents first, but it does not apply the full IDNA mapping table, so rare names that IDNA would rewrite may still not match. It does read the ideographic and fullwidth full stops as dots, since Japanese and Chinese keyboards type them, and it decodes a percent-encoded host, which is what `URL` makes of a Unicode name taken from the address bar.
+
+## 2026-12-10: A growing line merges only where it sits
+
+When a window's text grows, such as a chat reply streaming in, `MomentMerge` updates the last moment instead of saving a copy. If exactly one old line is gone, it counts as grown only when the line at the same position on screen starts with it and is new. Before, any new line that started with it counted, so `Hi` followed later by a new `History of Greece` line overwrote the moment and `Hi` could no longer be found. The cost: when a line appears above a line that is growing in the same capture, such as a status row over a chat reply, Recall saves a near-copy instead of merging. An extra row loses nothing, while a wrong merge loses text.
+
+# Redaction
+
+## 2026-12-10: A card next to another number widens the mask
+
+`CardNumberFinder` took the first stretch of groups that passed as a card. A phone number right before a card, `415-555-0005` then `5555 5555 5555 4444`, joined the card's first two groups into 18 digits that pass Luhn, so the card's last 8 digits stayed visible. Now the finder widens a stretch to any card that starts inside it and reaches further. The cost: the number next to the card is masked too. The widening repeats, so a run of numbers that keep forming cards with each other can be masked as one, as in a long column of 4-digit cells or a list of phone numbers one per line. Skipping the earlier start instead would keep the phone number, but then a security code after a card could pass Luhn with the card's later groups and leave its first group visible.
+
+## 2026-12-10: A card across a line break needs card-sized groups
+
+A list of US phone numbers one per line lost about half its lines to card masks. One line's last group joined the next line's `415-555`, as in `0107\n415-555`, and about one such join in ten passes Luhn and starts like a card. Now a stretch that crosses a line break may hold a group shorter than 4 digits only as its last group, or as its first group when that group is alone at the end of its line. Cards print in groups of 4, or 4-6-5 for Amex and 4-6-4 for Diners, with at most a short last group as in 4-4-4-4-3, so checkout boxes and a card wrapped onto the next line still match. The short first group keeps a card written without spaces and hard-wrapped after its first 3 digits, `424\n2424242424242`, masked. A phone line never ends in a short group, so this does not bring phone lists back. A phone number before a card on the line above now mostly stays visible: only its last 4 digits can still join the card, as in `415-555-3008` above `5555 5555 5555 4444`, and then those 4 digits are masked with it. On one line nothing changes. Lines of bare 4-digit numbers, such as a spreadsheet column, can still form a false card.
 
 ## 2026-12-10: `get_digest` builds a recap by rules until a written digest exists
 
