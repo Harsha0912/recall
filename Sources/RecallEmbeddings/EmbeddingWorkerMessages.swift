@@ -32,6 +32,9 @@ enum EmbeddingWorkerLine {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return String(decoding: try encoder.encode(message), as: UTF8.self)
+            .replacingOccurrences(of: "\u{85}", with: "\\u0085")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
     static func decode<Message: Decodable>(_ type: Message.Type, from line: String) throws
