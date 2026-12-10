@@ -139,3 +139,13 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
     let url = "https://www.google.com/search?q=swift+actors%3F"
     #expect(redactor.redactURL(url) == url)
 }
+
+@Test(arguments: [
+    "https://www.google.com/search?q=4111+1111+1111+1111&off=100%",
+    "https://www.google.com/search?q=4111+1111+1111+1111&x=%zz",
+    "https://www.google.com/search?q=4111+1111+1111+1111&x=%C3",
+    "https://www.google.com/search?q=4111%25201111%25201111%25201111",
+])
+func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
+    #expect(!redactor.redactURL(url).contains("1111"))
+}
