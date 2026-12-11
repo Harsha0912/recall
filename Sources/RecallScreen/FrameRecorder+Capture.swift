@@ -89,7 +89,7 @@ extension FrameRecorder {
         inbox = nil
         await consumer?.value
         consumer = nil
-        if keepOpenSegments {
+        if keepOpenSegments && !state.paused {
             await saveOpenSegments(endingAt: now())
         } else {
             discardOpenSegments()

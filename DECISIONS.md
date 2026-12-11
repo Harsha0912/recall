@@ -1728,3 +1728,7 @@ The welcome window's buttons promise that recording starts when the user clicks 
 ## 2026-12-10: Sound without words gets one retry, then is marked done
 
 The 2026-11 entry on empty text for loud audio left such clips pending so that a later pass could try again. Nothing ever stopped those retries. Music or noise that the engine can't turn into words stayed pending for the whole retention period, was transcribed again on every launch, and grew the catch-up backlog that pause has to wait behind (review of PR 32, item 3). A live chunk with sound but no text still stays pending, so the catch-up on the next launch, or `recall transcribe --pending`, gets one more try. A chunk deferred because the queue was full never had its live try, so its first catch-up in the same run leaves it pending too. If the catch-up also gets no text, it saves the empty row that already marks silence as done. That limits each clip to two tries. Real speech that the engine missed twice is lost, which is a fair price for a bounded backlog.
+
+## 2026-12-11: A pause during a display-change stop still throws the open segment away
+
+The stop after a display change keeps the open segment, and it now waits in the same queue as pause and resume. So a pause that arrived while the source was stopping ran only after the segment was saved, which broke the rule that pause throws the open segment away. `stopCapture` now keeps open segments only when recording is not paused at the moment the source has stopped and its frames have drained.
