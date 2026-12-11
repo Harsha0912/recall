@@ -124,3 +124,12 @@ private func judge(_ windows: [OnScreenWindow], arrived: FrontWindowStamp) -> Fr
     #expect(judge([editorWindow], arrived: otherWindow)?.reason == .frontWindowChanged)
     #expect(judge([editorWindow], arrived: renamed)?.reason == .frontWindowChanged)
 }
+
+@Test func aFrameIsDroppedWhenTheFrontWindowCameOrWentWhileItWasHeld() {
+    let editor = FrontWindowStamp(editorWindow)
+    let noWindow = FrontWindowStamp(nil)
+
+    #expect(judge([], arrived: editor)?.reason == .frontWindowChanged)
+    #expect(judge([editorWindow], arrived: noWindow)?.reason == .frontWindowChanged)
+    #expect(judge([], arrived: noWindow) == nil)
+}

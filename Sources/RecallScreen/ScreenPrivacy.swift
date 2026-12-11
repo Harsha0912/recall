@@ -61,6 +61,16 @@ struct FrontApp: Equatable, Sendable {
 struct FrontWindowStamp: Equatable, Sendable {
     var windowID: UInt32
     var title: String
+
+    init(windowID: UInt32, title: String) {
+        self.windowID = windowID
+        self.title = title
+    }
+
+    init(_ window: OnScreenWindow?) {
+        windowID = window?.windowID ?? kCGNullWindowID
+        title = window?.title ?? ""
+    }
 }
 
 struct FrontWindowRead: Equatable, Sendable {
@@ -86,10 +96,12 @@ enum FrontWindowJudge {
         read: (FrontApp, OnScreenWindow) -> FrontWindowRead?,
         arrived: FrontWindowStamp? = nil
     ) -> FrontWindowBlock? {
-        guard let front = frontWindow(in: windows, ownProcessID: ownProcessID) else { return nil }
-        if let arrived, arrived != FrontWindowStamp(windowID: front.windowID, title: front.title) {
-            return FrontWindowBlock(reason: .frontWindowChanged, app: app(front.processID)?.name)
+        let front = frontWindow(in: windows, ownProcessID: ownProcessID)
+        if let arrived, arrived != FrontWindowStamp(front) {
+            let name = front.flatMap { app($0.processID)?.name }
+            return FrontWindowBlock(reason: .frontWindowChanged, app: name)
         }
+        guard let front else { return nil }
         guard filter?.hides(windowID: front.windowID, processID: front.processID) != true,
             let owner = app(front.processID)
         else { return nil }
