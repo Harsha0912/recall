@@ -29,7 +29,11 @@ extension RecallQueries {
         guard let mediaFiles else {
             throw APIError.notFound("This server cannot read the visual record.")
         }
-        let reader = FrameReader(database: database, files: try mediaFiles.store())
+        let reader = FrameReader(
+            database: database,
+            files: try mediaFiles.store(),
+            cache: frameCache
+        )
         let image: CGImage
         do {
             image = try await reader.image(of: frame)
