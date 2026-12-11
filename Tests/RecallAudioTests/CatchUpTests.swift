@@ -183,6 +183,65 @@ private func echoEngine() -> ScriptedEngine {
     #expect(try database.transcripts.pendingAudioSegments().count == 1)
 }
 
+@Test func catchUpMarksSoundWithoutWordsDoneSoItIsNotTriedOnEveryLaunch() async throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let engine = ScriptedEngine { _ in [] }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio()
+    )
+
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+
+    #expect(await pipeline.counts().emptyWithSound == 1)
+    #expect(await engine.calls == 1)
+    #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+    let saved = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.audioSegmentID) == [segment.id])
+    #expect(saved.map(\.text) == [""])
+}
+
+@Test func aDeferredClipWithSoundButNoWordsStaysPendingForOneMoreTry() async throws {
+    let database = try makeTestDatabase()
+    let engine = GatedEngine(hearsWords: false)
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio(),
+        queueCapacity: 1
+    )
+
+    var segments: [AudioSegment] = []
+    for index in 0..<3 {
+        let at = start.addingTimeInterval(Double(index))
+        let segment = try insertAudioSegment(database, startedAt: at)
+        segments.append(segment)
+        let chunk = AudioChunk(
+            stream: .system,
+            startedAt: at,
+            samples: loudSecond,
+            audioSegmentID: segment.id
+        )
+        try await pipeline.handle(chunk)
+        while index == 0, await engine.waitingCount == 0 {
+            await Task.yield()
+        }
+    }
+    #expect(await pipeline.counts().deferred == 1)
+
+    await engine.openGate()
+    await pipeline.waitUntilIdle()
+
+    #expect(await engine.calls == 3)
+    #expect(try database.transcripts.count() == 0)
+    #expect(try database.transcripts.pendingAudioSegments().map(\.id) == segments.map(\.id))
+}
+
 @Test func twoSavesOfTheSameClipKeepOnlyTheFirst() throws {
     let database = try makeTestDatabase()
     let segment = try insertAudioSegment(database, startedAt: start)
