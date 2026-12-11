@@ -17,7 +17,7 @@ struct OnboardingStep: Identifiable, Equatable {
         case .screenRecording:
             "Keeps a visual record of your screen, and records the other side of calls."
         case .microphone:
-            "Records your voice in calls, so you can search what was said."
+            "Records your voice whenever Recall is not paused, so you can search what was said."
         }
     }
 
