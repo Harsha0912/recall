@@ -1780,3 +1780,9 @@ A pause throws away the audio chunk being recorded. When the mic reported a devi
 ## 2026-12-11: The server switch turns itself back off when the server can't start
 
 If the menu switch could not start the local server, for example because another program used the port, the menu stayed ticked and `config.json` said the server was on while nothing listened. The next launch then tried again and failed the same way. Now a failed start stops the server, writes `false` back to `config.json`, unticks the menu and shows the error, so the switch always says what is running.
+
+## 2026-12-11: Empty transcript rows stay out of the timeline, transcript list and context
+
+An empty transcript row only marks audio as done. `segments(withTextOnly: true)` drops these
+rows in SQL, so the server's timeline, transcript list and context (and the MCP tools built on
+them) never show them or spend their limit on them. The audio code still sees them.
