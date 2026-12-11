@@ -3,6 +3,7 @@ import SwiftUI
 
 struct OnboardingView: View {
     let model: OnboardingModel
+    let onConnectClaude: () -> Void
     let onSkip: () -> Void
     let onFinish: () -> Void
 
@@ -17,6 +18,8 @@ struct OnboardingView: View {
                     Task { await model.allow(step.permission) }
                 }
             }
+
+            connectClaude
 
             Toggle("Start Recall when I log in", isOn: startAtLogin)
             if let message = model.loginItemMessage {
@@ -43,6 +46,20 @@ struct OnboardingView: View {
 
     private var startAtLogin: Binding<Bool> {
         Binding(get: { model.startsAtLogin }, set: { model.setStartsAtLogin($0) })
+    }
+
+    private var connectClaude: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Connect to Claude (optional)").font(.headline)
+                Text(
+                    "Lets Claude ask Recall about your recent work. "
+                        + "Claude sees only the answers to what it asks."
+                )
+            }
+            Spacer()
+            Button("Connect to Claude…", action: onConnectClaude)
+        }
     }
 
     private var privacySummary: some View {

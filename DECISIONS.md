@@ -1764,3 +1764,7 @@ When the mic reports a device change, the recorder stops the input and schedules
 ## 2026-12-11: Onboarding points at the menu, not Terminal
 
 The privacy box in onboarding told people to run `recall pause` and `recall delete --last 15m --yes` in Terminal. The people onboarding is for may never open Terminal, and the menu already has Pause recording and Delete last 15 minutes, so the box now names those. Deleting everything still points at the uninstall script, because there is no menu item for it. The microphone step said it records "in calls", but the mic records whenever Recall is not paused, so it now says that.
+
+## 2026-12-11: The welcome window offers "Connect to Claude"
+
+New users only found the Claude setup in the menu. The welcome window now has a short "Connect to Claude (optional)" row under the permission rows, with one sentence on what it does and a button. The button calls the same `showClaudeSetup` as the menu item, through an `onConnectClaude` closure that `AppDelegate` sets on `OnboardingWindow`, so the command and the alert that shows it live in one place. The result is shown the same way as from the menu: the alert with the command and its Copy button. The row has no done state and doesn't count as a missing step, so it never holds up "Start recording" or "Skip for now". This is view wiring only, so there is no new model logic and no new unit test.
