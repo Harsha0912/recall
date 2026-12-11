@@ -42,7 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboardingIfNeeded() {
-        let opened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
+        let window = OnboardingWindow.shared(for: dataDirectory)
+        let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
         }
