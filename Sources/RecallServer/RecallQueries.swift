@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 
 public struct RecallQueries: Sendable {
@@ -9,6 +10,7 @@ public struct RecallQueries: Sendable {
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
+    let frameCache = DecryptedSegmentCache()
 
     public init(
         database: RecallDatabase,

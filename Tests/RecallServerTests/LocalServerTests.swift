@@ -92,3 +92,60 @@ private func startOnceThePortIsFree(_ server: LocalServer) async throws {
     }
     try await server.start()
 }
+
+@Test func stoppingTheServerDeletesTheDecryptedSegmentBeforeItReturns() async throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-local-server-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let key = DatabaseKey.random()
+    let playback = folder.appendingPathComponent("playback")
+    let mediaFiles = LazyMediaFiles {
+        try EncryptedFileStore(dataDirectory: folder, key: key, playbackFolder: playback)
+    }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let start = Date().addingTimeInterval(-600)
+    await SyntheticVideo.record(
+        database: database,
+        mediaFiles: mediaFiles,
+        dataDirectory: folder,
+        start: start
+    )
+    let server = LocalServer(
+        context: CaptureContext(
+            config: RecallConfig(
+                dataDirectory: folder,
+                server: ServerSettings(enabled: true, port: 0)
+            ),
+            hardware: .heavy,
+            database: database,
+            mediaFiles: mediaFiles
+        ),
+        control: RecordingControl(dataDirectory: folder)
+    )
+    try await server.start()
+    let line = await server.statusLine()
+    let port = try #require(line.split(separator: ":").last.flatMap { Int($0) })
+    let token = try ServerToken(dataDirectory: folder).loadOrCreate()
+    func fetchFrame() async throws -> Int {
+        let at = ISO8601DateFormatter().string(from: start.addingTimeInterval(0.4))
+        let url = try #require(URL(string: "http://127.0.0.1:\(port)/v1/frame?at=\(at)"))
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (_, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        return (response as? HTTPURLResponse)?.statusCode ?? 0
+    }
+    func plaintextFiles() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
+        return names.filter { $0.hasSuffix(".mp4") }
+    }
+
+    #expect(try await fetchFrame() == 200)
+    #expect(plaintextFiles().count == 1)
+    await server.clearFrameCache()
+    #expect(plaintextFiles().isEmpty)
+
+    #expect(try await fetchFrame() == 200)
+    #expect(plaintextFiles().count == 1)
+    await server.stop()
+    #expect(plaintextFiles().isEmpty)
+}
