@@ -1753,6 +1753,14 @@ The stop after a display change keeps the open segment, and it now waits in the 
 
 A clip with sound but no words gets an empty transcript row so it is not tried again on every launch, and a second save of a clip that already has a transcript is skipped. Together they could lose words: if `recall transcribe --pending` wrote the empty row first and the app then heard real words in the same clip, the words were dropped for good. Now a save that has any text first deletes the clip's empty rows in the same time range, inside the same transaction, and then saves. A save with no words still never replaces anything, so an empty row can't undo a real transcript.
 
+## 2026-12-11: Control-C on a terminal server deletes the decrypted video first
+
+The search page's frame viewer keeps the last decrypted video segment for up to 30 seconds. `recall server run` and `recall ui --serve` stop on Control-C, and they used to exit at once without stopping the server, so that plaintext stayed in the playback folder until the media sweep found it at least 15 minutes later. Both now catch SIGINT and SIGTERM, stop the server, wait for the cache to delete its files, and then exit with the usual 128 plus the signal number. The usual clear leaves a file that a frame request is still reading, because that request deletes it when it finishes, but the process is about to exit, so these commands delete every decrypted file, including those still being read. A SIGKILL or a crash still leaves the file for the sweep.
+
+## 2026-12-11: A pause during a device-change stop wins
+
+When the mic reports a device change, the recorder stops the input and schedules a retry. Stopping the input can take a moment, and a pause that arrived during it set the status to off, but the device-change path then set it back to "waiting to retry" and scheduled a restart. The mic stayed off, but the status said it was waiting to retry while paused. After the input has stopped, the device-change path now returns if recording is no longer wanted.
+
 ## 2026-12-11: Onboarding points at the menu, not Terminal
 
 The privacy box in onboarding told people to run `recall pause` and `recall delete --last 15m --yes` in Terminal. The people onboarding is for may never open Terminal, and the menu already has Pause recording and Delete last 15 minutes, so the box now names those. Deleting everything still points at the uninstall script, because there is no menu item for it. The microphone step said it records "in calls", but the mic records whenever Recall is not paused, so it now says that.
