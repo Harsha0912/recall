@@ -54,7 +54,9 @@ actor StreamRecorder {
 
     func turnOff(keepingOpenChunk keep: Bool) async {
         wanted = false
-        discardOnStop = !keep
+        if !keep {
+            discardOnStop = true
+        }
         retryTask?.cancel()
         retryTask = nil
         await stopInput(keepingOpenChunk: keep)
@@ -110,7 +112,6 @@ actor StreamRecorder {
         defer { busy = false }
         session += 1
         stopDuringStart = nil
-        discardOnStop = false
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
         do {
@@ -133,6 +134,7 @@ actor StreamRecorder {
             return
         }
         running = true
+        discardOnStop = false
         runningSince = Date()
         samplesIn = continuation
         phase = .recording

@@ -111,6 +111,56 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
     await recorder.stop()
 }
 
+@Test func aLockAfterPauseAndResumeDuringADeviceChangeStopStillThrowsTheChunkAway() async throws {
+    let mic = FakeAudioInput(stopDelay: .milliseconds(300))
+    let recorder = try makeRecorder(mic: mic)
+    try await recorder.start()
+    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    mic.push(TestAudio.syllables(seconds: 6), startingAt: Date())
+
+    mic.interrupt()
+    try await Task.sleep(for: .milliseconds(50))
+    await recorder.apply(RecordingState(paused: true))
+    await recorder.apply(RecordingState(paused: false))
+    var away = RecordingState()
+    away.isAway = true
+    await recorder.apply(away)
+    try await Task.sleep(for: .milliseconds(600))
+
+    #expect(await recorder.statusLine() == "mic off, 0 clips saved")
+    await recorder.stop()
+}
+
+@Test func audioAfterAPauseAndResumeDuringAStartIsKept() async throws {
+    let mic = FakeAudioInput(stoppingStarts: 1, startDelay: .seconds(1))
+    let context = try makeTestContext()
+    let handler = CollectingHandler()
+    let recorder = AudioRecorder(
+        context: context,
+        chunkHandler: handler,
+        inputs: [.mic: mic],
+        options: AudioRecorderOptions(streams: [.mic]),
+        timing: .fast,
+        workFolder: context.dataDirectory.appendingPathComponent("work"),
+        watchesSleep: false
+    )
+    let starting = Task { try await recorder.start() }
+    #expect(await eventually(within: 5) { mic.startCount == 1 })
+    await recorder.apply(RecordingState(paused: true))
+    await recorder.apply(RecordingState(paused: false))
+    try await Task.sleep(for: .milliseconds(10))
+    mic.push(TestAudio.syllables(seconds: 3), startingAt: Date())
+    #expect(mic.startCount == 1)
+    try await starting.value
+
+    #expect(await eventually(within: 5) { handler.chunks.count == 1 })
+    let seconds = handler.chunks.map {
+        Double($0.samples.count) / Double(AudioChunk.transcriptionSampleRate)
+    }
+    #expect(seconds.count == 1 && seconds[0] <= 3.5)
+    await recorder.stop()
+}
+
 @Test func pausingWhileWaitingForPermissionStopsChecking() async throws {
     let mic = FakeAudioInput(permission: .missing("Microphone"))
     let recorder = try makeRecorder(mic: mic)

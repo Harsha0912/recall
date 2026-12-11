@@ -10,6 +10,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var failuresLeft: Int
     private var stopsLeft: Int
     private let stopDelay: Duration
+    private let startDelay: Duration
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
 
@@ -17,12 +18,14 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         permission: AudioPermission = .granted,
         failingStarts: Int = 0,
         stoppingStarts: Int = 0,
-        stopDelay: Duration = .zero
+        stopDelay: Duration = .zero,
+        startDelay: Duration = .milliseconds(100)
     ) {
         granted = permission
         failuresLeft = failingStarts
         stopsLeft = stoppingStarts
         self.stopDelay = stopDelay
+        self.startDelay = startDelay
     }
 
     var isRunning: Bool { lock.withLock { onSamples != nil } }
@@ -52,7 +55,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
         if stopsNow {
             onStop("the audio device changed")
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: startDelay)
         }
     }
 
