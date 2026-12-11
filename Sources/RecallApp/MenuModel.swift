@@ -93,6 +93,15 @@ enum MenuModel {
                 )
             )
         )
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Local server (search page)",
+                    action: .toggleLocalServer,
+                    isChecked: state.isServerEnabled
+                )
+            )
+        )
         return entries
     }
 

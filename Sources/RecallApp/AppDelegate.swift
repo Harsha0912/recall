@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)
+                controller.update { $0.isServerEnabled = config.server.isEnabled }
                 let context = try await Task.detached { try CaptureContext.live(config: config) }
                     .value
                 let live = try makeSources(context: context)

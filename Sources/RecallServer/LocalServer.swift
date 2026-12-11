@@ -5,11 +5,12 @@ import RecallStorage
 
 public actor LocalServer: CaptureSource {
     public nonisolated let name = "Local server"
-    public nonisolated let isEnabled: Bool
+    public private(set) var isEnabled: Bool
 
     private let settings: ServerSettings
     private let server: HTTPServer
-    private var status = "off. Turn it on with \"server\": {\"enabled\": true} in config.json"
+    private static let offStatus = "off. Turn it on in the Recall menu"
+    private var status = LocalServer.offStatus
 
     public init(
         context: CaptureContext,
@@ -43,6 +44,23 @@ public actor LocalServer: CaptureSource {
         await server.clearFrameCache()
         if isEnabled {
             status = "stopped"
+        }
+    }
+
+    public func setEnabled(_ enabled: Bool) async throws {
+        guard enabled != isEnabled else { return }
+        if enabled {
+            isEnabled = true
+            do {
+                try await start()
+            } catch {
+                status = "could not start: \(error)"
+                throw error
+            }
+        } else {
+            await stop()
+            isEnabled = false
+            status = Self.offStatus
         }
     }
 

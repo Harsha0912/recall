@@ -42,12 +42,9 @@ struct UICommand: AsyncParsableCommand {
 
     static let serverOffMessage = """
         The local server is off, so there is nothing to open.
-        Turn it on in config.json (`recall config path` prints where it is):
-
-            {"server": {"enabled": true}}
-
-        then quit and reopen Recall.app. Or run `recall ui --serve` to start
-        a server in this terminal until you press Control-C.
+        Turn on Local server (search page) in the Recall menu,
+        then run this again. Or run `recall ui --serve` to start a server
+        in this terminal until you press Control-C.
         """
 
     private func serveAndOpen(config: RecallConfig) async throws -> Never {

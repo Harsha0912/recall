@@ -1,4 +1,5 @@
 import AppKit
+import RecallKit
 import RecallServer
 
 extension AppDelegate {
@@ -11,7 +12,8 @@ extension AppDelegate {
         Task {
             do {
                 guard let server, let url = try await server.searchPageURL() else {
-                    Self.showServerOff(enabled: server?.isEnabled == true)
+                    let enabled = await server?.isEnabled == true
+                    Self.showServerOff(enabled: enabled)
                     return
                 }
                 NSWorkspace.shared.open(url)
@@ -19,6 +21,43 @@ extension AppDelegate {
                 logger.error("search page: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    func toggleLocalServer() {
+        let enabled = !controller.state.isServerEnabled
+        do {
+            try ConfigFile.setServerEnabled(enabled, dataDirectory: dataDirectory)
+        } catch {
+            logger.error("server switch: \(String(describing: error), privacy: .public)")
+            Self.showServerProblem("Recall could not save config.json: \(error)")
+            return
+        }
+        logger.log("server switch: enabled \(enabled)")
+        controller.update { $0.isServerEnabled = enabled }
+        guard let server = localServer else { return }
+        queueLifecycle { [weak self] _ in
+            do {
+                try await server.setEnabled(enabled)
+            } catch {
+                Task { @MainActor in self?.serverDidNotStart(error) }
+            }
+            await self?.refreshSourceLines()
+        }
+    }
+
+    private func serverDidNotStart(_ error: any Error) {
+        logger.error("server start: \(String(describing: error), privacy: .public)")
+        Self.showServerProblem("The local server could not start: \(error)")
+    }
+
+    private static func showServerProblem(_ text: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Recall could not change the local server"
+        alert.informativeText = text
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        alert.runModal()
     }
 
     private static func showServerOff(enabled: Bool) {
@@ -31,8 +70,8 @@ extension AppDelegate {
                 + "then quit and reopen Recall."
         } else {
             alert.informativeText =
-                "Add \"server\": {\"enabled\": true} to config.json in the data folder, "
-                + "then quit and reopen Recall."
+                "Turn on Local server (search page) in the Recall menu, "
+                + "then choose Open search… again."
         }
         alert.addButton(withTitle: "OK")
         NSApp.activate()
