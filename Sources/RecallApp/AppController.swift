@@ -35,6 +35,11 @@ final class AppController {
         }
     }
 
+    func pauseIfFirstLaunch(record: OnboardingRecord?) {
+        guard record == nil else { return }
+        try? perform(.pause)
+    }
+
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
         guard try control.read().timedPauseIsOver(at: now) else { return }
         try save { saved in
