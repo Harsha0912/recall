@@ -6,10 +6,16 @@ import UniformTypeIdentifiers
 public struct FrameReader: Sendable {
     private let database: RecallDatabase
     private let files: EncryptedFileStore
+    private let cache: DecryptedSegmentCache?
 
-    public init(database: RecallDatabase, files: EncryptedFileStore) {
+    public init(
+        database: RecallDatabase,
+        files: EncryptedFileStore,
+        cache: DecryptedSegmentCache? = nil
+    ) {
         self.database = database
         self.files = files
+        self.cache = cache
     }
 
     public func frame(nearest date: Date, displayID: UInt32? = nil) throws -> FrameRecord? {
@@ -20,13 +26,28 @@ public struct FrameReader: Sendable {
         guard let segment = try database.video.segment(id: frame.videoSegmentID) else {
             throw FrameReaderError.segmentMissing(frame.videoSegmentID)
         }
-        let plainURL = try files.decryptToTemporaryFile(segment.file)
-        defer { try? FileManager.default.removeItem(at: plainURL) }
+        guard let cache else {
+            let plainURL = try files.decryptToTemporaryFile(segment.file)
+            defer { try? FileManager.default.removeItem(at: plainURL) }
+            return try await Self.image(at: frame.offsetMilliseconds, in: plainURL)
+        }
+        let lease = await cache.acquire(segment.file, from: files)
+        do {
+            let plainURL = try await lease.plaintext.value
+            let image = try await Self.image(at: frame.offsetMilliseconds, in: plainURL)
+            await cache.release(lease, failed: false)
+            return image
+        } catch {
+            await cache.release(lease, failed: true)
+            throw error
+        }
+    }
 
+    private static func image(at milliseconds: Int, in plainURL: URL) async throws -> CGImage {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: plainURL))
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        let time = CMTime(value: CMTimeValue(frame.offsetMilliseconds), timescale: 1_000)
+        let time = CMTime(value: CMTimeValue(milliseconds), timescale: 1_000)
         return try await generator.image(at: time).image
     }
 
