@@ -21,6 +21,7 @@ actor StreamRecorder {
     private var lastSaveError: String?
     private var wanted = false
     private var running = false
+    private var stopDuringStart: String?
     private var busy = false
     private var session = 0
     private var runningSince = Date.distantPast
@@ -106,6 +107,7 @@ actor StreamRecorder {
         busy = true
         defer { busy = false }
         session += 1
+        stopDuringStart = nil
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
         do {
@@ -132,6 +134,10 @@ actor StreamRecorder {
         samplesIn = continuation
         phase = .recording
         drainTask = Task { await self.drain(pieces, session: current) }
+        if let reason = stopDuringStart {
+            stopDuringStart = nil
+            Task { await self.inputStopped(reason, session: current) }
+        }
     }
 
     private func stopInput(keepingOpenChunk keep: Bool) async {
@@ -157,7 +163,11 @@ actor StreamRecorder {
     }
 
     private func inputStopped(_ reason: String, session stopped: Int) async {
-        guard stopped == session, running else { return }
+        guard stopped == session else { return }
+        guard running else {
+            stopDuringStart = reason
+            return
+        }
         await stopInput(keepingOpenChunk: true)
         failuresInARow += 1
         phase = .waiting(reason)

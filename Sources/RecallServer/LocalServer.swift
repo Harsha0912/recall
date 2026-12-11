@@ -40,9 +40,14 @@ public actor LocalServer: CaptureSource {
 
     public func stop() async {
         server.stop()
+        await server.clearFrameCache()
         if isEnabled {
             status = "stopped"
         }
+    }
+
+    public func clearFrameCache() async {
+        await server.clearFrameCache()
     }
 
     public func apply(_ state: RecordingState) async {}
