@@ -59,6 +59,17 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
     await recorder.stop()
 }
 
+@Test func aDeviceChangeDuringStartIsNotLost() async throws {
+    let mic = FakeAudioInput(stoppingStarts: 1)
+    let recorder = try makeRecorder(mic: mic)
+
+    try await recorder.start()
+
+    #expect(await eventually { mic.startCount == 2 })
+    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    await recorder.stop()
+}
+
 @Test func retryWaitsDoubleUpToAMinute() {
     let timing = RetryTiming.standard
 
