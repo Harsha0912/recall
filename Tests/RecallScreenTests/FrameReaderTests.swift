@@ -78,3 +78,72 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
     let header = try Data(contentsOf: output).prefix(4)
     #expect(header == Data([0x89, 0x50, 0x4E, 0x47]))
 }
+
+@Test func framesInOneSegmentShareOneDecryptedCopy() async throws {
+    let test = try VisualTestFolder()
+    defer { try? FileManager.default.removeItem(at: test.folder) }
+    let frames = FrameRecorder(
+        context: test.context,
+        source: FakeFrameSource(),
+        frontWindow: FakeFrontWindow()
+    )
+    for step in 0..<3 {
+        await frames.handle(squareFrame(x: step * 100, at: Double(step) * 2))
+    }
+    await frames.saveOpenSegments(endingAt: moment(6))
+
+    let cache = DecryptedSegmentCache()
+    let reader = FrameReader(
+        database: test.context.database,
+        files: try test.files(),
+        cache: cache
+    )
+    let first = try #require(try reader.frame(nearest: moment(0)))
+    let last = try #require(try reader.frame(nearest: moment(4)))
+    #expect(first.videoSegmentID == last.videoSegmentID)
+
+    async let one = reader.image(of: first).width
+    async let two = reader.image(of: last).width
+    let widths = try await [one, two]
+    #expect(widths == [320, 320])
+    #expect(try await reader.image(of: first).width == 320)
+
+    let playback = try test.files().playbackFolder
+    func plaintextFiles() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
+        return names.filter { $0.hasSuffix(".mp4") }
+    }
+    #expect(plaintextFiles().count == 1)
+    #expect(await cache.plaintextCount == 1)
+
+    await cache.clear()
+    #expect(plaintextFiles().isEmpty)
+    #expect(await cache.plaintextCount == 0)
+}
+
+@Test func aDecryptedSegmentIsDeletedOnceNobodyReadsIt() async throws {
+    let test = try VisualTestFolder()
+    defer { try? FileManager.default.removeItem(at: test.folder) }
+    let frames = FrameRecorder(
+        context: test.context,
+        source: FakeFrameSource(),
+        frontWindow: FakeFrontWindow()
+    )
+    await frames.handle(squareFrame(x: 0, at: 0))
+    await frames.saveOpenSegments(endingAt: moment(2))
+
+    let cache = DecryptedSegmentCache(idleLifetime: .milliseconds(50))
+    let reader = FrameReader(
+        database: test.context.database,
+        files: try test.files(),
+        cache: cache
+    )
+    let frame = try #require(try reader.frame(nearest: moment(0)))
+    #expect(try await reader.image(of: frame).width == 320)
+
+    let deadline = Date().addingTimeInterval(10)
+    while await cache.plaintextCount > 0, Date() < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(await cache.plaintextCount == 0)
+}
