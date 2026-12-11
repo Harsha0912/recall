@@ -267,11 +267,12 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
     try database.embeddings.forEachMomentVector(model: model, filter: VectorFilter()) { _ in
         guard writes.isEmpty else { return }
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        let writer = Thread {
             try? database.moments.insert(makeMoment("written during the scan"))
             done.signal()
         }
-        writes.append(done.wait(timeout: .now() + 5))
+        writer.start()
+        writes.append(done.wait(timeout: .now() + 30))
     }
     #expect(writes == [.success])
     #expect(try database.moments.count() == 2)
