@@ -22,14 +22,12 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     @discardableResult
-    func showIfNeeded() -> Bool {
+    func showIfNeeded(controller: AppController) -> Bool {
         let record = OnboardingRecord.load(from: dataDirectory)
         guard OnboardingRecord.shouldShow(record: record, report: Permissions.current()) else {
             return false
         }
-        if record == nil {
-            _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = true }
-        }
+        controller.pauseIfFirstLaunch(record: record)
         show()
         return true
     }
