@@ -130,6 +130,10 @@ private func video(_ start: TimeInterval, _ end: TimeInterval) -> VideoSegment {
     #expect(try database.video.frame(nearest: at(31), displayID: 2) == nil)
     #expect(try database.video.frames(forMomentRowID: momentRowID) == Array(frames[0...1]))
     #expect(try database.video.frames(from: at(15), to: at(50)) == Array(frames[1...2]))
+    let firstTwo = try database.video.frames(from: at(0), to: at(50), displayID: 1, limit: 2)
+    #expect(firstTwo == Array(frames[0...1]))
+    #expect(try database.video.frames(from: at(0), to: at(50), displayID: 2, limit: 9).isEmpty)
+    #expect(try database.video.frames(from: at(0), to: at(50), displayID: nil, limit: 9) == frames)
     #expect(try database.video.segment(id: segmentID) == segment)
 }
 
