@@ -123,3 +123,92 @@ private func recorder(
     #expect(await !frames.statusLine().contains("could not save video"))
     await frames.stop()
 }
+
+private actor SlowStopSource: FrameSource {
+    let stopGate = RestartGate()
+    private(set) var startCount = 0
+    private(set) var stopsStarted = 0
+    private var onFrame: (@Sendable (ScreenFrame) -> Void)?
+    private var onStop: (@Sendable (String) -> Void)?
+
+    func start(
+        settings: FrameSourceSettings,
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        startCount += 1
+        self.onFrame = onFrame
+        self.onStop = onStop
+    }
+
+    func stop() async {
+        stopsStarted += 1
+        await stopGate.wait(0)
+        onFrame = nil
+    }
+
+    func stopByItself(_ reason: String) {
+        onStop?(reason)
+    }
+
+    func send(_ frame: ScreenFrame) {
+        onFrame?(frame)
+    }
+}
+
+@Test func aStartDuringADisplayChangeStopWaitsForTheStopAndKeepsFrames() async throws {
+    let test = try VisualTestFolder()
+    let source = SlowStopSource()
+    let frames = FrameRecorder(
+        context: test.context,
+        source: source,
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { moment(100) },
+        makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: FailureCount(0)) },
+        restartTiming: RestartTiming(first: 1, longest: 2, wait: RestartGate().wait)
+    )
+    try await frames.start()
+    await source.stopByItself("the displays changed")
+    try await waitUntil { await source.stopsStarted == 1 }
+
+    let resume = Task { await frames.apply(RecordingState()) }
+    try await waitUntil(within: 0.5) { await source.startCount == 2 }
+    source.stopGate.open()
+    await resume.value
+
+    #expect(await source.startCount == 2)
+    await source.send(squareFrame(x: 0, at: 1))
+    try await waitUntil { await frames.frameCounts().kept == 1 }
+    #expect(await frames.frameCounts().kept == 1)
+    #expect(await frames.statusLine().hasPrefix("recording"))
+    await frames.stop()
+}
+
+@Test func aPauseDuringADisplayChangeStopThrowsTheOpenSegmentAway() async throws {
+    let test = try VisualTestFolder()
+    let source = SlowStopSource()
+    let frames = FrameRecorder(
+        context: test.context,
+        source: source,
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { moment(100) },
+        makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: FailureCount(0)) },
+        restartTiming: RestartTiming(first: 1, longest: 2, wait: RestartGate().wait)
+    )
+    try await frames.start()
+    await source.send(squareFrame(x: 0, at: 1))
+    try await waitUntil { await frames.frameCounts().kept == 1 }
+    await source.stopByItself("the displays changed")
+    try await waitUntil { await source.stopsStarted == 1 }
+
+    let pause = Task { await frames.apply(RecordingState(paused: true)) }
+    try await waitUntil { await frames.statusLine() == "paused" }
+    source.stopGate.open()
+    await pause.value
+
+    let saved = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.isEmpty)
+    await frames.stop()
+}

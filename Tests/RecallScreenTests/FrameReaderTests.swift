@@ -217,3 +217,24 @@ private struct EncryptedSegments {
     await cache.clear()
     #expect(segments.plaintextFiles().isEmpty)
 }
+
+@Test func deletingAllRemovesSegmentsStillBeingRead() async throws {
+    let segments = try EncryptedSegments()
+    defer { try? FileManager.default.removeItem(at: segments.folder) }
+    let first = try segments.segment("first")
+    let second = try segments.segment("second")
+    let cache = DecryptedSegmentCache()
+    let old = await cache.acquire(first, from: segments.store)
+    _ = try await old.plaintext.value
+    let current = await cache.acquire(second, from: segments.store)
+    _ = try await current.plaintext.value
+    #expect(segments.plaintextFiles().count == 2)
+
+    await cache.deleteAll()
+
+    #expect(segments.plaintextFiles().isEmpty)
+    #expect(await cache.plaintextCount == 0)
+    await cache.release(old, failed: false)
+    await cache.release(current, failed: true)
+    #expect(await cache.plaintextCount == 0)
+}
