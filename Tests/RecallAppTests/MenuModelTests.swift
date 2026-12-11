@@ -88,6 +88,17 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(all.first { $0.action == .control(.toggleVisualRecord) }?.isChecked == false)
 }
 
+@Test func theLocalServerSwitchShowsWhetherTheServerIsOn() {
+    var state = MenuState()
+    let off = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleLocalServer }
+    #expect(off?.title == "Local server (search page)")
+    #expect(off?.isChecked == false)
+    #expect(off?.isEnabled == true)
+    state.isServerEnabled = true
+    let on = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleLocalServer }
+    #expect(on?.isChecked == true)
+}
+
 @Test func deleteWaitsForTheDatabaseAndAFailureOffersRetry() {
     var state = MenuState()
     state.openFailure = "wrong key"

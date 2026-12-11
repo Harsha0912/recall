@@ -102,3 +102,40 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     #expect(lines.contains("Hot keys:      pause ctrl+opt+cmd+R, call mode off"))
     #expect(lines.contains { $0.hasPrefix("Visual record: on, scale 0.5") })
 }
+
+@Test func theServerSwitchKeepsTheRestOfTheConfigFile() throws {
+    let directory = try folder(
+        withConfig: """
+            {"excludedHosts": ["mycreditunion.org"], "server": {"port": 4000}}
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+    let on = try ConfigFile.load(dataDirectory: directory)
+    #expect(on.server == ServerSettings(enabled: true, port: 4000))
+    #expect(on.exclusions.hosts.contains("mycreditunion.org"))
+
+    try ConfigFile.setServerEnabled(false, dataDirectory: directory)
+    #expect(try ConfigFile.load(dataDirectory: directory).server.isEnabled == false)
+}
+
+@Test func theServerSwitchWritesAConfigFileWhenThereIsNone() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+
+    #expect(try ConfigFile.load(dataDirectory: directory).server.isEnabled)
+}
+
+@Test func theServerSwitchLeavesABrokenConfigFileAlone() throws {
+    let directory = try folder(withConfig: "{not json")
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    #expect(throws: ConfigFileError.self) {
+        try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+    }
+    let text = try String(contentsOf: ConfigFile.url(in: directory), encoding: .utf8)
+    #expect(text == "{not json")
+}
