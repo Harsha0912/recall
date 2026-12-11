@@ -70,6 +70,15 @@ public actor DecryptedSegmentCache {
         await delete(retireCurrent())
     }
 
+    public func deleteAll() async {
+        let all = Array(entries.values)
+        entries = [:]
+        currentID = nil
+        for entry in all {
+            await delete(entry)
+        }
+    }
+
     var plaintextCount: Int {
         entries.count
     }
