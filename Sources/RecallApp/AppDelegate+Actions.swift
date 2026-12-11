@@ -89,6 +89,7 @@ extension AppDelegate {
             do {
                 let report = try await Task.detached { try deleter.deleteLast(minutes: minutes) }
                     .value
+                await localServer?.clearFrameCache()
                 logger.log("delete last \(minutes) min: \(report.summary, privacy: .public)")
                 let failures = report.fileErrors.joined(separator: "\n")
                 DeleteDialogs.showResult(
@@ -116,6 +117,7 @@ extension AppDelegate {
             defer { isRetentionRunning = false }
             do {
                 let report = try await Task.detached { try job.run() }.value
+                await localServer?.clearFrameCache()
                 logger.log("retention: \(report.summary, privacy: .public)")
                 for failure in report.fileErrors {
                     logger.error("retention could not delete \(failure, privacy: .public)")

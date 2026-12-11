@@ -125,8 +125,13 @@ func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
     #expect(byTime.headers["x-recall-frame-id"] == "\(frames[0]["id"] as? Int ?? 0)")
     let playback = try #require(test.queries.mediaFiles).store().playbackFolder
     #expect(playback.path.hasPrefix(test.folder.path))
-    let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
-    #expect(!leftovers.contains { $0.hasSuffix(".mp4") })
+    func plaintextFiles() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
+        return names.filter { $0.hasSuffix(".mp4") }
+    }
+    #expect(plaintextFiles().count == 1)
+    await test.queries.frameCache.clear()
+    #expect(plaintextFiles().isEmpty)
 }
 
 @Test func theFrameEndpointSays404WhenThereIsNoFrame() async throws {
