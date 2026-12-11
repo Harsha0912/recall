@@ -1752,3 +1752,7 @@ The stop after a display change keeps the open segment, and it now waits in the 
 ## 2026-12-11: Words for a clip replace its empty done row
 
 A clip with sound but no words gets an empty transcript row so it is not tried again on every launch, and a second save of a clip that already has a transcript is skipped. Together they could lose words: if `recall transcribe --pending` wrote the empty row first and the app then heard real words in the same clip, the words were dropped for good. Now a save that has any text first deletes the clip's empty rows in the same time range, inside the same transaction, and then saves. A save with no words still never replaces anything, so an empty row can't undo a real transcript.
+
+## 2026-12-11: The welcome window offers "Connect to Claude"
+
+New users only found the Claude setup in the menu. The welcome window now has a short "Connect to Claude (optional)" row under the permission rows, with one sentence on what it does and a button. The button calls the same `showClaudeSetup` as the menu item, through an `onConnectClaude` closure that `AppDelegate` sets on `OnboardingWindow`, so the command and the alert that shows it live in one place. The result is shown the same way as from the menu: the alert with the command and its Copy button. The row has no done state and doesn't count as a missing step, so it never holds up "Start recording" or "Skip for now". This is view wiring only, so there is no new model logic and no new unit test.
