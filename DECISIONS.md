@@ -1735,4 +1735,4 @@ Each `/v1/frame` request used to decrypt the whole 5-minute video segment to a p
 
 ## 2026-12-11: A pause during a device-change stop wins
 
-When the mic reports a device change, the recorder stops the input and schedules a retry. Stopping the input can take a moment, and a pause that arrived during it set the status to off, but the device-change path then set it back to "waiting to retry" and scheduled a restart. The mic stayed off, since the retry checks nothing that would start it, but the status was wrong. After the input has stopped, the device-change path now returns if recording is no longer wanted.
+When the mic reports a device change, the recorder stops the input and schedules a retry. Stopping the input can take a moment, and a pause that arrived during it set the status to off, but the device-change path then set it back to "waiting to retry" and scheduled a restart. The mic stayed off, but the status said it was waiting to retry while paused. After the input has stopped, the device-change path now returns if recording is no longer wanted.
