@@ -114,10 +114,11 @@ The menu has:
 - Pause for 15 minutes, and Pause for 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
 - Visual record, a checkmark. Off means text only.
+- Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
 - Delete last 5, 15 or 60 minutes.
 - One status line per recorder, the number of moments saved, Request permissions…, Open data folder and Quit.
 
-Every switch goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
+Every switch except Local server goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
 
 When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
 
@@ -344,13 +345,13 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on in `config.json`:
+The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
 ```
 
-Quit and reopen Recall after changing it. `recall status` shows `Local server: listening on 127.0.0.1:3939`, or why it could not start (for example, another program already uses the port). To try it without changing settings, run it in a terminal instead:
+Quit and reopen Recall after editing the file by hand; the port and allowed origins are read only at launch. `recall status` shows `Local server: listening on 127.0.0.1:3939`, or why it could not start (for example, another program already uses the port). To try it without changing settings, run it in a terminal instead:
 
 ```sh
 recall server run              # until Control-C

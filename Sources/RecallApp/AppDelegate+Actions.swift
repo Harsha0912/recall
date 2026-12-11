@@ -23,6 +23,8 @@ extension AppDelegate {
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
             openSearchPage()
+        case .toggleLocalServer:
+            toggleLocalServer()
         case .connectClaude:
             showClaudeSetup()
         case .retry:

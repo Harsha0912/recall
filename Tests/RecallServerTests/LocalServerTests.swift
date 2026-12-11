@@ -27,7 +27,7 @@ private func context(server: ServerSettings) throws -> CaptureContext {
 
     try await server.start()
 
-    #expect(!server.isEnabled)
+    #expect(await !server.isEnabled)
     #expect(await server.statusLine().hasPrefix("off"))
     let tokenFile = ServerToken(dataDirectory: context.dataDirectory).fileURL
     #expect(!FileManager.default.fileExists(atPath: tokenFile.path))
@@ -45,9 +45,30 @@ private func context(server: ServerSettings) throws -> CaptureContext {
     let line = await server.statusLine()
     await server.stop()
 
-    #expect(server.isEnabled)
+    #expect(await server.isEnabled)
     #expect(line.hasPrefix("listening on 127.0.0.1:"))
     #expect(await server.statusLine() == "stopped")
+}
+
+@Test func theMenuSwitchStartsAndStopsTheServerWithoutARestart() async throws {
+    let context = try context(server: ServerSettings(port: 0))
+    defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+    let server = LocalServer(
+        context: context,
+        control: RecordingControl(dataDirectory: context.dataDirectory)
+    )
+    try await server.start()
+    #expect(try await server.searchPageURL() == nil)
+
+    try await server.setEnabled(true)
+    #expect(await server.isEnabled)
+    #expect(await server.statusLine().hasPrefix("listening on 127.0.0.1:"))
+    #expect(try await server.searchPageURL() != nil)
+
+    try await server.setEnabled(false)
+    #expect(await !server.isEnabled)
+    #expect(await server.statusLine().hasPrefix("off"))
+    #expect(try await server.searchPageURL() == nil)
 }
 
 @Test func aServerThatCannotBindIsEnabledButHasNoSearchPageUntilItStarts() async throws {
@@ -69,7 +90,7 @@ private func context(server: ServerSettings) throws -> CaptureContext {
     )
     await #expect(throws: ServerStartError.self) { try await server.start() }
 
-    #expect(server.isEnabled)
+    #expect(await server.isEnabled)
     #expect(try await server.searchPageURL() == nil)
 
     await holder.stop()
