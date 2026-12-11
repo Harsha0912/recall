@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 
 app_binary_pattern() {
-    local app="$1" folder physical escaped
+    local app="$1" binary="${2:-RecallApp}" folder physical escaped
     folder="$(cd "$(dirname "$app")" 2>/dev/null && pwd -P)" || folder="$(dirname "$app")"
-    physical="$folder/$(basename "$app")/Contents/MacOS/RecallApp"
+    physical="$folder/$(basename "$app")/Contents/MacOS/$binary"
     physical="${physical#/private}"
     # shellcheck disable=SC2016
     escaped="$(printf '%s' "$physical" | sed 's/[][\.*^$()+?{}|]/\\&/g')"
@@ -11,7 +11,7 @@ app_binary_pattern() {
 }
 
 app_pids() {
-    pgrep -f -- "$(app_binary_pattern "$1")" || true
+    pgrep -f -- "$(app_binary_pattern "$1" "${2:-RecallApp}")" || true
 }
 
 quit_app() {

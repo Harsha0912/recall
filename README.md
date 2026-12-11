@@ -75,7 +75,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. You can skip the window; a missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. On the first launch Recall stays paused until you click "Start recording". If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -471,13 +471,14 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 scripts/uninstall.sh
 ```
 
-It quits Recall, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
+It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
 
 Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can never be opened again.
 
-Two things the script leaves behind:
+Three things the script leaves behind:
 
 - The downloaded models. Delete `~/Library/Application Support/Recall/models` and `~/Library/Application Support/FluidAudio/Models` if you like. Other apps that use FluidAudio may share the second folder.
+- The assistant's setting. Remove it with `claude mcp remove recall`, or delete the `recall` entry in Claude Desktop's config.
 - The permission switches. To clear them, run `tccutil reset All io.github.harsha0912.recall` yourself. That also clears the switches of any other Recall build on the Mac.
 
 ## Troubleshooting
