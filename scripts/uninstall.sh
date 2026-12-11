@@ -59,13 +59,20 @@ run() {
     fi
 }
 
+holds_home() {
+    local folder home
+    folder="$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P)" || return 1
+    home="$(CDPATH='' cd -- "$HOME" && pwd -P)"
+    [[ "$folder" == "/" || "$home/" == "$folder/"* ]]
+}
+
 dest="$prefix/Recall.app"
 link="$bin_dir/recall"
 custom_data_dir="${RECALL_DATA_DIR:-}"
 if [[ -z "${custom_data_dir//[[:space:]]/}" ]]; then
     custom_data_dir=""
     data_dir="$HOME/Recall"
-elif [[ "$custom_data_dir" == "~" || "$custom_data_dir" == "~/"* ]]; then
+elif [[ "$custom_data_dir" == \~ || "$custom_data_dir" == \~/* ]]; then
     data_dir="$HOME${custom_data_dir#\~}"
 else
     data_dir="$custom_data_dir"
@@ -83,7 +90,7 @@ if [[ -d "$dest" ]]; then
 
     for pid in $(app_pids "$dest" recall); do
         echo "==> Stopping recall (pid $pid), started by an assistant or \`recall server\`"
-        run kill -TERM "$pid"
+        run kill -TERM "$pid" 2>/dev/null || true
     done
 
     echo "==> Turning off Start at login"
@@ -113,6 +120,12 @@ if [[ "$data_choice" == "ask" ]]; then
         read -r -p "Type yes to delete, anything else keeps it: " answer
         [[ "$answer" == "yes" ]] && data_choice="delete"
     fi
+fi
+
+if [[ "$data_choice" == "delete" ]] && holds_home "$data_dir"; then
+    echo "error: $data_dir holds your home folder, so it was not deleted." >&2
+    echo "       Set RECALL_DATA_DIR to Recall's own folder and run this again." >&2
+    exit 1
 fi
 
 if [[ "$data_choice" == "delete" ]]; then
