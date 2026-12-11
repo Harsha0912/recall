@@ -38,16 +38,18 @@ extension AppDelegate {
         queueLifecycle { [weak self] _ in
             do {
                 try await server.setEnabled(enabled)
+                await self?.refreshSourceLines()
             } catch {
-                Task { @MainActor in self?.serverDidNotStart(error) }
+                await self?.serverDidNotStart(error)
             }
-            await self?.refreshSourceLines()
         }
     }
 
     private func serverDidNotStart(_ error: any Error) {
         logger.error("server start: \(String(describing: error), privacy: .public)")
-        Self.showServerProblem("The local server could not start: \(error)")
+        refreshSourceLines()
+        let text = "The local server could not start: \(error)"
+        Task { Self.showServerProblem(text) }
     }
 
     private static func showServerProblem(_ text: String) {
