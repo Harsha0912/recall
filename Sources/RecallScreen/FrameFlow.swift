@@ -64,6 +64,7 @@ actor FrameFlow {
         case .allowed(let filter):
             var stamped = frame
             stamped.filter = filter
+            stamped.arrivedFront = gate.frontWindow()
             held.add(stamped)
             return false
         case .filterChanging:
