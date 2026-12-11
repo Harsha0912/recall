@@ -1748,3 +1748,7 @@ Each `/v1/frame` request used to decrypt the whole 5-minute video segment to a p
 ## 2026-12-11: A pause during a display-change stop still throws the open segment away
 
 The stop after a display change keeps the open segment, and it now waits in the same queue as pause and resume. So a pause that arrived while the source was stopping ran only after the segment was saved, which broke the rule that pause throws the open segment away. `stopCapture` now keeps open segments only when recording is not paused at the moment the source has stopped and its frames have drained.
+
+## 2026-12-11: Words for a clip replace its empty done row
+
+A clip with sound but no words gets an empty transcript row so it is not tried again on every launch, and a second save of a clip that already has a transcript is skipped. Together they could lose words: if `recall transcribe --pending` wrote the empty row first and the app then heard real words in the same clip, the words were dropped for good. Now a save that has any text first deletes the clip's empty rows in the same time range, inside the same transaction, and then saves. A save with no words still never replaces anything, so an empty row can't undo a real transcript.

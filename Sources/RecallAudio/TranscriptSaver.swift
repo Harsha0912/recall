@@ -30,6 +30,13 @@ public struct TranscriptSaver: Sendable {
         }
         guard !rows.isEmpty else { return }
         try database.inTransaction {
+            if let audioSegmentID, records.contains(where: { !$0.text.isEmpty }) {
+                try database.transcripts.deleteEmptyTranscripts(
+                    audioSegmentID: audioSegmentID,
+                    from: startedAt,
+                    to: endedAt
+                )
+            }
             if let audioSegmentID,
                 try database.transcripts.hasTranscript(
                     audioSegmentID: audioSegmentID,
