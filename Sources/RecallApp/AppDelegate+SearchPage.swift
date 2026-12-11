@@ -40,6 +40,7 @@ extension AppDelegate {
                 try await server.setEnabled(enabled)
                 await self?.refreshSourceLines()
             } catch {
+                try? await server.setEnabled(false)
                 await self?.serverDidNotStart(error)
             }
         }
@@ -47,6 +48,8 @@ extension AppDelegate {
 
     private func serverDidNotStart(_ error: any Error) {
         logger.error("server start: \(String(describing: error), privacy: .public)")
+        try? ConfigFile.setServerEnabled(false, dataDirectory: dataDirectory)
+        controller.update { $0.isServerEnabled = false }
         refreshSourceLines()
         let text = "The local server could not start: \(error)"
         Task { Self.showServerProblem(text) }
