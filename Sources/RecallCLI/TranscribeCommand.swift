@@ -164,7 +164,7 @@ struct TranscribeCommand: AsyncParsableCommand {
         print("Transcribed \(counts.caughtUp) waiting audio segments.")
         if counts.emptyWithSound > 0 {
             print(
-                "\(counts.emptyWithSound) had sound but no text, so they stay waiting. "
+                "\(counts.emptyWithSound) had sound but no text, so they are marked done. "
                     + "That is expected for music or noise."
             )
         }
