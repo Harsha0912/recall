@@ -51,8 +51,8 @@ struct OnboardingView: View {
             Text(
                 "Everything stays on this Mac, encrypted with a key in your Keychain. Nothing is sent anywhere."
             )
-            Text("Pause any time: run `recall pause` in Terminal, or use the menu.")
-            Text("Delete recent history: `recall delete --last 15m --yes`.")
+            Text("Pause any time: choose Pause recording in the Recall menu.")
+            Text("Delete recent history: choose Delete last 15 minutes in the Recall menu.")
             Text("Delete everything: run `scripts/uninstall.sh --delete-data`.")
         }
         .font(.callout)
