@@ -1756,3 +1756,7 @@ A clip with sound but no words gets an empty transcript row so it is not tried a
 ## 2026-12-11: Control-C on a terminal server deletes the decrypted video first
 
 The search page's frame viewer keeps the last decrypted video segment for up to 30 seconds. `recall server run` and `recall ui --serve` stop on Control-C, and they used to exit at once without stopping the server, so that plaintext stayed in the playback folder until the media sweep found it at least 15 minutes later. Both now catch SIGINT and SIGTERM, stop the server, wait for the cache to delete its files, and then exit with the usual 128 plus the signal number. The usual clear leaves a file that a frame request is still reading, because that request deletes it when it finishes, but the process is about to exit, so these commands delete every decrypted file, including those still being read. A SIGKILL or a crash still leaves the file for the sweep.
+
+## 2026-12-11: A pause during a device-change stop wins
+
+When the mic reports a device change, the recorder stops the input and schedules a retry. Stopping the input can take a moment, and a pause that arrived during it set the status to off, but the device-change path then set it back to "waiting to retry" and scheduled a restart. The mic stayed off, but the status said it was waiting to retry while paused. After the input has stopped, the device-change path now returns if recording is no longer wanted.

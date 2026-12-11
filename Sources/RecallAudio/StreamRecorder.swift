@@ -169,6 +169,7 @@ actor StreamRecorder {
             return
         }
         await stopInput(keepingOpenChunk: true)
+        guard wanted else { return }
         failuresInARow += 1
         phase = .waiting(reason)
         scheduleRetry(

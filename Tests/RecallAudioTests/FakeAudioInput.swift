@@ -9,17 +9,20 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var granted: AudioPermission
     private var failuresLeft: Int
     private var stopsLeft: Int
+    private let stopDelay: Duration
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
 
     init(
         permission: AudioPermission = .granted,
         failingStarts: Int = 0,
-        stoppingStarts: Int = 0
+        stoppingStarts: Int = 0,
+        stopDelay: Duration = .zero
     ) {
         granted = permission
         failuresLeft = failingStarts
         stopsLeft = stoppingStarts
+        self.stopDelay = stopDelay
     }
 
     var isRunning: Bool { lock.withLock { onSamples != nil } }
@@ -54,6 +57,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func stop() async {
+        try? await Task.sleep(for: stopDelay)
         lock.withLock {
             onSamples = nil
             onStop = nil
