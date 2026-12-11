@@ -12,6 +12,7 @@ public actor DecryptedSegmentCache {
         let plaintext: Task<URL, any Error>
         var leases: Int
         var isCurrent: Bool
+        var failed = false
     }
 
     private var entries: [UInt64: Entry] = [:]
@@ -29,6 +30,17 @@ public actor DecryptedSegmentCache {
             entries[id] = entry
             return Lease(id: id, plaintext: entry.plaintext)
         }
+        if let id = entries.first(where: { $0.value.file == file && !$0.value.failed })?.key,
+            var entry = entries[id]
+        {
+            let retired = retireCurrent()
+            entry.leases += 1
+            entry.isCurrent = true
+            entries[id] = entry
+            currentID = id
+            await delete(retired)
+            return Lease(id: id, plaintext: entry.plaintext)
+        }
         let retired = retireCurrent()
         nextID += 1
         let plaintext = Task.detached { try files.decryptToTemporaryFile(file) }
@@ -42,6 +54,7 @@ public actor DecryptedSegmentCache {
     func release(_ lease: Lease, failed: Bool) async {
         guard var entry = entries[lease.id] else { return }
         entry.leases -= 1
+        entry.failed = entry.failed || failed
         entries[lease.id] = entry
         if failed && currentID == lease.id {
             await delete(retireCurrent())

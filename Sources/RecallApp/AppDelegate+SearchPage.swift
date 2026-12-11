@@ -2,8 +2,12 @@ import AppKit
 import RecallServer
 
 extension AppDelegate {
+    var localServer: LocalServer? {
+        sources?.sources.lazy.compactMap { $0 as? LocalServer }.first
+    }
+
     func openSearchPage() {
-        let server = sources?.sources.lazy.compactMap { $0 as? LocalServer }.first
+        let server = localServer
         Task {
             do {
                 guard let server, let url = try await server.searchPageURL() else {

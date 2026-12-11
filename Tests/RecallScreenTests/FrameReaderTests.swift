@@ -147,3 +147,73 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
     }
     #expect(await cache.plaintextCount == 0)
 }
+
+private struct EncryptedSegments {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-segment-cache-tests-\(UUID().uuidString)")
+    let store: EncryptedFileStore
+
+    init() throws {
+        store = try EncryptedFileStore(
+            dataDirectory: folder,
+            key: DatabaseKey.random(),
+            playbackFolder: folder.appendingPathComponent("playback")
+        )
+    }
+
+    func segment(_ name: String) throws -> String {
+        let path = "media/video/\(name).mp4.enc"
+        try store.write(Data(repeating: 7, count: 10_000), at: path)
+        return path
+    }
+
+    func plaintextFiles() -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: store.playbackFolder.path)) ?? []
+    }
+}
+
+@Test func goingBackToASegmentStillBeingReadReusesItsDecryptedCopy() async throws {
+    let segments = try EncryptedSegments()
+    defer { try? FileManager.default.removeItem(at: segments.folder) }
+    let first = try segments.segment("first")
+    let second = try segments.segment("second")
+    let cache = DecryptedSegmentCache()
+
+    let slowRead = await cache.acquire(first, from: segments.store)
+    let firstCopy = try await slowRead.plaintext.value
+    let other = await cache.acquire(second, from: segments.store)
+    _ = try await other.plaintext.value
+    let back = await cache.acquire(first, from: segments.store)
+
+    #expect(try await back.plaintext.value == firstCopy)
+    #expect(segments.plaintextFiles().count == 2)
+    await cache.release(other, failed: false)
+    #expect(segments.plaintextFiles() == [firstCopy.lastPathComponent])
+    await cache.release(slowRead, failed: false)
+    await cache.release(back, failed: false)
+    await cache.clear()
+    #expect(segments.plaintextFiles().isEmpty)
+}
+
+@Test func aSegmentWhoseReadFailedIsDecryptedAgain() async throws {
+    let segments = try EncryptedSegments()
+    defer { try? FileManager.default.removeItem(at: segments.folder) }
+    let first = try segments.segment("first")
+    let second = try segments.segment("second")
+    let cache = DecryptedSegmentCache()
+
+    let failing = await cache.acquire(first, from: segments.store)
+    let stillReading = await cache.acquire(first, from: segments.store)
+    let brokenCopy = try await failing.plaintext.value
+    await cache.release(failing, failed: true)
+    let other = await cache.acquire(second, from: segments.store)
+    await cache.release(other, failed: false)
+    let retry = await cache.acquire(first, from: segments.store)
+
+    #expect(try await retry.plaintext.value != brokenCopy)
+    await cache.release(stillReading, failed: false)
+    #expect(!FileManager.default.fileExists(atPath: brokenCopy.path))
+    await cache.release(retry, failed: false)
+    await cache.clear()
+    #expect(segments.plaintextFiles().isEmpty)
+}
