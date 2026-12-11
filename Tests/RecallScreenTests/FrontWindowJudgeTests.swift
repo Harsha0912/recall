@@ -102,3 +102,25 @@ private let leavingOutPrivateChrome = FilterInEffect(
     #expect(block?.app == "Google Chrome")
     #expect(judge([raised, editorWindow], filter: nil) == nil)
 }
+
+private func judge(_ windows: [OnScreenWindow], arrived: FrontWindowStamp) -> FrontWindowBlock? {
+    FrontWindowJudge.block(
+        windows: windows,
+        ownProcessID: ownProcess,
+        filter: nil,
+        exclusions: .defaults,
+        app: apps,
+        read: reads,
+        arrived: arrived
+    )
+}
+
+@Test func aFrameIsDroppedWhenTheFrontWindowChangedWhileItWasHeld() {
+    let sameWindow = FrontWindowStamp(windowID: editorWindow.windowID, title: "notes.txt")
+    let otherWindow = FrontWindowStamp(windowID: 777, title: "notes.txt")
+    let renamed = FrontWindowStamp(windowID: editorWindow.windowID, title: "bank.txt")
+
+    #expect(judge([editorWindow], arrived: sameWindow) == nil)
+    #expect(judge([editorWindow], arrived: otherWindow)?.reason == .frontWindowChanged)
+    #expect(judge([editorWindow], arrived: renamed)?.reason == .frontWindowChanged)
+}

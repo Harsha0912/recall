@@ -37,6 +37,13 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
+    func frontWindow() -> FrontWindowStamp? {
+        FrontWindowJudge.frontWindow(
+            in: listWindows(),
+            ownProcessID: ProcessInfo.processInfo.processIdentifier
+        ).map { FrontWindowStamp(windowID: $0.windowID, title: $0.title) }
+    }
+
     func reset() {
         lock.withLock {
             resets += 1
