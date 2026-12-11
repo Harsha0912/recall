@@ -29,6 +29,7 @@ struct ServerCommand: ParsableCommand {
             let chosen = try ServerSetup.port(port, config: config)
             let server = try ServerSetup.server(dataDirectory: data.directory, config: config)
             let tokenPath = ServerToken(dataDirectory: data.directory).fileURL.path
+            let signals = ServerSetup.stopOnSignals(server)
             Task {
                 do {
                     let bound = try await server.start(port: UInt16(chosen))
@@ -41,7 +42,7 @@ struct ServerCommand: ParsableCommand {
                 }
                 fflush(stdout)
             }
-            dispatchMain()
+            withExtendedLifetime(signals) { dispatchMain() }
         }
     }
 
@@ -98,6 +99,22 @@ enum ServerSetup {
             dataDirectory: dataDirectory,
             allowedOrigins: config.server.allowedOrigins ?? []
         )
+    }
+
+    static func stopOnSignals(_ server: HTTPServer) -> [any DispatchSourceSignal] {
+        [SIGINT, SIGTERM].map { (number: Int32) -> any DispatchSourceSignal in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler {
+                Task {
+                    server.stop()
+                    await server.clearFrameCache()
+                    Foundation.exit(128 + number)
+                }
+            }
+            source.resume()
+            return source
+        }
     }
 
     static func queries(dataDirectory: URL) throws -> RecallQueries {
