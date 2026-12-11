@@ -11,8 +11,12 @@ extension RecallQueries {
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let display = try displayID(parameters)
         let limit = try parameters.limit(default: 300, max: 1_000)
-        let frames = try database.video.frames(from: range.since, to: range.until)
-            .filter { display == nil || $0.displayID == display }
+        let frames = try database.video.frames(
+            from: range.since,
+            to: range.until,
+            displayID: display,
+            limit: limit + 1
+        )
         return FrameList(
             frames: frames.prefix(limit).compactMap(FrameEntry.init),
             hasMore: frames.count > limit

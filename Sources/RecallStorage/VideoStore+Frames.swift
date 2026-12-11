@@ -30,6 +30,23 @@ extension VideoStore {
         )
     }
 
+    public func frames(
+        from start: Date,
+        to end: Date,
+        displayID: UInt32?,
+        limit: Int
+    ) throws -> [FrameRecord] {
+        try frames(
+            where: "captured_at >= ?1 AND captured_at < ?2 AND (?3 IS NULL OR display_id = ?3) "
+                + "ORDER BY captured_at LIMIT ?4",
+            binding: {
+                try TimeRange.bind(start, end, to: $0)
+                try $0.bind(displayID.map { Int($0) }, at: 3)
+                try $0.bind(limit, at: 4)
+            }
+        )
+    }
+
     public func frame(id: Int64) throws -> FrameRecord? {
         try frames(where: "id = ?1", binding: { try $0.bind(id, at: 1) }).first
     }
