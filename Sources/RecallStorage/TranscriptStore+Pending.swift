@@ -48,6 +48,21 @@ extension TranscriptStore {
         }
     }
 
+    public func deleteEmptyTranscripts(audioSegmentID: Int64, from start: Date, to end: Date)
+        throws
+    {
+        try database.locked {
+            let statement = try database.prepare(
+                "DELETE FROM transcript_segments WHERE audio_segment_id = ? "
+                    + "AND started_at < ? AND ended_at > ? AND text = ''"
+            )
+            try statement.bind(audioSegmentID, at: 1)
+            try statement.bind(end, at: 2)
+            try statement.bind(start, at: 3)
+            _ = try statement.step()
+        }
+    }
+
     private static func audioSegment(from row: Statement) throws -> AudioSegment {
         guard let stream = AudioStream(rawValue: row.string(at: 1) ?? "") else {
             throw StorageError.corruptRow("audio segment \(row.int64(at: 0))")

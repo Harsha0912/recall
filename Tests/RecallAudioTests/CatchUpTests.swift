@@ -271,6 +271,38 @@ private func echoEngine() -> ScriptedEngine {
     #expect(saved.map(\.text) == ["from the app"])
 }
 
+@Test func wordsForAClipReplaceAnEarlierEmptyDoneMarker() throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let id = try #require(segment.id)
+    let saver = TranscriptSaver(database: database)
+    func save(_ texts: [String]) throws {
+        let records = texts.map { text in
+            TranscriptRecord(
+                audioSegmentID: id,
+                stream: .system,
+                startedAt: segment.startedAt,
+                endedAt: segment.endedAt,
+                text: text
+            )
+        }
+        try saver.save(
+            records,
+            stream: .system,
+            audioSegmentID: id,
+            startedAt: segment.startedAt,
+            endedAt: segment.endedAt
+        )
+    }
+
+    try save([])
+    try save(["words the app heard"])
+    try save([])
+
+    let saved = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.text) == ["words the app heard"])
+}
+
 @Test func twoConnectionsSavingTheSameClipsAtOnceKeepOneTranscriptEach() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-transcription-tests-\(UUID().uuidString)")
