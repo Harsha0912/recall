@@ -49,6 +49,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
         if stopsNow {
             onStop("the audio device changed")
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 
