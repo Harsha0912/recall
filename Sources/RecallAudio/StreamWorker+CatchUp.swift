@@ -16,7 +16,7 @@ extension StreamWorker {
                 limit: 1
             )
             guard let segment = pending.first, let id = segment.id else { return false }
-            deferredSegments.remove(id)
+            let wasDeferred = deferredSegments.remove(id) != nil
             segmentInProgress = id
             defer { segmentInProgress = nil }
             let samples: [Float]
@@ -34,8 +34,17 @@ extension StreamWorker {
                     endedAt: segment.endedAt,
                     audioSegmentID: id
                 )
-            } catch TranscriptionError.noTextForSound {
+            } catch TranscriptionError.noTextForSound where wasDeferred {
                 skippedSegments.insert(id)
+                return true
+            } catch TranscriptionError.noTextForSound {
+                try saver.save(
+                    [],
+                    stream: stream,
+                    audioSegmentID: id,
+                    startedAt: segment.startedAt,
+                    endedAt: segment.endedAt
+                )
                 return true
             }
             counts.caughtUp += 1

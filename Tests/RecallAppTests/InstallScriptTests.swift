@@ -120,6 +120,36 @@ func scriptsPassShellcheck() async throws {
     #expect(result.output.contains("Keeping the Keychain keys"))
 }
 
+@Test func deleteDataWillNotDeleteTheHomeFolder() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let keep = sandbox.home.appendingPathComponent("Documents")
+    try FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true)
+
+    for value in ["~", "~/", "~/..", sandbox.home.path] {
+        let result = try await sandbox.uninstall(["--delete-data"], dataDirectory: value)
+        #expect(result.status != 0, "\(value): \(result.output)")
+        #expect(sandbox.exists(keep), "\(value) deleted the home folder")
+        #expect(!sandbox.calls().contains { $0.hasPrefix("security") })
+    }
+}
+
+@Test func uninstallGoesOnWhenARecallProcessHasAlreadyExited() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    try sandbox.addFakeTool(
+        "pgrep",
+        "#!/bin/sh\ncase \"$*\" in *MacOS/recall\\(*) echo 999999901 ;; esac\nexit 0\n"
+    )
+
+    let result = try await sandbox.uninstall(["--keep-data"])
+    #expect(result.status == 0, "\(result.output)")
+    #expect(result.output.contains("Stopping recall (pid 999999901)"))
+    #expect(!sandbox.exists(sandbox.installedApp))
+    #expect(!sandbox.exists(sandbox.link))
+}
+
 @Test func dryRunChangesNothing() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }

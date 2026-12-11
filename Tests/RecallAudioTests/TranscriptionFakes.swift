@@ -31,6 +31,11 @@ actor GatedEngine: TranscriptionEngine {
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var open = false
     private(set) var calls = 0
+    private let hearsWords: Bool
+
+    init(hearsWords: Bool = true) {
+        self.hearsWords = hearsWords
+    }
 
     func prepare() async throws {}
 
@@ -39,6 +44,7 @@ actor GatedEngine: TranscriptionEngine {
             await withCheckedContinuation { waiting.append($0) }
         }
         calls += 1
+        guard hearsWords else { return [] }
         return [TranscriptSegment(start: 0, end: 1, text: "chunk \(calls)")]
     }
 

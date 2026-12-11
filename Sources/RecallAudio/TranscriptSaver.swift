@@ -30,6 +30,15 @@ public struct TranscriptSaver: Sendable {
         }
         guard !rows.isEmpty else { return }
         try database.inTransaction {
+            if let audioSegmentID,
+                try database.transcripts.hasTranscript(
+                    audioSegmentID: audioSegmentID,
+                    from: startedAt,
+                    to: endedAt
+                )
+            {
+                return
+            }
             for row in rows {
                 try database.transcripts.insert(row)
             }
