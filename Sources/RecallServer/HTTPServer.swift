@@ -48,6 +48,10 @@ public final class HTTPServer: Sendable {
         await queries.frameCache.clear()
     }
 
+    public func deleteDecryptedFrames() async {
+        await queries.frameCache.deleteAll()
+    }
+
     public func searchPageURL() throws -> URL? {
         let port = boundPort.value
         guard port != 0 else { return nil }

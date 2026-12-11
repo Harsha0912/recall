@@ -108,7 +108,7 @@ enum ServerSetup {
             source.setEventHandler {
                 Task {
                     server.stop()
-                    await server.clearFrameCache()
+                    await server.deleteDecryptedFrames()
                     Foundation.exit(128 + number)
                 }
             }
