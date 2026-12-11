@@ -1760,3 +1760,7 @@ The search page's frame viewer keeps the last decrypted video segment for up to 
 ## 2026-12-11: A pause during a device-change stop wins
 
 When the mic reports a device change, the recorder stops the input and schedules a retry. Stopping the input can take a moment, and a pause that arrived during it set the status to off, but the device-change path then set it back to "waiting to retry" and scheduled a restart. The mic stayed off, but the status said it was waiting to retry while paused. After the input has stopped, the device-change path now returns if recording is no longer wanted.
+
+## 2026-12-11: A pause during a device-change stop throws the open audio away
+
+A pause throws away the audio chunk being recorded. When the mic reported a device change, the recorder was already stopping the input and keeping that chunk, so the pause's own stop returned early and the chunk was saved and sent for transcription anyway. The recorder now remembers that the last turn-off asked to throw the chunk away, and the stop that is already running checks that after the input has stopped and discards the chunk instead of saving it. Quitting and locking the screen still keep the chunk, as before. This is the audio twin of the screen fix of the same day.

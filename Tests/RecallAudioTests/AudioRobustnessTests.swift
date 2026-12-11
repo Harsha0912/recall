@@ -95,6 +95,22 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
     await recorder.stop()
 }
 
+@Test func pausingDuringADeviceChangeStopThrowsTheOpenChunkAway() async throws {
+    let mic = FakeAudioInput(stopDelay: .milliseconds(300))
+    let recorder = try makeRecorder(mic: mic)
+    try await recorder.start()
+    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    mic.push(TestAudio.syllables(seconds: 6), startingAt: Date())
+
+    mic.interrupt()
+    try await Task.sleep(for: .milliseconds(50))
+    await recorder.apply(RecordingState(paused: true))
+    try await Task.sleep(for: .milliseconds(600))
+
+    #expect(await recorder.statusLine() == "mic off, 0 clips saved")
+    await recorder.stop()
+}
+
 @Test func pausingWhileWaitingForPermissionStopsChecking() async throws {
     let mic = FakeAudioInput(permission: .missing("Microphone"))
     let recorder = try makeRecorder(mic: mic)

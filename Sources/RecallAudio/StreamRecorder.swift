@@ -22,6 +22,7 @@ actor StreamRecorder {
     private var wanted = false
     private var running = false
     private var stopDuringStart: String?
+    private var discardOnStop = false
     private var busy = false
     private var session = 0
     private var runningSince = Date.distantPast
@@ -53,6 +54,7 @@ actor StreamRecorder {
 
     func turnOff(keepingOpenChunk keep: Bool) async {
         wanted = false
+        discardOnStop = !keep
         retryTask?.cancel()
         retryTask = nil
         await stopInput(keepingOpenChunk: keep)
@@ -108,6 +110,7 @@ actor StreamRecorder {
         defer { busy = false }
         session += 1
         stopDuringStart = nil
+        discardOnStop = false
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
         do {
@@ -152,7 +155,9 @@ actor StreamRecorder {
         drainTask = nil
         if keep {
             await drain?.value
-            if let chunk = chunker.finish() {
+            if discardOnStop {
+                chunker.discard()
+            } else if let chunk = chunker.finish() {
                 save(chunk)
             }
         } else {
