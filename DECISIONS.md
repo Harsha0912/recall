@@ -1776,3 +1776,7 @@ The search page and the HTTP route for Claude need the local server, and the onl
 ## 2026-12-11: A pause during a device-change stop throws the open audio away
 
 A pause throws away the audio chunk being recorded. When the mic reported a device change, the recorder was already stopping the input and keeping that chunk, so the pause's own stop returned early and the chunk was saved and sent for transcription anyway. The recorder now remembers that the last turn-off asked to throw the chunk away, and the stop that is already running checks that after the input has stopped and discards the chunk instead of saving it. A later turn-off that keeps the chunk, such as a lock right after pausing and resuming, does not undo that; the mark is cleared only when the next start begins recording. Clearing it there, not when the start is asked for, keeps the audio after a pause and resume that both land during a slow start. Quitting and locking the screen still keep the chunk, as before. This is the audio twin of the screen fix of the same day.
+
+## 2026-12-11: The server switch turns itself back off when the server can't start
+
+If the menu switch could not start the local server, for example because another program used the port, the menu stayed ticked and `config.json` said the server was on while nothing listened. The next launch then tried again and failed the same way. Now a failed start stops the server, writes `false` back to `config.json`, unticks the menu and shows the error, so the switch always says what is running.
