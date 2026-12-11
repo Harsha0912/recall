@@ -1,4 +1,5 @@
 import Foundation
+import os
 import RecallAudio
 import RecallCore
 import RecallStorage
@@ -239,4 +240,76 @@ private func echoEngine() -> ScriptedEngine {
     #expect(await engine.calls == 3)
     #expect(try database.transcripts.count() == 0)
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == segments.map(\.id))
+}
+
+@Test func twoSavesOfTheSameClipKeepOnlyTheFirst() throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let id = try #require(segment.id)
+    let saver = TranscriptSaver(database: database)
+    func save(_ text: String) throws {
+        let record = TranscriptRecord(
+            audioSegmentID: id,
+            stream: .system,
+            startedAt: segment.startedAt,
+            endedAt: segment.endedAt,
+            text: text
+        )
+        try saver.save(
+            [record],
+            stream: .system,
+            audioSegmentID: id,
+            startedAt: segment.startedAt,
+            endedAt: segment.endedAt
+        )
+    }
+
+    try save("from the app")
+    try save("from recall transcribe --pending")
+
+    let saved = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.text) == ["from the app"])
+}
+
+@Test func twoConnectionsSavingTheSameClipsAtOnceKeepOneTranscriptEach() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-transcription-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let url = folder.appendingPathComponent("recall.db")
+    let keys = InMemoryKeyStore()
+    let app = try RecallDatabase(databaseURL: url, keyStore: keys)
+    let command = try RecallDatabase(databaseURL: url, keyStore: keys)
+    let savers = [TranscriptSaver(database: app), TranscriptSaver(database: command)]
+    let segments = try (0..<100).map { index in
+        try insertAudioSegment(app, startedAt: start.addingTimeInterval(Double(index)))
+    }
+    let failures = OSAllocatedUnfairLock(initialState: 0)
+
+    for segment in segments {
+        DispatchQueue.concurrentPerform(iterations: savers.count) { which in
+            let record = TranscriptRecord(
+                audioSegmentID: segment.id,
+                stream: .system,
+                startedAt: segment.startedAt,
+                endedAt: segment.endedAt,
+                text: "saver \(which)"
+            )
+            do {
+                try savers[which].save(
+                    [record],
+                    stream: .system,
+                    audioSegmentID: segment.id,
+                    startedAt: segment.startedAt,
+                    endedAt: segment.endedAt
+                )
+            } catch {
+                failures.withLock { $0 += 1 }
+            }
+        }
+    }
+
+    let saved = try app.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(failures.withLock { $0 } == 0)
+    #expect(saved.count == segments.count)
+    #expect(Set(saved.compactMap(\.audioSegmentID)) == Set(segments.compactMap(\.id)))
 }
