@@ -8,12 +8,18 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var onStop: (@Sendable (String) -> Void)?
     private var granted: AudioPermission
     private var failuresLeft: Int
+    private var stopsLeft: Int
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
 
-    init(permission: AudioPermission = .granted, failingStarts: Int = 0) {
+    init(
+        permission: AudioPermission = .granted,
+        failingStarts: Int = 0,
+        stoppingStarts: Int = 0
+    ) {
         granted = permission
         failuresLeft = failingStarts
+        stopsLeft = stoppingStarts
     }
 
     var isRunning: Bool { lock.withLock { onSamples != nil } }
@@ -29,7 +35,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        try lock.withLock {
+        let stopsNow = try lock.withLock {
             startCount += 1
             if failuresLeft > 0 {
                 failuresLeft -= 1
@@ -37,6 +43,12 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
             }
             self.onSamples = onSamples
             self.onStop = onStop
+            guard stopsLeft > 0 else { return false }
+            stopsLeft -= 1
+            return true
+        }
+        if stopsNow {
+            onStop("the audio device changed")
         }
     }
 
