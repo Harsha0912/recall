@@ -58,6 +58,21 @@ struct FrontApp: Equatable, Sendable {
     var isBrowser: Bool
 }
 
+struct FrontWindowStamp: Equatable, Sendable {
+    var windowID: UInt32
+    var title: String
+
+    init(windowID: UInt32, title: String) {
+        self.windowID = windowID
+        self.title = title
+    }
+
+    init(_ window: OnScreenWindow?) {
+        windowID = window?.windowID ?? kCGNullWindowID
+        title = window?.title ?? ""
+    }
+}
+
 struct FrontWindowRead: Equatable, Sendable {
     var title: String
     var url: String?
@@ -78,10 +93,16 @@ enum FrontWindowJudge {
         filter: FilterInEffect?,
         exclusions: ExclusionList,
         app: (Int32) -> FrontApp?,
-        read: (FrontApp, OnScreenWindow) -> FrontWindowRead?
+        read: (FrontApp, OnScreenWindow) -> FrontWindowRead?,
+        arrived: FrontWindowStamp? = nil
     ) -> FrontWindowBlock? {
-        guard let front = frontWindow(in: windows, ownProcessID: ownProcessID),
-            filter?.hides(windowID: front.windowID, processID: front.processID) != true,
+        let front = frontWindow(in: windows, ownProcessID: ownProcessID)
+        if let arrived, arrived != FrontWindowStamp(front) {
+            let name = front.flatMap { app($0.processID)?.name }
+            return FrontWindowBlock(reason: .frontWindowChanged, app: name)
+        }
+        guard let front else { return nil }
+        guard filter?.hides(windowID: front.windowID, processID: front.processID) != true,
             let owner = app(front.processID)
         else { return nil }
         let block = { (reason: ExclusionReason) in FrontWindowBlock(reason: reason, app: owner.name)
@@ -120,7 +141,8 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             filter: frame.filter,
             exclusions: exclusions,
             app: Self.app(processID:),
-            read: read(_:window:)
+            read: read(_:window:),
+            arrived: frame.arrivedFront
         )
     }
 
