@@ -200,6 +200,7 @@ recall search "the launch date" --kind audio --speaker me    # only what you sai
 recall search invoice --since yesterday --until today --limit 5 --json
 recall search github.com                                     # punctuation inside a word is fine
 recall status                                                # data folder, moment count, what the app is doing
+recall status --tables                                       # bytes per database table and row counts, no text
 ```
 
 - `--mode` is `hybrid`, `keyword` or `meaning`. Hybrid is the default once the meaning model is downloaded. Before that, search runs keyword only and prints one line saying why. `--mode meaning` without a model is an error. In keyword mode every word must match.

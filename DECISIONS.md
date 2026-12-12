@@ -2316,6 +2316,10 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 
 Text was the only data that never expired. On a real Mac it grew about 44 MB a day, so about 16 GB a year. anjali chose 90 days, which caps it near 4 GB at that rate. The retention job deletes moments and transcripts that started more than `storage.textRetentionDays` (default 90) days ago, then optimizes the search index so the space is reused. The setting allows 1 to 3,650 days, like the audio and video settings.
 
+## 2026-12-12: `recall status --tables` shows where database bytes go
+
+Text and search data grow about 44 MB a day on a real Mac, and nothing says which table it lands in. The database is encrypted, so the only way to look is through `recall`, which has the Keychain key. The flag prints bytes per table and index from `dbstat`, row counts, text block characters, and moments per app over the last 24 hours. It prints no saved text, titles or addresses.
+
 ## 2026-12-12: A wide-spaced card followed by one more number is masked
 
 A card typed in wide columns (`4242      4242      4242      4242      1234`) was left alone, because a run of same-width columns looks like a table. Now the card is masked when its four groups of four open the run and exactly one number follows it, on the same line or the next. Longer runs of 4-digit columns, and rows that start with another number, are still treated as tables, so tables of years and amounts stay readable.
