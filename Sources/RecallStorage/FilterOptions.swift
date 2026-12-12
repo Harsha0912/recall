@@ -1,6 +1,20 @@
 import Foundation
 
 extension MomentStore {
+    public func appCount(from start: Date, to end: Date) throws -> Int {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT count(DISTINCT app_name) FROM moments
+                WHERE app_name != '' AND timestamp >= ?1 AND timestamp < ?2
+                """
+            )
+            try statement.bind(start, at: 1)
+            try statement.bind(end, at: 2)
+            return try statement.step() ? statement.int(at: 0) : 0
+        }
+    }
+
     public func pageAddresses(
         from start: Date,
         to end: Date,
