@@ -218,6 +218,15 @@ main {
   border-color: var(--accent);
 }
 
+.result-list li:has(.result:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.result:focus-visible {
+  outline: none;
+}
+
 .result {
   display: block;
   width: 100%;
