@@ -49,6 +49,23 @@ extension AppDelegate {
         }
         runRetentionIfDue()
         finishPendingPurge()
+        readTodayIfDue()
+    }
+
+    private func readTodayIfDue(now: Date = Date()) {
+        guard let moments = context?.database.moments else { return }
+        if let last = todayReadAt, now.timeIntervalSince(last) < 60 { return }
+        todayReadAt = now
+        Task {
+            guard
+                let today = try? await Task.detached(priority: .utility, operation: {
+                    try TodaySummary.read(from: moments)
+                }).value,
+                context?.database.moments === moments,
+                today != controller.state.today
+            else { return }
+            controller.update { $0.today = today }
+        }
     }
 
     private func finishPendingPurge() {
@@ -68,7 +85,9 @@ extension AppDelegate {
         }
         lifecycleCoordinator.forgetSources()
         context = nil
+        todayReadAt = nil
         controller.update {
+            $0.today = nil
             $0.isDatabaseOpen = false
             $0.openFailure =
                 "recall.db was deleted or replaced while Recall was running, "
