@@ -46,6 +46,7 @@ struct CaptureSurvey: Sendable {
     }
 
     func titledProcessIDs(apps: [ScreenApp]) -> Set<Int32> {
+        guard !exclusions.recordsPrivateWindows else { return [] }
         let leftOut = CaptureFilterPlan.leftOut(
             apps: apps,
             exclusions: exclusions,

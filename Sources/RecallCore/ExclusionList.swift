@@ -7,10 +7,31 @@ public struct ExclusionList: Equatable, Codable, Sendable {
 
     public var privateWindowMarkers: [String]
 
-    public init(bundleIDs: Set<String>, hosts: [String], privateWindowMarkers: [String]) {
+    public var recordsPrivateWindows: Bool
+
+    public init(
+        bundleIDs: Set<String>,
+        hosts: [String],
+        privateWindowMarkers: [String],
+        recordsPrivateWindows: Bool = false
+    ) {
         self.bundleIDs = bundleIDs
         self.hosts = hosts
         self.privateWindowMarkers = privateWindowMarkers
+        self.recordsPrivateWindows = recordsPrivateWindows
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bundleIDs = try container.decode(Set<String>.self, forKey: .bundleIDs)
+        hosts = try container.decode([String].self, forKey: .hosts)
+        privateWindowMarkers = try container.decode([String].self, forKey: .privateWindowMarkers)
+        recordsPrivateWindows =
+            try container.decodeIfPresent(Bool.self, forKey: .recordsPrivateWindows) ?? false
+    }
+
+    public var privateWindowsLine: String {
+        recordsPrivateWindows ? "Private windows: recorded" : "Private windows: left out"
     }
 
     public static let defaults = ExclusionList(
@@ -46,7 +67,8 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     }
 
     public func isPrivateWindow(title: String) -> Bool {
-        privateWindowMarkers.contains { marker in
+        guard !recordsPrivateWindows else { return false }
+        return privateWindowMarkers.contains { marker in
             title.localizedCaseInsensitiveContains(marker)
         }
     }

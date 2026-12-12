@@ -1665,6 +1665,36 @@ The failing runs showed "system recording" for ten minutes while nothing was sav
 
 When a guard silences everything because its sound process cannot be mapped, the note names the app, the rule and what is missing, for example "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen". The other two endings are "its sound process cannot be watched" and "sound processes cannot be read". Browser names and bundle IDs only, never a title or address.
 
+## 2026-12-12: A setting to record private browser windows
+
+Harsha is fine with private windows being recorded on his Mac, and the private-window rule was the cause of the largest loss in call mode: a Chrome window on another Space cannot be read, might be private, and so silenced all system audio whenever Chrome played sound. `"recordPrivateWindows": true` in `config.json` turns the rule off. The default stays false, so nothing changes for anyone who does not set it.
+
+### What the setting gates
+
+The flag lives on `ExclusionList`, which every privacy decision already receives.
+
+- `isPrivateWindow(title:)` answers false. That removes the title-marker check from screen text, from the video plan for browsers and other apps, from the front-window check and from the audio survey.
+- Tor Browser and Mullvad Browser are no longer treated as always private. Their bundle ids can be added to `excludedBundleIDs` to keep them out, which works in both modes.
+- A browser window whose address was read no longer also needs an Accessibility title. The title was required only to rule out a private window.
+- Ordinary apps skip the title pass. It existed only to find private-marker titles, and it kept an app's windows out of the video until they had been read once.
+- In the audio survey, an unread browser window that is not on screen is no longer a doubt.
+
+### What stays the same in both modes
+
+Excluded apps are left out of text, video and audio. Blocked sites are checked from the address wherever it can be read, private windows included. A browser window on screen whose address could not be read is left out of text and video and still silences system audio while that browser plays. Without the Accessibility permission, or when the window list cannot be read, system audio stays silenced: nothing could be checked at all, so that case stays closed. Redaction, the frame hold, held system audio and the surveys are unchanged.
+
+### The cost, stated plainly
+
+With the setting on, a blocked site that plays sound in a window Recall cannot read, such as one on another Space, is recorded while call mode is on. Screen text and video are not affected, because such a window is not on screen. The narrower choice was taken on purpose: an unread window that is on screen still silences audio, since there the address check usually succeeds one survey later.
+
+### What it saves at run time
+
+The title reads for ordinary apps were most of the Accessibility calls in a survey, and they caused the "window not judged yet" frame drops for those apps; both go away when the setting is on. The surveys, the frame hold and held system audio stay, because they also protect blocked sites and excluded apps and the default list has 31 blocked sites. Frame lateness is therefore unchanged. Removing the hold would need the blocked list to be empty as well, and is not part of this change.
+
+### Status
+
+`recall status` prints "Private windows: recorded" or "Private windows: left out" from `config.json`, and adds a line when the running app still has the other value because it has not been restarted. The Recall menu shows the same words, and `recall config` lists the mode.
+
 ## 2026-12-05: Per-window Accessibility records and the V-1 to V-5 review follow-ups
 
 ### One record per window instead of reading every window every survey

@@ -27,6 +27,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var loginItem: LoginItemStatus?
     public var appPath: String?
     public var menuBarItemShown: Bool?
+    public var recordsPrivateWindows: Bool?
 
     public init(
         pid: Int32,
@@ -46,7 +47,8 @@ public struct AppStatus: Codable, Equatable, Sendable {
         lifecycle: LifecycleStatus? = nil,
         loginItem: LoginItemStatus? = nil,
         appPath: String? = nil,
-        menuBarItemShown: Bool? = nil
+        menuBarItemShown: Bool? = nil,
+        recordsPrivateWindows: Bool? = nil
     ) {
         self.pid = pid
         self.version = version
@@ -66,6 +68,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
         self.loginItem = loginItem
         self.appPath = appPath
         self.menuBarItemShown = menuBarItemShown
+        self.recordsPrivateWindows = recordsPrivateWindows
     }
 
     public static let heartbeat: TimeInterval = 30

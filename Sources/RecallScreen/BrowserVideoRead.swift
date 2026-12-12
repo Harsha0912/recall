@@ -10,7 +10,7 @@ enum BrowserVideoRead: Equatable, Sendable {
         let id = window.windowID
         let titlePrivacy = reads.titlePrivacy(of: id, exclusions: exclusions)
         if exclusions.isPrivateWindow(title: window.title) || titlePrivacy == .privateWindow
-            || ScreenPrivacy.isAlwaysPrivate(bundleID: app.bundleID)
+            || ScreenPrivacy.isAlwaysPrivate(bundleID: app.bundleID, exclusions: exclusions)
         {
             self = .leftOut(.privateWindow(app: name))
             return

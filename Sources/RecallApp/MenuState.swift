@@ -34,6 +34,7 @@ struct MenuState: Equatable {
     var searchHotKey: HotKeyCombo?
     var isServerEnabled = false
     var menuBarItemShown: Bool?
+    var recordsPrivateWindows: Bool?
 
     var phase: Phase {
         if let openFailure {

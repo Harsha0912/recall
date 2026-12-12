@@ -221,3 +221,14 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
 }
+
+@Test func theMenuSaysWhetherPrivateWindowsAreRecorded() {
+    var state = MenuState()
+    #expect(!infoLines(MenuModel.entries(for: state)).contains { $0.hasPrefix("Private windows") })
+
+    state.recordsPrivateWindows = false
+    #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows: left out"))
+
+    state.recordsPrivateWindows = true
+    #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows: recorded"))
+}

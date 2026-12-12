@@ -62,7 +62,14 @@ struct StatusCommand: ParsableCommand {
             print("Switches:      \(error)")
         }
 
-        for line in AppStatusLines.lines(in: directory) {
+        let configured = try? ConfigFile.load(dataDirectory: directory).exclusions
+        if let configured {
+            print(PrivateWindowsLine.text(configured: configured.recordsPrivateWindows))
+        }
+        for line in AppStatusLines.lines(
+            in: directory,
+            configuredPrivateWindows: configured?.recordsPrivateWindows
+        ) {
             print(line)
         }
 
