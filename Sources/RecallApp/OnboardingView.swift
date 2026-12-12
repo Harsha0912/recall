@@ -81,7 +81,10 @@ struct OnboardingView: View {
             )
             Text("Pause any time: choose Pause recording in the Recall menu.")
             Text("Delete recent history: choose Delete recent in the Recall menu.")
-            Text("Delete everything: run `scripts/uninstall.sh --delete-data`.")
+            Text(
+                "Delete everything: choose Settings > Open data folder in the Recall menu, "
+                    + "quit Recall, then move that folder to the Trash."
+            )
         }
         .font(.callout)
         .fixedSize(horizontal: false, vertical: true)

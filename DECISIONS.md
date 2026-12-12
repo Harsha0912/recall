@@ -2182,3 +2182,7 @@ Coming back to work after a break, the first question is usually "what was I doi
 ## 2026-12-12: The welcome window wraps its text and names its buttons for VoiceOver
 
 On a real Mac the welcome window cut the permission descriptions, the Quit & Reopen note and the Connect to Claude line short with "…", because SwiftUI gave each row one line beside its button. The rows and the window now take their full height (`fixedSize(horizontal: false, vertical: true)`), so every sentence wraps. VoiceOver read three identical "Allow…" buttons and unlabeled circles; each button now says which permission it is for, and each circle says "Allowed" or "Not allowed yet".
+
+## 2026-12-12: The welcome window says how to delete everything without Terminal
+
+The privacy box told people to run `scripts/uninstall.sh --delete-data`, a script in the source folder that someone who downloaded Recall.app never sees. It now says to open the data folder from the menu, quit Recall and move the folder to the Trash. Everything Recall recorded is in that folder, so this deletes all of it; Recall starts with an empty history next time. The uninstall script still exists for removing the app and its Keychain keys too.
