@@ -28,19 +28,35 @@ export function renderResults(container, results, onOpen) {
   container.replaceChildren(...newestFirst.map((dayStart) =>
     el("section", { class: "day" }, [
       el("h3", { text: formatDay(new Date(dayStart)) }),
-      el("ul", { class: "result-list" },
-        days.get(dayStart).map((result) => resultItem(result, onOpen))),
+      ...[...groupBy(days.get(dayStart)).values()].map((group) =>
+        el("section", { class: "app-group" }, [
+          el("h4", { text: whoOf(group[0]) }),
+          el("ul", { class: "result-list" }, group.map((result) => resultItem(result, onOpen))),
+        ])),
     ])));
+}
+
+function groupBy(results) {
+  const groups = new Map();
+  for (const item of results) {
+    const name = `${item.kind} ${whoOf(item)}`;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
+  }
+  return groups;
+}
+
+function whoOf(result) {
+  return result.kind === "audio" ? (result.speaker ?? "Unknown speaker") : (result.app ?? "Unknown app");
 }
 
 export function resultItem(result, onOpen) {
   const time = new Date(result.startedAt);
-  const who = result.kind === "audio" ? (result.speaker ?? "Unknown speaker") : result.app;
   const button = el("button", { type: "button", class: "result", onclick: () => onOpen(result, button) }, [
     el("span", { class: "result-meta" }, [
       el("time", { datetime: result.startedAt, text: formatTime(time) }),
       el("span", { class: `badge ${result.kind}`, text: result.kind === "audio" ? "Audio" : "Screen" }),
-      el("span", { class: "who", text: who ?? "" }),
+      el("span", { class: "who", text: whoOf(result) }),
     ]),
     result.windowTitle ? el("span", { class: "title", text: result.windowTitle }) : null,
     el("span", { class: "snippet" }, snippetNodes(result.snippet)),

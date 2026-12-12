@@ -181,6 +181,22 @@ main {
   margin: 1.25rem 0 0.5rem;
 }
 
+.app-group h4 {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 0.75rem 0 0.35rem;
+}
+
+.app-group .who {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .recent h3 {
   font-size: 0.95rem;
   color: var(--muted);
