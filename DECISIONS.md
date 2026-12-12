@@ -1,8 +1,8 @@
 # Decisions
 
-This file is the archive of decisions made up to 2026-12-12. New decisions go in [`docs/decisions/`](docs/decisions/), one file each; that folder's README says how. Read this file for the history, but do not add to it.
+This file is the archive of decisions written before 2026-12-12, when the project moved to one file per decision. New decisions go in [`docs/decisions/`](docs/decisions/); that folder's README says how. Read this file for the history, but do not add to it.
 
-The entries below are in the order they were written, oldest first. When a decision changed, a later entry points back at the earlier one.
+The entries are roughly in the order they were written, but not strictly: some were inserted in the middle. Search by heading or date. When a decision changed, a later entry names the earlier one.
 
 ## 2026-11-28: Build fresh in Swift instead of forking Screenpipe
 
