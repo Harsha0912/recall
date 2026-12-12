@@ -104,3 +104,24 @@ private func scratchDatabase() throws -> RecallDatabase {
     #expect(json.contains("\"start\" : \"1970-01-01T00:00:00Z\""))
     #expect(try TranscriptFormatter.json([TranscriptRecord]()) == "[]")
 }
+
+@Test func transcriptTextCannotSendEscapeCodesToTheTerminal() {
+    let start = Date(timeIntervalSince1970: 0)
+    let record = TranscriptRecord(
+        stream: .mic,
+        startedAt: start,
+        endedAt: start.addingTimeInterval(1),
+        speaker: "Ann\u{1B}]0;owned\u{07}",
+        text: "hello\u{1B}[2Jthere"
+    )
+
+    let printed = [
+        TranscriptFormatter.text([record]),
+        TranscriptFormatter.fileText([record], fileStart: start),
+        TranscriptFormatter.text([TranscriptHit(record: record, snippet: "x\u{1B}[31my")]),
+    ]
+
+    for output in printed {
+        #expect(!output.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x07 })
+    }
+}

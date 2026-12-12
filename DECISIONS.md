@@ -2307,3 +2307,7 @@ The day recap listed each window with its first and last sighting, "13:07 to 13:
 ## 2026-12-12: The subsystem line follows pause and resume
 
 The lifecycle coordinator worked out the "Subsystems" line in `recall status` only on lifecycle events (start, sleep, wake, lock) and read pause from control.json at that moment. A pause or resume between those events left the line stale. In anjali's end-to-end test the app started paused, `recall resume` started recording, and the line kept saying "paused" for the whole run. The app now calls `LifecycleCoordinator.controlChanged()` whenever control.json changes, which works the line out again from the current switches.
+
+## 2026-12-12: Transcript output is cleaned like search output
+
+`recall transcript`, `recall transcript --search` and `recall transcribe` printed speaker labels, transcript text and snippets as stored. PR 218 made `recall search` pass captured text through `TerminalText.clean`. Transcripts now get the same treatment, so a speaker label or transcript text with an escape sequence (for example from a renamed speaker or an imported file) cannot clear the screen or retitle the terminal. JSON output is unchanged because JSON escapes control characters itself.
