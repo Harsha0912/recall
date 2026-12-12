@@ -46,7 +46,6 @@ struct OnboardingView: View {
                 Spacer()
                 Button("Skip for now", action: onSkip)
                 Button("Start recording", action: onFinish)
-                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)

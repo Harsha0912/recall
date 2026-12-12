@@ -8,6 +8,7 @@ extension AppDelegate {
     }
 
     func openSearchPage() {
+        guard controller.state.isDatabaseOpen else { return }
         if !controller.state.isServerEnabled {
             toggleLocalServer()
         }
