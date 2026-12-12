@@ -38,6 +38,23 @@ private let toolCall =
     #expect(afterConnect == ClaudeStatus(client: "claude-code", connectedAt: connected))
     #expect(afterCall.lastCallAt == connected.addingTimeInterval(90))
     #expect(afterCall.client == "claude-code")
+    let tally = try #require(afterCall.receipt?.tools["get_current_context"])
+    #expect(tally.calls == 1)
+    #expect(tally.bytes > 0)
+}
+
+@Test func twoServersAddToOneReceiptAndReconnectingKeepsIt() async throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let desktop = MCPServer(nothingRecordedIn: folder, activity: MCPActivity(dataDirectory: folder))
+    let code = MCPServer(nothingRecordedIn: folder, activity: MCPActivity(dataDirectory: folder))
+
+    await send(desktop, toolCall)
+    await send(code, toolCall)
+    await send(desktop, initialize)
+
+    let status = try #require(try ClaudeStatusFile.read(in: folder))
+    #expect(status.receipt?.calls == 2)
 }
 
 @Test func aToolCallBeforeInitializeStillCounts() async throws {
