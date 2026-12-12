@@ -232,8 +232,8 @@ private func header(_ minutes: Int) -> String {
             times in \(utc.identifier):
             09:00 to 09:40: swift tests
             Researching in the last 3 days, top topics first:
-            "swift actors": 2 searches, last Fri Nov 28
-            "kayak paddle": 1 search, last Fri Nov 28
+            - swift actors: 2 searches, last Fri Nov 28
+            - kayak paddle: 1 search, last Fri Nov 28
             \(header(30))
             09:55 Xcode: Main.swift
             """
@@ -295,7 +295,15 @@ private func header(_ minutes: Int) -> String {
     let lines = note.split(separator: "\n").map(String.init)
     #expect(lines.first?.contains("the last day with activity") == true)
     let researching = try #require(lines.firstIndex { $0.hasPrefix("Researching") })
-    #expect(lines[researching + 1].hasPrefix("\"swift actors\": 2 searches"))
-    #expect(lines[researching + 2].hasPrefix("\"kayak paddle\": 1 search"))
+    #expect(lines[researching + 1].hasPrefix("- swift actors: 2 searches"))
+    #expect(lines[researching + 2].hasPrefix("- kayak paddle: 1 search"))
     #expect(lines.last == "Nothing was recorded in the last 30 minutes.")
+}
+
+@Test func researchingLabelsStayUnderTheirByteLimit() {
+    let label = RecallQueries.shortLabel(String(repeating: "😀", count: 80))
+
+    #expect(label.hasSuffix("…"))
+    #expect(label.dropLast().utf8.count <= RecallQueries.readingLabelBytes)
+    #expect(RecallQueries.shortLabel("swift actors") == "swift actors")
 }

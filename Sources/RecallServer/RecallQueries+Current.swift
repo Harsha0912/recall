@@ -11,6 +11,7 @@ extension RecallQueries {
     static let readingDays = 3
     static let readingLimit = 3
     static let readingSearchLimit = 500
+    static let readingLabelBytes = 60
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
@@ -20,7 +21,7 @@ extension RecallQueries {
     public func currentContext(minutes: Int, until: Date = Date()) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
         let sessionStart = until.addingTimeInterval(TimeInterval(-3_600 * Self.sessionHours))
-        let readingStart = until.addingTimeInterval(-Double(Self.readingDays) * 86_400)
+        let readingStart = until.addingTimeInterval(TimeInterval(-86_400 * Self.readingDays))
         let recentSearches = try searches(
             from: readingStart,
             to: until,
@@ -142,10 +143,21 @@ extension RecallQueries {
         let day = dayFormatter(timeZone)
         let lines = clusters.map { cluster in
             let times = cluster.count == 1 ? "1 search" : "\(cluster.count) searches"
-            return "\"\(DayRecap.oneLine(cluster.label))\": \(times), last "
+            return "- \(shortLabel(cluster.label)): \(times), last "
                 + day.string(from: cluster.lastSearched)
         }
         return ["Researching in the last \(readingDays) days, top topics first:"] + lines
+    }
+
+    static func shortLabel(_ label: String) -> String {
+        var short = String.UnicodeScalarView()
+        for scalar in DayRecap.oneLine(label).unicodeScalars {
+            guard String(short).utf8.count + scalar.utf8.count <= readingLabelBytes else {
+                return String(short) + "…"
+            }
+            short.append(scalar)
+        }
+        return String(short)
     }
 
     private static func dayFormatter(_ timeZone: TimeZone) -> DateFormatter {
