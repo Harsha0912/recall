@@ -11,6 +11,7 @@ public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
     case copyFailed = "copy failed"
     case savingBehind = "saving fell behind"
     case frontWindow = "private window in front"
+    case away = "screen locked or asleep"
 
     public static func < (lhs: FrameDrop, rhs: FrameDrop) -> Bool {
         allCases.firstIndex(of: lhs) ?? 0 < allCases.firstIndex(of: rhs) ?? 0

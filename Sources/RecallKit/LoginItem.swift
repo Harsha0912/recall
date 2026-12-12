@@ -1,6 +1,6 @@
 import Foundation
 
-public enum LoginItemStatus: String, Sendable, Equatable {
+public enum LoginItemStatus: String, Codable, Sendable, Equatable {
     case enabled
     case disabled
     case requiresApproval = "requires-approval"
@@ -56,5 +56,36 @@ public struct LoginItem: Sendable {
         case .notFound:
             "macOS cannot find Recall.app for this program. Run the recall inside Recall.app."
         }
+    }
+}
+
+public enum LoginItemReport {
+    public static func lines(
+        status: LoginItemStatus,
+        thisCopy: String?,
+        runningCopy: String?
+    ) -> [String] {
+        var lines = ["\(status.rawValue): \(LoginItem.describe(status))"]
+        if let thisCopy {
+            lines.append("This copy:     \(thisCopy)")
+        }
+        if let runningCopy {
+            lines.append("Running copy:  \(runningCopy)")
+            if let thisCopy, standardized(thisCopy) != standardized(runningCopy) {
+                lines.append(
+                    "Warning: the running Recall.app is a different copy. Start at login opens "
+                        + "the copy that registered it; run login-item from the copy you keep."
+                )
+            }
+        }
+        return lines
+    }
+
+    public static func appBundlePath(of bundle: Bundle = .main) -> String? {
+        bundle.bundleURL.pathExtension == "app" ? bundle.bundleURL.path : nil
+    }
+
+    private static func standardized(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 }

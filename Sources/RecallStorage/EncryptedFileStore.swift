@@ -129,6 +129,7 @@ public struct EncryptedFileStore: Sendable {
                 current = following
                 index += 1
             }
+            try output.synchronize()
         } catch {
             try? FileManager.default.removeItem(at: partialURL)
             throw error
