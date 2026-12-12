@@ -2364,6 +2364,10 @@ In the Mac e2e run, Claude asked "what have I been working on?" and called get_r
 
 `ReadingRanker` was merged but never called. `get_current_context` and `recall context` now list up to 3 search topics from the last 3 days, ranked by `ReadingRanker` (recency-weighted count, similar queries joined), each with its search count and last day, the label cut to 60 bytes so the block stays under about 400 bytes. The searches are read with `searches(repeats: true)`, so the same query on two result pages counts twice. The block sits between the sessions and the recent lines, so the 2 KB cap still trims recent lines first. When the last 4 hours have no sessions, the note shows the sessions of the last day with activity (found from the newest moment before the 4-hour window, read from the start of that day), so a Monday-morning call still says what Friday was about. Everything runs only when the tool is called and nothing new is written to disk.
 
+## 2026-12-12: A search is listed once, when it first appears
+
+On the Mac run, get_current_context listed searches from earlier in the day as new at 16:22, because an old results tab was looked at again. A search's time is the last time its results page was seen, so any revisit made it look fresh. The note now leaves out a search of the last 30 minutes when the same query was already seen in the 3 days before, the span the Researching block reads. A real repeat search of the same words is left out too; it still counts in the Researching block.
+
 ## 2026-12-12: A shorter day recap for get_digest
 
 On the Mac run, "what have I been working on?" took three calls and 1,531 tokens, and get_digest for today was 1,039 of them (2,110 bytes). The recap now lists the 8 windows with the most time on screen, not 12, and each line gives only the minutes on screen. The first-to-last-seen span is gone from window lines: the section is already ranked by time on screen, and that span misled when a tab was glanced at in the morning and again in the evening. The Apps section still gives each app's first and last time, so the day's shape is kept.
