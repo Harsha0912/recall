@@ -447,6 +447,8 @@ The page has one search box and these filters:
 - When: any time, the last hour, today, yesterday, the last 7 days, or a custom from and to.
 - Kind (screen, audio or both), app, and speaker. The app and speaker lists hold what Recall has seen.
 
+Before you search, the page lists the web searches Recall saw in the last day. Click one to search your history for it. Press `/` outside a text field or list to jump to the search box.
+
 Results come grouped by day. Each shows the time, the app or speaker, the window title and page address when there is one, and a few words with the match marked. Use the up and down arrows to move between results and Enter to open one.
 
 An open result shows:
@@ -615,7 +617,6 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - A display plugged in after recording started is recorded only after the next pause and resume, or a restart.
 - `recall delete` cannot be sure the app dropped what it holds in memory if the app does not answer within 3 seconds. "Delete recent history" says what to do then.
 - Speaker names can change for up to 10 minutes after the words were said, when the slower offline pass labels the stretch again (heavy tier only), and they start over when the app restarts. "Speaker 2" today and "Speaker 2" tomorrow are not the same person.
-- `recall transcribe --pending` does not read `config.json`. It uses its own `--tier` and `--multilingual` flags, which default to `auto` and off. If you set `audio.multilingual` or `transcriptionTier` in `config.json`, pass the matching flags when you catch up from a terminal.
 - The light tier has not been measured on the 8 GB M2 Air it is meant for. Every number here comes from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off.
 - The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
 - Delete removes the words from the database files, not from your disk's history. After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rebuilds both search indexes so the words leave them, and empties the WAL file. A test decrypts every page of `recall.db` and `recall.db-wal` and finds nothing. What Recall cannot reach: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of `~/Recall`. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude `~/Recall` from Time Machine.
