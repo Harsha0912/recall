@@ -1,18 +1,24 @@
 import Foundation
 import RecallCore
 
-struct ClaudeSetup: Equatable {
-    var recall: URL
-    var dataDirectory: URL
+public struct ClaudeSetup: Equatable, Sendable {
+    public var recall: URL
+    public var dataDirectory: URL
 
-    static func forThisApp(dataDirectory: URL) -> ClaudeSetup {
-        ClaudeSetup(
-            recall: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall"),
-            dataDirectory: dataDirectory
-        )
+    public init(recall: URL, dataDirectory: URL) {
+        self.recall = recall
+        self.dataDirectory = dataDirectory
     }
 
-    var command: String {
+    public var arguments: [String] {
+        var arguments = ["mcp", "add", "--scope", "user", "recall"]
+        if let folder = customFolder {
+            arguments += ["-e", "RECALL_DATA_DIR=" + folder]
+        }
+        return arguments + ["--", recall.path, "mcp"]
+    }
+
+    public var command: String {
         var parts = ["claude mcp add --scope user recall"]
         if let folder = customFolder {
             parts.append("-e \(Self.quoted("RECALL_DATA_DIR=" + folder))")

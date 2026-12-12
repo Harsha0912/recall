@@ -81,7 +81,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Copy Setup Command" in the Connect to Claude row copies the `claude mcp add` command and shows it in the window, ready to paste into Terminal. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Copy Setup Command" in the Connect to Claude row copies the `claude mcp add` command and shows it in the window, ready to paste into Terminal. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -209,7 +209,7 @@ recall status                                                # data folder, mome
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
 
-`recall context` prints a short note (under 1 KB) of the windows and web searches from the last 30 minutes, newest first, with no screen text: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day.
+`recall context` prints a short note (under 2 KB, about 500 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day.
 
 `recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
 
@@ -440,11 +440,15 @@ Requests from web pages are refused, except from the search page this server ser
 
 The MCP server has six tools: `search`, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
 
+It also offers one prompt, `standup`, which hands the assistant the recap of one day (yesterday by default, or a `date` like 2026-11-28) and asks it to draft a standup update: what you did, what is next, and what is blocking you. In Claude Code it shows up as the slash command `/mcp__recall__standup`.
+
 Claude Code:
 
 ```sh
 claude mcp add --scope user recall -- ~/Applications/Recall.app/Contents/MacOS/recall mcp
 ```
+
+`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
 
 Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`, with your user name in the path. Restart Claude Desktop afterwards.
 
@@ -458,6 +462,8 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
   }
 }
 ```
+
+To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". `recall mcp` keeps these three values, and nothing else, in `claude-status.json` in the data folder.
 
 With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 

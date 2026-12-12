@@ -19,6 +19,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private var model: OnboardingModel?
     var onOpenSearch: () -> Void = {}
     var searchShortcut: () -> HotKeyCombo? = { nil }
+    var latestSeen: @MainActor () async -> String? = { nil }
     var menuBarItemShown: () -> Bool? = { nil }
 
     init(dataDirectory: URL) {
@@ -84,6 +85,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
         let done = OnboardingDoneView(
             shortcut: searchShortcut()?.symbols,
+            latestSeen: latestSeen,
             onSearch: { [weak self, weak window] in
                 self?.onOpenSearch()
                 window?.performClose(nil)

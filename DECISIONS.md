@@ -2176,6 +2176,10 @@ Nothing here changes what is recorded or silenced. The lines hold durations and 
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
 
+## 2026-12-12: `recall search` cleans captured text again
+
+`recall search` moved from `SearchResultFormatter` to `SearchItemFormatter` when audio joined the results, but only the old formatter called `TerminalText.clean`, and its tests kept passing against code the CLI no longer used. `SearchItemFormatter` now cleans the app name, window title, address, speaker and snippet the way the terminal text entry above describes, the old formatter is gone, and the tests check the formatter the CLI prints with.
+
 ## 2026-12-12: CI builds the app bundle only on main and starts from a saved build folder
 
 On 2026-12-12 twenty-five pull requests were open and GitHub ran about five macOS jobs at a time, so a pull request waited far longer than its nine and a half minutes of work. Three changes cut the work per run and the number of runs.
@@ -2214,7 +2218,6 @@ The CLI reaches the app the way pause and call mode do: it writes a request with
 ## 2026-12-12: Return cancels a delete
 
 The "Delete the last N minutes?" alert made Delete the first button, so Return deleted, and the button looked like any other. On a real Mac that is one stray key away from losing history that cannot be brought back. Cancel is now the first button, so Return cancels, and Delete is marked destructive so macOS draws it in red. Deleting takes a click on Delete.
-
 ## 2026-12-12: A shortcut opens the search page from any app
 
 Searching your history is the thing Recall is for, but it took a trip to the menu bar. Control-Option-Command-F ("find") now opens the search page from any app, next to the pause (R) and Call mode (C) shortcuts, so all three share one easy-to-remember chord and none is likely to clash with an app's own. It runs the same action as the menu item, so it also turns on the local server when it is off, and does nothing while the database is not open, when the menu item is greyed out. It is set as `hotKeys.search` in `config.json`, and `""` turns it off. The three shortcuts must all differ, and the error names the later one, as before.
@@ -2242,6 +2245,38 @@ The privacy box told people to run `scripts/uninstall.sh --delete-data`, a scrip
 ## 2026-12-12: The welcome window copies the Claude command in place
 
 On a real Mac, "Connect to Claude…" in the welcome window seemed to do nothing. It opened a separate alert with the command, and from a SwiftUI button in an accessory app's window that alert can come up behind the window or not take focus, so a person sees no change. The button now copies the command at once and shows it in the row, with "Copied. Paste it into Terminal and press Return." There is no second window to lose, and the person can read what they are about to run. The menu item keeps its alert, which opens from the menu where nothing covers it.
+
+## 2026-12-12: The welcome window shows what Recall just saw
+
+The "Recall is recording" page said Recall was working, but a new person had to take that on trust. While the page is open, it now asks every 2 seconds for the newest window seen in the last minute and shows it, for example "Recall just saw Safari: Pricing – Wispr Flow". Switching to another app and back shows the line change, which is the quickest proof that recording works and what it keeps. Until then it asks the person to switch to another app and come back, because Recall's own window is the one in front. It reads the 5 newest moments of the last minute off the main thread, with a query bounded on the timestamp index so it stays cheap on a large history, skips moments from Recall's own bundle, shows the title as stored (already redacted), and stops when the page closes.
+
+## 2026-12-12: A pure ranker for what you've been reading
+
+The first step of "What you've been reading" is `ReadingRanker` in RecallKit, with nothing wired to the server, MCP or menu yet. It takes the raw web searches as (query, date) pairs, because the existing web search list drops repeats and repeats are the signal. Each query becomes a set of words: lowercased, split on anything that is not a letter or digit, small English stopwords and one-letter words dropped, and a tiny suffix stemmer applied ("running shoes" and "run shoe" both become run, shoe). Queries whose word sets have a Jaccard similarity of at least 0.5 are joined with union-find. A cluster scores the sum of 0.5^(age in days / 3) over its searches, so a search loses half its weight every 3 days and something searched once yesterday can beat something searched three times last week. Each cluster carries its most searched query as the label (newest wins a tie, then alphabetical), its distinct queries newest first, a count, the last search time and the score; clusters sort by score, then newest, then label, so the order never depends on input order. The name avoids "Topics" because Claude's own memory uses that word. Pages opened after a search and dwell time from the idea list are left for a later step.
+
+## 2026-12-12: A zero "important usage" free-space reading falls back to plain free space
+
+macOS sometimes reports 0 bytes for `volumeAvailableCapacityForImportantUsage` while the disk has room (seen on the CI runner: "needs about 0 MB free and the disk has 0 MB"). That made the pre-upgrade backup refuse to run and failed the upgrade tests at random. A reading of 0 now falls back to `volumeAvailableCapacity`. A disk that is really full still fails, either here or when the copy itself fails.
+
+## 2026-12-12: The CLI's search-page link request uses the default timeout
+
+`SearchPageLink.request` had a 5 second timeout. A refused connection fails at once whatever the timeout is, so the 5 seconds only ever fired when the server had accepted the request and was slow to answer. Then it reported "Nothing answers", which was wrong. In CI, where about 1,300 tests run at once and simple tests take up to 50 seconds, the server's handler sometimes waited longer than 5 seconds for a thread, and `theCLILinkComesFromTheRunningServer` failed at random. Every other server test uses URLSession's default 60 seconds, and so does this request now. The server's own 120 second handler deadline still bounds a stuck request.
+
+## 2026-12-12: `recall mcp` keeps who connected in its own status file
+
+`recall status --claude` answers "did connecting Claude work?". `recall mcp` saves the client name from `initialize` (`clientInfo.name`, control characters removed, at most 80 characters), the time it connected and the time of its last tool call in `claude-status.json`. It is not in `app-status.json` because Recall.app rewrites that file every 30 seconds from its own memory and would drop fields written by another process. Only the stdio server records; the HTTP `/mcp` route passes no activity, so its clients are not counted yet. When several assistants run `recall mcp`, the last one to connect or call wins, which is enough to answer "did it work". The per-call log of the "What Claude saw" idea comes in a later PR.
+
+## 2026-12-12: `recall connect` runs `claude mcp add` itself
+
+Connecting Claude was a copy-and-paste step. `recall connect` finds `claude` on PATH and runs `claude mcp add` with the same arguments the app's Connect to Claude command shows, so `ClaudeSetup` moved from RecallApp to RecallKit and gained `arguments`. It runs `claude` directly with an argument list, not through a shell, so folder names with quotes or spaces need no escaping. It registers the `recall` next to the running binary, with symlinks resolved. Inside Recall.app `Bundle.main.executableURL` is the app's own `RecallApp`, not `recall`, so it takes that folder and appends `recall`; the install.sh link then registers the signed copy inside Recall.app. It warns when that copy is not inside an app. It does not remove an existing `recall` entry; if `claude mcp add` fails it says how to remove it. The .mcpb bundle waits for a check on a Mac that a bundle can start the signed `recall` without a Keychain prompt.
+
+## 2026-12-12: A `standup` MCP prompt built from the day recap
+
+The MCP server now offers prompts (`prompts/list`, `prompts/get`) with one prompt, `standup`. It takes an optional `date` (default: yesterday in the user's time zone), reads the same text `get_digest` returns for that day (the written digest if there is one, otherwise the recap of apps, windows and searches with no screen text), and puts it after a short ask: draft what I did, what is next, and blockers, and ask rather than guess. It reuses `digest`, so it has the same date checks and the same size. The idea list also had a nightly encrypted digest; that is a separate change and needs a schema decision, so it is not here.
+
+## 2026-12-12: The current-context note is 2 KB, says what it left out, and skips noise
+
+In anjali's end-to-end test, `get_current_context` claimed "Last 30 minutes" but its 1 KB cap ended the note 8 minutes after recording started, without saying anything was cut. Some lines were also wasted: "SecurityAgent: Untitled", "ChatGPT: (untitled)", and a Google results page listed next to the search line for the same query. The cap is now 2,048 bytes (about 500 tokens, a quarter of the 2,000-token budget for the whole test). When older lines do not fit, a last line says how many were left out and which tools list them, and that line counts toward the cap. Windows titled "", "Untitled" or "(untitled)" are skipped. A page is skipped when its address is a search address, its host is a search's site and its title contains that search's query, since the search line already says it.
 
 ## 2026-12-12: The search page says when Recall is paused
 

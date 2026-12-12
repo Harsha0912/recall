@@ -171,9 +171,13 @@ public struct DatabaseUpgrade: Sendable {
 
     public static func availableBytes(in directory: URL) -> Int64? {
         let values = try? directory.resourceValues(forKeys: [
-            .volumeAvailableCapacityForImportantUsageKey
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
         ])
-        return values?.volumeAvailableCapacityForImportantUsage
+        if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 {
+            return important
+        }
+        return values?.volumeAvailableCapacity.map(Int64.init)
     }
 
     static func reportWaiting(in directory: URL) {
