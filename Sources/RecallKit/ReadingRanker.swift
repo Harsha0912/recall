@@ -24,7 +24,9 @@ public enum ReadingRanker {
 
     private static let sibilantEndings = ["ss", "x", "z", "ch", "sh"]
     private static let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
-    private static let undoubleExceptions: Set<Character> = ["a", "e", "i", "o", "u", "l", "s", "z"]
+    private static let undoubleExceptions: Set<Character> = [
+        "a", "e", "i", "o", "u", "l", "s", "z",
+    ]
 
     public static func rank(
         _ searches: [(query: String, date: Date)],
