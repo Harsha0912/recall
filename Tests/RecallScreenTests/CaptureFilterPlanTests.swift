@@ -236,3 +236,18 @@ private let windows = [
     )
     #expect(plan.exceptedWindowIDs.isDisjoint(with: [101]))
 }
+
+@Test func aPasswordPromptAndItsHelperAreLeftOutOfTheVideoWithAnEmptyList() {
+    let prompt = [
+        ScreenApp(processID: 10, bundleID: "com.apple.Notes"),
+        ScreenApp(processID: 20, bundleID: "com.apple.SecurityAgent"),
+        ScreenApp(processID: 21, bundleID: "com.apple.helper", parentProcessID: 20),
+    ]
+    let plan = CaptureFilterPlan.make(
+        apps: prompt,
+        windows: [],
+        exclusions: ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: []),
+        ownProcessID: 13
+    )
+    #expect(plan.includedProcessIDs == [10])
+}
