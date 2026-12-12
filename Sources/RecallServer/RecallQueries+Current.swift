@@ -28,9 +28,11 @@ extension RecallQueries {
         timeZone: TimeZone
     ) -> String {
         let pages = visits.filter { visit in
-            !isUntitled(visit.windowTitle) && !isResultsPage(visit, of: searches)
+            !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
+                && !isResultsPage(visit, of: searches)
         }.map { visit -> (at: Date, line: String) in
-            var line = "\(DayRecap.oneLine(visit.app)): \(DayRecap.oneLine(visit.windowTitle))"
+            let title = DayRecap.title(visit.windowTitle, app: visit.app)
+            var line = "\(DayRecap.oneLine(visit.app)): \(DayRecap.oneLine(title))"
             if let host = host(of: visit), !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"
             }

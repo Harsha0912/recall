@@ -1,6 +1,8 @@
 # Decisions
 
-A dated log of choices someone might later ask "why?" about. Newest entries go at the bottom. When a decision changes, add a new entry that points back at the old one instead of editing it.
+This file is the archive of decisions written before 2026-12-12, when the project moved to one file per decision. New decisions go in [`docs/decisions/`](docs/decisions/); that folder's README says how. Read this file for the history, but do not add to it.
+
+The entries are roughly in the order they were written, but not strictly: some were inserted in the middle. Search by heading or date. When a decision changed, a later entry names the earlier one.
 
 ## 2026-11-28: Build fresh in Swift instead of forking Screenpipe
 
@@ -2294,6 +2296,18 @@ People opened the search page while Recall was paused and saw an empty page with
 
 The command sat at the end of the alert's message in the proportional system font, wrapped mid-path and hard to read or check. It now sits under the message in a small monospaced label that wraps at 320 points and can be selected, so a person can read it, select part of it, or press Copy Command as before. The command moved out of the message into this field; the buttons are unchanged.
 
+## 2026-12-12: Window titles drop the browser's own name before Claude sees them
+
+Chrome titles its windows "<page> - Google Chrome - <profile name>". In anjali's second end-to-end run that put a blank tab through the untitled filter as "Untitled - Google Chrome - Anjali", and every Chrome line in the context note and the day recap carried the same suffix. `DayRecap.title(_:app:)` now cuts a title at the last " - <app name>", so "Write-Ahead Logging - Google Chrome - Anjali" becomes "Write-Ahead Logging". It is used before the untitled check and for display in the current-context note and the recap's window list. Titles without that suffix are unchanged. The stored title is not changed, so search still matches the profile name if someone types it.
+
+## 2026-12-12: Recap window lines say how long the window was on screen
+
+The day recap listed each window with its first and last sighting, "13:07 to 13:23". In anjali's end-to-end test, Claude read that line for a page opened twice, 16 minutes apart, as one 16-minute visit. Each window line now also gives the dwell estimate that already ranks the list, "13:07 to 13:23 (about 3 min on screen)", rounded to minutes, or "under a minute on screen".
+
 ## 2026-12-12: The subsystem line follows pause and resume
 
 The lifecycle coordinator worked out the "Subsystems" line in `recall status` only on lifecycle events (start, sleep, wake, lock) and read pause from control.json at that moment. A pause or resume between those events left the line stale. In anjali's end-to-end test the app started paused, `recall resume` started recording, and the line kept saying "paused" for the whole run. The app now calls `LifecycleCoordinator.controlChanged()` whenever control.json changes, which works the line out again from the current switches.
+
+## 2026-12-12: Transcript output is cleaned like search output
+
+`recall transcript`, `recall transcript --search` and `recall transcribe` printed speaker labels, transcript text and snippets as stored. PR 218 made `recall search` pass captured text through `TerminalText.clean`. Transcripts now get the same treatment, so a speaker label or transcript text with an escape sequence (for example from a renamed speaker or an imported file) cannot clear the screen or retitle the terminal. JSON output is unchanged because JSON escapes control characters itself.

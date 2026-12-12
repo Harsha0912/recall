@@ -9,8 +9,9 @@ public enum TranscriptFormatter {
         let formatter = dateFormatter(timeZone, format: SinceParser.displayFormat)
         return records.map { record in
             let time = formatter.string(from: record.startedAt)
-            let speaker = record.speaker ?? "Unknown speaker"
-            return "\(time)  \(speaker) (\(record.stream.rawValue))  \(record.text)"
+            let speaker = TerminalText.clean(record.speaker ?? "Unknown speaker")
+            let text = TerminalText.clean(record.text)
+            return "\(time)  \(speaker) (\(record.stream.rawValue))  \(text)"
         }
         .joined(separator: "\n")
     }
@@ -20,8 +21,8 @@ public enum TranscriptFormatter {
         return records.map { record in
             let start = offset(record.startedAt.timeIntervalSince(fileStart))
             let end = offset(record.endedAt.timeIntervalSince(fileStart))
-            let speaker = record.speaker ?? "Unknown speaker"
-            return "[\(start) - \(end)] \(speaker): \(record.text)"
+            let speaker = TerminalText.clean(record.speaker ?? "Unknown speaker")
+            return "[\(start) - \(end)] \(speaker): \(TerminalText.clean(record.text))"
         }
         .joined(separator: "\n")
     }
@@ -31,8 +32,9 @@ public enum TranscriptFormatter {
         let formatter = dateFormatter(timeZone, format: SinceParser.displayFormat)
         return hits.map { hit in
             let time = formatter.string(from: hit.record.startedAt)
-            let speaker = hit.record.speaker ?? "Unknown speaker"
-            return "\(time)  \(speaker) (\(hit.record.stream.rawValue))\n  \(hit.snippet)"
+            let speaker = TerminalText.clean(hit.record.speaker ?? "Unknown speaker")
+            let snippet = TerminalText.clean(hit.snippet)
+            return "\(time)  \(speaker) (\(hit.record.stream.rawValue))\n  \(snippet)"
         }
         .joined(separator: "\n\n")
     }
