@@ -2311,3 +2311,7 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: Transcript output is cleaned like search output
 
 `recall transcript`, `recall transcript --search` and `recall transcribe` printed speaker labels, transcript text and snippets as stored. PR 218 made `recall search` pass captured text through `TerminalText.clean`. Transcripts now get the same treatment, so a speaker label or transcript text with an escape sequence (for example from a renamed speaker or an imported file) cannot clear the screen or retitle the terminal. JSON output is unchanged because JSON escapes control characters itself.
+
+## 2026-12-12: `recall status --tables` shows where database bytes go
+
+Text and search data grow about 44 MB a day on a real Mac, and nothing says which table it lands in. The database is encrypted, so the only way to look is through `recall`, which has the Keychain key. The flag prints bytes per table and index from `dbstat`, row counts, text block characters, and moments per app over the last 24 hours. It prints no saved text, titles or addresses.
