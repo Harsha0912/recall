@@ -1944,3 +1944,7 @@ An empty page with only "Type a word" gave people nothing to start from. The top
 ## 2026-12-12: Rare menu items go in submenus
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
+
+## 2026-12-12: The welcome window says how to delete everything without Terminal
+
+The privacy box told people to run `scripts/uninstall.sh --delete-data`, a script in the source folder that someone who downloaded Recall.app never sees. It now says to open the data folder from the menu, quit Recall and move the folder to the Trash. Everything Recall recorded is in that folder, so this deletes all of it; Recall starts with an empty history next time. The uninstall script still exists for removing the app and its Keychain keys too.
