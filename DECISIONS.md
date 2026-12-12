@@ -2315,3 +2315,7 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: Screen text and transcripts are kept 90 days
 
 Text was the only data that never expired. On a real Mac it grew about 44 MB a day, so about 16 GB a year. anjali chose 90 days, which caps it near 4 GB at that rate. The retention job deletes moments and transcripts that started more than `storage.textRetentionDays` (default 90) days ago, then optimizes the search index so the space is reused. The setting allows 1 to 3,650 days, like the audio and video settings.
+
+## 2026-12-12: Frames stop when the front app has no bundle ID
+
+The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.
