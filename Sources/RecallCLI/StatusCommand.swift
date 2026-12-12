@@ -13,9 +13,16 @@ struct StatusCommand: ParsableCommand {
 
     @OptionGroup var data: DataOptions
 
+    @Flag(help: "Show only which assistant last connected to `recall mcp` and when it asked.")
+    var claude = false
+
     func run() throws {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
+        if claude {
+            print(ClaudeStatusLine.text(for: try ClaudeStatusFile.read(in: directory)))
+            return
+        }
 
         if let upgrade = DatabaseUpgrade.running(in: directory) {
             print("Database:      \(upgrade.line). Recall starts recording when it finishes.")
