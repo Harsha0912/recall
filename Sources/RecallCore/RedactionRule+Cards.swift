@@ -65,8 +65,11 @@ enum CardNumberFinder {
             }
             let coversWholeRun = start == 0 && end >= lastNeededGroup(in: groups)
             let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
+            let trailsOneColumn =
+                start == 0 && end + 2 == groups.count && !crossesLineBreak
+                && groups[start...end].map(\.digits.count) == [4, 4, 4, 4]
             if SecretChecks.isCardNumber(digits: digits)
-                && (!crossesWideGap || coversWholeRun
+                && (!crossesWideGap || coversWholeRun || trailsOneColumn
                     || (!crossesLineBreak && standsApart(start...end, in: groups)))
                 && hasCardGroups
             {

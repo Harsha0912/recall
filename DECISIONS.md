@@ -2311,3 +2311,7 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: Transcript output is cleaned like search output
 
 `recall transcript`, `recall transcript --search` and `recall transcribe` printed speaker labels, transcript text and snippets as stored. PR 218 made `recall search` pass captured text through `TerminalText.clean`. Transcripts now get the same treatment, so a speaker label or transcript text with an escape sequence (for example from a renamed speaker or an imported file) cannot clear the screen or retitle the terminal. JSON output is unchanged because JSON escapes control characters itself.
+
+## 2026-12-12: A wide-spaced card followed by one 4-digit number is masked
+
+A card typed in wide columns (`4242      4242      4242      4242      1234`) was left alone, because a run of same-width columns looks like a table. Now the card is masked when its four groups of four open the run and exactly one number follows it, on the same line or the next. Longer runs of 4-digit columns, and rows that start with another number, are still treated as tables, so tables of years and amounts stay readable.
