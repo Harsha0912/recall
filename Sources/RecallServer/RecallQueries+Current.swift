@@ -28,6 +28,10 @@ extension RecallQueries {
             limit: Self.readingSearchLimit,
             repeats: true
         )
+        let searchedBefore = Set(
+            try searches(from: readingStart, to: since, limit: Self.readingSearchLimit)
+                .map { $0.query.lowercased() }
+        )
         var sessions = SessionSplitter.split(
             try database.moments.moments(from: sessionStart, to: until, withText: false)
         )
@@ -39,6 +43,7 @@ extension RecallQueries {
             minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
             searches: try searches(from: since, to: until, limit: 20),
+            searchedBefore: searchedBefore,
             sessions: sessions,
             lastActiveDay: lastActiveDay,
             reading: ReadingRanker.rank(
@@ -71,6 +76,7 @@ extension RecallQueries {
         minutes: Int,
         visits: [WindowVisit],
         searches: [WebSearchList.Search],
+        searchedBefore: Set<String> = [],
         sessions: [WorkSession] = [],
         lastActiveDay: Date? = nil,
         reading: [ReadingCluster] = [],
@@ -91,7 +97,8 @@ extension RecallQueries {
             }
             return (at: visit.lastSeen, line: line)
         }
-        let typed = searches.map { search -> (at: Date, line: String) in
+        let fresh = searches.filter { !searchedBefore.contains($0.query.lowercased()) }
+        let typed = fresh.map { search -> (at: Date, line: String) in
             let line =
                 "searched \"\(DayRecap.oneLine(search.query))\" on \(DayRecap.oneLine(search.site))"
             return (at: search.searchedAt, line: line)
