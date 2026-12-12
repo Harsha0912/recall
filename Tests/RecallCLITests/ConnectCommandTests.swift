@@ -35,6 +35,17 @@ import Testing
     #expect(ConnectCommand.findClaude(path: nil) == nil)
 }
 
+@Test func connectRegistersRecallNotTheAppItIsBundledIn() {
+    let app = URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/RecallApp")
+    let built = URL(fileURLWithPath: "/Users/a/recall/.build/release/recall")
+
+    #expect(
+        ConnectCommand.recall(beside: app)?.path == "/Applications/Recall.app/Contents/MacOS/recall"
+    )
+    #expect(ConnectCommand.recall(beside: built)?.path == built.path)
+    #expect(ConnectCommand.recall(beside: nil) == nil)
+}
+
 @Test func connectKnowsTheRecallInsideTheApp() {
     let inside = URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall")
     let built = URL(fileURLWithPath: "/Users/a/recall/.build/release/recall")

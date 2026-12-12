@@ -11,8 +11,10 @@ struct ConnectCommand: ParsableCommand {
     @OptionGroup var data: DataOptions
 
     func run() throws {
-        let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        let recall = executable.resolvingSymlinksInPath()
+        guard let recall = Self.recall(beside: Bundle.main.executableURL) else {
+            print("Could not find this recall's own path.")
+            throw ExitCode.failure
+        }
         let setup = ClaudeSetup(recall: recall, dataDirectory: data.directory)
         if !Self.isInsideApp(recall) {
             print("Note: \(recall.path) is not the recall inside Recall.app, so Claude may get")
@@ -26,6 +28,7 @@ struct ConnectCommand: ParsableCommand {
             throw ExitCode.failure
         }
         print("Running: \(setup.command)")
+        fflush(stdout)
         let process = Process()
         process.executableURL = claude
         process.arguments = setup.arguments
@@ -44,6 +47,12 @@ struct ConnectCommand: ParsableCommand {
         (path ?? "").split(separator: ":")
             .map { URL(fileURLWithPath: String($0)).appendingPathComponent("claude") }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    static func recall(beside executable: URL?) -> URL? {
+        executable.map {
+            $0.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("recall")
+        }
     }
 
     static func isInsideApp(_ recall: URL) -> Bool {
