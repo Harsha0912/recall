@@ -57,10 +57,11 @@ extension AppDelegate {
         if let last = todayReadAt, now.timeIntervalSince(last) < 60 { return }
         todayReadAt = now
         Task {
+            let read = Task.detached(priority: .utility) {
+                try TodaySummary.read(from: moments)
+            }
             guard
-                let today = try? await Task.detached(priority: .utility, operation: {
-                    try TodaySummary.read(from: moments)
-                }).value,
+                let today = try? await read.value,
                 context?.database.moments === moments,
                 today != controller.state.today
             else { return }
