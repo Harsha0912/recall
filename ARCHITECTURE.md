@@ -125,7 +125,7 @@ Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio,
 - `CapturePipeline` runs the screen path above. `CapturePipeline.live(config:)` builds the real one: `AccessibilityReader`, the database in the data folder, and the key from the Keychain.
 - `CaptureContext.live(config:)` builds the context the app runs with. `MomentStore.open(in:)` and `openExisting(in:)` are shortcuts to the `RecallDatabase` openers for code that only needs moments.
 - `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
-- `RecentDeleter` deletes the last N minutes, and the digests of the days they touch. `RetentionJob` deletes old audio and video.
+- `RecentDeleter` deletes the last N minutes, and the sealed digests and plain copies of the days they touch. `RetentionJob` deletes old audio and video.
 - `DigestWriter`, `DigestJob`, `DigestSchedule` and `DigestSetup` write the nightly digest. "Nightly digest" below describes them.
 - `SearchService` runs keyword and meaning search together, and `EmbeddingIndexer` fills in the vectors.
 - `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
@@ -372,7 +372,7 @@ Meaning search turns text into vectors, lists of numbers whose direction says wh
 
 ### Nightly digest
 
-The digest is a Markdown file per day, written by a local model in its own process. docs/decisions/2026-12-13-nightly-digest-from-a-local-model.md says why it is built this way.
+The digest is a Markdown file per day, encrypted with the media key, written by a local model in its own process. docs/decisions/2026-12-12-nightly-digest-from-a-local-model.md says why it is built this way.
 
 ```
   app housekeeping, once a minute           recall digest --day D
@@ -388,14 +388,17 @@ The digest is a Markdown file per day, written by a local model in its own proce
    WorkerDigestGenerator  <-------------->   DigestWorkerLoop -> LlamaGenerator
            |  one JSON line back                    (llama.cpp, Metal)
            v
-   DigestParser -> DigestSections -> DigestMarkdown -> DigestFolder (digests/D.md, 0600)
+   DigestParser -> DigestSections -> DigestMarkdown -> DigestFolder (digests/D.md.enc)
 ```
 
 - `DigestSetup` holds the settings, the tier, the model and where the worker is, and `DigestPolicy.decide` turns those plus call mode, battery and upkeep into off, wait, download or run. `recall status` prints `DigestSetup.statusLine`.
 - `DigestModel.standard` is the pinned GGUF file. `ModelFolder.download(repository:revision:files:)` fetches it into a hidden folder, checks its SHA-256 and renames the folder into place, the same way as the embedding models. `ProgressFetch` reports how far the download is, which the app saves in `digest-status.json`.
 - `DigestSchedule.dueDays` lists the days before today with no file, at most 3, once the configured hour has passed. `DigestState` remembers attempts (at most 2 a day), days with nothing recorded, days the user deleted from, the last day written and the last failure.
-- `DigestJob.run` writes each due day and stops the worker at the end. Its `shouldStop` check lets the app end it when call mode turns on; the app also kills the worker then.
-- `WorkerDigestGenerator` starts the worker at background quality of service and turns a crash, an exit or a timeout (20 minutes) into a plain sentence.
+- `DigestJob.run` writes each due day and stops the worker at the end. Its `shouldStop` check, made before each day and right before the model is asked, lets the app end it when call mode turns on, the user deletes, or the digest is turned off; the app also kills the worker then.
+- `WorkerDigestGenerator` starts the worker at background quality of service and turns a crash, an exit or a timeout (20 minutes) into a plain sentence. Once stopped it starts no worker again; the app makes a new one per job.
+- `DigestFolder` seals each digest with `EncryptedFileStore.sealed` (the media key, the media file format, in memory) and is the only reader (`read(day:)` decrypts), for `recall digest --show` and `get_digest`. With `digest.plainTextFolder` set it also writes a plain copy. It writes through a hidden `.partial` file and a rename, and removes leftover `.partial` files.
+- `DigestChat` splits the chat prompt into template and content pieces, so `LlamaGenerator` can tokenize window titles and transcripts without special tokens. The worker cuts whole lines off the day when the prompt does not fit its context.
+- `DigestStateFile.update` and the writer's last check-then-write run under `digest-status.json.lock`, and `RecentDeleter` deletes digests and marks days under the same lock, so a delete from any process wins over a digest being written. `digest-worker.lock` keeps a second model process from starting.
 - Every test uses `FakeDigestGenerator` or a shell script in place of the worker. No test downloads or runs the real model. `Tests/RecallDigestBench` is a program, not a test, for a real run on a made-up day in a throwaway folder; the README lists its numbers.
 
 ### Menu bar controls
