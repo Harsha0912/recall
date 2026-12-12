@@ -4,6 +4,18 @@ import RecallStorage
 
 public struct RecordEntry: Codable, Equatable, Sendable {
     public static let maxTextLength = 2_000
+    public static let pageTextBudget = 32_000
+
+    static func pageCount(of all: [RecordEntry], limit: Int) -> Int {
+        var used = 0
+        for (index, entry) in all.prefix(limit).enumerated() {
+            used += entry.text.count
+            if used > pageTextBudget, index > 0 {
+                return index
+            }
+        }
+        return min(limit, all.count)
+    }
 
     public var kind: SearchResult.Kind
     public var startedAt: Date
@@ -43,9 +55,10 @@ public struct RecordPage: Codable, Equatable, Sendable {
     public var nextSince: Date?
 
     init(sorted all: [RecordEntry], limit: Int) {
-        entries = Array(all.prefix(limit))
-        hasMore = all.count > limit
-        nextSince = hasMore ? all[limit].startedAt : nil
+        let count = RecordEntry.pageCount(of: all, limit: limit)
+        entries = Array(all.prefix(count))
+        hasMore = all.count > count
+        nextSince = hasMore ? all[count].startedAt : nil
     }
 }
 
@@ -55,9 +68,10 @@ public struct TimelinePage: Codable, Equatable, Sendable {
     public var nextUntil: Date?
 
     init(newestFirst all: [RecordEntry], limit: Int, since: Date) {
-        entries = Array(all.prefix(limit))
-        hasMore = all.count > limit
-        let next = hasMore ? max(all[limit].startedAt, since).timeIntervalSince1970 : nil
+        let count = RecordEntry.pageCount(of: all, limit: limit)
+        entries = Array(all.prefix(count))
+        hasMore = all.count > count
+        let next = hasMore ? max(all[count].startedAt, since).timeIntervalSince1970 : nil
         nextUntil = next.map { Date(timeIntervalSince1970: $0.rounded(.down) + 1) }
     }
 }

@@ -52,11 +52,14 @@ enum DayRecap {
         lines += ["", "## Windows, most time on screen", ""]
         let longest = visits.sorted { seen($0) > seen($1) }
         for visit in longest.prefix(windowLimit) {
-            var line = "- \(oneLine(visit.app)): \(oneLine(visit.windowTitle))"
+            let shown = title(visit.windowTitle, app: visit.app)
+            var line = "- \(oneLine(visit.app)): \(oneLine(shown))"
             if let host = visit.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
                 line += " (\(oneLine(host)))"
             }
-            lines.append(line + ", \(span(visit.firstSeen, visit.lastSeen))")
+            lines.append(
+                line + ", \(span(visit.firstSeen, visit.lastSeen)) (\(onScreen(seen(visit))))"
+            )
         }
 
         if !searches.isEmpty {
@@ -79,6 +82,19 @@ enum DayRecap {
             totals[key, default: 0] += seconds
         }
         return totals
+    }
+
+    static func title(_ title: String, app: String) -> String {
+        guard !app.isEmpty, let suffix = title.range(of: " - \(app)", options: .backwards)
+        else {
+            return title
+        }
+        return String(title[..<suffix.lowerBound])
+    }
+
+    static func onScreen(_ seconds: TimeInterval) -> String {
+        let minutes = Int((seconds / 60).rounded())
+        return minutes < 1 ? "under a minute on screen" : "about \(minutes) min on screen"
     }
 
     static func oneLine(_ text: String) -> String {

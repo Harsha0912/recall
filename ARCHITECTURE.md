@@ -458,7 +458,7 @@ The scripts and app pieces that put Recall on a Mac and start it.
 
 ### Milestone 2: Review fixes, capture and privacy
 
-DECISIONS.md has the why for each of these.
+DECISIONS.md has the why for each of these. Newer decisions are in `docs/decisions/`, one file each.
 
 - **One change at a time.** `LiveSources.inOrder` runs every start, stop, switch change and discard after the one before, and a switch change reads `control.json` when its turn comes.
 - **Away is not pause.** `RecordingState.isAway` (memory only) stops recorders and keeps what they hold. Only `paused` throws it away.
