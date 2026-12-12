@@ -75,7 +75,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. You can skip the window; a missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. On the first launch Recall stays paused until you click "Start recording". If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -108,14 +108,17 @@ A small phone next to the icon means call mode is on. Hover over the icon to rea
 
 The menu has:
 
+- Open search…, which opens the search page in your browser. It needs the local server on (see "Server and MCP"), and is greyed out while the database is not open.
+- Connect to Claude…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
 - Pause for 15 minutes, and Pause for 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
 - Visual record, a checkmark. Off means text only.
+- Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
 - Delete last 5, 15 or 60 minutes.
 - One status line per recorder, the number of moments saved, Request permissions…, Open data folder and Quit.
 
-Every switch goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
+Every switch except Local server goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
 
 When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
 
@@ -179,7 +182,7 @@ recall status                                                # data folder, mome
 ```
 
 - `--mode` is `hybrid`, `keyword` or `meaning`. Hybrid is the default once the meaning model is downloaded. Before that, search runs keyword only and prints one line saying why. `--mode meaning` without a model is an error. In keyword mode every word must match.
-- `--kind` is `screen`, `audio` or `all`. `--app` only applies to screen text and `--speaker` only to audio, so either one leaves the other kind out.
+- `--kind` is `screen`, `audio` or `all`. `--app` only applies to screen text and `--speaker` only to audio, so either one alone leaves the other kind out. With both, screen text is searched by app and audio by speaker, and the results are merged.
 - `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday` or a date like `2026-11-28`. An impossible date such as `2026-02-31` is an error.
 - Each result shows its kind, its time, and the app, window and URL (screen) or the speaker (audio).
 
@@ -342,13 +345,13 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on in `config.json`:
+The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
 ```
 
-Quit and reopen Recall after changing it. `recall status` shows `Local server: listening on 127.0.0.1:3939`, or why it could not start (for example, another program already uses the port). To try it without changing settings, run it in a terminal instead:
+Quit and reopen Recall after editing the file by hand; the port and allowed origins are read only at launch. `recall status` shows `Local server: listening on 127.0.0.1:3939`, or why it could not start (for example, another program already uses the port). To try it without changing settings, run it in a terminal instead:
 
 ```sh
 recall server run              # until Control-C
@@ -370,9 +373,11 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | --- | --- |
 | `GET /v1/health` | none, and no token. Returns `{"status": "ok"}` |
 | `GET /v1/search` | `q` (required), `mode` (`hybrid`, `keyword`, `meaning`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
-| `GET /v1/timeline` | `since`, `until`, `limit` (200, at most 1000). Screen text and speech in time order |
+| `GET /v1/timeline` | `since`, `until`, `limit` (30, at most 1000). Screen text and speech, newest first |
 | `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
-| `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; 404 until digests exist |
+| `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; without one, a short recap of that day's apps, windows and searches |
+| `GET /v1/searches` | `since`, `until`, `limit` (20, at most 100). What was typed into web searches, newest first, each search once. The last 24 hours by default |
+| `GET /v1/activity` | `since`, `until`, `limit` (20, at most 100). One entry per app, window and page with first and last seen, newest first, no screen text. The last 2 hours by default |
 | `POST /v1/control` | body `{"paused": true}`, `{"callMode": false}` or both |
 | `POST /mcp` | MCP over HTTP, same token |
 | `GET /v1/apps` | `limit` (100, at most 500). Names of apps with screen text, most recent first |
@@ -386,13 +391,13 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 
 Search on the server is the same search as `recall search`. `mode` defaults to `hybrid` and runs as keyword, with a note in the answer, until the meaning model is on disk. Until then `mode=meaning` is an error that names the modes you can use. The server never downloads a model; the app's indexer or `recall index run` does.
 
-Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`, `2h`, `3d` ago. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, the answer has `"hasMore": true` and `nextSince`, the time to ask from next. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
+Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`, `2h`, `3d` ago. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
 
 Requests from web pages are refused, except from the search page this server serves itself, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
 
 ### Use Recall from Claude Code or Claude Desktop
 
-The MCP server has four tools: `search`, `get_timeline`, `get_transcript` and `get_digest`. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
+The MCP server has six tools: `search`, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
 
 Claude Code:
 
@@ -449,7 +454,7 @@ An open result shows:
 
 Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.
 
-How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for the server token, keeps the token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link shows "Run `recall ui` again", and so does an open page after `recall server rotate-token`.
+How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for the server token, keeps the token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link says to choose Open search… in the Recall menu or run `recall ui`, and so does an open page after `recall server rotate-token`.
 
 How frames are shown: the server decrypts that 5-minute video file into a private temporary file, reads one frame, deletes the file and sends the picture. Nothing is cached, on disk or in the browser.
 
@@ -467,13 +472,14 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 scripts/uninstall.sh
 ```
 
-It quits Recall, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
+It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
 
 Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can never be opened again.
 
-Two things the script leaves behind:
+Three things the script leaves behind:
 
 - The downloaded models. Delete `~/Library/Application Support/Recall/models` and `~/Library/Application Support/FluidAudio/Models` if you like. Other apps that use FluidAudio may share the second folder.
+- The assistant's setting. Remove it with `claude mcp remove recall`, or delete the `recall` entry in Claude Desktop's config.
 - The permission switches. To clear them, run `tccutil reset All io.github.harsha0912.recall` yourself. That also clears the switches of any other Recall build on the Mac.
 
 ## Troubleshooting
@@ -570,7 +576,6 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 ## Known limits
 
 - Apple Silicon only. Intel Macs are not supported.
-- The search page has no menu item yet. Open it with `recall ui`. `AppDelegate.openSearchPage()` is ready for one.
 - On the search page, screen text that itself contains `**` is highlighted in the wrong place, because the server marks matches with `**`.
 - Every frame on the search page decrypts its whole 5-minute file, so the slider fetches a frame only once you stop dragging.
 - The search page uses the browser's clock and time zone.
@@ -581,10 +586,14 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - Frames wait in memory until a check passes them. At the heavy tier's reduced scale that is about 45 MB. The hold never takes more than 256 MB; past that the oldest frames are dropped.
 - If macOS refuses to apply a new video filter, Recall records no video until it does, retries after 0.5, 1, 2, 4 and 8 seconds and then every 15 seconds, and the status says "the screen filter could not be updated, retrying".
 - Recall treats an app as a browser when its bundle ID is on its list, or its bundle holds a Chromium framework (a framework with `chrome_100_percent.pak`) or Gecko (`XUL`), or it registers to open http or https addresses. Electron and CEF apps (an `app.asar`, `Resources/app`, `Electron Framework` or `Chromium Embedded Framework` in the bundle) are not browsers, even when they register for http. A browser built on Electron, or a WebKit browser that is neither listed nor registered for http, is missed. Its windows are still left out of the video when their Accessibility title has a private marker. An app that registers for http without being a browser, such as a browser picker, has its windows left out of the video.
+- A Gecko app that is not a browser, such as Zotero or Betterbird, counts as a browser, so its text and video are left out unless Recall can read a page address. There is no setting to change that yet, and the status does not say so.
+- Browsers built on Electron, such as Min, Ferdium or Rambox, are never checked against the blocked sites ([#95](https://github.com/Harsha0912/recall/issues/95)). Their windows are still left out of the video while their title is unread or has a private marker.
+- A window of any app other than a browser stays out of the video until Recall has read its Accessibility title once, and after that until its window-list title changes. Frames are dropped for a moment when such a window opens or changes its title. An app that does not list its windows to Accessibility is left out of the video altogether, and the status names it, for example "a Notes window that could not be read". Without Accessibility permission this check is off and the window-list title alone decides.
+- The video status says "no frames from macOS for N s" when a display is awake and the stream has sent nothing for 20 seconds. A screen that does not change can send few frames, so this is not always a fault, and Recall does not restart the stream for it.
 - The Dock draws the thumbnail of a minimized window, and the Dock is recorded, so a minimized private window's thumbnail can reach the video.
 - A browser window that opens, is captured and closes again within a few milliseconds, before the window list is read for that frame, can reach the video. Safari's picture in picture is drawn by a system process, not by Safari, so it is kept unless its title has a private marker.
 - When a browser is in front and Recall cannot read the page address, it skips the page instead of saving it, because it cannot check the blocked sites. New tabs, settings pages and some browsers we have not tested are skipped this way.
-- A browser window that is not in front is checked when the video filter refreshes. If its page turns into a blocked site without changing the window title, the next check drops the frames it holds, so it stays out of the video. A page that visits a blocked site and leaves it again between two checks, about 2 to 3.5 seconds apart, without changing its title, is kept.
+- A browser window that is not in front is read again when its title or frame changes, and otherwise in turn with the other windows, two a refresh, one refresh every 2 seconds. With six browser windows on screen each is read about every 6 seconds. If its page turns into a blocked site without changing the window title, the video keeps it until that turn comes. The window in front is still checked on every frame.
 - Browser windows on another Space are left out of the video until you switch to them and the next refresh checks them. Frames are dropped for a moment whenever a browser window's title changes.
 - In call mode, system audio records silence while any browser window is private, shows a blocked site or was not read as an allowed site, or an excluded app runs with no window. A browser's own pages count as read and allowed for sound: a new tab, settings, history, DevTools, or any `chrome:`, `about:`, `edge:`, `brave:`, `vivaldi:`, `opera:`, `arc:` or `devtools:` address in the address bar, unless the window is private. They are still left out of the video and the text, and Recall still stores no address for them. A window with no address bar counts as read too when every page in it has one of those addresses, such as DevTools in its own window or the profile picker. The status line then says "silenced" and why: Accessibility is not granted, a private window or a blocked site in a named browser, or a browser window that could not be read. When more than one applies it names each, private windows first, for example "silenced: a private window in Google Chrome and a blocked site in Google Chrome". It never shows the window title or the address. If the check itself fails or takes more than 5 seconds, the status says "the privacy check failed" or "did not finish", and the audio is dropped. macOS gives sound per app, not per window, so when one browser has an allowed and a blocked window, all of that browser's sound is dropped, and with it every other app's sound, because a browser plays through helper processes macOS cannot leave out one by one.
 - A browser window on another Space is read only if Accessibility lists it, and macOS may not list it. While one is not read, system audio is silenced. The same goes for a browser window Recall cannot match to what Accessibility reports. Untitled helper windows such as tooltips and menus do not count, but an unread picture-in-picture video or a popup with a title does. When a window could not be read, `recall status` adds a line under the audio line for each browser, for example `Google Chrome: 1 window in doubt (not on screen, minimized unknown, layer 0, normal size, Accessibility did not list it)`. The facts are fixed words about the window, never its title or address: on screen or not, minimized or not, its window layer, small or normal size, whether Accessibility listed it, whether the address field was found and its value read, whether the walk hit its node or time limit, whether the survey ran out of time before reaching it, and whether another window has the same frame. Each survey whose result differs from the one before also writes one line with the same facts to the unified log, subsystem `io.github.harsha0912.recall`, category `audio`.
@@ -615,7 +624,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 
 ## Contributing
 
-See CONTRIBUTING.md.
+See CONTRIBUTING.md. Before you pick up work, read docs/ROADMAP.md, which covers the goal, the milestones and the two rules every change is checked against.
 
 ## License
 

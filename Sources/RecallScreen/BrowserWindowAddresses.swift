@@ -12,18 +12,34 @@ struct BrowserWindowAddresses: Sendable {
         deadline: ContinuousClock.Instant? = nil
     ) -> BrowserWindowReads {
         let browserWindows = windows.filter { browserPIDs.contains($0.processID) }
-        guard AccessibilityReader.isTrusted else {
-            return BrowserWindowReads(
-                unreadable: Set(browserWindows.map(\.windowID)),
-                trusted: false
-            )
-        }
+        guard AccessibilityReader.isTrusted else { return Self.untrusted(browserWindows) }
         let deadline = deadline ?? ContinuousClock.now + budget
         return Self.reads(
             windows: browserWindows,
             inTime: { ContinuousClock.now < deadline },
             candidates: { AXBrowserWindow.all(of: $0, urlReader: urlReader) }
         )
+    }
+
+    func recordedReads(
+        windows: [ScreenWindow],
+        browserPIDs: Set<Int32>,
+        records: WindowRecords,
+        deadline: ContinuousClock.Instant
+    ) -> BrowserWindowReads {
+        guard AccessibilityReader.isTrusted else {
+            return Self.untrusted(windows.filter { browserPIDs.contains($0.processID) })
+        }
+        return records.browserReads(
+            windows: windows,
+            browserPIDs: browserPIDs,
+            inTime: { ContinuousClock.now < deadline },
+            candidates: { AXBrowserWindow.all(of: $0, urlReader: urlReader) }
+        )
+    }
+
+    static func untrusted(_ browserWindows: [ScreenWindow]) -> BrowserWindowReads {
+        BrowserWindowReads(unreadable: Set(browserWindows.map(\.windowID)), trusted: false)
     }
 
     static func reads<Source: WindowAddressSource>(
@@ -171,6 +187,23 @@ struct BrowserWindowReads: Equatable, Sendable {
     var facts: [UInt32: WindowReadFacts] = [:]
     var accessibilityTitles: [UInt32: [String]] = [:]
 
+    func page(of windowID: UInt32) -> WindowRead? {
+        if let address = addresses[windowID] { return .address(address) }
+        if internalPages.contains(windowID) { return .internalPage }
+        if let address = sourceViews[windowID] { return .sourceView(address) }
+        return nil
+    }
+
+    mutating func fill(_ windowID: UInt32, with page: WindowRead, titles: [String]) {
+        accessibilityTitles[windowID] = titles
+        switch page {
+        case .address(let address): addresses[windowID] = address
+        case .internalPage: internalPages.insert(windowID)
+        case .sourceView(let address): sourceViews[windowID] = address
+        case .unreadable: unreadable.insert(windowID)
+        }
+    }
+
     func titlePrivacy(of windowID: UInt32, exclusions: ExclusionList) -> TitlePrivacy {
         guard let titles = accessibilityTitles[windowID], !titles.isEmpty else { return .unknown }
         if titles.contains(where: exclusions.isPrivateWindow) { return .privateWindow }
@@ -233,7 +266,7 @@ struct AXBrowserWindow: WindowAddressSource {
         else { return [] }
         return elements.map { element in
             AXBrowserWindow(
-                node: AXElementNode(element: element),
+                node: AXElementNode.bounded(element),
                 urlReader: urlReader,
                 frame: frame(of: element),
                 title: title(of: element),

@@ -15,6 +15,9 @@ enum MenuAction: Equatable {
     case requestPermissions
     case openAccessibilitySettings
     case openDataFolder
+    case openSearchPage
+    case toggleLocalServer
+    case connectClaude
     case retry
     case quit
 }

@@ -11,8 +11,12 @@ extension RecallQueries {
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let display = try displayID(parameters)
         let limit = try parameters.limit(default: 300, max: 1_000)
-        let frames = try database.video.frames(from: range.since, to: range.until)
-            .filter { display == nil || $0.displayID == display }
+        let frames = try database.video.frames(
+            from: range.since,
+            to: range.until,
+            displayID: display,
+            limit: limit + 1
+        )
         return FrameList(
             frames: frames.prefix(limit).compactMap(FrameEntry.init),
             hasMore: frames.count > limit
@@ -25,7 +29,11 @@ extension RecallQueries {
         guard let mediaFiles else {
             throw APIError.notFound("This server cannot read the visual record.")
         }
-        let reader = FrameReader(database: database, files: try mediaFiles.store())
+        let reader = FrameReader(
+            database: database,
+            files: try mediaFiles.store(),
+            cache: frameCache
+        )
         let image: CGImage
         do {
             image = try await reader.image(of: frame)

@@ -38,7 +38,11 @@ public struct ExclusionList: Equatable, Codable, Sendable {
 
     func excludesApp(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
-        return bundleIDs.contains { $0.lowercased() == wanted }
+        return bundleIDs.contains { excluded in
+            let lowered = excluded.lowercased()
+            return wanted == lowered || wanted.hasPrefix(lowered + ".app.")
+                || wanted.hasPrefix(lowered + ".webapp.")
+        }
     }
 
     public func isPrivateWindow(title: String) -> Bool {
@@ -48,7 +52,9 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     }
 
     private func blockedHost(for url: String?) -> String? {
-        guard let url, let rawHost = URL(string: url)?.host() else {
+        guard let url = url.flatMap(URL.init(string:)),
+            let rawHost = url.host(percentEncoded: false) ?? url.host()
+        else {
             return nil
         }
         let host = Self.normalized(rawHost)
@@ -85,10 +91,86 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     }
 
     private static func normalized(_ host: String) -> String {
-        var host = host.lowercased()
+        var host = host.lowercased().precomposedStringWithCanonicalMapping
+        for fullStop in ["\u{3002}", "\u{FF0E}", "\u{FF61}"] {
+            host = host.replacingOccurrences(of: fullStop, with: ".")
+        }
         while host.hasSuffix(".") {
             host.removeLast()
         }
-        return host
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map { label in
+            label.allSatisfy(\.isASCII) ? String(label) : "xn--" + punycode(label)
+        }
+        return labels.joined(separator: ".")
+    }
+
+    private static func punycode(_ label: Substring) -> String {
+        let base = 36
+        let codePoints = label.unicodeScalars.map { Int($0.value) }
+        guard codePoints.count <= 63 else {
+            return String(label)
+        }
+        var output = ""
+        for scalar in label.unicodeScalars where scalar.isASCII {
+            output.unicodeScalars.append(scalar)
+        }
+        let basicCount = output.unicodeScalars.count
+        if basicCount > 0 {
+            output += "-"
+        }
+        var handledCount = basicCount
+        var n = 128
+        var delta = 0
+        var bias = 72
+        while handledCount < codePoints.count {
+            let next = codePoints.filter { $0 >= n }.min() ?? n
+            delta += (next - n) * (handledCount + 1)
+            n = next
+            for codePoint in codePoints {
+                if codePoint < n {
+                    delta += 1
+                }
+                if codePoint == n {
+                    var q = delta
+                    var k = base
+                    while true {
+                        let t = k <= bias ? 1 : (k >= bias + 26 ? 26 : k - bias)
+                        if q < t {
+                            break
+                        }
+                        output.append(punycodeDigit(t + (q - t) % (base - t)))
+                        q = (q - t) / (base - t)
+                        k += base
+                    }
+                    output.append(punycodeDigit(q))
+                    bias = punycodeBias(
+                        delta: delta,
+                        pointCount: handledCount + 1,
+                        isFirst: handledCount == basicCount
+                    )
+                    delta = 0
+                    handledCount += 1
+                }
+            }
+            delta += 1
+            n += 1
+        }
+        return output
+    }
+
+    private static func punycodeBias(delta: Int, pointCount: Int, isFirst: Bool) -> Int {
+        var delta = isFirst ? delta / 700 : delta / 2
+        delta += delta / pointCount
+        var k = 0
+        while delta > 455 {
+            delta /= 35
+            k += 36
+        }
+        return k + (36 * delta) / (delta + 38)
+    }
+
+    private static func punycodeDigit(_ digit: Int) -> Character {
+        let ascii = digit < 26 ? 97 + digit : 22 + digit
+        return Character(Unicode.Scalar(UInt8(ascii)))
     }
 }

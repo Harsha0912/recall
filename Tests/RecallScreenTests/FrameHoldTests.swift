@@ -57,15 +57,28 @@ private func hold(_ times: [TimeInterval], maxItems: Int = 100) -> FrameHold<Tim
     #expect(frames.dropped == 4)
 }
 
-@Test func theHoldDropsTheOldestFramesPastItsLimit() {
+@Test func theHoldThinsFramesPastItsLimitAndKeepsTheNewest() {
     var frames = FrameHold<TimeInterval>(maxItems: 2, maxBytes: 250)
     frames.add(1, capturedAt: at(1), bytes: 100)
     frames.add(2, capturedAt: at(2), bytes: 100)
     frames.add(3, capturedAt: at(3), bytes: 100)
-    #expect(frames.heldTimes == [at(2), at(3)])
+    #expect(frames.heldTimes == [at(1), at(3)])
     frames.add(4, capturedAt: at(4), bytes: 200)
     #expect(frames.heldTimes == [at(4)])
-    #expect(frames.dropped == 3)
+    #expect(frames.drops == [.holdFull: 3])
+}
+
+@Test func aSurveySlowerThanTheHoldStillReleasesFramesFromBeforeItStarted() {
+    var frames = FrameHold<TimeInterval>(maxItems: 11)
+    let times = (0..<30).map { Double($0) + 0.25 }
+    for time in times {
+        frames.add(time, capturedAt: at(time))
+    }
+    let released = frames.surveyFinished(startedAt: at(5), appliedAt: nil, tightened: false)
+    #expect(!released.isEmpty)
+    #expect(released.allSatisfy { $0 <= 5 })
+    #expect(frames.count + released.count == 11)
+    #expect(frames.heldTimes.last == at(29.25))
 }
 
 @Test func whatTheHoldCostsAtOneFrameASecondWithTwoSecondSurveys() {

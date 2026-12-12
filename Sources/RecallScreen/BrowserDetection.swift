@@ -77,11 +77,23 @@ public final class BrowserDetection: @unchecked Sendable {
 
     func engine(bundleID: String, bundleURL: URL?) -> BundleEngine {
         guard let bundleURL else { return .other }
-        let key = bundleID.lowercased() + "\n" + bundleURL.standardizedFileURL.path
+        let key = [
+            bundleID.lowercased(), bundleURL.standardizedFileURL.path, Self.stamp(of: bundleURL),
+        ]
+        .joined(separator: "\n")
         if let known = lock.withLock({ engines[key] }) { return known }
         let found = inspect(bundleURL)
         lock.withLock { engines[key] = found }
         return found
+    }
+}
+
+extension BrowserDetection {
+    static func stamp(of bundleURL: URL) -> String {
+        let plist = bundleURL.appending(path: "Contents/Info.plist")
+        let changed = try? plist.resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate
+        return changed.map { String($0.timeIntervalSinceReferenceDate) } ?? ""
     }
 }
 

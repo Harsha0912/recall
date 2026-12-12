@@ -24,10 +24,12 @@ private let insertSQL = """
     try first.value.execute("BEGIN IMMEDIATE")
     try first.value.execute(insertSQL)
     let committed = DispatchSemaphore(value: 0)
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+    let committer = Thread {
+        Thread.sleep(forTimeInterval: 0.3)
         try? first.value.execute("COMMIT")
         committed.signal()
     }
+    committer.start()
 
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
         DispatchQueue.global().async {

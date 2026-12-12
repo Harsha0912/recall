@@ -121,14 +121,10 @@ final class FakeFrontWindow: FrontWindowCheck, @unchecked Sendable {
         self.reason = reason
     }
 
-    func blockingReason() -> ExclusionReason? {
+    func block(for frame: ScreenFrame) -> FrontWindowBlock? {
         lock.lock()
         defer { lock.unlock() }
-        return reason
-    }
-
-    func frontAppName() -> String? {
-        "Google Chrome"
+        return reason.map { FrontWindowBlock(reason: $0, app: "Google Chrome") }
     }
 }
 

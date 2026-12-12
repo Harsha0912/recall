@@ -12,6 +12,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let windowEvents: (any WindowEventWatch)?
     let deadline: SurveyDeadline
     let outputWatch: (any AudioOutputWatch)?
+    let ledger: AudioHoldLedger
+    var silencedBy = AudioDrop.silenced
     var history = OutputHistory()
     var guards: [PlaybackSilence] = []
     var formerGuards: [PlaybackSilence: Date] = [:]
@@ -45,6 +47,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         refreshInterval: Duration? = .seconds(2),
         deadline: SurveyDeadline = SurveyDeadline(),
         outputWatch: (any AudioOutputWatch)? = nil,
+        ledger: AudioHoldLedger = AudioHoldLedger(),
         logSurvey: @escaping @Sendable (String) -> Void = {
             AudioLog.logger.log("\($0, privacy: .public)")
         }
@@ -58,6 +61,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.windowEvents = windowEvents
         self.deadline = deadline
         self.outputWatch = outputWatch
+        self.ledger = ledger
     }
 
     func statusNote() -> String? {
@@ -65,7 +69,16 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func statusDetails() -> [String] {
-        lock.withLock { noteDetails }
+        lock.withLock {
+            guard filter != nil || ledger.snapshot.received > 0 else { return noteDetails }
+            return noteDetails + [
+                "system audio hold: " + ledger.snapshot.summary(held: held.heldSeconds)
+            ]
+        }
+    }
+
+    func savingNothing() -> String? {
+        lock.withLock { filter == nil ? nil : ledger.savingNothing() }
     }
 
     func permission() -> AudioPermission {
@@ -94,6 +107,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             formerGuards = [:]
             replaceGuards(with: note.guards, at: surveyedAt)
             silencedForPlayback = note.forPlayback
+            silencedBy = note.forPlayback ? .surveyLoud : .silenced
+            ledger.restart()
             self.onSamples = onSamples
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
@@ -127,7 +142,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 session += 1
                 onSamples = nil
                 filter = nil
-                held.dropAll()
+                ledger.dropped(.stopped, held.dropAll())
                 refreshTask = nil
                 launchObserver = nil
                 guards = []
@@ -146,7 +161,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func discardHeld() {
-        lock.withLock { held.dropAll() }
+        lock.withLock { ledger.dropped(.away, held.dropAll()) }
     }
 
     var heldSeconds: TimeInterval {
@@ -166,8 +181,13 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     private func received(_ piece: AudioSamples, session current: Int) {
         lock.withLock {
-            guard current == session, let filter, filter != .hearingNothing else { return }
-            held.hold(piece)
+            guard current == session, let filter else { return }
+            ledger.received(piece.seconds)
+            guard filter != .hearingNothing else {
+                ledger.dropped(silencedBy, piece.seconds)
+                return
+            }
+            ledger.dropped(held.hold(piece))
         }
     }
 }

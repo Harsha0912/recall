@@ -43,10 +43,7 @@ public struct BrowserURLReader: Sendable {
         "net.waterfox.waterfox",
     ]
 
-    public static let browserBundleIDPrefixes: [String] = [
-        "com.apple.Safari.WebApp.",
-        "com.google.Chrome.app.",
-    ]
+    public static let browserBundleIDPrefixes: [String] = ["com.apple.Safari.WebApp."]
 
     static let addressBarLabels: Set<String> = [
         "Address and search bar",
@@ -69,7 +66,10 @@ public struct BrowserURLReader: Sendable {
 
     public static func isBrowser(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
-        return browserBundleIDs.contains { $0.lowercased() == wanted }
+        return browserBundleIDs.contains { browser in
+            let lowered = browser.lowercased()
+            return wanted == lowered || wanted.hasPrefix(lowered + ".app.")
+        }
             || browserBundleIDPrefixes.contains { wanted.hasPrefix($0.lowercased()) }
     }
 
@@ -82,20 +82,27 @@ public struct BrowserURLReader: Sendable {
     }
 
     public func walk<Node: AccessibilityNode>(in window: Node) -> PageWalk {
-        if let address = webAddress(window.document) {
+        let document = window.documentRead
+        if let address = webAddress(document.text) {
             return PageWalk(page: .address(address))
         }
         var walker = PageWalker<Node>(root: window, deadline: now() + maxDuration)
+        walker.isUnsure = document == .failed
         while let (node, inToolbar) = walker.next(within: maxNodes, now: now) {
             let role = node.role
-            if node.isSecureTextField(role: role) {
+            if node.isSecureTextField(role: role) || role == nil {
+                walker.isUnsure = true
                 continue
             }
             if role == AccessibilityRole.webArea {
-                if let address = webAddress(node.url) {
+                let url = node.urlRead
+                if url == .failed {
+                    return PageWalk(page: .unread, foundAddressField: walker.bar != nil)
+                }
+                if let address = webAddress(url.text) {
                     return PageWalk(page: .address(address), foundAddressField: walker.bar != nil)
                 }
-                walker.sawPage(isInternal: isInternal(node.url), source: isSource(node.url))
+                walker.sawPage(isInternal: isInternal(url.text), source: isSource(url.text))
             }
             if walker.isInterface, role == AccessibilityRole.textField {
                 if walker.bar == nil && Self.addressBarLabels.contains(node.label ?? "") {
@@ -104,7 +111,11 @@ public struct BrowserURLReader: Sendable {
                     walker.toolbarFields.append(node)
                 }
             }
-            walker.enqueue(children: node.children, role: role, inToolbar: inToolbar)
+            guard let children = node.childrenRead else {
+                walker.isUnsure = true
+                continue
+            }
+            walker.enqueue(children: children, role: role, inToolbar: inToolbar)
         }
         return finish(walker)
     }
@@ -114,12 +125,12 @@ public struct BrowserURLReader: Sendable {
         let fallback = walker.interfaceDone && walker.toolbarFields.count == 1
         guard let bar = walker.bar ?? (fallback ? walker.toolbarFields.first : nil) else {
             let internalWindow =
-                complete && walker.sawAnyPage && walker.everyPageIsInternal
+                complete && !walker.isUnsure && walker.sawAnyPage && walker.everyPageIsInternal
                 && !walker.sawSourcePage
             return PageWalk(page: internalWindow ? .internalPage : .unread, hitLimit: !complete)
         }
         var walk = PageWalk(page: .unread, foundAddressField: true, hitLimit: !complete)
-        guard let text = bar.value else {
+        guard complete, !walker.isUnsure, let text = bar.value else {
             return walk
         }
         walk.readAddressField = true
@@ -229,6 +240,7 @@ struct PageWalker<Node: AccessibilityNode> {
     private(set) var isInterface = true
     var bar: Node?
     var toolbarFields: [Node] = []
+    var isUnsure = false
     private(set) var sawAnyPage = false
     private(set) var everyPageIsInternal = true
     private(set) var sawSourcePage = false

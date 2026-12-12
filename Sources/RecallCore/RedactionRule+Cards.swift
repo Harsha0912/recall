@@ -4,7 +4,8 @@ extension RedactionRule {
     public static let cardNumber = RedactionRule(
         name: "Payment card number",
         label: "card",
-        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*(?![0-9])"#,
+        regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*"#
+            + #"(?:[\s .\-]{1,3}[0-9]{1,2})?(?![0-9])"#,
         secretParts: CardNumberFinder.cardRanges
     )
 }
@@ -16,6 +17,7 @@ enum CardNumberFinder {
         var range: Range<String.Index>
         var digits: [Int]
         var followsWideGap: Bool
+        var followsLineBreak: Bool
     }
 
     @Sendable static func cardRanges(in candidate: String) -> [Range<String.Index>] {
@@ -23,7 +25,14 @@ enum CardNumberFinder {
         var found: [Range<String.Index>] = []
         var start = 0
         while start < groups.count {
-            if let end = longestCard(startingAt: start, in: groups) {
+            if var end = longestCard(startingAt: start, in: groups) {
+                var later = start + 1
+                while later <= end {
+                    if let laterEnd = longestCard(startingAt: later, in: groups), laterEnd > end {
+                        end = laterEnd
+                    }
+                    later += 1
+                }
                 found.append(groups[start].range.lowerBound..<groups[end].range.upperBound)
                 start = end + 1
             } else {
@@ -36,21 +45,36 @@ enum CardNumberFinder {
     private static func longestCard(startingAt start: Int, in groups: [DigitGroup]) -> Int? {
         var digits: [Int] = []
         var crossesWideGap = false
+        var crossesLineBreak = false
+        var hasShortGroupBeforeEnd = false
         var best: Int?
         for end in start..<groups.count {
-            if end > start && groups[end].followsWideGap {
-                crossesWideGap = true
+            if end > start {
+                crossesWideGap = crossesWideGap || groups[end].followsWideGap
+                crossesLineBreak = crossesLineBreak || groups[end].followsLineBreak
+                let wrappedStart = end - 1 == start && groups[end].followsLineBreak
+                let short = groups[end - 1].digits.count < 4 && !wrappedStart
+                hasShortGroupBeforeEnd = hasShortGroupBeforeEnd || short
             }
             digits += groups[end].digits
             if digits.count > 19 {
                 break
             }
-            let coversWholeRun = start == 0 && end == groups.count - 1
-            if SecretChecks.isCardNumber(digits: digits) && (!crossesWideGap || coversWholeRun) {
+            let coversWholeRun = start == 0 && end >= lastNeededGroup(in: groups)
+            let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
+            if SecretChecks.isCardNumber(digits: digits)
+                && (!crossesWideGap || coversWholeRun)
+                && hasCardGroups
+            {
                 best = end
             }
         }
         return best
+    }
+
+    private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
+        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 3
+        return groups.count - (hasShortLastGroup ? 2 : 1)
     }
 
     private static func digitGroups(in text: String) -> [DigitGroup] {
@@ -61,11 +85,12 @@ enum CardNumberFinder {
                 index = text.index(after: index)
                 continue
             }
-            let gap = groups.last.map { text.distance(from: $0.range.upperBound, to: index) } ?? 0
+            let separator = groups.last.map { text[$0.range.upperBound..<index] } ?? ""
             var group = DigitGroup(
                 range: index..<index,
                 digits: [first],
-                followsWideGap: gap > narrowGapLimit
+                followsWideGap: separator.count > narrowGapLimit,
+                followsLineBreak: separator.contains { $0.isNewline }
             )
             var end = text.index(after: index)
             while end < text.endIndex, text[end].isASCII, let digit = text[end].wholeNumberValue {

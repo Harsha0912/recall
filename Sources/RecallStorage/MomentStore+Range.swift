@@ -2,13 +2,19 @@ import Foundation
 import RecallCore
 
 extension MomentStore {
-    public func moments(from start: Date, to end: Date, limit: Int? = nil) throws -> [Moment] {
+    public func moments(
+        from start: Date,
+        to end: Date,
+        limit: Int? = nil,
+        newestFirst: Bool = false
+    ) throws -> [Moment] {
         try database.locked {
+            let order = newestFirst ? "timestamp DESC" : "timestamp"
             let statement = try database.prepare(
                 """
                 SELECT id, timestamp, app_name, bundle_id, window_title,
                        url, text, source, updated_at
-                FROM moments WHERE \(Self.overlapsSQL) ORDER BY timestamp LIMIT ?3
+                FROM moments WHERE \(Self.overlapsSQL) ORDER BY \(order) LIMIT ?3
                 """
             )
             try TimeRange.bind(start, end, to: statement)
@@ -46,5 +52,5 @@ extension MomentStore {
         }
     }
 
-    private static let overlapsSQL = "timestamp < ?2 AND coalesce(updated_at, timestamp) >= ?1"
+    static let overlapsSQL = "timestamp < ?2 AND coalesce(updated_at, timestamp) >= ?1"
 }

@@ -7,12 +7,14 @@ final class HeldFrames: @unchecked Sendable {
 
     private let lock = NSLock()
     private var hold: FrameHold<ScreenFrame>
+    private let ledger: FrameLedger
 
-    init(maxFramesPerSecond: Double, displays: Int = 1) {
+    init(maxFramesPerSecond: Double, displays: Int = 1, ledger: FrameLedger = FrameLedger()) {
         hold = FrameHold(
             maxItems: Self.capacity(maxFramesPerSecond: maxFramesPerSecond, displays: displays),
             maxBytes: Self.maxBytes
         )
+        self.ledger = ledger
     }
 
     static func capacity(maxFramesPerSecond: Double, displays: Int) -> Int {
@@ -22,20 +24,21 @@ final class HeldFrames: @unchecked Sendable {
 
     var dropped: Int { lock.withLock { hold.dropped } }
 
+    var count: Int { lock.withLock { hold.count } }
+
     func add(_ frame: ScreenFrame) {
-        guard let copy = PixelBuffers.copy(frame.pixelBuffer) else { return }
-        let held = ScreenFrame(
-            pixelBuffer: copy,
-            capturedAt: frame.capturedAt,
-            displayID: frame.displayID,
-            heldAt: frame.heldAt
-        )
+        guard let copy = PixelBuffers.copy(frame.pixelBuffer) else {
+            ledger.dropped(.copyFailed)
+            return
+        }
+        var held = frame
+        held.pixelBuffer = copy
         let bytes = CVPixelBufferGetDataSize(copy)
-        lock.withLock { hold.add(held, capturedAt: frame.heldAt, bytes: bytes) }
+        if tracking({ $0.add(held, capturedAt: frame.heldAt, bytes: bytes) }) { ledger.held() }
     }
 
     func windowAppeared(at time: ContinuousClock.Instant) {
-        lock.withLock { hold.windowAppeared(at: time) }
+        tracking { $0.windowAppeared(at: time) }
     }
 
     func surveyFinished(
@@ -43,16 +46,31 @@ final class HeldFrames: @unchecked Sendable {
         appliedAt: ContinuousClock.Instant?,
         tightened: Bool
     ) -> [ScreenFrame] {
-        lock.withLock {
-            hold.surveyFinished(startedAt: startedAt, appliedAt: appliedAt, tightened: tightened)
+        let released = tracking {
+            $0.surveyFinished(startedAt: startedAt, appliedAt: appliedAt, tightened: tightened)
         }
+        ledger.released(released.count)
+        return released
     }
 
-    func dropAll() {
-        lock.withLock { hold.dropAll() }
+    func dropAll(because reason: FrameDrop) {
+        tracking { $0.dropAll(because: reason) }
     }
 
     func reset() {
         lock.withLock { hold.reset() }
+    }
+
+    private func tracking<Result>(_ work: (inout FrameHold<ScreenFrame>) -> Result) -> Result {
+        let (result, drops) = lock.withLock {
+            let before = hold.drops
+            let result = work(&hold)
+            let added = hold.drops.reduce(into: [FrameDrop: Int]()) {
+                $0[$1.key] = $1.value - (before[$1.key] ?? 0)
+            }
+            return (result, added)
+        }
+        ledger.dropped(drops)
+        return result
     }
 }

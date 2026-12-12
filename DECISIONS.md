@@ -757,7 +757,7 @@ Superseded at integration: the app, `recall server run` and `recall mcp` pass `S
 
 ### 2026-11-29: Limits are capped, unknown parameters are errors
 
-`limit` above the maximum (100 for search, 1000 for the timeline, 2000 for transcripts) is lowered to the maximum, so a client asking for "everything" still gets an answer. An unknown parameter like `lmit` is a 400, because silently ignoring it would return results the caller did not ask for. Screen text in the timeline is cut to 2,000 characters per moment, marked with `"truncated": true`. `nextSince` is the start of the first entry left out; entries that start at that exact second come back again on the next page.
+`limit` above the maximum (100 for search, 1000 for the timeline, 2000 for transcripts) is lowered to the maximum, so a client asking for "everything" still gets an answer. An unknown parameter like `lmit` is a 400, because silently ignoring it would return results the caller did not ask for. Screen text in the timeline is cut to 2,000 characters per moment, marked with `"truncated": true`. `nextSince` is the start of the first entry left out; entries that start at that exact second come back again on the next page. The timeline goes newest first instead, because an assistant asking what you are doing now needs the present, not the start of the hour. Its `nextUntil` is the second after the start of the first entry left out, so entries in that second can come back again, but none is skipped. An entry that started before `since` and runs into the range counts as starting at `since`, so `nextUntil` never falls before `since`.
 
 ### 2026-11-29: MCP tools only read
 
@@ -1260,7 +1260,7 @@ How an ordinary Chrome window ends up unread, from the code:
 - A popup opened by a page. Chrome gives it a read-only location bar, so it is usually read. When it is not, it stays in doubt, since it could show a blocked site.
 - Picture in picture. It has no page and no bar, so it stays in doubt. That is needed: the video keeps playing from a tab that may sit in the background on a blocked site.
 - A window still loading. The bar holds the address being loaded, so this is short-lived.
-- A heavy page. The walk was one breadth-first queue, so on a page whose web area had no address, the page's own nodes could use up the 2,000 node or 200 ms limit before the toolbar's text field came up. The walk now goes through the browser's own interface first and the page content after it. It visits the same nodes, under the same limits, in a different order.
+- A heavy page. The walk was one breadth-first queue, so on a page whose web area had no address, the page's own nodes could use up the 2,000 node or 200 ms limit before the toolbar's text field came up. The walk now goes through the browser's own interface first and the page content after it. It visits the same nodes, under the same limits, in a different order. Since main's fail-closed rule was merged in, a walk that the limits cut short never uses the address bar, so a heavy page with no address of its own goes unread. Unvisited page content could hold a frame on a blocked site, and skipping the page is the safer mistake than saving it under the typed address.
 - The survey's overall budget of 1.5 seconds. With many windows open, the windows after the budget runs out stay in doubt. That is not changed here. The new facts say "the survey ran out of time before it" when this happens.
 - A non-English address field label. Recall matched three English labels only. When none matches, the walk now takes the single text field inside a toolbar of the browser's interface, if there is exactly one, and only when its value reads as an address whose host has a dot. Two fields, a field outside a toolbar, or text such as a search word keep the window unread.
 
@@ -1549,6 +1549,283 @@ A survey releases its held frames at once, into a buffer of 16. With more than o
 
 - The 45 MB figure is for the heavy tier's reduced scale. The hold's limit is 256 MB.
 - The Dock draws the thumbnail of a minimized window, and the Dock is recorded, so a minimized private window's thumbnail can reach the video. This is a known limit.
+
+### Where frames go, and why the video kept nothing
+
+A real run at c8027d3 kept 0 frames for five minutes while the filter plan sat unchanged. The status had no other note, so frames never reached the recorder: they were refused by the gate, dropped by the hold, or never released. Nothing counted them, so the run could not say which.
+
+The hold only releases a frame once a survey that started after it has finished. It kept the newest frames and threw away the oldest when full, and it holds about 10 seconds of frames. A survey that takes longer than that releases nothing, since every frame captured before it started has already been thrown away, and it says nothing. The title pass added in d48270e made that likely. `AXWindowTitles.all` read every window of an app before checking the deadline again, and only the app element had the 0.25 second Accessibility timeout. The window elements had the system default of several seconds, so one busy app, for example the one running a call, could hold a survey for far longer than 10 seconds.
+
+Three changes:
+
+- Every element derived from an app element now gets the 0.25 second timeout (`AXElementNode.bounded`), and the title pass checks its deadline before each window, not only before each app.
+- When the hold is full it drops the newer frame of the closest pair instead of the oldest frame. A slow survey now releases sparser frames from before it started instead of none.
+- A ledger counts frames received, held, released and dropped by reason. The visual log category gets at most one line a second, counts only, and `recall status` shows the totals and how long the last and longest surveys took under the visual record line.
+
+### App churn no longer closes the gate
+
+Helper processes come and go every few seconds, and each one changed the plan's app list, so each survey updated the stream filter with the gate closed. Every frame refused in that time asked for another survey, which usually found another app list.
+
+`CaptureFilterPlan.streamChange(from:)` now sorts a new plan into three kinds against the plan the stream is on. It tightens when a window is newly left out or an included app becomes left out. It widens when an app is added or a window is let in. Otherwise the stream filter is already right, for example when an app quit. Only a tightening update closes the gate, drops held frames on failure and waits 2 seconds. A widening update gives the gate the new plan first, then updates the stream with the gate open, since a wider filter cannot show anything the survey left out. A plan whose stream filter matches what is shown only goes to the gate. A frame refused because the filter is changing no longer asks for a survey. Only a window the plan has not judged does.
+
+### The front window check judges the window that is in front
+
+The recorder asked the frontmost app for its focused window. With a system dialog up, macOS can still report the browser behind it as frontmost, and its focused window was the private one, so frames stopped although the filter already left that window out.
+
+The check now takes the first normal window, layer 0 and at least 100 points on each side, from the on-screen window list, which is ordered front to back, and skips Recall's own windows. It judges that window's app, and reads the Accessibility window at the same place. If the filter the frame was captured with already leaves that window or its app out, the frame passes. Each held frame carries that filter.
+
+### Other apps' sound processes no longer drop held system audio
+
+Three real runs in call mode with Chrome in doubt saved no system audio while another app played a clip. Status said Chrome was mapped and quiet. The cause was in `OutputHistory.record`. Since d6647ab, any change to Core Audio's process list, from any app, added a stretch tied to no app. A `.list` event's stretch started at the beginning of time. Every guard counted that stretch as its own playback, so each change dropped all held audio and silenced the stream until a survey that started after it. Process objects appear and disappear for many reasons that have nothing to do with the browser: short-lived clients, the player itself, helpers of other apps. When they change about as often as the 2 second survey runs, no sample is ever released.
+
+A list change is now tied to the objects that appeared or went away, from the last read to this one. Those stretches only count for a guard that owns the object, by process tree or bundle. The stretch stays tied to no app when an object's owner cannot be read (process id 0 or 1), and when a `.list` event arrives with no visible change, since a client could have come and gone between reads. Both now start at the last read, not at the beginning of time, so they drop what was held since that read and no more.
+
+`otherAppsAudioProcessesComingAndGoingDoNotDropAudioWhileABrowserIsQuiet` feeds that input through `AudioRecorder`, `SystemAudioInput` and `OutputHistory` with a fake process list: a quiet browser helper, a player that is running, and another app's object that appears and goes away every second, with a survey every 2 seconds. Before the change it saved 0 of 200 pieces. After it, all 200.
+
+### Counting where held system audio goes
+
+The failing runs could not say whether system audio never arrived, was dropped in the hold, or was released and lost later. `AudioHoldLedger` now counts seconds of system audio received, released and dropped, with one reason per drop: guard playing, list change, read failed, pulse, window event, survey loud, survey failed, silenced by a rule, filter settling, hold full, away and stopped. A stretch in `OutputHistory` carries the reason it was added for, so a sample dropped because it overlaps a stretch is counted under that stretch's reason. Audio that arrives while the filter is silenced is counted under the reason the filter was silenced.
+
+The audio log category gets at most one "system audio hold:" line a second with the counts since the last line. `recall status` shows the totals since call mode started, and how much is held now, as a detail line under the audio line. Both hold counts and durations only.
+
+### Status says when system audio saves nothing, and which rule silenced it
+
+The failing runs showed "system recording" for ten minutes while nothing was saved. The audio line now reads "system saving nothing (...)" when call mode has run for at least 30 seconds and none of the system audio received in the last 30 seconds was released. The reason is the drop reason with the most seconds in that window, "no system audio arrived" when nothing came from the stream, or "nothing released yet" when audio is held but no survey has released it. The survey's own note follows the reason.
+
+When a guard silences everything because its sound process cannot be mapped, the note names the app, the rule and what is missing, for example "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen". The other two endings are "its sound process cannot be watched" and "sound processes cannot be read". Browser names and bundle IDs only, never a title or address.
+
+## 2026-12-05: Per-window Accessibility records and the V-1 to V-5 review follow-ups
+
+### One record per window instead of reading every window every survey
+
+The title pass and the browser address pass read every included app's windows on every survey, every 2 seconds. That woke every app's main thread each time, cost more than a hundred Accessibility calls, and when one app was slow it always ran out the clock for the same apps behind it.
+
+`WindowRecords` now keeps, per ScreenCaptureKit window ID, the last Accessibility read: the Accessibility titles, the page for a browser window (an address, an internal page or a source view), ScreenCaptureKit's title and frame at that moment, and when it was read. The private mark is worked out from the stored titles against the exclusion list each time, so a changed exclusion list applies at once. A survey reads only:
+
+- windows with no record,
+- windows whose ScreenCaptureKit title or frame changed since their record,
+- the oldest record, and up to one more of the same app, in turn.
+
+Apps are read in order of when they were last tried, so an app that ran out the clock goes to the back and the others are read first next time. The time caps stay as they were: 0.25 seconds for the title pass and 1.5 seconds for the whole survey. Records go when their window leaves the window list, and all of them go when the visual record stops.
+
+What a record may do:
+
+- It clears a window only if it was a positive read and ScreenCaptureKit's title still matches. A changed title makes the window unread at once, even before it is read again.
+- A read that completes and finds nothing deletes the record. A read that did not happen, because time ran out or the app's window list could not be read, keeps it.
+- A frame change makes the window due for a read but keeps the record, since the title is what the private check uses.
+- Only browser windows that are on screen and could show a page are read. Off-screen browser windows are left out of the video anyway.
+
+Window events from browsers carry no window ID, so an event cannot name a window. A new window has no record, so the survey the event starts reads it first.
+
+A rebuilt plan with the same windows and the same records is equal to the last one, so `FilterSync` returns `.unchanged` and neither the stream nor the gate is touched. `aRebuiltPlanWithTheSameWindowsAndRecordsLeavesTheStreamAndGateAlone` runs the second survey with no time at all and gets the same plan.
+
+The audio survey's memory for windows on another Space (`BrowserAddressMemory`) is now `WindowRecords.recall`, the same record type with the same rule: a remembered read is used only for a window that is not on screen, while its title is unchanged, and never for the video. Its tests are unchanged apart from the type name. The audio survey and the video survey each keep their own records.
+
+Measured with fake Accessibility windows in `aDeskWithNothingChangingCostsAFewAccessibilityCallsPerSurveyAfterTheFirst`: 12 apps and 40 windows, 10 ordinary apps with 32 windows and 2 browsers with 4 windows each, one of them off screen. A call is one Accessibility round trip, counted as 1 for an app's window list plus 3 per window (position, size and title) for an ordinary app, and for a browser 2 (turning on web accessibility and the window list) plus 4 per window (position, size, title and minimized). A page walk is the address-bar search in one browser window, which costs tens of calls on its own.
+
+| | Calls per survey | Page walks per survey |
+|---|---|---|
+| Before, every survey (run at c75c458) | 142 | 8 |
+| After, first survey | 142 | 6 |
+| After, nothing changing | 28 to 31, mean 28.75 over 16 surveys | 2 |
+
+So about a fifth of the calls and a quarter of the walks, and every ordinary app is read once in 10 surveys instead of every survey. These are counts against fakes, not CPU time. The real cost per call needs the benchmark run listed in the PR.
+
+### W2: an ordinary app's unread window is held out of the video
+
+Before, only apps that embed Chromium had an unread window left out. Any other app's window was kept, because failing closed meant dropping most of the screen whenever one app was slow. With records, a window is read once and then trusted until its title changes, so the cost is paid once per window. Now every included app that is not a browser works like this when Accessibility is granted: a normal on-screen window with no positive record is left out and the status names it as a window that could not be read. The plan lists the windows it cleared, with their titles, in `clearedWindows`. The gate refuses a frame when a normal window of such an app is on screen and the plan has not cleared it under its current title, and asks for a survey. Menus, tooltips and other windows that are not normal size or layer are not read and not held. Without Accessibility the window-list title alone decides, as before, since holding everything would leave no video at all.
+
+The deadline check inside `AXWindowTitles.all` that the review also asked for was already in place at c75c458.
+
+### W1: the text path knows a detected browser
+
+`ScreenSnapshot` carries `isBrowser`, set by `AccessibilityReader` from `BrowserDetection`, and `CapturePipeline` passes it to `ScreenPrivacy.reason`. A detected but unlisted browser without a readable address now saves nothing, like a listed one.
+
+### W4: no surveys while a failed filter update waits
+
+`FrameFlow.maySurvey` is false while the filter is failing and its retry time has not come. `ScreenCaptureFrameSource.refreshOnce` returns at once then, so frames refused in that time, window events and the 2 second timer no longer run surveys back to back. The retry task still runs the survey when the wait ends.
+
+### W5: a survey that outlives a stop and start
+
+`FrameFlow.surveyed` already threw away a survey's result when the session changed during it. The test for that race found one more write: `FilterSync` handed its target to the gate after the stream update returned, so a survey from before a stop and start could put its old plan on the new session's gate. `CaptureGate.reset` now counts up a generation, and `FilterSync` passes the generation it started with, so a late update is ignored.
+
+### W8: the browser detection cache sees app updates
+
+The bundle inspection cache key now includes the modification time of the bundle's `Contents/Info.plist`, so an app updated in place is inspected again.
+
+### Visual status says when no frames arrive
+
+`FrameLedger` keeps when the last frame arrived and when the stream started. When a display is awake (`CGDisplayIsAsleep` on the online displays) and 20 seconds pass with no frame, the visual record line starts with "no frames from macOS for N s" instead of "recording". A still screen can send few frames, so the wording states the fact, and nothing restarts the stream because of it.
+
+### Left for later
+
+- W6, a config list to treat an app as a browser or not and a "treated as a browser" note in status, touches the config file format, the shared `BrowserDetection` and both status lines. It is listed under known limits.
+- W7, browsers built on Electron, is issue #95 and a known limit.
+
+## 2026-12-10: Web searches come from saved page addresses
+
+`get_web_searches` and `GET /v1/searches` list what someone typed into a search site, so an assistant can see what they have been looking into without reading whole pages. Recall already saves every browser address, so this needs no new capture. `WebSearch` in RecallCore knows each site's host, results path and query parameter, such as `q` on `google.com/search`. A host covers its subdomains, and Google counts on every country domain, such as `google.de` and `google.co.uk`. A space typed as `+` is turned back before the percent escapes are decoded, so `%2B` stays a plus. A `%` that does not start an escape, as in `100%`, stands for itself, and the escapes around it are still decoded. It is escaped as `%25` in the whole address before `URLComponents` reads it, because `URLComponents` re-escapes every `%` in the query once it meets one stray `%`, which left `caf%C3%A9` undecoded. Google's country domains must end in `com`, a two-letter country code, or `cat`, Google's one three-letter regional domain, so `google.evil` does not count. Capture also redacts the address in its decoded form (see the entry on decoded URLs below), and the decoded words still go through the redactor again before they are shown. Each search shows once, newest first, compared without case. The scan reads only `url` and `timestamp` for the 5,000 most recent distinct addresses in the range, and the answer is at most 100 short entries, so it stays small for the assistant.
+
+## 2026-12-10: Recent activity lists windows, not text
+
+`get_recent_activity` and `GET /v1/activity` answer "what is the user working on" in a few hundred bytes: one entry per app, window title and page address, with the first and last time it was seen, newest first, and no screen text. An assistant calls it first and reads text through search or the timeline only where it needs detail, so a vague question does not pull pages of raw text into its context. Grouping by app, title and address in SQL keeps the work in the database. A window counts when its moment overlaps the range, the same test the timeline uses, so a page that started before `since` and kept growing into it is listed. That test can only bound the end of the range with the `moments_by_time` index, so like the timeline it reads every moment that started before `until`.
+
+## 2026-12-10: URLs are also redacted in their decoded form
+
+A page address keeps the user's typing percent-encoded, with `+` for spaces, so `?q=4111+1111+1111+1111` or `password%3A+hunter2` hid a card number or a password from rules written for plain text. `Redactor.redactURL` redacts the address as it is, then decodes that result and redacts it again. The escaped pass comes first because decoding turns `+` into a space and `%26` into `&`, which would end a URL secret such as `pwd=my+secret+phrase` early. When the decoded form holds a secret, the redacted decoded form is stored, because masking only the escaped form would leave the secret behind. Every other address is stored exactly as it was, escapes and all. The decoding is done by hand, not with `removingPercentEncoding`, because that gives up on the whole address at one stray `%` or a cut escape such as `%C3`, and `?q=4111+1111+1111+1111&off=100%` was then stored unmasked. A `%` that does not start an escape is kept, and bytes that are not UTF-8 become a replacement character. The address is decoded and redacted up to three times, so a doubly escaped secret such as `%253A`, common in a `next=` address inside another address, is caught too. This replaces the line in the web searches entry above that said such a card number is stored as it is.
+
+## 2026-12-10: `recall mcp` on an empty folder does not reopen the database later
+
+When `recall mcp` starts before Recall.app has recorded anything, it opens nothing and every tool answers that nothing had been recorded. It does not look for the database again on later calls. Opening the database later would need the Keychain key, and could race with Recall.app making that key and the files, which the entry on the duplicate Keychain key above shows is easy to get wrong. A new assistant session starts a new `recall mcp`, so the fix for the user is one restart. The answer names the data folder it looked in, so a wrong `RECALL_DATA_DIR` shows up as a folder the user does not expect instead of a plain "nothing recorded". The folder is shown in double quotes, so a stray space at the end of `RECALL_DATA_DIR` is visible, and control characters and line or paragraph separators in it are written as `\u{A}` and the like. The folder name is the user's own setting, but it goes into text a model reads, and a newline in it would otherwise start what looks like a new line of the answer.
+
+## 2026-12-10: The Connect to Claude command puts the server name before `-e`
+
+The "Connect to Claude…" menu item builds `claude mcp add --scope user recall -e 'RECALL_DATA_DIR=...' -- '<path to recall>' mcp`. In `claude mcp add`, `-e` takes any number of values, so it keeps reading words until the next option. With `-e` before the name, it read `recall` as a second variable, and Claude stopped with "Invalid environment variable format: recall". With the name first, `-e` stops at `--`. This is also the order in the examples `claude mcp add --help` prints. Both paths are in single quotes, with each `'` written as `'\''`, so spaces, quotes, `$`, backticks, `;`, newlines and a leading `-` reach Claude as one argument each. The command uses the `recall` inside the running Recall.app as it is, so an app macOS runs from a temporary translocated copy would give a path that is gone after a restart. install.sh builds the app on this Mac, so it is not quarantined and is not translocated.
+
+## 2026-12-10: Pause waits for one hand-over, not for the backlog
+
+Pause asks the transcription workers to drop waiting chunks directly, so it no longer waits behind a stretch that is still finishing. It still waits for a chunk that the queue is in the middle of handing to a worker, which takes only as long as one `submit`. Without that wait the queue reported the chunk as dropped, pause deleted its clip, and the worker transcribed it anyway, then failed to save it. After the wait the worker decides: a chunk still in its queue is dropped and deleted, and a chunk it has already started is finished and kept, like any chunk that was being transcribed when pause came.
+
+## 2026-12-10: Worker messages escape line breaks by code point
+
+`recall worker` reads requests with Foundation's line reader, which also ends a line at U+0085, U+2028 and U+2029 (and at vertical tab and form feed, which `JSONEncoder` already escapes). `EmbeddingWorkerLine.encode` replaces those three with `\uXXXX` escapes. The replacement uses a literal search, because the default search compares whole characters: a line separator followed by an accent or a variation selector is one character, so it was left as it was and the request was still split in two.
+
+# Terminal output
+
+## 2026-11-30: `recall search` strips control and bidi characters
+
+Window titles, URLs and screen text come from other apps, so a web page title can hold `ESC [ 2 J` or an OSC sequence that clears the terminal or renames its window. `TerminalText.clean` removes C0 and C1 controls, DEL and the bidi marks, embeddings, overrides and isolates before text output prints them. Tabs and line breaks become a space so words stay apart. Characters are removed rather than shown as `\u{1B}`, because the text is for reading and the visible leftovers (`[31m`) are harmless. JSON output is not cleaned: it is for scripts, which should get the text as captured, and the encoder escapes ESC. It does not escape C1 controls or bidi marks, so a script that prints JSON fields to a terminal should clean them itself.
+
+# Screen capture
+
+## 2026-12-10: Accessibility reads fail closed on timeout
+
+Every question to another app now gives up after 0.25 s, set on the system-wide element so it covers windows and children too. A frozen app would otherwise stall each snapshot for seconds per element. A short timeout makes failed reads common, so a failed read must never count as "nothing there". If the window title cannot be read, the snapshot is dropped, because without the title we cannot tell a private window. If a node's role or subrole cannot be read, the walker treats it as a password field and skips it. A browser page whose address cannot be read is already skipped. The address bar stands in only when every read in the search for the page worked, including each list of children and each role, because it shows what the user is typing. Only `kAXErrorNoValue` and `kAXErrorAttributeUnsupported` mean the attribute is really empty. On a stopped test app every read came back as `kAXErrorCannotComplete` after 0.25 s, which counts as failed.
+
+## 2026-12-10: The text cap drops a number left at the end
+
+When a walk reaches the 50,000-character cap, `TextWalker` cuts the last line at a space instead of mid-word, and then drops whole words made only of digits, dots and dashes from the end of the text, across lines. A card number cut in half leaves too few digits for the card rule to catch, and the rest of it sits past the cap where the redactor never sees it. Dropping the numbers stores nothing instead of half a card. Words with a letter in them stay, so a key that ends in digits and a private key's `-----END ... KEY-----` line stay whole for their own rules.
+
+The cost: text that ends in a number right at the cap loses that number, even when it was not a card. The drop has no limit, because any limit could stop in the middle of a card. So a window whose last part is all numbers, such as a spreadsheet column, loses everything back to the last word with a letter in it. The partial word at the cut is lost too, so a single line longer than the room with no space in it is not stored at all.
+
+Two follow-ups close the gaps the plain cut also had. A card glued to a label, as in `Card:4111-1111-1111-` with the last group on the next line, now loses its digits too: a run of digits, dots and dashes at the end of the last word is dropped when a symbol such as `:`, `#` or `(` comes right before it. A letter, `_`, `+`, `/`, `=`, `~` or `@` before the run keeps it, so keys, tokens and URL hosts such as `user:pass@10.0.0.1` stay whole. And when the cap cuts a private key's END line short or leaves it out, the base64 key body above it is dropped, starting at the first line of 40 or more base64 characters, so short one-word lines above the key stay. Both cost a little text in the safe direction: `version:1.5.2` at the cap becomes `version:`, and a cut `-----END CERTIFICATE` or a run of 40-character hashes at the cap goes entirely.
+
+A card after `=` or `/`, as in `Card=4111-1111-1111-`, is handled differently, because tokens use those characters and some also use dots and dashes. Cutting off only the run could leave a token start too short for its rule, as in `Bearer abcdef/1234-5678-90`. So when the run after `=` or `/` joins digit groups with a dot or dash and holds at least 10 digits, the whole word is dropped, label included: `Card=` is not kept. A short line right above a cut END line is taken to be the key's last line and goes too, and an indented END line, as in YAML, counts as well. The cost is a short word right above a cut line that starts with `-----END`, such as `Sent` above `-----END OF REPORT`, which goes with it. Key lines and the END line may also sit behind `> ` quote or `- ` list markers. A cut right after a quote marker leaves a bare `>` row, which an ordinary quoted line cut there leaves too, so it counts as a left-out END line: the long key lines above it go, but a short line such as `> thanks` stays.
+
+Not covered: a card glued straight to letters (`card4111-...`) is not told apart from a token's tail. If the cap leaves out the whole END line, a short last line alone is still stored, because it cannot be told apart from a word like `Inbox`.
+
+## 2026-12-10: Exclusion hosts compare in Punycode
+
+Browsers report `bücher.de` as `xn--bcher-kva.de`, but people type the name the address bar shows. `ExclusionList` now writes every non-ASCII label in Punycode on both sides before comparing. Foundation has no public IDNA call on macOS 14, and whether `URL` encodes a Unicode host differs between macOS versions, so we use a short RFC 3492 encoder instead of a new dependency. It lowercases and composes accents first, but it does not apply the full IDNA mapping table, so rare names that IDNA would rewrite may still not match. It does read the ideographic and fullwidth full stops as dots, since Japanese and Chinese keyboards type them, and it decodes a percent-encoded host, which is what `URL` makes of a Unicode name taken from the address bar.
+
+## 2026-12-10: A growing line merges only where it sits
+
+When a window's text grows, such as a chat reply streaming in, `MomentMerge` updates the last moment instead of saving a copy. If exactly one old line is gone, it counts as grown only when the line at the same position on screen starts with it and is new. Before, any new line that started with it counted, so `Hi` followed later by a new `History of Greece` line overwrote the moment and `Hi` could no longer be found. The cost: when a line appears above a line that is growing in the same capture, such as a status row over a chat reply, Recall saves a near-copy instead of merging. An extra row loses nothing, while a wrong merge loses text.
+
+# Redaction
+
+## 2026-12-10: A card next to another number widens the mask
+
+`CardNumberFinder` took the first stretch of groups that passed as a card. A phone number right before a card, `415-555-0005` then `5555 5555 5555 4444`, joined the card's first two groups into 18 digits that pass Luhn, so the card's last 8 digits stayed visible. Now the finder widens a stretch to any card that starts inside it and reaches further. The cost: the number next to the card is masked too. The widening repeats, so a run of numbers that keep forming cards with each other can be masked as one, as in a long column of 4-digit cells or a list of phone numbers one per line. Skipping the earlier start instead would keep the phone number, but then a security code after a card could pass Luhn with the card's later groups and leave its first group visible.
+
+## 2026-12-10: A card across a line break needs card-sized groups
+
+A list of US phone numbers one per line lost about half its lines to card masks. One line's last group joined the next line's `415-555`, as in `0107\n415-555`, and about one such join in ten passes Luhn and starts like a card. Now a stretch that crosses a line break may hold a group shorter than 4 digits only as its last group, or as its first group when that group is alone at the end of its line. Cards print in groups of 4, or 4-6-5 for Amex and 4-6-4 for Diners, with at most a short last group as in 4-4-4-4-3, so checkout boxes and a card wrapped onto the next line still match. The short first group keeps a card written without spaces and hard-wrapped after its first 3 digits, `424\n2424242424242`, masked. A phone line never ends in a short group, so this does not bring phone lists back. A phone number before a card on the line above now mostly stays visible: only its last 4 digits can still join the card, as in `415-555-3008` above `5555 5555 5555 4444`, and then those 4 digits are masked with it. On one line nothing changes. Lines of bare 4-digit numbers, such as a spreadsheet column, can still form a false card.
+
+## 2026-12-10: `get_digest` builds a recap by rules until a written digest exists
+
+Until today, `get_digest` and `GET /v1/digest` returned 404 because nothing writes `digests/<date>.md` yet. The model-written digest (#7) needs a model on the Mac, so an assistant asking "what did I do on Tuesday" got nothing back. Now, when the file is missing, `DayRecap` builds a short Markdown recap of that local day from what Recall already stores:
+- the apps, with the first and last time each was seen and how many windows it had;
+- the twelve windows with the longest span from first to last seen;
+- up to fifteen web searches.
+
+It leaves out screen text, so it stays at about 2 KB and passes on nothing the window titles and search words don't already show. A written digest file still wins whenever one exists, so the model digest can take over without changing the tool. Two trade-offs. A window's span runs from when it was first seen to when it was last seen, so a window opened in the morning and glanced at again in the evening looks long. And `windowVisits` keeps only the 500 most recently seen windows of a day, so on a very busy day the earliest windows can drop out. Both are fine for a recap and cost no extra storage.
+
+Each title, app name, address host and search is cut to 80 code points rather than 80 characters, because a page title of one letter carrying thousands of accents is a single character and would make the recap megabytes long. Control characters become spaces and text direction controls are dropped, so a title can neither break the Markdown nor show the model text in a different order from what it holds. Apps with the same time are listed by name, so the same day always gives the same recap.
+
+## 2026-12-10: A quoted or listed key line needs 40 base64 characters
+
+When a key's BEGIN line has scrolled off, `privateKeyTail` also masks body lines that start with a `> ` quote or a list marker (`- `, `* `, `+ ` or a number like `1. `). A marked line counts as key body only when it has at least 40 base64 characters, the same length the text cap uses to find a key's first line. Without the limit, a list like `- Inbox`, `- Sent`, `- Archive` or reply lines like `> cheers` right above a key were masked with it, up to 400 lines, even above a key with no markers that main already handled. Key lines are 64 to 76 characters, so real keys still match. The key's last line and a PGP `=Ab3d` checksum line may be short. Lines with no marker keep the old rule, so a one-word line like `Thanks` right above a key is still masked. The cost: a marked line of 40 or more base64 characters, such as `- ` and a full commit hash, right above a key is masked too.
+
+## 2026-12-10: Excluding a browser also excludes its web apps
+
+Chrome, Edge and other Chromium browsers give each installed web app the bundle ID `<browser ID>.app.<app ID>`, and `BrowserURLReader.isBrowser` already treats those as the browser. `ExclusionList` matched bundle IDs exactly, so a user who excluded `com.google.Chrome` still had its web apps captured. Safari's Add to Dock apps do the same with `com.apple.Safari.WebApp.<app ID>`. An excluded ID now also matches IDs that start with it plus `.app.` or `.WebApp.`. Only those count, so helpers such as `com.google.Chrome.helper` are not affected.
+
+## 2026-12-10: A card's last group may be 1 or 2 digits
+
+A 17 or 18 digit card printed as `4-4-4-4-1` or `4-4-4-4-2` was never masked. The regex needed every group to have at least 3 digits, so the run stopped before the short last group, and the first 16 digits alone usually fail Luhn. Now the last group of a run may have 1 or 2 digits when it sits at most 3 characters after the group before it. Only the last group, so runs of small numbers such as `1 2 3` do not join up, and only after a narrow gap, so a padded card followed far off by a month or a count, as in `4242      4242      4242      4242      12/28`, still has its run end at the card and stays masked. A padded card followed closely by a short number, as in `4242      4242      4242      4242 12/28`, takes the short group into its run, so a padded card does not need to reach a 1 or 2 digit last group to count as using the whole run. The cost: a 1 or 2 digit number right after a valid card, as in `4111 1111 1111 1111 2`, is masked with it when the longer stretch also passes Luhn, about one time in ten. For the same reason a 16 digit number that is not a card, such as `Order #5793 2326 6689 2347 63`, is masked about one time in ten when a short number follows it. Masking a stray digit is the safer mistake.
+
+## 2026-12-10: MCP answers drop hidden characters
+
+Window titles, page text and transcripts come from other people's apps and pages, and they can carry characters a person never sees but a model still reads: Unicode tag characters (U+E0000 to U+E007F, which can spell out a whole hidden instruction), direction overrides such as U+202E, and zero-width spaces. `MCPTools.result` removes them from every tool answer after JSON encoding. They are never JSON syntax, so taking them out can't break the encoding. C1 controls (U+0080 to U+009F) go too, because the JSON encoder escapes only C0 controls. So do the supplementary variation selectors (U+E0100 to U+E01EF), the invisible operators U+2061 to U+2064, the soft hyphen, U+034F, U+180E and the Hangul filler U+3164. The zero-width joiner and U+FE0E and U+FE0F stay, because emoji need them. One known loss: the England, Scotland and Wales flags are built from tag characters, so they show as a plain black flag. Only what an assistant reads is cleaned; the stored record and REST answers stay unchanged.
+
+## 2026-12-11: A stop from the capture source waits its turn on `lastChange`
+
+`FrameRecorder` runs each start or stop of capture as a task chained on `lastChange`, so one change finishes before the next begins. When the source stopped by itself, for example because the displays changed, `sourceStopped` stopped capture straight away instead of joining that chain. The actor lets other calls run while it waits for the source to stop, so a resume or state change arriving then saw capture already off and started it again. The old stop then finished on top of the new start: it finished the new frame inbox and the source dropped the new frame handler, leaving capture marked on with no frames until the next pause and resume. Now the stop and the restart it schedules are queued on `lastChange` like every other change, and the check that the stop belongs to the current capture runs only once the changes before it are done. A start that arrives during the stop waits for it and then starts cleanly. The restart timer still goes through `followState`, so it too runs after anything pending.
+
+## 2026-12-11: A held frame is dropped if the front window changed before release
+
+Frames wait 2 to 4 seconds in the hold before they are saved, and the front window check used to run only at release. A frame of a bank page that arrived just before the user switched to an allowed window was judged by the allowed window and saved. Now each allowed frame records the front window's ID and title when it arrives, and at release `FrontWindowJudge.block` drops it with `frontWindowChanged` if the front window is no longer the same. Having no front window counts as a window of its own, so a frame is also dropped when the window was hidden or closed before release, or when one appeared where there was none. No window at both ends still passes. This fails closed: switching windows or a title change during the hold drops the frames from that moment, which loses a few seconds of capture around each switch. The cost is one extra window list call per arriving frame, which the gate already makes for its own verdict.
+
+## 2026-12-10: The first launch stays paused until "Start recording"
+
+The welcome window's buttons promise that recording starts when the user clicks "Start recording". Before this change, capture started as soon as the app launched, while the window was still open, and "Skip for now" didn't pause anything (review of PR 32, item 13). Now, on a first launch (no `onboarding.json` yet), the window writes `paused = true` to `control.json` before the sources start. "Start recording" clears it as before. Skipping or closing the window leaves Recall paused, and the menu shows Resume recording. Later launches that bring the window back for a missing permission don't pause, because that user already chose to record.
+
+## 2026-12-11: A device change during start is handled once start finishes
+
+AVAudioEngine can post a configuration change from inside `engine.start()`, most likely on wake while a Bluetooth headset reconnects. `StreamRecorder` hears about it through `inputStopped`, which can run while `tryStart` is still waiting on `input.start`, and back then it saw `running` still false and dropped the change. `MicrophoneInput` had already removed its observer, so nothing would report the dead engine again, and the status said "recording" while the mic heard nothing. Now `inputStopped` remembers the reason when the current session is not running yet, and `tryStart` hands it back to `inputStopped` in a new task once the session is running, so the input is stopped, the open chunk saved and a retry scheduled the same way as for a change that comes later. The new task runs after `tryStart` returns, so `busy` is already clear and `stopInput` is not skipped. Everything stays on the actor, so no new lock is needed. The remembered reason is cleared at the start of every `tryStart`, and the session check keeps a stop from an older session from leaking into a new one. Setting `running` before `input.start` was the other option, but then a failed start and a stop during start would both need undoing, which is more code to get wrong.
+
+## 2026-12-11: Meaning search reads vectors in pages
+
+Meaning search used to read every stored vector, and do the distance math for each one, inside one `database.locked` call. Every recorder writes through that same lock, so a search over a few months of vectors could hold up screen text, audio and video saves for seconds. Now `forEachMomentVector` and `forEachTranscriptVector` read 512 rows at a time, ordered by the embedding table's rowid, and let go of the lock between pages. The caller's math runs outside the lock. A second read-only connection would also work, but it means a second key unlock and more code for the same gain. The cost: a search no longer sees one fixed snapshot, so a vector saved or deleted while a search runs may or may not be counted. For a search that is fine. `counts()`, which runs after each indexing round, still counts the embedding rows under the lock. It reads no vectors and does no math, so it is much shorter, and it is left for its own change.
+
+## 2026-12-10: Sound without words gets one retry, then is marked done
+
+The 2026-11 entry on empty text for loud audio left such clips pending so that a later pass could try again. Nothing ever stopped those retries. Music or noise that the engine can't turn into words stayed pending for the whole retention period, was transcribed again on every launch, and grew the catch-up backlog that pause has to wait behind (review of PR 32, item 3). A live chunk with sound but no text still stays pending, so the catch-up on the next launch, or `recall transcribe --pending`, gets one more try. A chunk deferred because the queue was full never had its live try, so its first catch-up in the same run leaves it pending too. If the catch-up also gets no text, it saves the empty row that already marks silence as done. That limits each clip to two tries. Real speech that the engine missed twice is lost, which is a fair price for a bounded backlog.
+
+## 2026-12-11: `/v1/frame` keeps the last decrypted video segment
+
+Each `/v1/frame` request used to decrypt the whole 5-minute video segment to a plaintext file in the playback folder, take one picture from it and delete it. Stepping through frames on the search page sends several requests at once for the same segment, so the server decrypted it again and again and held several plaintext copies of it on disk at the same time. Now `RecallQueries` owns one `DecryptedSegmentCache`, an actor that keeps only the most recently decrypted segment. Requests for a frame in that segment reuse its plaintext file, and requests that arrive while it is still being decrypted wait for the same decrypt. When a frame from another segment is asked for, the old plaintext file is deleted as soon as the last request still reading it is done, so only the latest segment's plaintext is kept, plus older ones only while a request is still reading them. Going back to a segment that a request is still reading reuses its file instead of decrypting it a second time. A failed read drops the entry, so a broken file is not cached. Stopping the app's server, "Delete last N minutes" and the retention job clear the cache and delete the file before they finish, so deleted video does not stay decrypted. `recall server run` and `recall ui --serve` stop on Control-C without clearing, and a killed process can't clear either; the media sweep deletes playback files older than 15 minutes when Recall.app starts or retention runs, which covers those cases. The CLI and other `FrameReader` users pass no cache and keep the old decrypt-and-delete behaviour. The plaintext is also deleted once no request has read it for 30 seconds, so it does not stay on disk while nobody is looking at frames. The cost is that the last segment a person looked at stays decrypted in the private playback folder for up to 30 seconds after they stop, and coming back after that decrypts it again.
+
+## 2026-12-11: A pause during a display-change stop still throws the open segment away
+
+The stop after a display change keeps the open segment, and it now waits in the same queue as pause and resume. So a pause that arrived while the source was stopping ran only after the segment was saved, which broke the rule that pause throws the open segment away. `stopCapture` now keeps open segments only when recording is not paused at the moment the source has stopped and its frames have drained.
+
+## 2026-12-11: Words for a clip replace its empty done row
+
+A clip with sound but no words gets an empty transcript row so it is not tried again on every launch, and a second save of a clip that already has a transcript is skipped. Together they could lose words: if `recall transcribe --pending` wrote the empty row first and the app then heard real words in the same clip, the words were dropped for good. Now a save that has any text first deletes the clip's empty rows in the same time range, inside the same transaction, and then saves. A save with no words still never replaces anything, so an empty row can't undo a real transcript.
+
+## 2026-12-11: Control-C on a terminal server deletes the decrypted video first
+
+The search page's frame viewer keeps the last decrypted video segment for up to 30 seconds. `recall server run` and `recall ui --serve` stop on Control-C, and they used to exit at once without stopping the server, so that plaintext stayed in the playback folder until the media sweep found it at least 15 minutes later. Both now catch SIGINT and SIGTERM, stop the server, wait for the cache to delete its files, and then exit with the usual 128 plus the signal number. The usual clear leaves a file that a frame request is still reading, because that request deletes it when it finishes, but the process is about to exit, so these commands delete every decrypted file, including those still being read. A SIGKILL or a crash still leaves the file for the sweep.
+
+## 2026-12-11: A pause during a device-change stop wins
+
+When the mic reports a device change, the recorder stops the input and schedules a retry. Stopping the input can take a moment, and a pause that arrived during it set the status to off, but the device-change path then set it back to "waiting to retry" and scheduled a restart. The mic stayed off, but the status said it was waiting to retry while paused. After the input has stopped, the device-change path now returns if recording is no longer wanted.
+
+## 2026-12-11: Onboarding points at the menu, not Terminal
+
+The privacy box in onboarding told people to run `recall pause` and `recall delete --last 15m --yes` in Terminal. The people onboarding is for may never open Terminal, and the menu already has Pause recording and Delete last 15 minutes, so the box now names those. Deleting everything still points at the uninstall script, because there is no menu item for it. The microphone step said it records "in calls", but the mic records whenever Recall is not paused, so it now says that.
+
+## 2026-12-11: The welcome window offers "Connect to Claude"
+
+New users only found the Claude setup in the menu. The welcome window now has a short "Connect to Claude (optional)" row under the permission rows, with one sentence on what it does and a button. The button calls the same `showClaudeSetup` as the menu item, through an `onConnectClaude` closure that `AppDelegate` sets on `OnboardingWindow`, so the command and the alert that shows it live in one place. The result is shown the same way as from the menu: the alert with the command and its Copy button. The row has no done state and doesn't count as a missing step, so it never holds up "Start recording" or "Skip for now". This is view wiring only, so there is no new model logic and no new unit test.
+
+## 2026-12-11: A menu switch turns the local server on and off
+
+The search page and the HTTP route for Claude need the local server, and the only way to turn it on was to add `"server": {"enabled": true}` to `config.json` by hand and restart the app. Now the Recall menu has a checkmark, "Local server (search page)". Choosing it writes `server.enabled` to `config.json` through `ConfigFile.setServerEnabled`, so the choice survives a restart, and then starts or stops the `LocalServer` that is already in the running sources. There is no restart, because the server's settings and HTTP listener are made at launch whether or not it is on; only `isEnabled` had to become actor state, set by `setEnabled`. Once the sources exist, the switch waits in the same lifecycle queue as start and stop. Before that, while launch is still opening the database, the switch can only write `config.json` and the menu, and launch has already read the old `config.json`, so after the database opens launch copies the menu's value into the server settings before it builds the server. Otherwise turning the switch off during that wait left the server listening while the menu and `config.json` said off. The writer first loads the file with the same checks as launch and refuses to touch a file that doesn't load, so a broken config is never overwritten. It rewrites the JSON with sorted keys, which keeps every setting but can change the order and spacing of a hand-edited file; a text patch that keeps the layout would be more code for little gain. The switch lives in `config.json`, not `control.json`, because `control.json` is what the REST API can change, and the API must not be able to turn the server that serves it off and on. If the server failed to start at launch, for example because the port was in use, the status line keeps saying so until the next launch even after the switch starts it; clearing that needs a change to how `LiveSources` keeps start failures, which is left for its own change.
+
+## 2026-12-11: A pause during a device-change stop throws the open audio away
+
+A pause throws away the audio chunk being recorded. When the mic reported a device change, the recorder was already stopping the input and keeping that chunk, so the pause's own stop returned early and the chunk was saved and sent for transcription anyway. The recorder now remembers that the last turn-off asked to throw the chunk away, and the stop that is already running checks that after the input has stopped and discards the chunk instead of saving it. A later turn-off that keeps the chunk, such as a lock right after pausing and resuming, does not undo that; the mark is cleared only when the next start begins recording. Clearing it there, not when the start is asked for, keeps the audio after a pause and resume that both land during a slow start. Quitting and locking the screen still keep the chunk, as before. This is the audio twin of the screen fix of the same day.
+
+## 2026-12-11: The server switch turns itself back off when the server can't start
+
+If the menu switch could not start the local server, for example because another program used the port, the menu stayed ticked and `config.json` said the server was on while nothing listened. The next launch then tried again and failed the same way. Now a failed start stops the server, writes `false` back to `config.json`, unticks the menu and shows the error, so the switch always says what is running.
+
+## 2026-12-11: App and speaker together search each side with its own filter
+
+`app` only applies to screen text and `speaker` only to audio. A search of all kinds with just one of them leaves the other kind out, because the person asked about that app or that speaker. With both set, the old rule left both kinds out, so the search page, `/v1/search` and `recall search` returned nothing and gave no reason. Now screen text is searched by the app and audio by the speaker, and the two lists are merged like any search of all kinds. A filter for the other kind, such as a speaker on a screen-only search, is ignored instead of emptying the results; the search page already blanks it.
 
 ## 2026-12-05: Addendum to "Sleep and lock hardening after review", the lock check and the audio away check
 

@@ -9,22 +9,21 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
-    private var lastPlan: CaptureFilterPlan?
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
-    private var filterSync = FilterSync()
     private var observers: [NSObjectProtocol] = []
-    private let gate = CaptureGate(exclusions: .defaults)
     private let addresses = BrowserWindowAddresses()
+    private let records = WindowRecords()
     private var refresher: CoalescingRefresh?
-    private var held = HeldFrames(maxFramesPerSecond: 1)
+    private var flow: FrameFlow?
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
 
     public init() {}
 
-    public func leftOutNote() -> String? {
-        let notes = [filterSync.note, lastPlan?.leftOutNote].compactMap { $0 }
+    public func leftOutNote() async -> String? {
+        guard let flow else { return nil }
+        let notes = [await flow.filterNote, await flow.plan?.leftOutNote].compactMap { $0 }
         return notes.isEmpty ? nil : notes.joined(separator: ", ")
     }
 
@@ -38,15 +37,18 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         exclusions = settings.exclusions
         deliver = onFrame
+        let startedAt = ContinuousClock.now
         let (content, plan) = try await survey()
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
-        held = HeldFrames(
+        let flow = FrameFlow(
             maxFramesPerSecond: settings.maxFramesPerSecond,
-            displays: content.displays.count
+            displays: content.displays.count,
+            exclusions: exclusions,
+            ledger: settings.ledger
         )
-        lastPlan = plan
-        filterSync.started(on: content.displays.map(\.displayID), plan: plan)
-        gate.filterApplied(plan, exclusions: exclusions)
+        self.flow = flow
+        settings.ledger.surveyTook(ContinuousClock.now - startedAt)
+        await flow.started(plan: plan, displays: content.displays.map(\.displayID))
         Self.log(plan)
         do {
             for display in content.displays {
@@ -54,7 +56,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     display: display,
                     filter: content.filter(for: display, plan: plan),
                     settings: settings,
-                    onFrame: gated(displayFrame: display.frame),
+                    onFrame: gated(flow: flow, displayFrame: display.frame),
                     onStop: onStop
                 )
                 try await stream.start()
@@ -64,7 +66,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await stop()
             throw error
         }
-        watchForChanges(onStop: onStop)
+        watchForChanges(flow: flow, onStop: onStop)
     }
 
     public func stop() async {
@@ -83,88 +85,63 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         streams = []
         windowEvents.stop()
-        held.reset()
+        await flow?.stopped()
+        records.forget()
+        flow = nil
         deliver = nil
-        lastPlan = nil
-        filterSync.reset()
-        gate.reset()
     }
 
     func refresh() async {
         await refresher?.request()
     }
 
-    private func gated(displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
-        let gate = self.gate
-        let held = self.held
-        return { [weak self] frame in
-            if gate.allowsFrame(onDisplayAt: displayFrame) {
-                held.add(frame)
-            } else {
+    private func gated(flow: FrameFlow, displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
+        { [weak self] frame in
+            if flow.arrived(frame, onDisplayAt: displayFrame) {
                 Task { await self?.refresh() }
             }
         }
     }
 
     private func survey() async throws -> (SCShareableContent, CaptureFilterPlan) {
-        try await CaptureSurvey(exclusions: exclusions, addresses: addresses).take()
+        try await CaptureSurvey(exclusions: exclusions, addresses: addresses, records: records)
+            .take()
     }
 
     private func refreshOnce() async {
-        guard !streams.isEmpty else { return }
+        guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
         let startedAt = ContinuousClock.now
-        guard let (content, plan) = try? await survey(), !streams.isEmpty else { return }
-        let previous = lastPlan
+        guard let (content, plan) = try? await survey(), !streams.isEmpty, self.flow === flow
+        else { return }
         let byDisplay = Dictionary(uniqueKeysWithValues: streams.map { ($0.displayID, $0) })
         nonisolated(unsafe) let filters = Dictionary(
             uniqueKeysWithValues: content.displays.map {
                 ($0.displayID, content.filter(for: $0, plan: plan))
             }
         )
-        var sync = filterSync
-        let outcome = await sync.sync(
-            to: plan,
-            displays: streams.map(\.displayID),
-            now: ContinuousClock.now,
-            gate: gate,
-            exclusions: exclusions
+        let result = await flow.surveyed(
+            startedAt: startedAt,
+            plan: plan,
+            displays: streams.map(\.displayID)
         ) { displayID in
             guard let stream = byDisplay[displayID], let filter = filters[displayID] else {
                 return false
             }
             return await stream.update(filter)
         }
-        guard !streams.isEmpty else { return }
-        filterSync = sync
-        var appliedAt: ContinuousClock.Instant?
-        var tightened = false
-        switch outcome {
-        case .unchanged:
-            break
-        case .applied:
-            tightened = previous.map { plan.tightens(from: $0) } ?? true
-            appliedAt = ContinuousClock.now
-            lastPlan = plan
+        guard self.flow === flow else { return }
+        if result.filterChanged {
             Self.log(plan)
-        case .failed(let delay):
-            held.dropAll()
+        }
+        if let delay = result.retryIn {
             retryTask?.cancel()
             retryTask = Task { [weak self] in
                 try? await Task.sleep(for: delay)
                 guard !Task.isCancelled else { return }
                 await self?.refresh()
             }
-            return
-        case .waiting:
-            held.dropAll()
-            return
         }
-        let released = held.surveyFinished(
-            startedAt: startedAt,
-            appliedAt: appliedAt,
-            tightened: tightened
-        )
-        for frame in released {
+        for frame in result.released {
             deliver?(frame)
         }
     }
@@ -179,11 +156,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         )
     }
 
-    private func watchForChanges(onStop: @escaping @Sendable (String) -> Void) {
+    private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
         refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
-        let held = self.held
         windowEvents.start { [weak self] in
-            held.windowAppeared(at: ContinuousClock.now)
+            flow.windowAppeared(at: ContinuousClock.now)
             Task { await self?.refresh() }
         }
         observers.append(

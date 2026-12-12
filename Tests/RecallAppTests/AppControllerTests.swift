@@ -106,3 +106,44 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     #expect(try !second.control.read().paused)
 }
+
+@MainActor
+@Test func theFirstLaunchPauseShowsResumeInTheMenu() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+
+    controller.pauseIfFirstLaunch(record: nil)
+
+    #expect(try controller.control.read().paused)
+    #expect(controller.state.control.paused)
+    let titles = MenuModel.entries(for: controller.state).compactMap { entry -> String? in
+        if case .button(let button) = entry { return button.title }
+        return nil
+    }
+    #expect(titles.contains("Resume recording"))
+    try controller.perform(.togglePause)
+    #expect(try !controller.control.read().paused)
+}
+
+@MainActor
+@Test func theFirstLaunchPauseDropsAnOldTimedResume() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    try controller.perform(.pauseFor(minutes: 15), now: start)
+
+    controller.pauseIfFirstLaunch(record: nil)
+    try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(3600))
+
+    #expect(try controller.control.read().paused)
+}
+
+@MainActor
+@Test func aLaterLaunchAfterOnboardingDoesNotPause() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+
+    controller.pauseIfFirstLaunch(record: OnboardingRecord(skipped: []))
+
+    #expect(try !controller.control.read().paused)
+    #expect(!controller.state.control.paused)
+}

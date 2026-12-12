@@ -47,7 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboardingIfNeeded() {
-        let opened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
+        let window = OnboardingWindow.shared(for: dataDirectory)
+        window.onConnectClaude = { [weak self] in self?.showClaudeSetup() }
+        let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
         }
@@ -73,7 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)
-                let context = try await openContext(config: config)
+                controller.update { $0.isServerEnabled = config.server.isEnabled }
+                var context = try await openContext(config: config)
+                context.config.server.enabled = controller.state.isServerEnabled
                 let live = try makeSources(context: context)
                 self.context = context
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled

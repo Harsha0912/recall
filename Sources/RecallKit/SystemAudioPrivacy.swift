@@ -5,7 +5,7 @@ import RecallScreen
 public enum SystemAudioPrivacy {
     public static func silence(
         exclusions: ExclusionList,
-        memory: BrowserAddressMemory? = nil
+        memory: WindowRecords? = nil
     ) async -> AudioSilence {
         silence(from: await AudioPrivacySurvey.current(exclusions: exclusions, memory: memory))
     }

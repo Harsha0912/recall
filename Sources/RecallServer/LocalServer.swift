@@ -5,6 +5,7 @@ import RecallStorage
 
 public actor LocalServer: CaptureSource {
     public nonisolated let name = "Local server"
+    public private(set) var isEnabled: Bool
 
     public static let firstRetry: TimeInterval = 2
     public static let longestRetry: TimeInterval = 60
@@ -13,7 +14,8 @@ public actor LocalServer: CaptureSource {
     private let server: HTTPServer
     private let retryWait: @Sendable (TimeInterval) async throws -> Void
     private let beforeListening: @Sendable () async -> Void
-    private var status = "off. Turn it on with \"server\": {\"enabled\": true} in config.json"
+    private static let offStatus = "off. Turn it on in the Recall menu"
+    private var status = LocalServer.offStatus
     private var wanted = false
     private var failures = 0
     private var retryTask: Task<Void, Never>?
@@ -30,6 +32,7 @@ public actor LocalServer: CaptureSource {
         beforeListening: @escaping @Sendable () async -> Void = {}
     ) {
         settings = context.config.server
+        isEnabled = settings.isEnabled
         self.retryWait = retryWait
         self.beforeListening = beforeListening
         let queries = RecallQueries(
@@ -47,12 +50,8 @@ public actor LocalServer: CaptureSource {
     }
 
     public func start() async throws {
-        guard settings.isEnabled else { return }
-        wanted = true
-        attempts.advance()
-        failures = 0
-        retryTask?.cancel()
-        retryTask = nil
+        guard isEnabled else { return }
+        begin()
         await listen()
     }
 
@@ -62,9 +61,35 @@ public actor LocalServer: CaptureSource {
         retryTask?.cancel()
         retryTask = nil
         server.stop()
-        if settings.isEnabled {
+        await server.clearFrameCache()
+        if isEnabled {
             status = "stopped"
         }
+    }
+
+    public func setEnabled(_ enabled: Bool) async throws {
+        guard enabled != isEnabled else { return }
+        if enabled {
+            isEnabled = true
+            begin()
+            do {
+                if let port = try await open() {
+                    status = "listening on \(RecallServer.bindAddress):\(port)"
+                }
+            } catch {
+                wanted = false
+                status = "could not start: \(error)"
+                throw error
+            }
+        } else {
+            await stop()
+            isEnabled = false
+            status = Self.offStatus
+        }
+    }
+
+    public func clearFrameCache() async {
+        await server.clearFrameCache()
     }
 
     public func apply(_ state: RecordingState) async {}
@@ -82,13 +107,21 @@ public actor LocalServer: CaptureSource {
         return min(longestRetry, firstRetry * pow(2, doublings))
     }
 
-    private func listen() async {
-        guard wanted else { return }
+    private func begin() {
+        wanted = true
+        attempts.advance()
+        failures = 0
+        retryTask?.cancel()
+        retryTask = nil
+    }
+
+    private func open() async throws -> UInt16? {
+        guard wanted else { return nil }
         let attempt = attempts.current
         if let pendingListen {
             _ = try? await pendingListen.value
         }
-        guard wanted, attempt == attempts.current else { return }
+        guard wanted, attempt == attempts.current else { return nil }
         let opening = Task { [server, attempts, beforeListening, port = settings.resolvedPort] in
             await beforeListening()
             let bound = try await server.start(port: UInt16(port))
@@ -100,11 +133,17 @@ public actor LocalServer: CaptureSource {
         }
         pendingListen = opening
         do {
-            let port = try await opening.value
+            return try await opening.value
+        } catch is CancellationError {
+            return nil
+        }
+    }
+
+    private func listen() async {
+        do {
+            guard let port = try await open() else { return }
             failures = 0
             status = "listening on \(RecallServer.bindAddress):\(port)"
-        } catch is CancellationError {
-            return
         } catch {
             failures += 1
             let delay = Self.retryDelay(afterFailures: failures)

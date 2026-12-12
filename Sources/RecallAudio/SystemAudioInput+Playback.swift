@@ -23,7 +23,7 @@ extension SystemAudioInput {
     func checkPlayback(
         of wanted: [PlaybackSilence],
         surveyedAt: Date
-    ) -> (unmapped: [PlaybackSilence], loud: [PlaybackSilence]) {
+    ) -> (unmapped: [String], loud: [PlaybackSilence]) {
         let started = clock()
         let processes = outputWatch?.processes()
         let now = clock()
@@ -34,7 +34,7 @@ extension SystemAudioInput {
             history.settle(surveyStartedAt: surveyedAt, finishedAt: now)
             history.forget(settledBefore: oldestHeard(at: now).addingTimeInterval(-1))
             return (
-                wanted.filter { !history.isMapped($0) },
+                wanted.filter { !history.isMapped($0) }.map(unmappedLine),
                 wanted.filter { history.isLoud($0) }
             )
         }
@@ -56,11 +56,15 @@ extension SystemAudioInput {
         min(now.addingTimeInterval(-HeldSystemAudio.longestHold), held.oldest ?? now)
     }
 
+    func unmappedLine(_ app: PlaybackSilence) -> String {
+        "\(app.name) \(app.situation), and \(history.unmappedReason(app))"
+    }
+
     func guardsUnsafe() -> Bool {
         guards.contains { history.isLoud($0) || !history.isMapped($0) }
     }
 
-    func playbackRanges() -> [ClosedRange<Date>] {
+    func playbackRanges() -> [DropStretch] {
         (guards + formerGuards.keys).flatMap { history.ranges(for: $0) }
     }
 
@@ -82,19 +86,25 @@ extension SystemAudioInput {
         guard guardsUnsafe() else { return nil }
         let mapped = guards.allSatisfy { history.isMapped($0) }
         if mapped {
-            held.drop(overlapping: playbackRanges())
+            ledger.dropped(held.drop(overlapping: playbackRanges()))
         } else {
-            held.dropAll()
+            ledger.dropped(.silenced, held.dropAll())
         }
         let wasSilent = filter == .hearingNothing
         if wasSilent, mapped || !silencedForPlayback { return nil }
         filter = .hearingNothing
         silencedForPlayback = mapped
         let loud = guards.filter { history.isLoud($0) }
+        silencedBy =
+            mapped
+            ? (loud.lazy.compactMap { self.history.loudReason($0) }.first ?? .guardPlaying)
+            : .silenced
         note =
             silencedForPlayback
             ? "silenced: " + loud.map(\.playingLine).joined(separator: "; ")
-            : "silenced: " + Self.joined(Array(Set(guards.map(\.fallback))).sorted())
+            : "silenced: "
+                + Array(Set(guards.filter { !history.isMapped($0) }.map(unmappedLine))).sorted()
+                .joined(separator: "; ")
         return wasSilent ? nil : session
     }
 

@@ -16,17 +16,19 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let dataDirectory: URL
     private var window: NSWindow?
     private var model: OnboardingModel?
+    var onConnectClaude: () -> Void = {}
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
     }
 
     @discardableResult
-    func showIfNeeded() -> Bool {
+    func showIfNeeded(controller: AppController) -> Bool {
         let record = OnboardingRecord.load(from: dataDirectory)
         guard OnboardingRecord.shouldShow(record: record, report: Permissions.current()) else {
             return false
         }
+        controller.pauseIfFirstLaunch(record: record)
         show()
         return true
     }
@@ -40,6 +42,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let model = OnboardingModel()
         let view = OnboardingView(
             model: model,
+            onConnectClaude: { [weak self] in self?.onConnectClaude() },
             onSkip: { [weak self] in self?.finish(startRecording: false) },
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )

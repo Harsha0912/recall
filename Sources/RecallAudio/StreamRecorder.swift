@@ -22,6 +22,8 @@ actor StreamRecorder {
     private var lastSaveError: String?
     private var wanted = false
     private var running = false
+    private var stopDuringStart: String?
+    private var discardOnStop = false
     private var busy = false
     private var session = 0
     private var runningSince = Date.distantPast
@@ -55,6 +57,9 @@ actor StreamRecorder {
 
     func turnOff(keepingOpenChunk keep: Bool) async {
         wanted = false
+        if !keep {
+            discardOnStop = true
+        }
         retryTask?.cancel()
         retryTask = nil
         await stopInput(keepingOpenChunk: keep)
@@ -82,7 +87,15 @@ actor StreamRecorder {
         let text: String
         switch phase {
         case .off: text = "off"
-        case .recording: text = input.statusNote().map { "recording (\($0))" } ?? "recording"
+        case .recording:
+            let note = input.statusNote()
+            if let reason = input.savingNothing() {
+                text =
+                    "saving nothing ("
+                    + ([reason] + [note].compactMap { $0 }).joined(separator: "; ") + ")"
+            } else {
+                text = note.map { "recording (\($0))" } ?? "recording"
+            }
         case .needsPermission(let name): text = "needs \(name) permission"
         case .waiting(let reason): text = "waiting to retry (\(reason))"
         }
@@ -101,6 +114,7 @@ actor StreamRecorder {
         busy = true
         defer { busy = false }
         session += 1
+        stopDuringStart = nil
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
         let isAway = self.isAway
@@ -127,10 +141,15 @@ actor StreamRecorder {
             return
         }
         running = true
+        discardOnStop = false
         runningSince = Date()
         samplesIn = continuation
         phase = .recording
         drainTask = Task { await self.drain(pieces, session: current) }
+        if let reason = stopDuringStart {
+            stopDuringStart = nil
+            Task { await self.inputStopped(reason, session: current) }
+        }
     }
 
     private func stopInput(keepingOpenChunk keep: Bool) async {
@@ -145,7 +164,9 @@ actor StreamRecorder {
         drainTask = nil
         if keep {
             await drain?.value
-            if let chunk = chunker.finish() {
+            if discardOnStop {
+                chunker.discard()
+            } else if let chunk = chunker.finish() {
                 save(chunk)
             }
         } else {
@@ -156,8 +177,13 @@ actor StreamRecorder {
     }
 
     private func inputStopped(_ reason: String, session stopped: Int) async {
-        guard stopped == session, running else { return }
+        guard stopped == session else { return }
+        guard running else {
+            stopDuringStart = reason
+            return
+        }
         await stopInput(keepingOpenChunk: true)
+        guard wanted else { return }
         failuresInARow += 1
         phase = .waiting(reason)
         scheduleRetry(

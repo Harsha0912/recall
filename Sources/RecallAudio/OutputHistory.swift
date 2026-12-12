@@ -7,6 +7,7 @@ struct OutputHistory: Sendable {
         var on: Date
         var off: Date?
         var settled: Date?
+        var reason: AudioDrop
     }
 
     private(set) var watching = false
@@ -38,18 +39,13 @@ struct OutputHistory: Sendable {
         guard let processes else {
             readable = false
             if event != nil {
-                unattributed.append(Interval(on: .distantPast, off: end))
+                unattributed.append(Interval(on: .distantPast, off: end, reason: .readFailed))
             }
             return
         }
         readable = true
         lastRead = start
         let seen = Set(processes.map(\.key))
-        if event == .list {
-            unattributed.append(Interval(on: .distantPast, off: end))
-        } else if let previous, seen != live {
-            unattributed.append(Interval(on: previous, off: end))
-        }
         for process in processes {
             known[process.key] = process
             note(process, startedAt: start, finishedAt: end, previous: previous, event: event)
@@ -58,7 +54,27 @@ struct OutputHistory: Sendable {
             if isOpen(gone) { close(gone, at: end) }
             seenOff[gone] = nil
         }
+        if previous != nil || event == .list {
+            noteListChange(seen: seen, since: previous ?? .distantPast, until: end, event: event)
+        }
         live = seen
+    }
+
+    private mutating func noteListChange(
+        seen: Set<AudioProcess.Key>,
+        since: Date,
+        until end: Date,
+        event: AudioOutputEvent?
+    ) {
+        let changed = seen.symmetricDifference(live)
+        let unknownOwner = changed.contains { (known[$0]?.processID ?? 0) <= 1 }
+        if unknownOwner || (changed.isEmpty && event == .list) {
+            unattributed.append(Interval(on: since, off: end, reason: .listChange))
+            return
+        }
+        for key in changed where !isOpen(key) {
+            intervals[key, default: []].append(Interval(on: since, off: end, reason: .listChange))
+        }
     }
 
     private mutating func note(
@@ -72,13 +88,17 @@ struct OutputHistory: Sendable {
         let since = event == nil ? .distantPast : (seenOff[key] ?? previous ?? .distantPast)
         let open = isOpen(key)
         if process.isRunningOutput {
-            if !open { intervals[key, default: []].append(Interval(on: since)) }
+            if !open {
+                intervals[key, default: []].append(Interval(on: since, reason: .guardPlaying))
+            }
             return
         }
         if open {
             close(key, at: end)
         } else if event == .output(objectID: process.objectID) {
-            intervals[key, default: []].append(Interval(on: .distantPast, off: end))
+            intervals[key, default: []].append(
+                Interval(on: .distantPast, off: end, reason: .pulse)
+            )
         }
         seenOff[key] = start
     }
@@ -125,19 +145,33 @@ struct OutputHistory: Sendable {
     }
 
     func isLoud(_ app: PlaybackSilence) -> Bool {
-        unattributed.contains { $0.settled == nil }
-            || objects(of: app).contains { key in
-                intervals[key]?.contains { $0.settled == nil } ?? false
-            }
+        loudReason(app) != nil
     }
 
-    func ranges(for app: PlaybackSilence) -> [ClosedRange<Date>] {
+    func loudReason(_ app: PlaybackSilence) -> AudioDrop? {
+        let owned = objects(of: app).flatMap { intervals[$0] ?? [] }
+        return (owned + unattributed).first { $0.settled == nil }?.reason
+    }
+
+    func unmappedReason(_ app: PlaybackSilence) -> String {
+        guard available else { return "sound processes cannot be read" }
+        let objects = live.compactMap { known[$0] }
+        if objects.contains(where: { app.owns($0) && !$0.watched }) {
+            return "its sound process cannot be watched"
+        }
+        return "its sound process has not been seen"
+    }
+
+    func ranges(for app: PlaybackSilence) -> [DropStretch] {
         let owned = objects(of: app).flatMap { intervals[$0] ?? [] }
         return (owned + unattributed).map { interval in
             let start =
                 interval.on == .distantPast
                 ? Date.distantPast : interval.on.addingTimeInterval(-Self.leadMargin)
-            return start...(interval.settled ?? .distantFuture)
+            return DropStretch(
+                range: start...(interval.settled ?? .distantFuture),
+                reason: interval.reason
+            )
         }
     }
 

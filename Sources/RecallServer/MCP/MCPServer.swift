@@ -6,7 +6,11 @@ public struct MCPServer: Sendable {
     let tools: MCPTools
 
     public init(queries: RecallQueries) {
-        tools = MCPTools(queries: queries)
+        tools = MCPTools(queries: queries, dataFolder: "")
+    }
+
+    public init(nothingRecordedIn folder: URL) {
+        tools = MCPTools(queries: nil, dataFolder: folder.path)
     }
 
     public func handle(_ message: Data) async -> Data? {
@@ -48,11 +52,20 @@ public struct MCPServer: Sendable {
             "protocolVersion": .string(version),
             "capabilities": .object(["tools": .object([:])]),
             "serverInfo": .object(["name": .string("recall"), "version": .string(serverVersion)]),
-            "instructions": .string(
-                "Search and read what the user saw on screen and heard on this Mac. "
-                    + "Times are ISO 8601. Snippets mark matching words with **."
-            ),
+            "instructions": .string(Self.instructions(timeZone: .current)),
         ])
+    }
+
+    static func instructions(timeZone: TimeZone) -> String {
+        """
+        Recall is a private record of what the user saw on screen and heard on this Mac: \
+        apps, windows, web pages and speech. Use it when the user mentions something they \
+        saw, read, searched for or talked about earlier, or asks what they were working on, \
+        instead of asking them to paste it. Start with a narrow search or a short time range \
+        and widen only if needed. Times in answers are ISO 8601 in UTC; the user's time \
+        zone is \(timeZone.identifier). A date like 2026-11-28, today or yesterday starts \
+        at midnight in \(timeZone.identifier). Snippets mark matching words with **.
+        """
     }
 
     private func callTool(id: JSONValue, params: [String: JSONValue]) async -> JSONRPCReply {

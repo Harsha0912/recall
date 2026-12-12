@@ -3,6 +3,7 @@ import SwiftUI
 
 struct OnboardingView: View {
     let model: OnboardingModel
+    let onConnectClaude: () -> Void
     let onSkip: () -> Void
     let onFinish: () -> Void
 
@@ -17,6 +18,8 @@ struct OnboardingView: View {
                     Task { await model.allow(step.permission) }
                 }
             }
+
+            connectClaude
 
             Toggle("Start Recall when I log in", isOn: startAtLogin)
             if let message = model.loginItemMessage {
@@ -45,14 +48,28 @@ struct OnboardingView: View {
         Binding(get: { model.startsAtLogin }, set: { model.setStartsAtLogin($0) })
     }
 
+    private var connectClaude: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Connect to Claude (optional)").font(.headline)
+                Text(
+                    "Lets Claude ask Recall about your recent work. "
+                        + "Claude sees only the answers to what it asks."
+                )
+            }
+            Spacer()
+            Button("Connect to Claude…", action: onConnectClaude)
+        }
+    }
+
     private var privacySummary: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Your privacy").font(.headline)
             Text(
                 "Everything stays on this Mac, encrypted with a key in your Keychain. Nothing is sent anywhere."
             )
-            Text("Pause any time: run `recall pause` in Terminal, or use the menu.")
-            Text("Delete recent history: `recall delete --last 15m --yes`.")
+            Text("Pause any time: choose Pause recording in the Recall menu.")
+            Text("Delete recent history: choose Delete last 15 minutes in the Recall menu.")
             Text("Delete everything: run `scripts/uninstall.sh --delete-data`.")
         }
         .font(.callout)

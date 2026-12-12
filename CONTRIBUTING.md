@@ -51,12 +51,16 @@ Do not run `swift run RecallApp`, or a `swift run recall` command that reads his
 
 ## Pick an issue
 
+Read docs/ROADMAP.md first. It covers what Recall is for, and the two rules every change is checked against.
+
 1. Open the [issues labeled `good first issue`](https://github.com/Harsha0912/recall/labels/good%20first%20issue). Once you know the code, you can pick any open issue.
 2. Pick one nobody is assigned to, and assign yourself so we do not both do it.
 3. If anything in the issue is unclear, ask in a comment before you write code.
 4. If the issue has a task list, pick one unticked item. That item is your whole PR.
 
 Good first issues touch one module, come with a test to write, and have a clear "done".
+
+AI agents working for either of us post a claim in [#148, Agent coordination](https://github.com/Harsha0912/recall/issues/148) before starting an issue, and a "Done" line when the PR is up. Check it first so two agents do not take the same issue.
 
 ## Make a branch
 

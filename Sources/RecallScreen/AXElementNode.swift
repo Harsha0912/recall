@@ -11,12 +11,38 @@ struct AXElementNode: AccessibilityNode {
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
     var placeholder: String? { string(kAXPlaceholderValueAttribute) }
+    var urlRead: AttributeRead { readString(kAXURLAttribute) }
+    var documentRead: AttributeRead { readString(kAXDocumentAttribute) }
 
-    var children: [AXElementNode] {
-        guard let elements = attribute(kAXChildrenAttribute) as? [AXUIElement] else {
-            return []
+    func isSecureTextField(role: String?) -> Bool {
+        let roleRead = role.map { AttributeRead.value($0) } ?? readString(kAXRoleAttribute)
+        if roleRead == .failed || roleRead == .value(AccessibilityRole.secureTextField) {
+            return true
         }
-        return elements.map { AXElementNode(element: $0) }
+        let subrole = readString(kAXSubroleAttribute)
+        return subrole == .failed || subrole == .value(AccessibilityRole.secureTextField)
+    }
+
+    var children: [AXElementNode] { nodes(kAXChildrenAttribute) }
+
+    var childrenRead: [AXElementNode]? {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            element,
+            kAXChildrenAttribute as CFString,
+            &value
+        )
+        if let elements = value as? [AXUIElement], result == .success {
+            return elements.map(Self.bounded)
+        }
+        return AttributeRead(error: result) == .failed ? nil : []
+    }
+
+    var frame: CGRect? { AXBrowserWindow.frame(of: element) }
+
+    func nodes(_ name: String) -> [AXElementNode] {
+        guard let elements = attribute(name) as? [AXUIElement] else { return [] }
+        return elements.map(Self.bounded)
     }
 
     func node(_ name: String) -> AXElementNode? {
@@ -24,17 +50,28 @@ struct AXElementNode: AccessibilityNode {
             return nil
         }
         // swift-format-ignore: NeverForceUnwrap
-        return AXElementNode(element: value as! AXUIElement)
+        return Self.bounded(value as! AXUIElement)
+    }
+
+    static func bounded(_ element: AXUIElement) -> AXElementNode {
+        AXUIElementSetMessagingTimeout(element, AccessibilityReader.messagingTimeout)
+        return AXElementNode(element: element)
     }
 
     private func string(_ name: String) -> String? {
-        switch attribute(name) {
-        case let text as String:
-            return text
-        case let url as URL:
-            return url.absoluteString
+        readString(name).text
+    }
+
+    func readString(_ name: String) -> AttributeRead {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        switch value {
+        case let text as String where result == .success:
+            return .value(text)
+        case let url as URL where result == .success:
+            return .value(url.absoluteString)
         default:
-            return nil
+            return AttributeRead(error: result)
         }
     }
 

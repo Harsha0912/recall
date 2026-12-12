@@ -119,7 +119,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: a Google Chrome window that could not be read")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: Google Chrome has a window that could not be read, and sound processes cannot be read"
+    )
     #expect(rig.source.filters.last == .hearingNothing)
     #expect(await rig.finish().isEmpty)
 }
@@ -140,7 +143,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: a Google Chrome window that could not be read")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: Google Chrome has a window that could not be read, and its sound process cannot be watched"
+    )
     #expect(await rig.finish().isEmpty)
 }
 
@@ -216,7 +222,7 @@ private func startedRig(
     )
 
     #expect(
-        history.ranges(for: chrome)
+        history.ranges(for: chrome).map(\.range)
             == [
                 start.addingTimeInterval(-0.25)...Date.distantFuture,
                 start.addingTimeInterval(0.25)...Date.distantFuture,
@@ -227,7 +233,7 @@ private func startedRig(
         finishedAt: start.addingTimeInterval(2.1)
     )
     #expect(
-        history.ranges(for: chrome)
+        history.ranges(for: chrome).map(\.range)
             == [
                 start.addingTimeInterval(-0.25)...start.addingTimeInterval(2.1),
                 start.addingTimeInterval(0.25)...start.addingTimeInterval(2.1),
@@ -456,7 +462,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: an excluded app plays with no window")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen"
+    )
     #expect(rig.source.filters.last == .hearingNothing)
     #expect(await rig.finish().isEmpty)
 }
@@ -467,7 +476,10 @@ private func startedRig(
     rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
     await rig.survey(at: 3)
 
-    #expect(rig.input.statusNote() == "silenced: a Google Chrome window that could not be read")
+    #expect(
+        rig.input.statusNote()
+            == "silenced: Google Chrome has a window that could not be read, and its sound process has not been seen"
+    )
     #expect(rig.source.filters.last == .hearingNothing)
     #expect(await rig.finish().isEmpty)
 }
@@ -493,4 +505,72 @@ private func startedRig(
 
     let chunks = await rig.finish()
     #expect(louderPieces(in: chunks) == 0)
+}
+
+private func churn(
+    _ rig: SystemAudioRig,
+    watch: FakeOutputWatch,
+    base: [AudioProcess],
+    newcomer: AudioProcess,
+    seconds: Int
+) async {
+    for tenth in 0..<(seconds * 10) {
+        let time = Double(tenth) / 10
+        rig.clock.set(rig.at(time))
+        if tenth % 10 == 5 {
+            watch.set(tenth % 20 == 5 ? base + [newcomer] : base)
+        }
+        rig.source.play([call.processID: callLevel], seconds: 0.1, from: rig.at(time))
+        if tenth % 20 == 19 {
+            await rig.survey(at: time + 0.1)
+        }
+    }
+}
+
+@Test func otherAppsAudioProcessesComingAndGoingDoNotDropAudioWhileABrowserIsQuiet() async throws {
+    let player = AudioProcess(
+        objectID: 20,
+        processID: 50,
+        parentProcessID: 1,
+        isRunningOutput: true
+    )
+    let base = [helper(on: false), player]
+    let watch = FakeOutputWatch(base)
+    let rig = try await startedRig(watch: watch)
+
+    let newcomer = AudioProcess(objectID: 21, processID: 60, parentProcessID: 1)
+    await churn(rig, watch: watch, base: base, newcomer: newcomer, seconds: 20)
+
+    #expect(rig.input.statusNote()?.hasPrefix("Google Chrome has a window") == true)
+    let chunks = await rig.finish()
+    #expect(callPieces(in: chunks) == 200)
+}
+
+@Test func aBrowserHelperThatAppearsBetweenReadsDropsSinceTheLastRead() async throws {
+    let base = [helper(on: false)]
+    let watch = FakeOutputWatch(base)
+    let rig = try await startedRig(watch: watch)
+
+    let newcomer = AudioProcess(
+        objectID: 22,
+        processID: 32,
+        parentProcessID: 30,
+        bundleID: "com.google.Chrome.helper"
+    )
+    await churn(rig, watch: watch, base: base, newcomer: newcomer, seconds: 4)
+
+    let chunks = await rig.finish()
+    #expect(callPieces(in: chunks) < 20)
+}
+
+@Test func anAudioProcessWhoseOwnerCannotBeReadDropsSinceTheLastRead() async throws {
+    let base = [helper(on: false)]
+    let watch = FakeOutputWatch(base)
+    let rig = try await startedRig(watch: watch)
+
+    let newcomer = AudioProcess(objectID: 23, processID: 0)
+    await churn(rig, watch: watch, base: base, newcomer: newcomer, seconds: 4)
+
+    let chunks = await rig.finish()
+    #expect(callPieces(in: chunks) < 20)
 }

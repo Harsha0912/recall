@@ -38,25 +38,28 @@ extension FrameRecorder {
             capacity: FrameInbox.capacity(
                 maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
                 displays: FrameInbox.activeDisplays()
-            )
+            ),
+            ledger: ledger
         )
         let settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
             maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
-            exclusions: context.config.exclusions
+            exclusions: context.config.exclusions,
+            ledger: ledger
         )
         let frontWindow = self.frontWindow
         let isAway = self.isAway
+        ledger.watching()
         do {
             try await source.start(
                 settings: settings,
                 onFrame: { frame in
-                    let reason = frontWindow.blockingReason()
+                    let block = frontWindow.block(for: frame)
                     inbox.put(
                         CheckedFrame(
                             frame: frame,
-                            blockedBy: reason,
-                            blockedApp: reason == nil ? nil : frontWindow.frontAppName(),
+                            blockedBy: block?.reason,
+                            blockedApp: block?.app,
                             capturedWhileAway: isAway()
                         )
                     )
@@ -85,11 +88,10 @@ extension FrameRecorder {
         privacySkip.allowed()
         await source.stop()
         inbox?.finish()
-        droppedBehind += inbox?.dropped ?? 0
         inbox = nil
         await consumer?.value
         consumer = nil
-        if keepOpenSegments {
+        if keepOpenSegments && !state.paused {
             await saveOpenSegments(endingAt: now())
         } else {
             discardOpenSegments()
@@ -97,6 +99,16 @@ extension FrameRecorder {
     }
 
     private func sourceStopped(_ reason: String, capture: Int) async {
+        let previous = lastChange
+        let change = Task {
+            await previous?.value
+            await self.stopAndScheduleRestart(reason, capture: capture)
+        }
+        lastChange = change
+        await change.value
+    }
+
+    private func stopAndScheduleRestart(_ reason: String, capture: Int) async {
         guard capture == captureCount, capturing else { return }
         problem = "stopped (\(reason))"
         await stopCapture(keepOpenSegments: true)

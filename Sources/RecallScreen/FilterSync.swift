@@ -8,9 +8,10 @@ struct FilterSync: Sendable {
 
     enum Outcome: Equatable, Sendable {
         case unchanged
-        case applied
-        case failed(retryIn: Duration)
-        case waiting
+        case adopted
+        case applied(tightened: Bool)
+        case failed(retryIn: Duration, tightened: Bool)
+        case waiting(tightened: Bool)
     }
 
     private(set) var onDisplay: [UInt32: CaptureFilterPlan] = [:]
@@ -34,7 +35,13 @@ struct FilterSync: Sendable {
     }
 
     func behind(_ target: CaptureFilterPlan, displays: [UInt32]) -> [UInt32] {
-        displays.filter { onDisplay[$0] != target }
+        displays.filter { change(to: target, on: $0) != CaptureFilterPlan.StreamChange.none }
+    }
+
+    private func change(to target: CaptureFilterPlan, on display: UInt32)
+        -> CaptureFilterPlan.StreamChange
+    {
+        onDisplay[display].map { target.streamChange(from: $0) } ?? .tightens
     }
 
     mutating func sync(
@@ -45,15 +52,25 @@ struct FilterSync: Sendable {
         exclusions: ExclusionList,
         apply: @Sendable (UInt32) async -> Bool
     ) async -> Outcome {
+        let generation = gate.generation
         let behind = behind(target, displays: displays)
         guard !behind.isEmpty else {
+            for display in displays { onDisplay[display] = target }
             guard isFailing || agreed != target else { return .unchanged }
+            let recovered = isFailing
             succeed(target, gate: gate, exclusions: exclusions)
-            return .applied
+            return recovered ? .applied(tightened: false) : .adopted
         }
-        gate.filterChanging()
+        let tightening = behind.contains { change(to: target, on: $0) == .tightens }
+        if tightening {
+            gate.filterChanging()
+        }
         if let retryAt, now < retryAt {
-            return .waiting
+            return .waiting(tightened: tightening)
+        }
+        if !tightening {
+            gate.filterApplied(target, exclusions: exclusions)
+            agreed = target
         }
         for display in behind {
             if await apply(display) { onDisplay[display] = target }
@@ -62,19 +79,20 @@ struct FilterSync: Sendable {
             let delay = Self.retryDelays[min(failures, Self.retryDelays.count - 1)]
             failures += 1
             retryAt = now + delay
-            agreed = nil
-            return .failed(retryIn: delay)
+            if tightening { agreed = nil }
+            return .failed(retryIn: delay, tightened: tightening)
         }
-        succeed(target, gate: gate, exclusions: exclusions)
-        return .applied
+        succeed(target, gate: gate, exclusions: exclusions, generation: generation)
+        return .applied(tightened: tightening)
     }
 
     private mutating func succeed(
         _ target: CaptureFilterPlan,
         gate: CaptureGate,
-        exclusions: ExclusionList
+        exclusions: ExclusionList,
+        generation: Int? = nil
     ) {
-        gate.filterApplied(target, exclusions: exclusions)
+        gate.filterApplied(target, exclusions: exclusions, generation: generation)
         agreed = target
         failures = 0
         retryAt = nil

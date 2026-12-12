@@ -1,17 +1,43 @@
 import Foundation
 
 struct MCPTools: Sendable {
-    let queries: RecallQueries
+    let queries: RecallQueries?
+    let dataFolder: String
 
-    static let names = ["search", "get_timeline", "get_transcript", "get_digest"]
+    static func nothingRecorded(in folder: String) -> String {
+        "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
+            + "this server does not check again. Open Recall.app and let it record, then start a "
+            + "new session so this server can read the history. If Recall.app records to another "
+            + "folder, set RECALL_DATA_DIR to that folder."
+    }
+
+    static func quoted(_ text: String) -> String {
+        let shown = text.unicodeScalars.map { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator:
+                return "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            default:
+                return String(scalar)
+            }
+        }
+        return "\"" + shown.joined() + "\""
+    }
+
+    static let names = [
+        "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
+        "get_recent_activity",
+    ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
+        guard let queries else { return Self.errorResult(Self.nothingRecorded(in: dataFolder)) }
         do {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
             case "search": return try Self.result(await queries.search(parameters))
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
+            case "get_web_searches": return try Self.result(queries.webSearches(parameters))
+            case "get_recent_activity": return try Self.result(queries.recentActivity(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
@@ -34,9 +60,21 @@ struct MCPTools: Sendable {
     }
 
     private static func result(_ value: some Encodable) throws -> JSONValue {
-        let data = try ServerJSON.prettyEncoder.encode(value)
-        let text = String(data: data, encoding: .utf8) ?? "{}"
+        let data = try ServerJSON.encoder.encode(value)
+        let text = visible(String(data: data, encoding: .utf8) ?? "{}")
         return .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
+    }
+
+    static func visible(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { !isHidden($0) }))
+    }
+
+    private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return scalar.properties.isBidiControl || (0x80...0x9F).contains(value)
+            || (0xE0000...0xE007F).contains(value) || (0xE0100...0xE01EF).contains(value)
+            || (0x2060...0x2064).contains(value)
+            || [0x00AD, 0x034F, 0x180E, 0x200B, 0x3164, 0xFEFF].contains(value)
     }
 
     private static func errorResult(_ message: String) -> JSONValue {
@@ -68,11 +106,12 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_timeline",
-            "Screen text and speech in time order. Defaults to the last hour.",
+            "Screen text and speech, newest first. Defaults to the last hour. "
+                + "When hasMore is true, pass nextUntil as until to read further back.",
             properties: [
                 "since": time("Start time. Defaults to one hour before until."),
                 "until": time("End time. Defaults to now."),
-                "limit": count("At most this many entries (default 200, at most 1000)."),
+                "limit": count("At most this many entries (default 30, at most 1000)."),
             ]
         ),
         tool(
@@ -87,9 +126,33 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_digest",
-            "The written summary of one day, when one exists.",
+            "A short summary of one day: the written digest when there is one, otherwise "
+                + "a recap of that day's apps, windows and searches, without screen text.",
             properties: ["date": text("The day, like 2026-11-28.")],
             required: ["date"]
+        ),
+        tool(
+            "get_web_searches",
+            "What the user typed into web searches (Google, YouTube, GitHub and others), "
+                + "newest first, each search once. Defaults to the last 24 hours. "
+                + "Call it to learn what the user has been looking into.",
+            properties: [
+                "since": time("Start time. Defaults to 24 hours before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many searches (default 20, at most 100)."),
+            ]
+        ),
+        tool(
+            "get_recent_activity",
+            "The apps, windows and web pages the user had in front, most recent first, "
+                + "one entry per window with first and last seen, and no screen text. "
+                + "Defaults to the last 2 hours. Call it first to see what the user is working "
+                + "on, then search or read the timeline for detail.",
+            properties: [
+                "since": time("Start time. Defaults to 2 hours before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many windows (default 20, at most 100)."),
+            ]
         ),
     ]
 
@@ -108,6 +171,7 @@ struct MCPTools: Sendable {
                 "required": .array(required.map(JSONValue.string)),
                 "additionalProperties": .bool(false),
             ]),
+            "annotations": .object(["readOnlyHint": .bool(true), "openWorldHint": .bool(false)]),
         ])
     }
 
