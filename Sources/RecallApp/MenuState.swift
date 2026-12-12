@@ -28,6 +28,7 @@ struct MenuState: Equatable {
     var isDatabaseOpen = false
     var upgrade: UpgradeProgress?
     var momentCount: Int?
+    var today: TodaySummary?
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?
     var isServerEnabled = false

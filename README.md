@@ -122,7 +122,7 @@ The menu has:
 - Visual record, a checkmark. Off means text only.
 - Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
 - Delete last 5, 15 or 60 minutes.
-- One status line per recorder, the number of moments saved, Request permissions…, Open data folder and Quit.
+- A line for today, such as "Today: 6 apps, 14 web searches", updated once a minute (the number of moments saved until it is first read), one status line per recorder, Request permissions…, Open data folder and Quit.
 
 Every switch except Local server goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
 
