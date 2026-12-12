@@ -51,7 +51,9 @@ struct ConnectCommand: ParsableCommand {
 
     static func recall(beside executable: URL?) -> URL? {
         executable.map {
-            $0.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("recall")
+            $0.resolvingSymlinksInPath()
+                .deletingLastPathComponent()
+                .appendingPathComponent("recall")
         }
     }
 
