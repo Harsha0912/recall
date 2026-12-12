@@ -2009,6 +2009,10 @@ When a source's stop ran past 10 seconds, `LiveSources` set it aside and later p
 
 Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".
 
+## 2026-12-12: Forget recent can delete the last day
+
+The menu gains "Delete last day…" after the 5, 15 and 60-minute items, and `recall delete --last` accepts days (`1d`). `24h` already worked; `d` is added for whole days, positive whole numbers only, under the same one-week cap, so `8d` is refused. The day item uses the same `deleteLast(minutes:)` path and confirmation as the others. `RecentDuration.phrase(minutes:)` names the span, so the menu, the confirmation and the CLI say "the last day" instead of "the last 1440 minutes"; minute counts that are not whole days read as before.
+
 ## 2026-12-12: Search drops near-duplicate screen results
 
 A search often found the same window many times: each capture of a page that changed a little is its own moment, so 20 results could be 20 copies of one tab. `Diversify.apply` now runs over the fused, ranked list before the limit is taken, in rank order.
@@ -2203,6 +2207,10 @@ The privacy box told people to run `scripts/uninstall.sh --delete-data`, a scrip
 ## 2026-12-12: The welcome window ends by showing how to search
 
 "Start recording" used to close the welcome window, and nothing told a new person what to do next, so the first time they saw Recall work was whenever they thought to look. Now the window changes to a short "Recall is recording" page that names the search shortcut (taken from the registered hot key, so a changed or turned-off shortcut is shown correctly or not at all), tells them to search for something in a minute, and offers Open search. Closing the page or choosing Done just closes the window. Open search does what the menu item does, so it turns the local server on if it is off. On a first launch the database opens in the seconds while the person reads the permission steps; in the rare case it is not open yet, Open search does nothing, as the greyed-out menu item would, and the shortcut on the page still works later. "Skip for now" still closes the window at once, because recording stays paused.
+
+## 2026-12-12: The welcome window copies the Claude command in place
+
+On a real Mac, "Connect to Claude…" in the welcome window seemed to do nothing. It opened a separate alert with the command, and from a SwiftUI button in an accessory app's window that alert can come up behind the window or not take focus, so a person sees no change. The button now copies the command at once and shows it in the row, with "Copied. Paste it into Terminal and press Return." There is no second window to lose, and the person can read what they are about to run. The menu item keeps its alert, which opens from the menu where nothing covers it.
 
 ## 2026-12-12: The welcome window shows what Recall just saw
 

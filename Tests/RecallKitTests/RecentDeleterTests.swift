@@ -121,6 +121,7 @@ import Testing
 
 @Test(arguments: [
     ("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120), ("168h", 10_080), ("10080m", 10_080),
+    ("1d", 1_440), ("24h", 1_440), ("7d", 10_080),
 ])
 func recentDurationsRead(text: String, minutes: Int) {
     #expect(RecentDuration.minutes(from: text) == minutes)
@@ -130,10 +131,19 @@ func recentDurationsRead(text: String, minutes: Int) {
     arguments: [
         "", "5", "0m", "-5m", "5s", "abc", "169h", "10081m", "100000h",
         "999999999999999999h", "\(Int.max)h", "\(Int.max)m", "\(Int.max)0h",
+        "8d", "0d", "-1d", "1.5d", "d", "1D", "\(Int.max)d",
     ]
 )
 func badRecentDurationsAreRejected(text: String) {
     #expect(RecentDuration.minutes(from: text) == nil)
+}
+
+@Test(arguments: [
+    (1, "minute"), (5, "5 minutes"), (60, "60 minutes"), (1_440, "day"), (2_880, "2 days"),
+    (1_500, "1500 minutes"),
+])
+func recentDurationPhrases(minutes: Int, phrase: String) {
+    #expect(RecentDuration.phrase(minutes: minutes) == phrase)
 }
 
 @Test func aDeleteWhosePurgeDidNotFinishSaysSo() {

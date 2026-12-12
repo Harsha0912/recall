@@ -17,7 +17,6 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let dataDirectory: URL
     private var window: NSWindow?
     private var model: OnboardingModel?
-    var onConnectClaude: () -> Void = {}
     var onOpenSearch: () -> Void = {}
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
@@ -47,7 +46,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
         let view = OnboardingView(
             model: model,
-            onConnectClaude: { [weak self] in self?.onConnectClaude() },
+            claudeCommand: ClaudeSetup.forThisApp(dataDirectory: dataDirectory).command,
             onSkip: { [weak self] in self?.finish(startRecording: false) },
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )

@@ -81,7 +81,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Copy Setup Command" in the Connect to Claude row copies the `claude mcp add` command and shows it in the window, ready to paste into Terminal. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -159,14 +159,15 @@ Control-Option-Command-C turns call mode on or off, and Control-Option-Command-F
 
 ## Delete recent history
 
-The menu's Delete recent submenu (the last 5, 15 or 60 minutes) asks first, then says what it removed. From a terminal:
+The menu's Delete recent submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
 recall delete --last 15m --yes   # deletes screen text, transcripts, audio, video and vectors
+recall delete --last 1d --yes    # deletes the last 24 hours
 ```
 
-`--last` takes any whole number of minutes (`m`) or hours (`h`), up to a week. A recording that only partly falls in the range is deleted whole.
+`--last` takes any whole number of minutes (`m`), hours (`h`) or days (`d`), up to a week. A recording that only partly falls in the range is deleted whole.
 
 Recall.app holds some recordings in memory before it saves them: the audio chunk in progress, chunks waiting for transcription, and the 5-minute video file in progress. A delete drops those first, then deletes what is saved, so the deleted minutes cannot be saved a moment later.
 

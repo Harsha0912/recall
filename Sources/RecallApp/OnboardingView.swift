@@ -1,11 +1,14 @@
+import AppKit
 import RecallKit
 import SwiftUI
 
 struct OnboardingView: View {
     let model: OnboardingModel
-    let onConnectClaude: () -> Void
+    let claudeCommand: String
     let onSkip: () -> Void
     let onFinish: () -> Void
+
+    @State private var copiedCommand = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -66,10 +69,21 @@ struct OnboardingView: View {
                     "Lets Claude ask Recall about your recent work. "
                         + "Claude sees only the answers to what it asks."
                 )
+                if copiedCommand {
+                    Text("Copied. Paste it into Terminal and press Return:")
+                        .foregroundStyle(.secondary)
+                    Text(claudeCommand)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Connect to Claude…", action: onConnectClaude)
+            Button(copiedCommand ? "Copy Again" : "Copy Setup Command") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(claudeCommand, forType: .string)
+                copiedCommand = true
+            }
         }
     }
 

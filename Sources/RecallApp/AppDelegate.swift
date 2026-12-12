@@ -52,7 +52,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showOnboardingIfNeeded() {
         let window = OnboardingWindow.shared(for: dataDirectory)
-        window.onConnectClaude = { [weak self] in self?.showClaudeSetup() }
         window.onOpenSearch = { [weak self] in self?.openSearchPage() }
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
