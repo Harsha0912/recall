@@ -204,8 +204,8 @@ actor StreamRecorder {
 
     private func scheduleRetry(after delay: TimeInterval) {
         retryTask?.cancel()
-        retryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+        retryTask = Task { [weak self, wait = timing.wait] in
+            await wait(delay)
             guard !Task.isCancelled else { return }
             await self?.tryStart()
         }

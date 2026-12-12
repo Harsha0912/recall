@@ -34,15 +34,67 @@ private struct MicRig {
     }
 }
 
-private final class SteadyClock: @unchecked Sendable {
+private final class SteppingClock: @unchecked Sendable {
     private let lock = NSLock()
     private var current = ContinuousClock.now
+    private let step: Duration
 
-    var now: ContinuousClock.Instant { lock.withLock { current } }
-
-    func advance(_ duration: Duration) {
-        lock.withLock { current += duration }
+    init(step: Duration) {
+        self.step = step
     }
+
+    var now: ContinuousClock.Instant {
+        lock.withLock {
+            current += step
+            return current
+        }
+    }
+}
+
+private final class RetryWaits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var delays: [TimeInterval] = []
+    private var watchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func wait(_ delay: TimeInterval) async {
+        let ready = lock.withLock {
+            delays.append(delay)
+            let count = delays.count
+            defer { watchers.removeAll { $0.count <= count } }
+            return watchers.filter { $0.count <= count }.map(\.continuation)
+        }
+        ready.forEach { $0.resume() }
+    }
+
+    func requested(_ count: Int) async -> [TimeInterval] {
+        await withCheckedContinuation { continuation in
+            let done = lock.withLock {
+                if delays.count >= count { return true }
+                watchers.append((count, continuation))
+                return false
+            }
+            if done { continuation.resume() }
+        }
+        return lock.withLock { delays }
+    }
+}
+
+private func retryDelays(steadyTimeBetweenReads step: Duration) async throws -> [TimeInterval] {
+    let clock = SteppingClock(step: step)
+    let waits = RetryWaits()
+    var timing = RetryTiming(afterInterruption: 1, afterFailure: 5, longest: 60)
+    timing.wait = { await waits.wait($0) }
+    let rig = try MicRig(timing: timing, now: { clock.now })
+    try await rig.recorder.start()
+    rig.mic.interrupt()
+    _ = await waits.requested(1)
+    await rig.mic.started(times: 2)
+
+    rig.mic.pushInOnePiece(TestAudio.syllables(seconds: 1), startingAt: Date())
+    rig.mic.interrupt()
+    let delays = await waits.requested(2)
+    await rig.recorder.stop()
+    return delays
 }
 
 @Test func aWallClockSetBackAfterADeleteDoesNotDiscardNewAudio() async throws {
@@ -80,22 +132,11 @@ private final class SteadyClock: @unchecked Sendable {
 }
 
 @Test func failuresAreForgottenAfterThirtySecondsOfSteadyRecording() async throws {
-    let clock = SteadyClock()
-    let rig = try MicRig(
-        timing: RetryTiming(afterInterruption: 0.05, afterFailure: 600, longest: 600),
-        now: { clock.now }
-    )
-    try await rig.recorder.start()
-    rig.mic.interrupt()
-    #expect(await eventually(within: 10) { rig.mic.startCount == 2 && rig.mic.isRunning })
-    #expect(
-        await eventually(within: 10) { await rig.recorder.statusLine().hasPrefix("mic recording") }
-    )
+    let delays = try await retryDelays(steadyTimeBetweenReads: .seconds(31))
+    #expect(delays == [1, 1])
+}
 
-    clock.advance(.seconds(31))
-    rig.mic.push(TestAudio.syllables(seconds: 1), startingAt: Date(), heardAt: clock.now)
-    rig.mic.interrupt()
-
-    #expect(await eventually(within: 10) { rig.mic.startCount == 3 && rig.mic.isRunning })
-    await rig.recorder.stop()
+@Test func failuresAreKeptWithinThirtySecondsOfSteadyRecording() async throws {
+    let delays = try await retryDelays(steadyTimeBetweenReads: .seconds(14))
+    #expect(delays == [1, 10])
 }

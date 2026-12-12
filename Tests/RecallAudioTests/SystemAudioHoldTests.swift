@@ -28,6 +28,7 @@ struct SystemAudioRig {
         alsoRunning: [ListedApp] = [],
         ledger: AudioHoldLedger = AudioHoldLedger(write: { _ in }),
         keepsSilence: Bool = true,
+        speechCheck: (any SpeechCheck)? = nil,
         isAway: @escaping @Sendable () -> Bool = { false }
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -57,7 +58,7 @@ struct SystemAudioRig {
         var inputs: [AudioStream: any AudioInput] = [.system: input]
         var streams: Set<AudioStream> = [.system]
         if withMic {
-            let mic = FakeAudioInput()
+            let mic = FakeAudioInput(heard: { clock.heard(at: $0) })
             inputs[.mic] = mic
             streams.insert(.mic)
             self.mic = mic
@@ -72,7 +73,9 @@ struct SystemAudioRig {
             timing: .fast,
             workFolder: context.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
-            isAway: isAway
+            speechCheck: speechCheck,
+            isAway: isAway,
+            now: { clock.instant }
         )
     }
 

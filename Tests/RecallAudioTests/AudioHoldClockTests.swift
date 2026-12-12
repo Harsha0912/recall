@@ -167,3 +167,54 @@ private func startedRig(
     #expect(count(of: playerLevel, in: chunks) == 0)
     #expect(count(of: laterLevel, in: chunks) == 2 * perSecond)
 }
+
+private actor HeldSpeechCheck: SpeechCheck {
+    private var asked = 0
+    private var holding: CheckedContinuation<Void, Never>?
+    private var askedWatcher: CheckedContinuation<Void, Never>?
+
+    func verdict(on samples: [Float]) async -> SpeechVerdict {
+        asked += 1
+        if asked == 1 {
+            askedWatcher?.resume()
+            askedWatcher = nil
+            await withCheckedContinuation { holding = $0 }
+        }
+        return .speech
+    }
+
+    func firstQuestion() async {
+        guard asked == 0 else { return }
+        await withCheckedContinuation { askedWatcher = $0 }
+    }
+
+    func release() {
+        holding?.resume()
+        holding = nil
+    }
+}
+
+@Test func releasedAudioStillQueuedWhenADeleteLandsIsNotSaved() async throws {
+    let check = HeldSpeechCheck()
+    let rig = try SystemAudioRig(keepsSilence: false, speechCheck: check)
+    try await rig.recorder.start()
+    await rig.recorder.apply(RecordingState(callMode: true))
+
+    for second in stride(from: 0.0, to: 32, by: 8) {
+        rig.source.push(TestAudio.syllables(seconds: 8), startingAt: rig.at(second))
+        await rig.survey(at: second + 8)
+    }
+    await check.firstQuestion()
+    rig.source.push(TestAudio.syllables(seconds: 4), startingAt: rig.at(32))
+    await rig.survey(at: 36)
+    #expect(rig.input.heldSeconds == 0)
+
+    await rig.recorder.discardBuffered()
+    rig.source.push(TestAudio.syllables(seconds: 4), startingAt: rig.at(36))
+    await rig.survey(at: 40)
+    await check.release()
+
+    let chunks = await rig.finish()
+    #expect(!chunks.isEmpty)
+    #expect(chunks.allSatisfy { $0.startedAt >= rig.at(36) })
+}
