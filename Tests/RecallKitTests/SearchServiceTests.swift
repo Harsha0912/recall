@@ -138,13 +138,32 @@ import Testing
 @Test func limitCapsTheFusedList() async throws {
     let fixture = try MeaningFixture()
     for number in 1...10 {
-        try fixture.addMoment("report number \(number)", minutes: Double(number))
+        try fixture.addMoment(
+            "report number \(number)",
+            title: "Report \(number)",
+            minutes: Double(number)
+        )
     }
     try await fixture.indexEverything()
 
     let response = try await fixture.service().search(SearchRequest(query: "report", limit: 3))
 
     #expect(response.items.count == 3)
+}
+
+@Test func oneWindowGivesAtMostTwoResults() async throws {
+    let fixture = try MeaningFixture()
+    for number in 1...5 {
+        try fixture.addMoment("report number \(number)", title: "Reports", minutes: Double(number))
+    }
+    try fixture.addMoment("report summary", app: "Mail", title: "Inbox")
+
+    let response = try await fixture.service(useFake: false).search(
+        SearchRequest(query: "report", mode: .keyword)
+    )
+
+    #expect(response.items.count == 3)
+    #expect(response.items.map(\.similar).reduce(0, +) == 3)
 }
 
 @Test func formatterShowsKindTimeAndSource() async throws {
