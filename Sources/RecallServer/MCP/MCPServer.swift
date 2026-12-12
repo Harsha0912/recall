@@ -44,6 +44,10 @@ public struct MCPServer: Sendable {
             return .success(id: id, result: .object(["tools": .array(MCPTools.definitions)]))
         case "tools/call":
             return await callTool(id: id, params: params)
+        case "prompts/list":
+            return .success(id: id, result: .object(["prompts": .array(MCPTools.prompts)]))
+        case "prompts/get":
+            return getPrompt(id: id, params: params)
         default:
             return .failure(id: id, code: -32_601, message: "Unknown method \(method).")
         }
@@ -54,7 +58,7 @@ public struct MCPServer: Sendable {
         let version = Self.protocolVersions.contains(asked) ? asked : Self.protocolVersions[0]
         return .object([
             "protocolVersion": .string(version),
-            "capabilities": .object(["tools": .object([:])]),
+            "capabilities": .object(["tools": .object([:]), "prompts": .object([:])]),
             "serverInfo": .object(["name": .string("recall"), "version": .string(serverVersion)]),
             "instructions": .string(Self.instructions(timeZone: .current)),
         ])
@@ -80,6 +84,20 @@ public struct MCPServer: Sendable {
         let arguments = params["arguments"]?.objectValue ?? [:]
         activity?.calledTool()
         return .success(id: id, result: await tools.call(name, arguments: arguments))
+    }
+
+    private func getPrompt(id: JSONValue, params: [String: JSONValue]) -> JSONRPCReply {
+        guard params["name"]?.stringValue == "standup" else {
+            return .failure(id: id, code: -32_602, message: "Unknown prompt.")
+        }
+        let arguments = params["arguments"]?.objectValue ?? [:]
+        do {
+            return .success(id: id, result: try tools.standup(arguments: arguments, now: Date()))
+        } catch let error as APIError {
+            return .failure(id: id, code: -32_602, message: error.message)
+        } catch {
+            return .failure(id: id, code: -32_603, message: "\(error)")
+        }
     }
 
     private var serverVersion: String { RecallServer.version }

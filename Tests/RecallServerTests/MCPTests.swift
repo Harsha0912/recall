@@ -272,3 +272,78 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(!text.contains("quarterly budget"))
     #expect(text.utf8.count <= RecallQueries.currentByteLimit)
 }
+
+@Test func theStandupPromptIsListedAndUsesTheDaysRecap() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let digests = test.folder.appendingPathComponent("digests")
+    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
+    try "# A quiet day".write(
+        to: digests.appendingPathComponent("2026-11-28.md"),
+        atomically: true,
+        encoding: .utf8
+    )
+    let server = MCPServer(queries: test.queries)
+
+    let initialize = try await call(server, #"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#)
+    let list = try await call(server, #"{"jsonrpc":"2.0","id":2,"method":"prompts/list"}"#)
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":3,"method":"prompts/get","#
+            + #""params":{"name":"standup","arguments":{"date":"2026-11-28"}}}"#
+    )
+
+    let capabilities = (initialize["result"] as? [String: Any])?["capabilities"] as? [String: Any]
+    #expect(capabilities?["prompts"] != nil)
+    let prompts = (list["result"] as? [String: Any])?["prompts"] as? [[String: Any]]
+    #expect(prompts?.map { $0["name"] as? String } == ["standup"])
+    let result = try #require(reply["result"] as? [String: Any])
+    let messages = try #require(result["messages"] as? [[String: Any]])
+    let content = messages.first?["content"] as? [String: Any]
+    let text = try #require(content?["text"] as? String)
+    #expect(text.hasPrefix(MCPTools.standupAsk))
+    #expect(text.hasSuffix("# A quiet day"))
+}
+
+@Test func unknownPromptsAndBadDatesAreErrors() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let unknown = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"retro"}}"#
+    )
+    let badDate = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":2,"method":"prompts/get","#
+            + #""params":{"name":"standup","arguments":{"date":"soon"}}}"#
+    )
+
+    #expect((unknown["error"] as? [String: Any])?["message"] as? String == "Unknown prompt.")
+    let message = (badDate["error"] as? [String: Any])?["message"] as? String
+    #expect(message?.contains("date must look like") == true)
+}
+
+@Test func theStandupDefaultsToYesterdayInTheUsersTimeZone() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    let earlyMorningInTokyo = try #require(
+        ISO8601DateFormatter().date(from: "2026-11-28T16:30:00Z")
+    )
+
+    #expect(MCPTools.yesterday(now: earlyMorningInTokyo, calendar: calendar) == "2026-11-28")
+}
+
+@Test func withNothingRecordedTheStandupSaysSo() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nothing-here")
+    let server = MCPServer(nothingRecordedIn: folder)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"standup"}}"#
+    )
+
+    let message = (reply["error"] as? [String: Any])?["message"] as? String
+    #expect(message?.contains("had not recorded anything") == true)
+}
