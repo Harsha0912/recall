@@ -3,7 +3,10 @@ public enum RecentDuration {
     public static let maximumMinutes = 7 * minutesPerDay
 
     public static func minutes(from text: String) -> Int? {
-        guard let unit = text.last, let amount = Int(text.dropLast()), amount > 0 else {
+        let number = text.dropLast()
+        guard let unit = text.last, number.allSatisfy({ "0123456789".contains($0) }),
+            let amount = Int(number), amount > 0
+        else {
             return nil
         }
         let minutes: Int
