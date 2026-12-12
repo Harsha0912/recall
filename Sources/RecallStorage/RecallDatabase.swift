@@ -11,6 +11,9 @@ public final class RecallDatabase: @unchecked Sendable {
     let purgeMarker: URL
     let purgeRunning = NSLock()
 
+    static let walCheckpointPages = 256
+    static let walSizeLimitBytes = 1_048_576
+
     public init(
         databaseURL: URL,
         keyStore: KeyStore,
@@ -50,6 +53,8 @@ public final class RecallDatabase: @unchecked Sendable {
             }
             let database = try Database(url: databaseURL, key: key)
             try database.execute("PRAGMA journal_mode = WAL")
+            try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
+            try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
             try Schema.migrate(database)
             return database
         }
