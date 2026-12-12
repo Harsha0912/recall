@@ -37,14 +37,15 @@ struct OnboardingView: View {
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Skip for now", action: onSkip)
                 Button("Start recording", action: onFinish)
-                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
         .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var startAtLogin: Binding<Bool> {
@@ -67,6 +68,7 @@ struct OnboardingView: View {
                         .textSelection(.enabled)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button(copiedCommand ? "Copy Again" : "Copy Setup Command") {
                 NSPasteboard.general.clearContents()
@@ -103,6 +105,7 @@ struct OnboardingStepRow: View {
             Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(step.isDone ? .green : .secondary)
                 .font(.title2)
+                .accessibilityLabel(step.isDone ? "Allowed" : "Not allowed yet")
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
@@ -110,9 +113,11 @@ struct OnboardingStepRow: View {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button(step.buttonTitle, action: onAllow)
                 .disabled(step.isDone)
+                .accessibilityLabel("\(step.title): \(step.buttonTitle)")
         }
     }
 }
