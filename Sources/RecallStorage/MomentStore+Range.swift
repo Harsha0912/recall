@@ -6,13 +6,14 @@ extension MomentStore {
         from start: Date,
         to end: Date,
         limit: Int? = nil,
-        newestFirst: Bool = false
+        newestFirst: Bool = false,
+        withText: Bool = true
     ) throws -> [Moment] {
         try database.locked {
             let order = newestFirst ? "timestamp DESC" : "timestamp"
             let statement = try database.prepare(
                 """
-                SELECT \(Self.columns)
+                SELECT \(withText ? Self.columns : Self.columnsWithoutText)
                 FROM moments AS m WHERE \(Self.overlapsSQL) ORDER BY m.\(order) LIMIT ?3
                 """
             )
