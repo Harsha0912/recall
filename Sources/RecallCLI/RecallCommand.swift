@@ -24,6 +24,7 @@ struct RecallCommand: AsyncParsableCommand {
             ConfigCommand.self,
             PermissionsCommand.self,
             LoginItemCommand.self,
+            QuitCommand.self,
             ServerCommand.self,
             UICommand.self,
             MCPCommand.self,

@@ -2141,6 +2141,28 @@ A runner on our own Mac would be faster, but this repository is public and a pul
 
 Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.
 
+## 2026-12-12: The menu bar icon can be hidden by macOS, so Recall says so and needs no menu
+
+On a Mac with a full menu bar and a notch, macOS 27 put Recall's status item in its overflow section behind «. Nothing was drawn, the app said nothing, and three controls existed only in the menu.
+
+### Recall reports when its icon is not showing
+
+`StatusItemController` asks the status item's window whether it is visible, not fully covered, and on a screen. The answer is checked when the window's occlusion changes and every 5 seconds. A hidden icon is reported only after it has stayed hidden for 5 seconds, so a menu bar that slides away for a moment does not flip the state. `recall status` prints a "Menu bar" line with where to look, and the welcome window shows the same note. A full-screen app also hides the bar, and Recall cannot tell that apart from overflow, so the line names both.
+
+What this could not be tested against: the real overflow section. The window checks are the public signals AppKit offers; whether macOS 27 reports an overflowed item as not visible has to be confirmed on a Mac with a full bar.
+
+### A drawn icon instead of a bare system symbol
+
+The status item was a plain SF Symbol such as a pause circle, which looks like any media control. It is now a ring with an arrow going back round it, drawn in code as a template image, with the state inside: dot, two bars, padlock, `!`, X or three dots. Call mode still adds the small phone. The app bundle had no icon file, so Settings and the permission lists showed a blank; `scripts/build-app.sh` now draws `AppIcon.icns` with `scripts/make-app-icon.swift` and names it in Info.plist. Drawing it at build time keeps a binary out of the repository.
+
+### Commands for the menu-only controls
+
+- `recall server on` and `recall server off` write `server.enabled` to `config.json` and, if the app is running, ask it to apply the change now.
+- `recall quit` asks the running app to quit and waits for it. `recall` had no way to stop the app before; a signal would have skipped the orderly stop that saves the open video and audio.
+- Start at login already had `recall login-item enable` and `disable`.
+
+The CLI reaches the app the way pause and call mode do: it writes a request with a time into `control.json`, which the app watches. The app ignores a request that was already in the file when it started and any request older than a minute, so a `recall quit` sent to a dead app cannot quit the next one.
+
 ## 2026-12-12: Return cancels a delete
 
 The "Delete the last N minutes?" alert made Delete the first button, so Return deleted, and the button looked like any other. On a real Mac that is one stray key away from losing history that cannot be brought back. Cancel is now the first button, so Return cancels, and Delete is marked destructive so macOS draws it in red. Deleting takes a click on Delete.
