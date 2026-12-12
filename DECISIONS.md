@@ -1816,3 +1816,14 @@ The newer build system writes `Recall_RecallServer.bundle` as a full bundle, wit
 The command parked itself with `dispatchMain()`, which must be called on the main thread. With Swift 6.4 the command no longer runs there, so the server crashed at start. It now starts the server and then sleeps in a loop. Control-C and a terminate signal still stop the server and delete the decrypted frames, as before.
 
 Checked on the built app with a throwaway data folder: `recall server run` listened, `/ui/` returned the page from `Contents/Resources/SearchPage`, a file that does not exist returned 404, and Control-C stopped it with no crash report.
+
+## 2026-12-12: How `SessionSplitter` reads the work sessions rules
+
+`SessionSplitter.split` turns a day's moments into work sessions (rank 3 in the feature ideas). It is a pure function with no storage, server or UI use yet. Where the rule was open to more than one reading, it takes the simplest one:
+
+- A moment lasts from `timestamp` to `updatedAt` (or just `timestamp`). The gap that splits is from the latest end so far to the next moment's start, and it must be over 10 minutes.
+- A moment's bag holds its app name, its URL host and its title tokens, each counted once per moment. IDF treats each moment of the input as one document and is `ln(1 + N / df)`, so a feature seen in every moment still weighs `ln 2` instead of 0 and a day with one moment still has bags that are not empty.
+- A window's bag is the sum of its moments' bags, by count, not by time on screen. Every minute from the first moment, the 5 minutes before are compared with the 5 minutes after. A step where either side is empty has no score and never splits. Consecutive steps under 0.15 count as one switch, cut at the lowest one, before the first moment at or after that step, so a cut is placed to the nearest minute.
+- Short pieces (under 3 minutes, from first start to last end) are handled shortest first. A piece with neighbours on both sides whose bags have cosine 0.5 or more is a detour, and all three become one session. Any other short piece joins the neighbour more like it, the earlier one on a tie. A piece never merges across a gap over 10 minutes, so a short burst between two idle gaps stays its own session. Doing both rules in one loop, shortest first, keeps a one-moment shard left by a cut from hiding a real detour.
+- A session's name is its top 3 title tokens by summed IDF weight over its moments, ties in alphabetical order. A session with no title tokens takes its first moment's app name.
+- Tokens are lowercased runs of letters and digits, at least 3 characters, minus a short stop list.
