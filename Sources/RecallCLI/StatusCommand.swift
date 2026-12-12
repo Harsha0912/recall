@@ -16,6 +16,9 @@ struct StatusCommand: ParsableCommand {
     @Flag(help: "Show only which assistant last connected to `recall mcp` and when it asked.")
     var claude = false
 
+    @Flag(help: "Show bytes per database table and row counts. No saved text is shown.")
+    var tables = false
+
     func run() throws {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
@@ -33,6 +36,12 @@ struct StatusCommand: ParsableCommand {
         }
         var purgePending = false
         let database = try RecallDatabase.openExisting(in: directory, upgrade: .printing)
+        if tables {
+            for line in try database?.tableLines() ?? ["No recordings yet."] {
+                print(line)
+            }
+            return
+        }
         if let database {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")
