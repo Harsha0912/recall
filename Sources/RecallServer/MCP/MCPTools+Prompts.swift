@@ -13,9 +13,9 @@ extension MCPTools {
                     "name": .string("date"),
                     "description": .string("The day, like 2026-11-28. Defaults to yesterday."),
                     "required": .bool(false),
-                ]),
+                ])
             ]),
-        ]),
+        ])
     ]
 
     static let standupAsk =
@@ -41,7 +41,7 @@ extension MCPTools {
                         "type": .string("text"),
                         "text": .string(Self.visible(text)),
                     ]),
-                ]),
+                ])
             ]),
         ])
     }
