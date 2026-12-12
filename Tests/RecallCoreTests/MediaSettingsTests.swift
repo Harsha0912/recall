@@ -8,7 +8,7 @@ private func config(from json: String) throws -> RecallConfig {
 }
 
 @Test func tierDefaultsMatchThePlan() {
-    #expect(TierDefaults.heavy.resolutionScale == 1.0)
+    #expect(TierDefaults.heavy.resolutionScale == 0.5)
     #expect(TierDefaults.heavy.maxFramesPerSecond == 1.0)
     #expect(TierDefaults.heavy.videoRetentionDays == 14)
     #expect(TierDefaults.light.resolutionScale == 0.5)
@@ -34,7 +34,7 @@ private func config(from json: String) throws -> RecallConfig {
     )
     let heavy = VisualRecordPolicy.resolve(config: config, hardware: .heavy)
     #expect(
-        heavy == VisualRecordPolicy(enabled: true, resolutionScale: 1.0, maxFramesPerSecond: 1.0)
+        heavy == VisualRecordPolicy(enabled: true, resolutionScale: 0.5, maxFramesPerSecond: 1.0)
     )
 }
 

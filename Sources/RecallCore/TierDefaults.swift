@@ -16,7 +16,7 @@ public struct TierDefaults: Equatable, Sendable {
     )
 
     public static let heavy = TierDefaults(
-        resolutionScale: 1.0,
+        resolutionScale: 0.5,
         maxFramesPerSecond: 1.0,
         videoRetentionDays: 14,
         audioRetentionDays: 30,
