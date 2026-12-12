@@ -155,7 +155,7 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # microphone only (the default)
 ```
 
-Control-Option-Command-C turns call mode on or off, and Control-Option-Command-F opens the search page from any app. The shortcuts need no permission. "Settings" shows how to change them.
+Control-Option-Command-C turns call mode on or off, Control-Option-Command-F opens the search page, and Control-Option-Command-K copies context for Claude, from any app. The shortcuts need no permission. "Settings" shows how to change them.
 
 ## Delete recent history
 
