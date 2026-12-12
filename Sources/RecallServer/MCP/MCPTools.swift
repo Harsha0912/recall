@@ -37,7 +37,8 @@ struct MCPTools: Sendable {
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
-            case "get_recent_activity": return try Self.result(queries.recentActivity(parameters))
+            case "get_recent_activity":
+                return try Self.textResult(queries.recentActivityNote(parameters))
             case "get_current_context":
                 return try Self.textResult(queries.currentContext(parameters))
             default: return try Self.result(queries.digest(parameters))
@@ -149,8 +150,9 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_recent_activity",
-            "The apps, windows and web pages the user had in front, most recent first, "
-                + "one entry per window with first and last seen, and no screen text. "
+            "A plain-text list of the apps, windows and web pages the user had in front, "
+                + "most recent first, one line per window with first and last seen, "
+                + "and no screen text. "
                 + "Defaults to the last 2 hours. Use it to look further back than "
                 + "get_current_context, then search or read the timeline for detail.",
             properties: [
