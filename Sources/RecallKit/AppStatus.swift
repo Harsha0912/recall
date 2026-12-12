@@ -26,6 +26,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var lifecycle: LifecycleStatus?
     public var loginItem: LoginItemStatus?
     public var appPath: String?
+    public var menuBarItemShown: Bool?
     public var recordsPrivateWindows: Bool?
 
     public init(
@@ -46,6 +47,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
         lifecycle: LifecycleStatus? = nil,
         loginItem: LoginItemStatus? = nil,
         appPath: String? = nil,
+        menuBarItemShown: Bool? = nil,
         recordsPrivateWindows: Bool? = nil
     ) {
         self.pid = pid
@@ -65,6 +67,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
         self.lifecycle = lifecycle
         self.loginItem = loginItem
         self.appPath = appPath
+        self.menuBarItemShown = menuBarItemShown
         self.recordsPrivateWindows = recordsPrivateWindows
     }
 

@@ -29,6 +29,9 @@ enum AppStatusLines {
             parts.append(message)
         }
         var lines = ["Recall app:    " + parts.joined(separator: ", ")]
+        if status.menuBarItemShown == false {
+            lines.append("  " + MenuBarHint.statusLine)
+        }
         if let line = PrivateWindowsLine.mismatch(
             configured: configuredPrivateWindows,
             running: status.recordsPrivateWindows

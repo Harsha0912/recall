@@ -19,6 +19,15 @@ struct OnboardingView: View {
                 }
             }
 
+            if model.menuBarIconHidden {
+                Text(MenuBarHint.welcomeLine)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+            }
+
             connectClaude
 
             Toggle("Start Recall when I log in", isOn: startAtLogin)
@@ -34,6 +43,7 @@ struct OnboardingView: View {
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Skip for now", action: onSkip)
                 Button("Start recording", action: onFinish)
@@ -41,6 +51,7 @@ struct OnboardingView: View {
         }
         .padding(24)
         .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var startAtLogin: Binding<Bool> {
@@ -56,6 +67,7 @@ struct OnboardingView: View {
                         + "Claude sees only the answers to what it asks."
                 )
             }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button("Connect to Claude…", action: onConnectClaude)
         }
@@ -88,6 +100,7 @@ struct OnboardingStepRow: View {
             Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(step.isDone ? .green : .secondary)
                 .font(.title2)
+                .accessibilityLabel(step.isDone ? "Allowed" : "Not allowed yet")
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
@@ -95,9 +108,11 @@ struct OnboardingStepRow: View {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button(step.buttonTitle, action: onAllow)
                 .disabled(step.isDone)
+                .accessibilityLabel("\(step.title): \(step.buttonTitle)")
         }
     }
 }
