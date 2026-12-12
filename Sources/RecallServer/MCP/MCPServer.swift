@@ -4,13 +4,16 @@ public struct MCPServer: Sendable {
     static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     let tools: MCPTools
+    let activity: MCPActivity?
 
-    public init(queries: RecallQueries) {
+    public init(queries: RecallQueries, activity: MCPActivity? = nil) {
         tools = MCPTools(queries: queries, dataFolder: "")
+        self.activity = activity
     }
 
-    public init(nothingRecordedIn folder: URL) {
+    public init(nothingRecordedIn folder: URL, activity: MCPActivity? = nil) {
         tools = MCPTools(queries: nil, dataFolder: folder.path)
+        self.activity = activity
     }
 
     public func handle(_ message: Data) async -> Data? {
@@ -33,6 +36,7 @@ public struct MCPServer: Sendable {
     {
         switch method {
         case "initialize":
+            activity?.connected(client: params["clientInfo"]?.objectValue?["name"]?.stringValue)
             return .success(id: id, result: initializeResult(params))
         case "ping":
             return .success(id: id, result: .object([:]))
@@ -74,6 +78,7 @@ public struct MCPServer: Sendable {
             return .failure(id: id, code: -32_602, message: "Unknown tool.")
         }
         let arguments = params["arguments"]?.objectValue ?? [:]
+        activity?.calledTool()
         return .success(id: id, result: await tools.call(name, arguments: arguments))
     }
 
