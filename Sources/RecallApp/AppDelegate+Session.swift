@@ -1,28 +1,47 @@
 import AppKit
+import RecallCore
 import RecallKit
 
 extension AppDelegate {
-    func makeSessionWatcher() -> SessionWatcher {
-        SessionWatcher(
-            onSleep: { [weak self] in self?.willSleep() },
-            onWake: { [weak self] in self?.didWake() },
-            onAway: { [weak self] reason, active in self?.awayChanged(reason, active: active) }
+    func attachLifecycle() {
+        lifecycleCoordinator.onChange = { [weak self] status in self?.lifecycleChanged(status) }
+        lifecycleCoordinator.attach(sessionWatcher)
+    }
+
+    private func lifecycleChanged(_ status: LifecycleStatus) {
+        let previous = statusWriter.lifecycle
+        statusWriter.lifecycle = status
+        if status.at != previous?.at, let line = status.transitionLine {
+            logger.log(
+                "\(line, privacy: .public); \(status.subsystemLine, privacy: .public)"
+            )
+            if status.lastTransition == SystemEvent.wake.rawValue {
+                statusWriter.loginItem = nil
+                doHousekeeping()
+            }
+        }
+        if let note = status.note, note != previous?.note {
+            logger.log("\(note, privacy: .public)")
+        }
+        let away = awayGate.stopsAudio
+        if controller.state.isAway != away {
+            controller.update { $0.isAway = away }
+        } else {
+            statusWriter.write(controller.state)
+        }
+        refreshSourceLines()
+    }
+
+    func followSimulation(_ state: RecordingState) {
+        lifecycleCoordinator.handleSimulation(
+            state.simulation,
+            refusal: TestHooks.refusal(dataDirectory: dataDirectory)
         )
-    }
-
-    private func willSleep() {
-        logger.log("sleeping: stopping sources")
-        queueLifecycle { await $0.stop() }
-    }
-
-    private func didWake() {
-        logger.log("woke: starting sources again")
-        queueLifecycle { [control = controller.control] in await $0.start(control: control) }
-        doHousekeeping()
     }
 
     func doHousekeeping() {
         stopIfDatabaseIsGone()
+        lifecycleCoordinator.reconcile()
         do {
             try controller.resumeIfTimedPauseEnded()
         } catch {
@@ -47,7 +66,7 @@ extension AppDelegate {
             await $0.discardBuffered()
             await $0.stop()
         }
-        sources = nil
+        lifecycleCoordinator.forgetSources()
         context = nil
         controller.update {
             $0.isDatabaseOpen = false
@@ -55,21 +74,5 @@ extension AppDelegate {
                 "recall.db was deleted or replaced while Recall was running, "
                 + "so nothing more is saved. Choose Retry to start a new database."
         }
-    }
-
-    private func awayChanged(_ reason: AwayReason, active: Bool) {
-        guard awayGate.set(reason, active: active) else { return }
-        let away = awayGate.isAway
-        let why = awayGate.activeReasons.map(\.rawValue).joined(separator: ", ")
-        if away {
-            logger.log("away (\(why, privacy: .public)): pausing screen text, audio and video")
-        } else {
-            logger.log("back: resuming capture unless paused")
-        }
-        controller.update { $0.isAway = away }
-        queueLifecycle { [control = controller.control] in
-            await $0.apply(control.currentOrPaused())
-        }
-        refreshSourceLines()
     }
 }
