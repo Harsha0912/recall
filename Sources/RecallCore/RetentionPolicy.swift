@@ -4,22 +4,31 @@ public struct RetentionPolicy: Equatable, Sendable {
     public var textDays: Int?
     public var budgetBytes: Int64?
     public var deletesOldTextWhenFull: Bool
+    public var fitsFreeSpace: Bool
 
     public init(
         videoDays: Int,
         audioDays: Int,
         textDays: Int? = nil,
         budgetBytes: Int64? = nil,
-        deletesOldTextWhenFull: Bool = false
+        deletesOldTextWhenFull: Bool = false,
+        fitsFreeSpace: Bool = false
     ) {
         self.videoDays = videoDays
         self.audioDays = audioDays
         self.textDays = textDays
         self.budgetBytes = budgetBytes
         self.deletesOldTextWhenFull = deletesOldTextWhenFull
+        self.fitsFreeSpace = fitsFreeSpace
     }
 
     public static let defaultTextDays = 90
+    public static let smallestFittedBudget: Int64 = 1_000_000_000
+
+    public func budget(used: Int64, free: Int64?) -> Int64? {
+        guard fitsFreeSpace, let budgetBytes, let free else { return budgetBytes }
+        return min(budgetBytes, max(Self.smallestFittedBudget, (used + free) / 4))
+    }
 
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> RetentionPolicy {
         let defaults = TierDefaults.forTier(config.transcriptionTier.resolved(for: hardware))
@@ -30,7 +39,8 @@ public struct RetentionPolicy: Equatable, Sendable {
             budgetBytes: Int64(
                 (config.storage.budgetGB ?? defaults.storageBudgetGB) * 1_000_000_000
             ),
-            deletesOldTextWhenFull: config.storage.deleteOldTextWhenFull ?? false
+            deletesOldTextWhenFull: config.storage.deleteOldTextWhenFull ?? false,
+            fitsFreeSpace: config.storage.budgetGB == nil
         )
     }
 }
