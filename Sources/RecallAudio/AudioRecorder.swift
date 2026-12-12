@@ -24,7 +24,8 @@ public actor AudioRecorder: CaptureSource {
         options: AudioRecorderOptions = AudioRecorderOptions(),
         silencedApps: SilencedApps? = nil,
         windowEvents: (any WindowEventWatch)? = nil,
-        watchesSleep: Bool = true
+        watchesSleep: Bool = true,
+        isAway: @escaping @Sendable () -> Bool = { false }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -40,7 +41,8 @@ public actor AudioRecorder: CaptureSource {
                 ),
             ],
             options: options,
-            watchesSleep: watchesSleep
+            watchesSleep: watchesSleep,
+            isAway: isAway
         )
     }
 
@@ -51,7 +53,8 @@ public actor AudioRecorder: CaptureSource {
         options: AudioRecorderOptions,
         timing: RetryTiming = .standard,
         workFolder: URL? = nil,
-        watchesSleep: Bool = true
+        watchesSleep: Bool = true,
+        isAway: @escaping @Sendable () -> Bool = { false }
     ) {
         let saver = AudioSegmentSaver(
             database: context.database,
@@ -68,7 +71,8 @@ public actor AudioRecorder: CaptureSource {
                 input: input,
                 saver: saver,
                 chunker: AudioChunker(stream: stream, rules: options.rules),
-                timing: timing
+                timing: timing,
+                isAway: isAway
             )
         }
     }

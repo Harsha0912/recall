@@ -15,6 +15,7 @@ public actor ScreenTextSource: CaptureSource {
     private let pipeline: CapturePipeline
     private let interval: TimeInterval
     private let isTrusted: @Sendable () -> Bool
+    private let isAway: @Sendable () -> Bool
     private let onReport: @Sendable (Report) -> Void
     private var task: Task<Void, Never>?
     private var paused = false
@@ -25,11 +26,13 @@ public actor ScreenTextSource: CaptureSource {
         pipeline: sending CapturePipeline,
         interval: TimeInterval,
         isTrusted: @escaping @Sendable () -> Bool = { AccessibilityReader.isTrusted },
+        isAway: @escaping @Sendable () -> Bool = { false },
         onReport: @escaping @Sendable (Report) -> Void = { _ in }
     ) {
         self.pipeline = pipeline
         self.interval = interval
         self.isTrusted = isTrusted
+        self.isAway = isAway
         self.onReport = onReport
     }
 
@@ -46,7 +49,7 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public func apply(_ state: RecordingState) async {
-        paused = state.isStopped
+        paused = !state.recordsScreen
     }
 
     public func statusLine() async -> String {
@@ -73,7 +76,7 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     private func captureUnlessBlocked() -> Report {
-        if paused {
+        if paused || isAway() {
             return .paused
         }
         guard isTrusted() else {
