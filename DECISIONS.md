@@ -2331,3 +2331,7 @@ The front-window check used to record when it could not name the front app (no b
 ## 2026-12-12: Private-window title checks are remembered by title
 
 On a real Mac at idle, `ExclusionList.isPrivateWindow` was the largest single stack in the app (545 of 8,121 samples). The window survey runs every 2 seconds and checks every window title against about 30 markers with a locale-aware comparison. Window titles rarely change between surveys, so each answer is now remembered by title in one shared memo. The memo resets when the markers change and when it holds 4,096 titles. The answer for a title is the same as before, so nothing that was left out is now recorded.
+
+## 2026-12-12: A scrolling window stays one moment and keeps the lines that scrolled away
+
+On a real Mac, 88% of moments came from one Claude chat window. Each reply scrolled the top lines off screen, so every capture became a new moment holding almost the same text. The search index stored each copy again and was 3.2 times the size of the deduplicated text. Now, in the same window and within a minute, a screen that shares at least half of its lines with the previous one updates that moment. Lines that scrolled away are kept, after the lines now on screen, so the moment still finds every word it held and the start of its text is what is on screen now. A merged moment stops growing at 20,000 characters, and the next screen then starts a new one.
