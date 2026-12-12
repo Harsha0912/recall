@@ -75,6 +75,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             return .separator()
         case .loginItem:
             return LoginItemMenuItem.make()
+        case .submenu(let title, let entries):
+            let submenu = NSMenu(title: title)
+            submenu.autoenablesItems = false
+            for entry in entries {
+                submenu.addItem(makeItem(entry))
+            }
+            let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            parent.submenu = submenu
+            parent.isEnabled = submenu.items.contains { $0.isEnabled }
+            return parent
         case .info(let text):
             let line = NSMenuItem(title: text, action: nil, keyEquivalent: "")
             line.isEnabled = false
