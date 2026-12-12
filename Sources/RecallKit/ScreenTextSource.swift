@@ -20,6 +20,7 @@ public actor ScreenTextSource: CaptureSource {
     private var task: Task<Void, Never>?
     private var paused = false
     private var momentCount = 0
+    private var ocrMoments = 0
     private var lastLine = "starting"
 
     public init(
@@ -45,15 +46,30 @@ public actor ScreenTextSource: CaptureSource {
     public func stop() async {
         task?.cancel()
         task = nil
+        pipeline.ocr?.reset()
         lastLine = "stopped"
     }
 
     public func apply(_ state: RecordingState) async {
         paused = !state.recordsScreen
+        pipeline.readsPixels = state.recordsScreenPixels
+        if !state.recordsScreenPixels {
+            pipeline.ocr?.reset()
+        }
     }
 
     public func statusLine() async -> String {
         lastLine
+    }
+
+    public func statusDetails() async -> [String] {
+        guard let ocr = pipeline.ocr else { return ["OCR: off, the visual record is off"] }
+        guard pipeline.readsPixels else {
+            return ["OCR: off while the visual record is off or paused"]
+        }
+        let note = ocr.statusNote()
+        guard ocrMoments > 0 else { return [note] }
+        return ["\(note), \(ocrMoments) \(ocrMoments == 1 ? "moment" : "moments") saved"]
     }
 
     public func discardBuffered() async {
@@ -73,6 +89,7 @@ public actor ScreenTextSource: CaptureSource {
 
     private func captureUnlessBlocked() -> Report {
         if paused || isAway() {
+            pipeline.ocr?.reset()
             return .paused
         }
         guard isTrusted() else {
@@ -80,8 +97,9 @@ public actor ScreenTextSource: CaptureSource {
         }
         do {
             let outcome = try pipeline.captureOnce()
-            if case .saved = outcome {
+            if case .saved(let moment) = outcome {
                 momentCount += 1
+                if moment.source == .ocr { ocrMoments += 1 }
             }
             return .captured(outcome, momentCount: momentCount)
         } catch {

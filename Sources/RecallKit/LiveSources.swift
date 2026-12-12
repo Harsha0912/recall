@@ -58,7 +58,8 @@ public actor LiveSources {
         context: CaptureContext,
         screenText: ScreenTextSource,
         isAway: @escaping @Sendable () -> Bool = { false },
-        audioAway: @escaping @Sendable () -> Bool = { false }
+        audioAway: @escaping @Sendable () -> Bool = { false },
+        frames: RecentFrames? = nil
     ) -> [any CaptureSource] {
         let transcription = TranscribingChunkHandler(context: context)
         return [
@@ -75,7 +76,7 @@ public actor LiveSources {
                 speechCheck: SileroSpeechCheck(),
                 isAway: audioAway
             ),
-            FrameRecorder(context: context, isAway: isAway),
+            FrameRecorder(context: context, isAway: isAway, recentFrames: frames),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]
     }
