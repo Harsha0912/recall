@@ -132,7 +132,10 @@ let package = Package(
                 "RecallEmbeddings",
             ]
         ),
-        .testTarget(name: "RecallCLITests", dependencies: ["RecallCLI", "RecallKit", "RecallCore"]),
+        .testTarget(
+            name: "RecallCLITests",
+            dependencies: ["RecallCLI", "RecallKit", "RecallCore"]
+        ),
         .testTarget(
             name: "RecallAppTests",
             dependencies: ["RecallApp", "RecallKit", "RecallCore"]
