@@ -17,7 +17,7 @@ enum PermissionSteps {
         System Settings > Privacy & Security.
 
         The quickest way: click the Recall icon in the menu bar and pick
-        "Request permissions…". Recall asks for each missing one and opens
+        Settings > "Request permissions…". Recall asks for each missing one and opens
         the right page of System Settings.
 
         Accessibility (screen text):

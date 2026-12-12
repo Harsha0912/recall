@@ -58,11 +58,12 @@ private let unreadChrome = AudioSilence(
             "system audio survey: nothing silenced",
         ]
     )
+    let shown = details.filter { !$0.hasPrefix("system audio surveys:") }
+    #expect(Array(shown.dropLast()) == unreadChrome.details)
     #expect(
-        details
-            == unreadChrome.details + [
-                "system audio hold: 0.0 s received, 0.0 s held, 0.0 s released, none dropped"
-            ]
+        shown.last?.hasPrefix(
+            "system audio hold: 0.0 s received, 0.0 s held, 0.0 s released, none dropped"
+        ) == true
     )
     #expect(input.statusDetails().isEmpty)
 }

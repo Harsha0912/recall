@@ -8,7 +8,12 @@ final class Database {
 
     private let lock = NSRecursiveLock()
 
-    init(url: URL, key: Data) throws {
+    init(
+        url: URL,
+        key: Data,
+        exclusive: Bool = false,
+        busyMilliseconds: Int32 = busyTimeoutMilliseconds
+    ) throws {
         var connection: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let status = sqlite3_open_v2(url.path, &connection, flags, nil)
@@ -18,11 +23,11 @@ final class Database {
             throw StorageError.sqlite(code: status, message: message)
         }
         handle = connection
-        sqlite3_busy_timeout(handle, Self.busyTimeoutMilliseconds)
+        sqlite3_busy_timeout(handle, busyMilliseconds)
 
         do {
             try requireSQLCipher()
-            try unlock(with: key)
+            try unlock(with: key, exclusive: exclusive)
             try execute("PRAGMA foreign_keys = ON")
             try execute("PRAGMA secure_delete = ON")
         } catch {
@@ -90,6 +95,24 @@ final class Database {
         }
     }
 
+    func inWriteScope<Result>(_ body: () throws -> Result) throws -> Result {
+        try locked {
+            guard sqlite3_get_autocommit(handle) == 0 else {
+                return try inTransaction(body)
+            }
+            try execute("SAVEPOINT recall_write")
+            do {
+                let result = try body()
+                try execute("RELEASE recall_write")
+                return result
+            } catch {
+                try? execute("ROLLBACK TO recall_write")
+                try? execute("RELEASE recall_write")
+                throw error
+            }
+        }
+    }
+
     private func requireSQLCipher() throws {
         let statement = try prepare("PRAGMA cipher_version")
         guard try statement.step(), statement.string(at: 0) != nil else {
@@ -97,12 +120,15 @@ final class Database {
         }
     }
 
-    private func unlock(with key: Data) throws {
+    private func unlock(with key: Data, exclusive: Bool) throws {
         guard key.count == DatabaseKey.byteCount else {
             throw StorageError.badKeyLength(key.count)
         }
         let hex = key.map { String(format: "%02x", $0) }.joined()
         try execute("PRAGMA key = \"x'\(hex)'\"")
+        if exclusive {
+            try execute("PRAGMA locking_mode = EXCLUSIVE")
+        }
 
         do {
             try execute("SELECT count(*) FROM sqlite_master")

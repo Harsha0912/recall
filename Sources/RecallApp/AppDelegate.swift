@@ -28,12 +28,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = RetentionSchedule()
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
+    var todayReadAt: Date?
     private var controlObservation: RecordingObservation?
+    private var requests = AppRequestInbox(alreadyThere: nil)
+    private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
+        statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
@@ -49,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showOnboardingIfNeeded() {
         let window = OnboardingWindow.shared(for: dataDirectory)
         window.onConnectClaude = { [weak self] in self?.showClaudeSetup() }
+        window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
         let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
@@ -80,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 context.config.server.enabled = controller.state.isServerEnabled
                 let live = try makeSources(context: context)
                 self.context = context
+                todayReadAt = nil
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
@@ -95,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openContext(config: RecallConfig) async throws -> CaptureContext {
+        let upgrade = DatabaseUpgrade(progress: { [weak self] step in
+            Task { @MainActor in self?.controller.update { $0.upgrade = step } }
+        })
         let retry = StartupRetry()
         let context = try await retry.run(
             onRetry: { [weak self] attempt, delay, error in
@@ -105,7 +114,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             { interactive in
                 try await Task.detached {
-                    try CaptureContext.live(config: config, interactive: interactive)
+                    try CaptureContext.live(
+                        config: config,
+                        interactive: interactive,
+                        upgrade: upgrade
+                    )
                 }.value
             }
         )
@@ -155,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func watchControlFile() {
+        requests = AppRequestInbox(alreadyThere: controller.control.currentOrPaused().request)
         controlObservation = controller.control.observe { [weak self] state in
             Task { @MainActor in
                 self?.logger.log(
@@ -162,9 +176,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 self?.controller.controlChanged(state)
                 self?.followSimulation(state)
+                self?.followRequest(state)
                 self?.refreshSourceLines()
             }
         }
+    }
+
+    private func followRequest(_ state: RecordingState) {
+        guard let request = requests.take(state.request, now: Date()) else { return }
+        logger.log("request from the recall command: \(request.kind.rawValue, privacy: .public)")
+        switch request.kind {
+        case .serverOn: setLocalServer(enabled: true)
+        case .serverOff: setLocalServer(enabled: false)
+        case .quit: NSApp.terminate(nil)
+        }
+    }
+
+    func noteMenuBarItem() {
+        statusItem.watchWhetherShown()
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let shown = menuBarWatch.saw(shown: statusItem.isShown, at: now) else { return }
+        logger.log("menu bar icon \(shown ? "is showing" : "is not showing")")
+        controller.update { $0.menuBarItemShown = shown }
     }
 
     private func startHousekeeping() {

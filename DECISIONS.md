@@ -1394,6 +1394,77 @@ What only a real cycle can show, and how to check it (the exact commands are in 
 - Log out and in with Start at login on and a Keychain that unlocks at login. Recall should be running with no dialog, and `recall status` should show `Start at login: enabled` with the path of the copy you installed. With a Keychain that does not unlock at login, the log should show "the Keychain is not ready yet" lines and then a normal start after you unlock it.
 - Ten sleep and wake cycles in a row, then check that new moments keep arriving.
 
+## 2026-12-05: Store repeated screen text once, write nothing in silence, and keep disk use under a budget
+
+Issues #34, #35 and #36.
+
+### Where the bytes went
+
+`StorageBenchTests.simulatedHourOfScreenText` replays a made-up hour through the real `CapturePipeline` and `EmbeddingIndexer`: 20 minutes of editing a document (a word typed into a random paragraph, a word count and an "Edited" clock in the footer), 20 minutes of reading a long page in a browser (scrolls of 2 to 10 lines, a new page every 5 minutes), and 20 minutes of a chat window (a sidebar of 15 conversations with "N min" ages, a clock, a new message about every 30 seconds). That is 1,800 snapshots, one every 2 seconds, and 716 saved moments. Vectors come from a 384-dimension hashing engine, the size of bge-small. `dbstat` splits the file by table. Before this change:
+
+| Table | Bytes after the hour | Share |
+| --- | --- | --- |
+| `moments` (full text of each moment) | 5.6 MB | 47% |
+| `moment_embeddings` (vectors) and its key | 4.4 MB | 36% |
+| `moments_fts_data` (keyword index) | 1.9 MB | 16% |
+| Total | 12.0 MB | |
+
+Almost every moment repeats the one before it with a line or two changed. `MomentMerge` already folds text that only grows, but a changed clock, a moved cursor or a scroll makes a new moment with the whole text again, and its vectors again.
+
+### Text blocks shared between moments
+
+A moment's text is now split into blocks at line ends, and each distinct block is stored once in `text_blocks`. `moment_blocks` lists a moment's blocks in order. Where a block ends depends on the content: after a line once the block has 64 bytes and the line's FNV-1a hash is divisible by 4, or once it reaches 512 bytes; one line longer than 2,048 bytes is cut at a space. So an edit changes the block around it, and blocks after it line up again at the next content-chosen end. A scroll or a new chat message at the bottom shares every block except one or two at the edges. Joining a moment's blocks gives back its text byte for byte (`blocksJoinBackToTheExactText`).
+
+Search sees the same rows as before. `moments_fts` is still one row per moment, so ranking, snippets, phrase and prefix queries do not change. Its content table is now the view `moment_texts`, which joins the blocks back with `group_concat(... ORDER BY position)` (SQLite 3.44 and newer; SQLCipher 4.20 ships 3.54.1). `MomentStore` writes the index row itself in the same savepoint as the blocks, because a trigger on `moments` fires before the blocks exist. A `BEFORE DELETE` trigger on `moments` removes the index row while the blocks are still there to read. The 16 fixed queries in the bench return the same moments in the same order with the same snippet lengths before and after.
+
+Options I did not take:
+
+- A moment stored as the previous moment plus a diff. Reading a moment walks a chain, and deleting one moment means rewriting the next. Blocks have no chain: deleting is dropping references.
+- Indexing blocks instead of moments in FTS5. That would also shrink the keyword index, which is now the biggest part, but a query with two words on different blocks of one moment would stop matching, and ranking would change. The issue asks for the same results.
+- Compressing each moment's text. FTS5 needs plain text from its content table, so it would need a custom SQL function on every connection, and it does nothing about repeats across moments.
+- FTS5 `detail=column`. Smaller, but phrase queries stop working, and `SearchQuery` turns `ab-cd` into a phrase.
+
+Deleting stays exact. The foreign key from `moment_blocks` to `moments` cascades, and the trigger `text_blocks_release` deletes a block when no moment refers to it any more. With `secure_delete` on, its page is zeroed. `deletingOneMomentKeepsTheTextAnotherMomentStillNeeds` and `deletingTheLastMomentRemovesItsTextFromTheIndexTheVectorsAndEveryPage` check both sides, the second by decrypting every page of `recall.db` and `recall.db-wal`. `moments.rowid` is an `INTEGER PRIMARY KEY`, so `VACUUM` (#72) keeps the rowids that FTS5 and `moment_blocks` point at (`vacuumKeepsSharedTextAndSearchWhole`).
+
+An update (text that grows) writes the new block list under negative positions first, then drops the old positions and renumbers. Dropping first would release a block the new text still uses, and it would be zeroed and written again.
+
+### Vectors shared between moments
+
+The meaning index chunks a moment with the same block rule (target 60% of the model's room, at most the room, 16 chunks at most), so near-duplicate moments give the same chunks. Each chunk's vector is stored once in `embedding_vectors`, keyed by the first 16 bytes of SHA-256 over the model id and the chunk text. `moment_embeddings` rows for new moments carry a `vector_id` and an empty `vector`; rows written before the upgrade keep their own vector, and reads take `coalesce(shared, own)`. Before embedding, `EmbeddingIndexer` asks which chunk keys already exist and sends only the new chunks to the model. The trigger `embedding_vectors_release` deletes a vector when its last row goes, which also covers a model change (`deleteVectors(notFrom:)`). The chunks lost the 200-character overlap the old chunker had, because an overlap moves with the text and would break the sharing.
+
+### Result
+
+| Simulated hour | Before | After |
+| --- | --- | --- |
+| Database bytes | 12.0 MB | 5.1 MB |
+| Per moment | 16.8 KB | 7.1 KB |
+| Chunks sent to the embedding model | 5,053 | 1,474 |
+| Keyword search results, 16 queries | | identical |
+
+The keyword index is now the biggest part (1.9 MB of 5.1 MB), then shared vectors (1.2 MB) and blocks (0.6 MB). Write time for the 1,800 captures, which includes redaction and change detection, measured three times each on this Mac while other builds ran: before 9.5, 18.4 and 27.5 s, after 9.7, 10.0 and 10.8 s. The fastest runs differ by 2%, and the slow outliers were all on the old code, so the write path is no slower. Each insert does a few more statements (one lookup per block), and writes fewer pages.
+
+The migration is number 6 (`Schema.sharedText`, `user_version` 6); it was written as number 5 and moved when main's embedding queue took that number. It adds tables, a view, triggers, the `vector_id` column and rebuilds `moments_fts` against the view. It rewrites no stored text: moments saved before it keep their text in `moments.text`, and the view returns `moments.text || blocks`, so old and new moments live in one table. `versionFourFileUpgradesInPlaceAndOldAndNewMomentsLiveTogether` builds a version 4 file with the old migrations and opens it.
+
+### No audio while nobody speaks
+
+Before, `AudioChunker` cut the stream into 20 to 30 second chunks back to back and kept a chunk unless its loudest 30 ms frame was under -50 dB. In a normal room nearly every chunk passes, so silence became encrypted audio files, `audio_segments` rows and transcription work.
+
+Now the chunker opens a chunk only on a frame that `EnergyVoiceDetector` calls speech, and it starts that chunk with the last second it heard (the pre-roll), so the first word is kept. A chunk closes after 3 seconds without speech, or at a pause after 20 seconds, or at 30 seconds, as before. A chunk with less than 0.15 s of speech frames is dropped, so a click does not become a file. Audio inside a chunk is never trimmed. The 1 second gap rule stays: a gap ends the open chunk and throws away the pre-roll, so audio before a gap is never glued to audio after it. `recall audio record --keep-silence` keeps the old behaviour.
+
+The energy detector still opens chunks for a door, typing or a fan that just started. The project already depends on FluidAudio, which ships Silero VAD (`VadManager`, a 256 ms window model of about 2 MB downloaded once from Hugging Face like the speech models). Parakeet and the diarizer give no cheap speech signal: Parakeet only says "no words" after a full transcription, and the diarizer costs more than that. So `SileroSpeechCheck` runs on each finished chunk before anything is written. If no 256 ms window reaches a probability of 0.5, the chunk is dropped and the audio line in status counts it ("N without speech not saved"). If the model cannot load or fails, the chunk is kept: a broken check must not lose speech. A delete or pause during the check drops the chunk. The threshold is low on purpose; FluidAudio's own default is 0.85. Nobody has run it on a real microphone yet.
+
+### Nothing written while the screen is idle
+
+The screen path already wrote nothing for an unchanged screen: `ChangeDetector` returns `.unchanged` for the same text, and `FrameKeeper` skips frames that changed less than 0.1%, which covers a blinking cursor and the menu bar clock. The open video segment lives in memory and is saved only when a changed frame or a stop arrives. Two tests now pin this down: an hour of the same window leaves `recall.db` and its WAL the same size (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`), and an hour of identical frames keeps one frame and writes no file (`anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile`). The one file that changes while idle is `app-status.json`, which the app rewrites every 30 seconds so `recall status` can tell it is alive.
+
+### Storage budget
+
+`config.json` takes `"storage": {"budgetGB": 50, "deleteOldTextWhenFull": false}`. The default budget is 50 GB on the heavy tier and 20 GB on the light tier. With default retention a busy heavy-tier day is about 1.2 GB of video, so 14 days of it is 17 GB; 50 GB leaves room for months of text and a few weeks of heavy video. The light tier keeps 7 days at about 0.4 GB a day, and 20 GB fits a small disk. These are this Mac's numbers; the light tier is not measured.
+
+After the age rules, the retention job measures disk use and, while it is over the budget, deletes the oldest video, then the oldest audio, through the same delete paths and file removal the age rules use. Text goes only if `deleteOldTextWhenFull` is true, through `deleteRecords`, the same path as `recall delete`, so the scrub and the purge marker work as before. Recording never stops. When the budget is still exceeded, the retention summary says so ("Still over budget ... Recording continues") and `recall status` prints an "Over budget" line saying what the next run will delete or that only text is left.
+
+Database bytes are counted as used pages (`page_count - freelist_count`, which already counts pages still in the WAL), so deleting text counts at once even though the file keeps its free pages for reuse. Vectors are the `dbstat` size of the vector tables and their indexes; text is the rest of the database. Video and audio are the file sizes under `media/video` and `media/audio`. Growth per day comes from the last 3 days (or less, but at least an hour): media from the `bytes` of rows started in that window, text and vectors from the share of moments and transcripts added in it. Sizes print in decimal MB and GB, like Finder.
+
 ## 2026-12-05: Addendum to "A browser in doubt silences system audio only while it plays"
 
 A review of PR 32 found two ways the rule could keep audio from a source in doubt, and three places where a timestamp was later than the sound. The rule now holds to one principle. A wrong silence is acceptable, keeping a sample from a doubtful source is not.
@@ -1845,6 +1916,23 @@ New rows always get a rowid above the old maximum, but some changes make a row b
 
 The watermark is not stored, so every launch reads the history once. That is one scan per launch instead of one every 30 seconds, and it keeps the stored state to a single counter that cannot drift from the rows. A row written with a time in the future stays waiting until that time passes, and the watermark stays below it until then, so the check grows with the rows written since; that is the same as before for those rows and no worse. Deleting many rows raises the number once per row, which costs a small update per row on top of the FTS triggers that already run.
 
+## 2026-12-12: get_current_context is the MCP tool Claude calls first
+
+`get_current_context` answers with a plain-text note, not JSON, of the apps, windows, pages and web searches of the last 30 minutes, newest first. It reads the same rows as `get_recent_activity` and `get_web_searches` (`windowVisits` and `searches`), merges them into one list by time and cleans each name with `DayRecap.oneLine`, so no screen text and no line breaks from a title reach Claude. The note is capped at 1,024 bytes of UTF-8 so that calling it first costs little context: whole lines are dropped from the oldest end until it fits, so a character is never cut in half. The header always stays and is ASCII and short. The formatter, `RecallQueries.currentContext(minutes:visits:searches:timeZone:)`, is a pure function of the rows so it is tested without a database and a later `recall context` command can reuse it. The tool takes no arguments: 30 minutes is what "what am I doing now" means, and `get_recent_activity` already covers longer ranges. The server instructions now say to call it first, and `get_recent_activity` no longer does.
+
+## 2026-12-12: `recall transcribe --pending` reads config.json
+
+Catching up on waiting audio from a terminal now uses `transcriptionTier` and
+`audio.multilingual` from `config.json`, so its transcripts match what the app would write.
+`--tier` and `--multilingual` / `--no-multilingual` still win when given. A single file without
+`--pending` keeps the flag defaults, since it is not the app's recorded audio.
+
+## 2026-12-12: The day recap ranks windows by estimated dwell time
+
+The recap ranked apps and windows by last seen minus first seen, so a tab seen at 9:00 and again at 17:00 counted as 8 hours even with other work in between. `DwellEstimator` in RecallKit now gives each moment its own estimate: `updated_at - timestamp` (how long the same screen stayed and kept growing), plus the gap from its last update to the start of the next moment, capped at 300 seconds. The gap starts at the last update rather than the start, so the time the moment was being updated is not counted twice, and a next moment that starts before the last update adds no gap. The last moment has no next moment, so it gets only its updated span, which is zero when `updated_at` is not set; guessing a tail there would credit whatever was on screen before the Mac slept or recording stopped. Input in any order is accepted: moments are sorted by start time inside, and the answer comes back in input order. RecallServer depends on RecallKit, so the estimator lives in RecallKit, where later RecallKit features can use it too.
+
+`DayRecap` adds up the estimates for each app, window title and URL, the same key `windowVisits` groups by, and ranks apps and windows by that sum. The window list still shows first to last seen as its span, so its heading now says "most time on screen". The recap reads every moment of the day for this, without a limit, because a limit would cut the day short and change the ranking; moments are merged per window as text grows, so a day is a few thousand rows. A moment that started the day before still counts its whole estimate.
+
 ## 2026-12-12: The app build and `recall server run` work with Swift 6.4
 
 Two things on main broke on a Mac with Xcode 27.2 and Swift 6.4.2. CI uses an older Swift, so it stayed green.
@@ -1858,6 +1946,17 @@ The newer build system writes `Recall_RecallServer.bundle` as a full bundle, wit
 The command parked itself with `dispatchMain()`, which must be called on the main thread. With Swift 6.4 the command no longer runs there, so the server crashed at start. It now starts the server and then sleeps in a loop. Control-C and a terminate signal still stop the server and delete the decrypted frames, as before.
 
 Checked on the built app with a throwaway data folder: `recall server run` listened, `/ui/` returned the page from `Contents/Resources/SearchPage`, a file that does not exist returned 404, and Control-C stopped it with no crash report.
+
+## 2026-12-12: How `SessionSplitter` reads the work sessions rules
+
+`SessionSplitter.split` turns a day's moments into work sessions (rank 3 in the feature ideas). It is a pure function with no storage, server or UI use yet. Where the rule was open to more than one reading, it takes the simplest one:
+
+- A moment lasts from `timestamp` to `updatedAt` (or just `timestamp`). The gap that splits is from the latest end so far to the next moment's start, and it must be over 10 minutes.
+- A moment's bag holds its app name, its URL host and its title tokens, each counted once per moment. IDF treats each moment of the input as one document and is `ln(1 + N / df)`, so a feature seen in every moment still weighs `ln 2` instead of 0 and a day with one moment still has bags that are not empty.
+- A window's bag is the sum of its moments' bags, by count, not by time on screen. Every minute from the first moment, the 5 minutes before are compared with the 5 minutes after. A step where either side is empty has no score and never splits. Consecutive steps under 0.15 count as one switch, cut at the lowest one, before the first moment at or after that step, so a cut is placed to the nearest minute.
+- Short pieces (under 3 minutes, from first start to last end) are handled shortest first. A piece with neighbours on both sides whose bags have cosine 0.5 or more is a detour, and all three become one session. Any other short piece joins the neighbour more like it, the earlier one on a tie. A piece never merges across a gap over 10 minutes, so a short burst between two idle gaps stays its own session. Doing both rules in one loop, shortest first, keeps a one-moment shard left by a cut from hiding a real detour.
+- A session's name is its top 3 title tokens by summed IDF weight over its moments, ties in alphabetical order. A session with no title tokens takes its first moment's app name.
+- Tokens are lowercased runs of letters and digits, at least 3 characters, minus a short stop list.
 
 ## 2026-12-05: Addendum to "Sleep and lock hardening after review", the lock check and the audio away check
 
@@ -1913,3 +2012,196 @@ Frames that arrive while the screen is locked or asleep were dropped without bei
 ## 2026-12-12: Forget recent can delete the last day
 
 The menu gains "Delete last day…" after the 5, 15 and 60-minute items, and `recall delete --last` accepts days (`1d`). `24h` already worked; `d` is added for whole days, positive whole numbers only, under the same one-week cap, so `8d` is refused. The day item uses the same `deleteLast(minutes:)` path and confirmation as the others. `RecentDuration.phrase(minutes:)` names the span, so the menu, the confirmation and the CLI say "the last day" instead of "the last 1440 minutes"; minute counts that are not whole days read as before.
+
+## 2026-12-12: Search drops near-duplicate screen results
+
+A search often found the same window many times: each capture of a page that changed a little is its own moment, so 20 results could be 20 copies of one tab. `Diversify.apply` now runs over the fused, ranked list before the limit is taken, in rank order.
+
+- A screen result whose text is within Hamming distance 3 of an already kept screen result's SimHash is dropped, whatever window it came from. This catches the same text seen in two places, such as a build error shown in Xcode and in Terminal.
+- `SimHash` is 64 bits over the lowercased words of the moment's full text (split on anything that is not a letter or digit). Each word is hashed with FNV-1a and then mixed with the MurmurHash3 finalizer, because plain FNV-1a of short words that differ in one character, such as "1" and "3", shares many bits. Swift's `Hasher` is not used because it is seeded per process. Text with no words gets no SimHash and is never treated as a duplicate.
+- The threshold 3 is conservative: a one-word change in a 27-word text gives about 2 to 5, unrelated texts about 30. Only text that is almost the same is dropped. Short texts that share most words, such as "report number 1" and "report number 3", stay well apart (7 or more).
+- The full text is hashed, not the snippet, because a snippet depends on which search found the item and where the match was.
+- Audio results are not compared. Speech rarely repeats word for word, and two speakers saying the same thing are worth seeing.
+- Each kept result counts the near duplicates it absorbed in `SearchItem.similar`. Nothing shows the count yet; a later change can show "+N similar".
+
+The candidate lists were already 3 times the limit, so the user still gets up to `limit` results when some are dropped.
+
+There is no cap on results per window. A window whose title never changes (Terminal's "zsh", a Slack channel, Mail's "Inbox") holds many unrelated texts, and a cap would hide them with no sign that anything was left out.
+
+## 2026-12-12: The menu says what Recall saw today
+
+"42,318 moments saved" grew forever and told a person nothing about whether Recall was useful today. The menu now says "Today: 6 apps, 14 web searches" instead: proof that it is working, in words that match what Claude can ask about. It counts distinct apps with a moment saved since midnight with one `count(DISTINCT app_name)` query over the timestamp index, and distinct web searches with the same rule `/v1/searches` uses, from at most 5,000 page addresses. Housekeeping reads it off the main thread at most once a minute, and the menu only redraws when the numbers change, so it costs two small queries a minute and writes nothing. Until the first read, the menu shows the moment count as before; a failed read keeps the last line, and losing the database clears it. No time-spent figure: Recall stores when a window was first and last seen, not how long it was in front, so any number of hours would be made up.
+
+## 2026-12-12: A fingerprint cache for revisits, not yet wired into capture
+
+`ChangeDetector` remembers one fingerprint, so switching A, then B, then back to A saves A a second time. `FingerprintCache` in `RecallScreen` holds the last 64 fingerprints, each mapped to the `UUID` of the moment row it was saved as. A look-up that hits moves that fingerprint to most recent, an insert past 64 drops the least recently used one, and inserting a fingerprint already held replaces its moment id and makes it most recent. At 64 entries a dictionary plus an array for order is simple enough.
+
+It is not used by `CapturePipeline` yet. A hit should only move the existing row's `updated_at`, and the store has no call that does only that. `MomentStore.update` also writes `window_title`, `url` and `text`. Reusing it on a hit would be wrong in two ways. The row may have grown since the fingerprint was cached, because `MomentMerge` updates a row in place, so writing the revisit's text back would shrink it. And any change in text or title fires `moment_embeddings_after_text_change`, which deletes the row's vectors and makes the indexer embed it again. Every update also deletes and reinserts the row in `moments_fts`.
+
+The next step is a store call that sets only `updated_at` for an id. That touches neither text nor title, so the embedding trigger does not fire. The `moments_fts` update trigger still runs, deletes and reinserts the same values, and search results do not change. With that in place, `CapturePipeline` checks the cache after `ChangeDetector` reports a change and before the merge check, and inserts into the cache only after a real `insert` or `update` has succeeded. Excluded apps and private windows return before that point, so they are never cached and a revisit can never bring them back. `forgetLastSaved` should clear the cache too.
+
+Two things the wiring must handle. The cached row may have been deleted since, so the touch has to report whether it changed a row, and capture must fall back to a normal insert when it did not. And a bumped `updated_at` widens the row's span in range queries, which use `coalesce(updated_at, timestamp)`, so a screen seen at 9:00 and again at 11:00 shows as one moment covering both times rather than two separate moments.
+
+## 2026-12-12: The empty search page offers your recent web searches
+
+An empty page with only "Type a word" gave people nothing to start from. The topics a person searched the web for are the best guess at what they want to find again, and Recall already lists them through `/v1/searches` for Claude. The page asks for at most 8 from the last day, after the filters load, and shows them as buttons that fill the box and search. If the call fails or nothing was searched, the page looks as before, so this can never block searching. It never shows once a search has started, so it does not replace results a person asked for. The page only opens when the person asks for it, and these searches are already in their history, but they are now on screen without a search, which matters during a screen share.
+
+## 2026-12-12: The default data folder moves to Application Support
+
+The default was `~/Recall`. macOS file systems ignore case, so a code checkout at `~/recall` and the data folder were the same folder: Recall wrote its database into the checkout, and `uninstall.sh --delete-data` would have deleted the code. The default is now `~/Library/Application Support/Recall`, where app data belongs.
+
+Nothing is moved. An install that already has `~/Recall/recall.db`, and no `recall.db` in the Application Support folder, keeps using `~/Recall`. The rule looks at the database, not the folder, so an empty Application Support folder (a half-finished first launch, a restore) cannot hide the old history, so no history is lost and no file is copied while the app may be writing it. A `~/Recall` that holds `.git` is never chosen. `uninstall.sh` picks the folder the same way, and refuses to delete any data folder that holds `.git`.
+
+## 2026-12-05: Addendum to "Store repeated screen text once, write nothing in silence, and keep disk use under a budget"
+
+Review fixes for PR #92.
+
+### The budget never deletes the last day or audio waiting for a transcript
+
+Before, when the database alone was over the budget, every retention run deleted all video and all audio, including a file saved a minute earlier and audio still queued for transcription. The transcript insert for that audio then failed on its foreign key and the words were lost, and the summary said "Recording continues" as if all was well.
+
+Now `StorageBudget.plan` works out the whole step before deleting anything. Video counts as deletable only when it ended more than 24 hours ago. Audio counts only when it ended more than 24 hours ago and has a transcript row (an empty row marks audio with no words). Text counts only before the older of those 24 hours and the start of the oldest audio still waiting for a transcript, and only with `storage.deleteOldTextWhenFull` on. If the deletable bytes cannot cover the excess, the job deletes nothing and says why: either the rest is text that is kept, or the last 24 hours alone are over. Deleting some video to stay over the budget anyway frees space nobody asked for and loses video for nothing. `recall status` prints the same plan in its "Over budget" line, with what to change. Media goes by row id, oldest first, one transaction per row.
+
+The defaults are as the code has them: 50 GB on the heavy tier (this Mac) and 20 GB on the light tier.
+
+`retention run --dry-run` now runs the plan too, leaving out what the age rules would already delete. Text deletion goes through `deleteRecords`, which also removes video and audio rows in that range; their files are now deleted with them. A failure in the budget step no longer throws away the list of what was already deleted: the report keeps it and adds the error.
+
+### A backup before every database upgrade, and no upgrade while an older program holds the file
+
+The owner's real data goes through migration 6, so it gets a copy first. When `RecallDatabase` finds an existing file at an older schema version, it closes its first connection and opens one in SQLite's exclusive locking mode. In WAL mode every connection holds a shared lock on the database file for as long as it is open, so the exclusive open fails with `SQLITE_BUSY` while any other process, an older Recall.app or `recall mcp` for example, still has the file open. Recall then stops with "another process still has it open ... Quit Recall" and changes nothing. That is the enforcement for "quit Recall before upgrading"; the installer's own check only covers a copy running from the install folder. The schema lock file still makes new Recall programs wait their turn, and they now print that another process is upgrading.
+
+With the exclusive lock held, Recall checkpoints the WAL (`TRUNCATE`) and copies `recall.db`, and `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS`. The copy is the encrypted file, so it needs the same Keychain key. Before copying it checks that the disk has twice the file's size free. If the check or the copy fails, the partial copy is removed and the open fails with the reason; Recall cannot run on the old schema because its writes use the new tables, so stopping with a message is the only safe choice. The retention run deletes backups older than 7 days, and `recall status` lists them until then.
+
+Migration 6 used to rebuild `moments_fts` with one `'rebuild'` command, which gives no progress. It now fills the index from `moment_texts` in rowid ranges of 1,000, in the same transaction, and reports after each range. The app shows "Upgrading the database: N of M moments (P%)" as its menu state and in `app-status.json`; the upgrading process also writes the progress to `recall.db-upgrading.json`, and `recall status` prints it while the schema lock is held and skips the database. A file left behind by a crash is ignored because the lock is free.
+
+Measured with `UpgradeBenchTests` (`RECALL_UPGRADE_BENCH=out.json`) on a made-up version 4 database of 100,000 moments, about 3,000 characters each (316 MB of text) and 3 vectors of 384 dimensions per moment: the file was 1.18 GB, the upgrade took 30.1 s with a debug build, and the backup was 1.18 GB. A release build should be faster; I did not measure it.
+
+### The trigger that dropped vectors on an unchanged old moment
+
+Schema 4 has a trigger that deletes a moment's vectors when its `text` column changes. Updating a moment saved before migration 6 moves its text into blocks and writes `text = ''`, so the trigger fired even when the text was the same and good vectors were lost. Migration 5 now drops that trigger and adds one that fires only on a window title change. `MomentStore.update` already deletes the vectors itself when the text changes. Migration 5 is not on `m2-integration` yet, so I changed it in place rather than adding a migration 6.
+
+### Every chunk of a long moment is embedded
+
+The block chunker kept at most 16 chunks. Its chunks aim at 60% of the model's room, so 16 of them cover about 11,000 characters, less than the old overlapping chunker's 16 (about 16,000). The tail of a long page was never in meaning search. I removed the cap rather than documenting it, because the sharing makes the cost one-time: an unchanged chunk is never embedded again. Cost in the bench hour: chunks sent to the model 1,474 before, 1,723 after (17% more, all in the document scenario, whose moments run past 16 chunks); database 5,058,560 bytes before, 5,345,280 after (6% more). A 20,000-character moment now has about 29 chunks and 29 vectors of 1.5 KB. The 16 fixed keyword queries return identical results before and after in every scenario.
+
+`MeaningFixtureTests` (`RECALL_MEANING_FIXTURE=out.json`, runs bge-small from the model folder) is the made-up version of the stew report. Query "a hot meal of meat and vegetables", hybrid mode: a recipe page with a sentence about beef stew ranks above a Finder row of file names, best chunk similarity 0.661 against 0.445. I could not reproduce the reported order with a short page on either chunker (the old chunker gives the stew page 0.634). With the stew sentence at the end of a 20,000-character page, the capped chunker never embeds it: best similarity 0.451, a hair over the Finder row's 0.445, and the snippet is boilerplate. Without the cap it is 0.664 with the stew sentence as the snippet. The test fails on the capped code on that snippet check. "Slow cooked beef dinner" behaves the same.
+
+The 200-character overlap stays gone, as written above: screen text is split at line ends, so a sentence on one line is never cut in two, and an overlap would move with the text and break the sharing.
+
+### Call mode and quiet speech
+
+The README now says that call mode keeps system audio only around speech, so music or a video with no talking is not saved, and where the gate sits: -55 dBFS and 10 dB over the noise floor per 30 ms frame, 0.15 s of such frames, and a Silero probability of 0.5 in one 256 ms window.
+
+### Lines over 2,048 bytes
+
+They are cut at fixed byte counts, so an edit early in such a line makes every later piece new. Filed as #94.
+
+### Slower tests
+
+The suite went from about 12 s to 47 s on this branch. The worst was `anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile` at 47 s: every frame compared its 160 by 90 thumbnail twice, element by element. The recorder now compares once, the comparison walks raw buffers, and identical thumbnails return at once through `memcmp`; the test uses a small frame. The chunker trimmed its 1 second pre-roll with `removeFirst` on every 30 ms frame, moving 16,000 samples each time; it now trims when the buffer reaches twice the pre-roll and once more when a chunk opens, so the chunks are the same. Full suite: 46.9 s before, 17.3 s after the merge (903 tests). The longest test left is `tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck` at about 13 s under parallel load, which pushes 631 s of audio through the detector.
+
+## 2026-12-12: Second round of review fixes for PR #92
+
+### The budget cuts the oldest text across screen text and speech together
+
+The budget worked out how many text records to delete from moments and transcripts together, then looked for the cut date among moments only. With few moments it found no date and deleted every text record older than a day; with a date, it also deleted every transcript before it. The cut date is now the time of the Nth oldest record across both kinds, so the run deletes about the number it worked out and no more. Tests: a history that is nearly all speech and 10% over, and a folder 1% over with old speech and newer screen text.
+
+### A pause discards audio that a speech check or a stop was still holding
+
+If a stop was saving its last chunk and waiting for the speech check when the user paused, the pause returned without marking that audio as discarded. While the app stayed paused a later step happened to delete the chunk, but pause then resume before the check answered left the chunk saved and transcribed. A pause now counts as a discard, so the waiting save gives up, and the saving loop checks again before each chunk. Three tests cover it. One pauses and resumes while a stop is saving its last chunk. One delivers 95 seconds in a single piece, which makes three chunks, pauses while the second waits for the speech check, and finds only the first chunk saved. Both fail without their fix. The third pauses and resumes during the saving loop with audio that arrives in small pieces.
+
+### A delete also deletes the copies made before an upgrade, and they count toward the budget
+
+The copy of the database made before an upgrade is kept for 7 days and is readable with the same key. Deleting a time range left the copy alone, so the deleted text was still on disk. Rule: any delete of a time range removes every such copy. A copy that still holds what the user deleted is worse than no copy. The delete report says so, and says which file to remove by hand if one could not be removed. The budget's own text deletion uses the same call and so removes them too.
+
+Disk use now includes those copies and the database's write-ahead log, and `recall status` shows each when it is not empty. When the folder is over budget, the retention run removes the copies first, before any recording. The write-ahead log grows and shrinks with every write, so the budget run merges it into the database before each measurement; otherwise its own deletions would look like growth.
+
+### A database from an earlier build of this branch still opens
+
+Before main took schema version 5 for the embedding queue, this branch used 5 for shared text. A file written then is at version 5 with `text_blocks` and no queue, and step 6 would have failed on it at every launch. At version 5, if `text_blocks` exists, the upgrade now adds the embedding queue instead. Only throwaway test data should be in that state.
+
+## 2026-12-12: Status says how long system audio was shut off and how the privacy checks ran
+
+A ten-minute call test lost 98 seconds of system audio, but the counters showed 11 seconds dropped. Two things were missing.
+
+### Time with every app left out is counted
+
+When a rule silences system audio, Recall tells macOS to leave out every app, and macOS then sends no samples at all. The hold counters only count samples that arrive, so the largest losses were invisible. The "system audio hold" line in `recall status` now ends with the time spent with every app left out, by reason, for example "98.0 s with every app left out (survey loud 84.0 s, list change 14.0 s)". Each stretch is also written to the audio log when it ends. A stretch started by a check now carries that check's reason; before, it kept whatever reason was set last.
+
+### Slow and missing checks are logged
+
+In the same test no privacy check started for about ten seconds, on the audio side or the video side, and nothing in the log said why. Both loops now time each check with one shared `SurveyWatch`:
+
+- A check that takes 3 seconds or more writes one log line with the time of each step: window list, privacy check or reading windows, sound processes, filter update.
+- A wait of 3 seconds or more between the start of one check and the next writes "none started for N s". The video loop only counts a wait during which at least two frames arrived, because it does not check a still screen.
+- `recall status` shows the longest wait, and a check that has been running for 3 seconds or more with the step it is in.
+
+Nothing here changes what is recorded or silenced. The lines hold durations and step names only.
+
+### Status says when a browser window is probably on another Space
+
+`recall status` and the menu already listed a browser's windows "in doubt" with the facts about each. A reader had to know that "not on screen, Accessibility did not list it" means a window on another Space. The line now ends with a plain sentence when that is the likely case: the window is probably on another Space, Recall cannot read a window there, and system audio is silenced whenever that browser plays sound. A window counts when it is not on screen, not known to be minimized, at the normal layer and size, and Accessibility did not list it. Issue #207 has what was tried to read such windows and why it was dropped.
+
+## 2026-12-12: Rare menu items go in submenus
+
+The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
+
+## 2026-12-12: CI builds the app bundle only on main and starts from a saved build folder
+
+On 2026-12-12 twenty-five pull requests were open and GitHub ran about five macOS jobs at a time, so a pull request waited far longer than its nine and a half minutes of work. Three changes cut the work per run and the number of runs.
+
+- `Build Recall.app` runs only on a push to main. It compiles the whole package a second time in release mode and took 4.4 of the 9.5 minutes. A packaging break now shows on main one merge later, where it blocks nothing that was already tested. Anyone who changes `scripts/`, `Package.swift` or bundled resources runs `scripts/build-app.sh` before pushing.
+- Every run restores `.build` from the newest main run with the same `Package.resolved`, so the dependencies are not compiled again. Only main saves it, after the tests and before the release build, which keeps the saved folder to the debug build.
+- Main runs share one group and a newer one cancels the older. When several merges land together, only the newest main commit is built to the end. A broken merge in the middle is still caught, because the newest commit contains it.
+
+A runner on our own Mac would be faster, but this repository is public and a pull request from a stranger would then run code on that Mac.
+
+## 2026-12-12: Open search… turns the local server on
+
+Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.
+
+## 2026-12-12: The menu bar icon can be hidden by macOS, so Recall says so and needs no menu
+
+On a Mac with a full menu bar and a notch, macOS 27 put Recall's status item in its overflow section behind «. Nothing was drawn, the app said nothing, and three controls existed only in the menu.
+
+### Recall reports when its icon is not showing
+
+`StatusItemController` asks the status item's window whether it is visible, not fully covered, and on a screen. The answer is checked when the window's occlusion changes and every 5 seconds. A hidden icon is reported only after it has stayed hidden for 5 seconds, so a menu bar that slides away for a moment does not flip the state. `recall status` prints a "Menu bar" line with where to look, and the welcome window shows the same note. A full-screen app also hides the bar, and Recall cannot tell that apart from overflow, so the line names both.
+
+What this could not be tested against: the real overflow section. The window checks are the public signals AppKit offers; whether macOS 27 reports an overflowed item as not visible has to be confirmed on a Mac with a full bar.
+
+### A drawn icon instead of a bare system symbol
+
+The status item was a plain SF Symbol such as a pause circle, which looks like any media control. It is now a ring with an arrow going back round it, drawn in code as a template image, with the state inside: dot, two bars, padlock, `!`, X or three dots. Call mode still adds the small phone. The app bundle had no icon file, so Settings and the permission lists showed a blank; `scripts/build-app.sh` now draws `AppIcon.icns` with `scripts/make-app-icon.swift` and names it in Info.plist. Drawing it at build time keeps a binary out of the repository.
+
+### Commands for the menu-only controls
+
+- `recall server on` and `recall server off` write `server.enabled` to `config.json` and, if the app is running, ask it to apply the change now.
+- `recall quit` asks the running app to quit and waits for it. `recall` had no way to stop the app before; a signal would have skipped the orderly stop that saves the open video and audio.
+- Start at login already had `recall login-item enable` and `disable`.
+
+The CLI reaches the app the way pause and call mode do: it writes a request with a time into `control.json`, which the app watches. The app ignores a request that was already in the file when it started and any request older than a minute, so a `recall quit` sent to a dead app cannot quit the next one.
+
+## 2026-12-12: Return cancels a delete
+
+The "Delete the last N minutes?" alert made Delete the first button, so Return deleted, and the button looked like any other. On a real Mac that is one stray key away from losing history that cannot be brought back. Cancel is now the first button, so Return cancels, and Delete is marked destructive so macOS draws it in red. Deleting takes a click on Delete.
+
+## 2026-12-12: A shortcut opens the search page from any app
+
+Searching your history is the thing Recall is for, but it took a trip to the menu bar. Control-Option-Command-F ("find") now opens the search page from any app, next to the pause (R) and Call mode (C) shortcuts, so all three share one easy-to-remember chord and none is likely to clash with an app's own. It runs the same action as the menu item, so it also turns on the local server when it is off, and does nothing while the database is not open, when the menu item is greyed out. It is set as `hotKeys.search` in `config.json`, and `""` turns it off. The three shortcuts must all differ, and the error names the later one, as before.
+
+## 2026-12-12: The empty search page shows where you left off
+
+Coming back to work after a break, the first question is usually "what was I doing?", not a search. The empty page now lists the last 5 places from `/v1/activity` (the past two hours) above the recent web searches. A place is an app, or an app and page address without its query, so a window whose title keeps changing (an unread count, an unsaved marker) shows once, and the search page itself is left out. Each one is drawn like a search result and opens the same detail panel ten seconds before that window was last seen (so the frame shown is still that window, not the next one), so a person sees the screen and the conversation from that moment. It uses only titles and addresses the page could already show, and like the recent searches it never replaces a search the person has started.
+
+## 2026-12-12: Return does not start recording from the welcome window
+
+"Start recording" was the welcome window's default button, so a Return pressed while the window had focus, for example while typing in another app as the window opened, started recording. On a real Mac, recording started about 8 seconds after the window appeared with nobody clicking. Starting to record should always be a deliberate click, so the window has no default button now. Skip and closing the window still keep Recall paused.
+
+## 2026-12-12: The welcome window wraps its text and names its buttons for VoiceOver
+
+On a real Mac the welcome window cut the permission descriptions, the Quit & Reopen note and the Connect to Claude line short with "…", because SwiftUI gave each row one line beside its button. The rows and the window now take their full height (`fixedSize(horizontal: false, vertical: true)`), so every sentence wraps. VoiceOver read three identical "Allow…" buttons and unlabeled circles; each button now says which permission it is for, and each circle says "Allowed" or "Not allowed yet".
+
+## 2026-12-12: The welcome window says how to delete everything without Terminal
+
+The privacy box told people to run `scripts/uninstall.sh --delete-data`, a script in the source folder that someone who downloaded Recall.app never sees. It now says to open the data folder from the menu, quit Recall and move the folder to the Trash. Everything Recall recorded is in that folder, so this deletes all of it; Recall starts with an empty history next time. The uninstall script still exists for removing the app and its Keychain keys too.

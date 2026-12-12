@@ -175,6 +175,25 @@ main {
   margin: 1.25rem 0 0.5rem;
 }
 
+.recent h3 {
+  font-size: 0.95rem;
+  color: var(--muted);
+  margin: 1.25rem 0 0.5rem;
+}
+
+.recent ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recent button {
+  border-radius: 999px;
+}
+
 .result-list {
   list-style: none;
   margin: 0;

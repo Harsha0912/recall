@@ -12,9 +12,10 @@ enum DeleteDialogs {
             "Recall deletes the screen text, transcripts, audio and video it saved "
             + "in the last \(span). A recording that only partly falls in "
             + "that time is deleted whole. This cannot be undone."
-        alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
-        return show(alert) == .alertFirstButtonReturn
+        let delete = alert.addButton(withTitle: "Delete")
+        delete.hasDestructiveAction = true
+        return show(alert) == .alertSecondButtonReturn
     }
 
     static func showResult(_ text: String, failed: Bool) {

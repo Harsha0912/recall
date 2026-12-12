@@ -19,10 +19,12 @@ struct DeleteCommand: ParsableCommand {
     @Flag(help: "Really delete. Without it, the command only says what it would do.")
     var yes = false
 
+    func validate() throws {
+        _ = try minutes()
+    }
+
     func run() throws {
-        guard let minutes = RecentDuration.minutes(from: last) else {
-            throw ValidationError("Cannot read --last \(last). Try 5m, 15m, 60m or 1d.")
-        }
+        let minutes = try minutes()
         guard yes else {
             let span = RecentDuration.phrase(minutes: minutes)
             print("This deletes everything Recall saved in the last \(span).")
@@ -58,5 +60,12 @@ struct DeleteCommand: ParsableCommand {
         if !report.fileErrors.isEmpty {
             throw ExitCode.failure
         }
+    }
+
+    private func minutes() throws -> Int {
+        guard let minutes = RecentDuration.minutes(from: last) else {
+            throw ValidationError("Cannot read --last \(last). Try 5m, 15m, 60m or 1d.")
+        }
+        return minutes
     }
 }

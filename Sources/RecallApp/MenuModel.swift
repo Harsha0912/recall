@@ -3,7 +3,7 @@ import RecallKit
 
 enum MenuModel {
     static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
-    static let pauseChoices = [(15, "Pause for 15 minutes"), (60, "Pause for 1 hour")]
+    static let pauseChoices = [(15, "15 minutes"), (60, "1 hour")]
 
     static func entries(for state: MenuState) -> [MenuEntry] {
         var entries = header(state)
@@ -12,7 +12,8 @@ enum MenuModel {
                 MenuButton(
                     title: "Open search…",
                     action: .openSearchPage,
-                    isEnabled: state.isDatabaseOpen
+                    isEnabled: state.isDatabaseOpen,
+                    shortcut: state.searchHotKey
                 )
             )
         )
@@ -20,17 +21,22 @@ enum MenuModel {
         entries.append(.separator)
         entries += switches(state)
         entries.append(.separator)
-        entries += deleteItems(state)
+        entries.append(.submenu("Delete recent", deleteItems(state)))
         if !state.sourceLines.isEmpty {
             entries.append(.separator)
             entries += state.sourceLines.map { MenuEntry.info($0) }
         }
         entries.append(.separator)
         entries += [
-            .loginItem,
-            button("Request permissions…", .requestPermissions),
-            button("Open Accessibility Settings…", .openAccessibilitySettings),
-            button("Open data folder", .openDataFolder),
+            .submenu(
+                "Settings",
+                [
+                    .loginItem,
+                    button("Request permissions…", .requestPermissions),
+                    button("Open Accessibility Settings…", .openAccessibilitySettings),
+                    button("Open data folder", .openDataFolder),
+                ]
+            ),
             .separator,
             button("Quit Recall", .quit),
         ]
@@ -41,7 +47,9 @@ enum MenuModel {
         var entries: [MenuEntry] = [
             .info("Recall \(RecallVersion.current)"), .info(state.stateLine),
         ]
-        if let count = state.momentCount {
+        if let today = state.today {
+            entries.append(.info(today.line))
+        } else if let count = state.momentCount {
             entries.append(.info("\(count) moments saved"))
         }
         if state.openFailure != nil {
@@ -72,9 +80,10 @@ enum MenuModel {
                     )
                 )
             )
-            for (minutes, title) in pauseChoices {
-                entries.append(button(title, .control(.pauseFor(minutes: minutes))))
+            let timed = pauseChoices.map { minutes, title in
+                button(title, .control(.pauseFor(minutes: minutes)))
             }
+            entries.append(.submenu("Pause for", timed))
         }
         entries.append(
             .button(
@@ -110,7 +119,7 @@ enum MenuModel {
         deleteChoices.map { minutes in
             .button(
                 MenuButton(
-                    title: "Delete last \(RecentDuration.phrase(minutes: minutes))…",
+                    title: "Last \(RecentDuration.phrase(minutes: minutes))…",
                     action: .deleteLast(minutes: minutes),
                     isEnabled: state.isDatabaseOpen
                 )

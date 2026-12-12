@@ -106,7 +106,9 @@ final class LedgerLines: @unchecked Sendable {
     #expect(abs(tally.released - 2) < 0.001)
     #expect(abs((tally.drops[.listChange] ?? 0) - 2) < 0.001)
     #expect(tally.drops.keys.sorted() == [.listChange])
-    #expect(rig.input.statusDetails().last?.hasPrefix("system audio hold: 4.0 s received") == true)
+    #expect(
+        rig.input.statusDetails().contains { $0.hasPrefix("system audio hold: 4.0 s received") }
+    )
     _ = await rig.finish()
 }
 
@@ -145,5 +147,72 @@ final class LedgerLines: @unchecked Sendable {
             + "window that could not be read, and its sound process has not been seen), 0 clips saved"
     )
     #expect(!line.contains("recording"))
+    _ = await rig.finish()
+}
+
+@Test func theLedgerAddsUpTheTimeEveryAppWasLeftOutByReason() {
+    let clock = LedgerClock()
+    let lines = LedgerLines()
+    let ledger = AudioHoldLedger(now: { clock.now }, write: { lines.add($0) })
+    ledger.restart()
+
+    ledger.leavingOutEverything(because: .surveyLoud)
+    clock.advance(.seconds(84))
+    ledger.leavingOutEverything(because: .surveyLoud)
+    ledger.leavingOutEverything(because: nil)
+    clock.advance(.seconds(60))
+    ledger.leavingOutEverything(because: .listChange)
+    clock.advance(.seconds(14))
+
+    #expect(ledger.silencedSeconds == [.surveyLoud: 84, .listChange: 14])
+    #expect(lines.lines == ["system audio: every app was left out for 84.0 s (survey loud)"])
+    #expect(
+        ledger.snapshot.summary(held: nil, silenced: ledger.silencedSeconds)
+            == "0.0 s received, 0.0 s released, none dropped, "
+            + "98.0 s with every app left out (list change 14.0 s, survey loud 84.0 s)"
+    )
+
+    ledger.restart()
+    #expect(ledger.silencedSeconds.isEmpty)
+}
+
+@Test func statusShowsHowLongEveryAppWasLeftOutAndHowTheSurveysRan() async throws {
+    let ledgerClock = LedgerClock()
+    let rig = try SystemAudioRig(
+        silence: AudioSilence(
+            bundleIDs: [],
+            whilePlaying: [
+                PlaybackSilence(
+                    processID: 30,
+                    bundleID: "com.google.Chrome",
+                    name: "Google Chrome",
+                    situation: "has a window that could not be read",
+                    fallback: "a Google Chrome window that could not be read"
+                )
+            ]
+        ),
+        outputWatch: FakeOutputWatch([]),
+        ledger: AudioHoldLedger(now: { ledgerClock.now }, write: { _ in })
+    )
+    rig.source.setApps([ListedApp(processID: 10, bundleID: "com.example.call")])
+    try await rig.recorder.start()
+    await rig.recorder.apply(RecordingState(callMode: true))
+
+    for second in 0..<5 {
+        ledgerClock.advance(.seconds(second == 3 ? 10 : 1))
+        await rig.survey(at: Double(second + 1))
+    }
+
+    let details = await rig.recorder.statusDetails()
+    #expect(
+        details.contains {
+            $0.hasSuffix("14.0 s with every app left out (silenced by a rule 14.0 s)")
+        }
+    )
+    #expect(
+        details.contains(
+            "system audio surveys: last took 0.0 s, longest 0.0 s, longest wait for one 10.0 s"
+        )
+    )
     _ = await rig.finish()
 }
