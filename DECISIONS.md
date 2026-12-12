@@ -1845,6 +1845,12 @@ New rows always get a rowid above the old maximum, but some changes make a row b
 
 The watermark is not stored, so every launch reads the history once. That is one scan per launch instead of one every 30 seconds, and it keeps the stored state to a single counter that cannot drift from the rows. A row written with a time in the future stays waiting until that time passes, and the watermark stays below it until then, so the check grows with the rows written since; that is the same as before for those rows and no worse. Deleting many rows raises the number once per row, which costs a small update per row on top of the FTS triggers that already run.
 
+## 2026-12-12: The day recap ranks windows by estimated dwell time
+
+The recap ranked apps and windows by last seen minus first seen, so a tab seen at 9:00 and again at 17:00 counted as 8 hours even with other work in between. `DwellEstimator` in RecallKit now gives each moment its own estimate: `updated_at - timestamp` (how long the same screen stayed and kept growing), plus the gap from its last update to the start of the next moment, capped at 300 seconds. The gap starts at the last update rather than the start, so the time the moment was being updated is not counted twice, and a next moment that starts before the last update adds no gap. The last moment has no next moment, so it gets only its updated span, which is zero when `updated_at` is not set; guessing a tail there would credit whatever was on screen before the Mac slept or recording stopped. Input in any order is accepted: moments are sorted by start time inside, and the answer comes back in input order. RecallServer depends on RecallKit, so the estimator lives in RecallKit, where later RecallKit features can use it too.
+
+`DayRecap` adds up the estimates for each app, window title and URL, the same key `windowVisits` groups by, and ranks apps and windows by that sum. The window list still shows first to last seen as its span, so its heading now says "most time on screen". The recap reads every moment of the day for this, without a limit, because a limit would cut the day short and change the ranking; moments are merged per window as text grows, so a day is a few thousand rows. A moment that started the day before still counts its whole estimate.
+
 ## 2026-12-12: The app build and `recall server run` work with Swift 6.4
 
 Two things on main broke on a Mac with Xcode 27.2 and Swift 6.4.2. CI uses an older Swift, so it stayed green.
@@ -1909,6 +1915,20 @@ When a source's stop ran past 10 seconds, `LiveSources` set it aside and later p
 ### Frames dropped while away show in status
 
 Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".
+
+## 2026-12-12: The menu says what Recall saw today
+
+"42,318 moments saved" grew forever and told a person nothing about whether Recall was useful today. The menu now says "Today: 6 apps, 14 web searches" instead: proof that it is working, in words that match what Claude can ask about. It counts distinct apps with a moment saved since midnight with one `count(DISTINCT app_name)` query over the timestamp index, and distinct web searches with the same rule `/v1/searches` uses, from at most 5,000 page addresses. Housekeeping reads it off the main thread at most once a minute, and the menu only redraws when the numbers change, so it costs two small queries a minute and writes nothing. Until the first read, the menu shows the moment count as before; a failed read keeps the last line, and losing the database clears it. No time-spent figure: Recall stores when a window was first and last seen, not how long it was in front, so any number of hours would be made up.
+
+## 2026-12-12: A fingerprint cache for revisits, not yet wired into capture
+
+`ChangeDetector` remembers one fingerprint, so switching A, then B, then back to A saves A a second time. `FingerprintCache` in `RecallScreen` holds the last 64 fingerprints, each mapped to the `UUID` of the moment row it was saved as. A look-up that hits moves that fingerprint to most recent, an insert past 64 drops the least recently used one, and inserting a fingerprint already held replaces its moment id and makes it most recent. At 64 entries a dictionary plus an array for order is simple enough.
+
+It is not used by `CapturePipeline` yet. A hit should only move the existing row's `updated_at`, and the store has no call that does only that. `MomentStore.update` also writes `window_title`, `url` and `text`. Reusing it on a hit would be wrong in two ways. The row may have grown since the fingerprint was cached, because `MomentMerge` updates a row in place, so writing the revisit's text back would shrink it. And any change in text or title fires `moment_embeddings_after_text_change`, which deletes the row's vectors and makes the indexer embed it again. Every update also deletes and reinserts the row in `moments_fts`.
+
+The next step is a store call that sets only `updated_at` for an id. That touches neither text nor title, so the embedding trigger does not fire. The `moments_fts` update trigger still runs, deletes and reinserts the same values, and search results do not change. With that in place, `CapturePipeline` checks the cache after `ChangeDetector` reports a change and before the merge check, and inserts into the cache only after a real `insert` or `update` has succeeded. Excluded apps and private windows return before that point, so they are never cached and a revisit can never bring them back. `forgetLastSaved` should clear the cache too.
+
+Two things the wiring must handle. The cached row may have been deleted since, so the touch has to report whether it changed a row, and capture must fall back to a normal insert when it did not. And a bumped `updated_at` widens the row's span in range queries, which use `coalesce(updated_at, timestamp)`, so a screen seen at 9:00 and again at 11:00 shows as one moment covering both times rather than two separate moments.
 
 ## 2026-12-12: Open search… turns the local server on
 
