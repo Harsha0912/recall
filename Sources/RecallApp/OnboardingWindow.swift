@@ -20,6 +20,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var onConnectClaude: () -> Void = {}
     var onOpenSearch: () -> Void = {}
     var searchShortcut: () -> HotKeyCombo? = { nil }
+    var latestSeen: @MainActor () async -> String? = { nil }
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -84,6 +85,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
         let done = OnboardingDoneView(
             shortcut: searchShortcut()?.symbols,
+            latestSeen: latestSeen,
             onSearch: { [weak self, weak window] in
                 self?.onOpenSearch()
                 window?.performClose(nil)

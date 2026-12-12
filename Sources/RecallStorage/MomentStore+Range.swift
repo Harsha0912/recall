@@ -27,6 +27,25 @@ extension MomentStore {
         }
     }
 
+    public func newestMoments(since start: Date, limit: Int) throws -> [Moment] {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT id, timestamp, app_name, bundle_id, window_title,
+                       url, text, source, updated_at
+                FROM moments WHERE timestamp >= ?1 ORDER BY timestamp DESC LIMIT ?2
+                """
+            )
+            try statement.bind(start, at: 1)
+            try statement.bind(limit, at: 2)
+            var moments: [Moment] = []
+            while try statement.step() {
+                moments.append(try Self.moment(from: statement))
+            }
+            return moments
+        }
+    }
+
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> Int {
         try database.locked {
