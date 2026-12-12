@@ -52,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showOnboardingIfNeeded() {
         let window = OnboardingWindow.shared(for: dataDirectory)
+        window.onOpenSearch = { [weak self] in self?.openSearchPage() }
+        window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
         let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
