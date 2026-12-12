@@ -28,18 +28,18 @@ export function renderResults(container, results, onOpen) {
   container.replaceChildren(...newestFirst.map((dayStart) =>
     el("section", { class: "day" }, [
       el("h3", { text: formatDay(new Date(dayStart)) }),
-      ...[...groupBy(days.get(dayStart), whoOf)].map(([who, group]) =>
+      ...[...groupBy(days.get(dayStart)).values()].map((group) =>
         el("section", { class: "app-group" }, [
-          el("h4", { text: who }),
+          el("h4", { text: whoOf(group[0]) }),
           el("ul", { class: "result-list" }, group.map((result) => resultItem(result, onOpen))),
         ])),
     ])));
 }
 
-function groupBy(items, key) {
+function groupBy(results) {
   const groups = new Map();
-  for (const item of items) {
-    const name = key(item);
+  for (const item of results) {
+    const name = `${item.kind} ${whoOf(item)}`;
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(item);
   }
@@ -47,7 +47,7 @@ function groupBy(items, key) {
 }
 
 function whoOf(result) {
-  return result.kind === "audio" ? (result.speaker ?? "Unknown speaker") : (result.app ?? "");
+  return result.kind === "audio" ? (result.speaker ?? "Unknown speaker") : (result.app ?? "Unknown app");
 }
 
 export function resultItem(result, onOpen) {
