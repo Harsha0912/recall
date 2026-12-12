@@ -119,7 +119,7 @@ Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio 
 - `AppStatus` and `AppStatusFile` read and write `app-status.json`, where the menu bar app says what it is doing.
 - `DataDirectory` picks the data folder: the `--data-dir` flag, then the `RECALL_DATA_DIR` environment variable, then `~/Recall`.
 - `Permissions` checks Accessibility, Screen Recording and Microphone, and `LoginItem` turns Start at login on and off.
-- `SinceParser` reads `--since` values like `2h`, `today` or `2026-11-28`. `SearchResultFormatter`, `SearchItemFormatter` and `TranscriptFormatter` turn results into the text or JSON the CLI prints.
+- `SinceParser` reads `--since` values like `2h`, `today` or `2026-11-28`. `SearchItemFormatter` and `TranscriptFormatter` turn results into the text or JSON the CLI prints.
 
 ### RecallServer
 

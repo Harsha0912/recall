@@ -1944,3 +1944,7 @@ An empty page with only "Type a word" gave people nothing to start from. The top
 ## 2026-12-12: Rare menu items go in submenus
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
+
+## 2026-12-12: `recall search` cleans captured text again
+
+`recall search` moved from `SearchResultFormatter` to `SearchItemFormatter` when audio joined the results, but only the old formatter called `TerminalText.clean`, and its tests kept passing against code the CLI no longer used. `SearchItemFormatter` now cleans the app name, window title, address, speaker and snippet the way the terminal text entry above describes, the old formatter is gone, and the tests check the formatter the CLI prints with.
