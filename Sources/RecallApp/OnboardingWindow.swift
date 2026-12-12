@@ -1,4 +1,5 @@
 import AppKit
+import RecallCore
 import RecallKit
 import SwiftUI
 
@@ -17,6 +18,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var model: OnboardingModel?
     var onConnectClaude: () -> Void = {}
+    var onOpenSearch: () -> Void = {}
+    var searchShortcut: () -> HotKeyCombo? = { nil }
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -60,6 +63,10 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model != nil else {
+            window = nil
+            return true
+        }
         finish(startRecording: false)
         return false
     }
@@ -68,11 +75,22 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         guard let model, let window else { return }
         model.stopPolling()
         try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
-        if startRecording {
-            _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
-        }
         self.model = nil
-        self.window = nil
-        window.close()
+        guard startRecording else {
+            self.window = nil
+            window.close()
+            return
+        }
+        _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
+        let done = OnboardingDoneView(
+            shortcut: searchShortcut()?.symbols,
+            onSearch: { [weak self, weak window] in
+                self?.onOpenSearch()
+                window?.performClose(nil)
+            },
+            onDone: { [weak window] in window?.performClose(nil) }
+        )
+        window.contentViewController = NSHostingController(rootView: done)
+        window.center()
     }
 }
