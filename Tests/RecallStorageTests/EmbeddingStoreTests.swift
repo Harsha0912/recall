@@ -18,7 +18,7 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
     return (database, pending)
 }
 
-@Test func versionThreeFileUpgradesToVersionFourAndKeepsItsRows() throws {
+@Test func versionThreeFileUpgradesToTheLatestVersionAndKeepsItsRows() throws {
     let temp = try TempDatabase()
     let key = try temp.keyStore.loadOrCreateKey()
     let connection = try Database(url: temp.url, key: key)
@@ -34,7 +34,7 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
 
     let upgraded = try temp.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 4)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     #expect(try upgraded.moments.count() == 1)
     let pending = try upgraded.embeddings.pendingMoments(
         model: model,

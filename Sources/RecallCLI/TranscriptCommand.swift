@@ -22,6 +22,10 @@ struct TranscriptFilters: ParsableArguments {
     @Flag(help: "Print JSON instead of text.")
     var json = false
 
+    func validate() throws {
+        _ = try sinceDate(default: nil)
+    }
+
     func sinceDate(default fallback: String?) throws -> Date? {
         guard let text = since ?? fallback else { return nil }
         guard let date = SinceParser.date(from: text) else {

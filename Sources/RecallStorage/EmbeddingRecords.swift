@@ -29,6 +29,18 @@ public struct PendingTranscript: Equatable, Sendable {
     public var record: TranscriptRecord
 }
 
+public struct PendingWatermark: Equatable, Sendable {
+    public var generation: Int64
+    public var momentRowID: Int64
+    public var transcriptID: Int64
+
+    public init(generation: Int64, momentRowID: Int64, transcriptID: Int64) {
+        self.generation = generation
+        self.momentRowID = momentRowID
+        self.transcriptID = transcriptID
+    }
+}
+
 public struct StoredVector: Equatable, Sendable {
     public var ownerID: Int64
     public var chunk: Int

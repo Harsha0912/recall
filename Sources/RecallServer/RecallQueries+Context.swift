@@ -18,7 +18,8 @@ extension RecallQueries {
         }
         let segments = try database.transcripts.segments(
             from: at.addingTimeInterval(-span),
-            to: at.addingTimeInterval(span)
+            to: at.addingTimeInterval(span),
+            withTextOnly: true
         )
         return ContextResponse(
             at: at,

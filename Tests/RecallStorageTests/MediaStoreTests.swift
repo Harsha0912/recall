@@ -214,3 +214,31 @@ private func video(_ start: TimeInterval, _ end: TimeInterval) -> VideoSegment {
     #expect(try database.moments.moments(from: at(40), to: at(60)).count == 1)
     #expect(try database.moments.delete(from: at(40), to: at(60)) == 1)
 }
+
+private func linkedRowID(_ database: RecallDatabase, at seconds: TimeInterval) throws -> Int64? {
+    _ = try database.insertVideo(
+        video(seconds, seconds + 10),
+        frames: [PendingFrame(capturedAt: at(seconds), offsetMilliseconds: 0)]
+    )
+    return try database.video.frames(from: at(seconds), to: at(seconds + 1)).first?.momentRowID
+}
+
+@Test func aMomentLastSeenLongBeforeTheFrameIsNotLinked() throws {
+    let database = try TempDatabase().openDatabase()
+    try database.moments.insert(makeMoment("long gone", at: 10))
+    let late = 10 + MomentStore.onScreenLimit + 1
+
+    #expect(try database.moments.rowID(atOrBefore: at(late)) == nil)
+    #expect(try linkedRowID(database, at: late) == nil)
+}
+
+@Test func aMomentThatKeptGrowingIsStillLinkedLongAfterItStarted() throws {
+    let database = try TempDatabase().openDatabase()
+    var moment = makeMoment("chat reply", at: 10)
+    let late = 10 + 2 * MomentStore.onScreenLimit
+    moment.updatedAt = at(late - 30)
+    try database.moments.insert(moment)
+
+    let rowID = try #require(try database.moments.rowID(atOrBefore: at(late)))
+    #expect(try linkedRowID(database, at: late) == rowID)
+}

@@ -5,24 +5,60 @@ import RecallScreen
 import RecallStorage
 
 public actor LiveSources {
+    public struct Report: Equatable, Sendable {
+        public var running: Bool
+        public var stillStopping: [String]
+    }
+
+    public static let stopTimeout: TimeInterval = 10
+
     public nonisolated let sources: [any CaptureSource]
     private var observation: RecordingObservation?
     private var failures: [String: String] = [:]
     private var lastWork: Task<Void, Never>?
     private var handledDiscardRequest: Date?
     private let onDiscard: @Sendable (Date) -> Void
+    private let stopWait: @Sendable (TimeInterval) async throws -> Void
+    private var started = false
+    private var startedControl: RecordingControl?
+    private var stillStopping: Set<Int> = []
+    private var lateStops: [Int: Task<Void, Never>] = [:]
+    private var reportHandler: (@Sendable (Report) -> Void)?
 
     public init(
         sources: [any CaptureSource],
-        onDiscard: @escaping @Sendable (Date) -> Void = { _ in }
+        onDiscard: @escaping @Sendable (Date) -> Void = { _ in },
+        stopWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
+            try await Task.sleep(for: .seconds($0))
+        }
     ) {
         self.sources = sources
+        self.stopWait = stopWait
         self.onDiscard = onDiscard
+    }
+
+    public func onReport(_ handler: @escaping @Sendable (Report) -> Void) {
+        reportHandler = handler
+    }
+
+    public func report() -> Report {
+        Report(
+            running: started,
+            stillStopping: stillStopping.sorted().map { sources[$0].name }
+        )
+    }
+
+    public func lateStopsFinished() async {
+        for task in lateStops.values {
+            await task.value
+        }
     }
 
     public static func standard(
         context: CaptureContext,
-        screenText: ScreenTextSource
+        screenText: ScreenTextSource,
+        isAway: @escaping @Sendable () -> Bool = { false },
+        audioAway: @escaping @Sendable () -> Bool = { false }
     ) -> [any CaptureSource] {
         let transcription = TranscribingChunkHandler(context: context)
         return [
@@ -35,9 +71,10 @@ public actor LiveSources {
                     await SystemAudioPrivacy.silence(exclusions: exclusions, memory: memory)
                 },
                 windowEvents: BrowserWindowEvents(),
-                watchesSleep: false
+                watchesSleep: false,
+                isAway: audioAway
             ),
-            FrameRecorder(context: context),
+            FrameRecorder(context: context, isAway: isAway),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]
     }
@@ -53,14 +90,20 @@ public actor LiveSources {
         }
         let state = control.currentOrPaused()
         handledDiscardRequest = state.discardBuffersRequestedAt
-        for source in sources {
-            await source.apply(state)
-            do {
-                try await source.start()
-                failures[source.name] = nil
-            } catch {
-                failures[source.name] = "\(error)"
-            }
+        startedControl = control
+        for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
+            await startOne(source, state: state)
+        }
+        started = true
+    }
+
+    private func startOne(_ source: any CaptureSource, state: RecordingState) async {
+        await source.apply(state)
+        do {
+            try await source.start()
+            failures[source.name] = nil
+        } catch {
+            failures[source.name] = "\(error)"
         }
     }
 
@@ -85,8 +128,12 @@ public actor LiveSources {
     }
 
     private func discardNow() async {
-        for source in sources {
-            await source.discardBuffered()
+        for (index, source) in sources.enumerated() {
+            if stillStopping.contains(index) {
+                Task { await source.discardBuffered() }
+            } else {
+                await source.discardBuffered()
+            }
         }
     }
 
@@ -95,8 +142,12 @@ public actor LiveSources {
     }
 
     private func applyNow(_ state: RecordingState) async {
-        for source in sources {
-            await source.apply(state)
+        for (index, source) in sources.enumerated() {
+            if stillStopping.contains(index) {
+                Task { await source.apply(state) }
+            } else {
+                await source.apply(state)
+            }
         }
     }
 
@@ -117,15 +168,45 @@ public actor LiveSources {
     private func stopNow() async {
         observation?.cancel()
         observation = nil
-        for source in sources.reversed() {
-            await source.stop()
+        started = false
+        for index in sources.indices.reversed() where !stillStopping.contains(index) {
+            let source = sources[index]
+            let stopping = Task { await source.stop() }
+            let inTime = await StopDeadline.finishes(
+                stopping,
+                within: Self.stopTimeout,
+                wait: stopWait
+            )
+            guard !inTime else { continue }
+            stillStopping.insert(index)
+            lateStops[index] = Task {
+                await stopping.value
+                await self.stopFinishedLate(index)
+            }
         }
+    }
+
+    private func stopFinishedLate(_ index: Int) async {
+        await inOrder { await self.rejoin(index) }
+    }
+
+    private func rejoin(_ index: Int) async {
+        stillStopping.remove(index)
+        lateStops[index] = nil
+        if started, let control = startedControl {
+            await startOne(sources[index], state: control.currentOrPaused())
+        }
+        reportHandler?(report())
     }
 
     public func statusLines() async -> [String] {
         var lines: [String] = []
-        for source in sources {
-            if let failure = failures[source.name] {
+        for (index, source) in sources.enumerated() {
+            if stillStopping.contains(index) {
+                lines.append(
+                    "\(source.name): stop still running after \(Int(Self.stopTimeout)) s"
+                )
+            } else if let failure = failures[source.name] {
                 lines.append("\(source.name): failed to start: \(failure)")
             } else {
                 lines.append("\(source.name): \(await source.statusLine())")

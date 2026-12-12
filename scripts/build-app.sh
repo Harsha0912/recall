@@ -39,10 +39,7 @@ for bundle in "$BIN"/*.bundle; do
     esac
 done
 
-if [[ ! -d "$CONTENTS/Resources/Recall_RecallServer.bundle/SearchPage" ]]; then
-    echo "error: the search page bundle is missing from $BIN."
-    exit 1
-fi
+scripts/search-page-dir.sh "$CONTENTS/Resources/Recall_RecallServer.bundle" >/dev/null
 
 for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"; do
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$binary"

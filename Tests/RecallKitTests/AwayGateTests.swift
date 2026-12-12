@@ -37,6 +37,7 @@ private actor SwitchRecorder: CaptureSource {
 
     var away = saved
     away.isAway = true
+    away.screenAway = true
     let applied = await recorder.applied
     #expect(applied == [away, saved])
     #expect(applied.map(\.isStopped) == [true, false])

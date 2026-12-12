@@ -138,3 +138,53 @@ import Testing
     #expect(line.hasPrefix("waiting: on battery"))
     #expect(try fixture.database.embeddings.vectorCount() == 0)
 }
+
+private func runningIndexer(_ fixture: MeaningFixture) -> EmbeddingIndexer {
+    EmbeddingIndexer(
+        database: fixture.database,
+        engine: fixture.engine,
+        battery: .never,
+        idleSleep: .milliseconds(20),
+        now: { MeaningFixture.start.addingTimeInterval(86_400) }
+    )
+}
+
+@Test func theRunningIndexerFindsANewRowAfterManyIndexedOnes() async throws {
+    let fixture = try MeaningFixture()
+    for offset in 0..<100 {
+        try fixture.addMoment("old note \(offset)", minutes: Double(offset) - 1_000)
+    }
+    let indexer = runningIndexer(fixture)
+    try await indexer.start()
+    try await waitFor { await indexer.statusLine() == "100 indexed, 0 waiting, 0 failed" }
+
+    try fixture.addMoment("a new note about pottery")
+    try fixture.addTranscript("we talked about pottery")
+    try await waitFor {
+        try fixture.database.embeddings.counts(model: fixture.engine.modelID).pendingTotal == 0
+    }
+    await indexer.stop()
+
+    let counts = try fixture.database.embeddings.counts(model: fixture.engine.modelID)
+    #expect(counts.indexedMoments == 101 && counts.indexedTranscripts == 1)
+}
+
+@Test func theRunningIndexerReindexesAnOlderMomentWhoseTextChanged() async throws {
+    let fixture = try MeaningFixture()
+    var moment = try fixture.addMoment("hello")
+    try fixture.addMoment("a later note", minutes: 5)
+    let indexer = runningIndexer(fixture)
+    try await indexer.start()
+    try await waitFor { await indexer.statusLine() == "2 indexed, 0 waiting, 0 failed" }
+
+    moment.text = "hello and a longer reply about pottery classes"
+    moment.updatedAt = moment.timestamp.addingTimeInterval(10)
+    try fixture.database.moments.update(moment)
+    try await waitFor {
+        try fixture.database.embeddings.counts(model: fixture.engine.modelID).indexedMoments == 2
+    }
+    await indexer.stop()
+
+    let hits = try await fixture.service().search(SearchRequest(query: "pottery", mode: .meaning))
+    #expect(hits.items.first?.text == moment.text)
+}
