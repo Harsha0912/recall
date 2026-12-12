@@ -69,7 +69,7 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     public func isPrivateWindow(title: String) -> Bool {
         guard !recordsPrivateWindows else { return false }
         return privateWindowMarkers.contains { marker in
-            title.localizedCaseInsensitiveContains(marker)
+            title.range(of: marker, options: .caseInsensitive) != nil
         }
     }
 
