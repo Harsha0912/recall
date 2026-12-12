@@ -36,7 +36,7 @@ extension RecallQueries {
         timeZone: TimeZone
     ) -> String {
         let clock = DayRecap.clockFormatter(timeZone)
-        let sessionNote = sessionLines(sessions, clock: clock)
+        let sessionNote = sessionLines(sessions, clock: clock, timeZone: timeZone)
         let pages = visits.filter { visit in
             !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
                 && !isResultsPage(visit, of: searches)
@@ -75,7 +75,11 @@ extension RecallQueries {
         return note(header, shown, leftOut: all.count - shown.count)
     }
 
-    static func sessionLines(_ sessions: [WorkSession], clock: DateFormatter) -> [String] {
+    static func sessionLines(
+        _ sessions: [WorkSession],
+        clock: DateFormatter,
+        timeZone: TimeZone
+    ) -> [String] {
         let newest = sessions.suffix(sessionLimit).reversed()
         guard !newest.isEmpty else { return [] }
         let lines = newest.map { session in
@@ -84,7 +88,7 @@ extension RecallQueries {
         }
         let header =
             "Work sessions in the last \(sessionHours) hours, newest first, "
-            + "times in \(clock.timeZone.identifier):"
+            + "times in \(timeZone.identifier):"
         return [header] + lines
     }
 
