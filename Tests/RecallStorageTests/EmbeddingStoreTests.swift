@@ -18,7 +18,7 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
     return (database, pending)
 }
 
-@Test func versionThreeFileUpgradesToVersionFourAndKeepsItsRows() throws {
+@Test func versionThreeFileUpgradesToTheLatestVersionAndKeepsItsRows() throws {
     let temp = try TempDatabase()
     let key = try temp.keyStore.loadOrCreateKey()
     let connection = try Database(url: temp.url, key: key)

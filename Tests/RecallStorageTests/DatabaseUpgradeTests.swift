@@ -158,8 +158,8 @@ private final class Steps: @unchecked Sendable {
     let upgraded = try old.open(fixedUpgrade(progress: { steps.add($0) }))
 
     let seen = steps.all
-    #expect(seen.first == UpgradeProgress(toVersion: 5, done: 0, total: 2_500))
-    #expect(seen.last == UpgradeProgress(toVersion: 5, done: 2_500, total: 2_500))
+    #expect(seen.first == UpgradeProgress(toVersion: 6, done: 0, total: 2_500))
+    #expect(seen.last == UpgradeProgress(toVersion: 6, done: 2_500, total: 2_500))
     #expect(seen.count == 4)
     #expect(seen.last?.line == "Upgrading the database: 2500 of 2500 moments (100%)")
     #expect(!(try old.files()).contains { $0.hasSuffix("-upgrading.json") })
@@ -169,7 +169,7 @@ private final class Steps: @unchecked Sendable {
 
 @Test func aRunningUpgradeIsReportedOnlyWhileItHoldsTheLock() throws {
     let folder = try makeTemporaryFolder("upgrade-marker")
-    let step = UpgradeProgress(toVersion: 5, done: 40, total: 100)
+    let step = UpgradeProgress(toVersion: 6, done: 40, total: 100)
     try JSONEncoder().encode(step).write(
         to: folder.appendingPathComponent("recall.db-upgrading.json")
     )

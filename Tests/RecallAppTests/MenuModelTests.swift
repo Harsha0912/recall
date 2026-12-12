@@ -153,7 +153,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 
 @Test func whileTheDatabaseUpgradesTheMenuSaysHowFarItIs() {
     var state = MenuState()
-    state.upgrade = UpgradeProgress(toVersion: 5, done: 420, total: 1_000)
+    state.upgrade = UpgradeProgress(toVersion: 6, done: 420, total: 1_000)
 
     #expect(state.stateLine == "Upgrading the database: 420 of 1000 moments (42%)")
     #expect(state.appStatus.message == "Upgrading the database: 420 of 1000 moments (42%)")

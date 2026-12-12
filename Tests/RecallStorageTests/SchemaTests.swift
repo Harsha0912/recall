@@ -104,7 +104,7 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     }
 }
 
-@Test func versionThreeFileUpgradesToVersionFourAndKeepsItsMedia() throws {
+@Test func versionThreeFileUpgradesToTheLatestVersionAndKeepsItsMedia() throws {
     let (database, connection) = try fileAtVersion(3)
     try connection.execute(
         """

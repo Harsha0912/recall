@@ -45,12 +45,13 @@ enum Schema {
         "ALTER TABLE moments ADD COLUMN updated_at REAL;",
         mediaTables,
         embeddingTables,
+        embeddingQueue,
         sharedText,
     ]
 
     static var latestVersion: Int { migrations.count }
 
-    static let sharedTextVersion = 5
+    static let sharedTextVersion = 6
     static let indexBatch: Int64 = 1_000
 
     static func migrate(

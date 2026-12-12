@@ -223,7 +223,7 @@ private func checkIndex(_ database: RecallDatabase) throws {
 
     let upgraded = try temp.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 5)
+    #expect(try upgraded.schemaVersion() == 6)
     let old = try #require(try upgraded.moments.search(sharedMarker).first)
     #expect(old.moment.text == "written by version four about \(sharedMarker)")
     var vectors: [[Float]] = []
@@ -239,6 +239,42 @@ private func checkIndex(_ database: RecallDatabase) throws {
     _ = try upgraded.moments.delete(from: .distantPast, to: Date(timeIntervalSince1970: 1_500))
     #expect(try upgraded.moments.search(sharedMarker).map(\.moment) == [fresh])
     #expect(try upgraded.embeddings.vectorCount() == 0)
+    try checkIndex(upgraded)
+}
+
+@Test func versionFiveFileWithTheEmbeddingQueueUpgradesAndATextChangeReopensTheQueue() throws {
+    let temp = try TempDatabase()
+    let key = try temp.keyStore.loadOrCreateKey()
+    let connection = try Database(url: temp.url, key: key)
+    try Schema.migrate(connection, steps: Array(Schema.migrations.prefix(5)))
+    try connection.execute(
+        """
+        INSERT INTO moments (id, timestamp, app_name, bundle_id, window_title, text, source)
+        VALUES ('6F9619FF-8B86-D011-B42D-00C04FC964FF', 1000, 'Notes', 'com.apple.Notes',
+                'Old', 'written by version five about \(sharedMarker)', 'accessibility');
+        INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector)
+        VALUES (1, '\(model)', 0, x'003C0000');
+        """
+    )
+    #expect(try Schema.version(of: connection) == 5)
+
+    let upgraded = try temp.openDatabase()
+
+    #expect(try upgraded.schemaVersion() == 6)
+    let old = try #require(try upgraded.moments.search(sharedMarker).first)
+    #expect(old.moment.text == "written by version five about \(sharedMarker)")
+    #expect(try upgraded.embeddings.vectorCount() == 1)
+    let before = try upgraded.embeddings.watermark(model: model, from: nil)
+    #expect(before.momentRowID == 1)
+
+    var changed = old.moment
+    changed.text = "rewritten after the upgrade about \(sharedMarker)"
+    changed.updatedAt = Date(timeIntervalSince1970: 1_100)
+    try upgraded.moments.update(changed)
+
+    let after = try upgraded.embeddings.watermark(model: model, from: before)
+    #expect(after.generation > before.generation)
+    #expect(after.momentRowID == 0)
     try checkIndex(upgraded)
 }
 
