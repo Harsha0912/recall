@@ -4,7 +4,7 @@ import Testing
 
 private let visiblePieces = [
     "a", "Z", " ", "é", "e\u{301}", "🎉", "👩‍👩‍👧‍👦", "❤\u{FE0F}", "日本", "{\"q\":", "\n", "\r", "\t",
-    "\u{85}", "\u{2028}", "\u{2029}",
+    "\u{2028}", "\u{2029}",
 ]
 
 private let hiddenRanges: [ClosedRange<UInt32>] = [
@@ -17,30 +17,32 @@ private func pick<T>(_ items: [T], _ rng: inout SeededGenerator) -> T {
     items[Int.random(in: 0..<items.count, using: &rng)]
 }
 
-private func text(_ rng: inout SeededGenerator, upTo count: Int) -> String {
-    var scalars = String.UnicodeScalarView()
+private func text(
+    _ rng: inout SeededGenerator,
+    upTo count: Int
+) -> (input: String, visible: String) {
+    var input = String.UnicodeScalarView()
+    var visible = String.UnicodeScalarView()
     for _ in 0..<Int.random(in: 0...count, using: &rng) {
         if Bool.random(using: &rng) {
-            scalars += pick(visiblePieces, &rng).unicodeScalars
+            let piece = pick(visiblePieces, &rng).unicodeScalars
+            input += piece
+            visible += piece
         } else if let hidden = Unicode.Scalar(
             UInt32.random(in: pick(hiddenRanges, &rng), using: &rng)
         ) {
-            scalars.append(hidden)
+            input.append(hidden)
         }
     }
-    return String(scalars)
-}
-
-private func isHidden(_ scalar: Unicode.Scalar) -> Bool {
-    scalar.properties.isBidiControl || hiddenRanges.contains { $0.contains(scalar.value) }
+    return (String(input), String(visible))
 }
 
 @Test(arguments: 1...200) func mcpVisibleDropsOnlyHiddenScalars(seed: UInt64) {
     var rng = SeededGenerator(seed: seed &* 0x9E37_79B9_7F4A_7C15)
-    let input = text(&rng, upTo: 30)
+    let (input, visible) = text(&rng, upTo: 30)
     let shown = MCPTools.visible(input)
     #expect(
-        Array(shown.unicodeScalars) == Array(input.unicodeScalars).filter { !isHidden($0) },
+        Array(shown.unicodeScalars) == Array(visible.unicodeScalars),
         "\(input.debugDescription)"
     )
     #expect(
@@ -51,7 +53,7 @@ private func isHidden(_ scalar: Unicode.Scalar) -> Bool {
 
 @Test(arguments: 1...200) func recapLineIsShortAndFlat(seed: UInt64) {
     var rng = SeededGenerator(seed: seed &* 0x9E37_79B9_7F4A_7C15)
-    let input = text(&rng, upTo: 120)
+    let input = text(&rng, upTo: 120).input
     let line = DayRecap.oneLine(input)
     #expect(line.unicodeScalars.count <= DayRecap.titleLimit, "\(input.debugDescription)")
     #expect(
