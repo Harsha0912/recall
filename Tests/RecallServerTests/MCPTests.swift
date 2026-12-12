@@ -264,7 +264,7 @@ private func toolText(_ reply: [String: Any]) -> String {
 
     let text = toolText(reply)
     #expect((reply["result"] as? [String: Any])?["isError"] == nil)
-    #expect(text.hasPrefix("Last 30 minutes, newest first"))
+    #expect(text.contains("Last 30 minutes, newest first"))
     #expect(text.contains(#"searched "swift actors" on www.google.com"#))
     let notes = try #require(text.range(of: "Notes: Groceries"))
     let budget = try #require(text.range(of: "Safari: Budget sheet (example.com)"))

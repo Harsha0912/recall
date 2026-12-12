@@ -2332,6 +2332,14 @@ The front-window check used to record when it could not name the front app (no b
 
 On a real Mac at idle, `ExclusionList.isPrivateWindow` was the largest single stack in the app (545 of 8,121 samples). The window survey runs every 2 seconds and checks every window title against about 30 markers with a locale-aware comparison. Window titles rarely change between surveys, so each answer is now remembered by title in one shared memo. The memo resets when the markers change and when it holds 4,096 titles. The answer for a title is the same as before, so nothing that was left out is now recorded.
 
+## 2026-12-12: get_current_context names the last three work sessions
+
+`SessionSplitter` was merged but never called, so Claude got a list of windows and had to work out the sessions itself. `get_current_context` and `recall context` now open with up to 3 sessions from the last 4 hours, newest first, each with its start and end time and the splitter's name. The splitter reads only app, title, address and times, so the moments are loaded without their text. The session lines are a few hundred bytes and stay inside the same 2 KB note; window lines are cut first when it is full.
+
 ## 2026-12-12: A scrolling window stays one moment and keeps the lines that scrolled away
 
 On a real Mac, 88% of moments came from one Claude chat window. Each reply scrolled the top lines off screen, so every capture became a new moment holding almost the same text. The search index stored each copy again and was 3.2 times the size of the deduplicated text. Now, in the same window and within a minute, a screen that shares at least half of its lines with the previous one updates that moment. Lines that scrolled away are kept, after the lines now on screen, so the moment still finds every word it held and the start of its text is what is on screen now. A merged moment stops growing at 20,000 characters, and the next screen then starts a new one.
+
+## 2026-12-12: CI runs on main are no longer cancelled by the next merge
+
+Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. On 2026-12-12, the four main runs between 20:33 and 20:51 UTC were all cancelled, so none of those merged commits was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.

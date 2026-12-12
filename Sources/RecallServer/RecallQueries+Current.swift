@@ -1,10 +1,13 @@
 import Foundation
 import RecallCore
+import RecallKit
 import RecallStorage
 
 extension RecallQueries {
     static let currentMinutes = 30
     static let currentByteLimit = 2_048
+    static let sessionHours = 4
+    static let sessionLimit = 3
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
@@ -13,10 +16,14 @@ extension RecallQueries {
 
     public func currentContext(minutes: Int, until: Date = Date()) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
+        let sessionStart = until.addingTimeInterval(TimeInterval(-3_600 * Self.sessionHours))
         return Self.currentContext(
             minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
             searches: try searches(from: since, to: until, limit: 20),
+            sessions: SessionSplitter.split(
+                try database.moments.moments(from: sessionStart, to: until, withText: false)
+            ),
             timeZone: .current
         )
     }
@@ -25,8 +32,11 @@ extension RecallQueries {
         minutes: Int,
         visits: [WindowVisit],
         searches: [WebSearchList.Search],
+        sessions: [WorkSession] = [],
         timeZone: TimeZone
     ) -> String {
+        let clock = DayRecap.clockFormatter(timeZone)
+        let sessionNote = sessionLines(sessions, clock: clock, timeZone: timeZone)
         let pages = visits.filter { visit in
             !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
                 && !isResultsPage(visit, of: searches)
@@ -47,12 +57,14 @@ extension RecallQueries {
             first.at != second.at ? first.at > second.at : first.line < second.line
         }
         guard !entries.isEmpty else {
-            return "Nothing was recorded in the last \(minutes) minutes."
+            return (sessionNote + ["Nothing was recorded in the last \(minutes) minutes."])
+                .joined(separator: "\n")
         }
-        let clock = DayRecap.clockFormatter(timeZone)
         let header =
-            "Last \(minutes) minutes, newest first, times in \(timeZone.identifier), "
-            + "no screen text:"
+            (sessionNote + [
+                "Last \(minutes) minutes, newest first, times in \(timeZone.identifier), "
+                    + "no screen text:"
+            ]).joined(separator: "\n")
         let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
         var shown = all
         while !shown.isEmpty,
@@ -61,6 +73,23 @@ extension RecallQueries {
             shown.removeLast()
         }
         return note(header, shown, leftOut: all.count - shown.count)
+    }
+
+    static func sessionLines(
+        _ sessions: [WorkSession],
+        clock: DateFormatter,
+        timeZone: TimeZone
+    ) -> [String] {
+        let newest = sessions.suffix(sessionLimit).reversed()
+        guard !newest.isEmpty else { return [] }
+        let lines = newest.map { session in
+            "\(clock.string(from: session.start)) to \(clock.string(from: session.end)): "
+                + DayRecap.oneLine(session.name)
+        }
+        let header =
+            "Work sessions in the last \(sessionHours) hours, newest first, "
+            + "times in \(timeZone.identifier):"
+        return [header] + lines
     }
 
     private static func note(_ header: String, _ lines: [String], leftOut: Int) -> String {
