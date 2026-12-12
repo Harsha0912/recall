@@ -1956,7 +1956,7 @@ An empty page with only "Type a word" gave people nothing to start from. The top
 
 The default was `~/Recall`. macOS file systems ignore case, so a code checkout at `~/recall` and the data folder were the same folder: Recall wrote its database into the checkout, and `uninstall.sh --delete-data` would have deleted the code. The default is now `~/Library/Application Support/Recall`, where app data belongs.
 
-Nothing is moved. An install that already has `~/Recall/recall.db`, and no Application Support folder yet, keeps using `~/Recall`, so no history is lost and no file is copied while the app may be writing it. A `~/Recall` that holds `.git` is never chosen. `uninstall.sh` picks the folder the same way, and refuses to delete any data folder that holds `.git`.
+Nothing is moved. An install that already has `~/Recall/recall.db`, and no `recall.db` in the Application Support folder, keeps using `~/Recall`. The rule looks at the database, not the folder, so an empty Application Support folder (a half-finished first launch, a restore) cannot hide the old history, so no history is lost and no file is copied while the app may be writing it. A `~/Recall` that holds `.git` is never chosen. `uninstall.sh` picks the folder the same way, and refuses to delete any data folder that holds `.git`.
 
 ## 2026-12-12: Rare menu items go in submenus
 

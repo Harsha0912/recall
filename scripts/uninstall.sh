@@ -73,7 +73,7 @@ custom_data_dir="${RECALL_DATA_DIR:-}"
 if [[ -z "${custom_data_dir//[[:space:]]/}" ]]; then
     custom_data_dir=""
     data_dir="$HOME/Library/Application Support/Recall"
-    if [[ ! -e "$data_dir" && -f "$HOME/Recall/recall.db" && ! -e "$HOME/Recall/.git" ]]; then
+    if [[ ! -e "$data_dir/recall.db" && -f "$HOME/Recall/recall.db" && ! -e "$HOME/Recall/.git" ]]; then
         data_dir="$HOME/Recall"
     fi
 elif [[ "$custom_data_dir" == \~ || "$custom_data_dir" == \~/* ]]; then

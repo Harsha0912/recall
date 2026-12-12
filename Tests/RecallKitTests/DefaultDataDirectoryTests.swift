@@ -49,7 +49,22 @@ private func support(_ home: URL) -> String {
     #expect(RecallConfig.defaultDataDirectory(home: home).path == support(home))
 }
 
-@Test func onceApplicationSupportExistsItWins() throws {
+@Test func anEmptyNewFolderDoesNotHideTheOldHistory() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(at: home) }
+    try touch(home.appendingPathComponent("Recall/recall.db"))
+    try FileManager.default.createDirectory(
+        atPath: support(home),
+        withIntermediateDirectories: true
+    )
+
+    #expect(
+        RecallConfig.defaultDataDirectory(home: home).path
+            == home.appendingPathComponent("Recall").path
+    )
+}
+
+@Test func onceTheNewFolderHoldsADatabaseItWins() throws {
     let home = try makeHome()
     defer { try? FileManager.default.removeItem(at: home) }
     try touch(home.appendingPathComponent("Recall/recall.db"))

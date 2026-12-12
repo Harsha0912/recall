@@ -50,7 +50,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         let legacy = home.appendingPathComponent("Recall", isDirectory: true)
         let files = FileManager.default
         let keepsLegacy =
-            !files.fileExists(atPath: current.path)
+            !files.fileExists(atPath: current.appendingPathComponent(legacyDatabaseFileName).path)
             && files.fileExists(atPath: legacy.appendingPathComponent(legacyDatabaseFileName).path)
             && !files.fileExists(atPath: legacy.appendingPathComponent(".git").path)
         return keepsLegacy ? legacy : current
