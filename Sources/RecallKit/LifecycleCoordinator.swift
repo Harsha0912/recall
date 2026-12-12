@@ -159,6 +159,10 @@ public final class LifecycleCoordinator {
         sources = nil
     }
 
+    public func controlChanged() {
+        publish()
+    }
+
     public func setNote(_ note: String?) {
         status.note = note
         publish()
