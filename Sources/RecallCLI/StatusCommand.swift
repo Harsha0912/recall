@@ -13,7 +13,7 @@ struct StatusCommand: ParsableCommand {
 
     @OptionGroup var data: DataOptions
 
-    @Flag(help: "Show only which assistant last connected to `recall mcp` and when it asked.")
+    @Flag(help: "Show which assistant connected to `recall mcp` and what it asked for today.")
     var claude = false
 
     @Flag(help: "Show bytes per database table and row counts. No saved text is shown.")
@@ -23,7 +23,11 @@ struct StatusCommand: ParsableCommand {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
         if claude {
-            print(ClaudeStatusLine.text(for: try ClaudeStatusFile.read(in: directory)))
+            let status = try ClaudeStatusFile.read(in: directory)
+            print(ClaudeStatusLine.text(for: status))
+            for line in ClaudeStatusLine.receiptLines(for: status, now: Date()) {
+                print(line)
+            }
             return
         }
 

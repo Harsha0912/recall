@@ -82,8 +82,12 @@ public struct MCPServer: Sendable {
             return .failure(id: id, code: -32_602, message: "Unknown tool.")
         }
         let arguments = params["arguments"]?.objectValue ?? [:]
-        activity?.calledTool()
-        return .success(id: id, result: await tools.call(name, arguments: arguments))
+        let result = await tools.call(name, arguments: arguments)
+        if let activity {
+            let bytes = (try? ServerJSON.encoder.encode(result).count) ?? 0
+            activity.calledTool(name, bytes: bytes)
+        }
+        return .success(id: id, result: result)
     }
 
     private func getPrompt(id: JSONValue, params: [String: JSONValue]) -> JSONRPCReply {
