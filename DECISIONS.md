@@ -1941,6 +1941,28 @@ Two things the wiring must handle. The cached row may have been deleted since, s
 
 An empty page with only "Type a word" gave people nothing to start from. The topics a person searched the web for are the best guess at what they want to find again, and Recall already lists them through `/v1/searches` for Claude. The page asks for at most 8 from the last day, after the filters load, and shows them as buttons that fill the box and search. If the call fails or nothing was searched, the page looks as before, so this can never block searching. It never shows once a search has started, so it does not replace results a person asked for. The page only opens when the person asks for it, and these searches are already in their history, but they are now on screen without a search, which matters during a screen share.
 
+## 2026-12-12: The menu bar icon can be hidden by macOS, so Recall says so and needs no menu
+
+On a Mac with a full menu bar and a notch, macOS 27 put Recall's status item in its overflow section behind «. Nothing was drawn, the app said nothing, and three controls existed only in the menu.
+
+### Recall reports when its icon is not showing
+
+`StatusItemController` asks the status item's window whether it is visible, not fully covered, and on a screen. The answer is checked when the window's occlusion changes and every 5 seconds. A hidden icon is reported only after it has stayed hidden for 5 seconds, so a menu bar that slides away for a moment does not flip the state. `recall status` prints a "Menu bar" line with where to look, and the welcome window shows the same note. A full-screen app also hides the bar, and Recall cannot tell that apart from overflow, so the line names both.
+
+What this could not be tested against: the real overflow section. The window checks are the public signals AppKit offers; whether macOS 27 reports an overflowed item as not visible has to be confirmed on a Mac with a full bar.
+
+### A drawn icon instead of a bare system symbol
+
+The status item was a plain SF Symbol such as a pause circle, which looks like any media control. It is now a ring with an arrow going back round it, drawn in code as a template image, with the state inside: dot, two bars, padlock, `!`, X or three dots. Call mode still adds the small phone. The app bundle had no icon file, so Settings and the permission lists showed a blank; `scripts/build-app.sh` now draws `AppIcon.icns` with `scripts/make-app-icon.swift` and names it in Info.plist. Drawing it at build time keeps a binary out of the repository.
+
+### Commands for the menu-only controls
+
+- `recall server on` and `recall server off` write `server.enabled` to `config.json` and, if the app is running, ask it to apply the change now.
+- `recall quit` asks the running app to quit and waits for it. `recall` had no way to stop the app before; a signal would have skipped the orderly stop that saves the open video and audio.
+- Start at login already had `recall login-item enable` and `disable`.
+
+The CLI reaches the app the way pause and call mode do: it writes a request with a time into `control.json`, which the app watches. The app ignores a request that was already in the file when it started and any request older than a minute, so a `recall quit` sent to a dead app cannot quit the next one.
+
 ## 2026-12-12: Rare menu items go in submenus
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.

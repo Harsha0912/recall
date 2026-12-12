@@ -93,18 +93,30 @@ This uses Apple's `SMAppService`, so Recall shows up in System Settings, General
 
 ## The menu bar
 
-The menu bar icon shows what Recall is doing, each state with its own shape:
+The menu bar icon is a ring with an arrow going back round it. The mark inside shows what Recall is doing:
 
-| Icon | Meaning |
+| Inside the ring | Meaning |
 | --- | --- |
-| Circle with a dot (`record.circle`) | Recording |
-| Circle with two bars (`pause.circle`) | Paused by you |
-| Circle with a padlock (`lock.circle`) | Paused because the screen is locked |
-| Triangle with `!` | Needs the Accessibility permission |
-| Octagon with an X | Stopped with an error |
-| Clock arrow | Starting |
+| A dot | Recording |
+| Two bars | Paused by you |
+| A padlock | Paused because the screen is locked |
+| `!` | Needs the Accessibility permission |
+| An X | Stopped with an error |
+| Three small dots | Starting |
 
 A small phone next to the icon means call mode is on. Hover over the icon to read the state in words.
+
+When the menu bar is full, macOS moves icons it has no room for behind « at the left of the status icons, and draws nothing for them. A full-screen app hides the whole bar. Recall notices when its icon is not showing: `recall status` then has a "Menu bar" line saying where to look, and the welcome window says the same. Everything in the menu that changes what Recall does also has a command:
+
+```sh
+recall pause                   # and recall resume
+recall call-mode on            # or off
+recall server on               # or off: the Local server (search page) switch
+recall login-item enable       # or disable: Start at login
+recall quit                    # Quit Recall
+```
+
+`recall quit` asks the running app to quit, the same as the menu item, and waits up to 20 seconds for it to finish saving.
 
 The menu has:
 
@@ -347,7 +359,7 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. You can also set it in `config.json` yourself:
+The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
