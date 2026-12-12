@@ -11,7 +11,8 @@ enum MenuModel {
                 MenuButton(
                     title: "Open search…",
                     action: .openSearchPage,
-                    isEnabled: state.isDatabaseOpen
+                    isEnabled: state.isDatabaseOpen,
+                    shortcut: state.searchHotKey
                 )
             )
         )
