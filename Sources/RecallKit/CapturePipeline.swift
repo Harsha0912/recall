@@ -32,7 +32,8 @@ public final class CapturePipeline {
             bundleID: snapshot.bundleID,
             windowTitle: snapshot.windowTitle,
             url: snapshot.url,
-            exclusions: exclusions
+            exclusions: exclusions,
+            isBrowser: snapshot.isBrowser
         ) {
             return .excluded(reason)
         }
@@ -85,7 +86,7 @@ public final class CapturePipeline {
             appName: snapshot.appName,
             bundleID: snapshot.bundleID,
             windowTitle: redactor.redact(snapshot.windowTitle),
-            url: snapshot.url.map(redactor.redact),
+            url: snapshot.url.map(redactor.redactURL),
             text: redactor.redact(snapshot.text),
             source: .accessibility
         )

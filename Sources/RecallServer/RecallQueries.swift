@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 
 public struct RecallQueries: Sendable {
@@ -9,6 +10,7 @@ public struct RecallQueries: Sendable {
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
+    let frameCache = DecryptedSegmentCache()
 
     public init(
         database: RecallDatabase,
@@ -56,24 +58,27 @@ public struct RecallQueries: Sendable {
         return try await searcher.search(request)
     }
 
-    public func timeline(_ parameters: QueryParameters) throws -> RecordPage {
+    public func timeline(_ parameters: QueryParameters) throws -> TimelinePage {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
-        let limit = try parameters.limit(default: 200, max: 1_000)
+        let limit = try parameters.limit(default: 30, max: 1_000)
         let moments = try database.moments.moments(
             from: range.since,
             to: range.until,
-            limit: limit + 1
+            limit: limit + 1,
+            newestFirst: true
         )
         let transcripts = try database.transcripts.segments(
             from: range.since,
             to: range.until,
-            limit: limit + 1
+            limit: limit + 1,
+            newestFirst: true
         )
         let entries =
             moments.map(RecordEntry.init(moment:))
             + transcripts.map(RecordEntry.init(transcript:))
-        return RecordPage(sorted: entries.sorted { $0.startedAt < $1.startedAt }, limit: limit)
+        let newestFirst = entries.sorted { $0.startedAt > $1.startedAt }
+        return TimelinePage(newestFirst: newestFirst, limit: limit, since: range.since)
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
@@ -99,13 +104,21 @@ public struct RecallQueries: Sendable {
             throw APIError.badRequest("date must look like 2026-11-28.")
         }
         let file = dataDirectory.appendingPathComponent("digests/\(date).md")
-        guard let markdown = try? String(contentsOf: file, encoding: .utf8) else {
-            throw APIError.notFound(
-                "No digest for \(date). Recall does not write digests yet; "
-                    + "a later version adds them."
-            )
+        if let markdown = try? String(contentsOf: file, encoding: .utf8) {
+            return DigestResponse(date: date, markdown: markdown)
         }
-        return DigestResponse(date: date, markdown: markdown)
+        guard let start = SinceParser.date(from: date, now: parameters.now),
+            let end = Calendar.current.date(byAdding: .day, value: 1, to: start)
+        else {
+            throw APIError.badRequest("date must be a real day, like 2026-11-28.")
+        }
+        let recap = DayRecap.markdown(
+            day: date,
+            visits: try database.moments.windowVisits(from: start, to: end, limit: 500),
+            searches: try searches(from: start, to: end, limit: 15),
+            timeZone: .current
+        )
+        return DigestResponse(date: date, markdown: recap)
     }
 
     public func control(body: Data) throws -> RecordingState {

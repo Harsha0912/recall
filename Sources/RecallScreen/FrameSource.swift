@@ -64,6 +64,7 @@ public struct ScreenFrame: @unchecked Sendable {
     public var displayID: UInt32
     public var heldAt: ContinuousClock.Instant
     public var filter: FilterInEffect?
+    var arrivedFront: FrontWindowStamp?
 
     public init(
         pixelBuffer: CVPixelBuffer,

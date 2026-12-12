@@ -18,6 +18,27 @@ private func folder(withConfig json: String?) throws -> URL {
     #expect(try ConfigFile.load(dataDirectory: directory) == RecallConfig(dataDirectory: directory))
 }
 
+@Test func configLinkToMissingFileIsAnError() throws {
+    let directory = try folder(withConfig: nil)
+    try FileManager.default.createSymbolicLink(
+        atPath: ConfigFile.url(in: directory).path,
+        withDestinationPath: directory.appendingPathComponent("missing/config.json").path
+    )
+    #expect(throws: ConfigFileError.self) {
+        _ = try ConfigFile.load(dataDirectory: directory)
+    }
+}
+
+@Test func configLinkToMissingFileStillCountsAsAFile() throws {
+    let directory = try folder(withConfig: nil)
+    #expect(!ConfigFile.exists(in: directory))
+    try FileManager.default.createSymbolicLink(
+        atPath: ConfigFile.url(in: directory).path,
+        withDestinationPath: directory.appendingPathComponent("missing/config.json").path
+    )
+    #expect(ConfigFile.exists(in: directory))
+}
+
 @Test func configFileAddsAppsAndHostsOnTopOfTheDefaults() throws {
     let directory = try folder(
         withConfig: """
@@ -86,4 +107,41 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
                 + "oldest audio, and text is kept"
         )
     )
+}
+
+@Test func theServerSwitchKeepsTheRestOfTheConfigFile() throws {
+    let directory = try folder(
+        withConfig: """
+            {"excludedHosts": ["mycreditunion.org"], "server": {"port": 4000}}
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+    let on = try ConfigFile.load(dataDirectory: directory)
+    #expect(on.server == ServerSettings(enabled: true, port: 4000))
+    #expect(on.exclusions.hosts.contains("mycreditunion.org"))
+
+    try ConfigFile.setServerEnabled(false, dataDirectory: directory)
+    #expect(try ConfigFile.load(dataDirectory: directory).server.isEnabled == false)
+}
+
+@Test func theServerSwitchWritesAConfigFileWhenThereIsNone() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+
+    #expect(try ConfigFile.load(dataDirectory: directory).server.isEnabled)
+}
+
+@Test func theServerSwitchLeavesABrokenConfigFileAlone() throws {
+    let directory = try folder(withConfig: "{not json")
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    #expect(throws: ConfigFileError.self) {
+        try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+    }
+    let text = try String(contentsOf: ConfigFile.url(in: directory), encoding: .utf8)
+    #expect(text == "{not json")
 }

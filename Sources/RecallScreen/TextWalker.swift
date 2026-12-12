@@ -72,13 +72,173 @@ public struct TextWalker {
         state.seen.insert(text)
 
         let room = limits.maxCharacters - state.characterCount
-        if text.count >= room {
-            state.lines.append(String(text.prefix(room)))
+        if text.count > room {
+            if let cut = Self.cutAtWordBoundary(text, maxLength: room) {
+                state.lines.append(cut)
+            }
             state.characterCount = limits.maxCharacters
+        } else {
+            state.lines.append(text)
+            state.characterCount += text.count
+        }
+        if state.characterCount >= limits.maxCharacters {
+            Self.dropTrailingDigits(from: &state.lines)
+            Self.dropUnfinishedKeyTail(from: &state.lines)
             state.isFull = true
+        }
+    }
+
+    static func cutAtWordBoundary(_ text: String, maxLength: Int) -> String? {
+        guard maxLength > 0 else {
+            return nil
+        }
+        let window = text.prefix(maxLength + 1)
+        guard let space = window.lastIndex(where: \.isWhitespace) else {
+            return nil
+        }
+        let kept = text[..<space].trimmingCharacters(in: .whitespacesAndNewlines)
+        return kept.isEmpty ? nil : kept
+    }
+
+    static func dropUnfinishedKeyTail(from lines: inout [String]) {
+        var rows = lines.joined(separator: "\n")
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var end = rows.endIndex
+        var endLineWasCut = false
+        let lastRow = rows.last.map(withoutLineMarkers) ?? ""
+        let lastRowIsMarkerOnly =
+            lastRow.isEmpty && rows.last?.contains(">") == true
+            || listMarkerLength(Substring(lastRow + " ")) != nil
+        if lastRow.hasPrefix("-----END") && !lastRow.hasSuffix("-----") {
+            end -= 1
+            endLineWasCut = true
+        } else if lastRowIsMarkerOnly {
+            end -= 1
+        }
+        var start = end
+        while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
+            start -= 1
+        }
+        let isKeyLength = { (row: Substring) in withoutLineMarkers(row).count >= 40 }
+        if let firstKeyLine = rows[start..<end].firstIndex(where: isKeyLength) {
+            end = firstKeyLine
+        } else if endLineWasCut && start < end {
+            end -= 1
+        }
+        if end == rows.endIndex {
             return
         }
-        state.lines.append(text)
-        state.characterCount += text.count
+        rows.removeSubrange(end...)
+        let kept = rows.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        lines = kept.isEmpty ? [] : [kept]
+    }
+
+    private static func isKeyBodyLine(_ line: Substring) -> Bool {
+        let trimmed = withoutLineMarkers(line)
+        return !trimmed.isEmpty && trimmed.allSatisfy(isBase64Character)
+    }
+
+    private static func withoutLineMarkers(_ line: Substring) -> Substring {
+        var rest = line
+        while let first = rest.first {
+            if first.isWhitespace || first == ">" {
+                rest = rest.dropFirst()
+            } else if let markerLength = listMarkerLength(rest) {
+                rest = rest.dropFirst(markerLength)
+            } else {
+                break
+            }
+        }
+        while rest.last?.isWhitespace == true {
+            rest = rest.dropLast()
+        }
+        return rest
+    }
+
+    private static func listMarkerLength(_ line: Substring) -> Int? {
+        let marker = line.prefix(while: { $0 != " " })
+        guard line.dropFirst(marker.count).first == " " else {
+            return nil
+        }
+        let digits = marker.dropLast()
+        let isNumbered =
+            marker.last == "." && (1...3).contains(digits.count)
+            && digits.allSatisfy { $0.isASCII && $0.isNumber }
+        return ["-", "*", "+"].contains(marker) || isNumbered ? marker.count + 1 : nil
+    }
+
+    private static func isBase64Character(_ character: Character) -> Bool {
+        character.isASCII && (character.isLetter || character.isNumber || "+/=".contains(character))
+    }
+
+    static func dropTrailingDigits(from lines: inout [String]) {
+        while let last = lines.popLast() {
+            var text = Substring(last)
+            while true {
+                while text.last?.isWhitespace == true {
+                    text.removeLast()
+                }
+                var wordStart = text.startIndex
+                if let space = text.lastIndex(where: \.isWhitespace) {
+                    wordStart = text.index(after: space)
+                }
+                let word = text[wordStart...]
+                if word.isEmpty {
+                    break
+                }
+                if !word.allSatisfy(isCardNumberCharacter) {
+                    text = text[..<startOfGluedNumber(in: word)]
+                    break
+                }
+                text = text[..<wordStart]
+            }
+            if !text.isEmpty {
+                lines.append(String(text))
+                return
+            }
+        }
+    }
+
+    static func startOfGluedNumber(in word: Substring) -> Substring.Index {
+        guard let beforeRun = word.lastIndex(where: { !isCardNumberCharacter($0) }) else {
+            return word.startIndex
+        }
+        let runStart = word.index(after: beforeRun)
+        let run = word[runStart...]
+        let previous = word[beforeRun]
+        if previous == "=" || previous == "/" {
+            let digitCount = run.filter(isDigit).count
+            return joinsDigitGroups(run) && digitCount >= 10 ? word.startIndex : word.endIndex
+        }
+        let followsSymbol =
+            !previous.isLetter && !previous.isNumber && !"_+~@".contains(previous)
+        if followsSymbol && run.contains(where: isDigit) {
+            return runStart
+        }
+        return word.endIndex
+    }
+
+    private static func joinsDigitGroups(_ run: Substring) -> Bool {
+        var sawDigit = false
+        var sawSeparatorAfterDigit = false
+        for character in run {
+            if isDigit(character) {
+                if sawSeparatorAfterDigit {
+                    return true
+                }
+                sawDigit = true
+            } else if sawDigit {
+                sawSeparatorAfterDigit = true
+            }
+        }
+        return false
+    }
+
+    private static func isDigit(_ character: Character) -> Bool {
+        ("0"..."9").contains(character)
+    }
+
+    private static func isCardNumberCharacter(_ character: Character) -> Bool {
+        character == "." || character == "-" || isDigit(character)
     }
 }

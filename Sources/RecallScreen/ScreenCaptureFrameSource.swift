@@ -13,6 +13,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private let addresses = BrowserWindowAddresses()
+    private let records = WindowRecords()
     private var refresher: CoalescingRefresh?
     private var flow: FrameFlow?
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
@@ -85,6 +86,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         streams = []
         windowEvents.stop()
         await flow?.stopped()
+        records.forget()
         flow = nil
         deliver = nil
     }
@@ -102,11 +104,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func survey() async throws -> (SCShareableContent, CaptureFilterPlan) {
-        try await CaptureSurvey(exclusions: exclusions, addresses: addresses).take()
+        try await CaptureSurvey(exclusions: exclusions, addresses: addresses, records: records)
+            .take()
     }
 
     private func refreshOnce() async {
-        guard !streams.isEmpty, let flow else { return }
+        guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
         let startedAt = ContinuousClock.now
         guard let (content, plan) = try? await survey(), !streams.isEmpty, self.flow === flow
         else { return }

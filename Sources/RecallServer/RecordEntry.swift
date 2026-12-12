@@ -49,6 +49,19 @@ public struct RecordPage: Codable, Equatable, Sendable {
     }
 }
 
+public struct TimelinePage: Codable, Equatable, Sendable {
+    public var entries: [RecordEntry]
+    public var hasMore: Bool
+    public var nextUntil: Date?
+
+    init(newestFirst all: [RecordEntry], limit: Int, since: Date) {
+        entries = Array(all.prefix(limit))
+        hasMore = all.count > limit
+        let next = hasMore ? max(all[limit].startedAt, since).timeIntervalSince1970 : nil
+        nextUntil = next.map { Date(timeIntervalSince1970: $0.rounded(.down) + 1) }
+    }
+}
+
 public struct SearchResponse: Codable, Equatable, Sendable {
     public var mode: SearchMode
     public var results: [SearchResult]

@@ -27,6 +27,20 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     #expect(mixedCase.excludesApp(bundleID: "com.example.vault"))
 }
 
+@Test func excludedBrowserAlsoExcludesItsWebApps() {
+    let browser = ExclusionList(
+        bundleIDs: ["com.google.Chrome", "com.apple.Safari"],
+        hosts: [],
+        privateWindowMarkers: []
+    )
+    #expect(browser.excludesApp(bundleID: "com.google.Chrome.app.abcdef"))
+    #expect(browser.excludesApp(bundleID: "COM.GOOGLE.CHROME.APP.abcdef"))
+    #expect(browser.excludesApp(bundleID: "com.apple.Safari.WebApp.1234-ABCD"))
+    #expect(!browser.excludesApp(bundleID: "com.google.Chromeapp"))
+    #expect(!browser.excludesApp(bundleID: "com.google.Chrome.helper"))
+    #expect(!browser.excludesApp(bundleID: "com.google.Chrome.apps.abcdef"))
+}
+
 @Test func excludesHostAndItsSubdomains() {
     #expect(reason(url: "https://bank.com/login") == .blockedHost("bank.com"))
     #expect(reason(url: "https://www.bank.com/accounts") == .blockedHost("bank.com"))
@@ -96,13 +110,22 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
         "com.lastpass.LastPass",
         "org.keepassxc.keepassxc",
         "com.markmcguill.strongbox",
+        "com.markmcguill.strongbox.pro",
         "com.markmcguill.strongbox.mac",
+        "com.markmcguill.strongbox.mac.pro",
         "com.keepassium.ios",
         "com.keepassium.ios.pro",
+        "com.keepassium.intune",
         "com.nordsec.nordpass",
         "com.sibersystems.RoboFormMac",
         "com.SiberSystems.RoboForm",
         "com.authy.authy-mac",
+        "com.agilebits.onepassword7",
+        "com.dashlane.dashlanephonefinal",
+        "com.hicknhacksoftware.MacPass",
+        "com.keepersecurity.passwordmanager",
+        "in.sinew.Enpass-Desktop",
+        "me.proton.pass.electron",
     ]
     for bundleID in passwordManagers {
         #expect(ExclusionList.defaults.excludesApp(bundleID: bundleID))
@@ -121,13 +144,19 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
 @Test(arguments: [
     ("https://my.1password.com/vaults", "1password.com"),
     ("https://acme.1password.eu/signin", "1password.eu"),
+    ("https://acme.1password.ca/signin", "1password.ca"),
     ("https://vault.bitwarden.com/#/vault", "vault.bitwarden.com"),
     ("https://vault.bitwarden.eu/#/vault", "vault.bitwarden.eu"),
     ("https://lastpass.com/vault/", "lastpass.com"),
+    ("https://lastpass.eu/vault/", "lastpass.eu"),
     ("https://passwords.google.com/", "passwords.google.com"),
     ("https://app.dashlane.com/passwords", "app.dashlane.com"),
     ("https://keepersecurity.com/vault/", "keepersecurity.com"),
     ("https://keepersecurity.com.au/vault/", "keepersecurity.com.au"),
+    ("https://keepersecurity.eu/vault/", "keepersecurity.eu"),
+    ("https://keepersecurity.ca/vault/", "keepersecurity.ca"),
+    ("https://keepersecurity.jp/vault/", "keepersecurity.jp"),
+    ("https://govcloud.keepersecurity.us/vault/", "keepersecurity.us"),
     ("https://pass.proton.me/u/0", "pass.proton.me"),
 ])
 func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {
@@ -208,6 +237,35 @@ func defaultsKeepOrdinaryWindowsWithPrivacyWords(title: String) {
         #expect(reason(url: subdomain + "/a", in: custom) == .blockedHost(entry), "\(entry)")
         #expect(reason(url: "https://notbank.com", in: custom) == nil, "\(entry)")
     }
+}
+
+@Test func unicodeEntryBlocksPunycodeHost() {
+    let custom = ExclusionList(bundleIDs: [], hosts: ["bücher.de"], privateWindowMarkers: [])
+    #expect(
+        reason(url: "https://www.xn--bcher-kva.de/konto", in: custom)
+            == .blockedHost("bücher.de")
+    )
+    #expect(reason(url: "https://bucher.de", in: custom) == nil)
+}
+
+@Test(arguments: [
+    ("ελληνικά.gr", "https://xn--hxargifdar.gr/"),
+    ("müller-straße.de", "https://xn--mller-strae-46a18a.de/"),
+])
+func unicodeEntryWithManyLettersBlocksPunycodeHost(entry: String, url: String) {
+    let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+    #expect(reason(url: url, in: custom) == .blockedHost(entry))
+}
+
+@Test(arguments: ["bücher.de", "xn--bcher-kva.de"])
+func entryBlocksUnicodeHost(entry: String) {
+    let custom = ExclusionList(bundleIDs: [], hosts: [entry], privateWindowMarkers: [])
+    #expect(reason(url: "https://www.bücher.de/konto", in: custom) == .blockedHost(entry))
+}
+
+@Test(arguments: ["例え。jp", "例え．jp", "例え｡jp"])
+func wideFullStopSeparatesLabels(entry: String) {
+    #expect(ExclusionList.normalizedEntry(entry) == "xn--r8jz45g.jp")
 }
 
 @Test func normalizedEntryStripsSchemePathPortAndWildcard() {

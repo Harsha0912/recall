@@ -38,6 +38,11 @@ actor FrameFlow {
 
     var filterNote: String? { sync.note }
 
+    var maySurvey: Bool {
+        guard sync.isFailing, let retryAt = sync.retryAt else { return true }
+        return now() >= retryAt
+    }
+
     func started(plan: CaptureFilterPlan, displays: [UInt32]) {
         session += 1
         self.plan = plan
@@ -59,6 +64,7 @@ actor FrameFlow {
         case .allowed(let filter):
             var stamped = frame
             stamped.filter = filter
+            stamped.arrivedFront = gate.frontWindow()
             held.add(stamped)
             return false
         case .filterChanging:

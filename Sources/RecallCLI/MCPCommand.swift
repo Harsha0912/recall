@@ -11,14 +11,19 @@ struct MCPCommand: AsyncParsableCommand {
     @OptionGroup var data: DataOptions
 
     func run() async throws {
-        let queries: RecallQueries
+        let queries: RecallQueries?
         do {
-            queries = try ServerSetup.queries(dataDirectory: data.directory)
+            queries = try ServerSetup.recordedQueries(dataDirectory: data.directory)
         } catch {
             FileHandle.standardError.write(Data("recall mcp: \(error)\n".utf8))
             throw ExitCode.failure
         }
-        FileHandle.standardError.write(Data("recall mcp: ready, \(data.directory.path)\n".utf8))
+        let state = queries == nil ? "no recordings yet" : "ready"
+        FileHandle.standardError.write(Data("recall mcp: \(state), \(data.directory.path)\n".utf8))
+        guard let queries else {
+            await MCPStdio.run(MCPServer(nothingRecordedIn: data.directory))
+            return
+        }
         await MCPStdio.run(MCPServer(queries: queries))
     }
 }

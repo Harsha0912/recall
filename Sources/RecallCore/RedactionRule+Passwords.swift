@@ -4,28 +4,50 @@ extension RedactionRule {
     public static let curlUserPassword = RedactionRule(
         name: "curl user and password",
         label: "password",
-        regex: #"\bcurl\b[^\n]{0,200}?(?<!\S)(?:-u|--user)(?:[ \t]{1,5}|=)["']?"#
-            + #"([^\s"':]{0,64}:[^\s"']{1,128})"#,
+        regex: #"\bcurl\b"# + restOfCommand
+            + #"(?<!\S)(?:-u|--user)(?:[\t\p{Zs}\p{Cf}]{1,5}|=)("#
+            + #"(?:'[^'\r\n]{0,64}'|"(?:[^"\\\r\n]|\\.){0,64}"){1,4}:"#
+            + shellPassword
+            + #"|"(?:[^"\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
+            + #"(?:(?:[^"\\\r\n]|\\.){0,128}"|[^\r\n]{1,128})"#
+            + #"|'(?:[^'\\\r\n:]|\\(?!:).|\\(?=:)){0,64}:"#
+            + #"(?:(?:[^'\\\r\n]|\\.){0,128}'|[^\r\n]{1,128})"#
+            + #"|[^\s"':]{0,64}:"# + shellPassword + #")"#,
         secretGroup: 1
     )
+
+    private static let shellPassword =
+        #"(?:[^\s"']{1,128}|'[^'\r\n]{0,128}'|"(?:[^"\\\r\n]|\\.){0,128}"){1,4}"#
 
     public static let mysqlPasswordFlag = RedactionRule(
         name: "MySQL password flag",
         label: "password",
-        regex: #"\bmysql(?:dump|admin|sh)?\b[^\n]{0,200}?[ \t]-p([^\s-]\S{0,63})"#,
+        regex: #"\bmysql(?:dump|admin|sh)?\b"# + restOfCommand + #"[\t\p{Zs}\p{Cf}]-p("#
+            + quotedPassword + #"|[^\s-]\S{0,63})"#,
         secretGroup: 1
     )
 
+    private static let restOfCommand = #"(?:[^\v]|\\(?:\r\n|\v)){0,200}?"#
+
     private static let quotedPassword =
-        #""(?:[^"\r\n]{0,256}"|[^"\r\n]{1,256})|'(?:[^'\r\n]{0,256}'|[^'\r\n]{1,256})"#
+        #""(?:(?:[^"\\\r\n]|\\.){0,256}"|[^\r\n]{1,256})"#
+        + #"|'(?:(?:[^'\\\r\n]|\\.){0,256}'|[^\r\n]{1,256})"#
 
     private static let passwordName =
-        #"(?:[A-Za-z0-9_]{0,30}(?:password|passwd|pwd|passphrase)|(?-i:[A-Z0-9_]{0,30}_PASS))"#
+        #"(?:[A-Za-z0-9_]{0,30}"# + spelled("password", "passwd", "pwd", "passphrase")
+        + #"|(?-i:[A-Z0-9_]{0,30}"# + spelled("_PASS") + #"))"#
+
+    private static func spelled(_ words: String...) -> String {
+        let spelledWords = words.map { word in
+            word.map { String($0) }.joined(separator: #"\p{Cf}{0,3}"#)
+        }
+        return "(?:" + spelledWords.joined(separator: "|") + ")"
+    }
 
     public static let passwordAssignment = RedactionRule(
         name: "Password assignment",
         label: "password",
-        regex: #"\b"# + passwordName + #"["']?[ \t]{0,40}[:=][ \t]{0,40}"#
+        regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}[:=][\t\p{Zs}\p{Cf}]{0,40}"#
             + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
         caseInsensitive: true,
         secretGroup: 1
@@ -34,7 +56,9 @@ extension RedactionRule {
     public static let passwordSentence = RedactionRule(
         name: "Password in a sentence",
         label: "password",
-        regex: #"\b(?:password|passcode|passphrase)[ \t]{1,3}(?:is|was)[ \t:]{1,3}"#
+        regex: #"\b"# + spelled("password", "passcode", "passphrase")
+            + #"[\t\p{Zs}\p{Cf}]{1,6}(?:is|was)"#
+            + #"[\t\p{Zs}\p{Cf}:]{1,6}"#
             + #"("# + quotedPassword + #"|[^\s"'\[]{1,64})"#,
         caseInsensitive: true,
         secretGroup: 1
@@ -44,7 +68,7 @@ extension RedactionRule {
         name: "Password command-line flag",
         label: "password",
         regex: #"(?<!\S)--(?!(?:no|ask)-)(?:[A-Za-z0-9]{1,20}-){0,3}"#
-            + #"(?:password|passwd|pwd|passphrase)[ \t]{1,5}"#
+            + spelled("password", "passwd", "pwd", "passphrase") + #"[\t\p{Zs}\p{Cf}]{1,5}"#
             + #"("# + quotedPassword + #"|[^\s"'<\[-]\S{0,127})"#,
         caseInsensitive: true,
         secretGroup: 1

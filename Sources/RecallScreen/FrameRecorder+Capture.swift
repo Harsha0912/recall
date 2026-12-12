@@ -48,6 +48,7 @@ extension FrameRecorder {
             ledger: ledger
         )
         let frontWindow = self.frontWindow
+        ledger.watching()
         do {
             try await source.start(
                 settings: settings,
@@ -88,7 +89,7 @@ extension FrameRecorder {
         inbox = nil
         await consumer?.value
         consumer = nil
-        if keepOpenSegments {
+        if keepOpenSegments && !state.paused {
             await saveOpenSegments(endingAt: now())
         } else {
             discardOpenSegments()
@@ -96,6 +97,16 @@ extension FrameRecorder {
     }
 
     private func sourceStopped(_ reason: String, capture: Int) async {
+        let previous = lastChange
+        let change = Task {
+            await previous?.value
+            await self.stopAndScheduleRestart(reason, capture: capture)
+        }
+        lastChange = change
+        await change.value
+    }
+
+    private func stopAndScheduleRestart(_ reason: String, capture: Int) async {
         guard capture == captureCount, capturing else { return }
         problem = "stopped (\(reason))"
         await stopCapture(keepOpenSegments: true)

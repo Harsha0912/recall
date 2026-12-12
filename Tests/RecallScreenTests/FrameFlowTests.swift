@@ -130,6 +130,54 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(flow.ledger.snapshot.drops == [.filterChanging: 1])
 }
 
+@Test func noSurveyRunsWhileAFailedFilterUpdateWaitsToRetry() async {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    #expect(await flow.maySurvey)
+    let failed = await flow.surveyed(
+        startedAt: at(0),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in false }
+    #expect(failed.retryIn == .milliseconds(500))
+    lines.set(at(0.4))
+    #expect(await !flow.maySurvey)
+    lines.set(at(0.5))
+    #expect(await flow.maySurvey)
+    _ = await flow.surveyed(
+        startedAt: at(0.5),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in true }
+    lines.set(at(0.6))
+    #expect(await flow.maySurvey)
+}
+
+@Test func aStopAndStartDuringASurveyKeepTheNewSessionsPlan() async {
+    let flow = makeFlow()
+    await flow.started(plan: plan(apps: [10]), displays: [1])
+    let restarted = plan(apps: [30], leavingOut: [9])
+    let result = await flow.surveyed(
+        startedAt: at(0),
+        plan: plan(apps: [10], leavingOut: [7, 8]),
+        displays: [1]
+    ) { _ in
+        await flow.stopped()
+        await flow.started(plan: restarted, displays: [1])
+        return true
+    }
+    #expect(result.released.isEmpty && !result.filterChanged)
+    #expect(await flow.plan == restarted)
+    #expect(flow.gate.verdict(onDisplayAt: display) == .allowed(FilterInEffect(restarted)))
+    let applies = Counter()
+    _ = await flow.surveyed(startedAt: at(1), plan: restarted, displays: [1]) { _ in
+        applies.add()
+        return true
+    }
+    #expect(applies.value == 0)
+}
+
 @Test func theLedgerLogsAtMostOnceASecondWithCountsOnly() {
     let lines = Lines()
     let ledger = FrameLedger(now: { lines.now }, write: { lines.write($0) })

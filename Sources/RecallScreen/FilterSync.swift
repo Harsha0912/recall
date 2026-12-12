@@ -52,6 +52,7 @@ struct FilterSync: Sendable {
         exclusions: ExclusionList,
         apply: @Sendable (UInt32) async -> Bool
     ) async -> Outcome {
+        let generation = gate.generation
         let behind = behind(target, displays: displays)
         guard !behind.isEmpty else {
             for display in displays { onDisplay[display] = target }
@@ -81,16 +82,17 @@ struct FilterSync: Sendable {
             if tightening { agreed = nil }
             return .failed(retryIn: delay, tightened: tightening)
         }
-        succeed(target, gate: gate, exclusions: exclusions)
+        succeed(target, gate: gate, exclusions: exclusions, generation: generation)
         return .applied(tightened: tightening)
     }
 
     private mutating func succeed(
         _ target: CaptureFilterPlan,
         gate: CaptureGate,
-        exclusions: ExclusionList
+        exclusions: ExclusionList,
+        generation: Int? = nil
     ) {
-        gate.filterApplied(target, exclusions: exclusions)
+        gate.filterApplied(target, exclusions: exclusions, generation: generation)
         agreed = target
         failures = 0
         retryAt = nil

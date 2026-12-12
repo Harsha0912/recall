@@ -240,3 +240,40 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
 
     #expect(pending.map(\.moment.text) == ["settled 3", "settled 2", "settled 1"])
 }
+
+@Test func aVectorScanReadsEveryPage() throws {
+    let (database, pending) = try databaseWithOneMoment()
+    let total = EmbeddingStore.vectorPageSize * 2 + 3
+    #expect(
+        try database.embeddings.save(
+            Array(repeating: [1, 0], count: total),
+            for: pending,
+            model: model
+        )
+    )
+
+    var chunks: [Int] = []
+    try database.embeddings.forEachMomentVector(model: model, filter: VectorFilter()) {
+        chunks.append($0.chunk)
+    }
+    #expect(chunks == Array(0..<total))
+}
+
+@Test func aWriteFromAnotherThreadFinishesWhileAVectorScanRuns() throws {
+    let (database, pending) = try databaseWithOneMoment()
+    #expect(try database.embeddings.save([[1, 0], [0, 1]], for: pending, model: model))
+
+    var writes: [DispatchTimeoutResult] = []
+    try database.embeddings.forEachMomentVector(model: model, filter: VectorFilter()) { _ in
+        guard writes.isEmpty else { return }
+        let done = DispatchSemaphore(value: 0)
+        let writer = Thread {
+            try? database.moments.insert(makeMoment("written during the scan"))
+            done.signal()
+        }
+        writer.start()
+        writes.append(done.wait(timeout: .now() + 30))
+    }
+    #expect(writes == [.success])
+    #expect(try database.moments.count() == 2)
+}

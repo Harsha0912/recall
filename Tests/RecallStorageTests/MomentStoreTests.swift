@@ -237,3 +237,12 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
     #expect(hit.moment.timestamp.timeIntervalSince1970 == 1_000)
     #expect(try store.search("begins").count == 1)
 }
+
+@Test func textAfterANulCharacterIsSavedAndSearchable() throws {
+    let store = try TempDatabase().open()
+    let moment = makeMoment("visible head\u{0}hidden tail pineapple", title: "a\u{0}b")
+    try store.insert(moment)
+
+    #expect(try store.search("pineapple").count == 1)
+    #expect(try store.search("visible").first?.moment == moment)
+}

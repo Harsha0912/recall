@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallServer
@@ -16,6 +17,7 @@ import Testing
 
 @Test(arguments: [
     "/v1/search?q=budget", "/v1/timeline", "/v1/transcript", "/v1/digest?date=2026-11-28",
+    "/v1/searches", "/v1/activity",
 ])
 func everyOtherEndpointNeedsTheToken(path: String) async throws {
     let test = try await TestServer.start()
@@ -69,6 +71,7 @@ func everyOtherEndpointNeedsTheToken(path: String) async throws {
     ("/v1/timeline?since=2h&until=3h", "since must be before until"),
     ("/v1/digest?date=../../etc", "date must look like"),
     ("/v1/digest", "date is required"),
+    ("/v1/digest?date=2026-02-30", "date must be a real day"),
 ])
 func badInputIsA400WithAClearMessage(path: String, expectedText: String) async throws {
     let test = try await TestServer.start()
@@ -81,7 +84,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(message.contains(expectedText), "\(message)")
 }
 
-@Test func timelineMergesScreenAndSpeechInTimeOrder() async throws {
+@Test func timelineMergesScreenAndSpeechNewestFirst() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
@@ -89,7 +92,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
 
     #expect(status == 200)
     let entries = try #require(json?["entries"] as? [[String: Any]])
-    #expect(entries.compactMap { $0["kind"] as? String } == ["screen", "audio", "screen", "audio"])
+    #expect(entries.compactMap { $0["kind"] as? String } == ["audio", "screen", "audio", "screen"])
     #expect(json?["hasMore"] as? Bool == false)
 }
 
@@ -102,7 +105,44 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     let entries = try #require(json?["entries"] as? [[String: Any]])
     #expect(entries.count == 2)
     #expect(json?["hasMore"] as? Bool == true)
-    #expect(json?["nextSince"] is String)
+    let nextUntil = try #require(json?["nextUntil"] as? String)
+
+    let (_, older) = try await test.get("/v1/timeline?limit=2&until=\(nextUntil)")
+
+    let olderEntries = try #require(older?["entries"] as? [[String: Any]])
+    #expect(entries.compactMap { $0["kind"] as? String } == ["audio", "screen"])
+    #expect(olderEntries.compactMap { $0["kind"] as? String } == ["audio", "screen"])
+    #expect(older?["hasMore"] as? Bool == false)
+}
+
+@Test func timelinePagesBackToAMomentThatStartedBeforeSince() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let since = Date(timeIntervalSince1970: (test.now.timeIntervalSince1970 - 7_200).rounded())
+    for (start, text) in [(-600.0, "started before since"), (50.0, "inside")] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: since.addingTimeInterval(start),
+                appName: "Notes",
+                bundleID: "com.apple.Notes",
+                windowTitle: "Plan",
+                text: text,
+                source: .accessibility,
+                updatedAt: since.addingTimeInterval(100)
+            )
+        )
+    }
+    let range = "since=\(since.ISO8601Format())&limit=1"
+
+    let (_, json) = try await test.get(
+        "/v1/timeline?\(range)&until=\(since.addingTimeInterval(200).ISO8601Format())"
+    )
+    let nextUntil = try #require(json?["nextUntil"] as? String)
+    let (status, older) = try await test.get("/v1/timeline?\(range)&until=\(nextUntil)")
+
+    #expect(status == 200)
+    let entries = try #require(older?["entries"] as? [[String: Any]])
+    #expect(entries.compactMap { $0["text"] as? String } == ["started before since"])
 }
 
 @Test func transcriptFiltersBySpeaker() async throws {
@@ -116,7 +156,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.map { $0["text"] as? String } == ["let us talk about the budget"])
 }
 
-@Test func digestIsA404UntilTheFileExists() async throws {
+@Test func digestReadsTheFileAndOtherwiseBuildsARecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
@@ -130,9 +170,28 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     )
     let found = try await test.get("/v1/digest?date=2026-11-28")
 
-    #expect(missing.status == 404)
+    #expect(missing.status == 200)
+    let empty = missing.json?["markdown"] as? String
+    #expect(empty?.hasSuffix("Nothing was recorded on this day.") == true)
     #expect(found.status == 200)
     #expect(found.json?["markdown"] as? String == "# A quiet day")
+}
+
+@Test func theRecapListsTheDaysAppsAndWindows() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd"
+    let day = formatter.string(from: test.now.addingTimeInterval(-600))
+
+    let (status, json) = try await test.get("/v1/digest?date=\(day)")
+
+    #expect(status == 200)
+    let markdown = try #require(json?["markdown"] as? String)
+    #expect(markdown.hasPrefix("# Recap for \(day)"))
+    #expect(markdown.contains("- Notes: Groceries, "))
+    #expect(!markdown.contains("milk eggs bread"))
 }
 
 @Test func controlPausesThroughControlJSON() async throws {
@@ -178,4 +237,92 @@ func badControlBodiesAre400s(body: String) async throws {
 
     #expect(wrongMethod.status == 405)
     #expect(unknown.status == 404)
+}
+
+@Test func webSearchesListEachSearchOnceNewestFirst() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for (offset, url) in [
+        (-500.0, "https://www.google.com/search?q=Swift+actors"),
+        (-400.0, "https://www.youtube.com/results?search_query=sqlcipher"),
+        (-300.0, "https://example.com/not-a-search"),
+        (-200.0, "https://www.google.com/search?q=swift+actors&start=10"),
+    ] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: test.now.addingTimeInterval(offset),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "Results",
+                url: url,
+                text: "results",
+                source: .accessibility
+            )
+        )
+    }
+
+    let (status, json) = try await test.get("/v1/searches")
+
+    #expect(status == 200)
+    let searches = try #require(json?["searches"] as? [[String: Any]])
+    #expect(searches.compactMap { $0["query"] as? String } == ["swift actors", "sqlcipher"])
+    #expect(searches.compactMap { $0["site"] as? String } == ["www.google.com", "www.youtube.com"])
+}
+
+@Test func recentActivityListsWindowsNewestFirstWithoutText() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let (status, json) = try await test.get("/v1/activity")
+
+    #expect(status == 200)
+    let windows = try #require(json?["windows"] as? [[String: Any]])
+    #expect(windows.compactMap { $0["app"] as? String } == ["Notes", "Safari"])
+    #expect(windows.compactMap { $0["windowTitle"] as? String } == ["Groceries", "Budget sheet"])
+    #expect(windows.allSatisfy { $0["text"] == nil })
+}
+
+@Test func recentActivityIncludesAWindowThatGrewIntoTheRange() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-10_800),
+            appName: "Pages",
+            bundleID: "com.apple.Pages",
+            windowTitle: "Long essay",
+            text: "a paragraph that kept growing",
+            source: .accessibility,
+            updatedAt: test.now.addingTimeInterval(-60)
+        )
+    )
+
+    let (_, json) = try await test.get("/v1/activity")
+
+    let windows = try #require(json?["windows"] as? [[String: Any]])
+    #expect(windows.first?["windowTitle"] as? String == "Long essay")
+}
+
+@Test func webSearchesMaskSecretsTheEscapesHidFromCapture() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let url = "https://www.google.com/search?q=card+4111+1111+1111+1111"
+    let stored = Redactor().redact(url)
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-100),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Results",
+            url: stored,
+            text: "results",
+            source: .accessibility
+        )
+    )
+
+    let (_, json) = try await test.get("/v1/searches")
+
+    #expect(stored == url)
+    let searches = try #require(json?["searches"] as? [[String: Any]])
+    #expect(searches.compactMap { $0["query"] as? String } == ["card [REDACTED:card]"])
 }

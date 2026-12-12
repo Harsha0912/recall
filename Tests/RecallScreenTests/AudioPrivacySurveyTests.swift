@@ -293,7 +293,7 @@ private let offSpace = ScreenWindow(
 )
 
 private func remembered(
-    _ memory: BrowserAddressMemory,
+    _ memory: WindowRecords,
     _ window: ScreenWindow,
     read: [UInt32: String]
 ) -> AudioPrivacy {
@@ -314,14 +314,14 @@ private func remembered(
 }
 
 @Test func aRememberedAddressIsTrustedWhileTheTitleIsTheSame() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     #expect(!remembered(memory, offSpace, read: [20: "https://docs.example.com"]).browserInDoubt)
 
     #expect(!remembered(memory, offSpace, read: [:]).browserInDoubt)
 }
 
 @Test func aChangedTitleMakesARememberedWindowUnreadForGood() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     _ = remembered(memory, offSpace, read: [20: "https://docs.example.com"])
     var renamed = offSpace
     renamed.title = "Inbox"
@@ -331,7 +331,7 @@ private func remembered(
 }
 
 @Test func aPrivateTitleBeatsARememberedAddress() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     var privateWindow = offSpace
     privateWindow.title = "Docs (Incognito)"
     _ = remembered(memory, privateWindow, read: [20: "https://docs.example.com"])
@@ -342,14 +342,14 @@ private func remembered(
 }
 
 @Test func aRememberedAddressGoesThroughTheBlockedSiteCheck() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     _ = remembered(memory, offSpace, read: [20: "https://bank.example.com/home"])
 
     #expect(remembered(memory, offSpace, read: [:]).doubt == .blockedSite(app: "Google Chrome"))
 }
 
 @Test func aWindowThatLeavesTheListIsForgotten() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     _ = remembered(memory, offSpace, read: [20: "https://docs.example.com"])
     let other = ScreenWindow(windowID: 21, processID: 12, title: "Mail", frame: normalFrame)
     _ = remembered(memory, other, read: [21: "https://mail.example.com"])
@@ -359,13 +359,13 @@ private func remembered(
 }
 
 @Test func aWindowNeverReadStaysUnread() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
 
     #expect(remembered(memory, offSpace, read: [:]).doubt == .unreadWindow(app: "Google Chrome"))
 }
 
 @Test func anEmptyTitleIsNotEnoughToTrustARememberedAddress() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     var untitled = offSpace
     untitled.title = ""
     _ = remembered(memory, untitled, read: [20: "https://docs.example.com"])
@@ -374,7 +374,7 @@ private func remembered(
 }
 
 @Test func anOnScreenWindowThatCannotBeReadIsNotTrustedFromMemory() {
-    let memory = BrowserAddressMemory()
+    let memory = WindowRecords()
     var onScreen = offSpace
     onScreen.isOnScreen = true
     _ = remembered(memory, onScreen, read: [20: "https://docs.example.com"])

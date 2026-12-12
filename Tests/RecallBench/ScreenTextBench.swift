@@ -60,6 +60,19 @@ struct FakeNode: AccessibilityNode {
         counter.lists += 1
         return kids
     }
+    var urlRead: AttributeRead {
+        counter.reads += 1
+        return address.map { AttributeRead.value($0) } ?? .missing
+    }
+    var documentRead: AttributeRead {
+        counter.reads += 1
+        return .missing
+    }
+    var childrenRead: [FakeNode]? {
+        counter.reads += 1
+        counter.lists += 1
+        return kids
+    }
 
     static func tree(nodes: Int, counter: ReadCounter) -> FakeNode {
         var random = SeededRandom(state: 11)

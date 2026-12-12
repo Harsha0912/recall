@@ -38,12 +38,13 @@ struct ScriptSandbox {
         _ script: String,
         _ arguments: [String],
         keychainService: String? = testKeychainService,
+        dataDirectory: String? = nil,
         inTerminal: Bool = false
     ) async throws -> (status: Int32, output: String) {
         var environment = [
             "HOME": home.path,
             "PATH": "\(fakeTools.path):/usr/bin:/bin:/usr/sbin:/sbin",
-            "RECALL_DATA_DIR": dataDir.path,
+            "RECALL_DATA_DIR": dataDirectory ?? dataDir.path,
             "FAKE_CALL_LOG": callLog.path,
         ]
         environment["RECALL_KEYCHAIN_SERVICE"] = keychainService
@@ -80,14 +81,20 @@ struct ScriptSandbox {
     func uninstall(
         _ extra: [String] = [],
         keychainService: String? = testKeychainService,
+        dataDirectory: String? = nil,
         inTerminal: Bool = false
     ) async throws -> (status: Int32, output: String) {
         try await run(
             "uninstall.sh",
             ["--prefix", prefix.path, "--bin-dir", binDir.path] + extra,
             keychainService: keychainService,
+            dataDirectory: dataDirectory,
             inTerminal: inTerminal
         )
+    }
+
+    func addFakeTool(_ name: String, _ text: String) throws {
+        try writeExecutable(fakeTools.appendingPathComponent(name), text)
     }
 
     func calls() -> [String] {

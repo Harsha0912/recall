@@ -1,0 +1,58 @@
+import Foundation
+
+public enum WebSearch {
+    struct Site: Sendable {
+        let host: String
+        let path: String
+        let parameter: String
+    }
+
+    static let sites = [
+        Site(host: "google.com", path: "/search", parameter: "q"),
+        Site(host: "bing.com", path: "/search", parameter: "q"),
+        Site(host: "duckduckgo.com", path: "/", parameter: "q"),
+        Site(host: "search.brave.com", path: "/search", parameter: "q"),
+        Site(host: "kagi.com", path: "/search", parameter: "q"),
+        Site(host: "ecosia.org", path: "/search", parameter: "q"),
+        Site(host: "search.yahoo.com", path: "/search", parameter: "p"),
+        Site(host: "perplexity.ai", path: "/search", parameter: "q"),
+        Site(host: "youtube.com", path: "/results", parameter: "search_query"),
+        Site(host: "github.com", path: "/search", parameter: "q"),
+        Site(host: "stackoverflow.com", path: "/search", parameter: "q"),
+        Site(host: "wikipedia.org", path: "/w/index.php", parameter: "search"),
+    ]
+
+    public static func query(in url: String) -> String? {
+        let escaped = url.replacing(/%(?![0-9A-Fa-f]{2})/, with: "%25")
+        guard let components = URLComponents(string: escaped) else { return nil }
+        guard let site = matchingSite(for: components) else { return nil }
+        let items = components.percentEncodedQueryItems ?? []
+        guard let raw = items.first(where: { $0.name == site.parameter })?.value else {
+            return nil
+        }
+        let spaced = raw.replacingOccurrences(of: "+", with: " ")
+        let decoded = spaced.removingPercentEncoding ?? spaced
+        let words = decoded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return words.isEmpty ? nil : words
+    }
+
+    private static func matchingSite(for components: URLComponents) -> Site? {
+        guard let typed = components.host?.lowercased() else { return nil }
+        let host = isGoogle(typed) ? "google.com" : typed
+        let path = components.path.isEmpty ? "/" : components.path
+        return sites.first { site in
+            (host == site.host || host.hasSuffix("." + site.host)) && path == site.path
+        }
+    }
+
+    private static func isGoogle(_ host: String) -> Bool {
+        let labels = host.split(separator: ".")
+        guard let index = labels.lastIndex(of: "google") else { return false }
+        let ending = labels.count - index - 1
+        guard let last = labels.last, ["com", "cat"].contains(last) || last.count == 2 else {
+            return false
+        }
+        if ending == 1 { return true }
+        return ending == 2 && (labels[index + 1] == "co" || labels[index + 1] == "com")
+    }
+}

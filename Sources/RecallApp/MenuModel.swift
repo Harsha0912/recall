@@ -6,6 +6,16 @@ enum MenuModel {
 
     static func entries(for state: MenuState) -> [MenuEntry] {
         var entries = header(state)
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Open search…",
+                    action: .openSearchPage,
+                    isEnabled: state.isDatabaseOpen
+                )
+            )
+        )
+        entries.append(button("Connect to Claude…", .connectClaude))
         entries.append(.separator)
         entries += switches(state)
         entries.append(.separator)
@@ -80,6 +90,15 @@ enum MenuModel {
                     title: "Visual record (off means text only)",
                     action: .control(.toggleVisualRecord),
                     isChecked: state.control.visualRecordEnabled
+                )
+            )
+        )
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Local server (search page)",
+                    action: .toggleLocalServer,
+                    isChecked: state.isServerEnabled
                 )
             )
         )

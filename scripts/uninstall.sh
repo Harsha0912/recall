@@ -59,9 +59,24 @@ run() {
     fi
 }
 
+holds_home() {
+    local folder home
+    folder="$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P)" || return 1
+    home="$(CDPATH='' cd -- "$HOME" && pwd -P)"
+    [[ "$folder" == "/" || "$home/" == "$folder/"* ]]
+}
+
 dest="$prefix/Recall.app"
 link="$bin_dir/recall"
-data_dir="${RECALL_DATA_DIR:-$HOME/Recall}"
+custom_data_dir="${RECALL_DATA_DIR:-}"
+if [[ -z "${custom_data_dir//[[:space:]]/}" ]]; then
+    custom_data_dir=""
+    data_dir="$HOME/Recall"
+elif [[ "$custom_data_dir" == \~ || "$custom_data_dir" == \~/* ]]; then
+    data_dir="$HOME${custom_data_dir#\~}"
+else
+    data_dir="$custom_data_dir"
+fi
 service="${RECALL_KEYCHAIN_SERVICE:-$DEFAULT_SERVICE}"
 
 if [[ -d "$dest" ]]; then
@@ -72,6 +87,11 @@ if [[ -d "$dest" ]]; then
             quit_app "$dest"
         fi
     fi
+
+    for pid in $(app_pids "$dest" recall); do
+        echo "==> Stopping recall (pid $pid), started by an assistant or \`recall server\`"
+        run kill -TERM "$pid" 2>/dev/null || true
+    done
 
     echo "==> Turning off Start at login"
     if ! run "$dest/Contents/MacOS/recall" login-item disable; then
@@ -102,10 +122,16 @@ if [[ "$data_choice" == "ask" ]]; then
     fi
 fi
 
+if [[ "$data_choice" == "delete" ]] && holds_home "$data_dir"; then
+    echo "error: $data_dir holds your home folder, so it was not deleted." >&2
+    echo "       Set RECALL_DATA_DIR to Recall's own folder and run this again." >&2
+    exit 1
+fi
+
 if [[ "$data_choice" == "delete" ]]; then
     echo "==> Deleting $data_dir"
     run rm -rf "$data_dir"
-    if [[ -n "${RECALL_DATA_DIR:-}" && -z "${RECALL_KEYCHAIN_SERVICE:-}" ]]; then
+    if [[ -n "$custom_data_dir" && -z "${RECALL_KEYCHAIN_SERVICE:-}" ]]; then
         echo "    Keeping the Keychain keys: RECALL_DATA_DIR is set, and the keys"
         echo "    also unlock ~/Recall. Set RECALL_KEYCHAIN_SERVICE to delete them."
     else

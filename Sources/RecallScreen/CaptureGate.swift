@@ -6,6 +6,7 @@ final class CaptureGate: @unchecked Sendable {
     private let lock = NSLock()
     private var plan: CaptureFilterPlan?
     private var isUpdating = false
+    private var resets = 0
     private var exclusions: ExclusionList
     private let listWindows: @Sendable () -> [OnScreenWindow]
 
@@ -21,16 +22,33 @@ final class CaptureGate: @unchecked Sendable {
         lock.withLock { isUpdating = true }
     }
 
-    func filterApplied(_ plan: CaptureFilterPlan, exclusions: ExclusionList) {
+    var generation: Int { lock.withLock { resets } }
+
+    func filterApplied(
+        _ plan: CaptureFilterPlan,
+        exclusions: ExclusionList,
+        generation: Int? = nil
+    ) {
         lock.withLock {
+            guard generation == nil || generation == resets else { return }
             self.plan = plan
             self.exclusions = exclusions
             isUpdating = false
         }
     }
 
+    func frontWindow() -> FrontWindowStamp {
+        FrontWindowStamp(
+            FrontWindowJudge.frontWindow(
+                in: listWindows(),
+                ownProcessID: ProcessInfo.processInfo.processIdentifier
+            )
+        )
+    }
+
     func reset() {
         lock.withLock {
+            resets += 1
             plan = nil
             isUpdating = false
         }
@@ -60,6 +78,10 @@ final class CaptureGate: @unchecked Sendable {
                 guard plan.clearedBrowserWindows[window.windowID] == window.title else {
                     return .unjudgedWindow
                 }
+            } else if plan.titleCheckedProcessIDs.contains(window.processID), window.isNormal,
+                plan.clearedWindows[window.windowID] != window.title
+            {
+                return .unjudgedWindow
             } else if exclusions.exclusionReason(
                 bundleID: "",
                 windowTitle: window.title,
@@ -78,6 +100,12 @@ struct OnScreenWindow: Equatable, Sendable {
     var title: String
     var frame: CGRect
     var layer = 0
+
+    var isNormal: Bool {
+        (0...ScreenWindow.floatingLayer).contains(layer)
+            && frame.width >= ScreenWindow.normalMinimumSide
+            && frame.height >= ScreenWindow.normalMinimumSide
+    }
 
     @Sendable static func all() -> [OnScreenWindow] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]

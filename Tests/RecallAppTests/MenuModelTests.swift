@@ -57,6 +57,21 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
 }
 
+@Test func theMenuOpensTheSearchPage() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    #expect(search?.action == .openSearchPage)
+    #expect(search?.isEnabled == true)
+}
+
+@Test func withoutAnOpenDatabaseTheSearchItemIsOff() {
+    var state = MenuState()
+    state.openFailure = "recall.db was deleted or replaced while Recall was running"
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    #expect(search?.isEnabled == false)
+}
+
 @Test func whilePausedTheMenuOffersResumeOnly() {
     var state = MenuState()
     state.control.paused = true
@@ -74,13 +89,24 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(all.first { $0.action == .control(.toggleVisualRecord) }?.isChecked == false)
 }
 
+@Test func theLocalServerSwitchShowsWhetherTheServerIsOn() {
+    var state = MenuState()
+    let off = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleLocalServer }
+    #expect(off?.title == "Local server (search page)")
+    #expect(off?.isChecked == false)
+    #expect(off?.isEnabled == true)
+    state.isServerEnabled = true
+    let on = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleLocalServer }
+    #expect(on?.isChecked == true)
+}
+
 @Test func deleteWaitsForTheDatabaseAndAFailureOffersRetry() {
     var state = MenuState()
     state.openFailure = "wrong key"
     let entries = MenuModel.entries(for: state)
     #expect(infoLines(entries).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 3)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 4)
 }
 
 @Test func sourceLinesAppearAsGreyText() {
@@ -134,4 +160,36 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 
     state.isDatabaseOpen = true
     #expect(state.stateLine == "Starting…")
+}
+
+@Test func theMenuOffersToConnectClaude() {
+    let connect = buttons(MenuModel.entries(for: MenuState())).first {
+        $0.title == "Connect to Claude…"
+    }
+    #expect(connect?.action == .connectClaude)
+}
+
+@Test func theClaudeCommandUsesTheRecallInsideTheApp() {
+    let setup = ClaudeSetup(
+        recall: URL(fileURLWithPath: "/Users/a b/Applications/Recall.app/Contents/MacOS/recall"),
+        dataDirectory: RecallConfig.defaultDataDirectory
+    )
+    #expect(
+        setup.command
+            == "claude mcp add --scope user recall -- "
+            + "'/Users/a b/Applications/Recall.app/Contents/MacOS/recall' mcp"
+    )
+}
+
+@Test func theClaudeCommandPassesAnOtherDataFolder() {
+    let setup = ClaudeSetup(
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        dataDirectory: URL(fileURLWithPath: "/Volumes/it's mine/Recall")
+    )
+    #expect(
+        setup.command
+            == "claude mcp add --scope user recall "
+            + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
+            + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
+    )
 }

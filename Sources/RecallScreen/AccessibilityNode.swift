@@ -8,10 +8,14 @@ public protocol AccessibilityNode {
     var document: String? { get }
     var placeholder: String? { get }
     var children: [Self] { get }
+    var urlRead: AttributeRead { get }
+    var documentRead: AttributeRead { get }
+    var childrenRead: [Self]? { get }
+    func isSecureTextField(role: String?) -> Bool
 }
 
 extension AccessibilityNode {
-    func isSecureTextField(role: String?) -> Bool {
+    public func isSecureTextField(role: String?) -> Bool {
         role == AccessibilityRole.secureTextField || subrole == AccessibilityRole.secureTextField
     }
 }

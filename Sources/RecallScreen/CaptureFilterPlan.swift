@@ -7,6 +7,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var browserProcessIDs: Set<Int32> = []
     public var clearedBrowserWindows: [UInt32: String] = [:]
     public var leftOutProcessIDs: Set<Int32> = []
+    public var titleCheckedProcessIDs: Set<Int32> = []
+    public var clearedWindows: [UInt32: String] = [:]
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -37,6 +39,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             included[app.processID] = app
             if app.isBrowser {
                 plan.browserProcessIDs.insert(app.processID)
+            } else if titleReads.trusted {
+                plan.titleCheckedProcessIDs.insert(app.processID)
             }
         }
         var doubts = Set<AudioDoubt>()
@@ -49,9 +53,14 @@ public struct CaptureFilterPlan: Equatable, Sendable {
                     exclusions: exclusions,
                     titleReads: titleReads
                 )
-                if case .leftOut(let doubt) = read {
+                switch read {
+                case .leftOut(let doubt):
                     plan.exceptedWindowIDs.insert(window.windowID)
                     if let doubt { doubts.insert(doubt) }
+                case .cleared:
+                    if titleReads.trusted, window.isNormalOnScreen {
+                        plan.clearedWindows[window.windowID] = window.title
+                    }
                 }
                 continue
             }
@@ -90,9 +99,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         if titleReads.isPrivate(window, exclusions: exclusions) {
             return .leftOut(.privateWindow(app: app.displayName))
         }
-        if app.kind == .embedsChromium, titleReads.trusted,
-            titleReads.unread.contains(window.windowID)
-        {
+        if titleReads.trusted, titleReads.unread.contains(window.windowID) {
             return .leftOut(.unreadWindow(app: app.displayName))
         }
         return .cleared

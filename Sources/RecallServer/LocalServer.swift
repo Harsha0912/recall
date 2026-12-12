@@ -5,10 +5,12 @@ import RecallStorage
 
 public actor LocalServer: CaptureSource {
     public nonisolated let name = "Local server"
+    public private(set) var isEnabled: Bool
 
     private let settings: ServerSettings
     private let server: HTTPServer
-    private var status = "off. Turn it on with \"server\": {\"enabled\": true} in config.json"
+    private static let offStatus = "off. Turn it on in the Recall menu"
+    private var status = LocalServer.offStatus
 
     public init(
         context: CaptureContext,
@@ -16,6 +18,7 @@ public actor LocalServer: CaptureSource {
         searcher: (any SearchProviding)? = nil
     ) {
         settings = context.config.server
+        isEnabled = settings.isEnabled
         let queries = RecallQueries(
             database: context.database,
             searcher: searcher ?? ServiceSearch(database: context.database, engine: nil),
@@ -31,16 +34,38 @@ public actor LocalServer: CaptureSource {
     }
 
     public func start() async throws {
-        guard settings.isEnabled else { return }
+        guard isEnabled else { return }
         let port = try await server.start(port: UInt16(settings.resolvedPort))
         status = "listening on \(RecallServer.bindAddress):\(port)"
     }
 
     public func stop() async {
         server.stop()
-        if settings.isEnabled {
+        await server.clearFrameCache()
+        if isEnabled {
             status = "stopped"
         }
+    }
+
+    public func setEnabled(_ enabled: Bool) async throws {
+        guard enabled != isEnabled else { return }
+        if enabled {
+            isEnabled = true
+            do {
+                try await start()
+            } catch {
+                status = "could not start: \(error)"
+                throw error
+            }
+        } else {
+            await stop()
+            isEnabled = false
+            status = Self.offStatus
+        }
+    }
+
+    public func clearFrameCache() async {
+        await server.clearFrameCache()
     }
 
     public func apply(_ state: RecordingState) async {}

@@ -7,10 +7,4 @@ enum ServerJSON {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return encoder
     }
-
-    static var prettyEncoder: JSONEncoder {
-        let encoder = encoder
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
-        return encoder
-    }
 }

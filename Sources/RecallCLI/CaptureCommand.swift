@@ -37,35 +37,18 @@ struct CaptureCommand: ParsableCommand {
         let pipeline = try CapturePipeline.live(config: config)
 
         guard let interval else {
-            print(describe(try pipeline.captureOnce()))
+            print(try pipeline.captureOnce().logLine)
             return
         }
         print("Capturing every \(interval) s into \(config.dataDirectory.path). Control-C stops.")
         while true {
             do {
-                print(describe(try pipeline.captureOnce()))
+                print(try pipeline.captureOnce().logLine)
             } catch {
                 FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
             }
             fflush(stdout)
             RunLoop.main.run(until: Date().addingTimeInterval(interval))
-        }
-    }
-
-    private func describe(_ outcome: CaptureOutcome) -> String {
-        switch outcome {
-        case .saved(let moment):
-            let size = "\(moment.text.count) characters"
-            return "saved: \(moment.appName) | \(moment.windowTitle) (\(size))"
-        case .updated(let moment):
-            let size = "\(moment.text.count) characters"
-            return "updated: \(moment.appName) | \(moment.windowTitle) (\(size))"
-        case .excluded(let reason):
-            return "skipped: \(reason)"
-        case .unchanged:
-            return "unchanged"
-        case .nothingOnScreen:
-            return "nothing to read"
         }
     }
 }

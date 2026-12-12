@@ -42,7 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboardingIfNeeded() {
-        let opened = OnboardingWindow.shared(for: dataDirectory).showIfNeeded()
+        let window = OnboardingWindow.shared(for: dataDirectory)
+        window.onConnectClaude = { [weak self] in self?.showClaudeSetup() }
+        let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
         }
@@ -68,13 +70,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)
+                controller.update { $0.isServerEnabled = config.server.isEnabled }
                 let upgrade = DatabaseUpgrade(progress: { [weak self] step in
                     Task { @MainActor in self?.controller.update { $0.upgrade = step } }
                 })
-                let context = try await Task.detached {
+                var context = try await Task.detached {
                     try CaptureContext.live(config: config, upgrade: upgrade)
                 }
                 .value
+                context.config.server.enabled = controller.state.isServerEnabled
                 let live = try makeSources(context: context)
                 self.context = context
                 sources = live
