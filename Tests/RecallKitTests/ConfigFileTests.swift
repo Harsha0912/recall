@@ -107,8 +107,8 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     #expect(lines.contains { $0.hasPrefix("Visual record: on, scale 0.5") })
     #expect(
         lines.contains(
-            "Storage:       budget 20.0 GB; when full, the oldest video goes first, then the "
-                + "oldest audio, and text is kept"
+            "Storage:       budget 20.0 GB, lower when the disk is short of space; when full, "
+                + "the oldest video goes first, then the oldest audio, and text is kept"
         )
     )
 }

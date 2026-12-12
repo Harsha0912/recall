@@ -29,7 +29,8 @@ private func config(from json: String) throws -> RecallConfig {
                 videoDays: 7,
                 audioDays: 30,
                 textDays: 90,
-                budgetBytes: 20_000_000_000
+                budgetBytes: 20_000_000_000,
+                fitsFreeSpace: true
             )
     )
     let heavy = VisualRecordPolicy.resolve(config: config, hardware: .heavy)
@@ -66,7 +67,8 @@ private func config(from json: String) throws -> RecallConfig {
                 videoDays: 3,
                 audioDays: 10,
                 textDays: 90,
-                budgetBytes: 20_000_000_000
+                budgetBytes: 20_000_000_000,
+                fitsFreeSpace: true
             )
     )
 }
