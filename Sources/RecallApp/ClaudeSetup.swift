@@ -5,6 +5,13 @@ struct ClaudeSetup: Equatable {
     var recall: URL
     var dataDirectory: URL
 
+    static func forThisApp(dataDirectory: URL) -> ClaudeSetup {
+        ClaudeSetup(
+            recall: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall"),
+            dataDirectory: dataDirectory
+        )
+    }
+
     var command: String {
         var parts = ["claude mcp add --scope user recall"]
         if let folder = customFolder {

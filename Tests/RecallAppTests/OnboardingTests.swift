@@ -107,3 +107,24 @@ private struct StubLoginItemService: LoginItemService {
     model.refresh()
     #expect(model.missing == [.screenRecording])
 }
+
+@MainActor
+@Test func theWelcomeWindowSaysWhenTheMenuBarIconIsNotShowing() {
+    var shown: Bool? = false
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: StubLoginItemService()),
+        check: { Permissions.current() },
+        ask: { _ in },
+        openSettings: { _ in },
+        menuBarItemShown: { shown }
+    )
+
+    #expect(model.menuBarIconHidden)
+    shown = true
+    model.refresh()
+    #expect(!model.menuBarIconHidden)
+    shown = nil
+    model.refresh()
+    #expect(!model.menuBarIconHidden)
+    #expect(MenuBarHint.welcomeLine.contains("behind « in the menu bar"))
+}

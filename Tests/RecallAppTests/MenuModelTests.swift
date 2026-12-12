@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -53,7 +54,11 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let pause = buttons(entries).first { $0.action == .control(.pause) }
     #expect(pause?.shortcut?.symbols == "⌃⌥⌘R")
     let deletes = buttons(submenu("Delete recent", in: entries) ?? [])
-    #expect(deletes.map(\.title) == ["Last 5 minutes…", "Last 15 minutes…", "Last 60 minutes…"])
+    #expect(
+        deletes.map(\.title) == [
+            "Last 5 minutes…", "Last 15 minutes…", "Last 60 minutes…", "Last day…",
+        ]
+    )
     #expect(deletes.map(\.action) == MenuModel.deleteChoices.map { .deleteLast(minutes: $0) })
     #expect(deletes.allSatisfy { $0.isEnabled })
     #expect(
@@ -76,9 +81,11 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 @Test func theMenuOpensTheSearchPage() {
     var state = MenuState()
     state.isDatabaseOpen = true
+    state.searchHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+F")
     let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
     #expect(search?.action == .openSearchPage)
     #expect(search?.isEnabled == true)
+    #expect(search?.shortcut?.symbols == "⌃⌥⌘F")
 }
 
 @Test func withoutAnOpenDatabaseTheSearchItemIsOff() {
@@ -122,7 +129,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(infoLines(entries).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 4)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 5)
 }
 
 @Test func sourceLinesAppearAsGreyText() {
@@ -172,6 +179,17 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(next.action == .requestPermissions)
 }
 
+@Test func whileTheDatabaseUpgradesTheMenuSaysHowFarItIs() {
+    var state = MenuState()
+    state.upgrade = UpgradeProgress(toVersion: 6, done: 420, total: 1_000)
+
+    #expect(state.stateLine == "Upgrading the database: 420 of 1000 moments (42%)")
+    #expect(state.appStatus.message == "Upgrading the database: 420 of 1000 moments (42%)")
+
+    state.isDatabaseOpen = true
+    #expect(state.stateLine == "Starting…")
+}
+
 @Test func theMenuOffersToConnectClaude() {
     let connect = buttons(MenuModel.entries(for: MenuState())).first {
         $0.title == "Connect to Claude…"
@@ -202,4 +220,15 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
             + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
+}
+
+@Test func theMenuSaysWhetherPrivateWindowsAreRecorded() {
+    var state = MenuState()
+    #expect(!infoLines(MenuModel.entries(for: state)).contains { $0.hasPrefix("Private windows") })
+
+    state.recordsPrivateWindows = false
+    #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows: left out"))
+
+    state.recordsPrivateWindows = true
+    #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows: recorded"))
 }

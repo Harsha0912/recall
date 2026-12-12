@@ -54,24 +54,54 @@ public struct Redactor: Sendable {
 
     private func apply(_ rule: RedactionRule, to text: String) -> String {
         let original = text as NSString
-        let matches = rule.pattern.matches(
-            in: text,
-            range: NSRange(location: 0, length: original.length)
-        )
-        let output = NSMutableString(string: original)
-        for match in matches.reversed() {
+        let bridged = original as String
+        var secrets: [NSRange] = []
+        var start = 0
+        while start <= original.length,
+            let match = rule.pattern.firstMatch(
+                in: bridged,
+                options: [.withTransparentBounds, .withoutAnchoringBounds],
+                range: NSRange(location: start, length: original.length - start)
+            )
+        {
             let range = match.range(at: rule.secretGroup)
-            guard range.location != NSNotFound else { continue }
+            let found = range.location != NSNotFound
+            let next =
+                found && rule.secretGroup > 0
+                ? max(range.location, NSMaxRange(range) - Self.overlapWindow)
+                : NSMaxRange(match.range)
+            start = max(next, match.range.location + 1)
+            guard found else { continue }
             let candidate = original.substring(with: range)
-            for part in rule.secretParts(candidate).reversed() {
+            for part in rule.secretParts(candidate) {
                 let inCandidate = NSRange(part, in: candidate)
-                let inText = NSRange(
-                    location: range.location + inCandidate.location,
-                    length: inCandidate.length
+                secrets.append(
+                    NSRange(
+                        location: range.location + inCandidate.location,
+                        length: inCandidate.length
+                    )
                 )
-                output.replaceCharacters(in: inText, with: rule.mask)
             }
         }
+        let output = NSMutableString(string: text)
+        for secret in Self.merged(secrets).reversed() {
+            output.replaceCharacters(in: secret, with: rule.mask)
+        }
         return output as String
+    }
+
+    private static let overlapWindow = 1_024
+
+    private static func merged(_ ranges: [NSRange]) -> [NSRange] {
+        var result: [NSRange] = []
+        for range in ranges.sorted(by: { $0.location < $1.location }) {
+            if let last = result.last, range.location < NSMaxRange(last) {
+                result[result.count - 1].length =
+                    max(NSMaxRange(last), NSMaxRange(range)) - last.location
+            } else {
+                result.append(range)
+            }
+        }
+        return result
     }
 }

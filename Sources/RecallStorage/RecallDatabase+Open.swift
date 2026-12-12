@@ -5,7 +5,8 @@ extension RecallDatabase {
 
     public static func open(
         in directory: URL,
-        keyStore: KeyStore
+        keyStore: KeyStore,
+        upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> RecallDatabase {
         let fileManager = FileManager.default
         try fileManager.createDirectory(
@@ -23,7 +24,11 @@ extension RecallDatabase {
                 attributes: [.posixPermissions: 0o600]
             )
         }
-        let database = try RecallDatabase(databaseURL: databaseURL, keyStore: keyStore)
+        let database = try RecallDatabase(
+            databaseURL: databaseURL,
+            keyStore: keyStore,
+            upgrade: upgrade
+        )
         for suffix in ["", "-wal", "-shm"] {
             let path = databaseURL.path + suffix
             if fileManager.fileExists(atPath: path) {
@@ -35,12 +40,13 @@ extension RecallDatabase {
 
     public static func openExisting(
         in directory: URL,
-        keyStore: KeyStore
+        keyStore: KeyStore,
+        upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> RecallDatabase? {
         let databaseURL = directory.appendingPathComponent(fileName)
         guard FileManager.default.fileExists(atPath: databaseURL.path) else {
             return nil
         }
-        return try open(in: directory, keyStore: keyStore)
+        return try open(in: directory, keyStore: keyStore, upgrade: upgrade)
     }
 }

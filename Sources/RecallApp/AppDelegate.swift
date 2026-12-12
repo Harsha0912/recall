@@ -30,11 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isRetentionRunning = false
     var todayReadAt: Date?
     private var controlObservation: RecordingObservation?
+    private var requests = AppRequestInbox(alreadyThere: nil)
+    private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
+        statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
@@ -49,7 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showOnboardingIfNeeded() {
         let window = OnboardingWindow.shared(for: dataDirectory)
-        window.onConnectClaude = { [weak self] in self?.showClaudeSetup() }
+        window.onOpenSearch = { [weak self] in self?.openSearchPage() }
+        window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
+        window.latestSeen = { [weak self] in await self?.latestSeen() }
+        window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
         let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
@@ -76,7 +82,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)
-                controller.update { $0.isServerEnabled = config.server.isEnabled }
+                controller.update {
+                    $0.isServerEnabled = config.server.isEnabled
+                    $0.recordsPrivateWindows = config.exclusions.recordsPrivateWindows
+                }
                 var context = try await openContext(config: config)
                 context.config.server.enabled = controller.state.isServerEnabled
                 let live = try makeSources(context: context)
@@ -97,6 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openContext(config: RecallConfig) async throws -> CaptureContext {
+        let upgrade = DatabaseUpgrade(progress: { [weak self] step in
+            Task { @MainActor in self?.controller.update { $0.upgrade = step } }
+        })
         let retry = StartupRetry()
         let context = try await retry.run(
             onRetry: { [weak self] attempt, delay, error in
@@ -107,7 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             { interactive in
                 try await Task.detached {
-                    try CaptureContext.live(config: config, interactive: interactive)
+                    try CaptureContext.live(
+                        config: config,
+                        interactive: interactive,
+                        upgrade: upgrade
+                    )
                 }.value
             }
         )
@@ -157,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func watchControlFile() {
+        requests = AppRequestInbox(alreadyThere: controller.control.currentOrPaused().request)
         controlObservation = controller.control.observe { [weak self] state in
             Task { @MainActor in
                 self?.logger.log(
@@ -164,9 +181,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 self?.controller.controlChanged(state)
                 self?.followSimulation(state)
+                self?.followRequest(state)
                 self?.refreshSourceLines()
             }
         }
+    }
+
+    private func followRequest(_ state: RecordingState) {
+        guard let request = requests.take(state.request, now: Date()) else { return }
+        logger.log("request from the recall command: \(request.kind.rawValue, privacy: .public)")
+        switch request.kind {
+        case .serverOn: setLocalServer(enabled: true)
+        case .serverOff: setLocalServer(enabled: false)
+        case .quit: NSApp.terminate(nil)
+        }
+    }
+
+    func noteMenuBarItem() {
+        statusItem.watchWhetherShown()
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let shown = menuBarWatch.saw(shown: statusItem.isShown, at: now) else { return }
+        logger.log("menu bar icon \(shown ? "is showing" : "is not showing")")
+        controller.update { $0.menuBarItemShown = shown }
     }
 
     private func startHousekeeping() {
