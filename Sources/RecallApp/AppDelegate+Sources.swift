@@ -10,16 +10,22 @@ extension AppDelegate {
             config: context.config,
             store: context.database.moments
         )
+        let gate = awayGate
+        let isAway: @Sendable () -> Bool = { gate.isAway }
         let screenText = ScreenTextSource(
             pipeline: pipeline,
             interval: context.config.captureInterval,
+            isAway: isAway,
             onReport: { [weak self] report in
                 Task { @MainActor in self?.handle(report) }
             }
         )
-        let recorders = LiveSources.standard(context: context, screenText: screenText).map {
-            AwayAwareSource(wrapping: $0, gate: awayGate) as any CaptureSource
-        }
+        let recorders = LiveSources.standard(
+            context: context,
+            screenText: screenText,
+            isAway: isAway,
+            audioAway: gate.audioCheck
+        ).map { AwayAwareSource(wrapping: $0, gate: gate) as any CaptureSource }
         let meaning = MeaningSetup(tier: context.tier)
         let engine = meaning.engine()
         let search = ServiceSearch(
@@ -30,10 +36,13 @@ extension AppDelegate {
         )
         let unwrapped: [any CaptureSource] = [
             LocalServer(context: context, control: controller.control, searcher: search),
-            EmbeddingIndexer(
-                database: context.database,
-                engine: engine,
-                unavailableReason: meaning.unavailableReason
+            AwayStoppingSource(
+                wrapping: EmbeddingIndexer(
+                    database: context.database,
+                    engine: engine,
+                    unavailableReason: meaning.unavailableReason
+                ),
+                gate: gate
             ),
         ]
         return LiveSources(sources: recorders + unwrapped) { [weak self] request in

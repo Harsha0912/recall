@@ -35,8 +35,10 @@ extension CapturePipeline {
 }
 
 extension CaptureContext {
-    public static func live(config: RecallConfig) throws -> CaptureContext {
-        let keyStore = KeychainKeyStore()
+    public static func live(config: RecallConfig, interactive: Bool = true) throws
+        -> CaptureContext
+    {
+        let keyStore = KeychainKeyStore(allowsInteraction: interactive)
         let database = try RecallDatabase.open(in: config.dataDirectory, keyStore: keyStore)
         let mediaFiles = LazyMediaFiles(dataDirectory: config.dataDirectory, keyStore: keyStore)
         let sweep = MediaSweep(
