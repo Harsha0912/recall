@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallCore
 import RecallKit
 import RecallScreen
 import RecallStorage
@@ -16,13 +17,39 @@ struct StatusCommand: ParsableCommand {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
 
+        if let upgrade = DatabaseUpgrade.running(in: directory) {
+            print("Database:      \(upgrade.line). Recall starts recording when it finishes.")
+            for line in AppStatusLines.lines(in: directory) {
+                print(line)
+            }
+            return
+        }
         var purgePending = false
-        if let database = try RecallDatabase.openExisting(in: directory) {
+        let database = try RecallDatabase.openExisting(in: directory, upgrade: .printing)
+        if let database {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")
             purgePending = database.hasPendingPurge
         } else {
             print("Moments saved: none. No recordings yet.")
+        }
+        let policy = RetentionPolicy.resolve(
+            config: try ConfigFile.load(dataDirectory: directory),
+            hardware: HardwareTier.current()
+        )
+        let usage = try StorageUsage.measure(dataDirectory: directory, database: database)
+        let plan = try database.flatMap { database in
+            try policy.budgetBytes.map { budget in
+                try StorageBudget(
+                    database: database,
+                    mediaFolder: MediaFolder(dataDirectory: directory),
+                    budget: budget,
+                    deletesOldText: policy.deletesOldTextWhenFull
+                ).plan(now: Date(), sizes: usage.sizes)
+            }
+        }
+        for line in usage.lines(budget: policy.budgetBytes, plan: plan) {
+            print(line)
         }
         for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
             print(line)
@@ -35,7 +62,14 @@ struct StatusCommand: ParsableCommand {
             print("Switches:      \(error)")
         }
 
-        for line in AppStatusLines.lines(in: directory) {
+        let configured = try? ConfigFile.load(dataDirectory: directory).exclusions
+        if let configured {
+            print(PrivateWindowsLine.text(configured: configured.recordsPrivateWindows))
+        }
+        for line in AppStatusLines.lines(
+            in: directory,
+            configuredPrivateWindows: configured?.recordsPrivateWindows
+        ) {
             print(line)
         }
 

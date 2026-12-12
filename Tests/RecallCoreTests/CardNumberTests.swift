@@ -40,6 +40,8 @@ private let cardsWithShortLastGroup: [(input: String, expected: String)] = [
     ("4242      4242      " + "4242      4242      1", "[REDACTED:card]      1"),
     ("4242      4242      " + "4242      4242 1", "[REDACTED:card] 1"),
     ("5508      1126      " + "7555      7242 - 7", "[REDACTED:card] - 7"),
+    ("4242      4242      " + "4242      4242      123", "[REDACTED:card]      123"),
+    ("4242      4242      " + "4242      4241      8", "[REDACTED:card]"),
 ]
 
 @Test(arguments: cardsWithShortLastGroup)

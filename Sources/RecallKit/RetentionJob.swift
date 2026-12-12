@@ -46,12 +46,38 @@ public struct RetentionJob: Sendable {
                 frames: framesBefore - (try database.video.frameCount())
             )
         }
-        if !dryRun {
-            _ = try? database.purgeDeletedContent(textDeleted: false)
-            deleteFiles(of: &report)
-            sweepLeftovers(into: &report)
+        let directory = mediaFolder.dataDirectory
+        report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
+        if dryRun {
+            report.budget = storageBudget?.dryRun(
+                now: now,
+                leaving: (report.videoSegments, report.audioSegments)
+            )
+            return report
         }
+        _ = try? database.purgeDeletedContent(textDeleted: false)
+        deleteFiles(of: &report)
+        sweepLeftovers(into: &report)
+        for name in report.backups {
+            do {
+                try DatabaseUpgrade.removeBackup(named: name, in: directory)
+            } catch {
+                report.fileErrors.append("\(name): \(error)")
+            }
+        }
+        report.budget = storageBudget?.enforce(now: now)
         return report
+    }
+
+    private var storageBudget: StorageBudget? {
+        policy.budgetBytes.map { budget in
+            StorageBudget(
+                database: database,
+                mediaFolder: mediaFolder,
+                budget: budget,
+                deletesOldText: policy.deletesOldTextWhenFull
+            )
+        }
     }
 
     static func deletionEnd(cutoff: Date, spans: [(start: Date, end: Date)]) -> Date {
