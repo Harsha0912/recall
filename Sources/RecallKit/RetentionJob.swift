@@ -23,28 +23,40 @@ public struct RetentionJob: Sendable {
     public func run(now: Date = Date(), dryRun: Bool = false) throws -> RetentionReport {
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
+        let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
         var report = try database.inTransaction {
             let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
             let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
             let video = try database.video.segments(from: .distantPast, to: videoCutoff)
                 .filter { $0.endedAt < videoCutoff }
             if dryRun {
-                return RetentionReport(
+                var report = RetentionReport(
                     policy: policy,
                     dryRun: true,
                     audioSegments: audio.filter { $0.startedAt < audioEnd },
                     videoSegments: video
                 )
+                if let textCutoff {
+                    let rows = try database.recentRows(since: textCutoff)
+                    report.textRecords = rows.allTextRows - rows.textRows
+                }
+                return report
             }
             let framesBefore = try database.video.frameCount()
             let deletedVideo = try database.video.deleteSegments(endedBefore: videoCutoff)
-            return RetentionReport(
+            var report = RetentionReport(
                 policy: policy,
                 dryRun: false,
                 audioSegments: try database.audioSegments.delete(from: .distantPast, to: audioEnd),
                 videoSegments: deletedVideo,
                 frames: framesBefore - (try database.video.frameCount())
             )
+            if let textCutoff {
+                report.textRecords =
+                    try database.moments.delete(from: .distantPast, to: textCutoff)
+                    + database.transcripts.delete(from: .distantPast, to: textCutoff)
+            }
+            return report
         }
         let directory = mediaFolder.dataDirectory
         report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
@@ -55,7 +67,10 @@ public struct RetentionJob: Sendable {
             )
             return report
         }
-        _ = try? database.purgeDeletedContent(textDeleted: false)
+        let purged = (try? database.purgeDeletedContent(textDeleted: report.textRecords > 0))
+        if report.textRecords > 0, purged != true {
+            database.markPurgePending()
+        }
         deleteFiles(of: &report)
         sweepLeftovers(into: &report)
         for name in report.backups {

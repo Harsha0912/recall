@@ -68,11 +68,11 @@ private struct RetentionFixture {
         return segment
     }
 
-    func job(videoDays: Int = 14, audioDays: Int = 30) -> RetentionJob {
+    func job(videoDays: Int = 14, audioDays: Int = 30, textDays: Int? = nil) -> RetentionJob {
         RetentionJob(
             database: database,
             mediaFolder: MediaFolder(dataDirectory: folder),
-            policy: RetentionPolicy(videoDays: videoDays, audioDays: audioDays)
+            policy: RetentionPolicy(videoDays: videoDays, audioDays: audioDays, textDays: textDays)
         )
     }
 
@@ -207,4 +207,39 @@ private struct RetentionFixture {
 
     #expect(!fixture.exists(path))
     #expect(report.sweptFiles == 1)
+}
+
+@Test func textOlderThanTheTextDaysIsDeletedAndNewerTextIsKept() throws {
+    let fixture = try RetentionFixture()
+    for (days, title) in [(91.0, "Old"), (89.0, "New")] {
+        try fixture.database.moments.insert(
+            Moment(
+                timestamp: fixture.daysAgo(days),
+                appName: "Notes",
+                bundleID: "com.apple.Notes",
+                windowTitle: title,
+                text: "a note",
+                source: .accessibility
+            )
+        )
+    }
+    try fixture.database.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: fixture.daysAgo(95),
+            endedAt: fixture.daysAgo(94.99),
+            text: "an old sentence"
+        )
+    )
+
+    let dryRun = try fixture.job(textDays: 90).run(now: fixture.now, dryRun: true)
+    #expect(dryRun.textRecords == 2)
+    #expect(try fixture.database.moments.count() == 2)
+
+    let report = try fixture.job(textDays: 90).run(now: fixture.now)
+
+    #expect(report.textRecords == 2)
+    #expect(try fixture.database.moments.search("note").map(\.moment.windowTitle) == ["New"])
+    #expect(try fixture.database.transcripts.count() == 0)
+    #expect(report.summary.contains("Deleted 2 text records older than 90 days."))
 }

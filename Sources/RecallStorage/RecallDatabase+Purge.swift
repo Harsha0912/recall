@@ -27,7 +27,7 @@ extension RecallDatabase {
         FileManager.default.fileExists(atPath: purgeMarker.path)
     }
 
-    func markPurgePending() {
+    public func markPurgePending() {
         FileManager.default.createFile(
             atPath: purgeMarker.path,
             contents: Data(),

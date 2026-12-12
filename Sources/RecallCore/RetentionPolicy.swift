@@ -19,11 +19,14 @@ public struct RetentionPolicy: Equatable, Sendable {
         self.deletesOldTextWhenFull = deletesOldTextWhenFull
     }
 
+    public static let defaultTextDays = 90
+
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> RetentionPolicy {
         let defaults = TierDefaults.forTier(config.transcriptionTier.resolved(for: hardware))
         return RetentionPolicy(
             videoDays: config.visualRecord.retentionDays ?? defaults.videoRetentionDays,
             audioDays: config.audio.retentionDays ?? defaults.audioRetentionDays,
+            textDays: config.storage.textRetentionDays ?? defaultTextDays,
             budgetBytes: Int64(
                 (config.storage.budgetGB ?? defaults.storageBudgetGB) * 1_000_000_000
             ),
