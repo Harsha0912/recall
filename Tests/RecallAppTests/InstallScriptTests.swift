@@ -96,7 +96,7 @@ func scriptsPassShellcheck() async throws {
     #expect(try await sandbox.install().status == 0)
     let digests = sandbox.dataDir.appendingPathComponent("digests")
     try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
-    try Data("# Digest".utf8).write(to: digests.appendingPathComponent("2026-12-11.md"))
+    try Data("# Digest".utf8).write(to: digests.appendingPathComponent("2026-12-11.md.enc"))
 
     #expect(try await sandbox.uninstall(["--delete-data"]).status == 0)
     #expect(!sandbox.exists(sandbox.dataDir))

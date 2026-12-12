@@ -276,13 +276,7 @@ private func toolText(_ reply: [String: Any]) -> String {
 @Test func theStandupPromptIsListedAndUsesTheDaysRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let digests = test.folder.appendingPathComponent("digests")
-    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
-    try "# A quiet day".write(
-        to: digests.appendingPathComponent("2026-11-28.md"),
-        atomically: true,
-        encoding: .utf8
-    )
+    try test.digests.write("# A quiet day", day: "2026-11-28")
     let server = MCPServer(queries: test.queries)
 
     let initialize = try await call(server, #"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#)
