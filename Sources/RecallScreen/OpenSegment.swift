@@ -21,8 +21,9 @@ final class OpenSegment: @unchecked Sendable {
     var isCancelled: Bool { lock.withLock { cancelRequested } }
 
     func accepts(_ frame: ScreenFrame, maxDuration: TimeInterval) -> Bool {
-        frame.width == encoder.width && frame.height == encoder.height
-            && frame.capturedAt.timeIntervalSince(startedAt) < maxDuration
+        let offset = frame.capturedAt.timeIntervalSince(startedAt)
+        return frame.width == encoder.width && frame.height == encoder.height
+            && offset >= 0 && offset < maxDuration
     }
 
     @discardableResult
