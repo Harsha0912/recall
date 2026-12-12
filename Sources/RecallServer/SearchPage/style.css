@@ -166,7 +166,7 @@ button:disabled {
 main {
   display: grid;
   gap: 1.5rem;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (min-width: 960px) {
@@ -272,9 +272,15 @@ mark {
 }
 
 .url {
-  margin: -0.35rem 0.75rem 0;
-  padding-bottom: 0.6rem;
+  margin: 0;
+  padding: 0 0.75rem 0.6rem;
   font-size: 0.85rem;
+}
+
+.url a {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
