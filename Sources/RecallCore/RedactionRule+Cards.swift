@@ -5,7 +5,7 @@ extension RedactionRule {
         name: "Payment card number",
         label: "card",
         regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*"#
-            + #"(?:[\s .\-]{1,3}[0-9]{1,2})?(?![0-9])"#,
+            + #"(?:[\s .\-]{1,8}[0-9]{1,2})?(?![0-9])"#,
         secretParts: CardNumberFinder.cardRanges
     )
 }
@@ -73,7 +73,7 @@ enum CardNumberFinder {
     }
 
     private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
-        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 3
+        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 4
         return groups.count - (hasShortLastGroup ? 2 : 1)
     }
 
