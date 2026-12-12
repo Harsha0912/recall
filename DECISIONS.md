@@ -1924,3 +1924,7 @@ A search often found the same window many times: each capture of a page that cha
 The candidate lists were already 3 times the limit, so the user still gets up to `limit` results when some are dropped.
 
 There is no cap on results per window. A window whose title never changes (Terminal's "zsh", a Slack channel, Mail's "Inbox") holds many unrelated texts, and a cap would hide them with no sign that anything was left out.
+
+## 2026-12-12: The menu says what Recall saw today
+
+"42,318 moments saved" grew forever and told a person nothing about whether Recall was useful today. The menu now says "Today: 6 apps, 14 web searches" instead: proof that it is working, in words that match what Claude can ask about. It counts distinct apps with a moment saved since midnight with one `count(DISTINCT app_name)` query over the timestamp index, and distinct web searches with the same rule `/v1/searches` uses, from at most 5,000 page addresses. Housekeeping reads it off the main thread at most once a minute, and the menu only redraws when the numbers change, so it costs two small queries a minute and writes nothing. Until the first read, the menu shows the moment count as before; a failed read keeps the last line, and losing the database clears it. No time-spent figure: Recall stores when a window was first and last seen, not how long it was in front, so any number of hours would be made up.
