@@ -12,7 +12,7 @@ Milestones 1 and 2 are merged. A menu bar app records screen text, audio and a v
 
 Recall records four things while it is not paused:
 
-- **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
+- **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed. When a window gives almost no text to Accessibility, Recall reads its text by OCR from the visual record's frames instead, on the Mac, under the same privacy rules and masking.
 - **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
 - **System audio**, what your Mac plays, only while call mode is on (`recall call-mode on`). That is the other side of a call. The two streams are saved separately and never mixed.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or untick "Visual record" in the menu.
@@ -682,7 +682,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - The redactor works on text. It catches common secrets (cards, API keys, private keys, passwords, tokens in URLs) but not every format, and it masks a little too much sometimes, such as a word after "password is".
 - A secret visible on screen in an app that is not excluded ends up in the video. Text redaction cannot scrub pixels. Blurring text that Vision reads and the redactor flags cost 77 ms per frame in fast mode and 324 ms in accurate mode, which we did not adopt (DECISIONS.md). Add the app to `excludedBundleIDs`, or pause first.
 - When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
-- No OCR yet. Apps that do not expose their text to Accessibility are saved with only their window title. The visual record still has their pixels.
+- OCR reads only what the visual record kept. With the visual record off or paused, apps that do not expose their text to Accessibility are saved with only their window title. OCR text comes a few seconds after Accessibility text would, because frames wait in the visual record's hold first. A window is read at most once every 5 seconds. Vision can misread characters, so a secret it misreads may slip past the masking, and a search for a word it misread will not find it. `recall status` shows how many OCR reads happened under "Screen text".
 - The 5-minute video file in progress lives in memory, never on disk, so a crash loses up to 5 minutes of video.
 - A display plugged in after recording started is recorded only after the next pause and resume, or a restart.
 - `recall delete` cannot be sure the app dropped what it holds in memory if the app does not answer within 3 seconds. "Delete recent history" says what to do then.
