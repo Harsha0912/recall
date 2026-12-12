@@ -8,16 +8,18 @@ final class FakeKeychain: @unchecked Sendable {
     var addedLabels: [String] = []
     var beforeAdd: () -> Void = {}
     var addStatus: OSStatus?
+    var queries: [NSDictionary] = []
     private let lock = NSRecursiveLock()
 
-    func store() -> KeychainKeyStore {
+    func store(allowsInteraction: Bool = true) -> KeychainKeyStore {
         KeychainKeyStore(
             service: "fake",
             calls: KeychainCalls(
                 copyMatching: { query, result in self.copyMatching(query, result) },
                 add: { item in self.add(item) },
                 delete: { query in self.delete(query) }
-            )
+            ),
+            allowsInteraction: allowsInteraction
         )
     }
 
@@ -30,6 +32,7 @@ final class FakeKeychain: @unchecked Sendable {
         _ result: UnsafeMutablePointer<CFTypeRef?>?
     ) -> OSStatus {
         lock.withLock {
+            queries.append(query as NSDictionary)
             guard let data = items[account(query)] else { return errSecItemNotFound }
             result?.pointee = data as CFData
             return errSecSuccess
