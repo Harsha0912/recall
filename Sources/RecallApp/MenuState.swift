@@ -36,6 +36,7 @@ struct MenuState: Equatable {
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
     var digestFailed = false
+    var claudeLine: String?
 
     var phase: Phase {
         if let openFailure {

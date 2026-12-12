@@ -153,6 +153,11 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
         if let storage {
             try Self.check(storage.budgetGB, in: SettingLimits.storageBudgetGB, "storage.budgetGB")
+            try Self.check(
+                storage.textRetentionDays,
+                in: SettingLimits.retentionDays,
+                "storage.textRetentionDays"
+            )
             result.storage = storage
         }
         if let server {

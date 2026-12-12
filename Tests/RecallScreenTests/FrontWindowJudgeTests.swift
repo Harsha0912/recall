@@ -133,3 +133,18 @@ private func judge(_ windows: [OnScreenWindow], arrived: FrontWindowStamp) -> Fr
     #expect(judge([editorWindow], arrived: noWindow)?.reason == .frontWindowChanged)
     #expect(judge([], arrived: noWindow) == nil)
 }
+
+@Test func aFrontWindowFromAnAppWithNoBundleIDStopsFrames() {
+    let stranger = OnScreenWindow(
+        windowID: 701,
+        processID: 70,
+        title: "Bank login",
+        frame: CGRect(x: 0, y: 0, width: 900, height: 600)
+    )
+    #expect(
+        judge([stranger, editorWindow], filter: nil)
+            == FrontWindowBlock(reason: .unidentifiedApp, app: nil)
+    )
+    let leavingOutStranger = FilterInEffect(includedProcessIDs: [60], exceptedWindowIDs: [])
+    #expect(judge([stranger, editorWindow], filter: leavingOutStranger) == nil)
+}

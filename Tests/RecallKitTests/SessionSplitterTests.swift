@@ -121,3 +121,15 @@ func splitsMomentsIntoSessions(_ testCase: SessionSplitCase) {
 
     #expect(sessions.map(\.name) == ["budget plan review"])
 }
+
+@Test func aSessionNameLeavesOutTheBrowserAndProfile() {
+    let input = moments(
+        from: 0,
+        to: 5 * minute,
+        every: minute,
+        app: "Google Chrome",
+        title: "Budget plan - Google Chrome - anjali"
+    )
+
+    #expect(SessionSplitter.split(input).map(\.name) == ["budget plan"])
+}

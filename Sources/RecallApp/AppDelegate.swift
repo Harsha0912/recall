@@ -39,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
+        statusItem.claudeLine = { [dataDirectory] in
+            (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?.line
+        }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted

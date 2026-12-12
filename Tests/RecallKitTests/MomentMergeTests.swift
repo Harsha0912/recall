@@ -69,14 +69,44 @@ import Testing
     ])
 
     try pipeline.captureOnce()
-    let second = try pipeline.captureOnce()
+    try pipeline.captureOnce()
 
-    guard case .saved = second else {
-        Issue.record("expected a new moment, got \(second)")
+    #expect(try store.count() == 1)
+    #expect(try store.search("Hi").first?.moment.text == "History of Rome\nHi")
+}
+
+@Test func aScrollingChatStaysOneMomentAndKeepsEveryLine() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("ask alpha\nreply alpha\nask bravo", at: 0),
+        makeSnapshot("reply alpha\nask bravo\nreply bravo", at: 10),
+        makeSnapshot("ask bravo\nreply bravo\nask charlie", at: 20),
+    ])
+
+    try pipeline.captureOnce()
+    try pipeline.captureOnce()
+    let third = try pipeline.captureOnce()
+
+    guard case .updated(let moment) = third else {
+        Issue.record("expected an update, got \(third)")
         return
     }
+    #expect(try store.count() == 1)
+    #expect(
+        moment.text == "ask bravo\nreply bravo\nask charlie\nreply alpha\nask alpha"
+    )
+    #expect(try store.search("alpha charlie").count == 1)
+}
+
+@Test func aMostlyNewScreenInTheSameWindowStartsANewMoment() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("one\ntwo\nthree", at: 0),
+        makeSnapshot("three\nfour\nfive\nsix", at: 2),
+    ])
+
+    try pipeline.captureOnce()
+    try pipeline.captureOnce()
+
     #expect(try store.count() == 2)
-    #expect(try store.search("Hi").count == 1)
 }
 
 @Test func lineThatScrolledAwayIsNotTakenForANewLineBelow() throws {
@@ -86,12 +116,10 @@ import Testing
     ])
 
     try pipeline.captureOnce()
-    let second = try pipeline.captureOnce()
+    try pipeline.captureOnce()
 
-    guard case .saved = second else {
-        Issue.record("expected a new moment, got \(second)")
-        return
-    }
-    #expect(try store.count() == 2)
-    #expect(try store.search("Hi").count == 1)
+    #expect(try store.count() == 1)
+    #expect(
+        try store.search("Hi").first?.moment.text == "History of Rome\nHistory of Greece\nHi"
+    )
 }

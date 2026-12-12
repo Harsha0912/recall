@@ -13,14 +13,21 @@ struct StatusCommand: ParsableCommand {
 
     @OptionGroup var data: DataOptions
 
-    @Flag(help: "Show only which assistant last connected to `recall mcp` and when it asked.")
+    @Flag(help: "Show which assistant connected to `recall mcp` and what it asked for today.")
     var claude = false
+
+    @Flag(help: "Show bytes per database table and row counts. No saved text is shown.")
+    var tables = false
 
     func run() throws {
         let directory = data.directory
         print("Data folder:   \(directory.path)")
         if claude {
-            print(ClaudeStatusLine.text(for: try ClaudeStatusFile.read(in: directory)))
+            let status = try ClaudeStatusFile.read(in: directory)
+            print(ClaudeStatusLine.text(for: status))
+            for line in ClaudeStatusLine.receiptLines(for: status, now: Date()) {
+                print(line)
+            }
             return
         }
 
@@ -33,6 +40,12 @@ struct StatusCommand: ParsableCommand {
         }
         var purgePending = false
         let database = try RecallDatabase.openExisting(in: directory, upgrade: .printing)
+        if tables {
+            for line in try database?.tableLines() ?? ["No recordings yet."] {
+                print(line)
+            }
+            return
+        }
         if let database {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")
@@ -45,8 +58,12 @@ struct StatusCommand: ParsableCommand {
             hardware: HardwareTier.current()
         )
         let usage = try StorageUsage.measure(dataDirectory: directory, database: database)
+        let budget = policy.budget(
+            used: usage.sizes.total,
+            free: DatabaseUpgrade.availableBytes(in: directory)
+        )
         let plan = try database.flatMap { database in
-            try policy.budgetBytes.map { budget in
+            try budget.map { budget in
                 try StorageBudget(
                     database: database,
                     mediaFolder: MediaFolder(dataDirectory: directory),
@@ -55,7 +72,7 @@ struct StatusCommand: ParsableCommand {
                 ).plan(now: Date(), sizes: usage.sizes)
             }
         }
-        for line in usage.lines(budget: policy.budgetBytes, plan: plan) {
+        for line in usage.lines(budget: budget, plan: plan) {
             print(line)
         }
         for line in StorageNotes.lines(in: directory, purgePending: purgePending) {

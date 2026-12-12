@@ -1,10 +1,17 @@
 import Foundation
 import RecallCore
+import RecallKit
 import RecallStorage
 
 extension RecallQueries {
     static let currentMinutes = 30
     static let currentByteLimit = 2_048
+    static let sessionHours = 4
+    static let sessionLimit = 3
+    static let readingDays = 3
+    static let readingLimit = 3
+    static let readingSearchLimit = 500
+    static let readingLabelBytes = 60
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
@@ -13,20 +20,66 @@ extension RecallQueries {
 
     public func currentContext(minutes: Int, until: Date = Date()) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
+        let sessionStart = until.addingTimeInterval(TimeInterval(-3_600 * Self.sessionHours))
+        let readingStart = until.addingTimeInterval(TimeInterval(-86_400 * Self.readingDays))
+        let recentSearches = try searches(
+            from: readingStart,
+            to: until,
+            limit: Self.readingSearchLimit,
+            repeats: true
+        )
+        var sessions = SessionSplitter.split(
+            try database.moments.moments(from: sessionStart, to: until, withText: false)
+        )
+        var lastActiveDay: Date?
+        if sessions.isEmpty {
+            (sessions, lastActiveDay) = try lastActiveDaySessions(before: sessionStart)
+        }
         return Self.currentContext(
             minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
             searches: try searches(from: since, to: until, limit: 20),
+            sessions: sessions,
+            lastActiveDay: lastActiveDay,
+            reading: ReadingRanker.rank(
+                recentSearches.map { (query: $0.query, date: $0.searchedAt) },
+                now: until,
+                limit: Self.readingLimit
+            ),
             timeZone: .current
         )
+    }
+
+    private func lastActiveDaySessions(before end: Date) throws -> ([WorkSession], Date?) {
+        guard
+            let newest = try database.moments.moments(
+                from: .distantPast,
+                to: end,
+                limit: 1,
+                newestFirst: true,
+                withText: false
+            ).first
+        else {
+            return ([], nil)
+        }
+        let day = Calendar.current.startOfDay(for: newest.timestamp)
+        let moments = try database.moments.moments(from: day, to: end, withText: false)
+        return (SessionSplitter.split(moments), day)
     }
 
     static func currentContext(
         minutes: Int,
         visits: [WindowVisit],
         searches: [WebSearchList.Search],
+        sessions: [WorkSession] = [],
+        lastActiveDay: Date? = nil,
+        reading: [ReadingCluster] = [],
         timeZone: TimeZone
     ) -> String {
+        let clock = DayRecap.clockFormatter(timeZone)
+        let sessionNote =
+            sessionLines(sessions, lastActiveDay: lastActiveDay, clock: clock, timeZone: timeZone)
+            + readingLines(reading, timeZone: timeZone)
         let pages = visits.filter { visit in
             !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
                 && !isResultsPage(visit, of: searches)
@@ -47,12 +100,14 @@ extension RecallQueries {
             first.at != second.at ? first.at > second.at : first.line < second.line
         }
         guard !entries.isEmpty else {
-            return "Nothing was recorded in the last \(minutes) minutes."
+            return (sessionNote + ["Nothing was recorded in the last \(minutes) minutes."])
+                .joined(separator: "\n")
         }
-        let clock = DayRecap.clockFormatter(timeZone)
         let header =
-            "Last \(minutes) minutes, newest first, times in \(timeZone.identifier), "
-            + "no screen text:"
+            (sessionNote + [
+                "Last \(minutes) minutes, newest first, times in \(timeZone.identifier), "
+                    + "no screen text:"
+            ]).joined(separator: "\n")
         let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
         var shown = all
         while !shown.isEmpty,
@@ -61,6 +116,56 @@ extension RecallQueries {
             shown.removeLast()
         }
         return note(header, shown, leftOut: all.count - shown.count)
+    }
+
+    static func sessionLines(
+        _ sessions: [WorkSession],
+        lastActiveDay: Date? = nil,
+        clock: DateFormatter,
+        timeZone: TimeZone
+    ) -> [String] {
+        let newest = sessions.suffix(sessionLimit).reversed()
+        guard !newest.isEmpty else { return [] }
+        let lines = newest.map { session in
+            "\(clock.string(from: session.start)) to \(clock.string(from: session.end)): "
+                + DayRecap.oneLine(session.name)
+        }
+        let span =
+            lastActiveDay.map {
+                "on \(dayFormatter(timeZone).string(from: $0)), the last day with activity"
+            } ?? "in the last \(sessionHours) hours"
+        let header = "Work sessions \(span), newest first, times in \(timeZone.identifier):"
+        return [header] + lines
+    }
+
+    static func readingLines(_ clusters: [ReadingCluster], timeZone: TimeZone) -> [String] {
+        guard !clusters.isEmpty else { return [] }
+        let day = dayFormatter(timeZone)
+        let lines = clusters.map { cluster in
+            let times = cluster.count == 1 ? "1 search" : "\(cluster.count) searches"
+            return "- \(shortLabel(cluster.label)): \(times), last "
+                + day.string(from: cluster.lastSearched)
+        }
+        return ["Researching in the last \(readingDays) days, top topics first:"] + lines
+    }
+
+    static func shortLabel(_ label: String) -> String {
+        var short = String.UnicodeScalarView()
+        for scalar in DayRecap.oneLine(label).unicodeScalars {
+            guard String(short).utf8.count + scalar.utf8.count <= readingLabelBytes else {
+                return String(short) + "…"
+            }
+            short.append(scalar)
+        }
+        return String(short)
+    }
+
+    private static func dayFormatter(_ timeZone: TimeZone) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "EEE MMM d"
+        return formatter
     }
 
     private static func note(_ header: String, _ lines: [String], leftOut: Int) -> String {

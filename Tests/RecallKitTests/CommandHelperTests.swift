@@ -38,6 +38,7 @@ private var utcCalendar: Calendar {
     #expect(SinceParser.date(from: "30m", now: now) == now.addingTimeInterval(-1_800))
     #expect(SinceParser.date(from: "2h", now: now) == now.addingTimeInterval(-7_200))
     #expect(SinceParser.date(from: "3d", now: now) == now.addingTimeInterval(-259_200))
+    #expect(SinceParser.date(from: "3d ago", now: now) == now.addingTimeInterval(-259_200))
 }
 
 @Test func sinceParserReadsDayNamesAndDates() {

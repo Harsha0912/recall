@@ -37,7 +37,8 @@ struct MCPTools: Sendable {
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
-            case "get_recent_activity": return try Self.result(queries.recentActivity(parameters))
+            case "get_recent_activity":
+                return try Self.textResult(queries.recentActivityNote(parameters))
             case "get_current_context":
                 return try Self.textResult(queries.currentContext(parameters))
             default: return try Self.result(queries.digest(parameters))
@@ -133,7 +134,7 @@ struct MCPTools: Sendable {
             "get_digest",
             "A short summary of one day: the written digest when there is one, otherwise "
                 + "a recap of that day's apps, windows and searches, without screen text.",
-            properties: ["date": text("The day, like 2026-11-28.")],
+            properties: ["date": text("The day, like 2026-11-28, today or yesterday.")],
             required: ["date"]
         ),
         tool(
@@ -149,8 +150,9 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_recent_activity",
-            "The apps, windows and web pages the user had in front, most recent first, "
-                + "one entry per window with first and last seen, and no screen text. "
+            "A plain-text list of the apps, windows and web pages the user had in front, "
+                + "most recent first, one line per window with first and last seen, "
+                + "and no screen text. "
                 + "Defaults to the last 2 hours. Use it to look further back than "
                 + "get_current_context, then search or read the timeline for detail.",
             properties: [
@@ -161,7 +163,9 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_current_context",
-            "Call this first. A short plain-text note, at most 1 KB, of the apps, windows, "
+            "Call this first. A short plain-text note, at most 2 KB: the last 3 work sessions "
+                + "of the past 4 hours (or of the last day with activity), the top 3 topics "
+                + "the user searched for in the last 3 days, then the apps, windows, "
                 + "web pages and web searches of the last 30 minutes, newest first, "
                 + "without screen text. Takes no arguments.",
             properties: [:]

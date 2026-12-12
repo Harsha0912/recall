@@ -19,7 +19,7 @@ private func config(from json: String) throws -> RecallConfig {
     #expect(!TierDefaults.light.relabelsSpeakers)
 }
 
-@Test func noSettingsGiveTheTierDefaultsAndTextForever() {
+@Test func noSettingsGiveTheTierDefaultsAndTextFor90Days() {
     let config = RecallConfig()
 
     let light = RetentionPolicy.resolve(config: config, hardware: .light)
@@ -28,8 +28,9 @@ private func config(from json: String) throws -> RecallConfig {
             == RetentionPolicy(
                 videoDays: 7,
                 audioDays: 30,
-                textDays: nil,
-                budgetBytes: 20_000_000_000
+                textDays: 90,
+                budgetBytes: 20_000_000_000,
+                fitsFreeSpace: true
             )
     )
     let heavy = VisualRecordPolicy.resolve(config: config, hardware: .heavy)
@@ -61,7 +62,14 @@ private func config(from json: String) throws -> RecallConfig {
     )
     let retention = RetentionPolicy.resolve(config: config, hardware: .light)
     #expect(
-        retention == RetentionPolicy(videoDays: 3, audioDays: 10, budgetBytes: 20_000_000_000)
+        retention
+            == RetentionPolicy(
+                videoDays: 3,
+                audioDays: 10,
+                textDays: 90,
+                budgetBytes: 20_000_000_000,
+                fitsFreeSpace: true
+            )
     )
 }
 

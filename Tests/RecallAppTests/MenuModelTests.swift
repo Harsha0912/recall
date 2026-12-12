@@ -197,6 +197,19 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(connect?.action == .connectClaude)
 }
 
+@Test func theClaudeReceiptShowsUnderConnectToClaude() {
+    var state = MenuState()
+    #expect(!infoLines(MenuModel.entries(for: state)).contains { $0.hasPrefix("Claude asked") })
+    state.claudeLine = "Claude asked 4 times today, about 1.2k tokens"
+    let entries = MenuModel.entries(for: state)
+    let connect = entries.firstIndex {
+        if case .button(let button) = $0 { return button.action == .connectClaude }
+        return false
+    }
+    let line = entries.firstIndex(of: .info("Claude asked 4 times today, about 1.2k tokens"))
+    #expect(line == connect.map { $0 + 1 })
+}
+
 @Test func theClaudeCommandUsesTheRecallInsideTheApp() {
     let setup = ClaudeSetup(
         recall: URL(fileURLWithPath: "/Users/a b/Applications/Recall.app/Contents/MacOS/recall"),

@@ -90,6 +90,8 @@ private let cardsNextToOtherNumbers: [(input: String, expected: String)] = [
     ("415-555-0005\n" + "5555\n5555\n" + "5555\n4444", "415-555-0005\n[REDACTED:card]"),
     ("4242 4242 " + "4242 4242 002", "[REDACTED:card]"),
     ("Pay 424\n" + "2424242424242 now", "Pay [REDACTED:card] now"),
+    ("4242      4242      " + "4242      4242      1234", "[REDACTED:card]      1234"),
+    ("4242      4242      " + "4242      4242\n1234", "[REDACTED:card]\n1234"),
 ]
 
 @Test(arguments: cardsNextToOtherNumbers)

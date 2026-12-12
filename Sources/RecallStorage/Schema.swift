@@ -47,6 +47,7 @@ enum Schema {
         embeddingTables,
         embeddingQueue,
         sharedText,
+        secureDelete,
     ]
 
     static var latestVersion: Int { migrations.count }

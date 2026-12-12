@@ -16,7 +16,8 @@ public enum ConfigSummary {
                 + (defaults.relabelsSpeakers ? "yes" : "no (live names only)"),
             "Visual record: \(visual.enabled ? "on" : "off"), scale \(visual.resolutionScale), "
                 + "up to \(visual.maxFramesPerSecond) frames/s, kept \(retention.videoDays) days",
-            "Audio:         kept \(retention.audioDays) days. Text is kept forever.",
+            "Audio:         kept \(retention.audioDays) days. Text is kept "
+                + (retention.textDays.map { "\($0) days." } ?? "forever."),
             "Storage:       " + storageLine(retention),
             "Server:        " + serverLine(config.server),
             "Hot keys:      " + hotKeyLine(config.hotKeys),
@@ -25,7 +26,8 @@ public enum ConfigSummary {
 
     private static func storageLine(_ retention: RetentionPolicy) -> String {
         guard let budget = retention.budgetBytes else { return "no budget" }
-        return "budget \(Bytes.text(budget)); when full, the oldest video goes first, then "
+        let fit = retention.fitsFreeSpace ? ", lower when the disk is short of space" : ""
+        return "budget \(Bytes.text(budget))\(fit); when full, the oldest video goes first, then "
             + "the oldest audio, "
             + (retention.deletesOldTextWhenFull ? "then the oldest text" : "and text is kept")
     }

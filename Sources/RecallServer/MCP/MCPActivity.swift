@@ -14,17 +14,22 @@ public final class MCPActivity: @unchecked Sendable {
 
     func connected(client: String?) {
         let name = ClaudeStatus.clientName(client)
-        save { $0 = ClaudeStatus(client: name, connectedAt: now()) }
+        save { $0 = ClaudeStatus(client: name, connectedAt: now(), receipt: savedReceipt()) }
     }
 
-    func calledTool() {
+    func calledTool(_ tool: String, bytes: Int) {
         let time = now()
         save { status in
             if status == nil {
                 status = ClaudeStatus(client: ClaudeStatus.unknownClient, connectedAt: time)
             }
-            status?.lastCallAt = time
+            status?.receipt = savedReceipt()
+            status?.record(tool: tool, bytes: bytes, at: time)
         }
+    }
+
+    private func savedReceipt() -> CallReceipt? {
+        (try? ClaudeStatusFile.read(in: dataDirectory))?.receipt
     }
 
     private func save(_ change: (inout ClaudeStatus?) -> Void) {

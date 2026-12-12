@@ -14,21 +14,37 @@ private func config(from json: String) throws -> RecallConfig {
     #expect(heavy.budgetBytes == 50_000_000_000)
     #expect(light.budgetBytes == 20_000_000_000)
     #expect(!heavy.deletesOldTextWhenFull)
+    #expect(heavy.textDays == 90 && light.textDays == 90)
+}
+
+@Test func withoutABudgetSettingTheBudgetShrinksToAQuarterOfTheRoomRecallHas() {
+    let policy = RetentionPolicy.resolve(config: RecallConfig(), hardware: .light)
+
+    #expect(policy.budget(used: 3_000_000_000, free: 15_000_000_000) == 4_500_000_000)
+    #expect(policy.budget(used: 10_000_000_000, free: 500_000_000_000) == 20_000_000_000)
+    #expect(policy.budget(used: 0, free: 400_000_000) == 1_000_000_000)
+    #expect(policy.budget(used: 3_000_000_000, free: nil) == 20_000_000_000)
 }
 
 @Test func theStorageSettingsSetTheBudgetAndTheTextRule() throws {
     let config = try config(
-        from: #"{"storage": {"budgetGB": 2.5, "deleteOldTextWhenFull": true}}"#
+        from: """
+            {"storage": {"budgetGB": 2.5, "deleteOldTextWhenFull": true,
+                         "textRetentionDays": 365}}
+            """
     )
 
     let policy = RetentionPolicy.resolve(config: config, hardware: .heavy)
     #expect(policy.budgetBytes == 2_500_000_000)
+    #expect(policy.budget(used: 0, free: 1_000_000_000) == 2_500_000_000)
     #expect(policy.deletesOldTextWhenFull)
+    #expect(policy.textDays == 365)
 }
 
 @Test(arguments: [
     (#"{"storage": {"budget": 3}}"#, "Unknown keys: storage.budget"),
     (#"{"storage": {"budgetGB": 0}}"#, "storage.budgetGB is 0"),
+    (#"{"storage": {"textRetentionDays": 0}}"#, "storage.textRetentionDays is 0"),
 ])
 func badStorageSettingsAreClearErrors(json: String, expectedText: String) {
     do {

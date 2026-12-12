@@ -2311,3 +2311,55 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: Transcript output is cleaned like search output
 
 `recall transcript`, `recall transcript --search` and `recall transcribe` printed speaker labels, transcript text and snippets as stored. PR 218 made `recall search` pass captured text through `TerminalText.clean`. Transcripts now get the same treatment, so a speaker label or transcript text with an escape sequence (for example from a renamed speaker or an imported file) cannot clear the screen or retitle the terminal. JSON output is unchanged because JSON escapes control characters itself.
+
+## 2026-12-12: Screen text and transcripts are kept 90 days
+
+Text was the only data that never expired. On a real Mac it grew about 44 MB a day, so about 16 GB a year. anjali chose 90 days, which caps it near 4 GB at that rate. The retention job deletes moments and transcripts that started more than `storage.textRetentionDays` (default 90) days ago, then optimizes the search index so the space is reused. The setting allows 1 to 3,650 days, like the audio and video settings.
+
+## 2026-12-12: `recall status --tables` shows where database bytes go
+
+Text and search data grow about 44 MB a day on a real Mac, and nothing says which table it lands in. The database is encrypted, so the only way to look is through `recall`, which has the Keychain key. The flag prints bytes per table and index from `dbstat`, row counts, text block characters, and moments per app over the last 24 hours. It prints no saved text, titles or addresses.
+
+## 2026-12-12: A wide-spaced card followed by one more number is masked
+
+A card typed in wide columns (`4242      4242      4242      4242      1234`) was left alone, because a run of same-width columns looks like a table. Now the card is masked when its four groups of four open the run and exactly one number follows it, on the same line or the next. Longer runs of 4-digit columns, and rows that start with another number, are still treated as tables, so tables of years and amounts stay readable.
+
+## 2026-12-12: Frames stop when the front app has no bundle ID
+
+The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.
+
+## 2026-12-12: Private-window title checks are remembered by title
+
+On a real Mac at idle, `ExclusionList.isPrivateWindow` was the largest single stack in the app (545 of 8,121 samples). The window survey runs every 2 seconds and checks every window title against about 30 markers with a locale-aware comparison. Window titles rarely change between surveys, so each answer is now remembered by title in one shared memo. The memo resets when the markers change and when it holds 4,096 titles. The answer for a title is the same as before, so nothing that was left out is now recorded.
+
+## 2026-12-12: get_current_context names the last three work sessions
+
+`SessionSplitter` was merged but never called, so Claude got a list of windows and had to work out the sessions itself. `get_current_context` and `recall context` now open with up to 3 sessions from the last 4 hours, newest first, each with its start and end time and the splitter's name. The splitter reads only app, title, address and times, so the moments are loaded without their text. The session lines are a few hundred bytes and stay inside the same 2 KB note; window lines are cut first when it is full.
+
+## 2026-12-12: A scrolling window stays one moment and keeps the lines that scrolled away
+
+On a real Mac, 88% of moments came from one Claude chat window. Each reply scrolled the top lines off screen, so every capture became a new moment holding almost the same text. The search index stored each copy again and was 3.2 times the size of the deduplicated text. Now, in the same window and within a minute, a screen that shares at least half of its lines with the previous one updates that moment. Lines that scrolled away are kept, after the lines now on screen, so the moment still finds every word it held and the start of its text is what is on screen now. A merged moment stops growing at 20,000 characters, and the next screen then starts a new one.
+
+## 2026-12-12: The search indexes use FTS5 secure-delete
+
+Updating a moment deletes its old text from `moments_fts` and indexes the new text. FTS5 normally records a delete as a marker and keeps the old entries until segments merge. A chat window that updates one moment every few seconds left most of its old copies in the index: in a model of 60 updates to one growing moment, the index grew to 14 times the text. With `secure-delete` on, a delete removes the old entries at once, and the same model stays at 1.5 times the text. Schema version 7 turns it on for `moments_fts` and `transcripts_fts` and runs one `optimize` to drop the markers already there. It is a schema step so it goes through the normal upgrade: backup first, exclusive lock, one transaction. Deletes cost a little more, and deleted text no longer lingers in the index until the next purge.
+
+## 2026-12-12: CI runs on main are no longer cancelled by the next merge
+
+Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. On 2026-12-12, the four main runs between 20:33 and 20:51 UTC were all cancelled, so none of those merged commits was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.
+
+## 2026-12-12: Session names leave out the app and browser profile
+
+On the Mac run a Chrome session was named "google anjali chrome", because every Chrome title ends in " - Google Chrome - <profile>" and those words appear in every moment, so they won the score. The splitter now cuts a title at its last " - <app name>" and drops words of the app name before using it, the same suffix rule DayRecap.title uses. The app is already its own feature, so the title words were counting it twice.
+
+## 2026-12-12: Date words Claude actually sends
+
+On the Mac run, Claude called get_digest with "today" and get_recent_activity with "3d ago", and both came back as errors, so it spent a call to learn the format. get_digest now reads "today" and "yesterday" as the local day, and the since parser drops a trailing "ago". Other words are still rejected so a typo cannot quietly pick the wrong day.
+
+## 2026-12-12: get_recent_activity answers Claude in plain lines, not JSON
+
+In the Mac e2e run, Claude asked "what have I been working on?" and called get_recent_activity. Its 20-window JSON answer was 3,239 bytes, about 1,670 tokens, more than half of all the Recall text Claude read, and it pushed the total over the 2,000-token limit. Most of those bytes were JSON keys, quotes and full ISO timestamps. The MCP tool now returns one line per window, like get_current_context: first seen with the date, last seen, app, title without the " - App" suffix, and host. The REST endpoint still returns JSON.
+
+## 2026-12-12: get_current_context says what the user is researching
+
+`ReadingRanker` was merged but never called. `get_current_context` and `recall context` now list up to 3 search topics from the last 3 days, ranked by `ReadingRanker` (recency-weighted count, similar queries joined), each with its search count and last day, the label cut to 60 bytes so the block stays under about 400 bytes. The searches are read with `searches(repeats: true)`, so the same query on two result pages counts twice. The block sits between the sessions and the recent lines, so the 2 KB cap still trims recent lines first. When the last 4 hours have no sessions, the note shows the sessions of the last day with activity (found from the newest moment before the 4-hour window, read from the start of that day), so a Monday-morning call still says what Friday was about. Everything runs only when the tool is called and nothing new is written to disk.

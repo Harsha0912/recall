@@ -515,6 +515,30 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     #expect(!left.contains { $0.hasPrefix("recall.db-backup-") })
 }
 
+@Test func theRetentionRunFitsTheBudgetToFreeDiskSpace() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addVideo(hoursAgo: 100)
+    let policy = RetentionPolicy(
+        videoDays: 3_650,
+        audioDays: 3_650,
+        budgetBytes: 50_000_000_000,
+        fitsFreeSpace: true
+    )
+
+    func run(free: Int64?) throws -> Int64? {
+        try RetentionJob(
+            database: fixture.database,
+            mediaFolder: fixture.media,
+            policy: policy,
+            freeSpace: { _ in free }
+        ).run(now: fixture.now, dryRun: true).budget?.budget
+    }
+
+    let fitted = try #require(try run(free: 8_000_000_000))
+    #expect(fitted >= 2_000_000_000 && fitted < 2_010_000_000)
+    #expect(try run(free: nil) == 50_000_000_000)
+}
+
 @Test func aDryRunShowsWhatTheBudgetWouldDeleteAndDeletesNothing() throws {
     let fixture = try BudgetFixture()
     for hours in [100.0, 80, 60] {

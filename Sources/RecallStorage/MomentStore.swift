@@ -132,6 +132,11 @@ public final class MomentStore: @unchecked Sendable {
         m.url, \(text), m.source, m.updated_at
         """
 
+    static let columnsWithoutText = """
+        m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
+        m.url, '', m.source, m.updated_at
+        """
+
     static func moment(from row: Statement) throws -> Moment {
         guard
             let idText = row.string(at: 0),
