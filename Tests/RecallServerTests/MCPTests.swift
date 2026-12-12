@@ -38,6 +38,7 @@ private func toolText(_ reply: [String: Any]) -> String {
 @Test func instructionsNameTheTimeZone() throws {
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("Asia/Tokyo"))
+    #expect(MCPServer.instructions(timeZone: tokyo).contains("Call get_current_context first"))
 }
 
 @Test func instructionsSayDatesStartAtTheUsersMidnight() throws {
@@ -237,4 +238,37 @@ private func toolText(_ reply: [String: Any]) -> String {
     )
 
     #expect(toolText(reply).contains(#""windowTitle":"Inbox""#))
+}
+
+@Test func currentContextIsAShortNoteOfWindowsAndSearches() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-120),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "swift actors - Google Search",
+            url: "https://www.google.com/search?q=swift+actors",
+            text: "results",
+            source: .accessibility
+        )
+    )
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+            + #""params":{"name":"get_current_context","arguments":{}}}"#
+    )
+
+    let text = toolText(reply)
+    #expect((reply["result"] as? [String: Any])?["isError"] == nil)
+    #expect(text.hasPrefix("Last 30 minutes, newest first"))
+    #expect(text.contains(#"searched "swift actors" on www.google.com"#))
+    let notes = try #require(text.range(of: "Notes: Groceries"))
+    let budget = try #require(text.range(of: "Safari: Budget sheet (example.com)"))
+    #expect(notes.lowerBound < budget.lowerBound)
+    #expect(!text.contains("quarterly budget"))
+    #expect(text.utf8.count <= RecallQueries.currentByteLimit)
 }

@@ -75,7 +75,7 @@ enum DayRecap {
         return String(String.UnicodeScalarView(scalars.prefix(titleLimit - 1))) + "…"
     }
 
-    private static func clockFormatter(_ timeZone: TimeZone) -> DateFormatter {
+    static func clockFormatter(_ timeZone: TimeZone) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
