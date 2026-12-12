@@ -68,8 +68,10 @@ public struct ExclusionList: Equatable, Codable, Sendable {
 
     public func isPrivateWindow(title: String) -> Bool {
         guard !recordsPrivateWindows else { return false }
-        return privateWindowMarkers.contains { marker in
-            title.localizedCaseInsensitiveContains(marker)
+        return PrivateTitleMemo.shared.answer(title: title, markers: privateWindowMarkers) {
+            privateWindowMarkers.contains { marker in
+                title.localizedCaseInsensitiveContains(marker)
+            }
         }
     }
 
