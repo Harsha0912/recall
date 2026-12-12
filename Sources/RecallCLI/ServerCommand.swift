@@ -13,7 +13,7 @@ struct ServerCommand: ParsableCommand {
         subcommands: [RunCommand.self, TokenCommand.self, RotateTokenCommand.self]
     )
 
-    struct RunCommand: ParsableCommand {
+    struct RunCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "run",
             abstract: "Run the server in this terminal until you press Control-C."
@@ -24,25 +24,26 @@ struct ServerCommand: ParsableCommand {
         @Option(help: "Port on 127.0.0.1. Defaults to server.port in config.json, then 3939.")
         var port: Int?
 
-        func run() throws {
+        func run() async throws {
             let config = try ConfigFile.load(dataDirectory: data.directory)
             let chosen = try ServerSetup.port(port, config: config)
             let server = try ServerSetup.server(dataDirectory: data.directory, config: config)
             let tokenPath = ServerToken(dataDirectory: data.directory).fileURL.path
             let signals = ServerSetup.stopOnSignals(server)
-            Task {
-                do {
-                    let bound = try await server.start(port: UInt16(chosen))
-                    print("Listening on http://\(RecallServer.bindAddress):\(bound)")
-                    print("Token file: \(tokenPath)")
-                    print("Control-C stops.")
-                } catch {
-                    FileHandle.standardError.write(Data("\(error)\n".utf8))
-                    Foundation.exit(1)
-                }
-                fflush(stdout)
+            defer { withExtendedLifetime(signals) {} }
+            do {
+                let bound = try await server.start(port: UInt16(chosen))
+                print("Listening on http://\(RecallServer.bindAddress):\(bound)")
+                print("Token file: \(tokenPath)")
+                print("Control-C stops.")
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                Foundation.exit(1)
             }
-            withExtendedLifetime(signals) { dispatchMain() }
+            fflush(stdout)
+            while true {
+                try await Task.sleep(for: .seconds(3_600))
+            }
         }
     }
 
