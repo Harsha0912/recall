@@ -156,7 +156,7 @@ func captureIntervalAcceptsOnlyRealNumbersFromTheMinimum(seed: UInt64) {
     let minimum = UserSettings.minimumCaptureInterval
     let candidates = [
         Double(bitPattern: rng.next()), Double.random(in: -2...2, using: &rng),
-        Double.random(in: 0...1_000_000, using: &rng), .nan, -.nan,
+        Double.random(in: 0...1_000_000, using: &rng), .nan, -.nan, .infinity, -.infinity,
         minimum, minimum.nextDown, minimum.nextUp, .greatestFiniteMagnitude,
     ]
     let value = candidates.randomElement(using: &rng) ?? .nan
