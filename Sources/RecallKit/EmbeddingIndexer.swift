@@ -18,6 +18,7 @@ public actor EmbeddingIndexer: CaptureSource {
     private var task: Task<Void, Never>?
     private var lastLine = "starting"
     private var faultWait: Duration
+    private var watermark: PendingWatermark?
     private let sleep: @Sendable (Duration) async -> Void
     private let now: @Sendable () -> Date
 
@@ -111,7 +112,12 @@ public actor EmbeddingIndexer: CaptureSource {
                 continue
             }
             do {
-                let round = try await indexRound(engine: engine, now: now())
+                let mark = try database.embeddings.watermark(
+                    model: engine.modelID,
+                    from: watermark
+                )
+                watermark = mark
+                let round = try await indexRound(engine: engine, now: now(), after: mark)
                 lastLine = try statusText(engine: engine)
                 if round.isEmpty {
                     await sleep(idleSleep)
@@ -134,6 +140,7 @@ public actor EmbeddingIndexer: CaptureSource {
                 lastLine = "loading \(engine.modelID)"
                 try await engine.prepare()
                 try database.embeddings.deleteVectors(notFrom: engine.modelID)
+                watermark = nil
                 return true
             } catch {
                 lastLine = "waiting for the model (\(error)), trying again in \(wait)"
@@ -144,19 +151,33 @@ public actor EmbeddingIndexer: CaptureSource {
         return false
     }
 
-    private func indexRound(engine: any EmbeddingEngine, now: Date) async throws -> IndexRound {
+    private func indexRound(
+        engine: any EmbeddingEngine,
+        now: Date,
+        after mark: PendingWatermark? = nil
+    ) async throws -> IndexRound {
         let settled = now.addingTimeInterval(-Self.settleDelay)
         let store = database.embeddings
         let model = engine.modelID
         let moments = try await index(
-            try store.pendingMoments(model: model, settledBefore: settled, limit: batchSize),
+            try store.pendingMoments(
+                model: model,
+                settledBefore: settled,
+                limit: batchSize,
+                after: mark?.momentRowID ?? 0
+            ),
             engine: engine,
             chunks: { EmbeddingText.chunks(of: $0.moment, maxCharacters: engine.maxCharacters) },
             save: { try store.save($0, for: $1, model: model) },
             markFailed: { try store.markFailed($0, model: model) }
         )
         let transcripts = try await index(
-            try store.pendingTranscripts(model: model, settledBefore: settled, limit: batchSize),
+            try store.pendingTranscripts(
+                model: model,
+                settledBefore: settled,
+                limit: batchSize,
+                after: mark?.transcriptID ?? 0
+            ),
             engine: engine,
             chunks: { EmbeddingText.chunks(of: $0.record, maxCharacters: engine.maxCharacters) },
             save: { try store.save($0, for: $1, model: model) },

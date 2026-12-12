@@ -11,14 +11,18 @@ extension EmbeddingStore {
         "trim(\(column), char(\(whitespaceCodes))) != ''"
     }
 
-    public func pendingMoments(model: String, settledBefore: Date, limit: Int) throws
-        -> [PendingMoment]
-    {
+    public func pendingMoments(
+        model: String,
+        settledBefore: Date,
+        limit: Int,
+        after watermark: Int64 = 0
+    ) throws -> [PendingMoment] {
         try database.locked {
+            let range = Self.range(after: watermark, column: "u.rowid")
             let unembedded = try database.prepare(
                 """
-                SELECT u.rowid FROM moments AS u
-                WHERE NOT EXISTS (
+                SELECT u.rowid FROM moments AS u\(range.hint)
+                WHERE \(range.filter)NOT EXISTS (
                     SELECT 1 FROM moment_embeddings AS e
                     WHERE e.moment_rowid = u.rowid AND e.model IN (?1, ?2))
                 ORDER BY u.timestamp DESC
@@ -47,14 +51,19 @@ extension EmbeddingStore {
         }
     }
 
-    public func pendingTranscripts(model: String, settledBefore: Date, limit: Int) throws
-        -> [PendingTranscript]
-    {
+    public func pendingTranscripts(
+        model: String,
+        settledBefore: Date,
+        limit: Int,
+        after watermark: Int64 = 0
+    ) throws -> [PendingTranscript] {
         try database.locked {
+            let range = Self.range(after: watermark, column: "t.id")
             let statement = try database.prepare(
                 """
-                SELECT \(TranscriptStore.columns) FROM transcript_segments AS t
-                WHERE t.ended_at < ?2 AND \(Self.hasText("t.text"))
+                SELECT \(TranscriptStore.columns)
+                FROM transcript_segments AS t\(range.hint)
+                WHERE \(range.filter)t.ended_at < ?2 AND \(Self.hasText("t.text"))
                   AND NOT EXISTS (
                       SELECT 1 FROM transcript_embeddings AS e
                       WHERE e.transcript_id = t.id AND e.model IN (?1, ?4))
@@ -73,6 +82,54 @@ extension EmbeddingStore {
                 )
             }
             return pending
+        }
+    }
+
+    static func range(after watermark: Int64, column: String) -> (hint: String, filter: String) {
+        guard watermark > 0 else { return ("", "") }
+        return (" NOT INDEXED", "\(column) > \(watermark) AND ")
+    }
+
+    public func watermark(model: String, from previous: PendingWatermark?) throws
+        -> PendingWatermark
+    {
+        try database.locked {
+            let queue = try database.prepare("SELECT generation FROM embedding_queue")
+            let generation = try queue.step() ? queue.int64(at: 0) : 0
+            let start = previous?.generation == generation ? previous : nil
+            let floors = try database.prepare(
+                """
+                SELECT
+                  coalesce(
+                    (SELECT u.rowid - 1 FROM moments AS u
+                     WHERE u.rowid > ?1 AND NOT EXISTS (
+                         SELECT 1 FROM moment_embeddings AS e
+                         WHERE e.moment_rowid = u.rowid AND e.model IN (?3, ?4))
+                     ORDER BY u.rowid LIMIT 1),
+                    (SELECT max(rowid) FROM moments),
+                    0),
+                  coalesce(
+                    (SELECT t.id - 1 FROM transcript_segments AS t
+                     WHERE t.id > ?2 AND \(Self.hasText("t.text")) AND NOT EXISTS (
+                         SELECT 1 FROM transcript_embeddings AS e
+                         WHERE e.transcript_id = t.id AND e.model IN (?3, ?4))
+                     ORDER BY t.id LIMIT 1),
+                    (SELECT max(id) FROM transcript_segments),
+                    0)
+                """
+            )
+            try floors.bind(start?.momentRowID ?? 0, at: 1)
+            try floors.bind(start?.transcriptID ?? 0, at: 2)
+            try floors.bind(model, at: 3)
+            try floors.bind(Self.failureModel(for: model), at: 4)
+            guard try floors.step() else {
+                return PendingWatermark(generation: generation, momentRowID: 0, transcriptID: 0)
+            }
+            return PendingWatermark(
+                generation: generation,
+                momentRowID: floors.int64(at: 0),
+                transcriptID: floors.int64(at: 1)
+            )
         }
     }
 
