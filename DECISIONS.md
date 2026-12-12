@@ -2273,3 +2273,7 @@ Connecting Claude was a copy-and-paste step. `recall connect` finds `claude` on 
 ## 2026-12-12: A `standup` MCP prompt built from the day recap
 
 The MCP server now offers prompts (`prompts/list`, `prompts/get`) with one prompt, `standup`. It takes an optional `date` (default: yesterday in the user's time zone), reads the same text `get_digest` returns for that day (the written digest if there is one, otherwise the recap of apps, windows and searches with no screen text), and puts it after a short ask: draft what I did, what is next, and blockers, and ask rather than guess. It reuses `digest`, so it has the same date checks and the same size. The idea list also had a nightly encrypted digest; that is a separate change and needs a schema decision, so it is not here.
+
+## 2026-12-12: The WAL file is checkpointed every 1 MB and trimmed to 1 MB
+
+anjali's 21-minute end-to-end test found `recall.db-wal` at 3.2 MB next to a 1.9 MB `recall.db`. That was SQLite's default behavior: it checkpoints after 1,000 pages (about 4 MB with 4 KB pages) and never shrinks the file, so the WAL alone could sit at 4 MB or more, and grow past that while a reader held a snapshot. Each connection now sets `wal_autocheckpoint = 256` (about 1 MB) and `journal_size_limit = 1048576`, so the WAL is merged after about 1 MB of writes and truncated back to 1 MB after each reset. The cost is a checkpoint about four times as often. Each one is a small sequential write, and Recall writes a few KB per moment, so that is roughly every few minutes when busy.

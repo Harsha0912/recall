@@ -355,7 +355,7 @@ By default Recall leaves private browser windows out of everything. With `"recor
 
 Everything Recall records is in `~/Library/Application Support/Recall`, readable by you only. An older install that already keeps its history in `~/Recall` goes on using it, unless that folder is a git checkout. To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI.
 
-- `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key.
+- `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key. Recall merges `recall.db-wal` into `recall.db` about every megabyte of writes and trims it back to 1 MB, so it stays around that size.
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
 - `config.json` is your settings, if you made one.
 - `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`.
