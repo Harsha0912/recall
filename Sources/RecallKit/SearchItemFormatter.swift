@@ -19,16 +19,17 @@ public enum SearchItemFormatter {
             var lines: [String]
             switch item.source {
             case .screen(let moment):
-                lines = ["\(time)  screen  \(moment.appName)  |  \(moment.windowTitle)"]
+                let app = TerminalText.clean(moment.appName)
+                let title = TerminalText.clean(moment.windowTitle)
+                lines = ["\(time)  screen  \(app)  |  \(title)"]
                 if let url = moment.url {
-                    lines.append("  \(url)")
+                    lines.append("  \(TerminalText.clean(url))")
                 }
             case .audio(let record):
-                lines = [
-                    "\(time)  audio   \(record.speaker ?? "unknown speaker") (\(record.stream.rawValue))"
-                ]
+                let speaker = TerminalText.clean(record.speaker ?? "unknown speaker")
+                lines = ["\(time)  audio   \(speaker) (\(record.stream.rawValue))"]
             }
-            lines.append("  \(oneLine(item.snippet))")
+            lines.append("  \(TerminalText.clean(oneLine(item.snippet)))")
             blocks.append(lines.joined(separator: "\n"))
         }
         return blocks.joined(separator: "\n\n")

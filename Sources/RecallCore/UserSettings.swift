@@ -123,7 +123,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
             result.exclusions.recordsPrivateWindows = recordPrivateWindows
         }
         if let interval = captureIntervalSeconds {
-            guard interval >= Self.minimumCaptureInterval else {
+            guard interval.isFinite, interval >= Self.minimumCaptureInterval else {
                 throw UserSettingsError.intervalTooShort(interval)
             }
             result.captureInterval = interval

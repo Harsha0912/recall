@@ -110,8 +110,10 @@ struct OnboardingView: View {
 
 struct OnboardingDoneView: View {
     let shortcut: String?
+    let latestSeen: @MainActor () async -> String?
     let onSearch: () -> Void
     let onDone: () -> Void
+    @State private var seen: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -121,6 +123,13 @@ struct OnboardingDoneView: View {
                 "Work as usual. In a minute, search for something you just saw or said, "
                     + "and Recall finds the moment."
             )
+            Label(
+                seen.map { "Recall just saw \($0)" }
+                    ?? "Switch to another app for a moment, then come back here.",
+                systemImage: "eye"
+            )
+            .foregroundStyle(.tint)
+            .lineLimit(1)
             if let shortcut {
                 Text("Press \(shortcut) in any app to search.").font(.headline)
             }
@@ -136,6 +145,14 @@ struct OnboardingDoneView: View {
         }
         .padding(24)
         .frame(width: 560)
+        .task {
+            while !Task.isCancelled {
+                if let latest = await latestSeen() {
+                    seen = latest
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 }
 

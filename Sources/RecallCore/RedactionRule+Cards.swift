@@ -5,13 +5,16 @@ extension RedactionRule {
         name: "Payment card number",
         label: "card",
         regex: #"(?<![0-9])[0-9]{3,19}(?:[\s .\-]{1,8}[0-9]{3,19})*"#
-            + #"(?:[\s .\-]{1,3}[0-9]{1,2})?(?![0-9])"#,
+            + #"(?:[\s .\-]{1,8}[0-9]{1,2})?(?![0-9])"#,
         secretParts: CardNumberFinder.cardRanges
     )
 }
 
 enum CardNumberFinder {
     private static let narrowGapLimit = 3
+    private static let cardLayouts: Set<[Int]> = [
+        [4, 4, 4, 4], [4, 6, 5], [4, 6, 4], [4, 4, 4, 4, 3],
+    ]
 
     private struct DigitGroup {
         var range: Range<String.Index>
@@ -63,7 +66,8 @@ enum CardNumberFinder {
             let coversWholeRun = start == 0 && end >= lastNeededGroup(in: groups)
             let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
             if SecretChecks.isCardNumber(digits: digits)
-                && (!crossesWideGap || coversWholeRun)
+                && (!crossesWideGap || coversWholeRun
+                    || (!crossesLineBreak && standsApart(start...end, in: groups)))
                 && hasCardGroups
             {
                 best = end
@@ -72,8 +76,22 @@ enum CardNumberFinder {
         return best
     }
 
+    private static func standsApart(_ card: ClosedRange<Int>, in groups: [DigitGroup]) -> Bool {
+        let opensAlone =
+            card.lowerBound == 0 || isApart(groups[card.lowerBound - 1], groups[card.lowerBound])
+        let closesAlone =
+            card.upperBound + 1 == groups.count
+            || isApart(groups[card.upperBound], groups[card.upperBound + 1])
+        return opensAlone && closesAlone && cardLayouts.contains(groups[card].map(\.digits.count))
+    }
+
+    private static func isApart(_ first: DigitGroup, _ second: DigitGroup) -> Bool {
+        (second.followsWideGap || second.followsLineBreak)
+            && first.digits.count != second.digits.count
+    }
+
     private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
-        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 3
+        let hasShortLastGroup = groups.count > 1 && groups[groups.count - 1].digits.count < 4
         return groups.count - (hasShortLastGroup ? 2 : 1)
     }
 

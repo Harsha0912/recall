@@ -1,6 +1,7 @@
 import AppKit
 import RecallCore
 import RecallKit
+import RecallStorage
 
 extension AppDelegate {
     func attachLifecycle() {
@@ -68,6 +69,18 @@ extension AppDelegate {
             else { return }
             controller.update { $0.today = today }
         }
+    }
+
+    func latestSeen(now: Date = Date()) async -> String? {
+        guard let moments = context?.database.moments else { return nil }
+        let newest = try? await Task.detached(priority: .utility) {
+            try moments.newestMoments(since: now.addingTimeInterval(-60), limit: 5)
+        }.value
+        let own = Bundle.main.bundleIdentifier
+        guard
+            let seen = newest?.first(where: { $0.bundleID != own && !$0.appName.isEmpty })
+        else { return nil }
+        return seen.windowTitle.isEmpty ? seen.appName : "\(seen.appName): \(seen.windowTitle)"
     }
 
     private func finishPendingPurge() {

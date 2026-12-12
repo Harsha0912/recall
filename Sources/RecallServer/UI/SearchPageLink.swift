@@ -10,7 +10,7 @@ public enum SearchPageLink {
         guard let ticketURL = URL(string: "\(base)/v1/ui/ticket") else {
             throw Failure(description: "Port \(port) is not valid.")
         }
-        var request = URLRequest(url: ticketURL, timeoutInterval: 5)
+        var request = URLRequest(url: ticketURL)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let data: Data
