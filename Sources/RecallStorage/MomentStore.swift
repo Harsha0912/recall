@@ -78,17 +78,26 @@ public final class MomentStore: @unchecked Sendable {
     ) throws -> [SearchHit] {
         let statement = try database.prepare(
             """
+            WITH top AS (
+                SELECT moments_fts.rowid AS rowid, bm25(moments_fts) AS rank,
+                       m.timestamp AS timestamp
+                FROM moments_fts
+                JOIN moments AS m ON m.rowid = moments_fts.rowid
+                WHERE moments_fts MATCH ?3
+                  AND (?4 IS NULL OR m.app_name = ?4 COLLATE NOCASE OR m.bundle_id = ?4)
+                  AND (?5 IS NULL OR m.timestamp >= ?5)
+                  AND (?6 IS NULL OR m.timestamp < ?6)
+                ORDER BY rank, timestamp DESC
+                LIMIT ?7
+            )
             SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
                    m.url, m.text, m.source, m.updated_at,
                    snippet(moments_fts, -1, ?1, ?2, '…', 12)
-            FROM moments_fts
-            JOIN moments AS m ON m.rowid = moments_fts.rowid
+            FROM top
+            JOIN moments_fts ON moments_fts.rowid = top.rowid
+            JOIN moments AS m ON m.rowid = top.rowid
             WHERE moments_fts MATCH ?3
-              AND (?4 IS NULL OR m.app_name = ?4 COLLATE NOCASE OR m.bundle_id = ?4)
-              AND (?5 IS NULL OR m.timestamp >= ?5)
-              AND (?6 IS NULL OR m.timestamp < ?6)
-            ORDER BY bm25(moments_fts), m.timestamp DESC
-            LIMIT ?7
+            ORDER BY top.rank, top.timestamp DESC
             """
         )
         try statement.bind(Self.highlightStart, at: 1)

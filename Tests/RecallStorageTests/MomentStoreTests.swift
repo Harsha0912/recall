@@ -113,6 +113,18 @@ func makeMoment(
     #expect(first.moment.timestamp.timeIntervalSince1970 == 1_000)
 }
 
+@Test func theLimitKeepsTheBestMatchesWithTheirSnippets() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("a long page that mentions rust once among many words", at: 1_000))
+    try store.insert(makeMoment("rust rust rust compiler notes", at: 2_000))
+    try store.insert(makeMoment("rust rust rust compiler notes", at: 3_000))
+
+    let hits = try store.search("rust", limit: 2)
+
+    #expect(hits.map(\.moment.timestamp.timeIntervalSince1970) == [3_000, 2_000])
+    #expect(hits.allSatisfy { $0.snippet.contains("**rust**") })
+}
+
 @Test(arguments: [
     "C++ (draft)", "\"unbalanced", "NEAR(", "title:secret", "a AND OR NOT", "-", "***", "",
 ])
