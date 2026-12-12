@@ -2027,6 +2027,12 @@ Two things the wiring must handle. The cached row may have been deleted since, s
 
 An empty page with only "Type a word" gave people nothing to start from. The topics a person searched the web for are the best guess at what they want to find again, and Recall already lists them through `/v1/searches` for Claude. The page asks for at most 8 from the last day, after the filters load, and shows them as buttons that fill the box and search. If the call fails or nothing was searched, the page looks as before, so this can never block searching. It never shows once a search has started, so it does not replace results a person asked for. The page only opens when the person asks for it, and these searches are already in their history, but they are now on screen without a search, which matters during a screen share.
 
+## 2026-12-12: The default data folder moves to Application Support
+
+The default was `~/Recall`. macOS file systems ignore case, so a code checkout at `~/recall` and the data folder were the same folder: Recall wrote its database into the checkout, and `uninstall.sh --delete-data` would have deleted the code. The default is now `~/Library/Application Support/Recall`, where app data belongs.
+
+Nothing is moved. An install that already has `~/Recall/recall.db`, and no `recall.db` in the Application Support folder, keeps using `~/Recall`. The rule looks at the database, not the folder, so an empty Application Support folder (a half-finished first launch, a restore) cannot hide the old history, so no history is lost and no file is copied while the app may be writing it. A `~/Recall` that holds `.git` is never chosen. `uninstall.sh` picks the folder the same way, and refuses to delete any data folder that holds `.git`.
+
 ## 2026-12-05: Addendum to "Store repeated screen text once, write nothing in silence, and keep disk use under a budget"
 
 Review fixes for PR #92.
