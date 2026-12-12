@@ -1,0 +1,209 @@
+import Foundation
+import SQLCipher
+
+public struct UpgradeProgress: Codable, Equatable, Sendable {
+    public var toVersion: Int
+    public var done: Int
+    public var total: Int
+
+    public init(toVersion: Int, done: Int, total: Int) {
+        self.toVersion = toVersion
+        self.done = done
+        self.total = total
+    }
+
+    public var percent: Int {
+        total > 0 ? min(100, done * 100 / total) : 0
+    }
+
+    public var line: String {
+        "Upgrading the database: \(done) of \(total) moments (\(percent)%)"
+    }
+}
+
+public struct DatabaseUpgrade: Sendable {
+    public typealias Copy = @Sendable (URL, URL) throws -> Void
+
+    public static let backupDays = 7
+    static let backupInfix = "-backup-"
+    static let progressSuffix = "-upgrading.json"
+
+    public var now: @Sendable () -> Date
+    public var copy: Copy
+    public var freeBytes: @Sendable (URL) -> Int64?
+    public var busyMilliseconds: Int32
+    public var progress: @Sendable (UpgradeProgress) -> Void
+
+    public init(
+        now: @escaping @Sendable () -> Date = { Date() },
+        copy: @escaping Copy = { try FileManager.default.copyItem(at: $0, to: $1) },
+        freeBytes: @escaping @Sendable (URL) -> Int64? = { DatabaseUpgrade.availableBytes(in: $0) },
+        busyMilliseconds: Int32 = 5_000,
+        progress: @escaping @Sendable (UpgradeProgress) -> Void = { _ in }
+    ) {
+        self.now = now
+        self.copy = copy
+        self.freeBytes = freeBytes
+        self.busyMilliseconds = busyMilliseconds
+        self.progress = progress
+    }
+
+    func run(databaseURL: URL, key: Data) throws {
+        let database: Database
+        do {
+            database = try Database(
+                url: databaseURL,
+                key: key,
+                exclusive: true,
+                busyMilliseconds: busyMilliseconds
+            )
+        } catch StorageError.sqlite(let code, _) where code & 0xFF == SQLITE_BUSY {
+            throw StorageError.databaseInUseDuringUpgrade(path: databaseURL.path)
+        }
+        try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        try makeBackup(of: databaseURL)
+        let marker = Self.progressURL(for: databaseURL)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        try Schema.migrate(database) { step in
+            if let data = try? JSONEncoder().encode(step) {
+                try? data.write(to: marker, options: .atomic)
+            }
+            progress(step)
+        }
+    }
+
+    func makeBackup(of databaseURL: URL) throws {
+        let fileManager = FileManager.default
+        let base = databaseURL.path + Self.backupInfix + Self.stamp(now())
+        let suffixes = ["", "-wal", "-shm"].filter {
+            fileManager.fileExists(atPath: databaseURL.path + $0)
+        }
+        let size = suffixes.reduce(Int64(0)) { $0 + Self.fileSize(databaseURL.path + $1) }
+        let directory = databaseURL.deletingLastPathComponent()
+        if let free = freeBytes(directory), free < size * 2 {
+            throw StorageError.upgradeBackupFailed(
+                path: base,
+                reason: "it needs about \(size * 2 / 1_000_000) MB free and the disk has "
+                    + "\(free / 1_000_000) MB"
+            )
+        }
+        var made: [String] = []
+        do {
+            for suffix in suffixes {
+                let target = base + suffix
+                made.append(target)
+                try copy(
+                    URL(fileURLWithPath: databaseURL.path + suffix),
+                    URL(fileURLWithPath: target)
+                )
+                try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target)
+            }
+        } catch {
+            for path in made {
+                try? fileManager.removeItem(atPath: path)
+            }
+            throw StorageError.upgradeBackupFailed(path: base, reason: "\(error)")
+        }
+    }
+
+    public static func running(in directory: URL) -> UpgradeProgress? {
+        let marker = progressURL(for: directory.appendingPathComponent(RecallDatabase.fileName))
+        guard let data = try? Data(contentsOf: marker),
+            let step = try? JSONDecoder().decode(UpgradeProgress.self, from: data),
+            ProcessLock.schema.isHeld(in: directory)
+        else { return nil }
+        return step
+    }
+
+    public static func backups(in directory: URL) -> [(name: String, date: Date)] {
+        let prefix = RecallDatabase.fileName + backupInfix
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.compactMap { name in
+            guard name.hasPrefix(prefix) else { return nil }
+            let stamp = String(name.dropFirst(prefix.count))
+            return stampFormatter().date(from: stamp).map { (name, $0) }
+        }
+        .sorted { $0.date < $1.date }
+    }
+
+    public static func expiredBackups(in directory: URL, now: Date) -> [String] {
+        let cutoff = now.addingTimeInterval(-Double(backupDays) * 24 * 60 * 60)
+        return backups(in: directory).filter { $0.date < cutoff }.map(\.name)
+    }
+
+    public static func removeBackup(named name: String, in directory: URL) throws {
+        for suffix in ["", "-wal", "-shm"] {
+            let url = directory.appendingPathComponent(name + suffix)
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch CocoaError.fileNoSuchFile {
+                continue
+            }
+        }
+    }
+
+    public static func removeAllBackups(in directory: URL) -> (removed: [String], errors: [String])
+    {
+        var removed: [String] = []
+        var errors: [String] = []
+        for backup in backups(in: directory) {
+            do {
+                try removeBackup(named: backup.name, in: directory)
+                removed.append(backup.name)
+            } catch {
+                errors.append("\(backup.name): \(error)")
+            }
+        }
+        return (removed, errors)
+    }
+
+    public static func journalBytes(in directory: URL) -> Int64 {
+        fileSize(directory.appendingPathComponent(RecallDatabase.fileName + "-wal").path)
+    }
+
+    public static func backupBytes(in directory: URL) -> Int64 {
+        backups(in: directory).reduce(0) { total, backup in
+            ["", "-wal", "-shm"].reduce(total) {
+                $0 + fileSize(directory.appendingPathComponent(backup.name + $1).path)
+            }
+        }
+    }
+
+    public static func availableBytes(in directory: URL) -> Int64? {
+        let values = try? directory.resourceValues(forKeys: [
+            .volumeAvailableCapacityForImportantUsageKey
+        ])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    static func reportWaiting(in directory: URL) {
+        let marker = progressURL(for: directory.appendingPathComponent(RecallDatabase.fileName))
+        guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        FileHandle.standardError.write(
+            Data(
+                "Another Recall process is upgrading the database. Waiting for it to finish.\n".utf8
+            )
+        )
+    }
+
+    static func progressURL(for databaseURL: URL) -> URL {
+        URL(fileURLWithPath: databaseURL.path + progressSuffix)
+    }
+
+    static func stamp(_ date: Date) -> String {
+        stampFormatter().string(from: date)
+    }
+
+    private static func stampFormatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter
+    }
+
+    private static func fileSize(_ path: String) -> Int64 {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        return (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+}

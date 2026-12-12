@@ -13,7 +13,7 @@ Milestones 1 and 2 are merged. A menu bar app records screen text, audio and a v
 Recall records four things while it is not paused:
 
 - **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
-- **Microphone audio**, whenever Recall is not paused.
+- **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
 - **System audio**, what your Mac plays, only while call mode is on (`recall call-mode on`). That is the other side of a call. The two streams are saved separately and never mixed.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or untick "Visual record" in the menu.
 
@@ -54,6 +54,12 @@ Then run `open ~/Applications/Recall.app`. An icon appears in the menu bar, and 
 ### Upgrade
 
 Pull and run `scripts/install.sh` again. If Recall is running from the install folder, the script stops and asks you to quit it. With `--force` it quits Recall the same way its Quit menu item does, replaces it and opens it again.
+
+Quit Recall, and any `recall` command that is still running, before you start a new build. Some upgrades change the database layout. The first new Recall program to open the database does that change, and it will not start while an older program still has the file open: it stops with "another process still has it open" and changes nothing. Recall.app shows the same message in the menu.
+
+Before it changes the layout, Recall checkpoints `recall.db` and copies it, with `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS` in the same folder. The copy is still encrypted with the same key. If the copy fails, for example because the disk is full, Recall changes nothing and stops with a message saying how much space it needs. The retention run deletes each backup once it is 7 days old, and `recall status` shows the backups until then. To go back, quit Recall, put an older build back, and rename the backup to `recall.db` (delete `recall.db-wal` and `recall.db-shm` first).
+
+While the upgrade runs, the menu says "Upgrading the database: N of M moments" and recording starts when it finishes. `recall status` prints the same line, and other `recall` commands wait for the upgrade and say so. On this Mac the upgrade to shared text blocks took 30 seconds for 100,000 made-up moments of about 3,000 characters each (a 1.2 GB database, so a 1.2 GB backup), measured with a debug build; a release build is faster.
 
 ### Why the signing step matters
 
@@ -108,7 +114,7 @@ A small phone next to the icon means call mode is on. Hover over the icon to rea
 
 The menu has:
 
-- Open search…, which opens the search page in your browser. It needs the local server on (see "Server and MCP"), and is greyed out while the database is not open.
+- Open search… (Control-Option-Command-F from any app), which opens the search page in your browser. It turns the local server on first if it is off (see "Server and MCP"), and is greyed out while the database is not open.
 - Connect to Claude…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
 - Pause for, a submenu with 15 minutes and 1 hour.
@@ -137,7 +143,7 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # microphone only (the default)
 ```
 
-Control-Option-Command-C turns call mode on or off. Both shortcuts need no permission. "Settings" shows how to change them.
+Control-Option-Command-C turns call mode on or off, and Control-Option-Command-F opens the search page from any app. The shortcuts need no permission. "Settings" shows how to change them.
 
 ## Delete recent history
 
@@ -288,8 +294,9 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "transcriptionTier": "auto",
   "visualRecord": {"enabled": true, "resolutionScale": 0.5, "maxFramesPerSecond": 0.5, "retentionDays": 7},
   "audio": {"retentionDays": 30, "multilingual": false},
+  "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C"}
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F"}
 }
 ```
 
@@ -298,8 +305,9 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `transcriptionTier` is `auto`, `light` or `heavy`. It picks the defaults in the table below. `auto` means light under 16 GB of memory and heavy otherwise.
 - `visualRecord.enabled` turns the visual record off (text only) when false. `resolutionScale` is 0.1 to 1, `maxFramesPerSecond` 0.1 to 5, `retentionDays` 1 to 3,650.
 - `audio.retentionDays` is how long audio files are kept, 1 to 3,650 days. Their transcripts stay. `audio.multilingual` set to true runs Parakeet v3 instead of v2 in the app.
+- `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier (this Mac) and 20 GB on the light tier. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
-- `hotKeys` changes the two shortcuts. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
+- `hotKeys` changes the three shortcuts: pause, Call mode, and opening the search page. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 
@@ -312,6 +320,7 @@ What the tier changes:
 | Video kept for | 7 days | 14 days |
 | Audio kept for | 30 days | 30 days |
 | Screen text and transcripts kept for | forever | forever |
+| Storage budget | 20 GB | 50 GB |
 | Second, offline speaker label pass | off | on |
 | Meaning search model | potion-base-8M | bge-small-en-v1.5 |
 
@@ -327,6 +336,8 @@ Everything Recall records is in `~/Recall`, readable by you only. To use a diffe
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time.
+- `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days.
+- `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `recall.db-purge-pending` is an empty file that appears when a delete removed text from search but could not finish scrubbing the database file. The app retries every 5 seconds, and the next delete or retention run tries too. The file goes away when the scrub finishes.
 
 Outside that folder:
@@ -347,7 +358,7 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. You can also set it in `config.json` yourself:
+The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. Open search… turns it on the same way when it is off. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
@@ -492,6 +503,28 @@ Three things the script leaves behind:
 - **The Keychain asks for your password after every build, or the switches stop working.** Your build is signed ad hoc, and install.sh prints a big warning when it is. An ad hoc signature is a fingerprint of the exact file, so each build looks like a new app. Make a free certificate once (see "Why the signing step matters") and run `scripts/install.sh` again. You may need to turn each switch off and on one last time.
 - **The welcome window does not come back.** It remembers what you skipped in `onboarding.json` in the data folder. Delete that file and reopen Recall.
 
+## How much disk
+
+Measured on this Mac (M5 Max, 64 GB, heavy tier, 4112 x 2658 display). "A day" is 8 active hours. `recall status` shows your own numbers: the size of each store, the total against the budget, how fast each grew over the last 3 days, and about how many days are left.
+
+| Store | Per active hour | Per day | Kept for | Steady state with default settings |
+| --- | --- | --- | --- | --- |
+| Screen text and its keyword index | 3.1 MB | 25 MB | forever | grows about 9 GB a year |
+| Meaning search vectors | 2.2 MB | 18 MB | forever | grows about 6.5 GB a year |
+| Video, busy screen | 155 MB | 1.2 GB | 14 days | 17 GB |
+| Video, nearly idle screen | 4 MB | 32 MB | 14 days | 0.5 GB |
+| Audio, per stream, while someone speaks | 4.5 MB | 9 MB for 2 hours of speech | 30 days | 0.3 GB for one stream, 0.5 GB for both |
+| Anything, while idle or silent | 0 | 0 | | |
+
+Where the numbers come from:
+
+- Text and vectors: `StorageBenchTests.simulatedHourOfScreenText` (run it with `RECALL_STORAGE_BENCH=/path/out.json swift test --filter simulatedHourOfScreenText`), a made-up hour of a document being edited, a page being scrolled and a chat window, captured every 2 seconds, with 384-dimension vectors like bge-small. Before shared text blocks the same hour took 12.0 MB (7.6 MB text and index, 4.4 MB vectors). Real screens vary: a page you read once costs more than a window you keep editing.
+- Video: `recall visual spike`, 10 minutes each (see "Visual record" below).
+- Audio: AAC at 24 kbps, about 25 KB per 20 seconds of saved audio. Only speech is saved, so the per-day number is your hours of talking, not your hours at the Mac.
+- The light tier is not measured here. It keeps half the resolution and 7 days of video, so estimate a third of the video numbers until someone measures the 8 GB Air.
+
+Recall writes nothing while there is nothing to record. With the same window on screen, screen text writes nothing to `recall.db` or its WAL (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`), and the visual record keeps no frame and writes no file (`anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile`). With the mic on in a quiet room, no audio file, row or transcript is written (`tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck`, `silenceWritesNothingEvenWithoutTheLevelGate`), and a sound with no speech in it is checked by a small voice detector and dropped before it is written (`soundWithoutSpeechIsNeitherSavedNorTranscribed`). The only file that changes while idle is `app-status.json`, rewritten every 30 seconds so `recall status` knows the app is alive.
+
 ## Benchmarks
 
 ### Speech to text
@@ -603,6 +636,8 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - A browser window on another Space is read only if Accessibility lists it, and macOS may not list it. While one is not read, system audio is silenced. The same goes for a browser window Recall cannot match to what Accessibility reports. Untitled helper windows such as tooltips and menus do not count, but an unread picture-in-picture video or a popup with a title does. When a window could not be read, `recall status` adds a line under the audio line for each browser, for example `Google Chrome: 1 window in doubt (not on screen, minimized unknown, layer 0, normal size, Accessibility did not list it)`. The facts are fixed words about the window, never its title or address: on screen or not, minimized or not, its window layer, small or normal size, whether Accessibility listed it, whether the address field was found and its value read, whether the walk hit its node or time limit, whether the survey ran out of time before reaching it, and whether another window has the same frame. Each survey whose result differs from the one before also writes one line with the same facts to the unified log, subsystem `io.github.harsha0912.recall`, category `audio`.
 - The rule above is narrower for Chromium browsers. One in doubt (Chrome, Edge, Brave, Arc, Vivaldi, Opera) silences system audio only while that browser plays sound, as Core Audio reports it, from the last check that saw it quiet until the next check has seen it quiet again. The status then reads, for example, "Google Chrome has a window that could not be read; system audio is silenced while Google Chrome plays". Until Recall has seen that browser's own sound process (one whose parent chain leads to the browser), everything stays silenced. A call in that same browser is still silenced while it has unread windows, until each of those windows has been seen once on the current Space; after that Recall remembers its address while its title stays the same and the window is not on screen. Safari and Firefox always silence everything while in doubt, because their sound cannot be tied to the browser. An excluded app with no window silences everything, unless Recall sees a sound process that is the app itself or one of its child processes; then it silences only while that app plays. Sound the app plays through a shared system service is not tied to it, and is kept while the app's own process is quiet. When any app starts or stops using sound while a browser is in doubt, Recall drops the audio held since the last check and silences until the next one.
 - A blocked site playing in a background tab is heard when the tab in front is allowed. Recall reads the address of the tab in front of each window only, and macOS gives sound per app, not per tab.
+- System audio is saved only around speech, like the microphone. In call mode, music, a game or a video with no talking is not saved at all, and a song under a call is kept only while someone talks over it. `recall audio record --keep-silence` keeps everything. The audio line in `recall status` counts what the speech check threw away ("N without speech not saved").
+- Quiet speech can be missed. A 30 ms frame counts as speech when it is louder than -55 dBFS and at least 10 dB above the room's noise floor, which the detector follows as it changes. A chunk needs 0.15 s of such frames to be kept, and then Silero VAD must give at least 0.5 to one 256 ms window in it. A whisper, a speaker across the room or a call turned down low can fall under that and is not saved. Nobody has measured where that line falls on a real microphone yet.
 - System audio is kept only after a privacy check that ran after it was heard, so it reaches transcripts 2 to 4 seconds late, and the last 2 to 4 seconds before call mode turns off, the screen locks or Recall quits are lost. An excluded app that starts and stops playing between two checks, 2 seconds apart, can still be kept. A new browser window is noticed the moment it opens, and the audio from then until the next check is dropped, but a page in an existing window that visits a blocked site and leaves it again between two checks is not.
 - Pausing throws away audio still waiting for transcription. Locking the screen, sleep and quitting save it instead.
 - Sleep, wake, lock, unlock, lid close, fast user switching and login have not been through a real cycle. Only simulated transitions and unit tests prove them so far.
@@ -621,6 +656,8 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
 - Delete removes the words from the database files, not from your disk's history. After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rebuilds both search indexes so the words leave them, and empties the WAL file. A test decrypts every page of `recall.db` and `recall.db-wal` and finds nothing. What Recall cannot reach: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of `~/Recall`. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude `~/Recall` from Time Machine.
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
+- Screen text that repeats is stored once, but the keyword index still holds every moment in full, so it is now the biggest part of the text store. Indexing the shared pieces instead would change which moments a search finds.
+- The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, every chunk with sound is kept.
 - A database made before delete started scrubbing freed pages still holds text deleted back then in its free pages, until a one-time `VACUUM` rewrites the file ([#72](https://github.com/Harsha0912/recall/issues/72)).
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
 - A delete rebuilds the whole search index, which took 1.2 s on a test database of 100,000 moments (221 MB). Recording waits for it. The time grows with the size of your history.
