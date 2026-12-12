@@ -13,6 +13,8 @@ public struct RecallConfig: Equatable, Codable, Sendable {
 
     public var audio: AudioSettings
 
+    public var storage: StorageSettings
+
     public var server: ServerSettings
     public var hotKeys: HotKeySettings
 
@@ -23,6 +25,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         transcriptionTier: TranscriptionTier = .auto,
         visualRecord: VisualRecordSettings = VisualRecordSettings(),
         audio: AudioSettings = AudioSettings(),
+        storage: StorageSettings = StorageSettings(),
         server: ServerSettings = ServerSettings(),
         hotKeys: HotKeySettings = HotKeySettings()
     ) {
@@ -32,6 +35,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         self.transcriptionTier = transcriptionTier
         self.visualRecord = visualRecord
         self.audio = audio
+        self.storage = storage
         self.server = server
         self.hotKeys = hotKeys
     }
