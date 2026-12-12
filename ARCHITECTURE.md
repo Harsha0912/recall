@@ -83,7 +83,7 @@ Depends on RecallStorage. `KeychainKeyStore` keeps each key in the macOS Keychai
 
 ### RecallDrive
 
-Depends only on Foundation and CryptoKit. A small Google Drive client for the opt-in archive of old video and audio: `DriveClient` uploads a file into Drive's hidden app folder (`appDataFolder`), lists and deletes files there. An upload counts only when the size and MD5 that Drive reports match the file on the Mac; otherwise the copy on Drive is deleted and the upload fails. It takes the access token from a closure and sends requests through `DriveTransport`, so tests use a fake and need no network. Nothing calls it yet.
+Depends only on Foundation and CryptoKit. A small Google Drive client for the opt-in archive of old video and audio: `DriveClient` uploads a file into Drive's hidden app folder (`appDataFolder`), lists and deletes files there. An upload counts only when the size and MD5 that Drive reports match the file on the Mac; otherwise the copy on Drive is deleted and the upload fails. It takes the access token from a closure and sends requests through `DriveTransport`, so tests use a fake and need no network. `MediaArchiver` in RecallKit is its only caller.
 
 ### RecallScreen
 
@@ -111,12 +111,13 @@ Depends on RecallCore and swift-embeddings (its `Embeddings` product). Turns tex
 
 ### RecallKit
 
-Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio and RecallEmbeddings. The wiring shared by the app and the CLI. `KeychainDefaults.swift` adds `RecallDatabase.open(in:)` and friends with the Keychain as the key store, for the app and the CLI.
+Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio, RecallEmbeddings and RecallDrive. The wiring shared by the app and the CLI. `KeychainDefaults.swift` adds `RecallDatabase.open(in:)` and friends with the Keychain as the key store, for the app and the CLI.
 
 - `CapturePipeline` runs the screen path above. `CapturePipeline.live(config:)` builds the real one: `AccessibilityReader`, the database in the data folder, and the key from the Keychain.
 - `CaptureContext.live(config:)` builds the context the app runs with. `MomentStore.open(in:)` and `openExisting(in:)` are shortcuts to the `RecallDatabase` openers for code that only needs moments.
 - `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
 - `RecentDeleter` deletes the last N minutes, and `RetentionJob` deletes old audio and video.
+- `MediaArchiver` uploads the media files a retention run is about to delete to Google Drive, skipping files already there. Nothing runs it yet.
 - `SearchService` runs keyword and meaning search together, and `EmbeddingIndexer` fills in the vectors.
 - `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
 - `MomentMerge` decides when a growing window updates the last moment instead of adding one.
