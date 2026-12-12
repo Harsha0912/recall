@@ -187,7 +187,7 @@ private func header(_ minutes: Int) -> String {
 
     #expect(
         note == """
-            Work sessions in the last 4 hours, newest first, times in UTC:
+            Work sessions in the last 4 hours, newest first, times in \(utc.identifier):
             09:00 to 09:45: topic 3
             08:00 to 08:45: topic 2
             07:00 to 07:45: topic 1
