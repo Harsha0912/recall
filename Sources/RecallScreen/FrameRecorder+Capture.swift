@@ -48,6 +48,7 @@ extension FrameRecorder {
             ledger: ledger
         )
         let frontWindow = self.frontWindow
+        let isAway = self.isAway
         ledger.watching()
         do {
             try await source.start(
@@ -58,7 +59,8 @@ extension FrameRecorder {
                         CheckedFrame(
                             frame: frame,
                             blockedBy: block?.reason,
-                            blockedApp: block?.app
+                            blockedApp: block?.app,
+                            capturedWhileAway: isAway()
                         )
                     )
                 },
@@ -144,4 +146,5 @@ struct CheckedFrame: Sendable {
     var frame: ScreenFrame
     var blockedBy: ExclusionReason?
     var blockedApp: String?
+    var capturedWhileAway = false
 }

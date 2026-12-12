@@ -15,12 +15,17 @@ import Testing
     }
 }
 
-@Test func theCLIInsideRecallAppFindsTheBundleInResources() throws {
+let bundleLayouts = [
+    SearchPageFiles.folderName, "Contents/Resources/\(SearchPageFiles.folderName)",
+]
+
+@Test(arguments: bundleLayouts)
+func theCLIInsideRecallAppFindsTheBundleInResources(inside: String) throws {
     let app = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-bundle-test-\(UUID().uuidString)/Recall.app")
     defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
     let page = app.appendingPathComponent(
-        "Contents/Resources/\(SearchPageFiles.bundleName)/\(SearchPageFiles.folderName)"
+        "Contents/Resources/\(SearchPageFiles.bundleName)/\(inside)"
     )
     try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
     let binary = app.appendingPathComponent("Contents/MacOS/recall")
@@ -28,6 +33,55 @@ import Testing
     let found = SearchPageFiles.findFolder(near: SearchPageFiles.searchPlaces(binary: binary))
 
     #expect(found?.standardizedFileURL == page.standardizedFileURL)
+}
+
+private func runSearchPageDir(_ bundle: URL) throws -> (status: Int32, output: String) {
+    let script = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("scripts/search-page-dir.sh")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = [script.path, bundle.path]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = Pipe()
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let output = String(decoding: data, as: UTF8.self)
+    return (process.terminationStatus, output.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+@Test(arguments: bundleLayouts)
+func theBuildScriptFindsThePageInEitherBundleLayout(inside: String) throws {
+    let bundle = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-bundle-test-\(UUID().uuidString)")
+        .appendingPathComponent(SearchPageFiles.bundleName)
+    defer { try? FileManager.default.removeItem(at: bundle.deletingLastPathComponent()) }
+    let page = bundle.appendingPathComponent(inside)
+    try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
+    try Data("<html>".utf8).write(to: page.appendingPathComponent("index.html"))
+
+    let result = try runSearchPageDir(bundle)
+
+    #expect(result.status == 0)
+    #expect(result.output == page.path)
+}
+
+@Test func theBuildScriptFailsWhenTheBundleHasNoPage() throws {
+    let bundle = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-bundle-test-\(UUID().uuidString)")
+        .appendingPathComponent(SearchPageFiles.bundleName)
+    defer { try? FileManager.default.removeItem(at: bundle.deletingLastPathComponent()) }
+    try FileManager.default.createDirectory(
+        at: bundle.appendingPathComponent("Contents/Resources"),
+        withIntermediateDirectories: true
+    )
+
+    let result = try runSearchPageDir(bundle)
+
+    #expect(result.status == 1)
+    #expect(result.output.isEmpty)
 }
 
 @Test func everyFileThePageLoadsExists() throws {
