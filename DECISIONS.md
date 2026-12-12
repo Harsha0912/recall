@@ -2311,3 +2311,7 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: Transcript output is cleaned like search output
 
 `recall transcript`, `recall transcript --search` and `recall transcribe` printed speaker labels, transcript text and snippets as stored. PR 218 made `recall search` pass captured text through `TerminalText.clean`. Transcripts now get the same treatment, so a speaker label or transcript text with an escape sequence (for example from a renamed speaker or an imported file) cannot clear the screen or retitle the terminal. JSON output is unchanged because JSON escapes control characters itself.
+
+## 2026-12-12: Frames stop when the front app has no bundle ID
+
+The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.

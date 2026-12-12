@@ -4,4 +4,5 @@ public enum ExclusionReason: Equatable, Sendable {
     case blockedHost(String)
     case browserURLUnavailable
     case frontWindowChanged
+    case unidentifiedApp
 }
