@@ -76,9 +76,9 @@ private func moments(for visits: [WindowVisit]) -> [Moment] {
 
             ## Windows, most time on screen
 
-            - Xcode: Recall.xcodeproj, 09:00 to 12:30
-            - Safari: swift - Stack Overflow (stackoverflow.com), 10:05 to 10:20
-            - Xcode: Line one line two, 14:00 to 14:10
+            - Xcode: Recall.xcodeproj, 09:00 to 12:30 (about 210 min on screen)
+            - Safari: swift - Stack Overflow (stackoverflow.com), 10:05 to 10:20 (about 20 min on screen)
+            - Xcode: Line one line two, 14:00 to 14:10 (about 10 min on screen)
 
             ## Searches
 
@@ -186,10 +186,20 @@ private func moments(for visits: [WindowVisit]) -> [Moment] {
             """
             ## Windows, most time on screen
 
-            - Xcode: main.swift, 09:01 to 11:00
-            - Terminal: zsh, 12:00 to 12:30
-            - Safari: Docs (docs.example.com), 09:00 to 17:00
+            - Xcode: main.swift, 09:01 to 11:00 (about 124 min on screen)
+            - Terminal: zsh, 12:00 to 12:30 (about 35 min on screen)
+            - Safari: Docs (docs.example.com), 09:00 to 17:00 (about 1 min on screen)
             """
         )
     )
+}
+
+@Test(arguments: [
+    (0.0, "under a minute on screen"),
+    (29.0, "under a minute on screen"),
+    (90.0, "about 2 min on screen"),
+    (3_600.0, "about 60 min on screen"),
+])
+func timeOnScreenIsRoundedToMinutes(seconds: Double, expected: String) {
+    #expect(DayRecap.onScreen(seconds) == expected)
 }

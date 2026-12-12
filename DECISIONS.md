@@ -2294,6 +2294,10 @@ People opened the search page while Recall was paused and saw an empty page with
 
 The command sat at the end of the alert's message in the proportional system font, wrapped mid-path and hard to read or check. It now sits under the message in a small monospaced label that wraps at 320 points and can be selected, so a person can read it, select part of it, or press Copy Command as before. The command moved out of the message into this field; the buttons are unchanged.
 
+## 2026-12-12: Recap window lines say how long the window was on screen
+
+The day recap listed each window with its first and last sighting, "13:07 to 13:23". In anjali's end-to-end test, Claude read that line for a page opened twice, 16 minutes apart, as one 16-minute visit. Each window line now also gives the dwell estimate that already ranks the list, "13:07 to 13:23 (about 3 min on screen)", rounded to minutes, or "under a minute on screen".
+
 ## 2026-12-12: The subsystem line follows pause and resume
 
 The lifecycle coordinator worked out the "Subsystems" line in `recall status` only on lifecycle events (start, sleep, wake, lock) and read pause from control.json at that moment. A pause or resume between those events left the line stale. In anjali's end-to-end test the app started paused, `recall resume` started recording, and the line kept saying "paused" for the whole run. The app now calls `LifecycleCoordinator.controlChanged()` whenever control.json changes, which works the line out again from the current switches.
