@@ -106,6 +106,18 @@ enum DatabaseBench {
             },
             every: nil
         )
+        report(
+            try measure("moments.search, a word in every moment, \(history) moments", calls: 5) {
+                _ = try database.moments.search("budget", limit: 60)
+            },
+            every: nil
+        )
+        report(
+            try measure("moments.search, words in 1 of 50 moments, \(history) moments", calls: 5) {
+                _ = try database.moments.search("window 7", limit: 60)
+            },
+            every: nil
+        )
 
         let audioStart = Date().addingTimeInterval(-Double(audioHistory) * 30)
         try database.inTransaction {
