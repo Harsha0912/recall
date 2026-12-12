@@ -2274,9 +2274,17 @@ Connecting Claude was a copy-and-paste step. `recall connect` finds `claude` on 
 
 The MCP server now offers prompts (`prompts/list`, `prompts/get`) with one prompt, `standup`. It takes an optional `date` (default: yesterday in the user's time zone), reads the same text `get_digest` returns for that day (the written digest if there is one, otherwise the recap of apps, windows and searches with no screen text), and puts it after a short ask: draft what I did, what is next, and blockers, and ask rather than guess. It reuses `digest`, so it has the same date checks and the same size. The idea list also had a nightly encrypted digest; that is a separate change and needs a schema decision, so it is not here.
 
+## 2026-12-12: The heavy tier records video at half resolution too
+
+anjali's end-to-end test asks that 20 minutes of normal work grow the data folder by less than 5 MB. In the 21-minute run, video alone was 5.0 MB (about 15 MB an hour) at the heavy tier's full Retina resolution. anjali chose to halve it: the heavy tier now uses `resolutionScale` 0.5, like the light tier, which on a Retina screen is the screen's point size, so text stays readable. The light-tier rows of the November measurement suggest about a third of the bytes. The heavy tier keeps 1 frame per second, 14 days of video and the bigger budget. Anyone who wants exact pixels can set `visualRecord.resolutionScale` to 1.0 in config.json. This replaces the "near-native resolution" default from the milestone 2 entry.
+
 ## 2026-12-12: The current-context note is 2 KB, says what it left out, and skips noise
 
 In anjali's end-to-end test, `get_current_context` claimed "Last 30 minutes" but its 1 KB cap ended the note 8 minutes after recording started, without saying anything was cut. Some lines were also wasted: "SecurityAgent: Untitled", "ChatGPT: (untitled)", and a Google results page listed next to the search line for the same query. The cap is now 2,048 bytes (about 500 tokens, a quarter of the 2,000-token budget for the whole test). When older lines do not fit, a last line says how many were left out and which tools list them, and that line counts toward the cap. Windows titled "", "Untitled" or "(untitled)" are skipped. A page is skipped when its address is a search address, its host is a search's site and its title contains that search's query, since the search line already says it.
+
+## 2026-12-12: The search page says when Recall is paused
+
+People opened the search page while Recall was paused and saw an empty page with no reason. `GET /v1/recording` returns `control.json`, the same state `POST /v1/control` returns, and counts an unreadable file as paused, as recording does. It needs the token like every other endpoint and reads one small file. The empty page asks for it with the starting points: when Recall is paused, the status line says so and names Resume recording in the menu. When it is recording but nothing was seen in the last 2 hours and nothing was searched in the last day, the status line says that, so an empty page reads as quiet, not broken. A failed call leaves the page as before.
 
 ## 2026-12-12: The Connect to Claude alert shows the command in a monospaced field
 

@@ -63,10 +63,6 @@ public actor ScreenTextSource: CaptureSource {
         }
     }
 
-    public func savedMomentCount() -> Int {
-        momentCount
-    }
-
     @discardableResult
     public func tick() -> Report {
         let report = captureUnlessBlocked()

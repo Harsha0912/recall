@@ -87,9 +87,10 @@ async function start() {
 }
 
 async function showStartingPoints() {
-  const [activity, searches] = await Promise.allSettled([
+  const [activity, searches, recording] = await Promise.allSettled([
     getJSON("/v1/activity", { limit: 30 }),
     getJSON("/v1/searches", { limit: 8 }),
+    getJSON("/v1/recording"),
   ]);
   if (searched) return;
   const windows = activity.status === "fulfilled" ? lastPlaces(activity.value.windows) : [];
@@ -98,6 +99,13 @@ async function showStartingPoints() {
   if (windows.length > 0) sections.push(leftOff(windows));
   if (queries.length > 0) sections.push(recentSearches(queries));
   results.replaceChildren(...sections);
+  if (recording.status === "fulfilled" && recording.value.paused) {
+    status.textContent = "Recall is paused, so nothing new is saved. "
+      + "Choose Resume recording in the Recall menu to start again.";
+  } else if (activity.status === "fulfilled" && activity.value.windows.length === 0
+    && queries.length === 0) {
+    status.textContent = "Nothing saved in the last 2 hours. Search to look further back.";
+  }
 }
 
 function lastPlaces(windows) {

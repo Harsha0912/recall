@@ -111,10 +111,6 @@ final class Statement {
         Int(sqlite3_column_int64(handle, column))
     }
 
-    func optionalInt(at column: Int32) -> Int? {
-        isNull(at: column) ? nil : int(at: column)
-    }
-
     func int64(at column: Int32) -> Int64 {
         sqlite3_column_int64(handle, column)
     }
