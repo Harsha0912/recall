@@ -60,12 +60,20 @@ public enum SessionSplitter {
             .filter { $0.count >= minimumTokenLength && !stopWords.contains($0) }
     }
 
+    private static func titleTokens(_ moment: Moment) -> [String] {
+        let title = moment.windowTitle
+        let suffix = title.range(of: " - \(moment.appName)", options: .backwards)
+        let appWords = Set(tokens(moment.appName))
+        return tokens(String(title[..<(suffix?.lowerBound ?? title.endIndex)]))
+            .filter { !appWords.contains($0) }
+    }
+
     private static func features(of moment: Moment) -> Bag {
         var bag: Bag = ["app:\(moment.appName.lowercased())": 1]
         if let host = moment.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
             bag["host:\(host.lowercased())", default: 0] += 1
         }
-        for token in tokens(moment.windowTitle) {
+        for token in titleTokens(moment) {
             bag[titleKey(token), default: 0] += 1
         }
         return bag
@@ -273,7 +281,7 @@ public enum SessionSplitter {
     ) -> String {
         var scores: Bag = [:]
         for index in range {
-            for token in tokens(moments[index].windowTitle) {
+            for token in titleTokens(moments[index]) {
                 scores[token, default: 0] += idf[titleKey(token)] ?? 0
             }
         }

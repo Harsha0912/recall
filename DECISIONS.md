@@ -2348,6 +2348,10 @@ Updating a moment deletes its old text from `moments_fts` and indexes the new te
 
 Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. On 2026-12-12, the four main runs between 20:33 and 20:51 UTC were all cancelled, so none of those merged commits was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.
 
+## 2026-12-12: Session names leave out the app and browser profile
+
+On the Mac run a Chrome session was named "google anjali chrome", because every Chrome title ends in " - Google Chrome - <profile>" and those words appear in every moment, so they won the score. The splitter now cuts a title at its last " - <app name>" and drops words of the app name before using it, the same suffix rule DayRecap.title uses. The app is already its own feature, so the title words were counting it twice.
+
 ## 2026-12-12: Date words Claude actually sends
 
 On the Mac run, Claude called get_digest with "today" and get_recent_activity with "3d ago", and both came back as errors, so it spent a call to learn the format. get_digest now reads "today" and "yesterday" as the local day, and the since parser drops a trailing "ago". Other words are still rejected so a typo cannot quietly pick the wrong day.
