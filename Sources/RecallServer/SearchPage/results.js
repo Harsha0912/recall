@@ -51,7 +51,8 @@ export function resultItem(result, onOpen) {
 export function enableArrowKeys(container, searchBox) {
   searchBox.addEventListener("keydown", (event) => {
     const first = container.querySelector("button.result");
-    if (event.key !== "ArrowDown" || !first) return;
+    const modified = event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
+    if (event.key !== "ArrowDown" || modified || event.isComposing || !first) return;
     event.preventDefault();
     first.focus();
   });
@@ -62,7 +63,10 @@ export function enableArrowKeys(container, searchBox) {
     if (index === -1) return;
     event.preventDefault();
     const next = event.key === "ArrowDown" ? index + 1 : index - 1;
-    if (next < 0) return searchBox.focus();
+    if (next < 0) {
+      searchBox.focus();
+      return;
+    }
     buttons[Math.max(0, Math.min(buttons.length - 1, next))].focus();
   });
 }
