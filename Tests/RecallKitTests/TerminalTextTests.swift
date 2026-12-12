@@ -24,24 +24,27 @@ import Testing
     #expect(TerminalText.clean("a\tb\r\nc\rd\u{2028}e\u{85}f") == "a b c d e f")
 }
 
+private func screenResponse(_ moment: Moment, snippet: String) -> SearchResponse {
+    let item = SearchItem(source: .screen(moment), snippet: snippet, score: 1, foundBy: [.keyword])
+    return SearchResponse(items: [item], mode: .keyword)
+}
+
 @Test func searchTextOutputCleansEveryCapturedField() {
-    let hit = SearchHit(
-        moment: Moment(
-            timestamp: Date(timeIntervalSince1970: 0),
-            appName: "Evil\u{1B}[31m",
-            bundleID: "com.example.evil",
-            windowTitle: "Title\u{1B}]0;owned\u{07}",
-            url: "https://a.com/\u{1B}[2J",
-            text: "full text",
-            source: .accessibility
-        ),
-        snippet: "the \u{202E}**budget**\nfor\u{9B}2J May"
+    let moment = Moment(
+        timestamp: Date(timeIntervalSince1970: 0),
+        appName: "Evil\u{1B}[31m",
+        bundleID: "com.example.evil",
+        windowTitle: "Title\u{1B}]0;owned\u{07}",
+        url: "https://a.com/\u{1B}[2J",
+        text: "full text",
+        source: .accessibility
     )
+    let response = screenResponse(moment, snippet: "the \u{202E}**budget**\nfor\u{9B}2J May")
     let utc = TimeZone(identifier: "UTC") ?? .current
-    let output = SearchResultFormatter.text([hit], timeZone: utc)
+    let output = SearchItemFormatter.text(response, timeZone: utc)
     #expect(
         output == """
-            1970-01-01 00:00:00  Evil[31m  |  Title]0;owned
+            1970-01-01 00:00:00  screen  Evil[31m  |  Title]0;owned
               https://a.com/[2J
               the **budget** for2J May
             """
@@ -50,19 +53,16 @@ import Testing
 }
 
 @Test func searchJSONOutputEscapesEscapeCharacter() throws {
-    let hit = SearchHit(
-        moment: Moment(
-            timestamp: Date(timeIntervalSince1970: 0),
-            appName: "Safari",
-            bundleID: "com.apple.Safari",
-            windowTitle: "a\u{1B}[2J",
-            url: nil,
-            text: "full text",
-            source: .accessibility
-        ),
-        snippet: "s"
+    let moment = Moment(
+        timestamp: Date(timeIntervalSince1970: 0),
+        appName: "Safari",
+        bundleID: "com.apple.Safari",
+        windowTitle: "a\u{1B}[2J",
+        url: nil,
+        text: "full text",
+        source: .accessibility
     )
-    let json = try SearchResultFormatter.json([hit])
+    let json = try SearchItemFormatter.json(screenResponse(moment, snippet: "s"))
     #expect(!json.unicodeScalars.contains { $0.value == 0x1B })
     #expect(json.contains("\\u001b") || json.contains("\\u001B"))
 }

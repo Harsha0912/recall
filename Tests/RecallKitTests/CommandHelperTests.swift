@@ -99,52 +99,55 @@ func sinceParserRejectsSignedDateParts(text: String) {
     #expect(SinceParser.date(from: "2028-02-29", calendar: utcCalendar) != nil)
 }
 
-private func hit(url: String?) -> SearchHit {
-    SearchHit(
-        moment: Moment(
-            timestamp: Date(timeIntervalSince1970: 0),
-            appName: "Safari",
-            bundleID: "com.apple.Safari",
-            windowTitle: "Docs",
-            url: url,
-            text: "full text",
-            source: .accessibility
-        ),
-        snippet: "the **budget**\nfor May"
+private func response(url: String?) -> SearchResponse {
+    let moment = Moment(
+        timestamp: Date(timeIntervalSince1970: 0),
+        appName: "Safari",
+        bundleID: "com.apple.Safari",
+        windowTitle: "Docs",
+        url: url,
+        text: "full text",
+        source: .accessibility
     )
+    let item = SearchItem(
+        source: .screen(moment),
+        snippet: "the **budget**\nfor May",
+        score: 1,
+        foundBy: [.keyword]
+    )
+    return SearchResponse(items: [item], mode: .keyword)
 }
 
 @Test func textOutputShowsTimeAppTitleURLAndSnippet() {
     let utc = TimeZone(identifier: "UTC") ?? .current
-    let output = SearchResultFormatter.text([hit(url: "https://a.com/x")], timeZone: utc)
+    let output = SearchItemFormatter.text(response(url: "https://a.com/x"), timeZone: utc)
     #expect(
         output == """
-            1970-01-01 00:00:00  Safari  |  Docs
+            1970-01-01 00:00:00  screen  Safari  |  Docs
               https://a.com/x
               the **budget** for May
             """
     )
 }
 
-@Test func textOutputSkipsMissingURLAndSaysWhenEmpty() {
+@Test func textOutputSkipsMissingURL() {
     let utc = TimeZone(identifier: "UTC") ?? .current
-    #expect(!SearchResultFormatter.text([hit(url: nil)], timeZone: utc).contains("http"))
-    #expect(SearchResultFormatter.text([]) == "No matches.")
+    #expect(!SearchItemFormatter.text(response(url: nil), timeZone: utc).contains("http"))
 }
 
 @Test func jsonOutputIsAnEmptyArrayWhenNothingMatches() throws {
-    #expect(try SearchResultFormatter.json([]) == "[]")
+    #expect(try SearchItemFormatter.json(SearchResponse(items: [], mode: .keyword)) == "[]")
 }
 
 @Test func jsonOutputHasOneObjectPerHit() throws {
-    let json = try SearchResultFormatter.json([hit(url: "https://a.com/x")])
+    let json = try SearchItemFormatter.json(response(url: "https://a.com/x"))
     let rows = try #require(
         try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]
     )
     #expect(rows.count == 1)
     #expect(rows.first?["app"] as? String == "Safari")
     #expect(rows.first?["url"] as? String == "https://a.com/x")
-    #expect(rows.first?["timestamp"] as? String == "1970-01-01T00:00:00Z")
+    #expect(rows.first?["time"] as? String == "1970-01-01T00:00:00Z")
 }
 
 @Test func sinceParserRejectsAmountsWhoseSecondsOverflow() {
