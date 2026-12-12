@@ -18,12 +18,12 @@ public final class MomentStore: @unchecked Sendable {
     }
 
     public func insert(_ moment: Moment) throws {
-        try database.locked {
+        try database.inWriteScope {
             let statement = try database.prepare(
                 """
                 INSERT INTO moments
                     (id, timestamp, app_name, bundle_id, window_title, url, text, source, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)
                 """
             )
             try statement.bind(moment.id.uuidString, at: 1)
@@ -32,27 +32,38 @@ public final class MomentStore: @unchecked Sendable {
             try statement.bind(moment.bundleID, at: 4)
             try statement.bind(moment.windowTitle, at: 5)
             try statement.bind(moment.url, at: 6)
-            try statement.bind(moment.text, at: 7)
-            try statement.bind(moment.source.rawValue, at: 8)
-            try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 9)
+            try statement.bind(moment.source.rawValue, at: 7)
+            try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 8)
             _ = try statement.step()
+            let rowID = database.lastInsertRowID
+            try writeBlocks(of: moment.text, rowID: rowID, staged: false)
+            try index(rowID: rowID, moment: moment, command: nil)
         }
     }
 
     public func update(_ moment: Moment) throws {
-        try database.locked {
+        try database.inWriteScope {
+            guard let old = try storedRow(id: moment.id) else { return }
+            try index(rowID: old.rowID, moment: old.moment, command: "delete")
+            try writeBlocks(of: moment.text, rowID: old.rowID, staged: true)
+            try replaceBlocksWithStaged(rowID: old.rowID)
             let statement = try database.prepare(
                 """
-                UPDATE moments SET window_title = ?, url = ?, text = ?, updated_at = ?
-                WHERE id = ?
+                UPDATE moments SET window_title = ?, url = ?, text = '', updated_at = ?
+                WHERE rowid = ?
                 """
             )
             try statement.bind(moment.windowTitle, at: 1)
             try statement.bind(moment.url, at: 2)
-            try statement.bind(moment.text, at: 3)
-            try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 4)
-            try statement.bind(moment.id.uuidString, at: 5)
+            try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 3)
+            try statement.bind(old.rowID, at: 4)
             _ = try statement.step()
+            var indexed = moment
+            indexed.appName = old.moment.appName
+            try index(rowID: old.rowID, moment: indexed, command: nil)
+            if old.moment.text != moment.text {
+                try forgetVectors(rowID: old.rowID)
+            }
         }
     }
 
@@ -79,7 +90,7 @@ public final class MomentStore: @unchecked Sendable {
         let statement = try database.prepare(
             """
             SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
-                   m.url, m.text, m.source, m.updated_at,
+                   m.url, \(Self.text), m.source, m.updated_at,
                    snippet(moments_fts, -1, ?1, ?2, '…', 12)
             FROM moments_fts
             JOIN moments AS m ON m.rowid = moments_fts.rowid
@@ -113,6 +124,13 @@ public final class MomentStore: @unchecked Sendable {
             return try statement.step() ? statement.int(at: 0) : 0
         }
     }
+
+    static let text = Schema.momentText("m")
+
+    static let columns = """
+        m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
+        m.url, \(text), m.source, m.updated_at
+        """
 
     static func moment(from row: Statement) throws -> Moment {
         guard

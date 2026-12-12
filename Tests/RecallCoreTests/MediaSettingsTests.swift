@@ -23,7 +23,15 @@ private func config(from json: String) throws -> RecallConfig {
     let config = RecallConfig()
 
     let light = RetentionPolicy.resolve(config: config, hardware: .light)
-    #expect(light == RetentionPolicy(videoDays: 7, audioDays: 30, textDays: nil))
+    #expect(
+        light
+            == RetentionPolicy(
+                videoDays: 7,
+                audioDays: 30,
+                textDays: nil,
+                budgetBytes: 20_000_000_000
+            )
+    )
     let heavy = VisualRecordPolicy.resolve(config: config, hardware: .heavy)
     #expect(
         heavy == VisualRecordPolicy(enabled: true, resolutionScale: 1.0, maxFramesPerSecond: 1.0)
@@ -52,7 +60,9 @@ private func config(from json: String) throws -> RecallConfig {
         visual == VisualRecordPolicy(enabled: false, resolutionScale: 0.75, maxFramesPerSecond: 2)
     )
     let retention = RetentionPolicy.resolve(config: config, hardware: .light)
-    #expect(retention == RetentionPolicy(videoDays: 3, audioDays: 10))
+    #expect(
+        retention == RetentionPolicy(videoDays: 3, audioDays: 10, budgetBytes: 20_000_000_000)
+    )
 }
 
 @Test(arguments: [

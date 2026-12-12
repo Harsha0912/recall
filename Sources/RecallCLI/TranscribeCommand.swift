@@ -23,11 +23,17 @@ struct TranscribeCommand: AsyncParsableCommand {
     @Flag(help: "Also save the transcript, so `recall transcript` can find it.")
     var save = false
 
-    @Option(help: "Hardware tier: auto, light or heavy. Both run Parakeet v2 today.")
-    var tier: TranscriptionTier = .auto
+    @Option(help: "Hardware tier: auto, light or heavy. With --pending, config.json decides.")
+    var tier: TranscriptionTier?
 
-    @Flag(help: "Use Parakeet v3: 25 European languages, but less accurate in English.")
-    var multilingual = false
+    @Flag(
+        inversion: .prefixedNo,
+        help: ArgumentHelp(
+            "Use Parakeet v3: 25 European languages, weaker in English. With --pending, "
+                + "config.json decides."
+        )
+    )
+    var multilingual: Bool?
 
     @Option(help: "Feed the file in chunks of this many seconds, the way the app does.")
     var chunkSeconds: Double?
@@ -55,9 +61,11 @@ struct TranscribeCommand: AsyncParsableCommand {
 
     func run() async throws {
         let progress = DownloadProgressPrinter()
+        let config = pending ? try ConfigFile.load(dataDirectory: data.directory) : RecallConfig()
+        let speech = speechChoice(config: config)
         let engine = SpeechModels.engine(
-            for: tier.resolved(for: HardwareTier.current()),
-            multilingual: multilingual,
+            for: speech.tier.resolved(for: HardwareTier.current()),
+            multilingual: speech.multilingual,
             progress: progress.report
         )
         let wholeFile = !pending && chunkSeconds == nil
@@ -172,6 +180,10 @@ struct TranscribeCommand: AsyncParsableCommand {
             print("\(counts.failed) failed. The last error: \(lastError)")
             throw ExitCode.failure
         }
+    }
+
+    func speechChoice(config: RecallConfig) -> (tier: TranscriptionTier, multilingual: Bool) {
+        (tier ?? config.transcriptionTier, multilingual ?? config.audio.multilingual ?? false)
     }
 
     private static func recordingStart(of url: URL) -> Date {
