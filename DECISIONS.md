@@ -2253,3 +2253,7 @@ The first step of "What you've been reading" is `ReadingRanker` in RecallKit, wi
 ## 2026-12-12: A zero "important usage" free-space reading falls back to plain free space
 
 macOS sometimes reports 0 bytes for `volumeAvailableCapacityForImportantUsage` while the disk has room (seen on the CI runner: "needs about 0 MB free and the disk has 0 MB"). That made the pre-upgrade backup refuse to run and failed the upgrade tests at random. A reading of 0 now falls back to `volumeAvailableCapacity`. A disk that is really full still fails, either here or when the copy itself fails.
+
+## 2026-12-12: The CLI's search-page link request uses the default timeout
+
+`SearchPageLink.request` had a 5 second timeout. A refused connection fails at once whatever the timeout is, so the 5 seconds only ever fired when the server had accepted the request and was slow to answer. Then it reported "Nothing answers", which was wrong. In CI, where about 1,300 tests run at once and simple tests take up to 50 seconds, the server's handler sometimes waited longer than 5 seconds for a thread, and `theCLILinkComesFromTheRunningServer` failed at random. Every other server test uses URLSession's default 60 seconds, and so does this request now. The server's own 120 second handler deadline still bounds a stuck request.
