@@ -12,6 +12,9 @@ extension RedactionRule {
 
 enum CardNumberFinder {
     private static let narrowGapLimit = 3
+    private static let cardLayouts: Set<[Int]> = [
+        [4, 4, 4, 4], [4, 6, 5], [4, 6, 4], [4, 4, 4, 4, 3],
+    ]
 
     private struct DigitGroup {
         var range: Range<String.Index>
@@ -63,13 +66,21 @@ enum CardNumberFinder {
             let coversWholeRun = start == 0 && end >= lastNeededGroup(in: groups)
             let hasCardGroups = !crossesLineBreak || !hasShortGroupBeforeEnd
             if SecretChecks.isCardNumber(digits: digits)
-                && (!crossesWideGap || coversWholeRun)
+                && (!crossesWideGap || coversWholeRun
+                    || (!crossesLineBreak && standsApart(start...end, in: groups)))
                 && hasCardGroups
             {
                 best = end
             }
         }
         return best
+    }
+
+    private static func standsApart(_ card: ClosedRange<Int>, in groups: [DigitGroup]) -> Bool {
+        let opensAlone = card.lowerBound == 0 || groups[card.lowerBound].followsWideGap
+        let closesAlone =
+            card.upperBound + 1 == groups.count || groups[card.upperBound + 1].followsWideGap
+        return opensAlone && closesAlone && cardLayouts.contains(groups[card].map(\.digits.count))
     }
 
     private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
