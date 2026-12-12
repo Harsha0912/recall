@@ -1940,3 +1940,7 @@ Two things the wiring must handle. The cached row may have been deleted since, s
 ## 2026-12-12: The empty search page offers your recent web searches
 
 An empty page with only "Type a word" gave people nothing to start from. The topics a person searched the web for are the best guess at what they want to find again, and Recall already lists them through `/v1/searches` for Claude. The page asks for at most 8 from the last day, after the filters load, and shows them as buttons that fill the box and search. If the call fails or nothing was searched, the page looks as before, so this can never block searching. It never shows once a search has started, so it does not replace results a person asked for. The page only opens when the person asks for it, and these searches are already in their history, but they are now on screen without a search, which matters during a screen share.
+
+## 2026-12-12: Rare menu items go in submenus
+
+The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
