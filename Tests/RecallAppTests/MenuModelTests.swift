@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -76,9 +77,11 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 @Test func theMenuOpensTheSearchPage() {
     var state = MenuState()
     state.isDatabaseOpen = true
+    state.searchHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+F")
     let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
     #expect(search?.action == .openSearchPage)
     #expect(search?.isEnabled == true)
+    #expect(search?.shortcut?.symbols == "⌃⌥⌘F")
 }
 
 @Test func withoutAnOpenDatabaseTheSearchItemIsOff() {
@@ -170,6 +173,17 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
         return
     }
     #expect(next.action == .requestPermissions)
+}
+
+@Test func whileTheDatabaseUpgradesTheMenuSaysHowFarItIs() {
+    var state = MenuState()
+    state.upgrade = UpgradeProgress(toVersion: 6, done: 420, total: 1_000)
+
+    #expect(state.stateLine == "Upgrading the database: 420 of 1000 moments (42%)")
+    #expect(state.appStatus.message == "Upgrading the database: 420 of 1000 moments (42%)")
+
+    state.isDatabaseOpen = true
+    #expect(state.stateLine == "Starting…")
 }
 
 @Test func theMenuOffersToConnectClaude() {

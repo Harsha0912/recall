@@ -100,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openContext(config: RecallConfig) async throws -> CaptureContext {
+        let upgrade = DatabaseUpgrade(progress: { [weak self] step in
+            Task { @MainActor in self?.controller.update { $0.upgrade = step } }
+        })
         let retry = StartupRetry()
         let context = try await retry.run(
             onRetry: { [weak self] attempt, delay, error in
@@ -110,7 +113,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             { interactive in
                 try await Task.detached {
-                    try CaptureContext.live(config: config, interactive: interactive)
+                    try CaptureContext.live(
+                        config: config,
+                        interactive: interactive,
+                        upgrade: upgrade
+                    )
                 }.value
             }
         )

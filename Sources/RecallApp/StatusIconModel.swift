@@ -35,6 +35,11 @@ struct StatusIconModel: Equatable {
             ("lock.circle", "Recall is paused while the screen is locked.")
         case .needsPermission:
             ("exclamationmark.triangle", "Recall needs the Accessibility permission.")
+        case .upgrading(let progress):
+            (
+                "clock.arrow.circlepath",
+                "Recall is upgrading its database, \(progress.percent)% done."
+            )
         case .error(let message):
             ("xmark.octagon", "Recall stopped: \(message)")
         }

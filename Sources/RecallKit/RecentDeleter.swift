@@ -49,8 +49,25 @@ public struct DeletionReport: Equatable, Sendable {
             + "\(records.videoSegments.count) video files and \(records.frames) frames"
         guard records.purged else {
             return "Removed \(counts). The text is gone from search, but scrubbing it from "
-                + "the database file did not finish. Recall will finish it later."
+                + "the database file did not finish. Recall will finish it later." + backupNote
         }
-        return "Deleted \(counts)."
+        return "Deleted \(counts)." + backupNote
+    }
+
+    var backupNote: String {
+        var note = ""
+        if !records.backups.isEmpty {
+            let count = records.backups.count
+            note +=
+                " Also deleted \(count) database \(count == 1 ? "copy" : "copies") from before "
+                + "an upgrade, because a copy still holds what you deleted."
+        }
+        if !records.backupErrors.isEmpty {
+            note +=
+                " Could not delete a database copy from before an upgrade, and it still holds "
+                + "what you deleted. Delete it by hand: "
+                + records.backupErrors.joined(separator: "; ") + "."
+        }
+        return note
     }
 }
