@@ -7,10 +7,13 @@ extension RecallQueries {
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
-        let until = parameters.now
-        let since = until.addingTimeInterval(TimeInterval(-60 * Self.currentMinutes))
+        return try currentContext(minutes: Self.currentMinutes, until: parameters.now)
+    }
+
+    public func currentContext(minutes: Int, until: Date = Date()) throws -> String {
+        let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
         return Self.currentContext(
-            minutes: Self.currentMinutes,
+            minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
             searches: try searches(from: since, to: until, limit: 20),
             timeZone: .current

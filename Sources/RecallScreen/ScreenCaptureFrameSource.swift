@@ -16,6 +16,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private let records = WindowRecords()
     private var refresher: CoalescingRefresh?
     private var flow: FrameFlow?
+    private var receivedAtLastSurvey = 0
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
 
@@ -103,16 +104,25 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
     }
 
-    private func survey() async throws -> (SCShareableContent, CaptureFilterPlan) {
+    private func survey(
+        watch: SurveyWatch? = nil
+    ) async throws -> (SCShareableContent, CaptureFilterPlan) {
         try await CaptureSurvey(exclusions: exclusions, addresses: addresses, records: records)
-            .take()
+            .take { watch?.phase($0) }
     }
 
     private func refreshOnce() async {
         guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
         let startedAt = ContinuousClock.now
-        guard let (content, plan) = try? await survey(), !streams.isEmpty, self.flow === flow
+        let watch = flow.ledger.surveys
+        let received = flow.ledger.snapshot.received
+        watch.begin(afterWaiting: received - receivedAtLastSurvey >= 2)
+        receivedAtLastSurvey = received
+        defer { watch.finish() }
+        guard let (content, plan) = try? await survey(watch: watch), !streams.isEmpty,
+            self.flow === flow
         else { return }
+        watch.phase("filter update")
         let byDisplay = Dictionary(uniqueKeysWithValues: streams.map { ($0.displayID, $0) })
         nonisolated(unsafe) let filters = Dictionary(
             uniqueKeysWithValues: content.displays.map {

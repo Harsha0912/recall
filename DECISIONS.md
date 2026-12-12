@@ -2027,6 +2027,12 @@ Two things the wiring must handle. The cached row may have been deleted since, s
 
 An empty page with only "Type a word" gave people nothing to start from. The topics a person searched the web for are the best guess at what they want to find again, and Recall already lists them through `/v1/searches` for Claude. The page asks for at most 8 from the last day, after the filters load, and shows them as buttons that fill the box and search. If the call fails or nothing was searched, the page looks as before, so this can never block searching. It never shows once a search has started, so it does not replace results a person asked for. The page only opens when the person asks for it, and these searches are already in their history, but they are now on screen without a search, which matters during a screen share.
 
+## 2026-12-12: The default data folder moves to Application Support
+
+The default was `~/Recall`. macOS file systems ignore case, so a code checkout at `~/recall` and the data folder were the same folder: Recall wrote its database into the checkout, and `uninstall.sh --delete-data` would have deleted the code. The default is now `~/Library/Application Support/Recall`, where app data belongs.
+
+Nothing is moved. An install that already has `~/Recall/recall.db`, and no `recall.db` in the Application Support folder, keeps using `~/Recall`. The rule looks at the database, not the folder, so an empty Application Support folder (a half-finished first launch, a restore) cannot hide the old history, so no history is lost and no file is copied while the app may be writing it. A `~/Recall` that holds `.git` is never chosen. `uninstall.sh` picks the folder the same way, and refuses to delete any data folder that holds `.git`.
+
 ## 2026-12-05: Addendum to "Store repeated screen text once, write nothing in silence, and keep disk use under a budget"
 
 Review fixes for PR #92.
@@ -2095,13 +2101,67 @@ Disk use now includes those copies and the database's write-ahead log, and `reca
 
 Before main took schema version 5 for the embedding queue, this branch used 5 for shared text. A file written then is at version 5 with `text_blocks` and no queue, and step 6 would have failed on it at every launch. At version 5, if `text_blocks` exists, the upgrade now adds the embedding queue instead. Only throwaway test data should be in that state.
 
+## 2026-12-12: Status says how long system audio was shut off and how the privacy checks ran
+
+A ten-minute call test lost 98 seconds of system audio, but the counters showed 11 seconds dropped. Two things were missing.
+
+### Time with every app left out is counted
+
+When a rule silences system audio, Recall tells macOS to leave out every app, and macOS then sends no samples at all. The hold counters only count samples that arrive, so the largest losses were invisible. The "system audio hold" line in `recall status` now ends with the time spent with every app left out, by reason, for example "98.0 s with every app left out (survey loud 84.0 s, list change 14.0 s)". Each stretch is also written to the audio log when it ends. A stretch started by a check now carries that check's reason; before, it kept whatever reason was set last.
+
+### Slow and missing checks are logged
+
+In the same test no privacy check started for about ten seconds, on the audio side or the video side, and nothing in the log said why. Both loops now time each check with one shared `SurveyWatch`:
+
+- A check that takes 3 seconds or more writes one log line with the time of each step: window list, privacy check or reading windows, sound processes, filter update.
+- A wait of 3 seconds or more between the start of one check and the next writes "none started for N s". The video loop only counts a wait during which at least two frames arrived, because it does not check a still screen.
+- `recall status` shows the longest wait, and a check that has been running for 3 seconds or more with the step it is in.
+
+Nothing here changes what is recorded or silenced. The lines hold durations and step names only.
+
+### Status says when a browser window is probably on another Space
+
+`recall status` and the menu already listed a browser's windows "in doubt" with the facts about each. A reader had to know that "not on screen, Accessibility did not list it" means a window on another Space. The line now ends with a plain sentence when that is the likely case: the window is probably on another Space, Recall cannot read a window there, and system audio is silenced whenever that browser plays sound. A window counts when it is not on screen, not known to be minimized, at the normal layer and size, and Accessibility did not list it. Issue #207 has what was tried to read such windows and why it was dropped.
+
 ## 2026-12-12: Rare menu items go in submenus
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
 
+## 2026-12-12: CI builds the app bundle only on main and starts from a saved build folder
+
+On 2026-12-12 twenty-five pull requests were open and GitHub ran about five macOS jobs at a time, so a pull request waited far longer than its nine and a half minutes of work. Three changes cut the work per run and the number of runs.
+
+- `Build Recall.app` runs only on a push to main. It compiles the whole package a second time in release mode and took 4.4 of the 9.5 minutes. A packaging break now shows on main one merge later, where it blocks nothing that was already tested. Anyone who changes `scripts/`, `Package.swift` or bundled resources runs `scripts/build-app.sh` before pushing.
+- Every run restores `.build` from the newest main run with the same `Package.resolved`, so the dependencies are not compiled again. Only main saves it, after the tests and before the release build, which keeps the saved folder to the debug build.
+- Main runs share one group and a newer one cancels the older. When several merges land together, only the newest main commit is built to the end. A broken merge in the middle is still caught, because the newest commit contains it.
+
+A runner on our own Mac would be faster, but this repository is public and a pull request from a stranger would then run code on that Mac.
+
 ## 2026-12-12: Open search… turns the local server on
 
 Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.
+
+## 2026-12-12: The menu bar icon can be hidden by macOS, so Recall says so and needs no menu
+
+On a Mac with a full menu bar and a notch, macOS 27 put Recall's status item in its overflow section behind «. Nothing was drawn, the app said nothing, and three controls existed only in the menu.
+
+### Recall reports when its icon is not showing
+
+`StatusItemController` asks the status item's window whether it is visible, not fully covered, and on a screen. The answer is checked when the window's occlusion changes and every 5 seconds. A hidden icon is reported only after it has stayed hidden for 5 seconds, so a menu bar that slides away for a moment does not flip the state. `recall status` prints a "Menu bar" line with where to look, and the welcome window shows the same note. A full-screen app also hides the bar, and Recall cannot tell that apart from overflow, so the line names both.
+
+What this could not be tested against: the real overflow section. The window checks are the public signals AppKit offers; whether macOS 27 reports an overflowed item as not visible has to be confirmed on a Mac with a full bar.
+
+### A drawn icon instead of a bare system symbol
+
+The status item was a plain SF Symbol such as a pause circle, which looks like any media control. It is now a ring with an arrow going back round it, drawn in code as a template image, with the state inside: dot, two bars, padlock, `!`, X or three dots. Call mode still adds the small phone. The app bundle had no icon file, so Settings and the permission lists showed a blank; `scripts/build-app.sh` now draws `AppIcon.icns` with `scripts/make-app-icon.swift` and names it in Info.plist. Drawing it at build time keeps a binary out of the repository.
+
+### Commands for the menu-only controls
+
+- `recall server on` and `recall server off` write `server.enabled` to `config.json` and, if the app is running, ask it to apply the change now.
+- `recall quit` asks the running app to quit and waits for it. `recall` had no way to stop the app before; a signal would have skipped the orderly stop that saves the open video and audio.
+- Start at login already had `recall login-item enable` and `disable`.
+
+The CLI reaches the app the way pause and call mode do: it writes a request with a time into `control.json`, which the app watches. The app ignores a request that was already in the file when it started and any request older than a minute, so a `recall quit` sent to a dead app cannot quit the next one.
 
 ## 2026-12-12: Return cancels a delete
 
@@ -2118,6 +2178,10 @@ Coming back to work after a break, the first question is usually "what was I doi
 ## 2026-12-12: Return does not start recording from the welcome window
 
 "Start recording" was the welcome window's default button, so a Return pressed while the window had focus, for example while typing in another app as the window opened, started recording. On a real Mac, recording started about 8 seconds after the window appeared with nobody clicking. Starting to record should always be a deliberate click, so the window has no default button now. Skip and closing the window still keep Recall paused.
+
+## 2026-12-12: The welcome window wraps its text and names its buttons for VoiceOver
+
+On a real Mac the welcome window cut the permission descriptions, the Quit & Reopen note and the Connect to Claude line short with "…", because SwiftUI gave each row one line beside its button. The rows and the window now take their full height (`fixedSize(horizontal: false, vertical: true)`), so every sentence wraps. VoiceOver read three identical "Allow…" buttons and unlabeled circles; each button now says which permission it is for, and each circle says "Allowed" or "Not allowed yet".
 
 ## 2026-12-12: The welcome window says how to delete everything without Terminal
 

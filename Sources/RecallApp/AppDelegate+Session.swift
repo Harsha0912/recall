@@ -40,6 +40,7 @@ extension AppDelegate {
     }
 
     func doHousekeeping() {
+        noteMenuBarItem()
         stopIfDatabaseIsGone()
         lifecycleCoordinator.reconcile()
         do {
