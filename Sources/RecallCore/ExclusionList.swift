@@ -57,12 +57,15 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         return nil
     }
 
-    static let systemPasswordPrompts: Set<String> = ["com.apple.securityagent"]
+    static let systemPasswordPrompts: Set<String> = ["com.apple.SecurityAgent"]
+
+    public var effectiveBundleIDs: Set<String> {
+        bundleIDs.union(Self.systemPasswordPrompts)
+    }
 
     func excludesApp(bundleID: String) -> Bool {
         let wanted = bundleID.lowercased()
-        guard !Self.systemPasswordPrompts.contains(wanted) else { return true }
-        return bundleIDs.contains { excluded in
+        return effectiveBundleIDs.contains { excluded in
             let lowered = excluded.lowercased()
             return wanted == lowered || wanted.hasPrefix(lowered + ".app.")
                 || wanted.hasPrefix(lowered + ".webapp.")

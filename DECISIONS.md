@@ -2382,4 +2382,4 @@ A CPU profile on the Mac, taken while the user was active, put `MomentStore.repl
 
 ## 2026-12-12: macOS password prompts are never recorded
 
-The Mac test found the text of Keychain and admin password prompts saved as moments under SecurityAgent (the prompt's message, not the password). SecurityAgent (`com.apple.SecurityAgent`) is now skipped in code, not added to the default list, because the list is saved in each user's config and an existing install would never pick up a new default. A user cannot turn this off; nothing in a password prompt is worth keeping.
+The Mac test found the text of Keychain and admin password prompts saved as moments under SecurityAgent (the prompt's message, not the password). SecurityAgent (`com.apple.SecurityAgent`) is now skipped in code, for screen text and for the video (`effectiveBundleIDs`, which the video filter also reads, so its child processes are left out too), not added to the default list, because the list is saved in each user's config and an existing install would never pick up a new default. A user cannot turn this off; nothing in a password prompt is worth keeping.
