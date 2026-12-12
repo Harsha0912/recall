@@ -2242,3 +2242,7 @@ The privacy box told people to run `scripts/uninstall.sh --delete-data`, a scrip
 ## 2026-12-12: The welcome window copies the Claude command in place
 
 On a real Mac, "Connect to Claude…" in the welcome window seemed to do nothing. It opened a separate alert with the command, and from a SwiftUI button in an accessory app's window that alert can come up behind the window or not take focus, so a person sees no change. The button now copies the command at once and shows it in the row, with "Copied. Paste it into Terminal and press Return." There is no second window to lose, and the person can read what they are about to run. The menu item keeps its alert, which opens from the menu where nothing covers it.
+
+## 2026-12-12: The Connect to Claude alert shows the command in a monospaced field
+
+The command sat at the end of the alert's message in the proportional system font, wrapped mid-path and hard to read or check. It now sits under the message in a small monospaced label that wraps at 320 points and can be selected, so a person can read it, select part of it, or press Copy Command as before. The command moved out of the message into this field; the buttons are unchanged.
