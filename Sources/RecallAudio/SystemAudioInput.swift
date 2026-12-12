@@ -71,9 +71,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     func statusDetails() -> [String] {
         lock.withLock {
             guard filter != nil || ledger.snapshot.received > 0 else { return noteDetails }
-            return noteDetails + [
-                "system audio hold: " + ledger.snapshot.summary(held: held.heldSeconds)
-            ]
+            let hold = ledger.snapshot.summary(
+                held: held.heldSeconds,
+                silenced: ledger.silencedSeconds
+            )
+            let surveys = ledger.surveys.snapshot.summary.map { ["system audio surveys: " + $0] }
+            return noteDetails + ["system audio hold: " + hold] + (surveys ?? [])
         }
     }
 
@@ -114,6 +117,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             held = HeldSystemAudio(keptFrom: surveyedAt)
             windowEventTimes = []
             _ = silenceIfUnsafe()
+            markSilence()
             return (session, self.filter ?? filter)
         }
         remember(note)
@@ -127,6 +131,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             lock.withLock {
                 self.onSamples = nil
                 self.filter = nil
+                markSilence()
             }
             outputWatch?.stop()
             throw error
@@ -142,6 +147,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 session += 1
                 onSamples = nil
                 filter = nil
+                markSilence()
                 ledger.dropped(.stopped, held.dropAll())
                 refreshTask = nil
                 launchObserver = nil

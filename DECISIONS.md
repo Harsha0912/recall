@@ -2101,6 +2101,28 @@ Disk use now includes those copies and the database's write-ahead log, and `reca
 
 Before main took schema version 5 for the embedding queue, this branch used 5 for shared text. A file written then is at version 5 with `text_blocks` and no queue, and step 6 would have failed on it at every launch. At version 5, if `text_blocks` exists, the upgrade now adds the embedding queue instead. Only throwaway test data should be in that state.
 
+## 2026-12-12: Status says how long system audio was shut off and how the privacy checks ran
+
+A ten-minute call test lost 98 seconds of system audio, but the counters showed 11 seconds dropped. Two things were missing.
+
+### Time with every app left out is counted
+
+When a rule silences system audio, Recall tells macOS to leave out every app, and macOS then sends no samples at all. The hold counters only count samples that arrive, so the largest losses were invisible. The "system audio hold" line in `recall status` now ends with the time spent with every app left out, by reason, for example "98.0 s with every app left out (survey loud 84.0 s, list change 14.0 s)". Each stretch is also written to the audio log when it ends. A stretch started by a check now carries that check's reason; before, it kept whatever reason was set last.
+
+### Slow and missing checks are logged
+
+In the same test no privacy check started for about ten seconds, on the audio side or the video side, and nothing in the log said why. Both loops now time each check with one shared `SurveyWatch`:
+
+- A check that takes 3 seconds or more writes one log line with the time of each step: window list, privacy check or reading windows, sound processes, filter update.
+- A wait of 3 seconds or more between the start of one check and the next writes "none started for N s". The video loop only counts a wait during which at least two frames arrived, because it does not check a still screen.
+- `recall status` shows the longest wait, and a check that has been running for 3 seconds or more with the step it is in.
+
+Nothing here changes what is recorded or silenced. The lines hold durations and step names only.
+
+### Status says when a browser window is probably on another Space
+
+`recall status` and the menu already listed a browser's windows "in doubt" with the facts about each. A reader had to know that "not on screen, Accessibility did not list it" means a window on another Space. The line now ends with a plain sentence when that is the likely case: the window is probably on another Space, Recall cannot read a window there, and system audio is silenced whenever that browser plays sound. A window counts when it is not on screen, not known to be minimized, at the normal layer and size, and Accessibility did not list it. Issue #207 has what was tried to read such windows and why it was dropped.
+
 ## 2026-12-12: Rare menu items go in submenus
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
