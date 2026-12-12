@@ -2114,3 +2114,7 @@ Searching your history is the thing Recall is for, but it took a trip to the men
 ## 2026-12-12: The empty search page shows where you left off
 
 Coming back to work after a break, the first question is usually "what was I doing?", not a search. The empty page now lists the last 5 places from `/v1/activity` (the past two hours) above the recent web searches. A place is an app, or an app and page address without its query, so a window whose title keeps changing (an unread count, an unsaved marker) shows once, and the search page itself is left out. Each one is drawn like a search result and opens the same detail panel ten seconds before that window was last seen (so the frame shown is still that window, not the next one), so a person sees the screen and the conversation from that moment. It uses only titles and addresses the page could already show, and like the recent searches it never replaces a search the person has started.
+
+## 2026-12-12: Return does not start recording from the welcome window
+
+"Start recording" was the welcome window's default button, so a Return pressed while the window had focus, for example while typing in another app as the window opened, started recording. On a real Mac, recording started about 8 seconds after the window appeared with nobody clicking. Starting to record should always be a deliberate click, so the window has no default button now. Skip and closing the window still keep Recall paused.
