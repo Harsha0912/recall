@@ -39,7 +39,8 @@ extension AppDelegate {
             try moments.newestMoments(since: now.addingTimeInterval(-60), limit: 5)
         }.value
         let own = Bundle.main.bundleIdentifier
-        guard let seen = newest?.first(where: { $0.bundleID != own && !$0.appName.isEmpty })
+        guard
+            let seen = newest?.first(where: { $0.bundleID != own && !$0.appName.isEmpty })
         else { return nil }
         return seen.windowTitle.isEmpty ? seen.appName : "\(seen.appName): \(seen.windowTitle)"
     }
