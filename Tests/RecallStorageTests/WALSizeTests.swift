@@ -10,8 +10,8 @@ import Testing
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
 
     for index in 0..<800 {
-        let words = (0..<600).map { "w\(index)x\($0)" }.joined(separator: " ")
-        try database.moments.insert(makeMoment(words, at: 1_800_000_000 + Double(index)))
+        let text = "moment \(index) " + String(repeating: "lorem ipsum dolor sit amet ", count: 200)
+        try database.moments.insert(makeMoment(text, at: 1_800_000_000 + Double(index)))
     }
 
     let wal = folder.appendingPathComponent(RecallDatabase.fileName + "-wal")
