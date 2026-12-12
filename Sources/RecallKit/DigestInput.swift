@@ -6,44 +6,69 @@ public enum DigestInput {
 
     static let cutNote = "(The rest of the day was cut to fit.)"
 
+    public struct Speech: Equatable, Sendable {
+        public var time: Date
+        public var speaker: String?
+        public var text: String
+
+        public init(time: Date, speaker: String?, text: String) {
+            self.time = time
+            self.speaker = speaker
+            self.text = text
+        }
+    }
+
+    static let speechLineLimit = 240
+    static let speechLinesPerHour = 12
+
     public static func text(
         for moments: [Moment],
+        speech: [Speech] = [],
         calendar: Calendar = .current,
         maximumCharacters: Int = maximumCharacters
     ) -> String {
-        var lines: [String] = []
-        var hour: Int?
-        var apps: [(name: String, titles: [String])] = []
+        var appsByHour: [Int: [(name: String, titles: [String])]] = [:]
+        for moment in moments.sorted(by: { $0.timestamp < $1.timestamp }) {
+            let hour = calendar.component(.hour, from: moment.timestamp)
+            var apps = appsByHour[hour, default: []]
+            let name = oneLine(moment.appName)
+            let title = oneLine(moment.windowTitle)
+            if let index = apps.firstIndex(where: { $0.name == name }) {
+                if !title.isEmpty, !apps[index].titles.contains(title) {
+                    apps[index].titles.append(title)
+                }
+            } else {
+                apps.append((name, title.isEmpty ? [] : [title]))
+            }
+            appsByHour[hour] = apps
+        }
+        var speechByHour: [Int: [String]] = [:]
+        for said in speech.sorted(by: { $0.time < $1.time }) {
+            let words = oneLine(said.text)
+            guard !words.isEmpty else { continue }
+            let hour = calendar.component(.hour, from: said.time)
+            guard speechByHour[hour, default: []].count < speechLinesPerHour else { continue }
+            let who = said.speaker.map(oneLine).flatMap { $0.isEmpty ? nil : $0 } ?? "someone"
+            speechByHour[hour, default: []].append(
+                "- Said by \(who): \(shortened(words, to: speechLineLimit))"
+            )
+        }
 
-        func finishHour() {
-            guard let hour else { return }
+        var lines: [String] = []
+        for hour in Set(appsByHour.keys).union(speechByHour.keys).sorted() {
             lines.append(String(format: "%02d:00", hour))
-            for app in apps {
+            for app in appsByHour[hour] ?? [] {
                 let titles = app.titles.joined(separator: "; ")
                 lines.append(titles.isEmpty ? "- \(app.name)" : "- \(app.name): \(titles)")
             }
+            lines += speechByHour[hour] ?? []
         }
-
-        for moment in moments.sorted(by: { $0.timestamp < $1.timestamp }) {
-            let momentHour = calendar.component(.hour, from: moment.timestamp)
-            if momentHour != hour {
-                finishHour()
-                hour = momentHour
-                apps = []
-            }
-            let name = oneLine(moment.appName)
-            let title = oneLine(moment.windowTitle)
-            guard let index = apps.firstIndex(where: { $0.name == name }) else {
-                apps.append((name, title.isEmpty ? [] : [title]))
-                continue
-            }
-            if !title.isEmpty, !apps[index].titles.contains(title) {
-                apps[index].titles.append(title)
-            }
-        }
-        finishHour()
-
         return capped(lines, at: maximumCharacters)
+    }
+
+    private static func shortened(_ text: String, to limit: Int) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit - 1)) + "…"
     }
 
     private static func oneLine(_ text: String) -> String {

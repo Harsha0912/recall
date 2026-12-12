@@ -21,7 +21,8 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
                 + "captureIntervalSeconds a number, transcriptionTier one of auto, light "
                 + "or heavy, visualRecord and audio objects of numbers and true or false, "
                 + "server an object with enabled (true or false), port (a number) and "
-                + "allowedOrigins (a list of strings), and hotKeys an object of strings."
+                + "allowedOrigins (a list of strings), hotKeys an object of strings, and digest "
+                + "an object with enabled (true or false) and hour (a number from 0 to 23)."
         case .intervalTooShort(let seconds):
             return "captureIntervalSeconds is \(seconds); it must be at least "
                 + "\(UserSettings.minimumCaptureInterval)."

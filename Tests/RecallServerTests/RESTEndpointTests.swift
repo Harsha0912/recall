@@ -339,3 +339,21 @@ func badControlBodiesAre400s(body: String) async throws {
     let searches = try #require(json?["searches"] as? [[String: Any]])
     #expect(searches.compactMap { $0["query"] as? String } == ["card [REDACTED:card]"])
 }
+
+@Test func aLongDigestFileIsCutBeforeItReachesClaude() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let digests = test.folder.appendingPathComponent("digests")
+    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
+    try String(repeating: "word ", count: 10_000).write(
+        to: digests.appendingPathComponent("2026-11-28.md"),
+        atomically: true,
+        encoding: .utf8
+    )
+
+    let found = try await test.get("/v1/digest?date=2026-11-28")
+
+    let markdown = try #require(found.json?["markdown"] as? String)
+    #expect(markdown.utf8.count < RecallQueries.digestLimit + 100)
+    #expect(markdown.hasSuffix("(The digest was cut to fit.)"))
+}

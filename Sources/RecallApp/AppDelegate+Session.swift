@@ -52,6 +52,7 @@ extension AppDelegate {
         runRetentionIfDue()
         finishPendingPurge()
         readTodayIfDue()
+        runDigestIfDue()
     }
 
     private func readTodayIfDue(now: Date = Date()) {

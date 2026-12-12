@@ -12,6 +12,7 @@ CONTENTS="$APP/Contents"
 echo "==> Building release binaries"
 swift build -c release --product RecallApp
 swift build -c release --product recall
+swift build -c release --product recall-digest-worker
 BIN="$(swift build -c release --show-bin-path)"
 VERSION="$("$BIN/recall" version)"
 
@@ -20,7 +21,12 @@ rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks"
 cp "$BIN/RecallApp" "$CONTENTS/MacOS/RecallApp"
 cp "$BIN/recall" "$CONTENTS/MacOS/recall"
+cp "$BIN/recall-digest-worker" "$CONTENTS/MacOS/recall-digest-worker"
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
+cp -R "$BIN/llama.framework" "$CONTENTS/Frameworks/"
+LLAMA="$CONTENTS/Frameworks/llama.framework/Versions/A/llama"
+lipo "$LLAMA" -thin arm64 -output "$LLAMA.arm64"
+mv "$LLAMA.arm64" "$LLAMA"
 
 mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do
@@ -49,7 +55,8 @@ rm -rf "$(dirname "$ICONSET")"
 [[ -s "$CONTENTS/Resources/AppIcon.icns" ]] ||
     { echo "error: the app icon was not made"; exit 1; }
 
-for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"; do
+for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall" \
+    "$CONTENTS/MacOS/recall-digest-worker"; do
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$binary"
 done
 
@@ -119,6 +126,8 @@ sign() {
 
 xattr -cr "$APP"
 sign "$CONTENTS/Frameworks/SQLCipher.framework"
+sign "$CONTENTS/Frameworks/llama.framework"
+sign --identifier "$BUNDLE_ID.digest-worker" "$CONTENTS/MacOS/recall-digest-worker"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$CONTENTS/MacOS/recall"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 

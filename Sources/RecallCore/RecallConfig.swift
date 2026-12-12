@@ -17,6 +17,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
 
     public var server: ServerSettings
     public var hotKeys: HotKeySettings
+    public var digest: DigestSettings
 
     public init(
         dataDirectory: URL = RecallConfig.defaultDataDirectory,
@@ -27,7 +28,8 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         audio: AudioSettings = AudioSettings(),
         storage: StorageSettings = StorageSettings(),
         server: ServerSettings = ServerSettings(),
-        hotKeys: HotKeySettings = HotKeySettings()
+        hotKeys: HotKeySettings = HotKeySettings(),
+        digest: DigestSettings = DigestSettings()
     ) {
         self.dataDirectory = dataDirectory
         self.captureInterval = captureInterval
@@ -38,6 +40,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         self.storage = storage
         self.server = server
         self.hotKeys = hotKeys
+        self.digest = digest
     }
 
     public static let legacyDatabaseFileName = "recall.db"

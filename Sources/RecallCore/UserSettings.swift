@@ -15,6 +15,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var storage: StorageSettings?
     public var server: ServerSettings?
     public var hotKeys: HotKeySettings?
+    public var digest: DigestSettings?
 
     public init(
         excludedBundleIDs: [String] = [],
@@ -25,7 +26,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         audio: AudioSettings? = nil,
         storage: StorageSettings? = nil,
         server: ServerSettings? = nil,
-        hotKeys: HotKeySettings? = nil
+        hotKeys: HotKeySettings? = nil,
+        digest: DigestSettings? = nil
     ) {
         self.excludedBundleIDs = excludedBundleIDs
         self.excludedHosts = excludedHosts
@@ -36,6 +38,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         self.storage = storage
         self.server = server
         self.hotKeys = hotKeys
+        self.digest = digest
     }
 
     public init(from decoder: Decoder) throws {
@@ -63,6 +66,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         storage = try container.decodeIfPresent(StorageSettings.self, forKey: .storage)
         server = try container.decodeIfPresent(ServerSettings.self, forKey: .server)
         hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
+        digest = try container.decodeIfPresent(DigestSettings.self, forKey: .digest)
     }
 
     public static func decode(from data: Data) throws -> UserSettings {
@@ -95,6 +99,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         if let hotKeys = fields[CodingKeys.hotKeys.rawValue] as? [String: Any] {
             let allowed = HotKeySettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(hotKeys, allowed: allowed, prefix: "hotKeys.")
+        }
+        if let digest = fields[CodingKeys.digest.rawValue] as? [String: Any] {
+            let allowed = DigestSettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(digest, allowed: allowed, prefix: "digest.")
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
@@ -155,6 +163,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
             try hotKeys.check()
             result.hotKeys = hotKeys
         }
+        if let digest {
+            try Self.check(digest.hour, in: DigestSettings.hourRange, "digest.hour")
+            result.digest = digest
+        }
         return result
     }
 
@@ -201,5 +213,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case storage
         case server
         case hotKeys
+        case digest
     }
 }

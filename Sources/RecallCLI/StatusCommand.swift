@@ -62,6 +62,11 @@ struct StatusCommand: ParsableCommand {
             print(line)
         }
 
+        if let setup = try? DigestSetup.load(dataDirectory: directory) {
+            let state = (try? DigestStateFile.read(in: directory)) ?? DigestState()
+            print("Digest:        \(setup.statusLine(state: state))")
+        }
+
         let control = RecordingControl(dataDirectory: directory)
         do {
             print("Switches:      \(ControlLine.text(for: try control.read()))")

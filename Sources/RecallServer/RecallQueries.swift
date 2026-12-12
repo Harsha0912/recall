@@ -97,6 +97,8 @@ public struct RecallQueries: Sendable {
         return RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
     }
 
+    static let digestLimit = 16_000
+
     public func digest(_ parameters: QueryParameters) throws -> DigestResponse {
         try parameters.requireOnly(["date"])
         guard let date = try parameters.string("date") else {
@@ -105,8 +107,8 @@ public struct RecallQueries: Sendable {
         guard date.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else {
             throw APIError.badRequest("date must look like 2026-11-28.")
         }
-        let file = dataDirectory.appendingPathComponent("digests/\(date).md")
-        if let markdown = try? String(contentsOf: file, encoding: .utf8) {
+        let digests = DigestFolder(dataDirectory: dataDirectory)
+        if let markdown = digests.read(day: date, limit: Self.digestLimit) {
             return DigestResponse(date: date, markdown: markdown)
         }
         guard let start = SinceParser.date(from: date, now: parameters.now),

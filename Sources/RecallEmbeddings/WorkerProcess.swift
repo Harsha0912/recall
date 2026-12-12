@@ -1,6 +1,6 @@
 import Foundation
 
-final class WorkerProcess: @unchecked Sendable {
+public final class WorkerProcess: @unchecked Sendable {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -9,10 +9,24 @@ final class WorkerProcess: @unchecked Sendable {
     private var buffer = Data()
     private var timedOut = false
 
-    init(launch: EmbeddingWorkerLaunch) throws {
-        process.executableURL = launch.executable
-        process.arguments = launch.arguments
-        process.environment = launch.environment
+    convenience init(launch: EmbeddingWorkerLaunch) throws {
+        try self.init(
+            executable: launch.executable,
+            arguments: launch.arguments,
+            environment: launch.environment
+        )
+    }
+
+    public init(
+        executable: URL,
+        arguments: [String],
+        environment: [String: String],
+        qualityOfService: QualityOfService = .default
+    ) throws {
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment
+        process.qualityOfService = qualityOfService
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -24,9 +38,9 @@ final class WorkerProcess: @unchecked Sendable {
         stop()
     }
 
-    var processIdentifier: Int32 { process.processIdentifier }
+    public var processIdentifier: Int32 { process.processIdentifier }
 
-    func exchange(_ line: String, timeout: Duration) async throws -> String {
+    public func exchange(_ line: String, timeout: Duration) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 continuation.resume(
@@ -36,7 +50,7 @@ final class WorkerProcess: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    public func stop() {
         try? input.fileHandleForWriting.close()
         if process.isRunning {
             kill(process.processIdentifier, SIGKILL)
