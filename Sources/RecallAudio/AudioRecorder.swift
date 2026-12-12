@@ -57,7 +57,8 @@ public actor AudioRecorder: CaptureSource {
         workFolder: URL? = nil,
         watchesSleep: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
-        isAway: @escaping @Sendable () -> Bool = { false }
+        isAway: @escaping @Sendable () -> Bool = { false },
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         let saver = AudioSegmentSaver(
             database: context.database,
@@ -76,7 +77,8 @@ public actor AudioRecorder: CaptureSource {
                 chunker: AudioChunker(stream: stream, rules: options.rules),
                 timing: timing,
                 speechCheck: speechCheck,
-                isAway: isAway
+                isAway: isAway,
+                now: now
             )
         }
     }

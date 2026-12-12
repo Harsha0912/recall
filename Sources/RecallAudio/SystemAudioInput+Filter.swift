@@ -46,7 +46,7 @@ extension SystemAudioInput {
     }
 
     private func surveyOnce() async {
-        let surveyedAt = clock()
+        let surveyedAt = now()
         guard let current = lock.withLock({ filter == nil ? nil : session }) else { return }
         ledger.surveys.begin()
         defer { ledger.surveys.finish() }
@@ -58,7 +58,7 @@ extension SystemAudioInput {
                 guard session == current else { return false }
                 self.note = note.text
                 noteDetails = note.details
-                replaceGuards(with: note.guards, at: clock())
+                replaceGuards(with: note.guards, at: now())
                 silencedForPlayback = note.forPlayback
                 if filter != .hearingNothing {
                     silencedBy = note.forPlayback ? .surveyLoud : .silenced
@@ -144,9 +144,9 @@ extension SystemAudioInput {
         } catch {
             Self.logFailure(error)
         }
-        let settled = clock().addingTimeInterval(HeldSystemAudio.filterSettleTime)
+        let settled = now() + HeldSystemAudio.filterSettleTime
         lock.withLock {
-            if session == current { ledger.dropped(.settling, held.drop(capturedBefore: settled)) }
+            if session == current { ledger.dropped(.settling, held.drop(heardBefore: settled)) }
         }
     }
 
@@ -161,7 +161,7 @@ extension SystemAudioInput {
     }
 
     func surveyedFilter(
-        surveyedAt: Date
+        surveyedAt: ContinuousClock.Instant
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
         switch await deadline.run({ [self] in
             ledger.surveys.phase("window list")
@@ -188,7 +188,7 @@ extension SystemAudioInput {
 
     func filter(
         for apps: [ListedApp],
-        surveyedAt: Date
+        surveyedAt: ContinuousClock.Instant
     ) async -> (SystemAudioFilter, SurveyNote) {
         let silence = await silencedApps()
         if silence.everything {

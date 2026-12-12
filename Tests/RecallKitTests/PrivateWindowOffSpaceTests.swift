@@ -41,7 +41,8 @@ private final class Source: SystemAudioSource, @unchecked Sendable {
             deliver?(
                 AudioSamples(
                     samples: Array(repeating: level, count: piece),
-                    startedAt: start.addingTimeInterval(Double(index) / 10)
+                    startedAt: start.addingTimeInterval(Double(index) / 10),
+                    heardAt: heard(start.addingTimeInterval(Double(index) / 10))
                 )
             )
         }
@@ -95,6 +96,13 @@ private final class Collected: @unchecked Sendable {
     var all: [AudioSamples] { lock.withLock { pieces } }
 }
 
+private let base = Date(timeIntervalSinceReferenceDate: 900_000_000)
+private let origin = ContinuousClock.now
+
+private func heard(_ date: Date) -> ContinuousClock.Instant {
+    origin + .nanoseconds(Int64((date.timeIntervalSince(base) * 1_000_000_000).rounded()))
+}
+
 private final class Clock: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Date
@@ -103,7 +111,7 @@ private final class Clock: @unchecked Sendable {
         current = start
     }
 
-    var now: Date { lock.withLock { current } }
+    var now: ContinuousClock.Instant { lock.withLock { heard(current) } }
 
     func set(_ date: Date) {
         lock.withLock { current = date }
@@ -132,7 +140,7 @@ private final class Clock: @unchecked Sendable {
     let silence = SystemAudioPrivacy.silence(from: privacy)
     #expect(!silence.everything)
 
-    let start = Date(timeIntervalSinceReferenceDate: 900_000_000)
+    let start = base
     let clock = Clock(start)
     let source = Source()
     let watch = Watch()
@@ -146,7 +154,7 @@ private final class Clock: @unchecked Sendable {
                 ListedApp(processID: 30, bundleID: "com.google.Chrome"),
             ]
         },
-        clock: { clock.now },
+        now: { clock.now },
         refreshInterval: nil,
         outputWatch: watch
     )

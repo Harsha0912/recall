@@ -67,19 +67,34 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
-    func push(_ samples: [Float], startingAt start: Date) {
+    func push(
+        _ samples: [Float],
+        startingAt start: Date,
+        heardAt heard: ContinuousClock.Instant? = nil
+    ) {
         guard let onSamples = lock.withLock({ self.onSamples }) else { return }
+        let first = heard ?? heardMatchingWallClock(start)
         let piece = AudioChunk.transcriptionSampleRate / 10
         for offset in stride(from: 0, to: samples.count, by: piece) {
             let end = min(offset + piece, samples.count)
             let date = start.addingTimeInterval(Double(offset) / TestAudio.rate)
-            onSamples(AudioSamples(samples: Array(samples[offset..<end]), startedAt: date))
+            let instant =
+                first + .nanoseconds(Int64(offset) * 1_000_000_000 / Int64(TestAudio.rate))
+            onSamples(
+                AudioSamples(
+                    samples: Array(samples[offset..<end]),
+                    startedAt: date,
+                    heardAt: instant
+                )
+            )
         }
     }
 
     func pushInOnePiece(_ samples: [Float], startingAt start: Date) {
         guard let onSamples = lock.withLock({ self.onSamples }) else { return }
-        onSamples(AudioSamples(samples: samples, startedAt: start))
+        onSamples(
+            AudioSamples(samples: samples, startedAt: start, heardAt: heardMatchingWallClock(start))
+        )
     }
 
     func interrupt() {

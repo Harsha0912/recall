@@ -27,7 +27,13 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 let duration = Double(buffer.frameLength) / format.sampleRate
                 let samples = resampler.convert(buffer)
                 if !samples.isEmpty {
-                    onSamples(AudioSamples(samples: samples, startedAt: Date() - duration))
+                    onSamples(
+                        AudioSamples(
+                            samples: samples,
+                            startedAt: Date() - duration,
+                            heardAt: .now - .seconds(duration)
+                        )
+                    )
                 }
             }
             observer = NotificationCenter.default.addObserver(

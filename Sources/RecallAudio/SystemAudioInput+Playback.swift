@@ -12,27 +12,27 @@ extension SystemAudioInput {
             lock.withLock { history = OutputHistory() }
             return
         }
-        let started = clock()
+        let started = now()
         let processes = outputWatch.processes()
-        let now = clock()
+        let finished = now()
         lock.withLock {
-            history.record(processes, startedAt: started, finishedAt: now, event: nil)
+            history.record(processes, startedAt: started, finishedAt: finished, event: nil)
         }
     }
 
     func checkPlayback(
         of wanted: [PlaybackSilence],
-        surveyedAt: Date
+        surveyedAt: ContinuousClock.Instant
     ) -> (unmapped: [String], loud: [PlaybackSilence]) {
-        let started = clock()
+        let started = now()
         let processes = outputWatch?.processes()
-        let now = clock()
+        let finished = now()
         return lock.withLock {
             if outputWatch != nil {
-                history.record(processes, startedAt: started, finishedAt: now, event: nil)
+                history.record(processes, startedAt: started, finishedAt: finished, event: nil)
             }
-            history.settle(surveyStartedAt: surveyedAt, finishedAt: now)
-            history.forget(settledBefore: oldestHeard(at: now).addingTimeInterval(-1))
+            history.settle(surveyStartedAt: surveyedAt, finishedAt: finished)
+            history.forget(settledBefore: oldestHeard(at: finished) - .seconds(1))
             return (
                 wanted.filter { !history.isMapped($0) }.map(unmappedLine),
                 wanted.filter { history.isLoud($0) }
@@ -40,20 +40,20 @@ extension SystemAudioInput {
         }
     }
 
-    func replaceGuards(with next: [PlaybackSilence], at now: Date) {
+    func replaceGuards(with next: [PlaybackSilence], at time: ContinuousClock.Instant) {
         for old in guards where !next.contains(old) {
-            formerGuards[old] = now
+            formerGuards[old] = time
         }
         for app in next {
             formerGuards[app] = nil
         }
         guards = next
-        let oldest = oldestHeard(at: now)
+        let oldest = oldestHeard(at: time)
         formerGuards = formerGuards.filter { $0.value >= oldest }
     }
 
-    private func oldestHeard(at now: Date) -> Date {
-        min(now.addingTimeInterval(-HeldSystemAudio.longestHold), held.oldest ?? now)
+    private func oldestHeard(at time: ContinuousClock.Instant) -> ContinuousClock.Instant {
+        min(time - HeldSystemAudio.longestHold, held.oldest ?? time)
     }
 
     func unmappedLine(_ app: PlaybackSilence) -> String {
@@ -70,11 +70,11 @@ extension SystemAudioInput {
 
     func outputChanged(_ event: AudioOutputEvent) {
         guard let outputWatch else { return }
-        let started = clock()
+        let started = now()
         let processes = outputWatch.processes()
-        let now = clock()
+        let finished = now()
         let silenced = lock.withLock { () -> Int? in
-            history.record(processes, startedAt: started, finishedAt: now, event: event)
+            history.record(processes, startedAt: started, finishedAt: finished, event: event)
             guard filter != nil else { return nil }
             return silenceIfUnsafe()
         }
