@@ -196,6 +196,8 @@ recall status                                                # data folder, mome
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
 
+`recall context` prints a short note (under 1 KB) of the windows and web searches from the last 30 minutes, newest first, with no screen text: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day.
+
 `recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
 
 You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
