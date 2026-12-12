@@ -445,6 +445,8 @@ Claude Code:
 claude mcp add --scope user recall -- ~/Applications/Recall.app/Contents/MacOS/recall mcp
 ```
 
+`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
+
 Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`, with your user name in the path. Restart Claude Desktop afterwards.
 
 ```json
