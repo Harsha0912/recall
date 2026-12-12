@@ -28,6 +28,10 @@ extension RecallQueries {
             limit: Self.readingSearchLimit,
             repeats: true
         )
+        let searchedBefore = Set(
+            try searches(from: readingStart, to: since, limit: Self.readingSearchLimit)
+                .map { $0.query.lowercased() }
+        )
         var sessions = SessionSplitter.split(
             try database.moments.moments(from: sessionStart, to: until, withText: false)
         )
@@ -38,7 +42,9 @@ extension RecallQueries {
         return Self.currentContext(
             minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
-            searches: try searches(from: since, to: until, limit: 20),
+            searches: try searches(from: since, to: until, limit: 20).filter {
+                !searchedBefore.contains($0.query.lowercased())
+            },
             sessions: sessions,
             lastActiveDay: lastActiveDay,
             reading: ReadingRanker.rank(
