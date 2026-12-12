@@ -1849,6 +1849,19 @@ The watermark is not stored, so every launch reads the history once. That is one
 
 `get_current_context` answers with a plain-text note, not JSON, of the apps, windows, pages and web searches of the last 30 minutes, newest first. It reads the same rows as `get_recent_activity` and `get_web_searches` (`windowVisits` and `searches`), merges them into one list by time and cleans each name with `DayRecap.oneLine`, so no screen text and no line breaks from a title reach Claude. The note is capped at 1,024 bytes of UTF-8 so that calling it first costs little context: whole lines are dropped from the oldest end until it fits, so a character is never cut in half. The header always stays and is ASCII and short. The formatter, `RecallQueries.currentContext(minutes:visits:searches:timeZone:)`, is a pure function of the rows so it is tested without a database and a later `recall context` command can reuse it. The tool takes no arguments: 30 minutes is what "what am I doing now" means, and `get_recent_activity` already covers longer ranges. The server instructions now say to call it first, and `get_recent_activity` no longer does.
 
+## 2026-12-12: `recall transcribe --pending` reads config.json
+
+Catching up on waiting audio from a terminal now uses `transcriptionTier` and
+`audio.multilingual` from `config.json`, so its transcripts match what the app would write.
+`--tier` and `--multilingual` / `--no-multilingual` still win when given. A single file without
+`--pending` keeps the flag defaults, since it is not the app's recorded audio.
+
+## 2026-12-12: The day recap ranks windows by estimated dwell time
+
+The recap ranked apps and windows by last seen minus first seen, so a tab seen at 9:00 and again at 17:00 counted as 8 hours even with other work in between. `DwellEstimator` in RecallKit now gives each moment its own estimate: `updated_at - timestamp` (how long the same screen stayed and kept growing), plus the gap from its last update to the start of the next moment, capped at 300 seconds. The gap starts at the last update rather than the start, so the time the moment was being updated is not counted twice, and a next moment that starts before the last update adds no gap. The last moment has no next moment, so it gets only its updated span, which is zero when `updated_at` is not set; guessing a tail there would credit whatever was on screen before the Mac slept or recording stopped. Input in any order is accepted: moments are sorted by start time inside, and the answer comes back in input order. RecallServer depends on RecallKit, so the estimator lives in RecallKit, where later RecallKit features can use it too.
+
+`DayRecap` adds up the estimates for each app, window title and URL, the same key `windowVisits` groups by, and ranks apps and windows by that sum. The window list still shows first to last seen as its span, so its heading now says "most time on screen". The recap reads every moment of the day for this, without a limit, because a limit would cut the day short and change the ranking; moments are merged per window as text grows, so a day is a few thousand rows. A moment that started the day before still counts its whole estimate.
+
 ## 2026-12-12: The app build and `recall server run` work with Swift 6.4
 
 Two things on main broke on a Mac with Xcode 27.2 and Swift 6.4.2. CI uses an older Swift, so it stayed green.
@@ -1862,6 +1875,17 @@ The newer build system writes `Recall_RecallServer.bundle` as a full bundle, wit
 The command parked itself with `dispatchMain()`, which must be called on the main thread. With Swift 6.4 the command no longer runs there, so the server crashed at start. It now starts the server and then sleeps in a loop. Control-C and a terminate signal still stop the server and delete the decrypted frames, as before.
 
 Checked on the built app with a throwaway data folder: `recall server run` listened, `/ui/` returned the page from `Contents/Resources/SearchPage`, a file that does not exist returned 404, and Control-C stopped it with no crash report.
+
+## 2026-12-12: How `SessionSplitter` reads the work sessions rules
+
+`SessionSplitter.split` turns a day's moments into work sessions (rank 3 in the feature ideas). It is a pure function with no storage, server or UI use yet. Where the rule was open to more than one reading, it takes the simplest one:
+
+- A moment lasts from `timestamp` to `updatedAt` (or just `timestamp`). The gap that splits is from the latest end so far to the next moment's start, and it must be over 10 minutes.
+- A moment's bag holds its app name, its URL host and its title tokens, each counted once per moment. IDF treats each moment of the input as one document and is `ln(1 + N / df)`, so a feature seen in every moment still weighs `ln 2` instead of 0 and a day with one moment still has bags that are not empty.
+- A window's bag is the sum of its moments' bags, by count, not by time on screen. Every minute from the first moment, the 5 minutes before are compared with the 5 minutes after. A step where either side is empty has no score and never splits. Consecutive steps under 0.15 count as one switch, cut at the lowest one, before the first moment at or after that step, so a cut is placed to the nearest minute.
+- Short pieces (under 3 minutes, from first start to last end) are handled shortest first. A piece with neighbours on both sides whose bags have cosine 0.5 or more is a detour, and all three become one session. Any other short piece joins the neighbour more like it, the earlier one on a tie. A piece never merges across a gap over 10 minutes, so a short burst between two idle gaps stays its own session. Doing both rules in one loop, shortest first, keeps a one-moment shard left by a cut from hiding a real detour.
+- A session's name is its top 3 title tokens by summed IDF weight over its moments, ties in alphabetical order. A session with no title tokens takes its first moment's app name.
+- Tokens are lowercased runs of letters and digits, at least 3 characters, minus a short stop list.
 
 ## 2026-12-05: Addendum to "Sleep and lock hardening after review", the lock check and the audio away check
 
@@ -1917,3 +1941,25 @@ Frames that arrive while the screen is locked or asleep were dropped without bei
 ## 2026-12-12: The menu says what Recall saw today
 
 "42,318 moments saved" grew forever and told a person nothing about whether Recall was useful today. The menu now says "Today: 6 apps, 14 web searches" instead: proof that it is working, in words that match what Claude can ask about. It counts distinct apps with a moment saved since midnight with one `count(DISTINCT app_name)` query over the timestamp index, and distinct web searches with the same rule `/v1/searches` uses, from at most 5,000 page addresses. Housekeeping reads it off the main thread at most once a minute, and the menu only redraws when the numbers change, so it costs two small queries a minute and writes nothing. Until the first read, the menu shows the moment count as before; a failed read keeps the last line, and losing the database clears it. No time-spent figure: Recall stores when a window was first and last seen, not how long it was in front, so any number of hours would be made up.
+
+## 2026-12-12: A fingerprint cache for revisits, not yet wired into capture
+
+`ChangeDetector` remembers one fingerprint, so switching A, then B, then back to A saves A a second time. `FingerprintCache` in `RecallScreen` holds the last 64 fingerprints, each mapped to the `UUID` of the moment row it was saved as. A look-up that hits moves that fingerprint to most recent, an insert past 64 drops the least recently used one, and inserting a fingerprint already held replaces its moment id and makes it most recent. At 64 entries a dictionary plus an array for order is simple enough.
+
+It is not used by `CapturePipeline` yet. A hit should only move the existing row's `updated_at`, and the store has no call that does only that. `MomentStore.update` also writes `window_title`, `url` and `text`. Reusing it on a hit would be wrong in two ways. The row may have grown since the fingerprint was cached, because `MomentMerge` updates a row in place, so writing the revisit's text back would shrink it. And any change in text or title fires `moment_embeddings_after_text_change`, which deletes the row's vectors and makes the indexer embed it again. Every update also deletes and reinserts the row in `moments_fts`.
+
+The next step is a store call that sets only `updated_at` for an id. That touches neither text nor title, so the embedding trigger does not fire. The `moments_fts` update trigger still runs, deletes and reinserts the same values, and search results do not change. With that in place, `CapturePipeline` checks the cache after `ChangeDetector` reports a change and before the merge check, and inserts into the cache only after a real `insert` or `update` has succeeded. Excluded apps and private windows return before that point, so they are never cached and a revisit can never bring them back. `forgetLastSaved` should clear the cache too.
+
+Two things the wiring must handle. The cached row may have been deleted since, so the touch has to report whether it changed a row, and capture must fall back to a normal insert when it did not. And a bumped `updated_at` widens the row's span in range queries, which use `coalesce(updated_at, timestamp)`, so a screen seen at 9:00 and again at 11:00 shows as one moment covering both times rather than two separate moments.
+
+## 2026-12-12: The empty search page offers your recent web searches
+
+An empty page with only "Type a word" gave people nothing to start from. The topics a person searched the web for are the best guess at what they want to find again, and Recall already lists them through `/v1/searches` for Claude. The page asks for at most 8 from the last day, after the filters load, and shows them as buttons that fill the box and search. If the call fails or nothing was searched, the page looks as before, so this can never block searching. It never shows once a search has started, so it does not replace results a person asked for. The page only opens when the person asks for it, and these searches are already in their history, but they are now on screen without a search, which matters during a screen share.
+
+## 2026-12-12: Rare menu items go in submenus
+
+The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
+
+## 2026-12-12: Open search… turns the local server on
+
+Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.

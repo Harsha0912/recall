@@ -1,4 +1,6 @@
 import Foundation
+import RecallCore
+import RecallKit
 import RecallStorage
 
 enum DayRecap {
@@ -9,6 +11,7 @@ enum DayRecap {
     static func markdown(
         day: String,
         visits: [WindowVisit],
+        moments: [Moment],
         searches: [WebSearchList.Search],
         timeZone: TimeZone
     ) -> String {
@@ -21,6 +24,10 @@ enum DayRecap {
             return (lines + ["", "Nothing was recorded on this day."]).joined(separator: "\n")
         }
         let clock = clockFormatter(timeZone)
+        let dwell = dwellByWindow(moments)
+        func seen(_ visit: WindowVisit) -> TimeInterval {
+            dwell[WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url)] ?? 0
+        }
         func span(_ first: Date, _ last: Date) -> String {
             "\(clock.string(from: first)) to \(clock.string(from: last))"
         }
@@ -42,7 +49,7 @@ enum DayRecap {
             lines.append("- \(oneLine(app.app)): \(span(app.first, app.last)), \(windows)")
         }
 
-        lines += ["", "## Windows, longest from first to last seen", ""]
+        lines += ["", "## Windows, most time on screen", ""]
         let longest = visits.sorted { seen($0) > seen($1) }
         for visit in longest.prefix(windowLimit) {
             var line = "- \(oneLine(visit.app)): \(oneLine(visit.windowTitle))"
@@ -59,8 +66,19 @@ enum DayRecap {
         return lines.joined(separator: "\n")
     }
 
-    private static func seen(_ visit: WindowVisit) -> TimeInterval {
-        visit.lastSeen.timeIntervalSince(visit.firstSeen)
+    private struct WindowKey: Hashable {
+        var app: String
+        var title: String
+        var url: String?
+    }
+
+    private static func dwellByWindow(_ moments: [Moment]) -> [WindowKey: TimeInterval] {
+        var totals: [WindowKey: TimeInterval] = [:]
+        for (moment, seconds) in zip(moments, DwellEstimator.seconds(for: moments)) {
+            let key = WindowKey(app: moment.appName, title: moment.windowTitle, url: moment.url)
+            totals[key, default: 0] += seconds
+        }
+        return totals
     }
 
     static func oneLine(_ text: String) -> String {

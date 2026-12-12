@@ -13,7 +13,7 @@ public enum SearchItemFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.dateFormat = SinceParser.displayFormat
         for item in response.items {
             let time = formatter.string(from: item.time)
             var lines: [String]
