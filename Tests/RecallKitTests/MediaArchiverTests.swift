@@ -30,7 +30,8 @@ private final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private func answer(_ request: URLRequest) -> (Data, URLResponse) {
         lock.withLock {
             methods.append(request.httpMethod ?? "")
-            let next = answers.isEmpty ? (500, nil, "") : answers.removeFirst()
+            let next: (status: Int, location: String?, body: String) =
+                answers.isEmpty ? (500, nil, "") : answers.removeFirst()
             let headers = next.location.map { ["Location": $0] } ?? [:]
             let response =
                 HTTPURLResponse(
