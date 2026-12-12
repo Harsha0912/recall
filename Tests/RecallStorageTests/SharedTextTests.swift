@@ -418,3 +418,28 @@ private func checkIndex(_ database: RecallDatabase) throws {
     #expect(after.generation > before.generation)
     try checkIndex(upgraded)
 }
+
+@Test func editingGrowingAndShrinkingAMomentKeepsItsTextExactAndNoUnusedBlocks() throws {
+    let database = try TempDatabase().openDatabase()
+    var moment = makeMoment(page(sharedMarker, clock: "10:41"), at: 1_800_000_000)
+    try database.moments.insert(moment)
+    let edits = [
+        page(sharedMarker, clock: "10:41") + "\na new reply \(onlyFirstMarker)",
+        page(sharedMarker, clock: "10:42") + "\na new reply \(onlyFirstMarker)",
+        "Edited 10:43\nshort now",
+        page(sharedMarker, clock: "10:44"),
+    ]
+    for (step, text) in edits.enumerated() {
+        moment.text = text
+        moment.updatedAt = moment.timestamp.addingTimeInterval(Double(step + 1))
+        try database.moments.update(moment)
+
+        let stored = try database.moments.moments(from: .distantPast, to: .distantFuture)
+        #expect(stored.map(\.text) == [text])
+        let unused =
+            "SELECT count(*) FROM text_blocks WHERE id NOT IN (SELECT block_id FROM moment_blocks)"
+        #expect(try scalar(database, unused) == 0)
+        try checkIndex(database)
+    }
+    #expect(try database.moments.search(onlyFirstMarker).isEmpty)
+}
