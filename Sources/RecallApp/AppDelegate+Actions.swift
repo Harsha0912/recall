@@ -23,6 +23,8 @@ extension AppDelegate {
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
             openSearchPage()
+        case .copyContext:
+            copyContext()
         case .toggleLocalServer:
             toggleLocalServer()
         case .connectClaude:
@@ -59,6 +61,7 @@ extension AppDelegate {
             ("Pause", settings.pauseCombo, .control(.togglePause)),
             ("Call mode", settings.callModeCombo, .control(.toggleCallMode)),
             ("Search", settings.searchCombo, .openSearchPage),
+            ("Context", settings.contextCombo, .copyContext),
         ]
         for (name, combo, action) in wanted {
             guard let combo else {
@@ -71,6 +74,7 @@ extension AppDelegate {
                 switch action {
                 case .control(.togglePause): controller.update { $0.pauseHotKey = combo }
                 case .openSearchPage: controller.update { $0.searchHotKey = combo }
+                case .copyContext: controller.update { $0.contextHotKey = combo }
                 default: break
                 }
             } catch {

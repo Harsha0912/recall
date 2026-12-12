@@ -210,7 +210,7 @@ recall status --tables                                       # bytes per databas
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
 
-`recall context` prints a short note (under 2 KB, about 500 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day.
+`recall context` prints a short note (under 2 KB, about 500 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day. In the menu bar app, Control-Option-Command-K (or "Copy context for Claude" in the menu) copies that note to the clipboard, and the menu bar icon blinks once.
 
 `recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
 
@@ -312,7 +312,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "audio": {"retentionDays": 30, "multilingual": false},
   "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false, "textRetentionDays": 90},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F"}
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F", "context": "ctrl+opt+cmd+K"}
 }
 ```
 
@@ -325,7 +325,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier (this Mac) and 20 GB on the light tier. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
-- `hotKeys` changes the three shortcuts: pause, Call mode, and opening the search page. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
+- `hotKeys` changes the four shortcuts: pause, Call mode, opening the search page, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 

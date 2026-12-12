@@ -88,6 +88,18 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(search?.shortcut?.symbols == "⌃⌥⌘F")
 }
 
+@Test func theMenuCopiesContextForClaudeOnceTheDatabaseIsOpen() {
+    var state = MenuState()
+    state.contextHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+K")
+    let closed = buttons(MenuModel.entries(for: state)).first { $0.action == .copyContext }
+    #expect(closed?.isEnabled == false)
+    state.isDatabaseOpen = true
+    let copy = buttons(MenuModel.entries(for: state)).first { $0.action == .copyContext }
+    #expect(copy?.title == "Copy context for Claude")
+    #expect(copy?.isEnabled == true)
+    #expect(copy?.shortcut?.symbols == "⌃⌥⌘K")
+}
+
 @Test func withoutAnOpenDatabaseTheSearchItemIsOff() {
     var state = MenuState()
     state.openFailure = "recall.db was deleted or replaced while Recall was running"
@@ -129,7 +141,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(infoLines(entries).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 5)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 6)
 }
 
 @Test func sourceLinesAppearAsGreyText() {

@@ -32,6 +32,7 @@ struct MenuState: Equatable {
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?
     var searchHotKey: HotKeyCombo?
+    var contextHotKey: HotKeyCombo?
     var isServerEnabled = false
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
