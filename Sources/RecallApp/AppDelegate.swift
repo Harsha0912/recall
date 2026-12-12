@@ -180,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     "control.json changed: paused \(state.paused), call mode \(state.callMode)"
                 )
                 self?.controller.controlChanged(state)
+                self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
                 self?.followRequest(state)
                 self?.refreshSourceLines()
