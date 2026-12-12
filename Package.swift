@@ -34,6 +34,8 @@ let package = Package(
 
         .target(name: "RecallKeychain", dependencies: ["RecallStorage"]),
 
+        .target(name: "RecallDrive"),
+
         .target(name: "RecallScreen", dependencies: ["RecallCore", "RecallStorage"]),
 
         .target(
@@ -118,6 +120,7 @@ let package = Package(
             dependencies: ["RecallAudio", "RecallCore", "RecallStorage"]
         ),
         .testTarget(name: "RecallEmbeddingsTests", dependencies: ["RecallEmbeddings"]),
+        .testTarget(name: "RecallDriveTests", dependencies: ["RecallDrive"]),
         .testTarget(
             name: "RecallKitTests",
             dependencies: [

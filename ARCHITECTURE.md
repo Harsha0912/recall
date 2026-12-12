@@ -81,6 +81,10 @@ How the database works:
 
 Depends on RecallStorage. `KeychainKeyStore` keeps each key in the macOS Keychain as a generic password item: service `io.github.harsha0912.recall`, account `database-key` for the database and `media-key` for media files. `RECALL_KEYCHAIN_SERVICE` changes the service name in every program, for tests with throwaway keys. Adding a key uses SecItemAdd only, and errSecDuplicateItem means another process saved its key first, so that key is kept. The SecItem calls go through `KeychainCalls`, so tests pass fakes and never touch the real Keychain.
 
+### RecallDrive
+
+Depends only on Foundation and CryptoKit. A small Google Drive client for the opt-in archive of old video and audio: `DriveClient` uploads a file into Drive's hidden app folder (`appDataFolder`), lists and deletes files there. An upload counts only when the size and MD5 that Drive reports match the file on the Mac; otherwise the copy on Drive is deleted and the upload fails. It takes the access token from a closure and sends requests through `DriveTransport`, so tests use a fake and need no network. Nothing calls it yet.
+
 ### RecallScreen
 
 Depends on RecallCore and RecallStorage. Reading the screen, and the visual record.
