@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 import RecallKit
 
 struct LoginItemCommand: ParsableCommand {
@@ -10,6 +11,8 @@ struct LoginItemCommand: ParsableCommand {
     enum Action: String, ExpressibleByArgument, CaseIterable {
         case status, enable, disable
     }
+
+    @OptionGroup var data: DataOptions
 
     @Argument(help: "status, enable or disable.")
     var action: Action = .status
@@ -25,9 +28,18 @@ struct LoginItemCommand: ParsableCommand {
         case .disable:
             status = try loginItem.setEnabled(false)
         }
-        print("\(status.rawValue): \(LoginItem.describe(status))")
+        let running = try? AppStatusFile.read(in: data.directory)
+        let lines = LoginItemReport.lines(
+            status: status,
+            thisCopy: LoginItemReport.appBundlePath(),
+            runningCopy: running.flatMap { $0.isStale() ? nil : $0.appPath }
+        )
+        for line in lines {
+            print(line)
+        }
         if status == .notFound {
             throw ExitCode.failure
         }
     }
+
 }

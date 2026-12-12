@@ -31,7 +31,8 @@ public struct FrameKeeper: Sendable {
     public func shouldKeep(changed: Double?, displayID: UInt32, at date: Date) -> Bool {
         guard let last = lastKept[displayID] else { return true }
         let minimumGap = 1 / maxFramesPerSecond
-        guard date.timeIntervalSince(last.at) >= minimumGap - 0.01 else { return false }
+        let gap = date.timeIntervalSince(last.at)
+        guard gap < 0 || gap >= minimumGap - 0.01 else { return false }
         return (changed ?? 1) >= minChangedFraction
     }
 

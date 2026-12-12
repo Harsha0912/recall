@@ -215,3 +215,77 @@ private func pendingAudio(_ fixture: SweepFixture) throws -> (media: URL, sideca
     #expect(!fixture.exists(recent.media))
     #expect(!fixture.exists(recent.sidecar))
 }
+
+@Test func aSavedClipCutShortBySleepOrPowerLossIsDroppedAndLogged() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let intact = try fixture.files.write(
+        Data(repeating: 1, count: 4_000),
+        kind: .audio,
+        startedAt: fixture.now,
+        fileExtension: "m4a"
+    )
+    let cut = try fixture.files.write(
+        Data(repeating: 2, count: 4_000),
+        kind: .audio,
+        startedAt: fixture.now,
+        fileExtension: "m4a"
+    )
+    for path in [intact, cut] {
+        let size = try EncryptedFileStore.size(of: fixture.folder.appendingPathComponent(path))
+        _ = try fixture.database.audioSegments.insert(
+            AudioSegment(
+                stream: .mic,
+                file: path,
+                startedAt: fixture.now,
+                endedAt: fixture.now,
+                bytes: size
+            )
+        )
+    }
+    let handle = try FileHandle(forWritingTo: fixture.folder.appendingPathComponent(cut))
+    try handle.truncate(atOffset: 100)
+    try handle.close()
+
+    let report = try fixture.sweep.run(now: fixture.now)
+
+    #expect(report.lost == 1)
+    #expect(fixture.exists(fixture.folder.appendingPathComponent(intact)))
+    #expect(!fixture.exists(fixture.folder.appendingPathComponent(cut)))
+    let left = try fixture.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+    #expect(left.map(\.file) == [intact])
+    #expect(MediaLossLog(dataDirectory: fixture.folder).entries().count == 1)
+}
+
+@Test func aVideoSegmentCutShortIsDroppedWithItsFrames() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let path = try fixture.files.write(
+        Data(repeating: 3, count: 4_000),
+        kind: .video,
+        startedAt: fixture.now,
+        fileExtension: "mp4"
+    )
+    let size = try EncryptedFileStore.size(of: fixture.folder.appendingPathComponent(path))
+    _ = try fixture.database.insertVideo(
+        VideoSegment(
+            displayID: 1,
+            file: path,
+            startedAt: fixture.now,
+            endedAt: fixture.now.addingTimeInterval(5),
+            bytes: size,
+            width: 320,
+            height: 192
+        ),
+        frames: [PendingFrame(capturedAt: fixture.now, offsetMilliseconds: 0)]
+    )
+    let handle = try FileHandle(forWritingTo: fixture.folder.appendingPathComponent(path))
+    try handle.truncate(atOffset: 64)
+    try handle.close()
+
+    let report = try fixture.sweep.run(now: fixture.now)
+
+    #expect(report.lost == 1)
+    #expect(try fixture.database.video.segments(from: .distantPast, to: .distantFuture).isEmpty)
+    #expect(try fixture.database.video.frames(from: .distantPast, to: .distantFuture).isEmpty)
+}

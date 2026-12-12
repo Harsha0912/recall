@@ -571,6 +571,41 @@ Not measured yet. See issue #11.
 | M2 Air, 8 GB | light | TBD | TBD | TBD | TBD |
 | M5 Max, 64 GB | heavy | TBD | TBD | TBD | TBD |
 
+## Sleep, lock and login
+
+Recall stops before your Mac sleeps and starts again when it wakes. macOS waits for it: the video segment and audio clip in progress are encoded, encrypted and saved before the Mac sleeps, or after 20 seconds if something hangs. A recorder that takes more than 10 seconds to stop is left behind and named in `recall status` under "Still stopping"; the rest still start at wake.
+
+While the screen is locked, the screensaver runs or another user has the screen, Recall records nothing: no screen text, no video, no audio. The meaning index stops too and gives back the memory its model used. A lock always wins over wake. If the Mac wakes to a locked screen, Recall waits for the unlock. If the Mac wakes without turning the display on, as Power Nap does, Recall records nothing until the display comes on.
+
+When only the display sleeps and the screen is not locked, Recall stops screen text and video but keeps the microphone going, and system audio too if call mode is on. A call you take with the display off is still recorded. Lock the screen if you want everything to stop. While the screen is locked the audio recorder drops every sample it receives, so even a microphone that is slow to let go records nothing.
+
+Every 5 seconds Recall also checks the session. A lock it finds there stops everything at once, even without a notice. Only an unlock notice, or a check that clearly reads unlocked, starts recording again. On current macOS the lock flag simply disappears when the screen is unlocked, so Recall learns what that means on your Mac first: once it has seen the flag set while macOS said the screen locked, a missing flag counts as unlocked and a missed unlock notice is caught within about 10 seconds. Until then, after a macOS update, or if a lock ever arrives without the flag, only the unlock notice counts, and a missed one leaves Recall stopped until the next unlock. `recall status` shows which it is as "Lock check: confirmed on this macOS build" or "Lock check: notices only". Waking from sleep without a lock starts recording at once.
+
+Locking the screen or switching to another user turns call mode off, including a lock Recall found by checking rather than by a notice. Turn it on again after you come back. A pause you chose stays a pause through sleep and lock. A timed pause ends at the time you picked, even if the Mac was asleep then.
+
+At login, Recall waits for the Keychain if it is not unlocked yet. It tries 8 times over about 2.5 minutes. Only the first try may show a Keychain dialog; the retries ask the Keychain not to. If you choose Deny, Recall does not ask again. If the screen or the microphone is not ready, those recorders retry on their own, and so does the local server if its port is taken.
+
+`recall status` shows what happened last:
+
+```
+  Last transition: wake (system): handled at 08:14:03
+  Subsystems: capture away (screen locked); video away (screen locked); audio away (screen locked); indexer away (screen locked)
+  Away: screen locked
+  Lock check: confirmed on this macOS build (25A100)
+  Note: every source stopped and saved before sleep
+  Start at login: enabled, app at /Applications/Recall.app
+```
+
+Each transition also writes one line to the unified log, subsystem `io.github.harsha0912.recall`, category `capture`:
+
+```sh
+log show --last 1h --predicate 'subsystem == "io.github.harsha0912.recall"'
+```
+
+`recall login-item status` says whether Start at login is on, which copy of Recall.app it is, and warns when the running app is a different copy. Running `enable` twice registers once.
+
+Not proven yet: none of this has run through a real sleep, lid close, lock or login. The tests drive every transition and order with fakes, and `scripts/verify-sleep-cycle.sh` drives simulated ones against a real app. What a real cycle must still check is listed in DECISIONS.md.
+
 ## Known limits
 
 - Apple Silicon only. Intel Macs are not supported.
@@ -601,6 +636,10 @@ Not measured yet. See issue #11.
 - Quiet speech can be missed. A 30 ms frame counts as speech when it is louder than -55 dBFS and at least 10 dB above the room's noise floor, which the detector follows as it changes. A chunk needs 0.15 s of such frames to be kept, and then Silero VAD must give at least 0.5 to one 256 ms window in it. A whisper, a speaker across the room or a call turned down low can fall under that and is not saved. Nobody has measured where that line falls on a real microphone yet.
 - System audio is kept only after a privacy check that ran after it was heard, so it reaches transcripts 2 to 4 seconds late, and the last 2 to 4 seconds before call mode turns off, the screen locks or Recall quits are lost. An excluded app that starts and stops playing between two checks, 2 seconds apart, can still be kept. A new browser window is noticed the moment it opens, and the audio from then until the next check is dropped, but a page in an existing window that visits a blocked site and leaves it again between two checks is not.
 - Pausing throws away audio still waiting for transcription. Locking the screen, sleep and quitting save it instead.
+- Sleep, wake, lock, unlock, lid close, fast user switching and login have not been through a real cycle. Only simulated transitions and unit tests prove them so far.
+- If macOS ignores Recall's request to wait at sleep, or the stop takes longer than 20 seconds, the video segment in progress can be lost. It lives in memory until it is saved.
+- The speech model stays in memory while the screen is locked. Only the meaning index model is released.
+- If the local server's listener fails on its own while the Mac is awake, nothing reopens it until the next wake or restart.
 - The redactor works on text. It catches common secrets (cards, API keys, private keys, passwords, tokens in URLs) but not every format, and it masks a little too much sometimes, such as a word after "password is".
 - A secret visible on screen in an app that is not excluded ends up in the video. Text redaction cannot scrub pixels. Blurring text that Vision reads and the redactor flags cost 77 ms per frame in fast mode and 324 ms in accurate mode, which we did not adopt (DECISIONS.md). Add the app to `excludedBundleIDs`, or pause first.
 - When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
