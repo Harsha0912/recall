@@ -2285,3 +2285,7 @@ In anjali's end-to-end test, `get_current_context` claimed "Last 30 minutes" but
 ## 2026-12-12: The search page says when Recall is paused
 
 People opened the search page while Recall was paused and saw an empty page with no reason. `GET /v1/recording` returns `control.json`, the same state `POST /v1/control` returns, and counts an unreadable file as paused, as recording does. It needs the token like every other endpoint and reads one small file. The empty page asks for it with the starting points: when Recall is paused, the status line says so and names Resume recording in the menu. When it is recording but nothing was seen in the last 2 hours and nothing was searched in the last day, the status line says that, so an empty page reads as quiet, not broken. A failed call leaves the page as before.
+
+## 2026-12-12: The Connect to Claude alert shows the command in a monospaced field
+
+The command sat at the end of the alert's message in the proportional system font, wrapped mid-path and hard to read or check. It now sits under the message in a small monospaced label that wraps at 320 points and can be selected, so a person can read it, select part of it, or press Copy Command as before. The command moved out of the message into this field; the buttons are unchanged.
