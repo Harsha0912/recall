@@ -1852,6 +1852,12 @@ Catching up on waiting audio from a terminal now uses `transcriptionTier` and
 `--tier` and `--multilingual` / `--no-multilingual` still win when given. A single file without
 `--pending` keeps the flag defaults, since it is not the app's recorded audio.
 
+## 2026-12-12: The day recap ranks windows by estimated dwell time
+
+The recap ranked apps and windows by last seen minus first seen, so a tab seen at 9:00 and again at 17:00 counted as 8 hours even with other work in between. `DwellEstimator` in RecallKit now gives each moment its own estimate: `updated_at - timestamp` (how long the same screen stayed and kept growing), plus the gap from its last update to the start of the next moment, capped at 300 seconds. The gap starts at the last update rather than the start, so the time the moment was being updated is not counted twice, and a next moment that starts before the last update adds no gap. The last moment has no next moment, so it gets only its updated span, which is zero when `updated_at` is not set; guessing a tail there would credit whatever was on screen before the Mac slept or recording stopped. Input in any order is accepted: moments are sorted by start time inside, and the answer comes back in input order. RecallServer depends on RecallKit, so the estimator lives in RecallKit, where later RecallKit features can use it too.
+
+`DayRecap` adds up the estimates for each app, window title and URL, the same key `windowVisits` groups by, and ranks apps and windows by that sum. The window list still shows first to last seen as its span, so its heading now says "most time on screen". The recap reads every moment of the day for this, without a limit, because a limit would cut the day short and change the ranking; moments are merged per window as text grows, so a day is a few thousand rows. A moment that started the day before still counts its whole estimate.
+
 ## 2026-12-12: The app build and `recall server run` work with Swift 6.4
 
 Two things on main broke on a Mac with Xcode 27.2 and Swift 6.4.2. CI uses an older Swift, so it stayed green.
