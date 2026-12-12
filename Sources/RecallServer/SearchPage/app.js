@@ -1,4 +1,4 @@
-import { message, formatDay, formatTime } from "./dom.js";
+import { el, message, formatDay, formatTime } from "./dom.js";
 import { PageError, getJSON, startSession } from "./api.js";
 import { loadFilterChoices, searchParameters, syncControls } from "./filters.js";
 import { enableArrowKeys, renderResults } from "./results.js";
@@ -13,6 +13,7 @@ const detail = document.getElementById("detail");
 let searchAbort = null;
 let stopFrames = () => {};
 let openedFrom = null;
+let searched = false;
 
 function showProblem(error) {
   status.textContent = "";
@@ -25,6 +26,7 @@ function showProblem(error) {
 async function search() {
   const parameters = searchParameters(form);
   if (!parameters.q) return;
+  searched = true;
   searchAbort?.abort();
   searchAbort = new AbortController();
   status.textContent = "Searching…";
@@ -81,6 +83,35 @@ async function start() {
   syncControls(form);
   status.textContent = "Type a word or a description and press Enter.";
   document.getElementById("query").focus();
+  showRecentSearches();
+}
+
+async function showRecentSearches() {
+  let answer;
+  try {
+    answer = await getJSON("/v1/searches", { limit: 8 });
+  } catch {
+    return;
+  }
+  if (searched || answer.searches.length === 0) return;
+  const query = document.getElementById("query");
+  const pick = (text) => {
+    query.value = text;
+    query.focus();
+    search();
+  };
+  results.replaceChildren(
+    el("section", { class: "recent", "aria-labelledby": "recent-heading" }, [
+      el("h3", { id: "recent-heading", text: "Your web searches from the last day" }),
+      el(
+        "ul",
+        {},
+        answer.searches.map((item) =>
+          el("li", {}, el("button", { type: "button", text: item.query, onclick: () => pick(item.query) })),
+        )
+      ),
+    ])
+  );
 }
 
 form.addEventListener("submit", (event) => {
@@ -94,6 +125,13 @@ form.addEventListener("change", (event) => {
 document.getElementById("detail-close").addEventListener("click", closeDetail);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !detail.hidden) closeDetail();
+  const typing = event.target.closest("input, select, textarea");
+  if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    event.preventDefault();
+    const query = document.getElementById("query");
+    query.focus();
+    query.select();
+  }
 });
 window.addEventListener("hashchange", () => {
   if (location.hash.includes("ticket=")) location.reload();
