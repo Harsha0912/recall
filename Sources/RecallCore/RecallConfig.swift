@@ -36,8 +36,23 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         self.hotKeys = hotKeys
     }
 
+    public static let legacyDatabaseFileName = "recall.db"
+
     public static var defaultDataDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Recall", isDirectory: true)
+        defaultDataDirectory(home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    public static func defaultDataDirectory(home: URL) -> URL {
+        let current = home.appendingPathComponent(
+            "Library/Application Support/Recall",
+            isDirectory: true
+        )
+        let legacy = home.appendingPathComponent("Recall", isDirectory: true)
+        let files = FileManager.default
+        let keepsLegacy =
+            !files.fileExists(atPath: current.path)
+            && files.fileExists(atPath: legacy.appendingPathComponent(legacyDatabaseFileName).path)
+            && !files.fileExists(atPath: legacy.appendingPathComponent(".git").path)
+        return keepsLegacy ? legacy : current
     }
 }

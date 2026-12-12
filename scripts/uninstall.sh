@@ -30,7 +30,8 @@ Without --delete-data or --keep-data it asks in a terminal, and keeps the
 data when nobody can answer.
 
 Environment:
-  RECALL_DATA_DIR          The data folder. Default: ~/Recall.
+  RECALL_DATA_DIR          The data folder. Default: ~/Library/Application Support/Recall,
+                           or ~/Recall if it holds an older history.
   RECALL_KEYCHAIN_SERVICE  The Keychain service whose keys to delete.
                            Default: io.github.harsha0912.recall.
 USAGE
@@ -71,7 +72,10 @@ link="$bin_dir/recall"
 custom_data_dir="${RECALL_DATA_DIR:-}"
 if [[ -z "${custom_data_dir//[[:space:]]/}" ]]; then
     custom_data_dir=""
-    data_dir="$HOME/Recall"
+    data_dir="$HOME/Library/Application Support/Recall"
+    if [[ ! -e "$data_dir" && -f "$HOME/Recall/recall.db" && ! -e "$HOME/Recall/.git" ]]; then
+        data_dir="$HOME/Recall"
+    fi
 elif [[ "$custom_data_dir" == \~ || "$custom_data_dir" == \~/* ]]; then
     data_dir="$HOME${custom_data_dir#\~}"
 else
@@ -124,6 +128,11 @@ fi
 
 if [[ "$data_choice" == "delete" ]] && holds_home "$data_dir"; then
     echo "error: $data_dir holds your home folder, so it was not deleted." >&2
+    echo "       Set RECALL_DATA_DIR to Recall's own folder and run this again." >&2
+    exit 1
+fi
+if [[ "$data_choice" == "delete" && -e "$data_dir/.git" ]]; then
+    echo "error: $data_dir is a git checkout, so it was not deleted." >&2
     echo "       Set RECALL_DATA_DIR to Recall's own folder and run this again." >&2
     exit 1
 fi
