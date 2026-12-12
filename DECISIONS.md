@@ -2273,3 +2273,7 @@ Connecting Claude was a copy-and-paste step. `recall connect` finds `claude` on 
 ## 2026-12-12: A `standup` MCP prompt built from the day recap
 
 The MCP server now offers prompts (`prompts/list`, `prompts/get`) with one prompt, `standup`. It takes an optional `date` (default: yesterday in the user's time zone), reads the same text `get_digest` returns for that day (the written digest if there is one, otherwise the recap of apps, windows and searches with no screen text), and puts it after a short ask: draft what I did, what is next, and blockers, and ask rather than guess. It reuses `digest`, so it has the same date checks and the same size. The idea list also had a nightly encrypted digest; that is a separate change and needs a schema decision, so it is not here.
+
+## 2026-12-12: The heavy tier records video at half resolution too
+
+anjali's end-to-end test asks that 20 minutes of normal work grow the data folder by less than 5 MB. In the 21-minute run, video alone was 5.0 MB (about 15 MB an hour) at the heavy tier's full Retina resolution. anjali chose to halve it: the heavy tier now uses `resolutionScale` 0.5, like the light tier, which on a Retina screen is the screen's point size, so text stays readable. The light-tier rows of the November measurement suggest about a third of the bytes. The heavy tier keeps 1 frame per second, 14 days of video and the bigger budget. Anyone who wants exact pixels can set `visualRecord.resolutionScale` to 1.0 in config.json. This replaces the "near-native resolution" default from the milestone 2 entry.
