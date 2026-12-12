@@ -14,7 +14,8 @@ public enum DigestRequest {
         "conversations": ["..."], "openLoops": ["..."]}
 
         summary: two to four sentences about what the day was mostly about.
-        projects: at most 6, each a piece of work or topic, with one to four short notes.
+        projects: one to 6, each a piece of work or topic seen in the day, with one to four \
+        short notes on what was done.
         conversations: at most 6, who talked about what, only from the lines that were said.
         openLoops: at most 6, things that look unfinished or promised for later.
         Use an empty list when there is nothing for a part.
@@ -22,12 +23,12 @@ public enum DigestRequest {
 
     static let grammar = #"""
         root ::= "{" ws "\"summary\":" ws string "," ws "\"projects\":" ws projects "," ws "\"conversations\":" ws strings "," ws "\"openLoops\":" ws strings ws "}"
-        projects ::= "[" ws ( project ( "," ws project ){0,5} )? ws "]"
+        projects ::= "[" ws project ( "," ws project ){0,5} ws "]"
         project ::= "{" ws "\"name\":" ws string "," ws "\"notes\":" ws strings ws "}"
         strings ::= "[" ws ( string ( "," ws string ){0,5} )? ws "]"
         string ::= "\"" char{0,400} "\""
         char ::= [^"\\\x7F\x00-\x1F] | "\\" ["\\/bfnrt]
-        ws ::= [ \t\n]{0,2}
+        ws ::= " "?
         """#
 
     public static func prompt(day: String, input: String) -> DigestPrompt {

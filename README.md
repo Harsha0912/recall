@@ -297,6 +297,45 @@ What it records:
 
 Pause and delete throw away the 5-minute file in progress. Quitting, or switching to text only, saves it. Without the Screen Recording permission, `recall status` shows "Visual record: needs Screen Recording permission" and screen text keeps working.
 
+## Nightly digest
+
+Each night Recall can write a one-page recap of the day before, `digests/YYYY-MM-DD.md` in the data folder. A local open model writes it: Qwen3 8B, run by llama.cpp on the Mac's GPU. Nothing is sent anywhere. Claude reads it through the `get_digest` MCP tool, which returns the file when it exists and otherwise the rule-based recap of that day's apps and windows.
+
+The file has four parts, always in this order: a summary, the day by project, conversations, and open loops (things that look unfinished or promised). Its last line says a local model wrote it.
+
+It is off by default, and only for Macs on the heavy tier (16 GB of memory or more). To turn it on, add this to `config.json`:
+
+```json
+{"digest": {"enabled": true, "hour": 3}}
+```
+
+Within a minute the app starts downloading the model, 5.0 GB from huggingface.co, once. `recall status` shows how far it is ("waiting for the model download (5.0 GB, 42% done)"). From then on, after `hour` (0 to 23, default 3 in the night), the app writes yesterday's digest. If the Mac was asleep or Recall was not running at that hour, it catches up at the next wake or launch, for at most the last 3 days that have no file.
+
+It waits while call mode is on, on battery below 50 %, and while Recall is deleting or cleaning up. If you turn call mode on while it runs, the model stops at once and the day is tried later. A day with nothing recorded gets no file and never starts the model. A day that failed is tried once more, and then left alone.
+
+To write one by hand, and see where it went:
+
+```sh
+recall digest                      # yesterday
+recall digest --day 2026-12-11     # a given day
+recall digest --day 2026-12-11 --force   # write it again even if the file exists
+```
+
+`recall status` has a Digest line: off and why, waiting for the download, the last day written, and the last failure in plain words. The menu says nothing about the digest unless it failed in the last two days.
+
+What it reads and what it does not:
+
+- It reads app names, window titles and transcripts of that day from the encrypted database. These are already redacted, and they never include excluded apps or blocked sites, because Recall never saved those. It does not read screen text, video or audio.
+- At most 12,000 characters of a day go to the model, by hour. A very busy day is cut, and the cut part is left out of the digest.
+
+What it costs, measured on one made-up day ("Nightly digest model" under Benchmarks has the numbers): 5.0 GB of disk for the model, about 6.4 GB of memory while it runs (most of it the model file mapped into memory), and 12 to 15 seconds a day on an M5 Max. The model process starts only for the digest and quits right after, so it uses nothing the rest of the day.
+
+Limits:
+
+- A model can state things that are wrong, merge two people, or miss what mattered. Check the moments before you rely on a digest.
+- The digest files are plain Markdown readable by your user account, not encrypted like the database. Anything that runs as you can read them.
+- Deleting recent history also deletes the digest of every day the deleted time touches, and the app does not write those days again on its own. `recall digest --day ... --force` writes one again from what is left.
+
 ## Settings
 
 Settings live in `config.json` in the data folder. `recall config path` prints where it goes, and `recall config show` prints every setting in effect. Every key is optional. Quit and reopen Recall after editing.
@@ -311,7 +350,8 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "audio": {"retentionDays": 30, "multilingual": false},
   "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F"}
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F"},
+  "digest": {"enabled": false, "hour": 3}
 }
 ```
 
@@ -323,6 +363,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `audio.retentionDays` is how long audio files are kept, 1 to 3,650 days. Their transcripts stay. `audio.multilingual` set to true runs Parakeet v3 instead of v2 in the app.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier (this Mac) and 20 GB on the light tier. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
+- `digest` turns on the nightly digest and sets the hour it may start, 0 to 23. Heavy tier only. "Nightly digest" explains it. The app reads this key within a minute, without a restart.
 - `hotKeys` changes the three shortcuts: pause, Call mode, and opening the search page. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
@@ -339,6 +380,7 @@ What the tier changes:
 | Storage budget | 20 GB | 50 GB |
 | Second, offline speaker label pass | off | on |
 | Meaning search model | potion-base-8M | bge-small-en-v1.5 |
+| Nightly digest | not available | Qwen3 8B, when turned on |
 
 ### Record private windows
 
@@ -360,6 +402,8 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `config.json` is your settings, if you made one.
 - `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
+- `digests/YYYY-MM-DD.md` are the nightly digests, if you turned them on. They are plain Markdown, readable by you only, and not encrypted.
+- `digest-status.json` holds the digest's last day written, last failure and download progress, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time.
@@ -370,7 +414,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 Outside that folder:
 
 - Two items in your login Keychain, service `io.github.harsha0912.recall`: "Recall database key" (account `database-key`) and "Recall media key" (account `media-key`). If `RECALL_KEYCHAIN_SERVICE` is set, every Recall program uses that service name instead.
-- The meaning search models in `~/Library/Application Support/Recall/models` (`RECALL_MODELS_DIR` moves them).
+- The meaning search models and the digest model in `~/Library/Application Support/Recall/models` (`RECALL_MODELS_DIR` moves them).
 - The speech and speaker models in `~/Library/Application Support/FluidAudio/Models`.
 
 One catch about backups: the login keychain is an ordinary file, and Time Machine backs it up, encrypted with your login password. So a Time Machine backup holds both `recall.db` and its key, and someone with the backup and your login password could read your history.
@@ -608,6 +652,30 @@ Not measured yet. See issue #11.
 | --- | --- | --- | --- | --- | --- |
 | M2 Air, 8 GB | light | TBD | TBD | TBD | TBD |
 | M5 Max, 64 GB | heavy | TBD | TBD | TBD | TBD |
+
+### Nightly digest model
+
+Measured on December 12, 2026 on an M5 Max with 64 GB (Mac17,6, macOS 27.2.1), Qwen3 8B Q4_K_M through llama.cpp b13171 on Metal, with the made-up day in `Tests/RecallDigestBench` (15 windows and 9 lines of speech, 635 prompt tokens). Both runs went through the build queue at background priority, which is how the app starts the worker too. Only this one made-up day was measured, not a busy real day near the 12,000-character cap.
+
+| Run | Model load | Prompt | Answer | Total | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| Worker alone, model file not in the disk cache | 9.9 s | 0.8 s | 63 tokens, 3.1 s | 14.4 s | 6.4 GB resident, 1.5 GB footprint |
+| Worker alone, file cached | 1.4 s | 0.3 s | 204 tokens, 11.8 s | 13.7 s | 6.4 GB resident, 1.5 GB footprint |
+| Whole path: `DigestWriter`, client and worker, file cached | 1.1 s | 0.3 s | 204 tokens, 11.0 s | 12.4 s | same worker |
+
+Time to the first answer token is the model load plus the prompt: about 11 s cold and 1.4 s warm. The first row used an older grammar that let the model leave every list empty; the code now asks for at least one project. The GPU was 64 % busy with other work at the start of the second row. Memory comes from `/usr/bin/time -l` on `recall-digest-worker`: "maximum resident set size" counts the 5 GB model file mapped into memory, "peak memory footprint" does not. The worker binary is 0.9 MB and `llama.framework` adds 15 MB to the app (arm64 slice).
+
+The commands:
+
+```sh
+swift build -c release --product recall-digest-worker
+swift build -c release --product RecallDigestBench
+mkdir -p .build/digest-run && cd .build/digest-run
+# download the pinned file into models/Qwen/Qwen3-8B-GGUF/<revision>/ and check its SHA-256
+../release/RecallDigestBench --out bench --print-request > request.jsonl
+/usr/bin/time -l ../release/recall-digest-worker --model models/.../Qwen3-8B-Q4_K_M.gguf < request.jsonl
+../release/RecallDigestBench --out bench --models models --worker ../release/recall-digest-worker
+```
 
 ## Sleep, lock and login
 

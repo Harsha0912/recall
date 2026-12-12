@@ -23,7 +23,13 @@ cp "$BIN/RecallApp" "$CONTENTS/MacOS/RecallApp"
 cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 cp "$BIN/recall-digest-worker" "$CONTENTS/MacOS/recall-digest-worker"
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
-cp -R "$BIN/llama.framework" "$CONTENTS/Frameworks/"
+LLAMA_FRAMEWORK="$BIN/llama.framework"
+if [[ ! -d "$LLAMA_FRAMEWORK" ]]; then
+    LLAMA_FRAMEWORK="$(find .build/artifacts -path '*/llama.xcframework/macos-*/llama.framework' \
+        -maxdepth 6 | head -1)"
+fi
+[[ -d "$LLAMA_FRAMEWORK" ]] || { echo "error: llama.framework was not found"; exit 1; }
+cp -R "$LLAMA_FRAMEWORK" "$CONTENTS/Frameworks/"
 LLAMA="$CONTENTS/Frameworks/llama.framework/Versions/A/llama"
 lipo "$LLAMA" -thin arm64 -output "$LLAMA.arm64"
 mv "$LLAMA.arm64" "$LLAMA"
