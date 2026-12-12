@@ -17,7 +17,8 @@ extension RedactionRule {
     )
 
     private static let shellPassword =
-        #"(?:[^\s"']{1,128}|'[^'\r\n]{0,128}'|"(?:[^"\\\r\n]|\\.){0,128}"){1,4}"#
+        #"(?:(?:[^\s"']{1,128}|'[^'\r\n]{0,128}'|"(?:[^"\\\r\n]|\\.){0,128}"){1,4}"#
+        + #"(?:['"][^\r\n]{0,128})?|['"][^\r\n]{1,128})"#
 
     public static let mysqlPasswordFlag = RedactionRule(
         name: "MySQL password flag",
