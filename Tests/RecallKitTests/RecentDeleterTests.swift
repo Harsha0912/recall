@@ -144,3 +144,52 @@ func badRecentDurationsAreRejected(text: String) {
     let finished = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
     #expect(finished.summary.hasPrefix("Deleted 3 screen moments"))
 }
+
+@Test func deletingATimeRangeAlsoDeletesTheCopiesFromBeforeAnUpgrade() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    try database.moments.insert(
+        Moment(
+            timestamp: now.addingTimeInterval(-120),
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Plan",
+            text: "surprise party plan",
+            source: .accessibility
+        )
+    )
+    let name = "recall.db-backup-20270113-080000"
+    for suffix in ["", "-wal", "-shm"] {
+        try Data("old copy".utf8).write(to: folder.appendingPathComponent(name + suffix))
+    }
+
+    let report = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder)
+    ).deleteLast(minutes: 5, now: now)
+
+    #expect(report.records.moments == 1)
+    #expect(report.records.backups == [name])
+    #expect(report.records.backupErrors.isEmpty)
+    #expect(report.summary.contains("Also deleted 1 database copy from before an upgrade"))
+    let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    #expect(!left.contains { $0.hasPrefix("recall.db-backup-") })
+}
+
+@Test func aDeleteThatFindsNoCopiesSaysNothingAboutThem() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+
+    let report = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder)
+    ).deleteLast(minutes: 5)
+
+    #expect(report.records.backups.isEmpty)
+    #expect(!report.summary.contains("copy"))
+}
