@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import RecallStorage
 import Security
 import Testing
@@ -76,4 +77,15 @@ import Testing
     )
     let throwaway = ["RECALL_KEYCHAIN_SERVICE": "io.github.harsha0912.recall.test-run"]
     #expect(KeychainKeyStore.service(from: throwaway) == "io.github.harsha0912.recall.test-run")
+}
+
+@Test func aStoreThatMayNotAskReadsWithInteractionTurnedOff() throws {
+    let keychain = FakeKeychain()
+
+    _ = try keychain.store(allowsInteraction: false).readKey(named: .database)
+    _ = try keychain.store().readKey(named: .database)
+
+    let quiet = keychain.queries[0][kSecUseAuthenticationContext] as? LAContext
+    #expect(quiet?.interactionNotAllowed == true)
+    #expect(keychain.queries[1][kSecUseAuthenticationContext] == nil)
 }

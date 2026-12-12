@@ -39,6 +39,43 @@ enum AppStatusLines {
         if let retention = status.retention {
             lines.append("  Retention: " + retention)
         }
+        lines += lifecycleLines(of: status)
+        return lines
+    }
+
+    static func lifecycleLines(of status: AppStatus) -> [String] {
+        var lines: [String] = []
+        if let lifecycle = status.lifecycle {
+            if let transition = lifecycle.transitionLine {
+                let when = lifecycle.at.map {
+                    " at \($0.formatted(date: .omitted, time: .standard))"
+                }
+                lines.append("  Last transition: \(transition)\(when ?? "")")
+            }
+            lines.append("  Subsystems: \(lifecycle.subsystemLine)")
+            if !lifecycle.away.isEmpty {
+                lines.append("  Away: \(lifecycle.away.joined(separator: ", "))")
+            }
+            if let stillStopping = lifecycle.stillStopping, !stillStopping.isEmpty {
+                lines.append(
+                    "  Still stopping: \(stillStopping.joined(separator: ", ")) "
+                        + "(stop did not finish within \(Int(LiveSources.stopTimeout)) s)"
+                )
+            }
+            if let lockCheck = lifecycle.lockCheck {
+                lines.append("  Lock check: \(lockCheck)")
+            }
+            if let power = lifecycle.power {
+                lines.append("  Power: \(power)")
+            }
+            if let note = lifecycle.note {
+                lines.append("  Note: \(note)")
+            }
+        }
+        if let loginItem = status.loginItem {
+            let path = status.appPath.map { ", app at \($0)" } ?? ", not running from an app bundle"
+            lines.append("  Start at login: \(loginItem.rawValue)\(path)")
+        }
         return lines
     }
 

@@ -23,6 +23,9 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var retention: String?
     public var hotKeys: [String]?
     public var buffersDiscardedAt: Date?
+    public var lifecycle: LifecycleStatus?
+    public var loginItem: LoginItemStatus?
+    public var appPath: String?
 
     public init(
         pid: Int32,
@@ -38,7 +41,10 @@ public struct AppStatus: Codable, Equatable, Sendable {
         pausedUntil: Date? = nil,
         retention: String? = nil,
         hotKeys: [String]? = nil,
-        buffersDiscardedAt: Date? = nil
+        buffersDiscardedAt: Date? = nil,
+        lifecycle: LifecycleStatus? = nil,
+        loginItem: LoginItemStatus? = nil,
+        appPath: String? = nil
     ) {
         self.pid = pid
         self.version = version
@@ -54,6 +60,9 @@ public struct AppStatus: Codable, Equatable, Sendable {
         self.retention = retention
         self.hotKeys = hotKeys
         self.buffersDiscardedAt = buffersDiscardedAt
+        self.lifecycle = lifecycle
+        self.loginItem = loginItem
+        self.appPath = appPath
     }
 
     public static let heartbeat: TimeInterval = 30
