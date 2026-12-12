@@ -142,6 +142,17 @@ enum ScreenTextBench {
 
         browserWalk(interval: interval)
 
+        let exclusions = ExclusionList.defaults
+        let titles = (0..<20).map { "Pull request \($0) · Harsha0912/recall - Google Chrome" }
+        report(
+            measure("ExclusionList.isPrivateWindow, 20 window titles", calls: 200) {
+                for title in titles {
+                    _ = exclusions.isPrivateWindow(title: title)
+                }
+            },
+            every: interval
+        )
+
         for characters in [5_000, 50_000] {
             let snapshot = ScreenSnapshot(
                 appName: "Editor",
