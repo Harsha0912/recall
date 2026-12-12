@@ -1816,3 +1816,21 @@ The newer build system writes `Recall_RecallServer.bundle` as a full bundle, wit
 The command parked itself with `dispatchMain()`, which must be called on the main thread. With Swift 6.4 the command no longer runs there, so the server crashed at start. It now starts the server and then sleeps in a loop. Control-C and a terminate signal still stop the server and delete the decrypted frames, as before.
 
 Checked on the built app with a throwaway data folder: `recall server run` listened, `/ui/` returned the page from `Contents/Resources/SearchPage`, a file that does not exist returned 404, and Control-C stopped it with no crash report.
+
+## 2026-12-12: Status says how long system audio was shut off and how the privacy checks ran
+
+A ten-minute call test lost 98 seconds of system audio, but the counters showed 11 seconds dropped. Two things were missing.
+
+### Time with every app left out is counted
+
+When a rule silences system audio, Recall tells macOS to leave out every app, and macOS then sends no samples at all. The hold counters only count samples that arrive, so the largest losses were invisible. The "system audio hold" line in `recall status` now ends with the time spent with every app left out, by reason, for example "98.0 s with every app left out (survey loud 84.0 s, list change 14.0 s)". Each stretch is also written to the audio log when it ends. A stretch started by a check now carries that check's reason; before, it kept whatever reason was set last.
+
+### Slow and missing checks are logged
+
+In the same test no privacy check started for about ten seconds, on the audio side or the video side, and nothing in the log said why. Both loops now time each check with one shared `SurveyWatch`:
+
+- A check that takes 3 seconds or more writes one log line with the time of each step: window list, privacy check or reading windows, sound processes, filter update.
+- A wait of 3 seconds or more between the start of one check and the next writes "none started for N s". The video loop only counts a wait during which at least two frames arrived, because it does not check a still screen.
+- `recall status` shows the longest wait, and a check that has been running for 3 seconds or more with the step it is in.
+
+Nothing here changes what is recorded or silenced. The lines hold durations and step names only.
