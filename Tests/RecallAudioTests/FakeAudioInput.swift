@@ -77,6 +77,11 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
+    func pushInOnePiece(_ samples: [Float], startingAt start: Date) {
+        guard let onSamples = lock.withLock({ self.onSamples }) else { return }
+        onSamples(AudioSamples(samples: samples, startedAt: start))
+    }
+
     func interrupt() {
         let onStop = lock.withLock {
             defer {

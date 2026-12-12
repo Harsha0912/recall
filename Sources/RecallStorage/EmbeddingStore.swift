@@ -13,7 +13,7 @@ public final class EmbeddingStore: @unchecked Sendable {
     {
         try database.inTransaction {
             let current = try database.prepare(
-                "SELECT text, window_title FROM moments WHERE rowid = ?"
+                "SELECT \(MomentStore.text), m.window_title FROM moments AS m WHERE m.rowid = ?"
             )
             try current.bind(pending.rowID, at: 1)
             guard try current.step(),

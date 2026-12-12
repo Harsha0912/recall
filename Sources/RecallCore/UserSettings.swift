@@ -11,6 +11,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var transcriptionTier: TranscriptionTier?
     public var visualRecord: VisualRecordSettings?
     public var audio: AudioSettings?
+    public var storage: StorageSettings?
     public var server: ServerSettings?
     public var hotKeys: HotKeySettings?
 
@@ -21,6 +22,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         transcriptionTier: TranscriptionTier? = nil,
         visualRecord: VisualRecordSettings? = nil,
         audio: AudioSettings? = nil,
+        storage: StorageSettings? = nil,
         server: ServerSettings? = nil,
         hotKeys: HotKeySettings? = nil
     ) {
@@ -30,6 +32,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         self.transcriptionTier = transcriptionTier
         self.visualRecord = visualRecord
         self.audio = audio
+        self.storage = storage
         self.server = server
         self.hotKeys = hotKeys
     }
@@ -52,6 +55,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
             forKey: .visualRecord
         )
         audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio)
+        storage = try container.decodeIfPresent(StorageSettings.self, forKey: .storage)
         server = try container.decodeIfPresent(ServerSettings.self, forKey: .server)
         hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
     }
@@ -74,6 +78,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         if let audio = fields[CodingKeys.audio.rawValue] as? [String: Any] {
             let allowed = AudioSettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(audio, allowed: allowed, prefix: "audio.")
+        }
+        if let storage = fields[CodingKeys.storage.rawValue] as? [String: Any] {
+            let allowed = StorageSettings.CodingKeys.allCases.map(\.rawValue)
+            try checkKeys(storage, allowed: allowed, prefix: "storage.")
         }
         if let server = fields[CodingKeys.server.rawValue] as? [String: Any] {
             let allowed = ServerSettings.CodingKeys.allCases.map(\.rawValue)
@@ -127,6 +135,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
             )
             result.audio = audio
         }
+        if let storage {
+            try Self.check(storage.budgetGB, in: SettingLimits.storageBudgetGB, "storage.budgetGB")
+            result.storage = storage
+        }
         if let server {
             try Self.check(server.port, in: ServerSettings.portRange, "server.port")
             result.server = server
@@ -177,6 +189,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case transcriptionTier
         case visualRecord
         case audio
+        case storage
         case server
         case hotKeys
     }
