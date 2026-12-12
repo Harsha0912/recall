@@ -237,7 +237,9 @@ private func toolText(_ reply: [String: Any]) -> String {
             + #""params":{"name":"get_recent_activity","arguments":{}}}"#
     )
 
-    #expect(toolText(reply).contains(#""windowTitle":"Inbox""#))
+    let text = toolText(reply)
+    #expect(text.contains("Safari: Inbox"))
+    #expect(!text.contains("\u{202E}"))
 }
 
 @Test func currentContextIsAShortNoteOfWindowsAndSearches() async throws {
