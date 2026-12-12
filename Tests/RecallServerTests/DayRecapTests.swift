@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import RecallCore
+
 @testable import RecallServer
 @testable import RecallStorage
 
@@ -8,6 +10,21 @@ private let utc = TimeZone(identifier: "UTC") ?? .current
 
 private func at(_ hour: Int, _ minute: Int) -> Date {
     Date(timeIntervalSince1970: 1_764_288_000 + Double(hour * 3_600 + minute * 60))
+}
+
+private func moments(for visits: [WindowVisit]) -> [Moment] {
+    visits.map {
+        Moment(
+            timestamp: $0.firstSeen,
+            appName: $0.app,
+            bundleID: $0.app,
+            windowTitle: $0.windowTitle,
+            url: $0.url,
+            text: "text",
+            source: .accessibility,
+            updatedAt: $0.lastSeen
+        )
+    }
 }
 
 @Test func aRecapGroupsAppsAndListsTheLongestWindowsAndSearches() {
@@ -41,6 +58,7 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
     let markdown = DayRecap.markdown(
         day: "2025-11-28",
         visits: visits,
+        moments: moments(for: visits),
         searches: searches,
         timeZone: utc
     )
@@ -56,7 +74,7 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
             - Xcode: 09:00 to 14:10, 2 windows
             - Safari: 10:05 to 10:20, 1 window
 
-            ## Windows, longest from first to last seen
+            ## Windows, most time on screen
 
             - Xcode: Recall.xcodeproj, 09:00 to 12:30
             - Safari: swift - Stack Overflow (stackoverflow.com), 10:05 to 10:20
@@ -99,6 +117,7 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
     let markdown = DayRecap.markdown(
         day: "2025-11-28",
         visits: [visit],
+        moments: [],
         searches: [search],
         timeZone: utc
     )
@@ -115,9 +134,62 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
             lastSeen: at(9, 0)
         )
     }
-    let markdown = DayRecap.markdown(day: "2025-11-28", visits: visits, searches: [], timeZone: utc)
+    let markdown = DayRecap.markdown(
+        day: "2025-11-28",
+        visits: visits,
+        moments: [],
+        searches: [],
+        timeZone: utc
+    )
     let apps = markdown.split(separator: "\n").filter {
         $0.hasPrefix("- App") && $0.hasSuffix("window")
     }
     #expect(apps.map { $0.prefix(6) } == (0..<8).map { "- App\($0)" })
+}
+
+@Test func aTabSeenInTheMorningAndEveningDoesNotRankAsEightHours() {
+    let tab = WindowVisit(
+        app: "Safari",
+        windowTitle: "Docs",
+        url: "https://docs.example.com/",
+        firstSeen: at(9, 0),
+        lastSeen: at(17, 0)
+    )
+    let editor = WindowVisit(
+        app: "Xcode",
+        windowTitle: "main.swift",
+        url: nil,
+        firstSeen: at(9, 1),
+        lastSeen: at(11, 0)
+    )
+    let shell = WindowVisit(
+        app: "Terminal",
+        windowTitle: "zsh",
+        url: nil,
+        firstSeen: at(12, 0),
+        lastSeen: at(12, 30)
+    )
+    var morning = tab
+    morning.lastSeen = at(9, 0)
+    var evening = tab
+    evening.firstSeen = at(17, 0)
+    let markdown = DayRecap.markdown(
+        day: "2025-11-28",
+        visits: [tab, editor, shell],
+        moments: moments(for: [morning, editor, shell, evening]),
+        searches: [],
+        timeZone: utc
+    )
+
+    #expect(
+        markdown.hasSuffix(
+            """
+            ## Windows, most time on screen
+
+            - Xcode: main.swift, 09:01 to 11:00
+            - Terminal: zsh, 12:00 to 12:30
+            - Safari: Docs (docs.example.com), 09:00 to 17:00
+            """
+        )
+    )
 }
