@@ -8,9 +8,8 @@ extension MomentStore {
             let placeholders = Array(repeating: "?", count: rowIDs.count).joined(separator: ", ")
             let statement = try database.prepare(
                 """
-                SELECT id, timestamp, app_name, bundle_id, window_title,
-                       url, text, source, updated_at, rowid
-                FROM moments WHERE rowid IN (\(placeholders))
+                SELECT \(Self.columns), m.rowid
+                FROM moments AS m WHERE m.rowid IN (\(placeholders))
                 """
             )
             for (index, rowID) in rowIDs.enumerated() {

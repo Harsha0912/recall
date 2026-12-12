@@ -30,6 +30,10 @@ public struct WindowDoubt: Hashable, Sendable {
         outOfTime = facts.outOfTime
     }
 
+    public var isProbablyOnAnotherSpace: Bool {
+        !isOnScreen && minimized != true && layer == 0 && !isSmall && !listed && !outOfTime
+    }
+
     public var facts: [String] {
         var parts = [isOnScreen ? "on screen" : "not on screen"]
         switch minimized {
@@ -83,7 +87,17 @@ public struct AppWindowDoubts: Hashable, Sendable {
             return count > 1 ? "\(count) like this: \(text)" : text
         }
         let noun = windows.count == 1 ? "window" : "windows"
-        return "\(app): \(windows.count) \(noun) in doubt (\(described.joined(separator: "; ")))"
+        let line =
+            "\(app): \(windows.count) \(noun) in doubt (\(described.joined(separator: "; ")))"
+        let elsewhere = windows.filter(\.isProbablyOnAnotherSpace).count
+        guard elsewhere > 0 else { return line }
+        let which =
+            elsewhere == windows.count
+            ? (elsewhere == 1 ? "It is" : "They are")
+            : "\(elsewhere) \(elsewhere == 1 ? "is" : "are")"
+        return line
+            + ". \(which) probably on another Space, where Recall cannot read a window, "
+            + "so system audio is silenced whenever \(app) plays sound"
     }
 }
 

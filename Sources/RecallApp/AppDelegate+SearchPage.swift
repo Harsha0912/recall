@@ -8,23 +8,35 @@ extension AppDelegate {
     }
 
     func openSearchPage() {
-        let server = localServer
-        Task {
-            do {
-                guard let server, let url = try await server.searchPageURL() else {
-                    let enabled = await server?.isEnabled == true
-                    Self.showServerOff(enabled: enabled)
-                    return
+        guard controller.state.isDatabaseOpen else { return }
+        if !controller.state.isServerEnabled {
+            toggleLocalServer()
+        }
+        queueLifecycle { [weak self] _ in
+            await self?.openSearchPageInBrowser()
+        }
+    }
+
+    private func openSearchPageInBrowser() async {
+        guard let server = localServer else { return }
+        do {
+            guard let url = try await server.searchPageURL() else {
+                if await server.isEnabled {
+                    Task { Self.showServerNotRunning() }
                 }
-                NSWorkspace.shared.open(url)
-            } catch {
-                logger.error("search page: \(String(describing: error), privacy: .public)")
+                return
             }
+            NSWorkspace.shared.open(url)
+        } catch {
+            logger.error("search page: \(String(describing: error), privacy: .public)")
         }
     }
 
     func toggleLocalServer() {
-        let enabled = !controller.state.isServerEnabled
+        setLocalServer(enabled: !controller.state.isServerEnabled)
+    }
+
+    func setLocalServer(enabled: Bool) {
         do {
             try ConfigFile.setServerEnabled(enabled, dataDirectory: dataDirectory)
         } catch {
@@ -65,19 +77,13 @@ extension AppDelegate {
         alert.runModal()
     }
 
-    private static func showServerOff(enabled: Bool) {
+    private static func showServerNotRunning() {
         let alert = NSAlert()
         alert.messageText = "The search page needs the local server"
-        if enabled {
-            alert.informativeText =
-                "The server is turned on but is not running, and the Recall menu says why. "
-                + "If its port is in use, set \"server\": {\"port\": ...} in config.json, "
-                + "then quit and reopen Recall."
-        } else {
-            alert.informativeText =
-                "Turn on Local server (search page) in the Recall menu, "
-                + "then choose Open search… again."
-        }
+        alert.informativeText =
+            "The server is turned on but is not running, and the Recall menu says why. "
+            + "If its port is in use, set \"server\": {\"port\": ...} in config.json, "
+            + "then quit and reopen Recall."
         alert.addButton(withTitle: "OK")
         NSApp.activate()
         alert.runModal()

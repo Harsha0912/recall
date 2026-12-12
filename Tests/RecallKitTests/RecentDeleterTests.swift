@@ -121,6 +121,7 @@ import Testing
 
 @Test(arguments: [
     ("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120), ("168h", 10_080), ("10080m", 10_080),
+    ("1d", 1_440), ("24h", 1_440), ("7d", 10_080),
 ])
 func recentDurationsRead(text: String, minutes: Int) {
     #expect(RecentDuration.minutes(from: text) == minutes)
@@ -130,10 +131,19 @@ func recentDurationsRead(text: String, minutes: Int) {
     arguments: [
         "", "5", "0m", "-5m", "5s", "abc", "169h", "10081m", "100000h",
         "999999999999999999h", "\(Int.max)h", "\(Int.max)m", "\(Int.max)0h",
+        "8d", "0d", "-1d", "1.5d", "d", "1D", "\(Int.max)d",
     ]
 )
 func badRecentDurationsAreRejected(text: String) {
     #expect(RecentDuration.minutes(from: text) == nil)
+}
+
+@Test(arguments: [
+    (1, "minute"), (5, "5 minutes"), (60, "60 minutes"), (1_440, "day"), (2_880, "2 days"),
+    (1_500, "1500 minutes"),
+])
+func recentDurationPhrases(minutes: Int, phrase: String) {
+    #expect(RecentDuration.phrase(minutes: minutes) == phrase)
 }
 
 @Test func aDeleteWhosePurgeDidNotFinishSaysSo() {
@@ -143,4 +153,53 @@ func badRecentDurationsAreRejected(text: String) {
     #expect(unfinished.summary.contains("finish it later"))
     let finished = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
     #expect(finished.summary.hasPrefix("Deleted 3 screen moments"))
+}
+
+@Test func deletingATimeRangeAlsoDeletesTheCopiesFromBeforeAnUpgrade() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    try database.moments.insert(
+        Moment(
+            timestamp: now.addingTimeInterval(-120),
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Plan",
+            text: "surprise party plan",
+            source: .accessibility
+        )
+    )
+    let name = "recall.db-backup-20270113-080000"
+    for suffix in ["", "-wal", "-shm"] {
+        try Data("old copy".utf8).write(to: folder.appendingPathComponent(name + suffix))
+    }
+
+    let report = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder)
+    ).deleteLast(minutes: 5, now: now)
+
+    #expect(report.records.moments == 1)
+    #expect(report.records.backups == [name])
+    #expect(report.records.backupErrors.isEmpty)
+    #expect(report.summary.contains("Also deleted 1 database copy from before an upgrade"))
+    let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    #expect(!left.contains { $0.hasPrefix("recall.db-backup-") })
+}
+
+@Test func aDeleteThatFindsNoCopiesSaysNothingAboutThem() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-delete-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+
+    let report = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder)
+    ).deleteLast(minutes: 5)
+
+    #expect(report.records.backups.isEmpty)
+    #expect(!report.summary.contains("copy"))
 }
