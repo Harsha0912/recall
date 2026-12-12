@@ -1,6 +1,8 @@
 import Foundation
 
 public enum SinceParser {
+    public static let displayFormat = "yyyy-MM-dd HH:mm:ss"
+
     public static func date(
         from text: String,
         now: Date = Date(),
@@ -33,21 +35,48 @@ public enum SinceParser {
     private static func calendarDate(from input: String, _ systemCalendar: Calendar) -> Date? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = systemCalendar.timeZone
-        let parts = input.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
-            parts.allSatisfy({ part in part.allSatisfy({ "0123456789".contains($0) }) }),
-            let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+        let halves = input.split(separator: " ", omittingEmptySubsequences: false)
+        let clock = halves.count == 2 ? halves[1] : "00:00"
+        guard halves.count <= 2,
+            let day = numbers(in: halves[0], separator: "-", widths: [4, 2, 2]),
+            let time = numbers(in: clock, separator: ":", widths: [2, 2], [2, 2, 2])
         else {
             return nil
         }
-        let wanted = DateComponents(year: year, month: month, day: day)
+        let wanted = DateComponents(
+            year: day[0],
+            month: day[1],
+            day: day[2],
+            hour: time[0],
+            minute: time[1],
+            second: time.count == 3 ? time[2] : 0
+        )
         guard let date = calendar.date(from: wanted) else {
             return nil
         }
-        let back = calendar.dateComponents([.year, .month, .day], from: date)
-        guard back.year == year, back.month == month, back.day == day else {
+        let back = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute, .second],
+            from: date
+        )
+        guard back.year == wanted.year, back.month == wanted.month, back.day == wanted.day,
+            back.hour == wanted.hour, back.minute == wanted.minute, back.second == wanted.second
+        else {
             return nil
         }
         return date
+    }
+
+    private static func numbers(
+        in text: Substring,
+        separator: Character,
+        widths: [Int]...
+    ) -> [Int]? {
+        let parts = text.split(separator: separator, omittingEmptySubsequences: false)
+        guard widths.contains(parts.map(\.count)),
+            parts.allSatisfy({ part in part.allSatisfy({ "0123456789".contains($0) }) })
+        else {
+            return nil
+        }
+        return parts.compactMap { Int($0) }
     }
 }
