@@ -105,10 +105,12 @@ enum FrontWindowJudge {
             let name = front.flatMap { app($0.processID)?.name }
             return FrontWindowBlock(reason: .frontWindowChanged, app: name)
         }
-        guard let front else { return nil }
-        guard filter?.hides(windowID: front.windowID, processID: front.processID) != true,
-            let owner = app(front.processID)
+        guard let front,
+            filter?.hides(windowID: front.windowID, processID: front.processID) != true
         else { return nil }
+        guard let owner = app(front.processID) else {
+            return FrontWindowBlock(reason: .unidentifiedApp, app: nil)
+        }
         let block = { (reason: ExclusionReason) in FrontWindowBlock(reason: reason, app: owner.name)
         }
         if let reason = exclusions.exclusionReason(
