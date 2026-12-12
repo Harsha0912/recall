@@ -22,7 +22,7 @@ scripts/build-app.sh
 ## Checklist
 
 - [ ] Build, lint and tests pass on my Mac
-- [ ] No code comments: `scripts/check-no-comments.sh` passes, and any "why" went into ARCHITECTURE.md or DECISIONS.md
+- [ ] No code comments: `scripts/check-no-comments.sh` passes, and any "why" went into ARCHITECTURE.md or a file in docs/decisions/
 - [ ] New logic has a test
-- [ ] DECISIONS.md has an entry if I made a choice someone might ask "why?" about
+- [ ] A new file in docs/decisions/ if I made a choice someone might ask "why?" about
 - [ ] Docs updated if behavior changed

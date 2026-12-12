@@ -151,7 +151,7 @@ Add a screenshot for anything you can see in the menu bar. Keep the description 
 The code has no comments at all. Good names and tests should tell you what the code does. When you want to explain why, write it down where everyone looks first:
 
 - How a part works goes in ARCHITECTURE.md.
-- Why we chose something goes in DECISIONS.md, as a dated entry.
+- Why we chose something goes in a new file in `docs/decisions/`.
 
 A few lines stay because a tool needs them: the `#!` line at the top of a script, `// swift-tools-version` in Package.swift, `// swift-format-ignore` lines, and `# shellcheck` lines. Text inside strings is fine too, like a URL with `//` or a colour like `#fff`.
 
@@ -165,4 +165,6 @@ It prints the file and line of every comment it finds. It reads `Sources`, `Test
 
 ## Decisions
 
-When you make a choice someone might later ask "why?" about, add a dated entry to DECISIONS.md in the same PR.
+When you make a choice someone might later ask "why?" about, add a file to `docs/decisions/` in the same PR. Name it by date and a few words, like `2026-12-12-one-file-per-decision.md`. [`docs/decisions/README.md`](docs/decisions/README.md) says what goes in it.
+
+Do not add to `DECISIONS.md`. It is the archive of the decisions written before the folder existed. It used to take a new entry from every pull request, so open pull requests kept conflicting there. Separate files do not.
