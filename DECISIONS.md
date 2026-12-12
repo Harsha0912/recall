@@ -2351,3 +2351,11 @@ Pushes to main shared one concurrency group with `cancel-in-progress`, so each m
 ## 2026-12-12: Session names leave out the app and browser profile
 
 On the Mac run a Chrome session was named "google anjali chrome", because every Chrome title ends in " - Google Chrome - <profile>" and those words appear in every moment, so they won the score. The splitter now cuts a title at its last " - <app name>" and drops words of the app name before using it, the same suffix rule DayRecap.title uses. The app is already its own feature, so the title words were counting it twice.
+
+## 2026-12-12: Date words Claude actually sends
+
+On the Mac run, Claude called get_digest with "today" and get_recent_activity with "3d ago", and both came back as errors, so it spent a call to learn the format. get_digest now reads "today" and "yesterday" as the local day, and the since parser drops a trailing "ago". Other words are still rejected so a typo cannot quietly pick the wrong day.
+
+## 2026-12-12: get_recent_activity answers Claude in plain lines, not JSON
+
+In the Mac e2e run, Claude asked "what have I been working on?" and called get_recent_activity. Its 20-window JSON answer was 3,239 bytes, about 1,670 tokens, more than half of all the Recall text Claude read, and it pushed the total over the 2,000-token limit. Most of those bytes were JSON keys, quotes and full ISO timestamps. The MCP tool now returns one line per window, like get_current_context: first seen with the date, last seen, app, title without the " - App" suffix, and host. The REST endpoint still returns JSON.
