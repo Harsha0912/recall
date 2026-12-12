@@ -243,3 +243,12 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
 func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
     #expect(!redactor.redactURL(url).contains("1111"))
 }
+
+@Test(arguments: [
+    "docker run -e DB_PASSWORD=Sup3rS3cret! -e ADMIN_PASSWORD=An0therS3cret -e "
+        + "REDIS_PASSWORD=Th1rdS3cretValue redis",
+    "password=" + String(repeating: "a ", count: 30) + "password=Th1rdS3cretValue",
+])
+func masksAPasswordThatStartsInsideAnEarlierPassword(line: String) {
+    #expect(!redactor.redact(line).contains("3cretValue"))
+}
