@@ -24,7 +24,10 @@ extension AppDelegate {
     }
 
     func toggleLocalServer() {
-        let enabled = !controller.state.isServerEnabled
+        setLocalServer(enabled: !controller.state.isServerEnabled)
+    }
+
+    func setLocalServer(enabled: Bool) {
         do {
             try ConfigFile.setServerEnabled(enabled, dataDirectory: dataDirectory)
         } catch {

@@ -29,6 +29,7 @@ struct MenuState: Equatable {
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?
     var isServerEnabled = false
+    var menuBarItemShown: Bool?
 
     var phase: Phase {
         if let openFailure {

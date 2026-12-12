@@ -19,6 +19,15 @@ struct OnboardingView: View {
                 }
             }
 
+            if model.menuBarIconHidden {
+                Text(MenuBarHint.welcomeLine)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+            }
+
             connectClaude
 
             Toggle("Start Recall when I log in", isOn: startAtLogin)

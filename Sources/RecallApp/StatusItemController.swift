@@ -9,6 +9,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var state = MenuState()
     private var lastIcon: StatusIconModel?
     private var actions: [MenuAction] = []
+    private var watchedWindow: NSWindow?
+    private var occlusionWatch: NSObjectProtocol?
+    var onShownChange: (Bool) -> Void = { _ in }
 
     init(onAction: @escaping (MenuAction) -> Void) {
         self.onAction = onAction
@@ -16,7 +19,36 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
+        item.button?.setAccessibilityTitle("Recall")
         show(state)
+    }
+
+    var isShown: Bool {
+        guard item.isVisible, let window = item.button?.window else { return false }
+        return MenuBarItemPlace.isShown(
+            windowVisible: window.isVisible,
+            occlusionVisible: window.occlusionState.contains(.visible),
+            frame: window.frame,
+            screens: NSScreen.screens.map(\.frame)
+        )
+    }
+
+    func watchWhetherShown() {
+        guard let window = item.button?.window, window !== watchedWindow else { return }
+        if let occlusionWatch {
+            NotificationCenter.default.removeObserver(occlusionWatch)
+        }
+        watchedWindow = window
+        occlusionWatch = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.onShownChange(self.isShown)
+            }
+        }
     }
 
     func show(_ newState: MenuState) {
@@ -78,41 +110,5 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if combo.command { flags.insert(.command) }
         if combo.shift { flags.insert(.shift) }
         return flags
-    }
-}
-
-@MainActor
-enum StatusIconImage {
-    static func make(_ icon: StatusIconModel) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
-        guard
-            let main = NSImage(
-                systemSymbolName: icon.symbolName,
-                accessibilityDescription: icon.tooltip
-            )?.withSymbolConfiguration(config)
-        else { return nil }
-        guard icon.showsCallMark,
-            let mark = NSImage(
-                systemSymbolName: StatusIconModel.callMarkSymbol,
-                accessibilityDescription: nil
-            )?.withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
-        else {
-            main.isTemplate = true
-            return main
-        }
-        let gap: CGFloat = 1
-        let size = NSSize(
-            width: main.size.width + gap + mark.size.width,
-            height: max(main.size.height, mark.size.height)
-        )
-        let combined = NSImage(size: size, flipped: false) { _ in
-            main.draw(in: NSRect(origin: .zero, size: main.size))
-            let markOrigin = NSPoint(x: main.size.width + gap, y: size.height - mark.size.height)
-            mark.draw(in: NSRect(origin: markOrigin, size: mark.size))
-            return true
-        }
-        combined.isTemplate = true
-        combined.accessibilityDescription = icon.tooltip
-        return combined
     }
 }
