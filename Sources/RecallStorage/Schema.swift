@@ -45,6 +45,7 @@ enum Schema {
         "ALTER TABLE moments ADD COLUMN updated_at REAL;",
         mediaTables,
         embeddingTables,
+        embeddingQueue,
     ]
 
     static var latestVersion: Int { migrations.count }

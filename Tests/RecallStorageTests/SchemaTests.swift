@@ -104,7 +104,7 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     }
 }
 
-@Test func versionThreeFileUpgradesToVersionFourAndKeepsItsMedia() throws {
+@Test func versionThreeFileUpgradesToTheLatestVersionAndKeepsItsMedia() throws {
     let (database, connection) = try fileAtVersion(3)
     try connection.execute(
         """
@@ -118,7 +118,7 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
 
     let upgraded = try database.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 4)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     #expect(try upgraded.transcripts.search("upgrade").first?.record.audioSegmentID == 1)
     let pending = try #require(
         try upgraded.embeddings.pendingTranscripts(
