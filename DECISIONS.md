@@ -1780,3 +1780,7 @@ A pause throws away the audio chunk being recorded. When the mic reported a devi
 ## 2026-12-11: The server switch turns itself back off when the server can't start
 
 If the menu switch could not start the local server, for example because another program used the port, the menu stayed ticked and `config.json` said the server was on while nothing listened. The next launch then tried again and failed the same way. Now a failed start stops the server, writes `false` back to `config.json`, unticks the menu and shows the error, so the switch always says what is running.
+
+## 2026-12-11: App and speaker together search each side with its own filter
+
+`app` only applies to screen text and `speaker` only to audio. A search of all kinds with just one of them leaves the other kind out, because the person asked about that app or that speaker. With both set, the old rule left both kinds out, so the search page, `/v1/search` and `recall search` returned nothing and gave no reason. Now screen text is searched by the app and audio by the speaker, and the two lists are merged like any search of all kinds. A filter for the other kind, such as a speaker on a screen-only search, is ignored instead of emptying the results; the search page already blanks it.
