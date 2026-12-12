@@ -44,8 +44,8 @@ public struct SearchRequest: Equatable, Sendable {
         self.limit = limit
     }
 
-    var searchesScreen: Bool { kind != .audio && speaker == nil }
-    var searchesAudio: Bool { kind != .screen && app == nil }
+    var searchesScreen: Bool { kind == .screen || (kind == .all && (speaker == nil || app != nil)) }
+    var searchesAudio: Bool { kind == .audio || (kind == .all && (app == nil || speaker != nil)) }
 
     var vectorFilter: VectorFilter {
         VectorFilter(app: app, speaker: speaker, since: since, until: until)

@@ -70,6 +70,26 @@ import Testing
     #expect(me.items.map(\.text) == ["the launch plan is ready"])
 }
 
+@Test func appAndSpeakerTogetherSearchEachOnItsOwnSide() async throws {
+    let fixture = try MeaningFixture()
+    try fixture.addMoment("launch plan draft", app: "Pages")
+    try fixture.addMoment("launch plan email", app: "Mail")
+    try fixture.addTranscript("the launch plan is ready", speaker: "me")
+    try fixture.addTranscript("launch plan looks good", speaker: "speaker 2")
+    try await fixture.indexEverything()
+    let service = fixture.service()
+
+    let both = try await service.search(
+        SearchRequest(query: "launch plan", app: "mail", speaker: "ME")
+    )
+    let screenOnly = try await service.search(
+        SearchRequest(query: "launch plan", kind: .screen, speaker: "ME")
+    )
+
+    #expect(Set(both.items.map(\.text)) == ["launch plan email", "the launch plan is ready"])
+    #expect(Set(screenOnly.items.map(\.text)) == ["launch plan draft", "launch plan email"])
+}
+
 @Test func sinceAndUntilApplyToBothSearches() async throws {
     let fixture = try MeaningFixture()
     try fixture.addMoment("invoice from march", minutes: 0)
