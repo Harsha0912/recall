@@ -163,7 +163,7 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_current_context",
-            "Call this first. A short plain-text note, at most 2 KB: the last 3 work sessions "
+            "Call this first. A short plain-text note, at most 1.3 KB: the last 3 work sessions "
                 + "of the past 4 hours (or of the last day with activity), the top 3 topics "
                 + "the user searched for in the last 3 days, then the apps, windows, "
                 + "web pages and web searches of the last 30 minutes, newest first, "
