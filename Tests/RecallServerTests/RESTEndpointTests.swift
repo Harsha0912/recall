@@ -194,6 +194,19 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(!markdown.contains("milk eggs bread"))
 }
 
+@Test func recordingShowsWhetherRecallIsPaused() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let (before, json) = try await test.get("/v1/recording")
+    try test.queries.recordingControl.update { $0.paused = true }
+    let (_, paused) = try await test.get("/v1/recording")
+
+    #expect(before == 200)
+    #expect(json?["paused"] as? Bool == false)
+    #expect(paused?["paused"] as? Bool == true)
+}
+
 @Test func controlPausesThroughControlJSON() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
