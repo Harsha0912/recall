@@ -2347,3 +2347,7 @@ Updating a moment deletes its old text from `moments_fts` and indexes the new te
 ## 2026-12-12: CI runs on main are no longer cancelled by the next merge
 
 Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. On 2026-12-12, the four main runs between 20:33 and 20:51 UTC were all cancelled, so none of those merged commits was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.
+
+## 2026-12-12: get_recent_activity answers Claude in plain lines, not JSON
+
+In the Mac e2e run, Claude asked "what have I been working on?" and called get_recent_activity. Its 20-window JSON answer was 3,239 bytes, about 1,670 tokens, more than half of all the Recall text Claude read, and it pushed the total over the 2,000-token limit. Most of those bytes were JSON keys, quotes and full ISO timestamps. The MCP tool now returns one line per window, like get_current_context: first seen with the date, last seen, app, title without the " - App" suffix, and host. The REST endpoint still returns JSON.
