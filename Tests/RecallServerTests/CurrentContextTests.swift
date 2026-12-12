@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallKit
@@ -195,4 +196,106 @@ private func header(_ minutes: Int) -> String {
             09:55 Xcode: Main.swift
             """
     )
+}
+
+@Test func currentContextPutsResearchingBetweenSessionsAndRecentLines() {
+    let session = WorkSession(start: at(9, 0), end: at(9, 40), momentIDs: [], name: "swift tests")
+    let visit = WindowVisit(
+        app: "Xcode",
+        windowTitle: "Main.swift",
+        url: nil,
+        firstSeen: at(9, 50),
+        lastSeen: at(9, 55)
+    )
+    let reading = ReadingRanker.rank(
+        [
+            (query: "swift actors", date: at(9, 10)),
+            (query: "swift actor isolation", date: at(8, 0)),
+            (query: "kayak paddle", date: at(7, 0)),
+        ],
+        now: at(10, 0)
+    )
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [visit],
+        searches: [],
+        sessions: [session],
+        lastActiveDay: at(0, 0),
+        reading: reading,
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            Work sessions on Fri Nov 28, the last day with activity, newest first, \
+            times in \(utc.identifier):
+            09:00 to 09:40: swift tests
+            Researching in the last 3 days, top topics first:
+            "swift actors": 2 searches, last Fri Nov 28
+            "kayak paddle": 1 search, last Fri Nov 28
+            \(header(30))
+            09:55 Xcode: Main.swift
+            """
+    )
+}
+
+@Test func currentContextFallsBackToTheLastActiveDayAndRanksSearches() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-current-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let queries = RecallQueries(
+        database: database,
+        searcher: KeywordSearch(database: database),
+        control: RecordingControl(dataDirectory: folder),
+        dataDirectory: folder,
+        mediaFiles: LazyMediaFiles {
+            try EncryptedFileStore(
+                dataDirectory: folder,
+                key: DatabaseKey.random(),
+                playbackFolder: folder.appendingPathComponent("playback")
+            )
+        }
+    )
+    let now = Date()
+    let yesterday = now.addingTimeInterval(-30 * 3_600)
+    for minute in 0..<10 {
+        try database.moments.insert(
+            Moment(
+                timestamp: yesterday.addingTimeInterval(Double(minute * 60)),
+                appName: "Xcode",
+                bundleID: "com.apple.dt.Xcode",
+                windowTitle: "ReadingRanker.swift",
+                text: "",
+                source: .accessibility
+            )
+        )
+    }
+    for (offset, address) in [
+        (0.0, "https://www.google.com/search?q=swift+actors"),
+        (60.0, "https://www.google.com/search?q=swift+actors&start=10"),
+        (120.0, "https://duckduckgo.com/?q=kayak+paddle"),
+    ] {
+        try database.moments.insert(
+            Moment(
+                timestamp: yesterday.addingTimeInterval(offset),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "Search",
+                url: address,
+                text: "",
+                source: .accessibility
+            )
+        )
+    }
+
+    let note = try queries.currentContext(minutes: 30, until: now)
+
+    let lines = note.split(separator: "\n").map(String.init)
+    #expect(lines.first?.contains("the last day with activity") == true)
+    let researching = try #require(lines.firstIndex { $0.hasPrefix("Researching") })
+    #expect(lines[researching + 1].hasPrefix("\"swift actors\": 2 searches"))
+    #expect(lines[researching + 2].hasPrefix("\"kayak paddle\": 1 search"))
+    #expect(lines.last == "Nothing was recorded in the last 30 minutes.")
 }
