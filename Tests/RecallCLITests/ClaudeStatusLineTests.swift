@@ -22,6 +22,22 @@ import Testing
     #expect(ClaudeStatusLine.text(for: asked).contains("last asked"))
 }
 
+@Test func theReceiptLinesSplitTodayByTool() {
+    let now = Date()
+    var status = ClaudeStatus(client: "claude-code", connectedAt: now)
+    status.record(tool: "search", bytes: 2_000, at: now)
+    status.record(tool: "get_current_context", bytes: 1_000, at: now)
+
+    #expect(
+        ClaudeStatusLine.receiptLines(for: status, now: now) == [
+            "Claude asked 2 times today, about 750 tokens",
+            "  get_current_context: 1 call, 1000 bytes",
+            "  search: 1 call, 2000 bytes",
+        ]
+    )
+    #expect(ClaudeStatusLine.receiptLines(for: nil, now: now).isEmpty)
+}
+
 @Test func statusTakesTheClaudeFlag() throws {
     #expect(try StatusCommand.parse(["--claude"]).claude)
     #expect(try !StatusCommand.parse([]).claude)

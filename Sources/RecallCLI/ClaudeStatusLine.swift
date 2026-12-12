@@ -11,6 +11,14 @@ enum ClaudeStatusLine {
         return "Claude:        \(status.client) connected \(stamp(status.connectedAt)), \(asked)"
     }
 
+    static func receiptLines(for status: ClaudeStatus?, now: Date) -> [String] {
+        guard let receipt = status?.receiptToday(now: now) else { return [] }
+        let tools = receipt.tools.sorted { $0.key < $1.key }.map { name, tally in
+            "  \(name): \(tally.calls) \(tally.calls == 1 ? "call" : "calls"), \(tally.bytes) bytes"
+        }
+        return [receipt.line] + tools
+    }
+
     private static func stamp(_ date: Date) -> String {
         date.formatted(date: .abbreviated, time: .shortened)
     }

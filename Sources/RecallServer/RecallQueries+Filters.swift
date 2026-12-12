@@ -23,14 +23,19 @@ extension RecallQueries {
         return WebSearchList(searches: found)
     }
 
-    func searches(from start: Date, to end: Date, limit: Int) throws -> [WebSearchList.Search] {
+    func searches(
+        from start: Date,
+        to end: Date,
+        limit: Int,
+        repeats: Bool = false
+    ) throws -> [WebSearchList.Search] {
         let pages = try database.moments.pageAddresses(from: start, to: end, limit: 5_000)
         let redactor = Redactor()
         var seen: Set<String> = []
         var searches: [WebSearchList.Search] = []
         for page in pages where searches.count < limit {
             guard let query = WebSearch.query(in: page.url).map(redactor.redact),
-                seen.insert(query.lowercased()).inserted
+                repeats || seen.insert(query.lowercased()).inserted
             else { continue }
             let site = URLComponents(string: page.url)?.host ?? ""
             searches.append(WebSearchList.Search(query: query, site: site, searchedAt: page.seenAt))
