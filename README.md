@@ -331,7 +331,7 @@ What the tier changes:
 
 | Setting | light | heavy |
 | --- | --- | --- |
-| Visual record resolution | 0.5 | 1.0 |
+| Visual record resolution | 0.5 | 0.5 |
 | Visual record frames per second, at most | 0.5 | 1 |
 | Video kept for | 7 days | 14 days |
 | Audio kept for | 30 days | 30 days |
@@ -597,7 +597,7 @@ Measured on Harsha's M5 Max (4112 x 2658 display) with `recall visual spike`, 10
 | Heavy, synthetic typing and scrolling | 199 of 600 | 149 MB | 0.4% | not measured |
 | Light, synthetic typing and scrolling | 149 of 300 | 69 MB | 0.1% | not measured |
 
-So a busy 8-hour day is about 1.2 GB on the heavy tier (17 GB for 14 days) and 0.4 GB on the light tier (2.8 GB for 7 days). If every frame changes, as with a video playing full screen, the cap allows about 450 MB an hour on heavy and 140 MB on light. The light-tier numbers come from this Mac at half resolution; nobody has measured the 8 GB Air yet. CPU counts only the Recall process, not the work macOS itself does to capture the screen.
+These runs were measured when the heavy tier recorded at full resolution (1.0). Since December 12, 2026 both tiers record at 0.5, normal sharpness on a Retina screen, so expect heavy-tier video closer to the light-tier rows; set `resolutionScale` to 1.0 to get full resolution back. At full resolution, a busy 8-hour day is about 1.2 GB on the heavy tier (17 GB for 14 days) and 0.4 GB on the light tier (2.8 GB for 7 days). If every frame changes, as with a video playing full screen, the cap allows about 450 MB an hour on heavy and 140 MB on light. The light-tier numbers come from this Mac at half resolution; nobody has measured the 8 GB Air yet. CPU counts only the Recall process, not the work macOS itself does to capture the screen.
 
 ### CPU, memory, battery and disk
 
