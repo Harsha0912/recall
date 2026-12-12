@@ -6,7 +6,7 @@ public enum TranscriptFormatter {
         -> String
     {
         guard !records.isEmpty else { return "No transcript." }
-        let formatter = dateFormatter(timeZone, format: "yyyy-MM-dd HH:mm:ss")
+        let formatter = dateFormatter(timeZone, format: SinceParser.displayFormat)
         return records.map { record in
             let time = formatter.string(from: record.startedAt)
             let speaker = record.speaker ?? "Unknown speaker"
@@ -28,7 +28,7 @@ public enum TranscriptFormatter {
 
     public static func text(_ hits: [TranscriptHit], timeZone: TimeZone = .current) -> String {
         guard !hits.isEmpty else { return "No matches." }
-        let formatter = dateFormatter(timeZone, format: "yyyy-MM-dd HH:mm:ss")
+        let formatter = dateFormatter(timeZone, format: SinceParser.displayFormat)
         return hits.map { hit in
             let time = formatter.string(from: hit.record.startedAt)
             let speaker = hit.record.speaker ?? "Unknown speaker"

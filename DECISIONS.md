@@ -1916,6 +1916,13 @@ New rows always get a rowid above the old maximum, but some changes make a row b
 
 The watermark is not stored, so every launch reads the history once. That is one scan per launch instead of one every 30 seconds, and it keeps the stored state to a single counter that cannot drift from the rows. A row written with a time in the future stays waiting until that time passes, and the watermark stays below it until then, so the check grows with the rows written since; that is the same as before for those rows and no worse. Deleting many rows raises the number once per row, which costs a small update per row on top of the FTS triggers that already run.
 
+## 2026-12-12: `recall transcribe --pending` reads config.json
+
+Catching up on waiting audio from a terminal now uses `transcriptionTier` and
+`audio.multilingual` from `config.json`, so its transcripts match what the app would write.
+`--tier` and `--multilingual` / `--no-multilingual` still win when given. A single file without
+`--pending` keeps the flag defaults, since it is not the app's recorded audio.
+
 ## 2026-12-12: The day recap ranks windows by estimated dwell time
 
 The recap ranked apps and windows by last seen minus first seen, so a tab seen at 9:00 and again at 17:00 counted as 8 hours even with other work in between. `DwellEstimator` in RecallKit now gives each moment its own estimate: `updated_at - timestamp` (how long the same screen stayed and kept growing), plus the gap from its last update to the start of the next moment, capped at 300 seconds. The gap starts at the last update rather than the start, so the time the moment was being updated is not counted twice, and a next moment that starts before the last update adds no gap. The last moment has no next moment, so it gets only its updated span, which is zero when `updated_at` is not set; guessing a tail there would credit whatever was on screen before the Mac slept or recording stopped. Input in any order is accepted: moments are sorted by start time inside, and the answer comes back in input order. RecallServer depends on RecallKit, so the estimator lives in RecallKit, where later RecallKit features can use it too.
@@ -2001,6 +2008,10 @@ The next step is a store call that sets only `updated_at` for an id. That touche
 
 Two things the wiring must handle. The cached row may have been deleted since, so the touch has to report whether it changed a row, and capture must fall back to a normal insert when it did not. And a bumped `updated_at` widens the row's span in range queries, which use `coalesce(updated_at, timestamp)`, so a screen seen at 9:00 and again at 11:00 shows as one moment covering both times rather than two separate moments.
 
+## 2026-12-12: The empty search page offers your recent web searches
+
+An empty page with only "Type a word" gave people nothing to start from. The topics a person searched the web for are the best guess at what they want to find again, and Recall already lists them through `/v1/searches` for Claude. The page asks for at most 8 from the last day, after the filters load, and shows them as buttons that fill the box and search. If the call fails or nothing was searched, the page looks as before, so this can never block searching. It never shows once a search has started, so it does not replace results a person asked for. The page only opens when the person asks for it, and these searches are already in their history, but they are now on screen without a search, which matters during a screen share.
+
 ## 2026-12-05: Addendum to "Store repeated screen text once, write nothing in silence, and keep disk use under a budget"
 
 Review fixes for PR #92.
@@ -2068,3 +2079,7 @@ Disk use now includes those copies and the database's write-ahead log, and `reca
 ### A database from an earlier build of this branch still opens
 
 Before main took schema version 5 for the embedding queue, this branch used 5 for shared text. A file written then is at version 5 with `text_blocks` and no queue, and step 6 would have failed on it at every launch. At version 5, if `text_blocks` exists, the upgrade now adds the embedding queue instead. Only throwaway test data should be in that state.
+
+## 2026-12-12: Rare menu items go in submenus
+
+The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.

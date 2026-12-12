@@ -63,7 +63,7 @@ struct FrameCommand: ParsableCommand {
 
 enum FrameTime {
     static func date(from text: String) -> Date? {
-        formatter.date(from: text) ?? SinceParser.date(from: text)
+        SinceParser.date(from: text)
     }
 
     static func text(for date: Date) -> String {
@@ -73,7 +73,7 @@ enum FrameTime {
     private static var formatter: DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.dateFormat = SinceParser.displayFormat
         return formatter
     }
 }
