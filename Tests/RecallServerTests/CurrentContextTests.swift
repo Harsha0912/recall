@@ -96,6 +96,13 @@ private func header(_ minutes: Int) -> String {
             lastSeen: at(10, 1)
         ),
         WindowVisit(
+            app: "Google Chrome",
+            windowTitle: "Untitled - Google Chrome - Anjali",
+            url: "https://developer.apple.com/",
+            firstSeen: at(10, 0),
+            lastSeen: at(10, 1)
+        ),
+        WindowVisit(
             app: "ChatGPT",
             windowTitle: " (untitled) ",
             url: nil,

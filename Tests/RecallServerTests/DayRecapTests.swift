@@ -195,6 +195,17 @@ private func moments(for visits: [WindowVisit]) -> [Moment] {
 }
 
 @Test(arguments: [
+    ("Write-Ahead Logging - Google Chrome - Anjali", "Write-Ahead Logging"),
+    ("Docs - Google Chrome", "Docs"),
+    ("Google Chrome tips - Google Chrome", "Google Chrome tips"),
+    ("Google Chrome", "Google Chrome"),
+    ("A - B - C", "A - B - C"),
+])
+func theBrowsersOwnNameIsCutFromTheTitle(title: String, expected: String) {
+    #expect(DayRecap.title(title, app: "Google Chrome") == expected)
+}
+
+@Test(arguments: [
     (0.0, "under a minute on screen"),
     (29.0, "under a minute on screen"),
     (90.0, "about 2 min on screen"),
