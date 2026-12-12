@@ -1959,3 +1959,7 @@ The menu had grown to about 20 items in one list, and the ones people use every 
 ## 2026-12-12: Open search… turns the local server on
 
 Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.
+
+## 2026-12-12: Return does not start recording from the welcome window
+
+"Start recording" was the welcome window's default button, so a Return pressed while the window had focus, for example while typing in another app as the window opened, started recording. On a real Mac, recording started about 8 seconds after the window appeared with nobody clicking. Starting to record should always be a deliberate click, so the window has no default button now. Skip and closing the window still keep Recall paused.
