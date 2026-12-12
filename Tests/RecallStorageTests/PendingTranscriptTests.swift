@@ -72,3 +72,23 @@ private func transcript(of segment: AudioSegment, text: String = "hi") -> Transc
     #expect(try database.transcripts.search("budget", speaker: "Speaker 4").count == 1)
     #expect(try database.transcripts.search("budget", speaker: "Speaker 1").isEmpty)
 }
+
+@Test func withTextOnlyLeavesOutEmptyRowsBeforeTheLimit() throws {
+    let database = try TempDatabase().openDatabase()
+    let spoken = try database.audioSegments.insert(audio(0))
+    let silent = try database.audioSegments.insert(audio(30))
+    try database.transcripts.insert(transcript(of: spoken, text: "budget review"))
+    try database.transcripts.insert(transcript(of: silent, text: ""))
+
+    let all = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    let spokenOnly = try database.transcripts.segments(
+        from: .distantPast,
+        to: .distantFuture,
+        limit: 1,
+        newestFirst: true,
+        withTextOnly: true
+    )
+
+    #expect(all.map(\.text) == ["budget review", ""])
+    #expect(spokenOnly.map(\.text) == ["budget review"])
+}

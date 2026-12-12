@@ -72,6 +72,33 @@ func theSearchPageEndpointsNeedTheToken(path: String) async throws {
     #expect(json?["moment"] == nil)
 }
 
+@Test func contextLeavesOutScreenTextLastSeenLongBefore() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let format = ISO8601DateFormatter()
+    let afterNotes = format.string(from: test.now.addingTimeInterval(60))
+    let muchLater = format.string(from: test.now.addingTimeInterval(600))
+
+    let stale = try await test.get("/v1/context?at=\(afterNotes)")
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-500),
+            appName: "Messages",
+            bundleID: "com.apple.MobileSMS",
+            windowTitle: "Chat",
+            text: "a reply that kept growing",
+            source: .accessibility,
+            updatedAt: test.now.addingTimeInterval(30)
+        )
+    )
+    let growing = try await test.get("/v1/context?at=\(muchLater)")
+
+    #expect(stale.status == 200)
+    #expect(stale.json?["moment"] == nil)
+    let moment = growing.json?["moment"] as? [String: Any]
+    #expect(moment?["text"] as? String == "a reply that kept growing")
+}
+
 @Test(arguments: [
     ("/v1/apps?limit=0", "limit must be"),
     ("/v1/apps?app=x", "Unknown parameter app"),

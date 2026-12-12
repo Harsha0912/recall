@@ -72,7 +72,8 @@ public struct RecallQueries: Sendable {
             from: range.since,
             to: range.until,
             limit: limit + 1,
-            newestFirst: true
+            newestFirst: true,
+            withTextOnly: true
         )
         let entries =
             moments.map(RecordEntry.init(moment:))
@@ -90,7 +91,8 @@ public struct RecallQueries: Sendable {
             from: range.since,
             to: range.until,
             speaker: speaker,
-            limit: limit + 1
+            limit: limit + 1,
+            withTextOnly: true
         )
         return RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
     }

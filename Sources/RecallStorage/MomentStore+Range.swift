@@ -41,12 +41,20 @@ extension MomentStore {
         try delete(from: since, to: .distantFuture)
     }
 
+    public static let onScreenLimit: TimeInterval = 10 * 60
+
     public func rowID(atOrBefore date: Date) throws -> Int64? {
         try database.locked {
             let statement = try database.prepare(
-                "SELECT rowid FROM moments WHERE timestamp <= ? ORDER BY timestamp DESC LIMIT 1"
+                """
+                SELECT moment_rowid FROM (
+                    SELECT rowid AS moment_rowid, timestamp, updated_at FROM moments
+                    WHERE timestamp <= ?1 ORDER BY timestamp DESC LIMIT 1
+                ) WHERE coalesce(updated_at, timestamp) >= ?2
+                """
             )
             try statement.bind(date, at: 1)
+            try statement.bind(date.addingTimeInterval(-Self.onScreenLimit), at: 2)
             return try statement.step() ? statement.int64(at: 0) : nil
         }
     }
