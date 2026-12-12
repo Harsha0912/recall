@@ -2293,3 +2293,7 @@ People opened the search page while Recall was paused and saw an empty page with
 ## 2026-12-12: The Connect to Claude alert shows the command in a monospaced field
 
 The command sat at the end of the alert's message in the proportional system font, wrapped mid-path and hard to read or check. It now sits under the message in a small monospaced label that wraps at 320 points and can be selected, so a person can read it, select part of it, or press Copy Command as before. The command moved out of the message into this field; the buttons are unchanged.
+
+## 2026-12-12: Window titles drop the browser's own name before Claude sees them
+
+Chrome titles its windows "<page> - Google Chrome - <profile name>". In anjali's second end-to-end run that put a blank tab through the untitled filter as "Untitled - Google Chrome - Anjali", and every Chrome line in the context note and the day recap carried the same suffix. `DayRecap.title(_:app:)` now cuts a title at the last " - <app name>", so "Write-Ahead Logging - Google Chrome - Anjali" becomes "Write-Ahead Logging". It is used before the untitled check and for display in the current-context note and the recap's window list. Titles without that suffix are unchanged. The stored title is not changed, so search still matches the profile name if someone types it.
