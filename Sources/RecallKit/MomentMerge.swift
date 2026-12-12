@@ -2,21 +2,43 @@ import Foundation
 import RecallScreen
 
 enum MomentMerge {
-    static let maximumGap: TimeInterval = 60
+    enum Kind {
+        case grown
+        case scrolled
+    }
 
-    static func shouldUpdate(
+    static let maximumGap: TimeInterval = 60
+    static let maximumMergedCharacters = 20_000
+
+    static func kind(
         lastSaved: ScreenSnapshot,
         lastSavedAt: Date,
         next: ScreenSnapshot
-    ) -> Bool {
+    ) -> Kind? {
         guard lastSaved.bundleID == next.bundleID,
             lastSaved.windowTitle == next.windowTitle,
             lastSaved.url == next.url,
             next.capturedAt.timeIntervalSince(lastSavedAt) < maximumGap
         else {
-            return false
+            return nil
         }
-        return keepsEveryLine(old: lastSaved.text, new: next.text)
+        if keepsEveryLine(old: lastSaved.text, new: next.text) {
+            return .grown
+        }
+        return sharesMostLines(old: lastSaved.text, new: next.text) ? .scrolled : nil
+    }
+
+    static func sharesMostLines(old: String, new: String) -> Bool {
+        let oldSet = Set(lines(of: old))
+        let newLines = lines(of: new)
+        let shared = newLines.filter(oldSet.contains).count
+        return shared > 0 && shared * 2 >= newLines.count
+    }
+
+    static func carry(_ old: String, into new: String) -> String {
+        var seen = Set(lines(of: new))
+        let gone = lines(of: old).filter { seen.insert($0).inserted }
+        return gone.isEmpty ? new : new + "\n" + gone.joined(separator: "\n")
     }
 
     static func keepsEveryLine(old: String, new: String) -> Bool {
