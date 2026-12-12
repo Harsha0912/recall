@@ -5,7 +5,7 @@ import RecallStorage
 
 enum DayRecap {
     static let appLimit = 8
-    static let windowLimit = 12
+    static let windowLimit = 8
     static let titleLimit = 80
 
     static func markdown(
@@ -57,9 +57,7 @@ enum DayRecap {
             if let host = visit.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
                 line += " (\(oneLine(host)))"
             }
-            lines.append(
-                line + ", \(span(visit.firstSeen, visit.lastSeen)) (\(onScreen(seen(visit))))"
-            )
+            lines.append(line + ", \(onScreen(seen(visit)))")
         }
 
         if !searches.isEmpty {
@@ -94,7 +92,7 @@ enum DayRecap {
 
     static func onScreen(_ seconds: TimeInterval) -> String {
         let minutes = Int((seconds / 60).rounded())
-        return minutes < 1 ? "under a minute on screen" : "about \(minutes) min on screen"
+        return minutes < 1 ? "under a minute" : "about \(minutes) min"
     }
 
     static func oneLine(_ text: String) -> String {

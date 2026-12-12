@@ -2364,6 +2364,10 @@ In the Mac e2e run, Claude asked "what have I been working on?" and called get_r
 
 `ReadingRanker` was merged but never called. `get_current_context` and `recall context` now list up to 3 search topics from the last 3 days, ranked by `ReadingRanker` (recency-weighted count, similar queries joined), each with its search count and last day, the label cut to 60 bytes so the block stays under about 400 bytes. The searches are read with `searches(repeats: true)`, so the same query on two result pages counts twice. The block sits between the sessions and the recent lines, so the 2 KB cap still trims recent lines first. When the last 4 hours have no sessions, the note shows the sessions of the last day with activity (found from the newest moment before the 4-hour window, read from the start of that day), so a Monday-morning call still says what Friday was about. Everything runs only when the tool is called and nothing new is written to disk.
 
+## 2026-12-12: A shorter day recap for get_digest
+
+On the Mac run, "what have I been working on?" took three calls and 1,531 tokens, and get_digest for today was 1,039 of them (2,110 bytes). The recap now lists the 8 windows with the most time on screen, not 12, and each line gives only the minutes on screen. The first-to-last-seen span is gone from window lines: the section is already ranked by time on screen, and that span misled when a tab was glanced at in the morning and again in the evening. The Apps section still gives each app's first and last time, so the day's shape is kept.
+
 ## 2026-12-12: The current-context note is at most 1,300 bytes
 
 The target is one `get_current_context` call of at most 600 tokens that answers "what have I been working on?". On the Mac run a 937-byte note was 407 tokens, about 2.3 bytes a token, because times, app names and punctuation tokenize densely, so the old 2,048-byte cap could reach about 900 tokens. The cap is now 1,300 bytes, about 565 tokens at that rate. Sessions and search topics come first and are not cut; the recent window lines are trimmed from the oldest, and the last line still says how many were left out and which tools list them.
