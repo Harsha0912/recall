@@ -124,6 +124,20 @@ import Testing
 }
 
 @MainActor
+@Test func resumingAfterAPauseShowsRecordingAgain() async throws {
+    let rig = try LifecycleRig { try $0.update { $0.paused = true } }
+    await rig.started()
+    #expect(rig.coordinator.status.subsystems.capture == "paused")
+
+    try rig.control.update { $0.paused = false }
+    rig.coordinator.controlChanged()
+
+    #expect(rig.coordinator.status.subsystems.capture == "recording")
+    #expect(rig.coordinator.status.subsystems.audio.hasPrefix("mic on"))
+    await rig.finish()
+}
+
+@MainActor
 @Test func sleepWaitsForASegmentBeingWrittenBeforeLettingTheMacSleep() async throws {
     let rig = try LifecycleRig()
     await rig.started()
