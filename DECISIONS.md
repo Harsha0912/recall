@@ -1853,3 +1853,13 @@ Before, a source whose stop hung kept doing what it was doing. Frames and screen
 - Display sleep alone still keeps audio, as decided in the earlier addendum.
 
 Still open: the hold check needs the sample to arrive during the lock. System audio captured during a lock and still held when the session comes back would be released if the lock never reached the recorder at all, because `SystemAudioInput` stops holding only when its own stop runs. That needs a lock that never reaches the recorder, because the recorder's own earlier stop is still running or a source before it hangs, and a lock shorter than the 10-second hold. A real run should confirm the key behaviour on a real lock and unlock, and that `lock-check.json` appears after the first lock.
+
+## 2026-12-12: A busy port is retried at start and after wake, but the menu switch fails at once
+
+Main and the sleep work each changed what the local server does when its port is taken, and the merge keeps both.
+
+When Recall starts the server itself, at launch or after wake, a taken port is not an error. The server keeps trying, waiting 2 s, then 4 s, up to 60 s, and `recall status` says when the next try is. After wake another program often holds the port for a moment, so giving up there would leave the server off until the next launch.
+
+When you turn the server on from the menu, it tries once. If the port is taken the call fails, the status line says "could not start", and the menu turns the switch back off, as it did on main. A switch that looked on while the server kept retrying in the background would be the misleading state that change removed.
+
+`start()` therefore no longer throws for a taken port; only `setEnabled(true)` does. Main's test that expected `start()` to throw now checks the retry instead, and a new test covers the menu path.

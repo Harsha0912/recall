@@ -192,9 +192,22 @@ private final class RetryGate: @unchecked Sendable {
 
     try await server.setEnabled(false)
     await holder.stop()
-    try await server.setEnabled(true)
+    try await turnOnOnceThePortIsFree(server)
     #expect(await server.statusLine() == "listening on 127.0.0.1:\(port)")
     await server.stop()
+}
+
+private func turnOnOnceThePortIsFree(_ server: LocalServer) async throws {
+    for _ in 0..<50 {
+        do {
+            try await server.setEnabled(true)
+            return
+        } catch is ServerStartError {
+            try await server.setEnabled(false)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+    try await server.setEnabled(true)
 }
 
 @Test func stoppingTheServerDeletesTheDecryptedSegmentBeforeItReturns() async throws {
