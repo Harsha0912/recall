@@ -132,6 +132,7 @@ func recentDurationsRead(text: String, minutes: Int) {
         "", "5", "0m", "-5m", "5s", "abc", "169h", "10081m", "100000h",
         "999999999999999999h", "\(Int.max)h", "\(Int.max)m", "\(Int.max)0h",
         "8d", "0d", "-1d", "1.5d", "d", "1D", "\(Int.max)d",
+        "+5m", "+2h", "+1d", " 5m", "5 m", "١m",
     ]
 )
 func badRecentDurationsAreRejected(text: String) {
