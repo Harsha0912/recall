@@ -1944,3 +1944,7 @@ An empty page with only "Type a word" gave people nothing to start from. The top
 ## 2026-12-12: Rare menu items go in submenus
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
+
+## 2026-12-12: The welcome window copies the Claude command in place
+
+On a real Mac, "Connect to Claude…" in the welcome window seemed to do nothing. It opened a separate alert with the command, and from a SwiftUI button in an accessory app's window that alert can come up behind the window or not take focus, so a person sees no change. The button now copies the command at once and shows it in the row, with "Copied. Paste it into Terminal and press Return." There is no second window to lose, and the person can read what they are about to run. The menu item keeps its alert, which opens from the menu where nothing covers it.

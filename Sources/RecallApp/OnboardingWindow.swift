@@ -16,7 +16,6 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let dataDirectory: URL
     private var window: NSWindow?
     private var model: OnboardingModel?
-    var onConnectClaude: () -> Void = {}
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -42,7 +41,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let model = OnboardingModel()
         let view = OnboardingView(
             model: model,
-            onConnectClaude: { [weak self] in self?.onConnectClaude() },
+            claudeCommand: ClaudeSetup.forThisApp(dataDirectory: dataDirectory).command,
             onSkip: { [weak self] in self?.finish(startRecording: false) },
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )

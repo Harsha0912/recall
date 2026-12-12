@@ -49,7 +49,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showOnboardingIfNeeded() {
         let window = OnboardingWindow.shared(for: dataDirectory)
-        window.onConnectClaude = { [weak self] in self?.showClaudeSetup() }
         let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
