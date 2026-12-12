@@ -2331,3 +2331,7 @@ The front-window check used to record when it could not name the front app (no b
 ## 2026-12-12: A scrolling window stays one moment and keeps the lines that scrolled away
 
 On a real Mac, 88% of moments came from one Claude chat window. Each reply scrolled the top lines off screen, so every capture became a new moment holding almost the same text. The search index stored each copy again and was 3.2 times the size of the deduplicated text. Now, in the same window and within a minute, a screen that shares at least half of its lines with the previous one updates that moment. Lines that scrolled away are kept, after the lines now on screen, so the moment still finds every word it held and the start of its text is what is on screen now. A merged moment stops growing at 20,000 characters, and the next screen then starts a new one.
+
+## 2026-12-12: CI runs on main are no longer cancelled by the next merge
+
+Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. On 2026-12-12, the four main runs between 20:33 and 20:51 UTC were all cancelled, so none of those merged commits was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.
