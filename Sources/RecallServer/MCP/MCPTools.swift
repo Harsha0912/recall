@@ -161,7 +161,8 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_current_context",
-            "Call this first. A short plain-text note, at most 1 KB, of the apps, windows, "
+            "Call this first. A short plain-text note, at most 2 KB: the last 3 work sessions "
+                + "of the past 4 hours with times and names, then the apps, windows, "
                 + "web pages and web searches of the last 30 minutes, newest first, "
                 + "without screen text. Takes no arguments.",
             properties: [:]

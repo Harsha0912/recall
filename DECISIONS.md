@@ -2323,3 +2323,7 @@ A card typed in wide columns (`4242      4242      4242      4242      1234`) wa
 ## 2026-12-12: Frames stop when the front app has no bundle ID
 
 The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.
+
+## 2026-12-12: get_current_context names the last three work sessions
+
+`SessionSplitter` was merged but never called, so Claude got a list of windows and had to work out the sessions itself. `get_current_context` and `recall context` now open with up to 3 sessions from the last 4 hours, newest first, each with its start and end time and the splitter's name. The splitter reads only app, title, address and times, so the moments are loaded without their text. The session lines are a few hundred bytes and stay inside the same 2 KB note; window lines are cut first when it is full.

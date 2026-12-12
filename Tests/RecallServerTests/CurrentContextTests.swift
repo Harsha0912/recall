@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+@testable import RecallKit
 @testable import RecallServer
 @testable import RecallStorage
 
@@ -157,4 +158,41 @@ private func header(_ minutes: Int) -> String {
     )
 
     #expect(note == "Nothing was recorded in the last 30 minutes.")
+}
+
+@Test func currentContextNamesTheLastThreeWorkSessionsNewestFirst() {
+    let sessions = (0..<4).map { index in
+        WorkSession(
+            start: at(6 + index, 0),
+            end: at(6 + index, 45),
+            momentIDs: [],
+            name: "topic \(index)"
+        )
+    }
+    let visit = WindowVisit(
+        app: "Xcode",
+        windowTitle: "Main.swift",
+        url: nil,
+        firstSeen: at(9, 50),
+        lastSeen: at(9, 55)
+    )
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [visit],
+        searches: [],
+        sessions: sessions,
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            Work sessions in the last 4 hours, newest first, times in UTC:
+            09:00 to 09:45: topic 3
+            08:00 to 08:45: topic 2
+            07:00 to 07:45: topic 1
+            \(header(30))
+            09:55 Xcode: Main.swift
+            """
+    )
 }
