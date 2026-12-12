@@ -1,7 +1,7 @@
 import { el, message, formatDay, formatTime } from "./dom.js";
 import { PageError, getJSON, startSession } from "./api.js";
 import { loadFilterChoices, searchParameters, syncControls } from "./filters.js";
-import { enableArrowKeys, renderResults } from "./results.js";
+import { enableArrowKeys, renderResults, resultItem } from "./results.js";
 import { showFrames } from "./scrubber.js";
 import { showTranscript } from "./transcript.js";
 
@@ -83,35 +83,65 @@ async function start() {
   syncControls(form);
   status.textContent = "Type a word or a description and press Enter.";
   document.getElementById("query").focus();
-  showRecentSearches();
+  showStartingPoints();
 }
 
-async function showRecentSearches() {
-  let answer;
-  try {
-    answer = await getJSON("/v1/searches", { limit: 8 });
-  } catch {
-    return;
-  }
-  if (searched || answer.searches.length === 0) return;
+async function showStartingPoints() {
+  const [activity, searches] = await Promise.allSettled([
+    getJSON("/v1/activity", { limit: 30 }),
+    getJSON("/v1/searches", { limit: 8 }),
+  ]);
+  if (searched) return;
+  const windows = activity.status === "fulfilled" ? lastPlaces(activity.value.windows) : [];
+  const queries = searches.status === "fulfilled" ? searches.value.searches : [];
+  const sections = [];
+  if (windows.length > 0) sections.push(leftOff(windows));
+  if (queries.length > 0) sections.push(recentSearches(queries));
+  results.replaceChildren(...sections);
+}
+
+function lastPlaces(windows) {
+  const seen = new Set();
+  return windows.filter((visit) => {
+    if (visit.url?.startsWith(location.origin)) return false;
+    const place = visit.url ? `${visit.app} ${visit.url.split(/[?#]/)[0]}` : visit.app;
+    if (seen.has(place)) return false;
+    seen.add(place);
+    return true;
+  }).slice(0, 5);
+}
+
+function leftOff(windows) {
+  const items = windows.map((visit) => {
+    const first = new Date(visit.firstSeen).getTime();
+    const last = new Date(visit.lastSeen).getTime();
+    return resultItem({
+      kind: "screen",
+      startedAt: new Date(Math.max(first, last - 10_000)).toISOString(),
+      app: visit.app,
+      windowTitle: visit.windowTitle,
+      url: visit.url,
+      snippet: "",
+    }, openResult);
+  });
+  return el("section", { class: "day", "aria-labelledby": "left-off-heading" }, [
+    el("h3", { id: "left-off-heading", text: "Pick up where you left off" }),
+    el("ul", { class: "result-list" }, items),
+  ]);
+}
+
+function recentSearches(queries) {
   const query = document.getElementById("query");
   const pick = (text) => {
     query.value = text;
     query.focus();
     search();
   };
-  results.replaceChildren(
-    el("section", { class: "recent", "aria-labelledby": "recent-heading" }, [
-      el("h3", { id: "recent-heading", text: "Your web searches from the last day" }),
-      el(
-        "ul",
-        {},
-        answer.searches.map((item) =>
-          el("li", {}, el("button", { type: "button", text: item.query, onclick: () => pick(item.query) })),
-        )
-      ),
-    ])
-  );
+  return el("section", { class: "recent", "aria-labelledby": "recent-heading" }, [
+    el("h3", { id: "recent-heading", text: "Your web searches from the last day" }),
+    el("ul", {}, queries.map((item) =>
+      el("li", {}, el("button", { type: "button", text: item.query, onclick: () => pick(item.query) })))),
+  ]);
 }
 
 form.addEventListener("submit", (event) => {
