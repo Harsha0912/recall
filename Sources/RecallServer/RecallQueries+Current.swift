@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 extension RecallQueries {
@@ -77,7 +78,11 @@ extension RecallQueries {
     }
 
     static func isResultsPage(_ visit: WindowVisit, of searches: [WebSearchList.Search]) -> Bool {
-        guard let host = host(of: visit) else { return false }
+        guard let url = visit.url, WebSearch.query(in: url) != nil,
+            let host = host(of: visit)
+        else {
+            return false
+        }
         let title = visit.windowTitle.lowercased()
         return searches.contains { $0.site == host && title.contains($0.query.lowercased()) }
     }
