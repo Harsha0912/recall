@@ -24,7 +24,7 @@ import Testing
     #expect(TerminalText.clean("a\tb\r\nc\rd\u{2028}e\u{85}f") == "a b c d e f")
 }
 
-private func screenItem(_ moment: Moment, snippet: String) -> SearchResponse {
+private func screenResponse(_ moment: Moment, snippet: String) -> SearchResponse {
     let item = SearchItem(source: .screen(moment), snippet: snippet, score: 1, foundBy: [.keyword])
     return SearchResponse(items: [item], mode: .keyword)
 }
@@ -39,7 +39,7 @@ private func screenItem(_ moment: Moment, snippet: String) -> SearchResponse {
         text: "full text",
         source: .accessibility
     )
-    let response = screenItem(moment, snippet: "the \u{202E}**budget**\nfor\u{9B}2J May")
+    let response = screenResponse(moment, snippet: "the \u{202E}**budget**\nfor\u{9B}2J May")
     let utc = TimeZone(identifier: "UTC") ?? .current
     let output = SearchItemFormatter.text(response, timeZone: utc)
     #expect(
@@ -62,7 +62,7 @@ private func screenItem(_ moment: Moment, snippet: String) -> SearchResponse {
         text: "full text",
         source: .accessibility
     )
-    let json = try SearchItemFormatter.json(screenItem(moment, snippet: "s"))
+    let json = try SearchItemFormatter.json(screenResponse(moment, snippet: "s"))
     #expect(!json.unicodeScalars.contains { $0.value == 0x1B })
     #expect(json.contains("\\u001b") || json.contains("\\u001B"))
 }
