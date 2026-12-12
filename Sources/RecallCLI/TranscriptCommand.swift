@@ -13,10 +13,7 @@ struct TranscriptCommand: ParsableCommand {
 }
 
 struct TranscriptFilters: ParsableArguments {
-    @Option(
-        help: "Only speech after this time: 30m, 2h, 3d, today, yesterday, 2026-11-28 "
-            + "or \"2026-11-28 14:05\"."
-    )
+    @Option(help: "Only speech after: 30m, 2h, 3d, today, yesterday or \"2026-11-28 14:05\".")
     var since: String?
 
     @Option(help: "Only this speaker, such as Me or \"Speaker 2\". Case does not matter.")

@@ -26,10 +26,7 @@ struct SearchCommand: AsyncParsableCommand {
     @Option(help: "Only this speaker label, such as me. Audio only.")
     var speaker: String?
 
-    @Option(
-        help: "Only after this time: 30m, 2h, 3d, today, yesterday, 2026-11-28 "
-            + "or \"2026-11-28 14:05\"."
-    )
+    @Option(help: "Only after: 30m, 2h, 3d, today, yesterday, 2026-11-28 or \"2026-11-28 14:05\".")
     var since: String?
 
     @Option(help: "Only before this time, in the same forms as --since.")
