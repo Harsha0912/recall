@@ -48,7 +48,13 @@ export function resultItem(result, onOpen) {
   return el("li", {}, [button, result.url ? el("p", { class: "url" }, [safeLink(result.url)]) : null]);
 }
 
-export function enableArrowKeys(container) {
+export function enableArrowKeys(container, searchBox) {
+  searchBox.addEventListener("keydown", (event) => {
+    const first = container.querySelector("button.result");
+    if (event.key !== "ArrowDown" || !first) return;
+    event.preventDefault();
+    first.focus();
+  });
   container.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const buttons = [...container.querySelectorAll("button.result")];
@@ -56,6 +62,7 @@ export function enableArrowKeys(container) {
     if (index === -1) return;
     event.preventDefault();
     const next = event.key === "ArrowDown" ? index + 1 : index - 1;
+    if (next < 0) return searchBox.focus();
     buttons[Math.max(0, Math.min(buttons.length - 1, next))].focus();
   });
 }
