@@ -1916,6 +1916,10 @@ New rows always get a rowid above the old maximum, but some changes make a row b
 
 The watermark is not stored, so every launch reads the history once. That is one scan per launch instead of one every 30 seconds, and it keeps the stored state to a single counter that cannot drift from the rows. A row written with a time in the future stays waiting until that time passes, and the watermark stays below it until then, so the check grows with the rows written since; that is the same as before for those rows and no worse. Deleting many rows raises the number once per row, which costs a small update per row on top of the FTS triggers that already run.
 
+## 2026-12-12: get_current_context is the MCP tool Claude calls first
+
+`get_current_context` answers with a plain-text note, not JSON, of the apps, windows, pages and web searches of the last 30 minutes, newest first. It reads the same rows as `get_recent_activity` and `get_web_searches` (`windowVisits` and `searches`), merges them into one list by time and cleans each name with `DayRecap.oneLine`, so no screen text and no line breaks from a title reach Claude. The note is capped at 1,024 bytes of UTF-8 so that calling it first costs little context: whole lines are dropped from the oldest end until it fits, so a character is never cut in half. The header always stays and is ASCII and short. The formatter, `RecallQueries.currentContext(minutes:visits:searches:timeZone:)`, is a pure function of the rows so it is tested without a database and a later `recall context` command can reuse it. The tool takes no arguments: 30 minutes is what "what am I doing now" means, and `get_recent_activity` already covers longer ranges. The server instructions now say to call it first, and `get_recent_activity` no longer does.
+
 ## 2026-12-12: `recall transcribe --pending` reads config.json
 
 Catching up on waiting audio from a terminal now uses `transcriptionTier` and
