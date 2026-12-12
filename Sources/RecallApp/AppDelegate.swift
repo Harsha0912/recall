@@ -194,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch request.kind {
         case .serverOn: setLocalServer(enabled: true)
         case .serverOff: setLocalServer(enabled: false)
-        case .quit: NSApp.terminate(nil)
+        case .quit: RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
         }
     }
 
