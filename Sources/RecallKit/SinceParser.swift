@@ -8,7 +8,10 @@ public enum SinceParser {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Date? {
-        let input = text.trimmingCharacters(in: .whitespaces).lowercased()
+        var input = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if input.hasSuffix(" ago") {
+            input = String(input.dropLast(4)).trimmingCharacters(in: .whitespaces)
+        }
         switch input {
         case "today":
             return calendar.startOfDay(for: now)

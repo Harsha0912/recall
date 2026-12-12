@@ -99,11 +99,12 @@ public struct RecallQueries: Sendable {
 
     public func digest(_ parameters: QueryParameters) throws -> DigestResponse {
         try parameters.requireOnly(["date"])
-        guard let date = try parameters.string("date") else {
+        guard let asked = try parameters.string("date") else {
             throw APIError.badRequest("date is required, like 2026-11-28.")
         }
+        let date = Self.day(named: asked, now: parameters.now)
         guard date.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else {
-            throw APIError.badRequest("date must look like 2026-11-28.")
+            throw APIError.badRequest("date must look like 2026-11-28, today or yesterday.")
         }
         let file = dataDirectory.appendingPathComponent("digests/\(date).md")
         if let markdown = try? String(contentsOf: file, encoding: .utf8) {
@@ -122,6 +123,17 @@ public struct RecallQueries: Sendable {
             timeZone: .current
         )
         return DigestResponse(date: date, markdown: recap)
+    }
+
+    static func day(named text: String, now: Date) -> String {
+        let word = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard ["today", "yesterday"].contains(word),
+            let start = SinceParser.date(from: word, now: now)
+        else { return text }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: start)
     }
 
     public func control(body: Data) throws -> RecordingState {
