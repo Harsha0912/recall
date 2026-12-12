@@ -196,6 +196,9 @@ func defaultsBlockPasswordManagerWebVault(url: String, entry: String) {
     "New Tab (Private)",
     "Neuer Tab (Privat)",
     "Nueva pestaña (Privado)",
+    "Nueva pestaña (INCÓGNITO)",
+    "Nueva pestaña (Inco\u{301}gnito)",
+    "НОВАЯ ВКЛАДКА (ИНКОГНИТО)",
 ])
 func defaultsDetectTranslatedPrivateWindow(title: String) {
     #expect(ExclusionList.defaults.isPrivateWindow(title: title))
