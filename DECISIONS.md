@@ -1802,3 +1802,17 @@ Every 30 seconds while it had nothing to do, `EmbeddingIndexer` asked for rows w
 New rows always get a rowid above the old maximum, but some changes make a row below the watermark need a vector again: a moment or transcript whose text or speaker changes after it was embedded, `clearFailures`, a model switch, and a deleted row whose rowid a new row takes again. A cheap check in Swift cannot see these, because a moment keeps its creation time when it grows, transcripts have no change time at all, and the CLI writes from another process. So schema version 5 adds a one-row table, `embedding_queue`, and triggers that raise its number whenever a vector or failure mark is deleted, a moment or transcript is deleted, or a transcript's text changes. The existing triggers already delete a row's vectors when its text or speaker changes, so a grown moment that was already embedded raises the number through them. A moment that grows before it was ever embedded does not raise it, which matters because that happens every few seconds while someone types; such a row is still waiting, so it is above the watermark anyway. When the number differs from the one the watermark was made with, the indexer starts again from zero for one pass. The indexer's own saves delete nothing in the usual case, so they do not reset it.
 
 The watermark is not stored, so every launch reads the history once. That is one scan per launch instead of one every 30 seconds, and it keeps the stored state to a single counter that cannot drift from the rows. A row written with a time in the future stays waiting until that time passes, and the watermark stays below it until then, so the check grows with the rows written since; that is the same as before for those rows and no worse. Deleting many rows raises the number once per row, which costs a small update per row on top of the FTS triggers that already run.
+
+## 2026-12-12: The app build and `recall server run` work with Swift 6.4
+
+Two things on main broke on a Mac with Xcode 27.2 and Swift 6.4.2. CI uses an older Swift, so it stayed green.
+
+### The search page is accepted in either bundle layout
+
+The newer build system writes `Recall_RecallServer.bundle` as a full bundle, with the page at `Contents/Resources/SearchPage`. The older one puts `SearchPage` at the top of the bundle. `scripts/build-app.sh` only looked at the top and stopped with "the search page bundle is missing". It now asks `scripts/search-page-dir.sh`, which accepts either place and fails only when neither has an `index.html`. The app and the CLI already looked in both places at run time; a test now covers both for each, and for the script.
+
+### `recall server run` no longer calls `dispatchMain`
+
+The command parked itself with `dispatchMain()`, which must be called on the main thread. With Swift 6.4 the command no longer runs there, so the server crashed at start. It now starts the server and then sleeps in a loop. Control-C and a terminate signal still stop the server and delete the decrypted frames, as before.
+
+Checked on the built app with a throwaway data folder: `recall server run` listened, `/ui/` returned the page from `Contents/Resources/SearchPage`, a file that does not exist returned 404, and Control-C stopped it with no crash report.
