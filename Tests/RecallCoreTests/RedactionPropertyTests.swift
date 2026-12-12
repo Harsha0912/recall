@@ -277,10 +277,19 @@ func generatedCardsAreMaskedWholeInAnyLayout(seed: UInt64) {
         wide
         ? pick(["    ", "      ", " \t - \t "], &rng)
         : pick(["", " ", "-", ".", " - ", "  ", "\u{00A0}", "\n"], &rng)
-    let before = wide ? "" : pick(["", phone("-", &rng) + "\n", phone(" ", &rng) + " "], &rng)
+    let standard = card.count == 16 || amex
+    let columns = wide && standard
+    let before =
+        columns
+        ? pick(["", random(digits, 1...3, &rng) + separator], &rng)
+        : wide ? "" : pick(["", phone("-", &rng) + "\n", phone(" ", &rng) + " "], &rng)
     let after =
         wide
-        ? pick(["", separator + random(digits, 1...2, &rng), " 1", "      12/28"], &rng)
+        ? pick(
+            ["", separator + random(digits, 1...2, &rng), " 1", "      12/28"]
+                + (columns ? [separator + random(digits, 3...3, &rng) + separator + "12/27"] : []),
+            &rng
+        )
         : pick(["", " " + random(digits, 1...3, &rng)], &rng)
     let text = placed(before + parts.joined(separator: separator) + after, &rng)
     let output = redactor.redact(text)
