@@ -2315,3 +2315,7 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: `recall status --tables` shows where database bytes go
 
 Text and search data grow about 44 MB a day on a real Mac, and nothing says which table it lands in. The database is encrypted, so the only way to look is through `recall`, which has the Keychain key. The flag prints bytes per table and index from `dbstat`, row counts, text block characters, and moments per app over the last 24 hours. It prints no saved text, titles or addresses.
+
+## 2026-12-12: Frames stop when the front app has no bundle ID
+
+The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.
