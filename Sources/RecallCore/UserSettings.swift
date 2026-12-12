@@ -7,6 +7,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
 
     public var excludedBundleIDs: [String]
     public var excludedHosts: [String]
+    public var recordPrivateWindows: Bool?
     public var captureIntervalSeconds: Double?
     public var transcriptionTier: TranscriptionTier?
     public var visualRecord: VisualRecordSettings?
@@ -39,6 +40,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         excludedBundleIDs =
             try container.decodeIfPresent([String].self, forKey: .excludedBundleIDs) ?? []
         excludedHosts = try container.decodeIfPresent([String].self, forKey: .excludedHosts) ?? []
+        recordPrivateWindows = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .recordPrivateWindows
+        )
         captureIntervalSeconds = try container.decodeIfPresent(
             Double.self,
             forKey: .captureIntervalSeconds
@@ -106,6 +111,9 @@ public struct UserSettings: Equatable, Codable, Sendable {
         var result = config
         result.exclusions.bundleIDs.formUnion(excludedBundleIDs)
         result.exclusions.hosts.append(contentsOf: excludedHosts)
+        if let recordPrivateWindows {
+            result.exclusions.recordsPrivateWindows = recordPrivateWindows
+        }
         if let interval = captureIntervalSeconds {
             guard interval >= Self.minimumCaptureInterval else {
                 throw UserSettingsError.intervalTooShort(interval)
@@ -173,6 +181,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case excludedBundleIDs
         case excludedHosts
+        case recordPrivateWindows
         case captureIntervalSeconds
         case transcriptionTier
         case visualRecord

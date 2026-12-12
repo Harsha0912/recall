@@ -50,6 +50,11 @@ enum MenuModel {
         } else if let count = state.momentCount {
             entries.append(.info("\(count) moments saved"))
         }
+        if let records = state.recordsPrivateWindows {
+            entries.append(
+                .info(records ? "Private windows: recorded" : "Private windows: left out")
+            )
+        }
         if state.openFailure != nil {
             entries.append(button("Retry", .retry))
         }

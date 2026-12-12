@@ -57,7 +57,8 @@ final class AppStatusWriter {
             buffersDiscardedAt: buffersDiscardedAt,
             lifecycle: lifecycle,
             loginItem: loginItem,
-            appPath: appPath
+            appPath: appPath,
+            recordsPrivateWindows: state.recordsPrivateWindows
         )
         if let last = lastStatus, Self.sameExceptTimes(last, status),
             now.timeIntervalSince(last.writtenAt) < AppStatus.heartbeat
