@@ -116,12 +116,10 @@ import Testing
     ])
 
     try pipeline.captureOnce()
-    let second = try pipeline.captureOnce()
+    try pipeline.captureOnce()
 
-    guard case .saved = second else {
-        Issue.record("expected a new moment, got \(second)")
-        return
-    }
-    #expect(try store.count() == 2)
-    #expect(try store.search("Hi").count == 1)
+    #expect(try store.count() == 1)
+    #expect(
+        try store.search("Hi").first?.moment.text == "History of Rome\nHistory of Greece\nHi"
+    )
 }
