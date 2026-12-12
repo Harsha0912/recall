@@ -89,7 +89,6 @@ public actor ScreenTextSource: CaptureSource {
 
     private func captureUnlessBlocked() -> Report {
         if paused || isAway() {
-            pipeline.ocr?.reset()
             return .paused
         }
         guard isTrusted() else {

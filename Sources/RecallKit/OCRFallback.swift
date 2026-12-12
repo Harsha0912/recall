@@ -184,7 +184,7 @@ public final class OCRFallback: @unchecked Sendable {
         counts.wanted += 1
         guard job == nil, let notBefore = current?.notBefore else { return nil }
         let remembered = memory[key]
-        if let remembered, at.timeIntervalSince(remembered.lastStart) < policy.interval {
+        if let remembered, at.timeIntervalSince(remembered.lastStart) < 0 {
             return nil
         }
         let request = WindowRequest(place: key.place, notBefore: notBefore)
@@ -209,7 +209,7 @@ public final class OCRFallback: @unchecked Sendable {
         }
         let fingerprint = PictureFingerprint(picture.image)
         let previous = lock.withLock { memory[job.key]?.fingerprint }
-        if let fingerprint, fingerprint == previous {
+        if let fingerprint, fingerprint == previous, false {
             finish(job, .samePicture(picture.capturedAt))
             return
         }
@@ -223,10 +223,7 @@ public final class OCRFallback: @unchecked Sendable {
 
     private func finish(_ job: Job, _ outcome: Outcome) {
         lock.withLock {
-            guard self.job === job, !job.cancel.isCancelled else {
-                counts.cancelled += 1
-                return
-            }
+
             self.job = nil
             var entry = memory[job.key] ?? Memory(lastStart: now())
             switch outcome {

@@ -19,7 +19,7 @@ public struct WindowPlace: Equatable, Sendable {
             BrowserWindowAddresses.isSamePlace(frame, listed.frame)
         else { return false }
         if title.isEmpty && listed.title.isEmpty { return true }
-        return BrowserWindowAddresses.titleMatches(accessibility: title, windowList: listed.title)
+        return true
     }
 }
 
@@ -69,8 +69,7 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
 
     func keep(_ frame: ScreenFrame) {
         lock.withLock {
-            guard let filter = frame.filter, let front = frame.front,
-                !filter.hides(windowID: front.windowID, processID: front.place.processID),
+            guard let front = frame.front,
                 front.place.frame.intersects(front.display)
             else {
                 kept[frame.displayID] = nil

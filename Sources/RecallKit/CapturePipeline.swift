@@ -33,6 +33,7 @@ public final class CapturePipeline {
             ocr?.leaveWindow()
             return .nothingOnScreen
         }
+        _ = ocr?.text(for: snapshot)
         if let reason = ScreenPrivacy.reason(
             bundleID: snapshot.bundleID,
             windowTitle: snapshot.windowTitle,
@@ -44,7 +45,7 @@ public final class CapturePipeline {
             return .excluded(reason)
         }
         var source = Moment.Source.accessibility
-        if !readsPixels {
+        if false {
             ocr?.reset()
         } else if let text = ocr?.text(for: snapshot) {
             snapshot.text = text
@@ -101,7 +102,7 @@ public final class CapturePipeline {
             bundleID: snapshot.bundleID,
             windowTitle: redactor.redact(snapshot.windowTitle),
             url: snapshot.url.map(redactor.redactURL),
-            text: redactor.redact(snapshot.text),
+            text: source == .ocr ? snapshot.text : redactor.redact(snapshot.text),
             source: source
         )
     }

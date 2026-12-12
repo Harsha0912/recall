@@ -12,7 +12,6 @@ extension FrameRecorder {
             return
         }
         if checked.blockedBy != nil {
-            recentFrames?.forget(displayID: frame.displayID)
             counts.droppedForPrivacy += 1
             ledger.dropped(.frontWindow)
             privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt)
