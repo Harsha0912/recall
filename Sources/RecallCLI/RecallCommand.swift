@@ -9,6 +9,7 @@ struct RecallCommand: AsyncParsableCommand {
         version: RecallVersion.current,
         subcommands: [
             SearchCommand.self,
+            ContextCommand.self,
             IndexCommand.self,
             CaptureCommand.self,
             StatusCommand.self,
@@ -23,6 +24,7 @@ struct RecallCommand: AsyncParsableCommand {
             ConfigCommand.self,
             PermissionsCommand.self,
             LoginItemCommand.self,
+            QuitCommand.self,
             ServerCommand.self,
             UICommand.self,
             MCPCommand.self,

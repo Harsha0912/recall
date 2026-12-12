@@ -150,3 +150,42 @@ private func hit(url: String?) -> SearchHit {
 @Test func sinceParserRejectsAmountsWhoseSecondsOverflow() {
     #expect(SinceParser.date(from: String(repeating: "9", count: 308) + "d") == nil)
 }
+
+@Test func sinceParserReadsATimeOfDayWithOrWithoutSeconds() {
+    let tenAM = Date(timeIntervalSince1970: 86_400 * 10 + 36_000)
+
+    #expect(SinceParser.date(from: "1970-01-11 10:00", calendar: utcCalendar) == tenAM)
+    #expect(
+        SinceParser.date(from: "1970-01-11 10:00:05", calendar: utcCalendar)
+            == tenAM.addingTimeInterval(5)
+    )
+}
+
+@Test(arguments: [
+    "1970-01-11 24:00", "1970-01-11 10:60", "1970-01-11 10:00:60", "1970-01-11 1:00",
+    "1970-01-11 10", "1970-01-11  10:00", "1970-01-11 10:00 x", "1970-01-11 +1:00",
+])
+func sinceParserRejectsImpossibleTimes(text: String) {
+    #expect(SinceParser.date(from: text, calendar: utcCalendar) == nil)
+}
+
+@Test func aTimePrintedByRecallReadsBackAsTheSameTime() {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = utcCalendar.timeZone
+    formatter.dateFormat = SinceParser.displayFormat
+    let printed = Date(timeIntervalSince1970: 1_795_000_123)
+
+    let text = formatter.string(from: printed)
+
+    #expect(SinceParser.date(from: text, calendar: utcCalendar) == printed)
+}
+
+@Test func aDayWhoseMidnightIsSkippedByDaylightSavingStillReads() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/Santiago"))
+
+    let date = try #require(SinceParser.date(from: "2026-09-06", calendar: calendar))
+
+    #expect(calendar.dateComponents([.year, .month, .day], from: date).day == 6)
+}

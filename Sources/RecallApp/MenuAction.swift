@@ -27,6 +27,7 @@ enum MenuEntry: Equatable {
     case button(MenuButton)
     case separator
     case loginItem
+    case submenu(String, [MenuEntry])
 }
 
 struct MenuButton: Equatable {

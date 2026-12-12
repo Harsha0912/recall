@@ -631,6 +631,20 @@ Clocks: waits between retries and the screen text loop use `Task.sleep`, which m
 
 Test hooks: with `RECALL_TEST_HOOKS=1`, a data folder that is not `~/Recall` and a `RECALL_KEYCHAIN_SERVICE` that is not the default, `recall debug simulate <transition>` writes a `simulation` request into `control.json`, the same file `recall pause` and `recall call-mode` write. The app reads it on its next poll, checks the same three conditions itself, runs the transition through the coordinator as `simulated`, waits until the sources have followed, and writes the answer to `app-status.json`. A simulated lock uses its own away reason, so a real unlock or a probe that sees an unlocked screen does not end it. A request already in `control.json` when the app starts is not replayed. `recall debug rows --from --to` counts moments, frames and audio clips stamped inside a time range, for the check that nothing was saved while locked.
 
+## Shared text, quiet audio and the storage budget
+
+A moment's text lives in `text_blocks`, one row per distinct block, and `moment_blocks` lists each moment's blocks in order. `TextBlocks.split` cuts at line ends chosen by content, so near-duplicate moments share most blocks. `moments.text` is empty for moments saved since migration 5 and still holds the text of older moments; `Schema.momentText` (`moments.text || joined blocks`) is the one expression every reader uses, and the view `moment_texts` is the content table of `moments_fts`.
+
+Write path: `MomentStore.insert` inserts the moment row, then its blocks (looked up by FNV-1a hash and compared by text), then the FTS row, in one savepoint, or a `BEGIN IMMEDIATE` transaction when none is open. `update` stages the new block list at negative positions, drops the old positions, renumbers, and drops the moment's vectors when its text changed.
+
+Delete path: `BEFORE DELETE ON moments` removes the FTS row while the blocks still exist. The cascade removes `moment_blocks` and `moment_embeddings` rows, and the triggers `text_blocks_release` and `embedding_vectors_release` delete a block or a shared vector once nothing points at it.
+
+Meaning index: `EmbeddingIndexer.momentPlan` chunks a moment with `TextBlocks`, keys each chunk by SHA-256 of model and text, embeds only keys not yet in `embedding_vectors`, and saves rows that point at shared vectors. Transcripts keep their own vectors.
+
+Audio: `AudioChunker` holds a 1 second pre-roll while nobody speaks and opens a chunk on the first speech frame. A chunk closes after 3 seconds without speech. `StreamRecorder.save` asks the `SpeechCheck` (Silero VAD through FluidAudio in the app and `recall audio record`) before writing; "no speech" drops the chunk, an unknown answer keeps it, and a pause or delete during the check drops it.
+
+Disk use: `RecallDatabase.databaseBytes` splits used database pages into vectors (`dbstat` over the vector tables) and text. `MediaFolder.bytes(of:)` adds up files. `StorageUsage` turns these and the rows of the last 3 days into the `recall status` lines. `RetentionJob` runs `StorageBudget` after the age rules: oldest video, then oldest audio, then, only when `storage.deleteOldTextWhenFull` is true, oldest text through `deleteRecords`.
+
 ## Held frames and the Accessibility title
 
 The visual record's frame path has one more step since the private window fix (DECISIONS.md, "Private browser windows are judged by their Accessibility title").
@@ -654,3 +668,9 @@ The visual record's frame path has one more step since the private window fix (D
 - `BrowserWindowEvents` runs once for the video too. A window-created event or a browser launch marks the held frames from 1 second before it and asks for a survey.
 - `CaptureFilterPlan.make` takes `BrowserWindowReads`, not a list of addresses. `BrowserVideoRead` decides each browser window: cleared, or left out with an `AudioDoubt` for the status. `CaptureFilterPlan.videoDoubts` holds the on-screen ones, and `leftOutNote` turns them into the visual record's status text through `FrameSource.leftOutNote()`.
 - `BrowserWindowReads.accessibilityTitles` carries the Accessibility title of each matched window, and `titlePrivacy(of:exclusions:)` says private, not private or unknown. `BrowserWindowAddresses.titleMatches` pairs an Accessibility title with a window list title.
+
+## Database upgrades
+
+`RecallDatabase.connect` holds the schema lock, reads `user_version` and, for an existing file below the latest version, hands it to `DatabaseUpgrade`. That opens the file in exclusive locking mode (which fails while any other process has it open), checkpoints, copies it to `recall.db-backup-*`, and runs the migrations with a progress callback. The app passes a callback that sets `MenuState.upgrade`; CLI commands print progress to standard error; `recall status` reads `recall.db-upgrading.json` while the lock is held. `RetentionJob` removes backups older than `DatabaseUpgrade.backupDays`.
+
+`StorageBudget.plan` decides the budget step from current sizes, deletable media (ended over 24 hours ago, audio only once transcribed) and, when allowed, older text. `enforce` carries it out, `dryRun` reports it, and `recall status` prints `BudgetPlan.statusLine`.

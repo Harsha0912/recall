@@ -13,7 +13,7 @@ struct TranscriptCommand: ParsableCommand {
 }
 
 struct TranscriptFilters: ParsableArguments {
-    @Option(help: "Only speech after this time: 30m, 2h, 3d, today, yesterday or 2026-11-28.")
+    @Option(help: "Only speech after: 30m, 2h, 3d, today, yesterday or \"2026-11-28 14:05\".")
     var since: String?
 
     @Option(help: "Only this speaker, such as Me or \"Speaker 2\". Case does not matter.")
@@ -21,6 +21,10 @@ struct TranscriptFilters: ParsableArguments {
 
     @Flag(help: "Print JSON instead of text.")
     var json = false
+
+    func validate() throws {
+        _ = try sinceDate(default: nil)
+    }
 
     func sinceDate(default fallback: String?) throws -> Date? {
         guard let text = since ?? fallback else { return nil }
