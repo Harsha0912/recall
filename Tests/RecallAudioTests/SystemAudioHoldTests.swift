@@ -26,7 +26,8 @@ struct SystemAudioRig {
         silence: AudioSilence = AudioSilence(bundleIDs: ["com.example.player"]),
         outputWatch: (any AudioOutputWatch)? = nil,
         alsoRunning: [ListedApp] = [],
-        ledger: AudioHoldLedger = AudioHoldLedger(write: { _ in })
+        ledger: AudioHoldLedger = AudioHoldLedger(write: { _ in }),
+        isAway: @escaping @Sendable () -> Bool = { false }
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let clock = TestClock(start)
@@ -69,7 +70,8 @@ struct SystemAudioRig {
             options: AudioRecorderOptions(streams: streams),
             timing: .fast,
             workFolder: context.dataDirectory.appendingPathComponent("work"),
-            watchesSleep: false
+            watchesSleep: false,
+            isAway: isAway
         )
     }
 
@@ -301,4 +303,28 @@ private let perSecond = AudioChunk.transcriptionSampleRate
     let chunks = await rig.finish()
     #expect(count(of: callLevel, in: chunks) == 0)
     #expect(count(of: 0.3, in: chunks) == 2 * perSecond)
+}
+
+private final class AwayFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var away = false
+
+    var value: Bool { lock.withLock { away } }
+
+    func set(_ value: Bool) { lock.withLock { away = value } }
+}
+
+@Test func heldSystemAudioReleasedAfterTheSessionLocksIsDropped() async throws {
+    let away = AwayFlag()
+    let rig = try SystemAudioRig(isAway: { away.value })
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.play([callApp.processID: callLevel], seconds: 3, from: rig.at(0))
+    #expect(rig.input.heldSeconds > 2.9)
+    away.set(true)
+    await rig.survey(at: 3)
+
+    let chunks = await rig.finish()
+    #expect(chunks.isEmpty)
 }
