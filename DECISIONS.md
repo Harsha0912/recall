@@ -2037,7 +2037,7 @@ The budget worked out how many text records to delete from moments and transcrip
 
 ### A pause discards audio that a speech check or a stop was still holding
 
-If a stop was saving its last chunk and waiting for the speech check when the user paused, the pause returned without marking that audio as discarded. While the app stayed paused a later step happened to delete the chunk, but pause then resume before the check answered left the chunk saved and transcribed. A pause now counts as a discard, so the waiting save gives up, and the saving loop checks again before each chunk. The test for the stop case fails without the fix. The test for the loop case passes either way, because the fake microphone never puts two chunks in one piece; the check in the loop is there for a real device that does.
+If a stop was saving its last chunk and waiting for the speech check when the user paused, the pause returned without marking that audio as discarded. While the app stayed paused a later step happened to delete the chunk, but pause then resume before the check answered left the chunk saved and transcribed. A pause now counts as a discard, so the waiting save gives up, and the saving loop checks again before each chunk. Three tests cover it. One pauses and resumes while a stop is saving its last chunk. One delivers 95 seconds in a single piece, which makes three chunks, pauses while the second waits for the speech check, and finds only the first chunk saved. Both fail without their fix. The third pauses and resumes during the saving loop with audio that arrives in small pieces.
 
 ### A delete also deletes the copies made before an upgrade, and they count toward the budget
 

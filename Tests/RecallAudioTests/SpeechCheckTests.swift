@@ -8,18 +8,20 @@ import Testing
 private actor FakeSpeechCheck: SpeechCheck {
     private let answer: SpeechVerdict
     private let holds: Bool
+    private let heldQuestion: Int
     private var waiting: CheckedContinuation<Void, Never>?
     private(set) var asked = 0
     private(set) var answered = 0
 
-    init(_ answer: SpeechVerdict, holds: Bool = false) {
+    init(_ answer: SpeechVerdict, holds: Bool = false, onQuestion heldQuestion: Int = 1) {
         self.answer = answer
         self.holds = holds
+        self.heldQuestion = heldQuestion
     }
 
     func verdict(on samples: [Float]) async -> SpeechVerdict {
         asked += 1
-        if holds, asked == 1 {
+        if holds, asked == heldQuestion {
             await withCheckedContinuation { waiting = $0 }
         }
         answered += 1
@@ -174,4 +176,28 @@ private struct SpeechRig {
     #expect(rig.segments.isEmpty)
     #expect(rig.mediaFiles.isEmpty)
     #expect(rig.handler.chunks.isEmpty)
+}
+
+@Test func aPauseBetweenTwoChunksOfOnePieceKeepsOnlyWhatWasSavedBeforeIt() async throws {
+    let check = FakeSpeechCheck(.speech, holds: true, onQuestion: 2)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    rig.mic.pushInOnePiece(
+        TestAudio.syllables(seconds: 95),
+        startingAt: Date().addingTimeInterval(-96)
+    )
+    #expect(await eventually { await check.isWaiting })
+    #expect(await eventually { rig.handler.chunks.count == 1 })
+    #expect(rig.segments.count == 1)
+
+    await rig.recorder.apply(RecordingState(paused: true))
+    await check.release()
+
+    #expect(await eventually { await check.answered == 2 })
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(await check.asked == 2)
+    #expect(rig.segments.count == 1)
+    #expect(rig.handler.chunks.count == 1)
+    await rig.recorder.stop()
+    #expect(rig.segments.count == 1)
 }
