@@ -11,8 +11,12 @@ public final class RecallDatabase: @unchecked Sendable {
     let purgeMarker: URL
     let purgeRunning = NSLock()
 
-    public init(databaseURL: URL, keyStore: KeyStore) throws {
-        database = try Self.connect(databaseURL: databaseURL, keyStore: keyStore)
+    public init(
+        databaseURL: URL,
+        keyStore: KeyStore,
+        upgrade: DatabaseUpgrade = DatabaseUpgrade()
+    ) throws {
+        database = try Self.connect(databaseURL: databaseURL, keyStore: keyStore, upgrade: upgrade)
         purgeMarker = URL(fileURLWithPath: databaseURL.path + "-purge-pending")
         moments = MomentStore(database: database)
         audioSegments = AudioSegmentStore(database: database)
@@ -29,14 +33,30 @@ public final class RecallDatabase: @unchecked Sendable {
         try database.locked { try Schema.version(of: database) }
     }
 
-    static func connect(databaseURL: URL, keyStore: KeyStore) throws -> Database {
+    static func connect(
+        databaseURL: URL,
+        keyStore: KeyStore,
+        upgrade: DatabaseUpgrade = DatabaseUpgrade()
+    ) throws -> Database {
         let key = try key(for: databaseURL, from: keyStore)
-        return try ProcessLock.schema.held(in: databaseURL.deletingLastPathComponent()) {
+        let directory = databaseURL.deletingLastPathComponent()
+        return try ProcessLock.schema.held(
+            in: directory,
+            whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
+        ) {
+            let found = try storedVersion(databaseURL: databaseURL, key: key)
+            if found > 0, found < Schema.latestVersion {
+                try upgrade.run(databaseURL: databaseURL, key: key)
+            }
             let database = try Database(url: databaseURL, key: key)
             try database.execute("PRAGMA journal_mode = WAL")
             try Schema.migrate(database)
             return database
         }
+    }
+
+    private static func storedVersion(databaseURL: URL, key: Data) throws -> Int {
+        try Schema.version(of: try Database(url: databaseURL, key: key))
     }
 
     private static func key(for databaseURL: URL, from keyStore: KeyStore) throws -> Data {

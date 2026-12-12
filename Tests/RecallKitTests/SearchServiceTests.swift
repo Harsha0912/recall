@@ -138,13 +138,31 @@ import Testing
 @Test func limitCapsTheFusedList() async throws {
     let fixture = try MeaningFixture()
     for number in 1...10 {
-        try fixture.addMoment("report number \(number)", minutes: Double(number))
+        try fixture.addMoment(
+            "report number \(number)",
+            title: "Report \(number)",
+            minutes: Double(number)
+        )
     }
     try await fixture.indexEverything()
 
     let response = try await fixture.service().search(SearchRequest(query: "report", limit: 3))
 
     #expect(response.items.count == 3)
+}
+
+@Test func nearDuplicateScreenTextIsShownOnce() async throws {
+    let fixture = try MeaningFixture()
+    try fixture.addMoment("quarterly report for the board", title: "Reports", minutes: 1)
+    try fixture.addMoment("quarterly report for the board", app: "Mail", title: "Inbox")
+    try fixture.addMoment("report on the dentist visit", title: "Notes", minutes: 2)
+
+    let response = try await fixture.service(useFake: false).search(
+        SearchRequest(query: "report", mode: .keyword)
+    )
+
+    #expect(response.items.count == 2)
+    #expect(response.items.map(\.similar).reduce(0, +) == 1)
 }
 
 @Test func formatterShowsKindTimeAndSource() async throws {

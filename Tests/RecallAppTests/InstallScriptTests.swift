@@ -120,6 +120,19 @@ func scriptsPassShellcheck() async throws {
     #expect(result.output.contains("Keeping the Keychain keys"))
 }
 
+@Test func deleteDataWillNotDeleteAGitCheckout() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let git = sandbox.dataDir.appendingPathComponent(".git")
+    try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(["--delete-data"])
+
+    #expect(result.status != 0, "\(result.output)")
+    #expect(sandbox.exists(git))
+    #expect(!sandbox.calls().contains { $0.hasPrefix("security") })
+}
+
 @Test func deleteDataWillNotDeleteTheHomeFolder() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }

@@ -1,3 +1,4 @@
+import Foundation
 import RecallCore
 import RecallEmbeddings
 import RecallStorage
@@ -6,7 +7,14 @@ enum EmbeddingText {
     static func chunks(of moment: Moment, maxCharacters: Int) -> [String] {
         let header = "\(moment.appName) | \(moment.windowTitle)"
         let room = max(maxCharacters - header.count - 1, maxCharacters / 2)
-        let pieces = chunker(maxCharacters: room).chunks(of: moment.text)
+        let blocks = TextBlocks(
+            minimum: max(1, room / 8),
+            target: max(1, room * 3 / 5),
+            maximum: max(1, room)
+        )
+        let pieces = blocks.split(moment.text)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         guard !pieces.isEmpty else { return [header] }
         return pieces.map { header + "\n" + $0 }
     }

@@ -33,7 +33,7 @@ export function renderResults(container, results, onOpen) {
     ])));
 }
 
-function resultItem(result, onOpen) {
+export function resultItem(result, onOpen) {
   const time = new Date(result.startedAt);
   const who = result.kind === "audio" ? (result.speaker ?? "Unknown speaker") : result.app;
   const button = el("button", { type: "button", class: "result", onclick: () => onOpen(result, button) }, [

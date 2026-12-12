@@ -48,6 +48,8 @@ extension SystemAudioInput {
     private func surveyOnce() async {
         let surveyedAt = clock()
         guard let current = lock.withLock({ filter == nil ? nil : session }) else { return }
+        ledger.surveys.begin()
+        defer { ledger.surveys.finish() }
         let next: SystemAudioFilter
         switch await surveyedFilter(surveyedAt: surveyedAt) {
         case .success(let (filter, note)):
@@ -60,6 +62,8 @@ extension SystemAudioInput {
                 silencedForPlayback = note.forPlayback
                 if filter != .hearingNothing {
                     silencedBy = note.forPlayback ? .surveyLoud : .silenced
+                } else if self.filter != .hearingNothing {
+                    silencedBy = note.forPlayback ? .surveyLoud : .silenced
                 }
                 return true
             }
@@ -69,6 +73,7 @@ extension SystemAudioInput {
             return
         }
         guard let previous = lock.withLock({ session == current ? filter : nil }) else { return }
+        ledger.surveys.phase("filter update")
         if next.leavesOutMore(than: previous) {
             await tighten(to: next, session: current)
             return
@@ -108,6 +113,7 @@ extension SystemAudioInput {
             guard session == current, filter == previous else { return false }
             guard next == .hearingNothing || !guardsUnsafe() else { return false }
             filter = next
+            markSilence()
             return true
         }
         guard applies else { return }
@@ -117,7 +123,10 @@ extension SystemAudioInput {
         } catch {
             Self.logFailure(error)
             lock.withLock {
-                if session == current, filter == next { filter = previous }
+                if session == current, filter == next {
+                    filter = previous
+                    markSilence()
+                }
             }
         }
     }
@@ -127,7 +136,10 @@ extension SystemAudioInput {
             try await source.update(filter: next)
             Self.log(next)
             lock.withLock {
-                if session == current { filter = next }
+                if session == current {
+                    filter = next
+                    markSilence()
+                }
             }
         } catch {
             Self.logFailure(error)
@@ -152,7 +164,9 @@ extension SystemAudioInput {
         surveyedAt: Date
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
         switch await deadline.run({ [self] in
+            ledger.surveys.phase("window list")
             let apps = try await source.listedApps()
+            ledger.surveys.phase("privacy check")
             return await filter(for: apps, surveyedAt: surveyedAt)
         }) {
         case .finished(let found): .success(found)
@@ -197,6 +211,7 @@ extension SystemAudioInput {
             silence.whilePlaying
             + running.filter { unlisted.contains($0.bundleID.lowercased()) }
             .map(PlaybackSilence.excludedWithNoWindow)
+        ledger.surveys.phase("sound processes")
         let (unmapped, loud) = checkPlayback(of: wanted, surveyedAt: surveyedAt)
         guard !wanted.isEmpty else {
             return (.leavingOut(excluded), SurveyNote(text: nil, details: silence.details))
@@ -217,6 +232,10 @@ extension SystemAudioInput {
             .leavingOut(excluded),
             SurveyNote(text: text, details: silence.details, guards: wanted)
         )
+    }
+
+    func markSilence() {
+        ledger.leavingOutEverything(because: filter == .hearingNothing ? silencedBy : nil)
     }
 
     static func log(_ filter: SystemAudioFilter) {

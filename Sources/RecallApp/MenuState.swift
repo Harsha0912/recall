@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 struct MenuState: Equatable {
     enum TickResult: Equatable {
@@ -15,6 +16,7 @@ struct MenuState: Equatable {
         case paused(until: Date?)
         case away
         case needsPermission
+        case upgrading(UpgradeProgress)
         case error(String)
     }
 
@@ -24,15 +26,22 @@ struct MenuState: Equatable {
     var lastTick: TickResult?
     var openFailure: String?
     var isDatabaseOpen = false
+    var upgrade: UpgradeProgress?
     var momentCount: Int?
     var today: TodaySummary?
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?
+    var searchHotKey: HotKeyCombo?
     var isServerEnabled = false
+    var menuBarItemShown: Bool?
+    var recordsPrivateWindows: Bool?
 
     var phase: Phase {
         if let openFailure {
             return .error(openFailure)
+        }
+        if let upgrade, !isDatabaseOpen {
+            return .upgrading(upgrade)
         }
         if control.paused {
             return .paused(until: pausedUntil)
@@ -56,6 +65,7 @@ struct MenuState: Equatable {
         case .paused(let until?): "Paused until \(Self.time(until))"
         case .away: "Paused while the screen is locked"
         case .needsPermission: "Needs Accessibility permission"
+        case .upgrading(let progress): progress.line
         case .error(let message): "Error: \(message)"
         }
     }
@@ -67,6 +77,7 @@ struct MenuState: Equatable {
         case .paused: (.paused, nil)
         case .away: (.paused, "screen locked")
         case .needsPermission: (.needsPermission, nil)
+        case .upgrading(let progress): (.starting, progress.line)
         case .error(let message): (.error, message)
         }
     }

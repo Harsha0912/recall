@@ -210,3 +210,34 @@ private final class Counter: @unchecked Sendable {
 
     var value: Int { lock.withLock { count } }
 }
+
+@Test func theSurveyLineShowsALongWaitAndASlowSurveyIsLoggedByPhase() {
+    let lines = Lines()
+    let ledger = FrameLedger(now: { lines.now }, write: { lines.write($0) })
+    ledger.surveys.begin()
+    ledger.surveys.finish()
+    ledger.surveyTook(.milliseconds(100))
+    lines.set(at(9.7))
+    ledger.surveys.begin()
+    ledger.surveys.phase("window list")
+    lines.set(at(9.8))
+    ledger.surveys.phase("reading windows")
+    lines.set(at(13.8))
+    ledger.surveys.finish()
+    lines.set(at(15))
+    ledger.surveys.begin(afterWaiting: false)
+    ledger.surveys.phase("filter update")
+    lines.set(at(21))
+
+    #expect(
+        lines.all == [
+            "visual filter survey: none started for 9.7 s",
+            "visual filter survey took 4.1 s (window list 0.1 s, reading windows 4.0 s)",
+        ]
+    )
+    #expect(
+        ledger.snapshot.lines.last
+            == "filter surveys: last took 0.1 s, longest 0.1 s, longest wait for one 9.7 s, "
+            + "one running for 6.0 s (filter update)"
+    )
+}

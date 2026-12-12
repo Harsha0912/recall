@@ -22,8 +22,10 @@ suffix="$3"
 }
 mkdir -p "$data_dir"
 data_dir="$(cd "$data_dir" && pwd -P)"
-if [[ "$data_dir" == "$(cd ~ && pwd -P)/Recall" ]]; then
-    echo "Refusing to run on ~/Recall. Pass a throwaway folder." >&2
+home="$(cd ~ && pwd -P)"
+if [[ "$data_dir" == "$home/Recall" || "$data_dir" == "$home/Library/Application Support/Recall" ]]
+then
+    echo "Refusing to run on Recall's own data folder. Pass a throwaway folder." >&2
     exit 2
 fi
 

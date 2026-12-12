@@ -13,6 +13,7 @@ public struct AudioRecorderOptions: Sendable {
         var rules = ChunkingRules.standard
         if keepsSilence {
             rules.silenceGate = nil
+            rules.gatesOnSpeech = false
         }
         return rules
     }

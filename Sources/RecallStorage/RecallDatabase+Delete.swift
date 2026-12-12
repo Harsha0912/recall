@@ -7,6 +7,8 @@ public struct DeletedRecords: Equatable, Sendable {
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
     public var purged: Bool
+    public var backups: [String] = []
+    public var backupErrors: [String] = []
 
     public init(
         moments: Int = 0,
@@ -26,6 +28,8 @@ public struct DeletedRecords: Equatable, Sendable {
 }
 
 extension RecallDatabase {
+    var directory: URL { purgeMarker.deletingLastPathComponent() }
+
     public func deleteRecords(from start: Date, to end: Date) throws -> DeletedRecords {
         var deleted = try inTransaction {
             var deleted = DeletedRecords()
@@ -42,6 +46,9 @@ extension RecallDatabase {
         if !deleted.purged {
             markPurgePending()
         }
+        let backups = DatabaseUpgrade.removeAllBackups(in: directory)
+        deleted.backups = backups.removed
+        deleted.backupErrors = backups.errors
         return deleted
     }
 }

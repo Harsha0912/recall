@@ -9,8 +9,12 @@ struct CaptureSurvey: Sendable {
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     var ownBundleID: String? = Bundle.main.bundleIdentifier
 
-    func take() async throws -> (SCShareableContent, CaptureFilterPlan) {
+    func take(
+        phase: (String) -> Void = { _ in }
+    ) async throws -> (SCShareableContent, CaptureFilterPlan) {
+        phase("window list")
         let content = try await SCShareableContent.everything()
+        phase("reading windows")
         return (content, plan(of: content))
     }
 
@@ -42,6 +46,7 @@ struct CaptureSurvey: Sendable {
     }
 
     func titledProcessIDs(apps: [ScreenApp]) -> Set<Int32> {
+        guard !exclusions.recordsPrivateWindows else { return [] }
         let leftOut = CaptureFilterPlan.leftOut(
             apps: apps,
             exclusions: exclusions,

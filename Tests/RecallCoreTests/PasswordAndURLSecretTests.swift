@@ -171,6 +171,10 @@ func masksSecretsInURLQueries(parameter: String) {
     ("curl -u admin:$'pass word' https://x", "curl -u [REDACTED:password] https://x"),
     ("curl -u admin:abc'def ghi' https://x", "curl -u [REDACTED:password] https://x"),
     (#"curl -u 'me':'pa ss'"wo rd" https://x"#, "curl -u [REDACTED:password] https://x"),
+    ("curl -u admin:'pass word", "curl -u [REDACTED:password]"),
+    (#"curl -u admin:"pass word"#, "curl -u [REDACTED:password]"),
+    ("curl -u 'admin':'pass word", "curl -u [REDACTED:password]"),
+    ("curl -u admin:$'password", "curl -u [REDACTED:password]"),
     ("curl https://x \\\n  -u admin:hunter2", "curl https://x \\\n  -u [REDACTED:password]"),
     ("mysqldump shop \\\r\n  -phunter2", "mysqldump shop \\\r\n  -p[REDACTED:password]"),
     ("mysql -u root -p\"correct horse\" shop", "mysql -u root -p[REDACTED:password] shop"),
@@ -242,4 +246,13 @@ func masksURLCredentialsWithEmptyUserOrOddPasswords(input: String, expected: Str
 ])
 func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
     #expect(!redactor.redactURL(url).contains("1111"))
+}
+
+@Test(arguments: [
+    "docker run -e DB_PASSWORD=Sup3rS3cret! -e ADMIN_PASSWORD=An0therS3cret -e "
+        + "REDIS_PASSWORD=Th1rdS3cretValue redis",
+    "password=" + String(repeating: "a ", count: 30) + "password=Th1rdS3cretValue",
+])
+func masksAPasswordThatStartsInsideAnEarlierPassword(line: String) {
+    #expect(!redactor.redact(line).contains("3cretValue"))
 }

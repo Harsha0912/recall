@@ -37,17 +37,33 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
 @Test func pausesBeforeTwentySecondsDoNotCut() {
     var chunker = makeChunker()
     let audio =
-        TestAudio.tone(seconds: 5) + TestAudio.silence(seconds: 3) + TestAudio.tone(seconds: 5)
+        TestAudio.tone(seconds: 5) + TestAudio.silence(seconds: 2.5) + TestAudio.tone(seconds: 5)
 
     let chunks = chunker.append(audio, startingAt: start)
 
     #expect(chunks.isEmpty)
-    #expect(abs((chunker.finish()?.duration ?? 0) - 13) < 0.05)
+    #expect(abs((chunker.finish()?.duration ?? 0) - 12.5) < 0.05)
+}
+
+@Test func aLongQuietEndsTheChunkAndThePreRollKeepsTheNextFirstWord() throws {
+    var chunker = makeChunker()
+    let word = TestAudio.tone(seconds: 5, frequency: 330)
+    let audio = TestAudio.tone(seconds: 5) + TestAudio.silence(seconds: 10) + word
+
+    var chunks = chunker.append(audio, startingAt: start)
+    chunks += [chunker.finish()].compactMap { $0 }
+
+    #expect(chunks.count == 2)
+    #expect(abs(chunks[0].duration - 8) < 0.05)
+    let second = try #require(chunks.last)
+    #expect(abs(second.startedAt.timeIntervalSince(start) - 14) < 0.001)
+    #expect(Array(second.samples.suffix(word.count)) == word)
+    #expect(second.samples.count == word.count + 16_000)
 }
 
 @Test func quietSpeechInsideAChunkIsKept() throws {
     var chunker = makeChunker()
-    let quiet = TestAudio.tone(seconds: 5, level: 0.004)
+    let quiet = TestAudio.tone(seconds: 2.5, level: 0.004)
     let audio = TestAudio.tone(seconds: 5) + quiet + TestAudio.tone(seconds: 5)
 
     _ = chunker.append(audio, startingAt: start)
@@ -71,7 +87,7 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
     #expect(chunker.finish() == nil)
 }
 
-@Test func oneShortSoundKeepsTheWholeChunk() throws {
+@Test func aShortWordAfterSilenceIsKeptWithItsPreRoll() throws {
     var chunker = makeChunker()
     let audio =
         TestAudio.silence(seconds: 14) + TestAudio.tone(seconds: 0.2, level: 0.05)
@@ -79,16 +95,61 @@ private func makeChunker(rules: ChunkingRules = .standard) -> AudioChunker {
 
     let chunks = chunker.append(audio, startingAt: start)
 
-    #expect(chunks.map { Int($0.duration.rounded()) } == [20])
+    let chunk = try #require(chunks.first)
+    #expect(chunks.count == 1)
+    #expect(abs(chunk.startedAt.timeIntervalSince(start) - 13) < 0.05)
+    #expect(abs(chunk.duration - 4.2) < 0.05)
     #expect(chunker.finish() == nil)
 }
 
-@Test func withoutTheGateSilenceIsKept() {
+@Test func silenceWritesNothingEvenWithoutTheLevelGate() {
     var rules = ChunkingRules.standard
     rules.silenceGate = nil
     var chunker = makeChunker(rules: rules)
 
+    let silent = chunker.append(TestAudio.silence(seconds: 600), startingAt: start)
+    let hum = chunker.append(
+        TestAudio.noise(seconds: 60, level: 0.002),
+        startingAt: start.addingTimeInterval(600)
+    )
+
+    #expect(silent.isEmpty)
+    #expect(hum.isEmpty)
+    #expect(!chunker.isHoldingAudio)
+    #expect(chunker.finish() == nil)
+}
+
+@Test func keepingSilenceRecordsEvenASilentRoom() {
+    var rules = ChunkingRules.standard
+    rules.silenceGate = nil
+    rules.gatesOnSpeech = false
+    var chunker = makeChunker(rules: rules)
+
     #expect(chunker.append(TestAudio.silence(seconds: 30), startingAt: start).count == 1)
+}
+
+@Test func aClickTooShortToBeSpeechIsNotKept() {
+    var chunker = makeChunker()
+    let audio =
+        TestAudio.silence(seconds: 10) + TestAudio.tone(seconds: 0.06)
+        + TestAudio.silence(seconds: 10)
+
+    #expect(chunker.append(audio, startingAt: start).isEmpty)
+    #expect(chunker.finish() == nil)
+}
+
+@Test func quietBeforeAGapIsNotGluedToTheSpeechAfterIt() throws {
+    var chunker = makeChunker()
+
+    var chunks = chunker.append(TestAudio.silence(seconds: 5), startingAt: start)
+    let later = start.addingTimeInterval(20)
+    chunks += chunker.append(TestAudio.tone(seconds: 5), startingAt: later)
+    chunks += [chunker.finish()].compactMap { $0 }
+
+    let chunk = try #require(chunks.first)
+    #expect(chunks.count == 1)
+    #expect(chunk.startedAt == later)
+    #expect(chunk.samples.count == 5 * 16_000)
 }
 
 @Test func finishReturnsTheOpenChunkAndDiscardDropsIt() {

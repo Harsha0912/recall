@@ -27,6 +27,7 @@ struct SystemAudioRig {
         outputWatch: (any AudioOutputWatch)? = nil,
         alsoRunning: [ListedApp] = [],
         ledger: AudioHoldLedger = AudioHoldLedger(write: { _ in }),
+        keepsSilence: Bool = true,
         isAway: @escaping @Sendable () -> Bool = { false }
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -67,7 +68,7 @@ struct SystemAudioRig {
             context: context,
             chunkHandler: handler,
             inputs: inputs,
-            options: AudioRecorderOptions(streams: streams),
+            options: AudioRecorderOptions(streams: streams, keepsSilence: keepsSilence),
             timing: .fast,
             workFolder: context.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
@@ -305,6 +306,54 @@ private let perSecond = AudioChunk.transcriptionSampleRate
     #expect(count(of: 0.3, in: chunks) == 2 * perSecond)
 }
 
+@Test func onTheSpeechGatedPathAllowedSpeechIsReleasedAfterTheSurvey() async throws {
+    let rig = try SystemAudioRig(keepsSilence: false)
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.push(TestAudio.syllables(seconds: 5), startingAt: rig.at(0))
+    #expect(rig.input.heldSeconds > 4.9)
+    await rig.survey(at: 5)
+    #expect(rig.input.heldSeconds == 0)
+
+    let chunks = await rig.finish()
+    #expect(!chunks.isEmpty)
+    #expect(chunks.first?.startedAt == rig.at(0))
+}
+
+@Test func onTheSpeechGatedPathPauseDropsHeldSpeech() async throws {
+    let rig = try SystemAudioRig(keepsSilence: false)
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.push(TestAudio.syllables(seconds: 2), startingAt: rig.at(0))
+    await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+    #expect(rig.input.heldSeconds == 0)
+    rig.clock.set(rig.at(3))
+    await rig.recorder.apply(callState())
+    rig.source.push(TestAudio.syllables(seconds: 2), startingAt: rig.at(3))
+    await rig.survey(at: 5)
+
+    let chunks = await rig.finish()
+    #expect(!chunks.isEmpty)
+    #expect(chunks.allSatisfy { $0.startedAt >= rig.at(3) })
+    #expect(chunks.reduce(0) { $0 + $1.samples.count } <= 2 * perSecond)
+}
+
+@Test func onTheSpeechGatedPathDeleteDropsHeldSpeech() async throws {
+    let rig = try SystemAudioRig(keepsSilence: false)
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.push(TestAudio.syllables(seconds: 2), startingAt: rig.at(0))
+    await rig.recorder.discardBuffered()
+    #expect(rig.input.heldSeconds == 0)
+    await rig.survey(at: 2)
+
+    let chunks = await rig.finish()
+    #expect(chunks.isEmpty)
+}
+
 private final class AwayFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var away = false
@@ -327,4 +376,35 @@ private final class AwayFlag: @unchecked Sendable {
 
     let chunks = await rig.finish()
     #expect(chunks.isEmpty)
+}
+
+@Test func onTheSpeechGatedPathSpeechThatLeaksWhileHearingNothingIsDropped() async throws {
+    let rig = try SystemAudioRig(keepsSilence: false)
+    rig.survey.set(AudioSilence(bundleIDs: [], everything: true, reason: "a test"))
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.push(TestAudio.syllables(seconds: 2), startingAt: rig.at(0))
+    await rig.survey(at: 2)
+    #expect(rig.input.heldSeconds == 0)
+    await rig.survey(at: 4)
+
+    let chunks = await rig.finish()
+    #expect(chunks.isEmpty)
+}
+
+@Test func onTheSpeechGatedPathAWindowInsideTheHoldDropsSpeechHeardAfterIt() async throws {
+    let rig = try SystemAudioRig(keepsSilence: false)
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.push(TestAudio.syllables(seconds: 1), startingAt: rig.at(0))
+    rig.clock.set(rig.at(1))
+    rig.windowEvents.fire()
+    rig.source.push(TestAudio.syllables(seconds: 3), startingAt: rig.at(1))
+    await rig.survey(at: 4)
+    #expect(rig.input.heldSeconds == 0)
+
+    let chunks = await rig.finish()
+    #expect(chunks.allSatisfy { $0.startedAt.addingTimeInterval($0.duration) <= rig.at(1.001) })
 }

@@ -23,7 +23,12 @@ while !FileManager.default.fileExists(atPath: goFile) {
 do {
     switch arguments[1] {
     case "open-database":
-        let database = try RecallDatabase.open(in: dataDirectory, keyStore: keyStore)
+        let busy = Int32(environment["RECALL_TEST_UPGRADE_BUSY_MS"] ?? "") ?? 5_000
+        let database = try RecallDatabase.open(
+            in: dataDirectory,
+            keyStore: keyStore,
+            upgrade: DatabaseUpgrade(busyMilliseconds: busy)
+        )
         try database.moments.insert(
             Moment(
                 timestamp: Date(),

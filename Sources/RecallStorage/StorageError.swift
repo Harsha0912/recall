@@ -11,6 +11,8 @@ public enum StorageError: Error, Equatable {
     case keyMissingForExistingDatabase(path: String)
     case keyNotSaved(name: String)
     case keyLockFailed(path: String, errno: Int32)
+    case databaseInUseDuringUpgrade(path: String)
+    case upgradeBackupFailed(path: String, reason: String)
 }
 
 extension StorageError: CustomStringConvertible {
@@ -40,6 +42,18 @@ extension StorageError: CustomStringConvertible {
             return "Recall saved a new \(name) in the Keychain but could not read it back."
         case .keyLockFailed(let path, let code):
             return "Could not lock \(path): \(String(cString: strerror(code)))."
+        case .databaseInUseDuringUpgrade(let path):
+            return """
+                This Recall needs to upgrade \(path), and another process still has it open, \
+                most likely an older Recall.app or a recall command. Quit Recall and any recall \
+                command, then start this one again. Nothing was changed.
+                """
+        case .upgradeBackupFailed(let path, let reason):
+            return """
+                This Recall needs to upgrade its database and copies it to \(path) first. \
+                The copy failed: \(reason). Nothing was changed. Free some disk space and \
+                start Recall again.
+                """
         }
     }
 }

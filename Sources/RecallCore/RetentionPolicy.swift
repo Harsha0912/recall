@@ -2,18 +2,32 @@ public struct RetentionPolicy: Equatable, Sendable {
     public var videoDays: Int
     public var audioDays: Int
     public var textDays: Int?
+    public var budgetBytes: Int64?
+    public var deletesOldTextWhenFull: Bool
 
-    public init(videoDays: Int, audioDays: Int, textDays: Int? = nil) {
+    public init(
+        videoDays: Int,
+        audioDays: Int,
+        textDays: Int? = nil,
+        budgetBytes: Int64? = nil,
+        deletesOldTextWhenFull: Bool = false
+    ) {
         self.videoDays = videoDays
         self.audioDays = audioDays
         self.textDays = textDays
+        self.budgetBytes = budgetBytes
+        self.deletesOldTextWhenFull = deletesOldTextWhenFull
     }
 
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> RetentionPolicy {
         let defaults = TierDefaults.forTier(config.transcriptionTier.resolved(for: hardware))
         return RetentionPolicy(
             videoDays: config.visualRecord.retentionDays ?? defaults.videoRetentionDays,
-            audioDays: config.audio.retentionDays ?? defaults.audioRetentionDays
+            audioDays: config.audio.retentionDays ?? defaults.audioRetentionDays,
+            budgetBytes: Int64(
+                (config.storage.budgetGB ?? defaults.storageBudgetGB) * 1_000_000_000
+            ),
+            deletesOldTextWhenFull: config.storage.deleteOldTextWhenFull ?? false
         )
     }
 }

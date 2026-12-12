@@ -105,6 +105,7 @@ extension SystemAudioInput {
             : "silenced: "
                 + Array(Set(guards.filter { !history.isMapped($0) }.map(unmappedLine))).sorted()
                 .joined(separator: "; ")
+        markSilence()
         return wasSilent ? nil : session
     }
 

@@ -2,7 +2,7 @@ import Foundation
 import RecallKit
 
 enum AppStatusLines {
-    static func lines(in directory: URL) -> [String] {
+    static func lines(in directory: URL, configuredPrivateWindows: Bool? = nil) -> [String] {
         let status: AppStatus?
         do {
             status = try AppStatusFile.read(in: directory)
@@ -29,6 +29,15 @@ enum AppStatusLines {
             parts.append(message)
         }
         var lines = ["Recall app:    " + parts.joined(separator: ", ")]
+        if status.menuBarItemShown == false {
+            lines.append("  " + MenuBarHint.statusLine)
+        }
+        if let line = PrivateWindowsLine.mismatch(
+            configured: configuredPrivateWindows,
+            running: status.recordsPrivateWindows
+        ) {
+            lines.append("  " + line)
+        }
         lines.append("  Permissions: " + permissions(of: status))
         for source in status.sources ?? [] {
             lines.append("  \(source)")

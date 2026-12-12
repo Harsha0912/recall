@@ -39,7 +39,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             included[app.processID] = app
             if app.isBrowser {
                 plan.browserProcessIDs.insert(app.processID)
-            } else if titleReads.trusted {
+            } else if titleReads.trusted, !exclusions.recordsPrivateWindows {
                 plan.titleCheckedProcessIDs.insert(app.processID)
             }
         }
@@ -96,6 +96,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         {
             return .leftOut(nil)
         }
+        guard !exclusions.recordsPrivateWindows else { return .cleared }
         if titleReads.isPrivate(window, exclusions: exclusions) {
             return .leftOut(.privateWindow(app: app.displayName))
         }

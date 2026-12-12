@@ -4,13 +4,16 @@ public struct MCPServer: Sendable {
     static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     let tools: MCPTools
+    let activity: MCPActivity?
 
-    public init(queries: RecallQueries) {
+    public init(queries: RecallQueries, activity: MCPActivity? = nil) {
         tools = MCPTools(queries: queries, dataFolder: "")
+        self.activity = activity
     }
 
-    public init(nothingRecordedIn folder: URL) {
+    public init(nothingRecordedIn folder: URL, activity: MCPActivity? = nil) {
         tools = MCPTools(queries: nil, dataFolder: folder.path)
+        self.activity = activity
     }
 
     public func handle(_ message: Data) async -> Data? {
@@ -33,6 +36,7 @@ public struct MCPServer: Sendable {
     {
         switch method {
         case "initialize":
+            activity?.connected(client: params["clientInfo"]?.objectValue?["name"]?.stringValue)
             return .success(id: id, result: initializeResult(params))
         case "ping":
             return .success(id: id, result: .object([:]))
@@ -40,6 +44,10 @@ public struct MCPServer: Sendable {
             return .success(id: id, result: .object(["tools": .array(MCPTools.definitions)]))
         case "tools/call":
             return await callTool(id: id, params: params)
+        case "prompts/list":
+            return .success(id: id, result: .object(["prompts": .array(MCPTools.prompts)]))
+        case "prompts/get":
+            return getPrompt(id: id, params: params)
         default:
             return .failure(id: id, code: -32_601, message: "Unknown method \(method).")
         }
@@ -50,7 +58,7 @@ public struct MCPServer: Sendable {
         let version = Self.protocolVersions.contains(asked) ? asked : Self.protocolVersions[0]
         return .object([
             "protocolVersion": .string(version),
-            "capabilities": .object(["tools": .object([:])]),
+            "capabilities": .object(["tools": .object([:]), "prompts": .object([:])]),
             "serverInfo": .object(["name": .string("recall"), "version": .string(serverVersion)]),
             "instructions": .string(Self.instructions(timeZone: .current)),
         ])
@@ -61,8 +69,9 @@ public struct MCPServer: Sendable {
         Recall is a private record of what the user saw on screen and heard on this Mac: \
         apps, windows, web pages and speech. Use it when the user mentions something they \
         saw, read, searched for or talked about earlier, or asks what they were working on, \
-        instead of asking them to paste it. Start with a narrow search or a short time range \
-        and widen only if needed. Times in answers are ISO 8601 in UTC; the user's time \
+        instead of asking them to paste it. Call get_current_context first to see what the \
+        user is doing now. Then start with a narrow search or a short time range and widen \
+        only if needed. Times in answers are ISO 8601 in UTC; the user's time \
         zone is \(timeZone.identifier). A date like 2026-11-28, today or yesterday starts \
         at midnight in \(timeZone.identifier). Snippets mark matching words with **.
         """
@@ -73,7 +82,22 @@ public struct MCPServer: Sendable {
             return .failure(id: id, code: -32_602, message: "Unknown tool.")
         }
         let arguments = params["arguments"]?.objectValue ?? [:]
+        activity?.calledTool()
         return .success(id: id, result: await tools.call(name, arguments: arguments))
+    }
+
+    private func getPrompt(id: JSONValue, params: [String: JSONValue]) -> JSONRPCReply {
+        guard params["name"]?.stringValue == "standup" else {
+            return .failure(id: id, code: -32_602, message: "Unknown prompt.")
+        }
+        let arguments = params["arguments"]?.objectValue ?? [:]
+        do {
+            return .success(id: id, result: try tools.standup(arguments: arguments, now: Date()))
+        } catch let error as APIError {
+            return .failure(id: id, code: -32_602, message: error.message)
+        } catch {
+            return .failure(id: id, code: -32_603, message: "\(error)")
+        }
     }
 
     private var serverVersion: String { RecallServer.version }

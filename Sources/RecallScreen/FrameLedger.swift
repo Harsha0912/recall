@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import RecallCore
 
 public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
     case filterChanging = "filter changing"
@@ -25,6 +26,7 @@ public struct FrameTally: Equatable, Sendable {
     public var drops: [FrameDrop: Int] = [:]
     public var lastSurvey: Duration?
     public var longestSurvey: Duration?
+    public var surveys = SurveyTimes()
 
     public init() {}
 
@@ -42,10 +44,17 @@ public struct FrameTally: Equatable, Sendable {
         let dropped = Self.dropList(drops)
         frames += dropped.isEmpty ? ", none dropped" : ", dropped \(dropped)"
         guard let lastSurvey, let longestSurvey else { return [frames] }
-        return [
-            frames,
-            "filter surveys: last took \(Self.seconds(lastSurvey)), longest \(Self.seconds(longestSurvey))",
-        ]
+        var line =
+            "filter surveys: last took \(Self.seconds(lastSurvey)), "
+            + "longest \(Self.seconds(longestSurvey))"
+        if let wait = surveys.longestWait {
+            line += ", longest wait for one \(Self.seconds(wait))"
+        }
+        if let running = surveys.runningFor, running >= SurveyWatch.slow {
+            let phase = surveys.runningPhase.map { " (\($0))" } ?? ""
+            line += ", one running for \(Self.seconds(running))\(phase)"
+        }
+        return [frames, line]
     }
 
     static func seconds(_ duration: Duration) -> String {
@@ -67,6 +76,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     private var watchedSince: ContinuousClock.Instant?
     private var lastFrame: ContinuousClock.Instant?
     private let now: @Sendable () -> ContinuousClock.Instant
+    public let surveys: SurveyWatch
     private let write: @Sendable (String) -> Void
 
     public init(
@@ -75,6 +85,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     ) {
         self.now = now
         self.write = write
+        surveys = SurveyWatch(name: "visual filter", now: now, write: write)
     }
 
     public static func == (lhs: FrameLedger, rhs: FrameLedger) -> Bool {
@@ -87,7 +98,11 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
         )
     }
 
-    public var snapshot: FrameTally { lock.withLock { tally } }
+    public var snapshot: FrameTally {
+        var found = lock.withLock { tally }
+        found.surveys = surveys.snapshot
+        return found
+    }
 
     func received() {
         let time = now()

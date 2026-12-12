@@ -25,6 +25,7 @@ public actor AudioRecorder: CaptureSource {
         silencedApps: SilencedApps? = nil,
         windowEvents: (any WindowEventWatch)? = nil,
         watchesSleep: Bool = true,
+        speechCheck: (any SpeechCheck)? = nil,
         isAway: @escaping @Sendable () -> Bool = { false }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
@@ -42,6 +43,7 @@ public actor AudioRecorder: CaptureSource {
             ],
             options: options,
             watchesSleep: watchesSleep,
+            speechCheck: speechCheck,
             isAway: isAway
         )
     }
@@ -54,6 +56,7 @@ public actor AudioRecorder: CaptureSource {
         timing: RetryTiming = .standard,
         workFolder: URL? = nil,
         watchesSleep: Bool = true,
+        speechCheck: (any SpeechCheck)? = nil,
         isAway: @escaping @Sendable () -> Bool = { false }
     ) {
         let saver = AudioSegmentSaver(
@@ -72,6 +75,7 @@ public actor AudioRecorder: CaptureSource {
                 saver: saver,
                 chunker: AudioChunker(stream: stream, rules: options.rules),
                 timing: timing,
+                speechCheck: speechCheck,
                 isAway: isAway
             )
         }
@@ -137,12 +141,17 @@ public actor AudioRecorder: CaptureSource {
     public func statusLine() async -> String {
         var parts: [String] = []
         var saved = 0
+        var skipped = 0
         for recorder in recorders {
             let status = started && asleep ? "off (Mac asleep)" : await recorder.status()
             parts.append("\(recorder.stream.rawValue) \(status)")
             saved += await recorder.savedCount
+            skipped += await recorder.skippedWithoutSpeech
         }
         parts.append(saved == 1 ? "1 clip saved" : "\(saved) clips saved")
+        if skipped > 0 {
+            parts.append("\(skipped) without speech not saved")
+        }
         return parts.joined(separator: ", ")
     }
 

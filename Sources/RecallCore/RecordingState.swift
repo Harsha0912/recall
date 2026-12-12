@@ -9,6 +9,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var visualRecordEnabled: Bool
     public var discardBuffersRequestedAt: Date?
     public var simulation: SimulationRequest?
+    public var request: AppRequest?
     public var isAway = false
     public var screenAway = false
 
@@ -40,6 +41,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
         )
         pausedUntil = try container.decodeIfPresent(Date.self, forKey: .pausedUntil)
         simulation = try container.decodeIfPresent(SimulationRequest.self, forKey: .simulation)
+        request = try container.decodeIfPresent(AppRequest.self, forKey: .request)
     }
 
     public static let unreadable = RecordingState(paused: true)
@@ -59,6 +61,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
-        case simulation
+        case simulation, request
     }
 }

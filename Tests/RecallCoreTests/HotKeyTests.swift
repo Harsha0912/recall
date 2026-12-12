@@ -24,6 +24,7 @@ import Testing
     let defaults = HotKeySettings()
     #expect(defaults.pauseCombo?.text == "ctrl+opt+cmd+R")
     #expect(defaults.callModeCombo?.text == "ctrl+opt+cmd+C")
+    #expect(defaults.searchCombo?.text == "ctrl+opt+cmd+F")
     let off = HotKeySettings(pause: "", callMode: "ctrl+shift+K")
     #expect(off.pauseCombo == nil)
     #expect(off.callModeCombo?.symbols == "⌃⇧K")
@@ -39,7 +40,7 @@ import Testing
     #expect(
         throws: UserSettingsError.unknownKeys(
             ["hotKeys.paused"],
-            allowed: ["hotKeys.pause", "hotKeys.callMode"]
+            allowed: ["hotKeys.pause", "hotKeys.callMode", "hotKeys.search"]
         )
     ) {
         try UserSettings.decode(from: misspelled)
@@ -55,5 +56,12 @@ import Testing
         throws: UserSettingsError.invalidHotKey(key: "hotKeys.callMode", value: "ctrl+opt+cmd+C")
     ) {
         try UserSettings.decode(from: same).applied(to: RecallConfig())
+    }
+
+    let searchClash = Data(#"{"hotKeys": {"search": "ctrl+opt+cmd+R"}}"#.utf8)
+    #expect(
+        throws: UserSettingsError.invalidHotKey(key: "hotKeys.search", value: "ctrl+opt+cmd+R")
+    ) {
+        try UserSettings.decode(from: searchClash).applied(to: RecallConfig())
     }
 }

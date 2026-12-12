@@ -20,7 +20,11 @@ public enum ScreenPrivacy {
         if isBrowser ?? BrowserDetection.isListed(bundleID: bundleID), url == nil {
             return .browserURLUnavailable
         }
-        return isAlwaysPrivate(bundleID: bundleID) ? .privateWindow : nil
+        return isAlwaysPrivate(bundleID: bundleID, exclusions: exclusions) ? .privateWindow : nil
+    }
+
+    public static func isAlwaysPrivate(bundleID: String, exclusions: ExclusionList) -> Bool {
+        !exclusions.recordsPrivateWindows && isAlwaysPrivate(bundleID: bundleID)
     }
 
     public static let alwaysPrivateBundleIDs: Set<String> = [

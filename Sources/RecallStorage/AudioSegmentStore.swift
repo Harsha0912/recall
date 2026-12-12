@@ -50,6 +50,21 @@ public final class AudioSegmentStore: @unchecked Sendable {
         }
     }
 
+    public func transcribedSegments(endedBy end: Date) throws -> [AudioSegment] {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT \(Self.columns) FROM audio_segments AS a
+                WHERE a.ended_at <= ?
+                  AND EXISTS (SELECT 1 FROM transcript_segments AS t WHERE t.audio_segment_id = a.id)
+                ORDER BY a.started_at, a.id
+                """
+            )
+            try statement.bind(end, at: 1)
+            return try Self.rows(from: statement)
+        }
+    }
+
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> [AudioSegment] {
         try database.locked {

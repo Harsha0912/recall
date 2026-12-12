@@ -8,19 +8,24 @@ final class OnboardingModel {
     private(set) var steps: [OnboardingStep]
     private(set) var startsAtLogin: Bool
     private(set) var loginItemMessage: String?
+    private(set) var menuBarIconHidden = false
 
     @ObservationIgnored private let check: () -> PermissionReport
     @ObservationIgnored private let ask: (Permission) async -> Void
     @ObservationIgnored private let openSettings: (URL) -> Void
     @ObservationIgnored private let loginItem: LoginItem
     @ObservationIgnored private var polling: Task<Void, Never>?
+    @ObservationIgnored private let menuBarItemShown: () -> Bool?
 
     init(
         loginItem: LoginItem = .system,
         check: @escaping () -> PermissionReport = { Permissions.current() },
         ask: @escaping (Permission) async -> Void = { await Permissions.request($0) },
-        openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }
+        openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+        menuBarItemShown: @escaping () -> Bool? = { nil }
     ) {
+        self.menuBarItemShown = menuBarItemShown
+        self.menuBarIconHidden = menuBarItemShown() == false
         self.check = check
         self.ask = ask
         self.openSettings = openSettings
@@ -35,6 +40,10 @@ final class OnboardingModel {
 
     func refresh() {
         steps = OnboardingStep.steps(for: check())
+        let hidden = menuBarItemShown() == false
+        if hidden != menuBarIconHidden {
+            menuBarIconHidden = hidden
+        }
     }
 
     func startPolling() {

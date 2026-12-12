@@ -1,7 +1,8 @@
 import RecallCore
+import RecallKit
 
 enum MenuModel {
-    static let deleteChoices = [5, 15, 60]
+    static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
     static let pauseChoices = [(15, "15 minutes"), (60, "1 hour")]
 
     static func entries(for state: MenuState) -> [MenuEntry] {
@@ -11,7 +12,8 @@ enum MenuModel {
                 MenuButton(
                     title: "Open search…",
                     action: .openSearchPage,
-                    isEnabled: state.isDatabaseOpen
+                    isEnabled: state.isDatabaseOpen,
+                    shortcut: state.searchHotKey
                 )
             )
         )
@@ -49,6 +51,11 @@ enum MenuModel {
             entries.append(.info(today.line))
         } else if let count = state.momentCount {
             entries.append(.info("\(count) moments saved"))
+        }
+        if let records = state.recordsPrivateWindows {
+            entries.append(
+                .info(records ? "Private windows: recorded" : "Private windows: left out")
+            )
         }
         if state.openFailure != nil {
             entries.append(button("Retry", .retry))
@@ -117,7 +124,7 @@ enum MenuModel {
         deleteChoices.map { minutes in
             .button(
                 MenuButton(
-                    title: "Last \(minutes) minutes…",
+                    title: "Last \(RecentDuration.phrase(minutes: minutes))…",
                     action: .deleteLast(minutes: minutes),
                     isEnabled: state.isDatabaseOpen
                 )

@@ -21,11 +21,12 @@ struct ResultLists {
     }
 
     func fused(limit: Int) -> [SearchItem] {
-        RankFusion.fuse(lists).prefix(limit).compactMap { entry in
+        let ranked = RankFusion.fuse(lists).compactMap { entry -> SearchItem? in
             guard var item = items[entry.key] else { return nil }
             item.score = entry.score
             return item
         }
+        return Array(Diversify.apply(ranked).prefix(limit))
     }
 
     private static func key(for source: SearchItem.Source) -> String {

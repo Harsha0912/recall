@@ -44,12 +44,34 @@ public struct LumaThumbnail: Equatable, Sendable {
     }
 
     public func changedFraction(comparedTo other: LumaThumbnail, level: Int) -> Double {
-        var changed = 0
-        for index in pixels.indices
-        where abs(Int(pixels[index]) - Int(other.pixels[index])) > level {
-            changed += 1
+        if sameBytes(as: other) {
+            return 0
+        }
+        let changed = pixels.withUnsafeBufferPointer { mine in
+            other.pixels.withUnsafeBufferPointer { theirs in
+                var count = 0
+                for index in 0..<min(mine.count, theirs.count) {
+                    let difference = Int(mine[index]) - Int(theirs[index])
+                    if difference > level || difference < -level {
+                        count += 1
+                    }
+                }
+                return count
+            }
         }
         return Double(changed) / Double(pixels.count)
+    }
+
+    private func sameBytes(as other: LumaThumbnail) -> Bool {
+        guard pixels.count == other.pixels.count else { return false }
+        return pixels.withUnsafeBytes { mine in
+            other.pixels.withUnsafeBytes { theirs in
+                guard let left = mine.baseAddress, let right = theirs.baseAddress else {
+                    return true
+                }
+                return memcmp(left, right, mine.count) == 0
+            }
+        }
     }
 }
 

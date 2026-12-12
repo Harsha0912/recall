@@ -26,6 +26,8 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var lifecycle: LifecycleStatus?
     public var loginItem: LoginItemStatus?
     public var appPath: String?
+    public var menuBarItemShown: Bool?
+    public var recordsPrivateWindows: Bool?
 
     public init(
         pid: Int32,
@@ -44,7 +46,9 @@ public struct AppStatus: Codable, Equatable, Sendable {
         buffersDiscardedAt: Date? = nil,
         lifecycle: LifecycleStatus? = nil,
         loginItem: LoginItemStatus? = nil,
-        appPath: String? = nil
+        appPath: String? = nil,
+        menuBarItemShown: Bool? = nil,
+        recordsPrivateWindows: Bool? = nil
     ) {
         self.pid = pid
         self.version = version
@@ -63,6 +67,8 @@ public struct AppStatus: Codable, Equatable, Sendable {
         self.lifecycle = lifecycle
         self.loginItem = loginItem
         self.appPath = appPath
+        self.menuBarItemShown = menuBarItemShown
+        self.recordsPrivateWindows = recordsPrivateWindows
     }
 
     public static let heartbeat: TimeInterval = 30
@@ -87,29 +93,35 @@ public enum AppStatusFile {
     }
 
     public static func write(_ status: AppStatus, in dataDirectory: URL) throws {
+        try writeJSON(status, to: url(in: dataDirectory))
+    }
+
+    public static func read(in dataDirectory: URL) throws -> AppStatus? {
+        try readJSON(AppStatus.self, from: url(in: dataDirectory))
+    }
+
+    static func writeJSON(_ value: some Encodable, to fileURL: URL) throws {
         try FileManager.default.createDirectory(
-            at: dataDirectory,
+            at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let fileURL = url(in: dataDirectory)
-        try encoder.encode(status).write(to: fileURL, options: .atomic)
+        try encoder.encode(value).write(to: fileURL, options: .atomic)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o600],
             ofItemAtPath: fileURL.path
         )
     }
 
-    public static func read(in dataDirectory: URL) throws -> AppStatus? {
-        let fileURL = url(in: dataDirectory)
+    static func readJSON<T: Decodable>(_ type: T.Type, from fileURL: URL) throws -> T? {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return nil
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(AppStatus.self, from: Data(contentsOf: fileURL))
+        return try decoder.decode(type, from: Data(contentsOf: fileURL))
     }
 }

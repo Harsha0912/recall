@@ -246,3 +246,14 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
     #expect(try store.search("pineapple").count == 1)
     #expect(try store.search("visible").first?.moment == moment)
 }
+
+@Test func newestMomentsComeNewestFirstAndStopAtTheStart() throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment("old", app: "Mail", at: 1_000))
+    try store.insert(makeMoment("middle", app: "Notes", at: 2_000))
+    try store.insert(makeMoment("new", app: "Safari", at: 3_000))
+
+    let newest = try store.newestMoments(since: Date(timeIntervalSince1970: 1_500), limit: 5)
+
+    #expect(newest.map(\.appName) == ["Safari", "Notes"])
+}

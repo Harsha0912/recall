@@ -1,0 +1,203 @@
+import Foundation
+import RecallCore
+import RecallStorage
+import Testing
+
+@testable import RecallAudio
+
+private actor FakeSpeechCheck: SpeechCheck {
+    private let answer: SpeechVerdict
+    private let holds: Bool
+    private let heldQuestion: Int
+    private var waiting: CheckedContinuation<Void, Never>?
+    private(set) var asked = 0
+    private(set) var answered = 0
+
+    init(_ answer: SpeechVerdict, holds: Bool = false, onQuestion heldQuestion: Int = 1) {
+        self.answer = answer
+        self.holds = holds
+        self.heldQuestion = heldQuestion
+    }
+
+    func verdict(on samples: [Float]) async -> SpeechVerdict {
+        asked += 1
+        if holds, asked == heldQuestion {
+            await withCheckedContinuation { waiting = $0 }
+        }
+        answered += 1
+        return answer
+    }
+
+    var isWaiting: Bool { waiting != nil }
+
+    func release() {
+        waiting?.resume()
+        waiting = nil
+    }
+}
+
+private struct SpeechRig {
+    let context: CaptureContext
+    let mic = FakeAudioInput()
+    let handler = CollectingHandler()
+    let recorder: AudioRecorder
+
+    init(check: FakeSpeechCheck) throws {
+        context = try makeTestContext()
+        recorder = AudioRecorder(
+            context: context,
+            chunkHandler: handler,
+            inputs: [.mic: mic, .system: FakeAudioInput()],
+            options: AudioRecorderOptions(),
+            timing: .fast,
+            workFolder: context.dataDirectory.appendingPathComponent("work"),
+            watchesSleep: false,
+            speechCheck: check
+        )
+    }
+
+    var segments: [AudioSegment] {
+        (try? context.database.audioSegments.segments(from: .distantPast, to: .distantFuture))
+            ?? []
+    }
+
+    var mediaFiles: [String] {
+        let root = MediaFolder(dataDirectory: context.dataDirectory).root
+        return FileManager.default.enumerator(atPath: root.path)?
+            .compactMap { $0 as? String }
+            .filter { $0.hasSuffix(".enc") } ?? []
+    }
+}
+
+@Test func soundWithoutSpeechIsNeitherSavedNorTranscribed() async throws {
+    let check = FakeSpeechCheck(.noSpeech)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+
+    rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
+
+    #expect(await eventually { await check.answered == 1 })
+    await rig.recorder.stop()
+    #expect(rig.segments.isEmpty)
+    #expect(rig.handler.chunks.isEmpty)
+    #expect(rig.mediaFiles.isEmpty)
+    #expect(await rig.recorder.statusLine().contains("without speech not saved"))
+}
+
+@Test func anUnsureSpeechCheckKeepsTheAudio() async throws {
+    let check = FakeSpeechCheck(.unknown)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+
+    rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
+
+    #expect(await eventually { rig.handler.chunks.count == 1 })
+    #expect(rig.segments.count == 1)
+    await rig.recorder.stop()
+}
+
+@Test func audioDiscardedWhileTheSpeechCheckRunsIsNotSaved() async throws {
+    let check = FakeSpeechCheck(.speech, holds: true)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date().addingTimeInterval(-32))
+    #expect(await eventually { await check.isWaiting })
+
+    await rig.recorder.discardBuffered()
+    await check.release()
+
+    #expect(await eventually { await check.answered == 1 })
+    await rig.recorder.stop()
+    #expect(rig.segments.isEmpty)
+    #expect(rig.mediaFiles.isEmpty)
+}
+
+@Test func tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck() async throws {
+    let check = FakeSpeechCheck(.speech)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    let start = Date()
+
+    rig.mic.push(TestAudio.silence(seconds: 300), startingAt: start)
+    rig.mic.push(TestAudio.noise(seconds: 300, level: 0.002), startingAt: start + 300)
+    rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: start + 600)
+
+    #expect(await eventually { rig.handler.chunks.count == 1 })
+    await rig.recorder.stop()
+    #expect(await check.asked == rig.segments.count)
+    #expect(rig.handler.chunks.allSatisfy { $0.startedAt >= start + 598.9 })
+}
+
+@Test func aPauseAndResumeWhileTheSpeechCheckRunsDropsEveryChunkFromBeforeThePause()
+    async throws
+{
+    let check = FakeSpeechCheck(.speech, holds: true)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    rig.mic.push(TestAudio.syllables(seconds: 65), startingAt: Date().addingTimeInterval(-66))
+    #expect(await eventually { await check.isWaiting })
+
+    await rig.recorder.apply(RecordingState(paused: true))
+    await rig.recorder.apply(RecordingState())
+    await check.release()
+
+    #expect(await eventually { await check.answered == 1 })
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(await check.asked == 1)
+    #expect(rig.segments.isEmpty)
+    await rig.recorder.stop()
+    #expect(rig.segments.isEmpty)
+    #expect(rig.mediaFiles.isEmpty)
+    #expect(rig.handler.chunks.isEmpty)
+}
+
+@Test func aPauseAndResumeWhileALockIsSavingTheLastChunkDropsThatChunk() async throws {
+    let check = FakeSpeechCheck(.speech, holds: true)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    rig.mic.push(TestAudio.syllables(seconds: 10), startingAt: Date().addingTimeInterval(-11))
+    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+
+    var away = RecordingState()
+    away.isAway = true
+    let locking = Task { [away] in await rig.recorder.apply(away) }
+    #expect(await eventually { await check.isWaiting })
+    await rig.recorder.apply(RecordingState(paused: true))
+    let resuming = Task { await rig.recorder.apply(RecordingState()) }
+    try await Task.sleep(for: .milliseconds(100))
+    await check.release()
+    await locking.value
+    await resuming.value
+
+    #expect(await check.answered == 1)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(rig.segments.isEmpty)
+    await rig.recorder.stop()
+    #expect(rig.segments.isEmpty)
+    #expect(rig.mediaFiles.isEmpty)
+    #expect(rig.handler.chunks.isEmpty)
+}
+
+@Test func aPauseBetweenTwoChunksOfOnePieceKeepsOnlyWhatWasSavedBeforeIt() async throws {
+    let check = FakeSpeechCheck(.speech, holds: true, onQuestion: 2)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    rig.mic.pushInOnePiece(
+        TestAudio.syllables(seconds: 95),
+        startingAt: Date().addingTimeInterval(-96)
+    )
+    #expect(await eventually { await check.isWaiting })
+    #expect(await eventually { rig.handler.chunks.count == 1 })
+    #expect(rig.segments.count == 1)
+
+    await rig.recorder.apply(RecordingState(paused: true))
+    await check.release()
+
+    #expect(await eventually { await check.answered == 2 })
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(await check.asked == 2)
+    #expect(rig.segments.count == 1)
+    #expect(rig.handler.chunks.count == 1)
+    await rig.recorder.stop()
+    #expect(rig.segments.count == 1)
+}

@@ -35,8 +35,23 @@ public struct AudioSettings: Equatable, Codable, Sendable {
     }
 }
 
+public struct StorageSettings: Equatable, Codable, Sendable {
+    public var budgetGB: Double?
+    public var deleteOldTextWhenFull: Bool?
+
+    public init(budgetGB: Double? = nil, deleteOldTextWhenFull: Bool? = nil) {
+        self.budgetGB = budgetGB
+        self.deleteOldTextWhenFull = deleteOldTextWhenFull
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case budgetGB, deleteOldTextWhenFull
+    }
+}
+
 public enum SettingLimits {
     public static let resolutionScale: ClosedRange<Double> = 0.1...1.0
     public static let maxFramesPerSecond: ClosedRange<Double> = 0.1...5.0
     public static let retentionDays: ClosedRange<Int> = 1...3_650
+    public static let storageBudgetGB: ClosedRange<Double> = 1...100_000
 }

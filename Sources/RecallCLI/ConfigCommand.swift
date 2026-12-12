@@ -48,6 +48,7 @@ struct ConfigCommand: ParsableCommand {
             for host in config.exclusions.hosts {
                 print("  \(host)")
             }
+            print(config.exclusions.privateWindowsLine)
             print("Private window title words:")
             for marker in config.exclusions.privateWindowMarkers {
                 print("  \(marker)")

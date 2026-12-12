@@ -60,7 +60,7 @@ extension RedactionRule {
     public static let awsAccessKey = RedactionRule(
         name: "AWS access key",
         label: "api-key",
-        regex: #"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"#
+        regex: #"\b(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_])"#
     )
 
     public static let googleAPIKey = RedactionRule(
@@ -115,7 +115,7 @@ extension RedactionRule {
     public static let npmToken = RedactionRule(
         name: "npm access token",
         label: "api-key",
-        regex: #"\bnpm_[A-Za-z0-9]{36}\b"#
+        regex: #"\bnpm_[A-Za-z0-9]{36}(?![A-Za-z0-9_])"#
     )
 
     public static let bearerToken = RedactionRule(

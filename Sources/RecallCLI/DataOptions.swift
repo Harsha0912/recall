@@ -5,7 +5,9 @@ import RecallKit
 struct DataOptions: ParsableArguments {
     @Option(
         help: ArgumentHelp(
-            "Folder that holds the database. Defaults to RECALL_DATA_DIR, then ~/Recall.",
+            "Folder that holds the database. Defaults to RECALL_DATA_DIR, then "
+                + "~/Library/Application Support/Recall, or ~/Recall if it already holds "
+                + "a history.",
             valueName: "path"
         )
     )

@@ -62,12 +62,20 @@ public struct SearchItem: Equatable, Sendable {
     public var snippet: String
     public var score: Double
     public var foundBy: Set<SearchMode>
+    public var similar: Int
 
-    public init(source: Source, snippet: String, score: Double, foundBy: Set<SearchMode>) {
+    public init(
+        source: Source,
+        snippet: String,
+        score: Double,
+        foundBy: Set<SearchMode>,
+        similar: Int = 0
+    ) {
         self.source = source
         self.snippet = snippet
         self.score = score
         self.foundBy = foundBy
+        self.similar = similar
     }
 
     public var time: Date {

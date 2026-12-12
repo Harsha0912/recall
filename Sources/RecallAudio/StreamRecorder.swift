@@ -13,12 +13,15 @@ actor StreamRecorder {
     private let input: any AudioInput
     private let saver: AudioSegmentSaver
     private let timing: RetryTiming
+    private let speechCheck: (any SpeechCheck)?
     private let isAway: @Sendable () -> Bool
     private var chunker: AudioChunker
     private var queue: ChunkQueue?
 
     private(set) var phase = Phase.off
     private(set) var savedCount = 0
+    private(set) var skippedWithoutSpeech = 0
+    private var discards = 0
     private var lastSaveError: String?
     private var wanted = false
     private var running = false
@@ -38,6 +41,7 @@ actor StreamRecorder {
         saver: AudioSegmentSaver,
         chunker: AudioChunker,
         timing: RetryTiming,
+        speechCheck: (any SpeechCheck)? = nil,
         isAway: @escaping @Sendable () -> Bool
     ) {
         self.stream = chunker.stream
@@ -45,6 +49,7 @@ actor StreamRecorder {
         self.saver = saver
         self.chunker = chunker
         self.timing = timing
+        self.speechCheck = chunker.rules.gatesOnSpeech ? speechCheck : nil
         self.isAway = isAway
     }
 
@@ -59,6 +64,7 @@ actor StreamRecorder {
         wanted = false
         if !keep {
             discardOnStop = true
+            discards += 1
         }
         retryTask?.cancel()
         retryTask = nil
@@ -73,6 +79,7 @@ actor StreamRecorder {
     var isHoldingAudio: Bool { chunker.isHoldingAudio }
 
     func discardOpenChunk() {
+        discards += 1
         chunker.discard()
         input.discardHeld()
         discardedUntil = Date()
@@ -167,7 +174,7 @@ actor StreamRecorder {
             if discardOnStop {
                 chunker.discard()
             } else if let chunk = chunker.finish() {
-                save(chunk)
+                await save(chunk)
             }
         } else {
             session += 1
@@ -213,12 +220,22 @@ actor StreamRecorder {
                 failuresInARow = 0
             }
             for chunk in chunker.append(piece.samples, startingAt: piece.startedAt) {
-                save(chunk)
+                guard drained == session, !discardOnStop else { break }
+                await save(chunk)
             }
         }
     }
 
-    private func save(_ chunk: AudioChunk) {
+    private func save(_ chunk: AudioChunk) async {
+        if let speechCheck {
+            let before = (session, discards)
+            let verdict = await speechCheck.verdict(on: chunk.samples)
+            guard before == (session, discards) else { return }
+            if verdict == .noSpeech {
+                skippedWithoutSpeech += 1
+                return
+            }
+        }
         do {
             let segment = try saver.save(chunk)
             savedCount += 1

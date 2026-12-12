@@ -21,11 +21,19 @@ public struct FrameKeeper: Sendable {
     }
 
     public func shouldKeep(_ thumbnail: LumaThumbnail, displayID: UInt32, at date: Date) -> Bool {
+        shouldKeep(
+            changed: changedFraction(thumbnail, displayID: displayID),
+            displayID: displayID,
+            at: date
+        )
+    }
+
+    public func shouldKeep(changed: Double?, displayID: UInt32, at date: Date) -> Bool {
         guard let last = lastKept[displayID] else { return true }
         let minimumGap = 1 / maxFramesPerSecond
         let gap = date.timeIntervalSince(last.at)
         guard gap < 0 || gap >= minimumGap - 0.01 else { return false }
-        return (changedFraction(thumbnail, displayID: displayID) ?? 1) >= minChangedFraction
+        return (changed ?? 1) >= minChangedFraction
     }
 
     public func changedFraction(_ thumbnail: LumaThumbnail, displayID: UInt32) -> Double? {

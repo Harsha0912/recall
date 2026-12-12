@@ -83,7 +83,9 @@ private final class HandMicrophone: AudioInput, @unchecked Sendable {
     }
 
     func playTone(seconds: Double, startingAt start: Date) {
-        let samples = (0..<Int(seconds * 16_000)).map { Float(sin(Double($0) * 0.2) * 0.3) }
+        let samples = (0..<Int(seconds * 16_000)).map { index in
+            index < 16_000 ? 0 : Float(sin(Double(index) * 0.2) * 0.3)
+        }
         let deliver = lock.withLock { onSamples }
         deliver?(AudioSamples(samples: samples, startedAt: start))
     }

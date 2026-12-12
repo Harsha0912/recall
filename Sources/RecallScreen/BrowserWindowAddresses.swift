@@ -205,6 +205,7 @@ struct BrowserWindowReads: Equatable, Sendable {
     }
 
     func titlePrivacy(of windowID: UInt32, exclusions: ExclusionList) -> TitlePrivacy {
+        guard !exclusions.recordsPrivateWindows else { return .notPrivate }
         guard let titles = accessibilityTitles[windowID], !titles.isEmpty else { return .unknown }
         if titles.contains(where: exclusions.isPrivateWindow) { return .privateWindow }
         return titles.contains(where: \.isEmpty) ? .unknown : .notPrivate

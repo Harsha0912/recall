@@ -1,11 +1,9 @@
 import AppKit
+import RecallKit
 
 extension AppDelegate {
     func showClaudeSetup() {
-        let setup = ClaudeSetup(
-            recall: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall"),
-            dataDirectory: dataDirectory
-        )
+        let setup = ClaudeSetup.forThisApp(dataDirectory: dataDirectory)
         let alert = NSAlert()
         alert.messageText = "Connect Recall to Claude"
         alert.informativeText =

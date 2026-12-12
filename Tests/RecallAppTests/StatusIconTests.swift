@@ -19,9 +19,9 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
         icon { $0.lastTick = .needsPermission },
         icon { $0.lastTick = .failed("disk full") },
     ]
-    #expect(Set(icons.map(\.symbolName)).count == icons.count)
-    #expect(icons[1].symbolName == "record.circle")
-    #expect(icons[2].symbolName == "pause.circle")
+    #expect(Set(icons.map(\.glyph)).count == icons.count)
+    #expect(icons[1].glyph == .recording)
+    #expect(icons[2].glyph == .paused)
     #expect(icons[5].tooltip == "Recall stopped: disk full")
 }
 
@@ -33,7 +33,7 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
     }
     #expect(!off.showsCallMark)
     #expect(on.showsCallMark)
-    #expect(on.symbolName == off.symbolName)
+    #expect(on.glyph == off.glyph)
     #expect(on.tooltip == "Recall is recording. Call mode is on: system audio records too.")
 }
 

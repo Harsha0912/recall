@@ -47,9 +47,33 @@ private func lines(
     #expect(
         lines([otherSpace]) == [
             "Google Chrome: 1 window in doubt (not on screen, minimized unknown, layer 0, "
-                + "normal size, Accessibility did not list it)"
+                + "normal size, Accessibility did not list it). It is probably on another "
+                + "Space, where Recall cannot read a window, so system audio is silenced "
+                + "whenever Google Chrome plays sound"
         ]
     )
+}
+
+@Test func onlyTheWindowsThatLookLikeAnotherSpaceAreCountedInThePlainSentence() {
+    let otherSpace = ScreenWindow(
+        windowID: 3,
+        processID: 12,
+        title: "Docs",
+        frame: normalFrame,
+        isOnScreen: false
+    )
+    let onScreen = ScreenWindow(windowID: 4, processID: 12, title: "App", frame: normalFrame)
+
+    let line = lines([otherSpace, onScreen]).first ?? ""
+
+    #expect(line.hasPrefix("Google Chrome: 2 windows in doubt ("))
+    #expect(
+        line.hasSuffix(
+            ". 1 is probably on another Space, where Recall cannot read a window, "
+                + "so system audio is silenced whenever Google Chrome plays sound"
+        )
+    )
+    #expect(lines([onScreen]).first?.contains("another Space") == false)
 }
 
 @Test func aListedWindowWithNoAddressFieldSaysSo() {

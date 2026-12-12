@@ -12,13 +12,31 @@ extension MomentStore {
             let order = newestFirst ? "timestamp DESC" : "timestamp"
             let statement = try database.prepare(
                 """
-                SELECT id, timestamp, app_name, bundle_id, window_title,
-                       url, text, source, updated_at
-                FROM moments WHERE \(Self.overlapsSQL) ORDER BY \(order) LIMIT ?3
+                SELECT \(Self.columns)
+                FROM moments AS m WHERE \(Self.overlapsSQL) ORDER BY m.\(order) LIMIT ?3
                 """
             )
             try TimeRange.bind(start, end, to: statement)
             try statement.bind(limit ?? -1, at: 3)
+            var moments: [Moment] = []
+            while try statement.step() {
+                moments.append(try Self.moment(from: statement))
+            }
+            return moments
+        }
+    }
+
+    public func newestMoments(since start: Date, limit: Int) throws -> [Moment] {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT id, timestamp, app_name, bundle_id, window_title,
+                       url, text, source, updated_at
+                FROM moments WHERE timestamp >= ?1 ORDER BY timestamp DESC LIMIT ?2
+                """
+            )
+            try statement.bind(start, at: 1)
+            try statement.bind(limit, at: 2)
             var moments: [Moment] = []
             while try statement.step() {
                 moments.append(try Self.moment(from: statement))

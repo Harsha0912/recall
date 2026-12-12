@@ -25,7 +25,7 @@ struct MCPTools: Sendable {
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
-        "get_recent_activity",
+        "get_recent_activity", "get_current_context",
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
@@ -38,6 +38,8 @@ struct MCPTools: Sendable {
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
             case "get_recent_activity": return try Self.result(queries.recentActivity(parameters))
+            case "get_current_context":
+                return try Self.textResult(queries.currentContext(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
@@ -61,8 +63,11 @@ struct MCPTools: Sendable {
 
     private static func result(_ value: some Encodable) throws -> JSONValue {
         let data = try ServerJSON.encoder.encode(value)
-        let text = visible(String(data: data, encoding: .utf8) ?? "{}")
-        return .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
+        return textResult(String(data: data, encoding: .utf8) ?? "{}")
+    }
+
+    private static func textResult(_ text: String) -> JSONValue {
+        .object(["content": .array([.object(["type": "text", "text": .string(visible(text))])])])
     }
 
     static func visible(_ text: String) -> String {
@@ -146,13 +151,20 @@ struct MCPTools: Sendable {
             "get_recent_activity",
             "The apps, windows and web pages the user had in front, most recent first, "
                 + "one entry per window with first and last seen, and no screen text. "
-                + "Defaults to the last 2 hours. Call it first to see what the user is working "
-                + "on, then search or read the timeline for detail.",
+                + "Defaults to the last 2 hours. Use it to look further back than "
+                + "get_current_context, then search or read the timeline for detail.",
             properties: [
                 "since": time("Start time. Defaults to 2 hours before until."),
                 "until": time("End time. Defaults to now."),
                 "limit": count("At most this many windows (default 20, at most 100)."),
             ]
+        ),
+        tool(
+            "get_current_context",
+            "Call this first. A short plain-text note, at most 1 KB, of the apps, windows, "
+                + "web pages and web searches of the last 30 minutes, newest first, "
+                + "without screen text. Takes no arguments.",
+            properties: [:]
         ),
     ]
 

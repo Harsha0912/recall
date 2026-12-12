@@ -21,9 +21,10 @@ extension FrameRecorder {
             lastFailure = "unexpected pixel format"
             return
         }
-        guard keeper.shouldKeep(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
+        let changed = keeper.changedFraction(thumbnail, displayID: frame.displayID)
+        guard keeper.shouldKeep(changed: changed, displayID: frame.displayID, at: frame.capturedAt)
         else {
-            counts.countSkipped(keeper.changedFraction(thumbnail, displayID: frame.displayID))
+            counts.countSkipped(changed)
             return
         }
         let discardsBefore = discardCount
