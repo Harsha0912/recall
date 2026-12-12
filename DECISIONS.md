@@ -2128,3 +2128,7 @@ Coming back to work after a break, the first question is usually "what was I doi
 ## 2026-12-12: Return does not start recording from the welcome window
 
 "Start recording" was the welcome window's default button, so a Return pressed while the window had focus, for example while typing in another app as the window opened, started recording. On a real Mac, recording started about 8 seconds after the window appeared with nobody clicking. Starting to record should always be a deliberate click, so the window has no default button now. Skip and closing the window still keep Recall paused.
+
+## 2026-12-12: The welcome window wraps its text and names its buttons for VoiceOver
+
+On a real Mac the welcome window cut the permission descriptions, the Quit & Reopen note and the Connect to Claude line short with "…", because SwiftUI gave each row one line beside its button. The rows and the window now take their full height (`fixedSize(horizontal: false, vertical: true)`), so every sentence wraps. VoiceOver read three identical "Allow…" buttons and unlabeled circles; each button now says which permission it is for, and each circle says "Allowed" or "Not allowed yet".
