@@ -1369,6 +1369,31 @@ Four changes came out of it, each small and with the same results as before:
 
 The bigger costs are Accessibility walks every 2 s whether or not the window changed, browser address walks for every browser window in each 2 s survey (twice in call mode), `SCShareableContent` surveys, and the speech models. Changing those changes what gets captured, so they wait for a profiled run of the real app.
 
+## 2026-12-05: One coordinator for sleep, wake, lock and login
+
+Issue #5 asks Recall to survive sleep, wake, lock, unlock, display sleep, lid close, fast user switching and login. Before this, the app reacted to each notice on its own: sleep stopped the sources in a task macOS did not wait for, wake started them without asking whether the screen was locked, and lock only flipped a flag. Nobody could test the orders that matter, such as a wake that arrives before the unlock.
+
+All of it now goes through `LifecycleCoordinator` in RecallKit, and ARCHITECTURE.md has the table of what each part does on each transition. Choices made on the way:
+
+- Sleep comes from IOKit (`IORegisterForSystemPower`) instead of `NSWorkspace`, because only IOKit lets an app delay sleep. Recall answers when every source has stopped, or after 20 seconds, so it never uses the whole 30 seconds macOS allows. No consent prompt is involved.
+- A locked screen wins over wake. The coordinator asks `CGSessionCopyCurrentDictionary` at wake and at every 5-second housekeeping tick. A probe that says locked stops capture at once. A probe that says unlocked has to agree twice before capture resumes, so one stale answer cannot start recording on a locked screen. The `CGSSessionScreenIsLocked` key is not documented by Apple; if it disappears the probe reads "unlocked" and Recall falls back to the notices alone.
+- Display sleep counts as away, like a lock. Nobody is looking, and on most Macs a lock follows within seconds. The cost is that a call held with the display asleep is not recorded.
+- Lock and another user taking the screen turn call mode off rather than pausing it until unlock. Call mode records other people's voices, and the person who comes back may not want it on. Status says it was turned off.
+- The embedding worker stops while away, so its model memory goes back to the system. The speech model does not: the audio recorder keeps its transcription queue running so clips saved at the lock still get transcribed. Unloading it is follow-up work.
+- Truncated files reuse the media sweep. A saved clip or segment whose file is shorter than its row says is dropped with its row and counted in `media-lost.log`, the same log that pending rows use. An earlier draft added a separate `CutShortMedia` pass; that was folded in. Files are also synced to disk before the rename that puts them in place, so this case should only follow a power loss.
+- The startup retry covers Keychain errors that mean "locked or not ready" (-25308, -25291, -25293, -25294) and nothing else. A wrong key or a missing key still fails at once with its own message.
+- Test hooks ride on `control.json`, the file `recall pause` already uses, rather than a new socket or the local server, which may be off. They need `RECALL_TEST_HOOKS=1`, a data folder that is not `~/Recall`, and a Keychain service that is not the default, checked on both sides. A simulated lock is its own away reason, so a real unlock cannot end it.
+- The frame keeper used to refuse frames until the wall clock passed the last kept frame's time. After the clock was set back an hour, video stopped for an hour. A frame stamped before the last one is now kept, and an open segment refuses a frame stamped before its start so a new segment begins.
+
+What only a real cycle can show, and how to check it (the exact commands are in the pull request):
+
+- Close the lid for a minute and open it. `log show` should have a sleep line, the note "every source stopped and saved before sleep", then a wake line; `recall status` should show capture away until you unlock and recording after.
+- Lock with Control-Command-Q, wait a minute, unlock. `recall debug rows` over the locked minute should print zeros.
+- Turn call mode on, lock, unlock. Call mode should be off and status should say why.
+- Switch to another user and back. Status should show "another user is active" while away.
+- Log out and in with Start at login on and a Keychain that unlocks at login. Recall should be running with no dialog, and `recall status` should show `Start at login: enabled` with the path of the copy you installed. With a Keychain that does not unlock at login, the log should show "the Keychain is not ready yet" lines and then a normal start after you unlock it.
+- Ten sleep and wake cycles in a row, then check that new moments keep arriving.
+
 ## 2026-12-05: Addendum to "A browser in doubt silences system audio only while it plays"
 
 A review of PR 32 found two ways the rule could keep audio from a source in doubt, and three places where a timestamp was later than the sound. The rule now holds to one principle. A wrong silence is acceptable, keeping a sample from a doubtful source is not.
@@ -1446,6 +1471,23 @@ Measured on a real Mac: only the Chrome Incognito title shapes above, from the l
 - A private window whose Accessibility title has no marker in any language Recall knows.
 - Safari's picture in picture, which `PIPAgent` draws, not Safari. It is not a browser to Recall, so its window is kept unless its title has a marker.
 - A page in a cleared window that turns into a blocked site and back between two surveys without changing its window title.
+
+## 2026-12-05: Sleep and lock hardening after review
+
+A review of the sleep, lock and login work found one way it could record on a locked screen and four smaller faults. What changed and why:
+
+- A probe that cannot tell never clears a lock. Before, a missing session dictionary or a missing `CGSSessionScreenIsLocked` key read as "unlocked", and two such probes undid a real lock within about 10 seconds. Now only an unlock notice, or a probe where the key is present and false and the user is on the console, clears it. I checked the key on this Mac with the screen unlocked: it is absent, not false. So in practice the probe never clears a lock and a missed unlock notice leaves Recall stopped until the next unlock. That is the side to fail on.
+- Unlock notices come through the distributed notification center, which any local process can post to. An unlock notice that arrives while the probe still reads locked is held, not obeyed, and the lock clears once the probe stops reading locked. Without this, a stray notice resumed recording on a locked screen until the next 5-second check put the lock back.
+- Retries at login cover -25308 (interaction not allowed), -25291 (not available) and -25294 (no such keychain). -25293 is what the Keychain returns when someone chooses Deny, so retrying it could raise the same dialog eight times. Every retry reads with `LAContext.interactionNotAllowed`, which replaces the deprecated `kSecUseAuthenticationUIFail`. The retry note is cleared when the retry gives up, so status no longer says "try 8 of 8" next to the error.
+- Each source gets 10 seconds to stop, half the sleep deadline. A source still stopping after that is left to finish, skipped by later applies and stops, and started again once its stop returns. Before, one hung stop blocked the queue for good: wake never restarted anything while status said "recording", and every later sleep waited the full 20 seconds. Status now reads "recording" only after the sources report that the start ran.
+- Call mode now ends on every way into a locked or switched session, including a lock found by the probe at wake or by the 5-second check. Before, only the notices ended it, so system audio could come back on its own after unlock.
+- Display sleep stops screen text and video only. The microphone and system audio keep going while the display sleeps and the session is unlocked, so an audio-only call with the display off is recorded. This reverses the earlier choice in "One coordinator for sleep, wake, lock and login". Lock, screensaver, another user and a dark wake still stop everything, and the meaning index keeps running through display sleep. `AwayGate` now tells the two kinds apart, and its change check looks at both, so a lock that lands while the display sleeps still reaches the audio.
+- A dark wake (Power Nap) can deliver IOKit's power-on message with the display and the user absent. The code cannot read IOKit's capability bits through a public header, so it uses what it can read: `CGDisplayIsAsleep` on the main display at wake. If the display reads asleep, or the state cannot be read, the wake counts as away ("awake without the display") and nothing that records runs. The display waking, or a later check that reads it awake, ends it. A headless Mac or one whose main display reads asleep after a real wake would wait for that check; that has not been seen and needs a real run.
+- A lock that lands while the sources are starting at wake now reaches each source as soon as its own start returns, instead of after every source has started. Before, the microphone could run for the seconds the video stream took to start.
+- A local server stopped while its listener was still opening could end up listening anyway. Opening now happens one at a time, and a listener that finishes opening after a stop is closed at once.
+- The test hooks' default-folder check compares resolved paths, the item identity when both exist, and the spelling without case on a case-insensitive volume, so `~/recall` counts as `~/Recall`. If the volume cannot be read it assumes case-insensitive, which refuses more.
+
+Still open: a source whose stop hangs keeps whatever it was doing, including a microphone, until its stop returns. Its own gate checks (frames and screen text ticks read the away state directly) still drop what it captures, but the audio recorder has no such check. A real run should confirm the probe key behaviour above, the display reading during a dark wake, and that a real unlock is not held back by the probe lagging the notice.
 
 ## 2026-12-05: Addendum to "Private browser windows are judged by their Accessibility title"
 
@@ -1806,3 +1848,72 @@ The watermark is not stored, so every launch reads the history once. That is one
 ## 2026-12-12: get_current_context is the MCP tool Claude calls first
 
 `get_current_context` answers with a plain-text note, not JSON, of the apps, windows, pages and web searches of the last 30 minutes, newest first. It reads the same rows as `get_recent_activity` and `get_web_searches` (`windowVisits` and `searches`), merges them into one list by time and cleans each name with `DayRecap.oneLine`, so no screen text and no line breaks from a title reach Claude. The note is capped at 1,024 bytes of UTF-8 so that calling it first costs little context: whole lines are dropped from the oldest end until it fits, so a character is never cut in half. The header always stays and is ASCII and short. The formatter, `RecallQueries.currentContext(minutes:visits:searches:timeZone:)`, is a pure function of the rows so it is tested without a database and a later `recall context` command can reuse it. The tool takes no arguments: 30 minutes is what "what am I doing now" means, and `get_recent_activity` already covers longer ranges. The server instructions now say to call it first, and `get_recent_activity` no longer does.
+
+## 2026-12-12: The app build and `recall server run` work with Swift 6.4
+
+Two things on main broke on a Mac with Xcode 27.2 and Swift 6.4.2. CI uses an older Swift, so it stayed green.
+
+### The search page is accepted in either bundle layout
+
+The newer build system writes `Recall_RecallServer.bundle` as a full bundle, with the page at `Contents/Resources/SearchPage`. The older one puts `SearchPage` at the top of the bundle. `scripts/build-app.sh` only looked at the top and stopped with "the search page bundle is missing". It now asks `scripts/search-page-dir.sh`, which accepts either place and fails only when neither has an `index.html`. The app and the CLI already looked in both places at run time; a test now covers both for each, and for the script.
+
+### `recall server run` no longer calls `dispatchMain`
+
+The command parked itself with `dispatchMain()`, which must be called on the main thread. With Swift 6.4 the command no longer runs there, so the server crashed at start. It now starts the server and then sleeps in a loop. Control-C and a terminate signal still stop the server and delete the decrypted frames, as before.
+
+Checked on the built app with a throwaway data folder: `recall server run` listened, `/ui/` returned the page from `Contents/Resources/SearchPage`, a file that does not exist returned 404, and Control-C stopped it with no crash report.
+
+## 2026-12-05: Addendum to "Sleep and lock hardening after review", the lock check and the audio away check
+
+A second review of PR 91 asked for two more changes.
+
+### The lock check learns the key on this Mac
+
+On this Mac, with the screen unlocked, the session dictionary is there, the user is on the console, and `CGSSessionScreenIsLocked` is absent rather than false. Under the earlier rule that meant the probe never cleared a lock, so a missed unlock notice left Recall stopped until the next lock and unlock. Treating "absent" as unlocked everywhere would fix that and also unlock the day Apple renames the key. Neither is good enough, so the probe now calibrates itself.
+
+- "Dictionary present, on console, key absent" counts as unlocked only after Recall has seen the key present and true while a lock notice said locked, on the macOS build it is running now. The check happens when the lock notice arrives and again at each 5-second probe while that lock holds, so a key that turns true a moment after the notice still counts.
+- The confirmation is stored in `lock-check.json` in the data folder with the build number (`kern.osversion`) and the time. A different build number throws it away at launch.
+- A lock notice that arrives while the probe does not read locked throws it away too. If the key then turns true while the same lock holds, the next probe confirms it again. While no confirmation is held, only an unlock notice clears a lock, as before.
+- `recall status` shows the mode: "Lock check: confirmed on this macOS build (build)" or "Lock check: notices only".
+- The store and the build number source sit behind `LockCheckStore` and `SystemBuildSource`, so tests fake both.
+
+I traced the plain wake with no lock at all, the common case of a Mac that asks for no password on wake. At wake the coordinator reads the probe once. With the key absent it reads neither locked nor another user, so `lockWins` adds nothing to the gate, and the sources start at once, before and after calibration. Nothing was broken there, and two tests now hold it. A lock exists only if a lock notice arrived or a probe read locked. A wake after a lock notice stays stopped.
+
+### The audio recorder has its own away check
+
+Before, a source whose stop hung kept doing what it was doing. Frames and screen text ticks read the gate directly, but audio had no such check, so a microphone whose stop hung could keep saving clips through a lock.
+
+- Each stream recorder now checks the gate's audio check (`AwayGate.audioCheck`, true for lock, screensaver, another user and dark wake, false for display sleep alone) in the callback where an input hands it samples, before they reach the chunker. A sample that arrives while away is dropped there. Nothing from it is saved or sent to transcription, however long the stop takes. The check runs at arrival, not when the drain gets to the sample, because a sample queued during the lock could otherwise be processed after unlock and saved.
+- System audio released from the privacy hold after the lock goes through the same callback and is dropped. A normal stop of the system input also drops the hold, as before.
+- The microphone is released on lock the same way as before: the lock reaches the recorder, which stops the input, removes the tap and stops the `AVAudioEngine`. If that stop hangs, the drop above still holds.
+- Display sleep alone still keeps audio, as decided in the earlier addendum.
+
+Still open: the hold check needs the sample to arrive during the lock. System audio captured during a lock and still held when the session comes back would be released if the lock never reached the recorder at all, because `SystemAudioInput` stops holding only when its own stop runs. That needs a lock that never reaches the recorder, because the recorder's own earlier stop is still running or a source before it hangs, and a lock shorter than the 10-second hold. A real run should confirm the key behaviour on a real lock and unlock, and that `lock-check.json` appears after the first lock.
+
+## 2026-12-12: A busy port is retried at start and after wake, but the menu switch fails at once
+
+Main and the sleep work each changed what the local server does when its port is taken, and the merge keeps both.
+
+When Recall starts the server itself, at launch or after wake, a taken port is not an error. The server keeps trying, waiting 2 s, then 4 s, up to 60 s, and `recall status` says when the next try is. After wake another program often holds the port for a moment, so giving up there would leave the server off until the next launch.
+
+When you turn the server on from the menu, it tries once. If the port is taken the call fails, the status line says "could not start", and the menu turns the switch back off, as it did on main. A switch that looked on while the server kept retrying in the background would be the misleading state that change removed.
+
+`start()` therefore no longer throws for a taken port; only `setEnabled(true)` does. Main's test that expected `start()` to throw now checks the retry instead, and a new test covers the menu path.
+
+## 2026-12-12: Review fixes for PR #91: a pause always holds, one retry loop, away frames counted
+
+### A pause reaches a source whose stop is still running
+
+When a source's stop ran past 10 seconds, `LiveSources` set it aside and later pauses skipped it. A microphone stuck in its stop could keep saving 30-second clips after the user paused. Now a pause, or any other state change, is also sent to a set-aside source, without waiting for it. In the audio recorder a pause marks the open audio for discard, and the saving loop drops every sample that arrives while that mark is set, so nothing more is saved even while the stop is still stuck. A test hangs the stop, pauses, plays 40 seconds of tone and finds no clip and no transcript job.
+
+### The server keeps one retry loop, and off means off
+
+`LocalServer` scheduled a retry after any failed bind, even when the server had been switched off or started again meanwhile. The status could say "trying again" for ever after the switch went off, and two retry loops could run. A failed bind now sets the status and schedules a retry only if the server is still wanted and that attempt is still the current one, and it cancels the old retry before storing a new one. Tests cover both orders: off during a bind, and a second start during an older bind.
+
+### Frames dropped while away show in status
+
+Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".
+
+## 2026-12-12: The menu says what Recall saw today
+
+"42,318 moments saved" grew forever and told a person nothing about whether Recall was useful today. The menu now says "Today: 6 apps, 14 web searches" instead: proof that it is working, in words that match what Claude can ask about. It counts distinct apps with a moment saved since midnight with one `count(DISTINCT app_name)` query over the timestamp index, and distinct web searches with the same rule `/v1/searches` uses, from at most 5,000 page addresses. Housekeeping reads it off the main thread at most once a minute, and the menu only redraws when the numbers change, so it costs two small queries a minute and writes nothing. Until the first read, the menu shows the moment count as before; a failed read keeps the last line, and losing the database clears it. No time-spent figure: Recall stores when a window was first and last seen, not how long it was in front, so any number of hours would be made up.
