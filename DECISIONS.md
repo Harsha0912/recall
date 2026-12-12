@@ -2323,3 +2323,7 @@ A card typed in wide columns (`4242      4242      4242      4242      1234`) wa
 ## 2026-12-12: Frames stop when the front app has no bundle ID
 
 The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.
+
+## 2026-12-12: Private-window title checks are remembered by title
+
+On a real Mac at idle, `ExclusionList.isPrivateWindow` was the largest single stack in the app (545 of 8,121 samples). The window survey runs every 2 seconds and checks every window title against about 30 markers with a locale-aware comparison. Window titles rarely change between surveys, so each answer is now remembered by title in one shared memo. The memo resets when the markers change and when it holds 4,096 titles. The answer for a title is the same as before, so nothing that was left out is now recorded.
