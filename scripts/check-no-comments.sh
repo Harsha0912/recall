@@ -507,7 +507,7 @@ def check(paths):
             print(f"{path}:{line}: {body}")
             count += 1
     if count:
-        print(f"{count} comment(s) found. Move the reason to ARCHITECTURE.md or DECISIONS.md.")
+        print(f"{count} comment(s) found. Move the reason to ARCHITECTURE.md or a file in docs/decisions/.")
         return 1
     print(f"No comments in {len(paths)} files.")
     return 0

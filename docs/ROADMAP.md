@@ -1,6 +1,6 @@
 # Roadmap and goals
 
-Read this before you pick up work on Recall, whether you are a person or an agent. It is short on purpose. ARCHITECTURE.md explains how the code works, and DECISIONS.md explains why.
+Read this before you pick up work on Recall, whether you are a person or an agent. It is short on purpose. ARCHITECTURE.md explains how the code works. `docs/decisions/` explains why, one file per decision, and DECISIONS.md holds the decisions made up to 2026-12-12.
 
 ## The goal
 
