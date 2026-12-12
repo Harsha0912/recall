@@ -16,7 +16,8 @@ public enum ConfigSummary {
                 + (defaults.relabelsSpeakers ? "yes" : "no (live names only)"),
             "Visual record: \(visual.enabled ? "on" : "off"), scale \(visual.resolutionScale), "
                 + "up to \(visual.maxFramesPerSecond) frames/s, kept \(retention.videoDays) days",
-            "Audio:         kept \(retention.audioDays) days. Text is kept forever.",
+            "Audio:         kept \(retention.audioDays) days. Text is kept "
+                + (retention.textDays.map { "\($0) days." } ?? "forever."),
             "Storage:       " + storageLine(retention),
             "Server:        " + serverLine(config.server),
             "Hot keys:      " + hotKeyLine(config.hotKeys),

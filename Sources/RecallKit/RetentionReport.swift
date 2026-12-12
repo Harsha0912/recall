@@ -13,6 +13,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var sweptFiles = 0
     public var budget: BudgetReport?
     public var backups: [String] = []
+    public var textRecords = 0
 
     public init(
         policy: RetentionPolicy,
@@ -34,7 +35,9 @@ public struct RetentionReport: Equatable, Sendable {
         let video = "\(videoSegments.count) video files older than \(policy.videoDays) days"
         let frameText = dryRun ? "" : " (\(frames) frames)"
         let ages = "\(verb) \(audio) and \(video)\(frameText)."
-        let kept = (budget?.textRecords ?? 0) == 0 ? " Text is kept." : ""
+        let kept =
+            policy.textDays.map { " \(verb) \(textRecords) text records older than \($0) days." }
+            ?? ((budget?.textRecords ?? 0) == 0 ? " Text is kept." : "")
         let backupDays = DatabaseUpgrade.backupDays
         let removed =
             backups.isEmpty
