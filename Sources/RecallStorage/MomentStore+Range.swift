@@ -12,9 +12,8 @@ extension MomentStore {
             let order = newestFirst ? "timestamp DESC" : "timestamp"
             let statement = try database.prepare(
                 """
-                SELECT id, timestamp, app_name, bundle_id, window_title,
-                       url, text, source, updated_at
-                FROM moments WHERE \(Self.overlapsSQL) ORDER BY \(order) LIMIT ?3
+                SELECT \(Self.columns)
+                FROM moments AS m WHERE \(Self.overlapsSQL) ORDER BY m.\(order) LIMIT ?3
                 """
             )
             try TimeRange.bind(start, end, to: statement)

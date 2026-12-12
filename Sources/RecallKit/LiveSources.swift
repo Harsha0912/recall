@@ -72,6 +72,7 @@ public actor LiveSources {
                 },
                 windowEvents: BrowserWindowEvents(),
                 watchesSleep: false,
+                speechCheck: SileroSpeechCheck(),
                 isAway: audioAway
             ),
             FrameRecorder(context: context, isAway: isAway),

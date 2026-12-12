@@ -26,6 +26,14 @@ public enum StorageNotes {
                     + "\(last.formatted(date: .abbreviated, time: .shortened))."
             )
         }
+        if let newest = DatabaseUpgrade.backups(in: dataDirectory).last {
+            let bytes = Bytes.text(DatabaseUpgrade.backupBytes(in: dataDirectory))
+            lines.append(
+                "Backup:        \(bytes) of database copies from before an upgrade, the newest "
+                    + "from \(newest.date.formatted(date: .abbreviated, time: .shortened)). "
+                    + "The retention run removes each after \(DatabaseUpgrade.backupDays) days."
+            )
+        }
         return lines
     }
 

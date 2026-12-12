@@ -32,8 +32,7 @@ extension EmbeddingStore {
             try unembedded.bind(Self.failureModel(for: model), at: 2)
             let settled = try database.prepare(
                 """
-                SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
-                       m.url, m.text, m.source, m.updated_at, m.rowid
+                SELECT \(MomentStore.columns), m.rowid
                 FROM moments AS m
                 WHERE m.rowid = ?1 AND coalesce(m.updated_at, m.timestamp) < ?2
                 """
