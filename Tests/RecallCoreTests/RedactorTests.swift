@@ -45,6 +45,13 @@ func masksPrefixedAPIKeys(key: String) {
     #expect(redactor.redact("my key is \(key) ok") == "my key is [REDACTED:api-key] ok")
 }
 
+@Test(arguments: ["\u{200B}", "\u{2060}", "\u{FEFF}", "\u{00AD}"])
+func masksAWSAndNpmKeysFollowedByAnInvisibleCharacter(mark: String) {
+    for key in [FakeSecrets.aws, FakeSecrets.npm] {
+        #expect(redactor.redact(key + mark) == "[REDACTED:api-key]" + mark)
+    }
+}
+
 @Test(arguments: [
     "run npm_install first",
     "the SG.short note",
