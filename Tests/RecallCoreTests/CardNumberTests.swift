@@ -73,6 +73,7 @@ func masksLongCardsWithShortLastGroup(input: String, expected: String) {
     "ref 8300 1234 5678 9015",
     "ref 7000 0000 0000 0005",
     "6964    3533    5582    2600\n2423    2002    8888    3551\n8916    3225    3491    6214",
+    "2024    4111    3500    4200    5121    1880",
 ])
 func leavesNumbersThatAreNotCardsAlone(text: String) {
     #expect(redactor.redact(text) == text)

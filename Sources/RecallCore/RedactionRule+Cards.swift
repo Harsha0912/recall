@@ -77,10 +77,17 @@ enum CardNumberFinder {
     }
 
     private static func standsApart(_ card: ClosedRange<Int>, in groups: [DigitGroup]) -> Bool {
-        let opensAlone = card.lowerBound == 0 || groups[card.lowerBound].followsWideGap
+        let opensAlone =
+            card.lowerBound == 0 || isApart(groups[card.lowerBound - 1], groups[card.lowerBound])
         let closesAlone =
-            card.upperBound + 1 == groups.count || groups[card.upperBound + 1].followsWideGap
+            card.upperBound + 1 == groups.count
+            || isApart(groups[card.upperBound], groups[card.upperBound + 1])
         return opensAlone && closesAlone && cardLayouts.contains(groups[card].map(\.digits.count))
+    }
+
+    private static func isApart(_ first: DigitGroup, _ second: DigitGroup) -> Bool {
+        (second.followsWideGap || second.followsLineBreak)
+            && first.digits.count != second.digits.count
     }
 
     private static func lastNeededGroup(in groups: [DigitGroup]) -> Int {
