@@ -2311,3 +2311,7 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: Transcript output is cleaned like search output
 
 `recall transcript`, `recall transcript --search` and `recall transcribe` printed speaker labels, transcript text and snippets as stored. PR 218 made `recall search` pass captured text through `TerminalText.clean`. Transcripts now get the same treatment, so a speaker label or transcript text with an escape sequence (for example from a renamed speaker or an imported file) cannot clear the screen or retitle the terminal. JSON output is unchanged because JSON escapes control characters itself.
+
+## 2026-12-12: Screen text and transcripts are kept 90 days
+
+Text was the only data that never expired. On a real Mac it grew about 44 MB a day, so about 16 GB a year. anjali chose 90 days, which caps it near 4 GB at that rate. The retention job deletes moments and transcripts that started more than `storage.textRetentionDays` (default 90) days ago, then optimizes the search index so the space is reused. The setting allows 1 to 3,650 days, like the audio and video settings.
