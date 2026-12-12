@@ -1909,3 +1909,13 @@ When a source's stop ran past 10 seconds, `LiveSources` set it aside and later p
 ### Frames dropped while away show in status
 
 Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".
+
+## 2026-12-12: A fingerprint cache for revisits, not yet wired into capture
+
+`ChangeDetector` remembers one fingerprint, so switching A, then B, then back to A saves A a second time. `FingerprintCache` in `RecallScreen` holds the last 64 fingerprints, each mapped to the `UUID` of the moment row it was saved as. A look-up that hits moves that fingerprint to most recent, an insert past 64 drops the least recently used one, and inserting a fingerprint already held replaces its moment id and makes it most recent. At 64 entries a dictionary plus an array for order is simple enough.
+
+It is not used by `CapturePipeline` yet. A hit should only move the existing row's `updated_at`, and the store has no call that does only that. `MomentStore.update` also writes `window_title`, `url` and `text`. Reusing it on a hit would be wrong in two ways. The row may have grown since the fingerprint was cached, because `MomentMerge` updates a row in place, so writing the revisit's text back would shrink it. And any change in text or title fires `moment_embeddings_after_text_change`, which deletes the row's vectors and makes the indexer embed it again. Every update also deletes and reinserts the row in `moments_fts`.
+
+The next step is a store call that sets only `updated_at` for an id. That touches neither text nor title, so the embedding trigger does not fire. The `moments_fts` update trigger still runs, deletes and reinserts the same values, and search results do not change. With that in place, `CapturePipeline` checks the cache after `ChangeDetector` reports a change and before the merge check, and inserts into the cache only after a real `insert` or `update` has succeeded. Excluded apps and private windows return before that point, so they are never cached and a revisit can never bring them back. `forgetLastSaved` should clear the cache too.
+
+Two things the wiring must handle. The cached row may have been deleted since, so the touch has to report whether it changed a row, and capture must fall back to a normal insert when it did not. And a bumped `updated_at` widens the row's span in range queries, which use `coalesce(updated_at, timestamp)`, so a screen seen at 9:00 and again at 11:00 shows as one moment covering both times rather than two separate moments.
