@@ -29,7 +29,7 @@ If lint complains, this fixes most problems for you:
 swift format format --in-place --recursive Sources Tests Package.swift
 ```
 
-Run all six before you push. CI (`.github/workflows/ci.yml`) runs the same steps on every pull request, plus the comment check's self-test, in this order: Build, Lint, No comments, No comments self-test, Test, Test resource measurement math, and Build Recall.app. A PR cannot merge until they pass. The last step checks that the app bundle assembles and passes code signature checks. CI has no certificate, so it signs ad hoc with `RECALL_SIGN_IDENTITY=-`.
+Run all six before you push. CI (`.github/workflows/ci.yml`) runs the same steps on every pull request, plus the comment check's self-test, in this order: Build, Lint, No comments, No comments self-test, Test, and Test resource measurement math. A PR cannot merge until they pass. Build Recall.app runs only on main, after a merge, because it compiles everything a second time and took almost half of each run. It checks that the app bundle assembles and passes code signature checks, so run `scripts/build-app.sh` yourself when your change touches `scripts/`, `Package.swift` or bundled resources. CI has no certificate, so it signs ad hoc with `RECALL_SIGN_IDENTITY=-`. CI starts from the build folder the last main run saved, and when several merges land together only the newest main run finishes.
 
 `swift test` never touches the Keychain or your real data. Tests use in-memory keys and temporary folders.
 

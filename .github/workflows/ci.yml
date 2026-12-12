@@ -6,7 +6,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: true
 
 permissions:
@@ -27,6 +27,14 @@ jobs:
           swift --version
           swift format --version
 
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
+
       - name: Build
         run: swift build
 
@@ -45,5 +53,13 @@ jobs:
       - name: Test resource measurement math
         run: /usr/bin/python3 scripts/test_measure_resources.py
 
+      - name: Save the build folder
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+
       - name: Build Recall.app
+        if: github.event_name == 'push'
         run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
