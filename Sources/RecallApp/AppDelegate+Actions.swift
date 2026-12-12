@@ -55,20 +55,23 @@ extension AppDelegate {
             statusWriter.hotKeys = ["unavailable: \(error)"]
             return
         }
-        let wanted: [(String, HotKeyCombo?, ControlAction)] = [
-            ("Pause", settings.pauseCombo, .togglePause),
-            ("Call mode", settings.callModeCombo, .toggleCallMode),
+        let wanted: [(String, HotKeyCombo?, MenuAction)] = [
+            ("Pause", settings.pauseCombo, .control(.togglePause)),
+            ("Call mode", settings.callModeCombo, .control(.toggleCallMode)),
+            ("Search", settings.searchCombo, .openSearchPage),
         ]
-        for (name, combo, change) in wanted {
+        for (name, combo, action) in wanted {
             guard let combo else {
                 lines.append("\(name) off")
                 continue
             }
             do {
-                try hotKeys.register(combo) { [weak self] in self?.perform(change) }
+                try hotKeys.register(combo) { [weak self] in self?.handle(action) }
                 lines.append("\(name) \(combo.text)")
-                if change == .togglePause {
-                    controller.update { $0.pauseHotKey = combo }
+                switch action {
+                case .control(.togglePause): controller.update { $0.pauseHotKey = combo }
+                case .openSearchPage: controller.update { $0.searchHotKey = combo }
+                default: break
                 }
             } catch {
                 lines.append("\(name) \(combo.text) not registered (\(error))")
