@@ -33,4 +33,11 @@ public struct BatteryCheck: Sendable {
     }
 
     public static let never = BatteryCheck { false }
+
+    public static func isOnBattery() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+            let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?
+        else { return false }
+        return type == kIOPSBatteryPowerValue
+    }
 }

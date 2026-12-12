@@ -12,10 +12,20 @@ final class AppStatusWriter {
     var retention: String?
     var hotKeys: [String]?
     var buffersDiscardedAt: Date?
+    var lifecycle: LifecycleStatus?
+    var loginItem: LoginItemStatus?
+    private var loginItemReadAt = Date.distantPast
+    private let readLoginItem: () -> LoginItemStatus
+    private let appPath = LoginItemReport.appBundlePath()
 
-    init(dataDirectory: URL, logger: Logger) {
+    init(
+        dataDirectory: URL,
+        logger: Logger,
+        readLoginItem: @escaping () -> LoginItemStatus = { LoginItem.system.status }
+    ) {
         self.dataDirectory = dataDirectory
         self.logger = logger
+        self.readLoginItem = readLoginItem
     }
 
     func captured(at date: Date) {
@@ -26,6 +36,10 @@ final class AppStatusWriter {
         let now = Date()
         let permissions = Permissions.current()
         let (appState, message) = state.appStatus
+        if loginItem == nil || now.timeIntervalSince(loginItemReadAt) > 60 {
+            loginItem = readLoginItem()
+            loginItemReadAt = now
+        }
         let status = AppStatus(
             pid: ProcessInfo.processInfo.processIdentifier,
             version: RecallVersion.current,
@@ -40,7 +54,10 @@ final class AppStatusWriter {
             pausedUntil: state.control.pausedUntil,
             retention: retention,
             hotKeys: hotKeys,
-            buffersDiscardedAt: buffersDiscardedAt
+            buffersDiscardedAt: buffersDiscardedAt,
+            lifecycle: lifecycle,
+            loginItem: loginItem,
+            appPath: appPath
         )
         if let last = lastStatus, Self.sameExceptTimes(last, status),
             now.timeIntervalSince(last.writtenAt) < AppStatus.heartbeat
