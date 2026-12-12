@@ -1,0 +1,35 @@
+import Foundation
+
+public struct AppRequest: Equatable, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case serverOn = "server-on"
+        case serverOff = "server-off"
+        case quit
+    }
+
+    public static let lifetime: TimeInterval = 60
+
+    public var kind: Kind
+    public var requestedAt: Date
+
+    public init(kind: Kind, requestedAt: Date) {
+        self.kind = kind
+        self.requestedAt = requestedAt
+    }
+}
+
+public struct AppRequestInbox: Equatable, Sendable {
+    private var handled: Date?
+
+    public init(alreadyThere request: AppRequest?) {
+        handled = request?.requestedAt
+    }
+
+    public mutating func take(_ request: AppRequest?, now: Date) -> AppRequest? {
+        guard let request, request.requestedAt != handled else { return nil }
+        handled = request.requestedAt
+        let age = now.timeIntervalSince(request.requestedAt)
+        guard age >= -AppRequest.lifetime, age <= AppRequest.lifetime else { return nil }
+        return request
+    }
+}

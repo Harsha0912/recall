@@ -30,11 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isRetentionRunning = false
     var todayReadAt: Date?
     private var controlObservation: RecordingObservation?
+    private var requests = AppRequestInbox(alreadyThere: nil)
+    private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
+        statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
@@ -52,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.onConnectClaude = { [weak self] in self?.showClaudeSetup() }
         window.onOpenSearch = { [weak self] in self?.openSearchPage() }
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
+        window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
         let opened = window.showIfNeeded(controller: controller)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
@@ -166,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func watchControlFile() {
+        requests = AppRequestInbox(alreadyThere: controller.control.currentOrPaused().request)
         controlObservation = controller.control.observe { [weak self] state in
             Task { @MainActor in
                 self?.logger.log(
@@ -173,9 +178,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 self?.controller.controlChanged(state)
                 self?.followSimulation(state)
+                self?.followRequest(state)
                 self?.refreshSourceLines()
             }
         }
+    }
+
+    private func followRequest(_ state: RecordingState) {
+        guard let request = requests.take(state.request, now: Date()) else { return }
+        logger.log("request from the recall command: \(request.kind.rawValue, privacy: .public)")
+        switch request.kind {
+        case .serverOn: setLocalServer(enabled: true)
+        case .serverOff: setLocalServer(enabled: false)
+        case .quit: NSApp.terminate(nil)
+        }
+    }
+
+    func noteMenuBarItem() {
+        statusItem.watchWhetherShown()
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let shown = menuBarWatch.saw(shown: statusItem.isShown, at: now) else { return }
+        logger.log("menu bar icon \(shown ? "is showing" : "is not showing")")
+        controller.update { $0.menuBarItemShown = shown }
     }
 
     private func startHousekeeping() {

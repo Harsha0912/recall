@@ -20,6 +20,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var onConnectClaude: () -> Void = {}
     var onOpenSearch: () -> Void = {}
     var searchShortcut: () -> HotKeyCombo? = { nil }
+    var menuBarItemShown: () -> Bool? = { nil }
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -42,7 +43,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             NSApp.activate()
             return
         }
-        let model = OnboardingModel()
+        let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
         let view = OnboardingView(
             model: model,
             onConnectClaude: { [weak self] in self?.onConnectClaude() },
