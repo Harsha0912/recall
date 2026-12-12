@@ -285,3 +285,13 @@ func wideFullStopSeparatesLabels(entry: String) {
         #expect(reason(url: "https://bank.com", in: custom) == nil, "\(entry)")
     }
 }
+
+@Test func aSystemPasswordPromptIsSkippedEvenWhenTheListIsEmpty() {
+    let empty = ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: [])
+    let reason = empty.exclusionReason(
+        bundleID: "com.apple.SecurityAgent",
+        windowTitle: "",
+        url: nil
+    )
+    #expect(reason == .blockedApp(bundleID: "com.apple.SecurityAgent"))
+}
