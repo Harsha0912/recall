@@ -223,7 +223,7 @@ private func checkIndex(_ database: RecallDatabase) throws {
 
     let upgraded = try temp.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 6)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     let old = try #require(try upgraded.moments.search(sharedMarker).first)
     #expect(old.moment.text == "written by version four about \(sharedMarker)")
     var vectors: [[Float]] = []
@@ -260,7 +260,7 @@ private func checkIndex(_ database: RecallDatabase) throws {
 
     let upgraded = try temp.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 6)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     let old = try #require(try upgraded.moments.search(sharedMarker).first)
     #expect(old.moment.text == "written by version five about \(sharedMarker)")
     #expect(try upgraded.embeddings.vectorCount() == 1)
@@ -408,7 +408,7 @@ private func checkIndex(_ database: RecallDatabase) throws {
 
     let upgraded = try temp.openDatabase()
 
-    #expect(try upgraded.schemaVersion() == 6)
+    #expect(try upgraded.schemaVersion() == Schema.latestVersion)
     let moment = makeMoment("written after the repair about \(sharedMarker)", at: 2_000)
     try upgraded.moments.insert(moment)
     #expect(try upgraded.moments.search(sharedMarker).map(\.moment) == [moment])
