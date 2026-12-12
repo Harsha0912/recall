@@ -1665,6 +1665,36 @@ The failing runs showed "system recording" for ten minutes while nothing was sav
 
 When a guard silences everything because its sound process cannot be mapped, the note names the app, the rule and what is missing, for example "silenced: com.example.vault is excluded and has no window, and its sound process has not been seen". The other two endings are "its sound process cannot be watched" and "sound processes cannot be read". Browser names and bundle IDs only, never a title or address.
 
+## 2026-12-12: A setting to record private browser windows
+
+Harsha is fine with private windows being recorded on his Mac, and the private-window rule was the cause of the largest loss in call mode: a Chrome window on another Space cannot be read, might be private, and so silenced all system audio whenever Chrome played sound. `"recordPrivateWindows": true` in `config.json` turns the rule off. The default stays false, so nothing changes for anyone who does not set it.
+
+### What the setting gates
+
+The flag lives on `ExclusionList`, which every privacy decision already receives.
+
+- `isPrivateWindow(title:)` answers false. That removes the title-marker check from screen text, from the video plan for browsers and other apps, from the front-window check and from the audio survey.
+- Tor Browser and Mullvad Browser are no longer treated as always private. Their bundle ids can be added to `excludedBundleIDs` to keep them out, which works in both modes.
+- A browser window whose address was read no longer also needs an Accessibility title. The title was required only to rule out a private window.
+- Ordinary apps skip the title pass. It existed only to find private-marker titles, and it kept an app's windows out of the video until they had been read once.
+- In the audio survey, an unread browser window that is not on screen is no longer a doubt.
+
+### What stays the same in both modes
+
+Excluded apps are left out of text, video and audio. Blocked sites are checked from the address wherever it can be read, private windows included. A browser window on screen whose address could not be read is left out of text and video and still silences system audio while that browser plays. Without the Accessibility permission, or when the window list cannot be read, system audio stays silenced: nothing could be checked at all, so that case stays closed. Redaction, the frame hold, held system audio and the surveys are unchanged.
+
+### The cost, stated plainly
+
+With the setting on, a blocked site that plays sound in a window Recall cannot read, such as one on another Space, is recorded while call mode is on. Screen text and video are not affected, because such a window is not on screen. The narrower choice was taken on purpose: an unread window that is on screen still silences audio, since there the address check usually succeeds one survey later.
+
+### What it saves at run time
+
+The title reads for ordinary apps were most of the Accessibility calls in a survey, and they caused the "window not judged yet" frame drops for those apps; both go away when the setting is on. The surveys, the frame hold and held system audio stay, because they also protect blocked sites and excluded apps and the default list has 31 blocked sites. Frame lateness is therefore unchanged. Removing the hold would need the blocked list to be empty as well, and is not part of this change.
+
+### Status
+
+`recall status` prints "Private windows: recorded" or "Private windows: left out" from `config.json`, and adds a line when the running app still has the other value because it has not been restarted. The Recall menu shows the same words, and `recall config` lists the mode.
+
 ## 2026-12-05: Per-window Accessibility records and the V-1 to V-5 review follow-ups
 
 ### One record per window instead of reading every window every survey
@@ -2009,6 +2039,21 @@ When a source's stop ran past 10 seconds, `LiveSources` set it aside and later p
 
 Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".
 
+## 2026-12-12: Search drops near-duplicate screen results
+
+A search often found the same window many times: each capture of a page that changed a little is its own moment, so 20 results could be 20 copies of one tab. `Diversify.apply` now runs over the fused, ranked list before the limit is taken, in rank order.
+
+- A screen result whose text is within Hamming distance 3 of an already kept screen result's SimHash is dropped, whatever window it came from. This catches the same text seen in two places, such as a build error shown in Xcode and in Terminal.
+- `SimHash` is 64 bits over the lowercased words of the moment's full text (split on anything that is not a letter or digit). Each word is hashed with FNV-1a and then mixed with the MurmurHash3 finalizer, because plain FNV-1a of short words that differ in one character, such as "1" and "3", shares many bits. Swift's `Hasher` is not used because it is seeded per process. Text with no words gets no SimHash and is never treated as a duplicate.
+- The threshold 3 is conservative: a one-word change in a 27-word text gives about 2 to 5, unrelated texts about 30. Only text that is almost the same is dropped. Short texts that share most words, such as "report number 1" and "report number 3", stay well apart (7 or more).
+- The full text is hashed, not the snippet, because a snippet depends on which search found the item and where the match was.
+- Audio results are not compared. Speech rarely repeats word for word, and two speakers saying the same thing are worth seeing.
+- Each kept result counts the near duplicates it absorbed in `SearchItem.similar`. Nothing shows the count yet; a later change can show "+N similar".
+
+The candidate lists were already 3 times the limit, so the user still gets up to `limit` results when some are dropped.
+
+There is no cap on results per window. A window whose title never changes (Terminal's "zsh", a Slack channel, Mail's "Inbox") holds many unrelated texts, and a cap would hide them with no sign that anything was left out.
+
 ## 2026-12-12: The menu says what Recall saw today
 
 "42,318 moments saved" grew forever and told a person nothing about whether Recall was useful today. The menu now says "Today: 6 apps, 14 web searches" instead: proof that it is working, in words that match what Claude can ask about. It counts distinct apps with a moment saved since midnight with one `count(DISTINCT app_name)` query over the timestamp index, and distinct web searches with the same rule `/v1/searches` uses, from at most 5,000 page addresses. Housekeeping reads it off the main thread at most once a minute, and the menu only redraws when the numbers change, so it costs two small queries a minute and writes nothing. Until the first read, the menu shows the moment count as before; a failed read keeps the last line, and losing the database clears it. No time-spent figure: Recall stores when a window was first and last seen, not how long it was in front, so any number of hours would be made up.
@@ -2136,37 +2181,6 @@ On 2026-12-12 twenty-five pull requests were open and GitHub ran about five macO
 - Main runs share one group and a newer one cancels the older. When several merges land together, only the newest main commit is built to the end. A broken merge in the middle is still caught, because the newest commit contains it.
 
 A runner on our own Mac would be faster, but this repository is public and a pull request from a stranger would then run code on that Mac.
-
-## 2026-12-12: A setting to record private browser windows
-
-Harsha is fine with private windows being recorded on his Mac, and the private-window rule was the cause of the largest loss in call mode: a Chrome window on another Space cannot be read, might be private, and so silenced all system audio whenever Chrome played sound. `"recordPrivateWindows": true` in `config.json` turns the rule off. The default stays false, so nothing changes for anyone who does not set it.
-
-### What the setting gates
-
-The flag lives on `ExclusionList`, which every privacy decision already receives.
-
-- `isPrivateWindow(title:)` answers false. That removes the title-marker check from screen text, from the video plan for browsers and other apps, from the front-window check and from the audio survey.
-- Tor Browser and Mullvad Browser are no longer treated as always private. Their bundle ids can be added to `excludedBundleIDs` to keep them out, which works in both modes.
-- A browser window whose address was read no longer also needs an Accessibility title. The title was required only to rule out a private window.
-- Ordinary apps skip the title pass. It existed only to find private-marker titles, and it kept an app's windows out of the video until they had been read once.
-- In the audio survey, an unread browser window that is not on screen is no longer a doubt.
-
-### What stays the same in both modes
-
-Excluded apps are left out of text, video and audio. Blocked sites are checked from the address wherever it can be read, private windows included. A browser window on screen whose address could not be read is left out of text and video and still silences system audio while that browser plays. Without the Accessibility permission, or when the window list cannot be read, system audio stays silenced: nothing could be checked at all, so that case stays closed. Redaction, the frame hold, held system audio and the surveys are unchanged.
-
-### The cost, stated plainly
-
-With the setting on, a blocked site that plays sound in a window Recall cannot read, such as one on another Space, is recorded while call mode is on. Screen text and video are not affected, because such a window is not on screen. The narrower choice was taken on purpose: an unread window that is on screen still silences audio, since there the address check usually succeeds one survey later.
-
-### What it saves at run time
-
-The title reads for ordinary apps were most of the Accessibility calls in a survey, and they caused the "window not judged yet" frame drops for those apps; both go away when the setting is on. The surveys, the frame hold and held system audio stay, because they also protect blocked sites and excluded apps and the default list has 31 blocked sites. Frame lateness is therefore unchanged. Removing the hold would need the blocked list to be empty as well, and is not part of this change.
-
-### Status
-
-`recall status` prints "Private windows: recorded" or "Private windows: left out" from `config.json`, and adds a line when the running app still has the other value because it has not been restarted. The Recall menu shows the same words, and `recall config` lists the mode.
-
 ## 2026-12-12: Open search… turns the local server on
 
 Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.
@@ -2212,3 +2226,11 @@ Coming back to work after a break, the first question is usually "what was I doi
 ## 2026-12-12: The welcome window wraps its text and names its buttons for VoiceOver
 
 On a real Mac the welcome window cut the permission descriptions, the Quit & Reopen note and the Connect to Claude line short with "…", because SwiftUI gave each row one line beside its button. The rows and the window now take their full height (`fixedSize(horizontal: false, vertical: true)`), so every sentence wraps. VoiceOver read three identical "Allow…" buttons and unlabeled circles; each button now says which permission it is for, and each circle says "Allowed" or "Not allowed yet".
+
+## 2026-12-12: The welcome window says how to delete everything without Terminal
+
+The privacy box told people to run `scripts/uninstall.sh --delete-data`, a script in the source folder that someone who downloaded Recall.app never sees. It now says to open the data folder from the menu, quit Recall and move the folder to the Trash. Everything Recall recorded is in that folder, so this deletes all of it; Recall starts with an empty history next time. The uninstall script still exists for removing the app and its Keychain keys too.
+
+## 2026-12-12: The welcome window ends by showing how to search
+
+"Start recording" used to close the welcome window, and nothing told a new person what to do next, so the first time they saw Recall work was whenever they thought to look. Now the window changes to a short "Recall is recording" page that names the search shortcut (taken from the registered hot key, so a changed or turned-off shortcut is shown correctly or not at all), tells them to search for something in a minute, and offers Open search. Closing the page or choosing Done just closes the window. Open search does what the menu item does, so it turns the local server on if it is off. On a first launch the database opens in the seconds while the person reads the permission steps; in the rare case it is not open yet, Open search does nothing, as the greyed-out menu item would, and the shortcut on the page still works later. "Skip for now" still closes the window at once, because recording stays paused.

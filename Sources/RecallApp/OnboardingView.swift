@@ -81,13 +81,47 @@ struct OnboardingView: View {
             )
             Text("Pause any time: choose Pause recording in the Recall menu.")
             Text("Delete recent history: choose Delete recent in the Recall menu.")
-            Text("Delete everything: run `scripts/uninstall.sh --delete-data`.")
+            Text(
+                "Delete everything: choose Settings > Open data folder in the Recall menu, "
+                    + "quit Recall, then move that folder to the Trash."
+            )
         }
         .font(.callout)
         .fixedSize(horizontal: false, vertical: true)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+struct OnboardingDoneView: View {
+    let shortcut: String?
+    let onSearch: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Recall is recording", systemImage: "record.circle")
+                .font(.title2).bold()
+            Text(
+                "Work as usual. In a minute, search for something you just saw or said, "
+                    + "and Recall finds the moment."
+            )
+            if let shortcut {
+                Text("Press \(shortcut) in any app to search.").font(.headline)
+            }
+            Text("Pause or delete recent history any time from the Recall menu.")
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Done", action: onDone)
+                    .keyboardShortcut(.cancelAction)
+                Button("Open search", action: onSearch)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
     }
 }
 
