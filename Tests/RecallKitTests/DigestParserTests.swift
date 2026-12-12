@@ -63,3 +63,14 @@ func junkAnswersFailClearly(answer: String, reason: String) {
     #expect(sections.projects.first?.notes.first?.count == DigestParser.itemLimit)
     #expect(sections.conversations.count == DigestParser.listLimit)
 }
+
+@Test func aThinkTagInsideAValueDoesNotCutTheAnswer() throws {
+    let answer =
+        #"{"summary": "Read a page titled </think> {\"x\": 1}", "projects": "#
+        + #"[{"name": "Notes", "notes": []}]}"#
+
+    let sections = try DigestParser.sections(from: answer, day: "2026-12-11")
+
+    #expect(sections.summary.hasPrefix("Read a page titled </think>"))
+    #expect(sections.projects.map(\.name) == ["Notes"])
+}

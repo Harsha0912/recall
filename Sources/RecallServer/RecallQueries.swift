@@ -107,9 +107,17 @@ public struct RecallQueries: Sendable {
         guard date.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else {
             throw APIError.badRequest("date must look like 2026-11-28.")
         }
-        let digests = DigestFolder(dataDirectory: dataDirectory)
-        if let markdown = digests.read(day: date, limit: Self.digestLimit) {
-            return DigestResponse(date: date, markdown: markdown)
+        let digests = DigestFolder(dataDirectory: dataDirectory, files: mediaFiles)
+        do {
+            if let markdown = try digests.read(day: date, limit: Self.digestLimit) {
+                return DigestResponse(date: date, markdown: markdown)
+            }
+        } catch {
+            throw APIError(
+                status: 500,
+                code: "digest_unreadable",
+                message: "The digest for \(date) could not be decrypted: \(error)"
+            )
         }
         guard let start = SinceParser.date(from: date, now: parameters.now),
             let end = Calendar.current.date(byAdding: .day, value: 1, to: start)

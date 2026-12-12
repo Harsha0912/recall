@@ -63,7 +63,7 @@ struct StatusCommand: ParsableCommand {
         }
 
         if let setup = try? DigestSetup.load(dataDirectory: directory) {
-            let state = (try? DigestStateFile.read(in: directory)) ?? DigestState()
+            let state = Result { try DigestStateFile.read(in: directory) }
             print("Digest:        \(setup.statusLine(state: state))")
         }
 

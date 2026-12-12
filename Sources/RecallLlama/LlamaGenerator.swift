@@ -1,4 +1,5 @@
 import Foundation
+import RecallDigest
 import llama
 
 public struct LlamaOutput: Equatable, Sendable {
@@ -8,6 +9,7 @@ public struct LlamaOutput: Equatable, Sendable {
     public var promptSeconds: Double
     public var generateSeconds: Double
     public var stoppedAtLimit: Bool
+    public var trimmedCharacters: Int
 }
 
 public enum LlamaError: Error, Equatable, CustomStringConvertible {
@@ -74,9 +76,12 @@ public final class LlamaGenerator {
         llama_model_free(model)
     }
 
-    public static func chatPrompt(system: String, user: String) -> String {
-        "<|im_start|>system\n\(system)<|im_end|>\n<|im_start|>user\n\(user)<|im_end|>\n"
-            + "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    public func promptTokens(system: String, user: String) throws -> [llama_token] {
+        var tokens: [llama_token] = []
+        for piece in DigestChat.pieces(system: system, user: user) {
+            tokens += try tokenize(piece.text, special: piece.isTemplate)
+        }
+        return tokens
     }
 
     public func generate(
@@ -85,8 +90,16 @@ public final class LlamaGenerator {
         maxTokens: Int,
         grammar: String?
     ) throws -> LlamaOutput {
-        let tokens = try tokenize(Self.chatPrompt(system: system, user: user))
         let limit = contextTokens - maxTokens - 8
+        var content = user
+        var tokens = try promptTokens(system: system, user: content)
+        var tries = 0
+        while tokens.count > limit, tries < 6, !content.isEmpty {
+            let fraction = Double(limit) / Double(tokens.count) * 0.9
+            content = DigestChat.shortened(content, keeping: fraction)
+            tokens = try promptTokens(system: system, user: content)
+            tries += 1
+        }
         guard tokens.count <= limit else {
             throw LlamaError.promptTooLong(tokens: tokens.count, limit: limit)
         }
@@ -118,7 +131,8 @@ public final class LlamaGenerator {
             generatedTokens: generated,
             promptSeconds: promptSeconds,
             generateSeconds: Date().timeIntervalSince(generateStart),
-            stoppedAtLimit: stoppedAtLimit
+            stoppedAtLimit: stoppedAtLimit,
+            trimmedCharacters: max(0, user.count - content.count)
         )
     }
 
@@ -140,7 +154,7 @@ public final class LlamaGenerator {
         return chain
     }
 
-    private func tokenize(_ text: String) throws -> [llama_token] {
+    private func tokenize(_ text: String, special: Bool) throws -> [llama_token] {
         let utf8 = Array(text.utf8CString.dropLast())
         var tokens = [llama_token](repeating: 0, count: utf8.count + 8)
         let count = utf8.withUnsafeBufferPointer { text in
@@ -151,7 +165,7 @@ public final class LlamaGenerator {
                 &tokens,
                 Int32(tokens.count),
                 false,
-                true
+                special
             )
         }
         guard count >= 0 else { throw LlamaError.cannotTokenize }

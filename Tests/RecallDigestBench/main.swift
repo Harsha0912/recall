@@ -105,6 +105,7 @@ guard let output = option("--out") else {
 let data = URL(fileURLWithPath: output).appendingPathComponent("data")
 try? FileManager.default.removeItem(at: data)
 let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore())
+let mediaKey = DatabaseKey.random()
 try Fixture.fill(database)
 
 if CommandLine.arguments.contains("--print-request") {
@@ -142,7 +143,10 @@ let generator = TimedGenerator(
 )
 let writer = DigestWriter(
     database: database,
-    folder: DigestFolder(dataDirectory: data),
+    folder: DigestFolder(
+        dataDirectory: data,
+        files: LazyMediaFiles { try EncryptedFileStore(dataDirectory: data, key: mediaKey) }
+    ),
     generator: generator
 )
 let started = Date()
@@ -150,22 +154,24 @@ do {
     let outcome = try await writer.write(day: Fixture.day, force: true)
     let seconds = Date().timeIntervalSince(started)
     await generator.stop()
-    if case .written(let file) = outcome {
-        print(try String(contentsOf: file, encoding: .utf8))
+    if case .written = outcome {
+        let files = LazyMediaFiles { try EncryptedFileStore(dataDirectory: data, key: mediaKey) }
+        print(try DigestFolder(dataDirectory: data, files: files).read(day: Fixture.day) ?? "")
     }
     for generation in await generator.generations {
         print(
             String(
                 format:
                     "load %.1f s, prompt %d tokens in %.1f s, answer %d tokens in %.1f s, "
-                    + "total %.1f s, stopped at limit %@",
+                    + "total %.1f s, stopped at limit %@, trimmed %d characters",
                 generation.loadSeconds,
                 generation.promptTokens,
                 generation.promptSeconds,
                 generation.generatedTokens,
                 generation.generateSeconds,
                 seconds,
-                generation.stoppedAtLimit ? "yes" : "no"
+                generation.stoppedAtLimit ? "yes" : "no",
+                generation.trimmedCharacters
             )
         )
     }

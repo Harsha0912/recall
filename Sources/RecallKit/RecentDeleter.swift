@@ -9,11 +9,16 @@ public struct RecentDeleter: Sendable {
     public init(
         database: RecallDatabase,
         mediaFolder: MediaFolder,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        digestPlainFolder: URL? = nil
     ) {
         self.database = database
         self.mediaFolder = mediaFolder
-        digests = DigestFolder(dataDirectory: mediaFolder.dataDirectory, calendar: calendar)
+        digests = DigestFolder(
+            dataDirectory: mediaFolder.dataDirectory,
+            calendar: calendar,
+            plainFolder: digestPlainFolder
+        )
     }
 
     @discardableResult
@@ -51,17 +56,26 @@ public struct RecentDeleter: Sendable {
         now: Date,
         into report: inout DeletionReport
     ) {
-        do {
-            report.digestsDeleted = try digests.delete(overlapping: start, to: end)
-        } catch {
-            report.fileErrors.append("a digest in \(digests.url.path): \(error)")
-        }
-        let touched = DigestDay.days(from: start, through: min(end, now), in: digests.calendar)
+        let touched = DigestDay.days(
+            from: start,
+            until: min(end, now.addingTimeInterval(1)),
+            in: digests.calendar
+        )
         let dataDirectory = mediaFolder.dataDirectory
-        guard !touched.isEmpty || !report.digestsDeleted.isEmpty else { return }
         do {
-            try DigestStateFile.update(in: dataDirectory) {
-                $0.deleted(days: Array(Set(touched + report.digestsDeleted)))
+            try DigestStateFile.locked(in: dataDirectory) {
+                let removal = digests.delete(overlapping: start, to: end)
+                report.digestsDeleted = removal.sealed
+                report.plainDigestsDeleted = removal.plain
+                report.fileErrors += removal.failures
+                let days = Array(Set(touched + removal.sealed + removal.plain)).sorted()
+                guard !days.isEmpty else { return }
+                var state = try DigestStateFile.read(in: dataDirectory)
+                state.deleted(days: days)
+                try DigestStateFile.write(state, in: dataDirectory)
+                if FileManager.default.fileExists(atPath: digests.url.path) {
+                    report.daysWithoutDigest = days
+                }
             }
         } catch {
             report.fileErrors.append("\(DigestStateFile.fileName): \(error)")
@@ -74,6 +88,8 @@ public struct DeletionReport: Equatable, Sendable {
     public var filesDeleted = 0
     public var fileErrors: [String] = []
     public var digestsDeleted: [String] = []
+    public var plainDigestsDeleted: [String] = []
+    public var daysWithoutDigest: [String] = []
 
     public init(records: DeletedRecords) {
         self.records = records
@@ -93,10 +109,23 @@ public struct DeletionReport: Equatable, Sendable {
     }
 
     var digestNote: String {
-        guard !digestsDeleted.isEmpty else { return "" }
-        let days = digestsDeleted.sorted().joined(separator: ", ")
-        return digestsDeleted.count == 1
-            ? " Also deleted the digest for \(days)." : " Also deleted the digests for \(days)."
+        var note = ""
+        if !digestsDeleted.isEmpty {
+            let days = digestsDeleted.sorted().joined(separator: ", ")
+            note +=
+                digestsDeleted.count == 1
+                ? " Also deleted the digest for \(days)." : " Also deleted the digests for \(days)."
+        }
+        if !plainDigestsDeleted.isEmpty {
+            let days = plainDigestsDeleted.sorted().joined(separator: ", ")
+            note += " Also deleted the plain text copy of the digest for \(days)."
+        }
+        if !daysWithoutDigest.isEmpty {
+            note +=
+                " Recall will not write a digest on its own for "
+                + daysWithoutDigest.joined(separator: ", ") + "."
+        }
+        return note
     }
 
     var backupNote: String {

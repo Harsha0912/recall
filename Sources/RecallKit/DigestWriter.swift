@@ -23,12 +23,23 @@ public struct DigestWriter: Sendable {
         self.generator = generator
     }
 
-    public func write(day: String, force: Bool = false) async throws -> Outcome {
+    private var dataDirectory: URL { folder.url.deletingLastPathComponent() }
+
+    public func write(
+        day: String,
+        force: Bool = false,
+        byHand: Bool = false,
+        now: Date = Date(),
+        shouldStop: @Sendable () -> Bool = { false }
+    ) async throws -> Outcome {
         guard let interval = DigestDay.interval(of: day, in: folder.calendar) else {
             throw DigestFailure.notADay(day)
         }
         if !force, folder.exists(day: day) {
             return .alreadyWritten(folder.fileURL(day: day))
+        }
+        if !byHand, try DigestStateFile.read(in: dataDirectory).isDeleted(day) {
+            throw DigestFailure.dayDeleted(day)
         }
         let moments = try database.moments.moments(from: interval.start, to: interval.end)
         let speech = try database.transcripts.segments(
@@ -41,7 +52,9 @@ public struct DigestWriter: Sendable {
             return .nothingRecorded
         }
         let input = DigestInput.text(for: moments, speech: speech, calendar: folder.calendar)
+        guard !shouldStop() else { throw DigestFailure.stopped }
         let generation = try await generator.generate(DigestRequest.prompt(day: day, input: input))
+        guard !shouldStop() else { throw DigestFailure.stopped }
         let sections: DigestSections
         do {
             sections = try DigestParser.sections(from: generation.text, day: day)
@@ -49,6 +62,22 @@ public struct DigestWriter: Sendable {
             throw DigestFailure.answerCutOff
         }
         let markdown = DigestMarkdown.render(sections) + "\n" + Self.note + "\n"
-        return .written(try folder.write(markdown, day: day))
+        let directory = dataDirectory
+        let file = try DigestStateFile.locked(in: directory) {
+            var state = try DigestStateFile.read(in: directory)
+            if state.isDeleted(day), !byHand {
+                throw DigestFailure.deletedMeanwhile(day)
+            }
+            let file = try folder.write(markdown, day: day)
+            state.undelete(day)
+            state.written(day: day, at: now, dayIsOver: now >= interval.end)
+            do {
+                try DigestStateFile.write(state, in: directory)
+            } catch {
+                throw DigestFailure.stateNotSaved(String(describing: error))
+            }
+            return file
+        }
+        return .written(file)
     }
 }

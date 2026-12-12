@@ -23,7 +23,8 @@ final class LlamaTextModel: DigestTextModel {
             generatedTokens: output.generatedTokens,
             promptSeconds: output.promptSeconds,
             generateSeconds: output.generateSeconds,
-            stoppedAtLimit: output.stoppedAtLimit
+            stoppedAtLimit: output.stoppedAtLimit,
+            trimmedCharacters: output.trimmedCharacters
         )
     }
 }

@@ -84,11 +84,15 @@ extension AppDelegate {
 
     func deleteLast(minutes: Int) {
         guard let context, DeleteDialogs.confirm(minutes: minutes) else { return }
+        let plainFolder = (try? ConfigFile.load(dataDirectory: context.dataDirectory))?.digest
+            .plainTextFolderURL()
         let deleter = RecentDeleter(
             database: context.database,
-            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
+            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory),
+            digestPlainFolder: plainFolder
         )
         Task {
+            await stopDigest(because: "a delete")
             await sources?.discardBuffered()
             logger.log("delete: dropped buffered audio, video and screen text state")
             do {

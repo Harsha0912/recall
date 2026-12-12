@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallEmbeddings
+import RecallStorage
 import Testing
 
 @testable import RecallKit
@@ -42,12 +43,7 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
         try fixture.addMoment(day, hour: 14)
     }
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
-    let job = DigestJob(
-        dataDirectory: fixture.folder,
-        database: fixture.database,
-        generator: generator,
-        schedule: schedule
-    )
+    let job = fixture.job(generator)
     let wake = DigestFixture.date("2026-12-12", hour: 8)
 
     let report = await job.run(now: wake)
@@ -69,13 +65,7 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 14)
     let generator = FakeDigestGenerator(answers: ["crash", "junk", goodDigestAnswer])
-    let oneDay = DigestSchedule(hour: 3, calendar: digestCalendar)
-    let job = DigestJob(
-        dataDirectory: fixture.folder,
-        database: fixture.database,
-        generator: generator,
-        schedule: oneDay
-    )
+    let job = fixture.job(generator)
     let now = DigestFixture.date("2026-12-12", hour: 4)
 
     let first = await job.run(now: now)
@@ -90,23 +80,67 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     #expect(state.lastFailure?.message.contains("No file was written") == true)
 }
 
-@Test func aStopRequestEndsTheRunWithoutUsingAnAttempt() async throws {
+@Test func aStopDuringTheModelRunEndsTheRunWithoutUsingAnAttempt() async throws {
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 14)
-    let job = DigestJob(
-        dataDirectory: fixture.folder,
-        database: fixture.database,
-        generator: FakeDigestGenerator(answers: [goodDigestAnswer]),
-        schedule: schedule,
-        shouldStop: { true }
-    )
+    try fixture.addMoment("2026-12-10", hour: 14)
+    let stop = StopFlag()
+    let generator = FakeDigestGenerator(answers: ["stopped", goodDigestAnswer])
+    await generator.setOnGenerate { stop.set() }
+    let job = fixture.job(generator, shouldStop: { stop.isSet })
 
     let report = await job.run(now: DigestFixture.date("2026-12-12", hour: 4))
 
     #expect(report.stoppedEarly)
     #expect(report.written.isEmpty)
+    #expect(await generator.prompts.count == 1)
+    #expect(await generator.stops == 1)
     #expect(!fixture.digests.exists(day: "2026-12-11"))
+    let state = try DigestStateFile.read(in: fixture.folder)
+    #expect(state.attempts["2026-12-11"] == 0)
+    #expect(state.attempts["2026-12-10"] == nil)
+}
+
+@Test func anUnreadableStateFileMeansNoRunAndSaysSo() async throws {
+    let fixture = try DigestFixture()
+    defer { fixture.remove() }
+    try fixture.addMoment("2026-12-11", hour: 14)
+    try Data("{not json".utf8).write(to: DigestStateFile.url(in: fixture.folder))
+    let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+
+    let report = await fixture.job(generator).run(now: DigestFixture.date("2026-12-12", hour: 4))
+
+    #expect(report.problem?.contains("cannot be read") == true)
+    #expect(await generator.prompts.isEmpty)
+    #expect(
+        try String(contentsOf: DigestStateFile.url(in: fixture.folder), encoding: .utf8)
+            == "{not json"
+    )
+    #expect(throws: DigestFailure.self) { try DigestStateFile.update(in: fixture.folder) { _ in } }
+}
+
+@Test func aSecondDigestRunWaitsForTheWorkerLock() async throws {
+    let fixture = try DigestFixture()
+    defer { fixture.remove() }
+    try fixture.addMoment("2026-12-11", hour: 14)
+    let held = try #require(try ProcessLock.digestWorker.tryAcquire(in: fixture.folder))
+    let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+
+    let report = await fixture.job(generator).run(now: DigestFixture.date("2026-12-12", hour: 4))
+    held.release()
+
+    #expect(report.problem == DigestFailure.busy.description)
+    #expect(await generator.prompts.isEmpty)
+}
+
+final class StopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool { lock.withLock { value } }
+
+    func set() { lock.withLock { value = true } }
 }
 
 private func decide(
@@ -157,13 +191,17 @@ private func decide(
     }
     var state = DigestState()
 
-    #expect(setup(tier: .light).statusLine(state: state) == DigestPolicy.lightTierReason)
-    #expect(setup(enabled: false).statusLine(state: state) == DigestPolicy.disabledReason)
+    #expect(setup(tier: .light).statusLine(state: .success(state)) == DigestPolicy.lightTierReason)
+    #expect(setup(enabled: false).statusLine(state: .success(state)) == DigestPolicy.disabledReason)
     state.downloadFraction = 0.42
     #expect(
-        setup().statusLine(state: state)
+        setup().statusLine(state: .success(state))
             == "on, waiting for the model download (5.0 GB, 42% done)"
     )
+    state.downloadFailures = DigestSetup.maximumDownloadFailures
+    #expect(setup().statusLine(state: .success(state)).contains("is not tried again on its own"))
+    let unreadable = setup().statusLine(state: .failure(DigestFailure.stateUnreadable("bad")))
+    #expect(unreadable.hasPrefix("on, but digest-status.json cannot be read"))
 
     let model = DigestModel.standard
     try FileManager.default.createDirectory(
@@ -174,8 +212,35 @@ private func decide(
     state.written(day: "2026-12-11", at: Date(timeIntervalSince1970: 0))
     state.failed(day: "2026-12-10", message: "The model process failed: it crashed.", at: .now)
     #expect(
-        setup().statusLine(state: state)
-            == "on, last written for 2026-12-11, at 3:00 each night; "
+        setup().statusLine(state: .success(state))
+            == "on, last written for 2026-12-11, from 3:00 each day; "
             + "last failure for 2026-12-10: The model process failed: it crashed."
     )
+}
+
+@Test func failedDownloadsWaitLongerEachTimeAndStopAfterFive() {
+    let setup = DigestSetup(settings: DigestSettings(enabled: true), tier: .heavy)
+    let failedAt = Date(timeIntervalSince1970: 1_000_000)
+    var state = DigestState()
+    #expect(setup.mayDownload(state: state, now: failedAt))
+
+    state.downloadFailures = 1
+    state.downloadFailedAt = failedAt
+    #expect(!setup.mayDownload(state: state, now: failedAt.addingTimeInterval(3_599)))
+    #expect(setup.mayDownload(state: state, now: failedAt.addingTimeInterval(3_600)))
+    state.downloadFailures = 3
+    #expect(!setup.mayDownload(state: state, now: failedAt.addingTimeInterval(4 * 3_600 - 1)))
+    #expect(setup.mayDownload(state: state, now: failedAt.addingTimeInterval(4 * 3_600)))
+    state.downloadFailures = DigestSetup.maximumDownloadFailures
+    #expect(!setup.mayDownload(state: state, now: failedAt.addingTimeInterval(1e7)))
+}
+
+@Test func theDownloadNeedsTheModelSizeAndAMarginFree() throws {
+    let setup = DigestSetup(settings: DigestSettings(enabled: true), tier: .heavy)
+    let needed = Int64(setup.model.downloadBytes) + DigestSetup.spaceMargin
+
+    #expect(throws: DigestFailure.notEnoughSpace(needed: needed, free: needed - 1)) {
+        try setup.checkSpace(free: needed - 1)
+    }
+    try setup.checkSpace(free: needed)
 }

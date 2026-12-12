@@ -15,6 +15,8 @@ public actor WorkerDigestGenerator: DigestGenerating {
     public let contextTokens: Int
     public let timeout: Duration
     private var worker: WorkerProcess?
+    private var stopped = false
+    public private(set) var launches = 0
 
     public init(
         executable: URL,
@@ -36,14 +38,17 @@ public actor WorkerDigestGenerator: DigestGenerating {
         return FileManager.default.isExecutableFile(atPath: candidate.path) ? candidate : nil
     }
 
+    public var workerProcessIdentifier: Int32? { worker?.processIdentifier }
+
     public func generate(_ prompt: DigestPrompt) async throws -> DigestGeneration {
+        guard !stopped else { throw DigestFailure.stopped }
         let process = try running()
         let line: String
         do {
             line = try await process.exchange(DigestWorkerLine.encode(prompt), timeout: timeout)
         } catch {
             drop(process)
-            throw DigestFailure.worker(Self.plain(error))
+            throw stopped ? DigestFailure.stopped : DigestFailure.worker(Self.plain(error))
         }
         guard let reply = try? DigestWorkerLine.decode(DigestWorkerReply.self, from: line) else {
             drop(process)
@@ -55,9 +60,12 @@ public actor WorkerDigestGenerator: DigestGenerating {
         return generation
     }
 
-    public func stop() {
-        worker?.stop()
-        worker = nil
+    public func stop() async {
+        stopped = true
+        guard let worker else { return }
+        self.worker = nil
+        worker.stop()
+        await worker.exited()
     }
 
     private func running() throws -> WorkerProcess {
@@ -75,6 +83,7 @@ public actor WorkerDigestGenerator: DigestGenerating {
                 qualityOfService: .background
             )
             worker = fresh
+            launches += 1
             return fresh
         } catch {
             throw DigestFailure.worker("it could not start: \(error.localizedDescription)")

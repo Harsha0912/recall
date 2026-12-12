@@ -31,8 +31,17 @@ fi
 [[ -d "$LLAMA_FRAMEWORK" ]] || { echo "error: llama.framework was not found"; exit 1; }
 cp -R "$LLAMA_FRAMEWORK" "$CONTENTS/Frameworks/"
 LLAMA="$CONTENTS/Frameworks/llama.framework/Versions/A/llama"
-lipo "$LLAMA" -thin arm64 -output "$LLAMA.arm64"
-mv "$LLAMA.arm64" "$LLAMA"
+[[ -f "$LLAMA" && ! -L "$LLAMA" ]] || LLAMA="$CONTENTS/Frameworks/llama.framework/llama"
+[[ -f "$LLAMA" ]] || { echo "error: no llama binary inside llama.framework"; exit 1; }
+LLAMA_ARCHS="$(lipo -archs "$LLAMA")"
+case " $LLAMA_ARCHS " in
+    *" arm64 "*) ;;
+    *) echo "error: llama.framework has no arm64 code ($LLAMA_ARCHS)"; exit 1 ;;
+esac
+if [[ "$LLAMA_ARCHS" != "arm64" ]]; then
+    lipo "$LLAMA" -thin arm64 -output "$LLAMA.arm64"
+    mv "$LLAMA.arm64" "$LLAMA"
+fi
 
 mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do

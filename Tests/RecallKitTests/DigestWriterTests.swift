@@ -24,7 +24,10 @@ import Testing
     let expected =
         DigestMarkdown.render(try DigestParser.sections(from: goodDigestAnswer, day: "2026-12-11"))
         + "\n" + DigestWriter.note + "\n"
-    #expect(try String(contentsOf: file, encoding: .utf8) == expected)
+    #expect(try fixture.text(of: "2026-12-11") == expected)
+    let sealed = try Data(contentsOf: file)
+    #expect(sealed.prefix(4) == Data("RCLM".utf8))
+    #expect(sealed.range(of: Data("garden fair".utf8)) == nil)
     let prompt = try #require(await generator.prompts.first)
     #expect(prompt.user.contains("09:00\n- Notes: Fair plan"))
     #expect(prompt.user.contains("- Said by Sam: the stall goes by the gate"))
@@ -46,12 +49,14 @@ import Testing
     _ = try await writer.write(day: "2026-12-11")
 
     let files = FileManager.default
-    let file = try files.attributesOfItem(atPath: fixture.digests.fileURL(day: "2026-12-11").path)
+    let file = try files.attributesOfItem(
+        atPath: fixture.digests.fileURL(day: "2026-12-11").path
+    )
     let folder = try files.attributesOfItem(atPath: fixture.digests.url.path)
     #expect((file[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     #expect((folder[.posixPermissions] as? NSNumber)?.intValue == 0o700)
     let leftovers = try files.contentsOfDirectory(atPath: fixture.digests.url.path)
-    #expect(leftovers == ["2026-12-11.md"])
+    #expect(leftovers == ["2026-12-11.md.enc"])
 }
 
 @Test func aDayWithNothingRecordedWritesNothingAndAsksNoModel() async throws {
@@ -87,12 +92,12 @@ import Testing
 
     let kept = try await writer.write(day: "2026-12-11")
     #expect(kept == .alreadyWritten(file))
-    #expect(try String(contentsOf: file, encoding: .utf8) == "# Old digest")
+    #expect(try fixture.text(of: "2026-12-11") == "# Old digest")
     #expect(await generator.prompts.isEmpty)
 
     let forced = try await writer.write(day: "2026-12-11", force: true)
     #expect(forced == .written(file))
-    #expect(try String(contentsOf: file, encoding: .utf8).hasPrefix("# Digest for 2026-12-11"))
+    #expect(try fixture.text(of: "2026-12-11")?.hasPrefix("# Digest for 2026-12-11") == true)
 }
 
 @Test func junkFromTheModelLeavesNoFileAndKeepsTheOldOne() async throws {
@@ -109,8 +114,7 @@ import Testing
     await #expect(throws: DigestFailure.unreadableAnswer("it was not JSON")) {
         try await writer.write(day: "2026-12-11", force: true)
     }
-    let file = fixture.digests.fileURL(day: "2026-12-11")
-    #expect(try String(contentsOf: file, encoding: .utf8) == "# Old digest")
+    #expect(try fixture.text(of: "2026-12-11") == "# Old digest")
 }
 
 @Test func anAnswerCutOffAtTheTokenLimitSaysSo() async throws {
@@ -149,4 +153,125 @@ extension FakeDigestGenerator {
     func setStoppedAtLimit() {
         stoppedAtLimit = true
     }
+}
+
+@Test func aPlainCopyIsWrittenOnlyWhenTheFolderIsSet() async throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    try fixture.addMoment("2026-12-11", hour: 9)
+    let writer = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: FakeDigestGenerator(answers: [goodDigestAnswer])
+    )
+
+    _ = try await writer.write(day: "2026-12-11")
+
+    let plain = try #require(fixture.digests.plainURL(day: "2026-12-11"))
+    #expect(try String(contentsOf: plain, encoding: .utf8) == fixture.text(of: "2026-12-11"))
+    let mode = try FileManager.default.attributesOfItem(atPath: plain.path)[.posixPermissions]
+    #expect((mode as? NSNumber)?.intValue == 0o600)
+    let noCopy = try DigestFixture()
+    defer { noCopy.remove() }
+    #expect(noCopy.digests.plainURL(day: "2026-12-11") == nil)
+}
+
+@Test func aDayDeletedWhileTheModelRunsGetsNoFileAndKeepsItsMark() async throws {
+    for outside in [false, true] {
+        let fixture = try DigestFixture()
+        defer { fixture.remove() }
+        try fixture.addMoment("2026-12-11", hour: 9)
+        let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+        await generator.setBlocks()
+        let job = fixture.job(generator)
+        let run = Task { await job.run(now: DigestFixture.date("2026-12-12", hour: 4)) }
+        await generator.waitForCall()
+
+        if outside {
+            try DigestStateFile.update(in: fixture.folder) { $0.deleted(days: ["2026-12-11"]) }
+        } else {
+            _ = try fixture.deleter.delete(
+                from: DigestFixture.date("2026-12-11", hour: 9),
+                to: DigestFixture.date("2026-12-11", hour: 10),
+                now: DigestFixture.date("2026-12-12", hour: 4)
+            )
+        }
+        await generator.release()
+        let report = await run.value
+
+        #expect(report.dropped == ["2026-12-11"])
+        #expect(!fixture.digests.exists(day: "2026-12-11"))
+        #expect(try DigestStateFile.read(in: fixture.folder).isDeleted("2026-12-11"))
+    }
+}
+
+@Test func writingADeletedDayByHandNeedsForce() async throws {
+    let fixture = try DigestFixture()
+    defer { fixture.remove() }
+    try fixture.addMoment("2026-12-11", hour: 9)
+    try DigestStateFile.update(in: fixture.folder) { $0.deleted(days: ["2026-12-11"]) }
+    let writer = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
+    )
+
+    await #expect(throws: DigestFailure.dayDeleted("2026-12-11")) {
+        try await writer.write(day: "2026-12-11")
+    }
+    _ = try await writer.write(day: "2026-12-11", force: true, byHand: true)
+
+    #expect(fixture.digests.exists(day: "2026-12-11"))
+    #expect(try !DigestStateFile.read(in: fixture.folder).isDeleted("2026-12-11"))
+}
+
+@Test func aWriteFromTheJobNeverClearsADeleteMark() {
+    var state = DigestState()
+    state.deleted(days: ["2026-12-11"])
+
+    state.written(day: "2026-12-11", at: .now)
+
+    #expect(state.isDeleted("2026-12-11"))
+}
+
+@Test func aStopBeforeTheModelRunsAsksNoModel() async throws {
+    let fixture = try DigestFixture()
+    defer { fixture.remove() }
+    try fixture.addMoment("2026-12-11", hour: 9)
+    let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+    let writer = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: generator
+    )
+
+    await #expect(throws: DigestFailure.stopped) {
+        try await writer.write(day: "2026-12-11", shouldStop: { true })
+    }
+    #expect(await generator.prompts.isEmpty)
+}
+
+@Test func aDayWrittenBeforeItEndedIsWrittenAgainAtNight() async throws {
+    let fixture = try DigestFixture()
+    defer { fixture.remove() }
+    try fixture.addMoment("2026-12-11", hour: 9)
+    let generator = FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
+    let writer = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: generator
+    )
+    _ = try await writer.write(
+        day: "2026-12-11",
+        force: true,
+        byHand: true,
+        now: DigestFixture.date("2026-12-11", hour: 12)
+    )
+    #expect(try DigestStateFile.read(in: fixture.folder).writtenEarly == ["2026-12-11"])
+
+    let report = await fixture.job(generator).run(now: DigestFixture.date("2026-12-12", hour: 4))
+
+    #expect(report.written == ["2026-12-11"])
+    #expect(await generator.prompts.count == 2)
+    #expect(try DigestStateFile.read(in: fixture.folder).writtenEarly.isEmpty)
 }

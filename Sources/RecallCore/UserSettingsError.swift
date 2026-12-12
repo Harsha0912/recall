@@ -6,6 +6,7 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
     case intervalTooShort(Double)
     case outOfRange(key: String, value: String, allowed: String)
     case invalidHotKey(key: String, value: String)
+    case notAnAbsolutePath(key: String, value: String)
 
     public var description: String {
         switch self {
@@ -22,12 +23,16 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
                 + "or heavy, visualRecord and audio objects of numbers and true or false, "
                 + "server an object with enabled (true or false), port (a number) and "
                 + "allowedOrigins (a list of strings), hotKeys an object of strings, and digest "
-                + "an object with enabled (true or false) and hour (a number from 0 to 23)."
+                + "an object with enabled (true or false), hour (a number from 0 to 23) and "
+                + "plainTextFolder (a path)."
         case .intervalTooShort(let seconds):
             return "captureIntervalSeconds is \(seconds); it must be at least "
                 + "\(UserSettings.minimumCaptureInterval)."
         case .outOfRange(let key, let value, let allowed):
             return "\(key) is \(value); it must be from \(allowed)."
+        case .notAnAbsolutePath(let key, let value):
+            return "\(key) is \"\(value)\"; write a full path, like \"/Users/me/Digests\" or "
+                + "\"~/Digests\"."
         case .invalidHotKey(let key, let value):
             return "\(key) is \"\(value)\"; write it like \"ctrl+opt+cmd+R\" (one letter or "
                 + "digit, at least one of ctrl, opt or cmd, and not the same as the other "

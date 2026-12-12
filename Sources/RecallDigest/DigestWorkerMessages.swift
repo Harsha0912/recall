@@ -22,6 +22,7 @@ public struct DigestGeneration: Codable, Equatable, Sendable {
     public var promptSeconds: Double
     public var generateSeconds: Double
     public var stoppedAtLimit: Bool
+    public var trimmedCharacters: Int
 
     public init(
         text: String,
@@ -30,7 +31,8 @@ public struct DigestGeneration: Codable, Equatable, Sendable {
         loadSeconds: Double = 0,
         promptSeconds: Double = 0,
         generateSeconds: Double = 0,
-        stoppedAtLimit: Bool = false
+        stoppedAtLimit: Bool = false,
+        trimmedCharacters: Int = 0
     ) {
         self.text = text
         self.promptTokens = promptTokens
@@ -39,6 +41,7 @@ public struct DigestGeneration: Codable, Equatable, Sendable {
         self.promptSeconds = promptSeconds
         self.generateSeconds = generateSeconds
         self.stoppedAtLimit = stoppedAtLimit
+        self.trimmedCharacters = trimmedCharacters
     }
 }
 

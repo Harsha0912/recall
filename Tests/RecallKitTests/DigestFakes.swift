@@ -7,8 +7,12 @@ import RecallStorage
 actor FakeDigestGenerator: DigestGenerating {
     var answers: [String]
     var stoppedAtLimit = false
+    var blocks = false
+    var onGenerate: (@Sendable () -> Void)?
     private(set) var prompts: [DigestPrompt] = []
     private(set) var stops = 0
+    private var callWaiters: [CheckedContinuation<Void, Never>] = []
+    private var gate: CheckedContinuation<Void, Never>?
 
     init(answers: [String]) {
         self.answers = answers
@@ -16,15 +20,38 @@ actor FakeDigestGenerator: DigestGenerating {
 
     func generate(_ prompt: DigestPrompt) async throws -> DigestGeneration {
         prompts.append(prompt)
+        onGenerate?()
+        for waiter in callWaiters { waiter.resume() }
+        callWaiters = []
+        if blocks {
+            await withCheckedContinuation { gate = $0 }
+        }
         let text = answers.isEmpty ? "" : answers.removeFirst()
         if text == "crash" {
             throw DigestFailure.worker("it crashed (signal 11, Segmentation fault: 11)")
+        }
+        if text == "stopped" {
+            throw DigestFailure.stopped
         }
         return DigestGeneration(text: text, stoppedAtLimit: stoppedAtLimit)
     }
 
     func stop() {
         stops += 1
+    }
+
+    func setBlocks() { blocks = true }
+
+    func setOnGenerate(_ hook: @escaping @Sendable () -> Void) { onGenerate = hook }
+
+    func waitForCall() async {
+        guard prompts.isEmpty else { return }
+        await withCheckedContinuation { callWaiters.append($0) }
+    }
+
+    func release() {
+        gate?.resume()
+        gate = nil
     }
 }
 
@@ -44,14 +71,55 @@ let digestCalendar: Calendar = {
 struct DigestFixture {
     let folder: URL
     let database: RecallDatabase
+    let files: LazyMediaFiles
+    let plainFolder: URL?
 
-    init() throws {
-        folder = FileManager.default.temporaryDirectory
+    init(plainCopies: Bool = false) throws {
+        let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-digest-tests-\(UUID().uuidString)")
+        self.folder = folder
         database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        let key = DatabaseKey.random()
+        files = LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) }
+        plainFolder = plainCopies ? folder.appendingPathComponent("plain-copies") : nil
     }
 
-    var digests: DigestFolder { DigestFolder(dataDirectory: folder, calendar: digestCalendar) }
+    var digests: DigestFolder {
+        DigestFolder(
+            dataDirectory: folder,
+            calendar: digestCalendar,
+            files: files,
+            plainFolder: plainFolder
+        )
+    }
+
+    var deleter: RecentDeleter {
+        RecentDeleter(
+            database: database,
+            mediaFolder: MediaFolder(dataDirectory: folder),
+            calendar: digestCalendar,
+            digestPlainFolder: plainFolder
+        )
+    }
+
+    func job(
+        _ generator: any DigestGenerating,
+        hour: Int = 3,
+        shouldStop: @escaping @Sendable () -> Bool = { false }
+    ) -> DigestJob {
+        DigestJob(
+            dataDirectory: folder,
+            database: database,
+            folder: digests,
+            generator: generator,
+            schedule: DigestSchedule(hour: hour, calendar: digestCalendar),
+            shouldStop: shouldStop
+        )
+    }
+
+    func text(of day: String) throws -> String? {
+        try digests.read(day: day)
+    }
 
     static func date(_ day: String, hour: Int, minute: Int = 0) -> Date {
         let start = DigestDay.interval(of: day, in: digestCalendar)?.start ?? .distantPast

@@ -8,6 +8,8 @@ public final class WorkerProcess: @unchecked Sendable {
     private let timeoutLock = NSLock()
     private var buffer = Data()
     private var timedOut = false
+    private var hasExited = false
+    private var exitWaiters: [CheckedContinuation<Void, Never>] = []
 
     convenience init(launch: EmbeddingWorkerLaunch) throws {
         try self.init(
@@ -27,6 +29,7 @@ public final class WorkerProcess: @unchecked Sendable {
         process.arguments = arguments
         process.environment = environment
         process.qualityOfService = qualityOfService
+        process.terminationHandler = { [weak self] _ in self?.noteExit() }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -47,6 +50,30 @@ public final class WorkerProcess: @unchecked Sendable {
                     with: Result { try self.blockingExchange(line, timeout: timeout) }
                 )
             }
+        }
+    }
+
+    public var isRunning: Bool { process.isRunning }
+
+    public func exited() async {
+        await withCheckedContinuation { continuation in
+            let done = timeoutLock.withLock {
+                if hasExited { return true }
+                exitWaiters.append(continuation)
+                return false
+            }
+            if done { continuation.resume() }
+        }
+    }
+
+    private func noteExit() {
+        let waiters = timeoutLock.withLock {
+            hasExited = true
+            defer { exitWaiters = [] }
+            return exitWaiters
+        }
+        for waiter in waiters {
+            waiter.resume()
         }
     }
 

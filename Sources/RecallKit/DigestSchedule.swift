@@ -25,7 +25,8 @@ public struct DigestSchedule: Sendable {
                 return nil
             }
             let day = DigestDay.name(of: date, in: calendar)
-            guard !written.contains(day), state.skipped[day] == nil,
+            let done = written.contains(day) && !state.writtenEarly.contains(day)
+            guard !done, state.skipped[day] == nil,
                 state.attempts[day, default: 0] < Self.maximumAttempts
             else { return nil }
             return day

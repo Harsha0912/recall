@@ -35,3 +35,23 @@ func badDigestSettingsAreClearErrors(json: String, expectedText: String) {
         Issue.record("unexpected \(error)")
     }
 }
+
+@Test func aPlainTextFolderIsOffByDefaultAndMustBeAFullPath() throws {
+    let home = URL(fileURLWithPath: "/Users/someone")
+    #expect(RecallConfig().digest.plainTextFolderURL(home: home) == nil)
+    #expect(
+        DigestSettings(plainTextFolder: "~/Digests").plainTextFolderURL(home: home)?.path
+            == "/Users/someone/Digests"
+    )
+    #expect(
+        DigestSettings(plainTextFolder: "/tmp/d").plainTextFolderURL(home: home)?.path == "/tmp/d"
+    )
+    #expect(DigestSettings(plainTextFolder: "Digests").plainTextFolderURL(home: home) == nil)
+
+    let json = #"{"digest": {"plainTextFolder": "Digests"}}"#
+    #expect(
+        throws: UserSettingsError.notAnAbsolutePath(key: "digest.plainTextFolder", value: "Digests")
+    ) {
+        try UserSettings.decode(from: Data(json.utf8)).applied(to: RecallConfig())
+    }
+}

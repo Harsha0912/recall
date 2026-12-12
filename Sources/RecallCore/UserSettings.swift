@@ -165,6 +165,14 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
         if let digest {
             try Self.check(digest.hour, in: DigestSettings.hourRange, "digest.hour")
+            if let folder = digest.plainTextFolder, !folder.isEmpty,
+                digest.plainTextFolderURL() == nil
+            {
+                throw UserSettingsError.notAnAbsolutePath(
+                    key: "digest.plainTextFolder",
+                    value: folder
+                )
+            }
             result.digest = digest
         }
         return result

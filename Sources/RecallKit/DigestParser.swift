@@ -40,8 +40,8 @@ public enum DigestParser {
     }
 
     private static func jsonObject(in text: String) -> String? {
-        var trimmed = text
-        if let thought = trimmed.range(of: "</think>") {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<think>"), let thought = trimmed.range(of: "</think>") {
             trimmed = String(trimmed[thought.upperBound...])
         }
         guard let start = trimmed.firstIndex(of: "{") else { return nil }
@@ -76,6 +76,15 @@ public enum DigestFailure: Error, Equatable, CustomStringConvertible {
     case workerMissing
     case worker(String)
     case notADay(String)
+    case noKey
+    case stopped
+    case deletedMeanwhile(String)
+    case dayDeleted(String)
+    case stateUnreadable(String)
+    case stateNotSaved(String)
+    case busy
+    case notEnoughSpace(needed: Int64, free: Int64)
+    case dayNotOver(String)
 
     public var description: String {
         switch self {
@@ -91,6 +100,27 @@ public enum DigestFailure: Error, Equatable, CustomStringConvertible {
             "The model process failed: \(message)."
         case .notADay(let day):
             "\(day) is not a day. Write it like 2026-11-28."
+        case .noKey:
+            "The media key that encrypts digests is not available."
+        case .stopped:
+            "The digest was stopped before the model ran."
+        case .deletedMeanwhile(let day):
+            "You deleted recordings from \(day) while its digest was written, so it was dropped."
+        case .dayDeleted(let day):
+            "You deleted recordings from \(day), so Recall writes no digest for it unless you "
+                + "run `recall digest --day \(day) --force`."
+        case .stateUnreadable(let reason):
+            "\(DigestStateFile.fileName) cannot be read (\(reason)). Recall writes no digest "
+                + "until you fix or delete that file."
+        case .stateNotSaved(let reason):
+            "\(DigestStateFile.fileName) cannot be saved (\(reason)), so no digest is written."
+        case .busy:
+            "Another Recall program is already running the digest model."
+        case .notEnoughSpace(let needed, let free):
+            "The model download needs \(needed / 1_000_000_000) GB free, and the disk has "
+                + "\(free / 1_000_000_000) GB."
+        case .dayNotOver(let day):
+            "\(day) is not over yet. Add --force to write a digest of it so far."
         }
     }
 }

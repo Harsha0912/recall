@@ -73,8 +73,11 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     public func hasFiles() -> Bool {
-        MediaSweep.files(under: root).contains { path in
-            !(path as NSString).lastPathComponent.hasPrefix(".")
-        }
+        let digests = dataDirectory.appendingPathComponent("digests").path
+        let sealedDigests = (try? FileManager.default.contentsOfDirectory(atPath: digests)) ?? []
+        return sealedDigests.contains { $0.hasSuffix(".md.enc") }
+            || MediaSweep.files(under: root).contains { path in
+                !(path as NSString).lastPathComponent.hasPrefix(".")
+            }
     }
 }

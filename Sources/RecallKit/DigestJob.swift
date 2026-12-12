@@ -5,14 +5,20 @@ public struct DigestJob: Sendable {
     public struct Report: Equatable, Sendable {
         public var written: [String] = []
         public var empty: [String] = []
+        public var dropped: [String] = []
         public var failed: [String: String] = [:]
         public var stoppedEarly = false
+        public var problem: String?
 
         public var summary: String {
             var parts: [String] = []
+            if let problem { parts.append(problem) }
             if !written.isEmpty { parts.append("wrote \(written.joined(separator: ", "))") }
             if !empty.isEmpty {
                 parts.append("nothing recorded on \(empty.joined(separator: ", "))")
+            }
+            if !dropped.isEmpty {
+                parts.append("dropped after a delete: \(dropped.joined(separator: ", "))")
             }
             for (day, message) in failed.sorted(by: { $0.key < $1.key }) {
                 parts.append("\(day) failed: \(message)")
@@ -32,49 +38,76 @@ public struct DigestJob: Sendable {
     public init(
         dataDirectory: URL,
         database: RecallDatabase,
+        folder: DigestFolder,
         generator: any DigestGenerating,
         schedule: DigestSchedule,
         shouldStop: @escaping @Sendable () -> Bool = { false }
     ) {
         self.dataDirectory = dataDirectory
-        folder = DigestFolder(dataDirectory: dataDirectory, calendar: schedule.calendar)
+        self.folder = folder
         writer = DigestWriter(database: database, folder: folder, generator: generator)
         self.generator = generator
         self.schedule = schedule
         self.shouldStop = shouldStop
     }
 
-    public func dueDays(now: Date) -> [String] {
-        let state = (try? DigestStateFile.read(in: dataDirectory)) ?? DigestState()
+    public func dueDays(now: Date) throws -> [String] {
+        let state = try DigestStateFile.read(in: dataDirectory)
         return schedule.dueDays(now: now, written: Set(folder.days()), state: state)
     }
 
     public func run(now: Date) async -> Report {
         var report = Report()
-        for day in dueDays(now: now) {
+        defer { folder.removeLeftovers() }
+        let due: [String]
+        let held: ProcessLock.Held?
+        do {
+            due = try dueDays(now: now)
+            held = try ProcessLock.digestWorker.tryAcquire(in: dataDirectory)
+        } catch {
+            report.problem = String(describing: error)
+            return report
+        }
+        guard let held else {
+            report.problem = DigestFailure.busy.description
+            return report
+        }
+        defer { held.release() }
+        for day in due {
             if shouldStop() {
                 report.stoppedEarly = true
                 break
             }
-            _ = try? DigestStateFile.update(in: dataDirectory) {
-                $0.attempts[day, default: 0] += 1
-                $0.prune(before: schedule.oldestKeptDay(now: now))
+            let early = (try? DigestStateFile.read(in: dataDirectory))?.writtenEarly ?? []
+            do {
+                try DigestStateFile.update(in: dataDirectory) {
+                    $0.attempts[day, default: 0] += 1
+                    $0.prune(before: schedule.oldestKeptDay(now: now))
+                }
+            } catch {
+                report.problem = DigestFailure.stateNotSaved(String(describing: error)).description
+                break
             }
             do {
-                switch try await writer.write(day: day) {
+                let outcome = try await writer.write(
+                    day: day,
+                    force: early.contains(day),
+                    now: now,
+                    shouldStop: shouldStop
+                )
+                switch outcome {
                 case .written, .alreadyWritten:
                     report.written.append(day)
-                    _ = try? DigestStateFile.update(in: dataDirectory) {
-                        $0.written(day: day, at: now)
-                    }
                 case .nothingRecorded:
                     report.empty.append(day)
                     _ = try? DigestStateFile.update(in: dataDirectory) {
                         $0.skipped[day] = .nothingRecorded
                     }
                 }
+            } catch DigestFailure.deletedMeanwhile, DigestFailure.dayDeleted {
+                report.dropped.append(day)
             } catch {
-                if shouldStop() {
+                if shouldStop() || error as? DigestFailure == .stopped {
                     report.stoppedEarly = true
                     _ = try? DigestStateFile.update(in: dataDirectory) {
                         $0.attempts[day, default: 1] -= 1

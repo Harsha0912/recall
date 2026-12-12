@@ -34,7 +34,7 @@ let package = Package(
             checksum: "63ce4af225bd12da9bfde5afe81bcb4e98c9e18a7d8ca6781e8dbc978870a271"
         ),
 
-        .target(name: "RecallLlama", dependencies: ["llama"]),
+        .target(name: "RecallLlama", dependencies: ["llama", "RecallDigest"]),
 
         .executableTarget(
             name: "RecallDigestWorker",

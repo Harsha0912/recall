@@ -161,13 +161,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     defer { test.stop() }
 
     let missing = try await test.get("/v1/digest?date=2026-11-28")
-    let digests = test.folder.appendingPathComponent("digests")
-    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
-    try "# A quiet day".write(
-        to: digests.appendingPathComponent("2026-11-28.md"),
-        atomically: true,
-        encoding: .utf8
-    )
+    try test.digests.write("# A quiet day", day: "2026-11-28")
     let found = try await test.get("/v1/digest?date=2026-11-28")
 
     #expect(missing.status == 200)
@@ -343,17 +337,23 @@ func badControlBodiesAre400s(body: String) async throws {
 @Test func aLongDigestFileIsCutBeforeItReachesClaude() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let digests = test.folder.appendingPathComponent("digests")
-    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
-    try String(repeating: "word ", count: 10_000).write(
-        to: digests.appendingPathComponent("2026-11-28.md"),
-        atomically: true,
-        encoding: .utf8
-    )
+    try test.digests.write(String(repeating: "word ", count: 10_000), day: "2026-11-28")
 
     let found = try await test.get("/v1/digest?date=2026-11-28")
 
     let markdown = try #require(found.json?["markdown"] as? String)
     #expect(markdown.utf8.count < RecallQueries.digestLimit + 100)
     #expect(markdown.hasSuffix("(The digest was cut to fit.)"))
+}
+
+@Test func aDigestThatCannotBeDecryptedIsAnErrorNotARecap() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let digests = test.folder.appendingPathComponent("digests")
+    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
+    try Data("# plain text".utf8).write(to: digests.appendingPathComponent("2026-11-28.md.enc"))
+
+    let found = try await test.get("/v1/digest?date=2026-11-28")
+
+    #expect(found.status == 500)
 }

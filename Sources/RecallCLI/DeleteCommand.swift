@@ -50,7 +50,8 @@ struct DeleteCommand: ParsableCommand {
         }
         let deleter = RecentDeleter(
             database: database,
-            mediaFolder: MediaFolder(dataDirectory: data.directory)
+            mediaFolder: MediaFolder(dataDirectory: data.directory),
+            digestPlainFolder: plainDigestFolder()
         )
         let report = try deleter.deleteLast(minutes: minutes)
         print(report.summary)
@@ -59,6 +60,20 @@ struct DeleteCommand: ParsableCommand {
         }
         if !report.fileErrors.isEmpty {
             throw ExitCode.failure
+        }
+    }
+
+    private func plainDigestFolder() -> URL? {
+        do {
+            return try ConfigFile.load(dataDirectory: data.directory).digest.plainTextFolderURL()
+        } catch {
+            FileHandle.standardError.write(
+                Data(
+                    ("config.json cannot be read, so a plain text digest copy, if you set one, "
+                        + "is not deleted: \(error)\n").utf8
+                )
+            )
+            return nil
         }
     }
 

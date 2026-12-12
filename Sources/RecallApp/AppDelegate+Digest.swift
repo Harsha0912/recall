@@ -7,12 +7,11 @@ import os
 
 struct DigestRunState {
     static let checkInterval: TimeInterval = 60
-    static let downloadRetry: TimeInterval = 60 * 60
     static let failureShownFor: TimeInterval = 2 * 24 * 60 * 60
 
     var checkedAt: Date?
-    var isRunning = false
-    var downloadFailedAt: Date?
+    var job: Task<Void, Never>?
+    var download: Task<Void, Never>?
     var generator: (any DigestGenerating)?
     let stop = OSAllocatedUnfairLock(initialState: false)
     let battery = BatteryCheck.below(DigestPolicy.batteryThreshold)
@@ -20,50 +19,75 @@ struct DigestRunState {
 
 extension AppDelegate {
     func runDigestIfDue(now: Date = Date()) {
-        guard let context, !digest.isRunning else { return }
+        guard let context else { return }
         if let last = digest.checkedAt, now.timeIntervalSince(last) < DigestRunState.checkInterval {
             return
         }
         digest.checkedAt = now
         guard let config = try? ConfigFile.load(dataDirectory: dataDirectory) else { return }
         let setup = DigestSetup(settings: config.digest, tier: context.tier)
-        let state = (try? DigestStateFile.read(in: dataDirectory)) ?? DigestState()
-        let failed = state.lastFailure.map {
-            now.timeIntervalSince($0.at) < DigestRunState.failureShownFor
+        let state = Result { try DigestStateFile.read(in: dataDirectory) }
+        let failed: Bool
+        switch state {
+        case .success(let read):
+            failed =
+                read.lastFailure.map {
+                    now.timeIntervalSince($0.at) < DigestRunState.failureShownFor
+                } ?? false
+        case .failure:
+            failed = setup.settings.isEnabled
         }
-        if (failed ?? false) != controller.state.digestFailed {
-            controller.update { $0.digestFailed = failed ?? false }
+        if failed != controller.state.digestFailed {
+            controller.update { $0.digestFailed = failed }
         }
         let decision = setup.decide(
             callMode: controller.state.control.callMode,
             batteryLow: digest.battery.shouldWait,
             busy: isRetentionRunning || context.database.hasPendingPurge
         )
+        if case .off = decision {
+            digest.download?.cancel()
+            Task { await stopDigest(because: "the digest was turned off") }
+            return
+        }
+        guard digest.job == nil, digest.download == nil, case .success(let read) = state else {
+            return
+        }
         switch decision {
         case .off, .wait:
             return
         case .download:
-            downloadDigestModel(setup, now: now)
+            downloadDigestModel(setup, state: read, now: now)
         case .run:
-            startDigest(setup, database: context.database, now: now)
+            startDigest(setup, context: context, now: now)
         }
     }
 
     func digestCallModeChanged(_ callMode: Bool) {
-        guard callMode, digest.isRunning, let generator = digest.generator else { return }
-        digest.stop.withLock { $0 = true }
-        logger.log("digest: call mode turned on, stopping the model process")
-        Task { await generator.stop() }
+        guard callMode else { return }
+        Task { await stopDigest(because: "call mode turned on") }
     }
 
-    private func downloadDigestModel(_ setup: DigestSetup, now: Date) {
-        if let failed = digest.downloadFailedAt,
-            now.timeIntervalSince(failed) < DigestRunState.downloadRetry
-        {
+    func stopDigest(because reason: String) async {
+        guard digest.job != nil, let generator = digest.generator else { return }
+        digest.stop.withLock { $0 = true }
+        logger.log("digest: \(reason, privacy: .public), stopping the model process")
+        await generator.stop()
+    }
+
+    private func downloadDigestModel(_ setup: DigestSetup, state: DigestState, now: Date) {
+        guard setup.mayDownload(state: state, now: now) else { return }
+        let directory = dataDirectory
+        do {
+            try setup.checkSpace()
+        } catch {
+            _ = try? DigestStateFile.update(in: directory) {
+                $0.failed(day: nil, message: "\(error)", at: now)
+                $0.downloadFailures += 1
+                $0.downloadFailedAt = now
+            }
             return
         }
-        digest.isRunning = true
-        let directory = dataDirectory
         let lastPercent = OSAllocatedUnfairLock(initialState: -1)
         let folder = ModelFolder(
             root: setup.folder.root,
@@ -79,56 +103,54 @@ extension AppDelegate {
         )
         let model = setup.model
         logger.log("digest: downloading \(model.repository, privacy: .public)")
-        Task {
-            defer { digest.isRunning = false }
+        digest.download = Task {
+            defer { digest.download = nil }
             do {
-                try await Task.detached(priority: .utility) {
-                    try await model.download(into: folder)
-                }.value
-                _ = try? DigestStateFile.update(in: directory) { $0.downloadFraction = nil }
-                logger.log("digest: model downloaded")
-                digest.downloadFailedAt = nil
-                digest.checkedAt = nil
-            } catch {
-                logger.error(
-                    "digest: download failed: \(String(describing: error), privacy: .public)"
-                )
-                digest.downloadFailedAt = Date()
+                try await model.download(into: folder)
                 _ = try? DigestStateFile.update(in: directory) {
                     $0.downloadFraction = nil
-                    $0.failed(
-                        day: nil,
-                        message: "the model download failed: \(error)",
-                        at: Date()
-                    )
+                    $0.downloadFailures = 0
+                    $0.downloadFailedAt = nil
+                }
+                logger.log("digest: model downloaded")
+                digest.checkedAt = nil
+            } catch {
+                let cancelled = Task.isCancelled
+                logger.error(
+                    "digest: download stopped: \(String(describing: error), privacy: .public)"
+                )
+                _ = try? DigestStateFile.update(in: directory) {
+                    $0.downloadFraction = nil
+                    guard !cancelled else { return }
+                    $0.downloadFailures += 1
+                    $0.downloadFailedAt = Date()
+                    $0.failed(day: nil, message: "the model download failed: \(error)", at: Date())
                 }
             }
         }
     }
 
-    private func startDigest(_ setup: DigestSetup, database: RecallDatabase, now: Date) {
+    private func startDigest(_ setup: DigestSetup, context: CaptureContext, now: Date) {
         guard let generator = setup.generator() else { return }
         let stop = digest.stop
         stop.withLock { $0 = false }
         let job = DigestJob(
             dataDirectory: dataDirectory,
-            database: database,
+            database: context.database,
+            folder: setup.digestFolder(dataDirectory: dataDirectory, files: context.mediaFiles),
             generator: generator,
             schedule: DigestSchedule(hour: setup.settings.resolvedHour),
             shouldStop: { stop.withLock { $0 } }
         )
-        guard !job.dueDays(now: now).isEmpty else { return }
-        digest.isRunning = true
+        guard let due = try? job.dueDays(now: now), !due.isEmpty else { return }
         digest.generator = generator
-        logger.log(
-            "digest: writing \(job.dueDays(now: now).joined(separator: ", "), privacy: .public)"
-        )
-        Task {
+        logger.log("digest: writing \(due.joined(separator: ", "), privacy: .public)")
+        digest.job = Task {
             let report = await Task.detached(priority: .background) {
                 await job.run(now: now)
             }.value
             logger.log("digest: \(report.summary, privacy: .public)")
-            digest.isRunning = false
+            digest.job = nil
             digest.generator = nil
             digest.checkedAt = nil
         }
