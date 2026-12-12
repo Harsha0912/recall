@@ -2328,6 +2328,10 @@ A card typed in wide columns (`4242      4242      4242      4242      1234`) wa
 
 The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.
 
+## 2026-12-12: get_current_context names the last three work sessions
+
+`SessionSplitter` was merged but never called, so Claude got a list of windows and had to work out the sessions itself. `get_current_context` and `recall context` now open with up to 3 sessions from the last 4 hours, newest first, each with its start and end time and the splitter's name. The splitter reads only app, title, address and times, so the moments are loaded without their text. The session lines are a few hundred bytes and stay inside the same 2 KB note; window lines are cut first when it is full.
+
 ## 2026-12-12: A scrolling window stays one moment and keeps the lines that scrolled away
 
 On a real Mac, 88% of moments came from one Claude chat window. Each reply scrolled the top lines off screen, so every capture became a new moment holding almost the same text. The search index stored each copy again and was 3.2 times the size of the deduplicated text. Now, in the same window and within a minute, a screen that shares at least half of its lines with the previous one updates that moment. Lines that scrolled away are kept, after the lines now on screen, so the moment still finds every word it held and the start of its text is what is on screen now. A merged moment stops growing at 20,000 characters, and the next screen then starts a new one.
@@ -2335,3 +2339,7 @@ On a real Mac, 88% of moments came from one Claude chat window. Each reply scrol
 ## 2026-12-12: The search indexes use FTS5 secure-delete
 
 Updating a moment deletes its old text from `moments_fts` and indexes the new text. FTS5 normally records a delete as a marker and keeps the old entries until segments merge. A chat window that updates one moment every few seconds left most of its old copies in the index: in a model of 60 updates to one growing moment, the index grew to 14 times the text. With `secure-delete` on, a delete removes the old entries at once, and the same model stays at 1.5 times the text. Schema version 7 turns it on for `moments_fts` and `transcripts_fts` and runs one `optimize` to drop the markers already there. It is a schema step so it goes through the normal upgrade: backup first, exclusive lock, one transaction. Deletes cost a little more, and deleted text no longer lingers in the index until the next purge.
+
+## 2026-12-12: CI runs on main are no longer cancelled by the next merge
+
+Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. On 2026-12-12, the four main runs between 20:33 and 20:51 UTC were all cancelled, so none of those merged commits was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.
