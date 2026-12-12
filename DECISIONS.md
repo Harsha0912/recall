@@ -2334,4 +2334,4 @@ On a real Mac, 88% of moments came from one Claude chat window. Each reply scrol
 
 ## 2026-12-12: CI runs on main are no longer cancelled by the next merge
 
-Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. From 20:02 to 20:57 on 2026-12-12, all five main runs were cancelled, so no merged commit was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.
+Pushes to main shared one concurrency group with `cancel-in-progress`, so each merge cancelled the run for the merge before it. On 2026-12-12, the four main runs between 20:33 and 20:51 UTC were all cancelled, so none of those merged commits was checked on main. Main runs now queue and finish. Pull request runs still cancel older runs on the same branch, because only the newest push matters there.
