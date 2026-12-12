@@ -2242,3 +2242,7 @@ The privacy box told people to run `scripts/uninstall.sh --delete-data`, a scrip
 ## 2026-12-12: The welcome window copies the Claude command in place
 
 On a real Mac, "Connect to Claude…" in the welcome window seemed to do nothing. It opened a separate alert with the command, and from a SwiftUI button in an accessory app's window that alert can come up behind the window or not take focus, so a person sees no change. The button now copies the command at once and shows it in the row, with "Copied. Paste it into Terminal and press Return." There is no second window to lose, and the person can read what they are about to run. The menu item keeps its alert, which opens from the menu where nothing covers it.
+
+## 2026-12-12: The search page says when Recall is paused
+
+People opened the search page while Recall was paused and saw an empty page with no reason. `GET /v1/recording` returns `control.json`, the same state `POST /v1/control` returns, and counts an unreadable file as paused, as recording does. It needs the token like every other endpoint and reads one small file. The empty page asks for it with the starting points: when Recall is paused, the status line says so and names Resume recording in the menu. When it is recording but nothing was seen in the last 2 hours and nothing was searched in the last day, the status line says that, so an empty page reads as quiet, not broken. A failed call leaves the page as before.

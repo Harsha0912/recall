@@ -7,7 +7,7 @@ import Testing
 
 @Test(arguments: [
     "/v1/apps", "/v1/speakers", "/v1/search/modes", "/v1/frames", "/v1/frame?id=1",
-    "/v1/context?at=1h",
+    "/v1/context?at=1h", "/v1/recording",
 ])
 func theSearchPageEndpointsNeedTheToken(path: String) async throws {
     let test = try await TestServer.start()

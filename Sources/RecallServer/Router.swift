@@ -56,6 +56,9 @@ struct Router: Sendable {
                 return try await queries.frameImage(parameters).response
             case ("GET", "/v1/context"):
                 return .json(try queries.context(parameters))
+            case ("GET", "/v1/recording"):
+                try parameters.requireOnly([])
+                return .json(queries.recordingControl.currentOrPaused())
             case ("POST", "/v1/control"):
                 return .json(try queries.control(body: request.body))
             case ("POST", "/mcp"):
@@ -86,7 +89,7 @@ struct Router: Sendable {
         "/v1/transcript": "GET", "/v1/digest": "GET", "/v1/control": "POST", "/mcp": "POST",
         "/v1/apps": "GET", "/v1/speakers": "GET", "/v1/search/modes": "GET", "/v1/searches": "GET",
         "/v1/activity": "GET", "/v1/frames": "GET", "/v1/frame": "GET", "/v1/context": "GET",
-        "/v1/ui/ticket": "POST", "/v1/ui/session": "POST",
+        "/v1/ui/ticket": "POST", "/v1/ui/session": "POST", "/v1/recording": "GET",
     ]
 
     private static func noRoute(_ request: HTTPRequest) -> APIError {
