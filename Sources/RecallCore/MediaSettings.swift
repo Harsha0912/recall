@@ -38,14 +38,20 @@ public struct AudioSettings: Equatable, Codable, Sendable {
 public struct StorageSettings: Equatable, Codable, Sendable {
     public var budgetGB: Double?
     public var deleteOldTextWhenFull: Bool?
+    public var textRetentionDays: Int?
 
-    public init(budgetGB: Double? = nil, deleteOldTextWhenFull: Bool? = nil) {
+    public init(
+        budgetGB: Double? = nil,
+        deleteOldTextWhenFull: Bool? = nil,
+        textRetentionDays: Int? = nil
+    ) {
         self.budgetGB = budgetGB
         self.deleteOldTextWhenFull = deleteOldTextWhenFull
+        self.textRetentionDays = textRetentionDays
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case budgetGB, deleteOldTextWhenFull
+        case budgetGB, deleteOldTextWhenFull, textRetentionDays
     }
 }
 
