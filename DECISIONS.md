@@ -1931,3 +1931,7 @@ In the same test no privacy check started for about ten seconds, on the audio si
 - `recall status` shows the longest wait, and a check that has been running for 3 seconds or more with the step it is in.
 
 Nothing here changes what is recorded or silenced. The lines hold durations and step names only.
+
+### Status says when a browser window is probably on another Space
+
+`recall status` and the menu already listed a browser's windows "in doubt" with the facts about each. A reader had to know that "not on screen, Accessibility did not list it" means a window on another Space. The line now ends with a plain sentence when that is the likely case: the window is probably on another Space, Recall cannot read a window there, and system audio is silenced whenever that browser plays sound. A window counts when it is not on screen, not known to be minimized, at the normal layer and size, and Accessibility did not list it. Issue #207 has what was tried to read such windows and why it was dropped.
