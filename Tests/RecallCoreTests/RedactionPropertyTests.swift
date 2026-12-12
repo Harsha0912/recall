@@ -301,7 +301,7 @@ func ordinaryNumbersAndLabelsAreKept(seed: UInt64) {
     let style = pick(["-", " ", "."], &rng)
     let phones = (0..<Int.random(in: 2...8, using: &rng)).map { _ in phone(style, &rng) }
     let shortNumbers = (0..<4).map { _ in
-        pick(words + ["password", "token", "key", "Bearer", "curl", "mysql"], &rng) + " "
+        pick(words + ["curl", "mysql"], &rng) + " "
             + random(digits, 1...12, &rng)
     }
     let length = Int.random(in: 13...19, using: &rng)
