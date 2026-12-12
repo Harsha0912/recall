@@ -2331,3 +2331,7 @@ The front-window check used to record when it could not name the front app (no b
 ## 2026-12-12: get_current_context names the last three work sessions
 
 `SessionSplitter` was merged but never called, so Claude got a list of windows and had to work out the sessions itself. `get_current_context` and `recall context` now open with up to 3 sessions from the last 4 hours, newest first, each with its start and end time and the splitter's name. The splitter reads only app, title, address and times, so the moments are loaded without their text. The session lines are a few hundred bytes and stay inside the same 2 KB note; window lines are cut first when it is full.
+
+## 2026-12-12: A scrolling window stays one moment and keeps the lines that scrolled away
+
+On a real Mac, 88% of moments came from one Claude chat window. Each reply scrolled the top lines off screen, so every capture became a new moment holding almost the same text. The search index stored each copy again and was 3.2 times the size of the deduplicated text. Now, in the same window and within a minute, a screen that shares at least half of its lines with the previous one updates that moment. Lines that scrolled away are kept, after the lines now on screen, so the moment still finds every word it held and the start of its text is what is on screen now. A merged moment stops growing at 20,000 characters, and the next screen then starts a new one.

@@ -44,17 +44,7 @@ public final class CapturePipeline {
             return .unchanged
         }
 
-        if let last = lastSaved,
-            MomentMerge.shouldUpdate(
-                lastSaved: last.snapshot,
-                lastSavedAt: last.moment.updatedAt ?? last.moment.timestamp,
-                next: snapshot
-            )
-        {
-            var grown = redactedMoment(from: snapshot)
-            grown.id = last.moment.id
-            grown.timestamp = last.moment.timestamp
-            grown.updatedAt = snapshot.capturedAt
+        if let grown = merged(with: snapshot) {
             try store.update(grown)
             remember(grown, from: snapshot)
             return .updated(grown)
@@ -64,6 +54,26 @@ public final class CapturePipeline {
         try store.insert(moment)
         remember(moment, from: snapshot)
         return .saved(moment)
+    }
+
+    private func merged(with snapshot: ScreenSnapshot) -> Moment? {
+        guard let last = lastSaved,
+            let kind = MomentMerge.kind(
+                lastSaved: last.snapshot,
+                lastSavedAt: last.moment.updatedAt ?? last.moment.timestamp,
+                next: snapshot
+            )
+        else { return nil }
+        var grown = redactedMoment(from: snapshot)
+        if kind == .scrolled {
+            grown.text = MomentMerge.carry(last.moment.text, into: grown.text)
+        }
+        guard kind == .grown || grown.text.count <= MomentMerge.maximumMergedCharacters
+        else { return nil }
+        grown.id = last.moment.id
+        grown.timestamp = last.moment.timestamp
+        grown.updatedAt = snapshot.capturedAt
+        return grown
     }
 
     private func remember(_ moment: Moment, from snapshot: ScreenSnapshot) {
