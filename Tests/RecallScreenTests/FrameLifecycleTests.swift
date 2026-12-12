@@ -41,6 +41,7 @@ private func recorder(_ test: VisualTestFolder, away: AwayFlag) -> FrameRecorder
     let counts = await frames.frameCounts()
     #expect(counts.droppedWhileAway == 2)
     #expect(counts.kept == 1)
+    #expect(await frames.ledger.snapshot.drops[.away] == 2)
 }
 
 @Test func aClockThatJumpsBackStartsANewSegmentAndKeepsRecording() async throws {

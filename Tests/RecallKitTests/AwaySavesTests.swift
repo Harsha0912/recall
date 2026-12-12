@@ -219,6 +219,37 @@ private func makeContext() throws -> CaptureContext {
     await wrapped.stop()
 }
 
+@Test func aPauseReachesARecorderWhoseStopHangsAndNothingMoreIsSaved() async throws {
+    let context = try makeContext()
+    let mic = HandMicrophone()
+    let handler = CountingHandler()
+    let recorder = makeAudioRecorder(
+        context: context,
+        mic: mic,
+        handler: handler,
+        gate: AwayGate()
+    )
+    let live = LiveSources(sources: [recorder], stopWait: { _ in })
+    try await recorder.start()
+    mic.playTone(seconds: 5, startingAt: Date())
+    try await waitFor { await recorder.isHoldingAudio() }
+
+    mic.hangNextStop()
+    await live.stop()
+    #expect(await live.report().stillStopping == [recorder.name])
+
+    await live.apply(RecordingState(paused: true))
+    try await waitFor { await recorder.statusLine().hasPrefix("mic off") }
+    mic.playTone(seconds: 40, startingAt: Date())
+    mic.releaseStop()
+    await live.lateStopsFinished()
+
+    let saved = try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.isEmpty)
+    #expect(handler.count == 0)
+    #expect(await !recorder.isHoldingAudio())
+}
+
 @Test func displaySleepAloneKeepsSavingAudio() async throws {
     let context = try makeContext()
     let mic = HandMicrophone()

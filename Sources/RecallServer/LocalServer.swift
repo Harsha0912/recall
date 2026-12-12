@@ -140,17 +140,20 @@ public actor LocalServer: CaptureSource {
     }
 
     private func listen() async {
+        let attempt = attempts.current
         do {
             guard let port = try await open() else { return }
             failures = 0
             status = "listening on \(RecallServer.bindAddress):\(port)"
         } catch {
+            guard wanted, attempt == attempts.current else { return }
             failures += 1
             let delay = Self.retryDelay(afterFailures: failures)
             status =
                 "could not listen on port \(settings.resolvedPort) (\(error)), "
                 + "trying again in \(Int(delay.rounded(.up))) s"
             let wait = retryWait
+            retryTask?.cancel()
             retryTask = Task { [weak self] in
                 try? await wait(delay)
                 guard !Task.isCancelled else { return }

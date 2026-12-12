@@ -142,8 +142,12 @@ public actor LiveSources {
     }
 
     private func applyNow(_ state: RecordingState) async {
-        for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
-            await source.apply(state)
+        for (index, source) in sources.enumerated() {
+            if stillStopping.contains(index) {
+                Task { await source.apply(state) }
+            } else {
+                await source.apply(state)
+            }
         }
     }
 

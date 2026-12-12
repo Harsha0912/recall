@@ -205,6 +205,10 @@ actor StreamRecorder {
         for await piece in pieces {
             guard drained == session else { return }
             guard piece.startedAt >= discardedUntil else { continue }
+            guard !discardOnStop else {
+                chunker.discard()
+                continue
+            }
             if failuresInARow > 0, Date().timeIntervalSince(runningSince) > 30 {
                 failuresInARow = 0
             }

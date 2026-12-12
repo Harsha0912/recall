@@ -1895,3 +1895,17 @@ When Recall starts the server itself, at launch or after wake, a taken port is n
 When you turn the server on from the menu, it tries once. If the port is taken the call fails, the status line says "could not start", and the menu turns the switch back off, as it did on main. A switch that looked on while the server kept retrying in the background would be the misleading state that change removed.
 
 `start()` therefore no longer throws for a taken port; only `setEnabled(true)` does. Main's test that expected `start()` to throw now checks the retry instead, and a new test covers the menu path.
+
+## 2026-12-12: Review fixes for PR #91: a pause always holds, one retry loop, away frames counted
+
+### A pause reaches a source whose stop is still running
+
+When a source's stop ran past 10 seconds, `LiveSources` set it aside and later pauses skipped it. A microphone stuck in its stop could keep saving 30-second clips after the user paused. Now a pause, or any other state change, is also sent to a set-aside source, without waiting for it. In the audio recorder a pause marks the open audio for discard, and the saving loop drops every sample that arrives while that mark is set, so nothing more is saved even while the stop is still stuck. A test hangs the stop, pauses, plays 40 seconds of tone and finds no clip and no transcript job.
+
+### The server keeps one retry loop, and off means off
+
+`LocalServer` scheduled a retry after any failed bind, even when the server had been switched off or started again meanwhile. The status could say "trying again" for ever after the switch went off, and two retry loops could run. A failed bind now sets the status and schedules a retry only if the server is still wanted and that attempt is still the current one, and it cancels the old retry before storing a new one. Tests cover both orders: off during a bind, and a second start during an older bind.
+
+### Frames dropped while away show in status
+
+Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".

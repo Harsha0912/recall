@@ -7,6 +7,7 @@ extension FrameRecorder {
         guard frame.capturedAt > discardedUntil else { return }
         if checked.capturedWhileAway || isAway() {
             counts.droppedWhileAway += 1
+            ledger.dropped(.away)
             return
         }
         if checked.blockedBy != nil {

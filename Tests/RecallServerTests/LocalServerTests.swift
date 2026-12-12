@@ -164,6 +164,95 @@ private final class RetryGate: @unchecked Sendable {
     #expect(try await server.searchPageURL() == nil)
 }
 
+private final class FirstCallGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private let gate = RetryGate()
+    private let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+
+    func pass() async {
+        let first = lock.withLock { () -> Bool in
+            calls += 1
+            return calls == 1
+        }
+        guard first else { return }
+        enter.yield()
+        await gate.wait()
+    }
+
+    func waitUntilEntered() async {
+        for await _ in entered { break }
+    }
+
+    func open() { gate.open() }
+}
+
+private func takenPort() async throws -> (holder: LocalServer, port: Int, folder: URL) {
+    let first = try context(server: ServerSettings(enabled: true, port: 0))
+    let holder = LocalServer(
+        context: first,
+        control: RecordingControl(dataDirectory: first.dataDirectory)
+    )
+    try await holder.start()
+    let line = await holder.statusLine()
+    let port = try #require(Int(line.split(separator: ":").last ?? ""))
+    return (holder, port, first.dataDirectory)
+}
+
+@Test func turningTheServerOffWhileItIsBindingLeavesItOffWithNoRetry() async throws {
+    let taken = try await takenPort()
+    defer { try? FileManager.default.removeItem(at: taken.folder) }
+    let second = try context(server: ServerSettings(enabled: true, port: taken.port))
+    defer { try? FileManager.default.removeItem(at: second.dataDirectory) }
+    let retries = RetryGate()
+    let binding = FirstCallGate()
+    let server = LocalServer(
+        context: second,
+        control: RecordingControl(dataDirectory: second.dataDirectory),
+        retryWait: { _ in await retries.wait() },
+        beforeListening: { await binding.pass() }
+    )
+
+    let starting = Task { try await server.start() }
+    await binding.waitUntilEntered()
+    try await server.setEnabled(false)
+    binding.open()
+    try await starting.value
+
+    #expect(await server.statusLine().hasPrefix("off"))
+    #expect(retries.waits == 0)
+    await taken.holder.stop()
+}
+
+@Test func startingAgainWhileAnOlderBindIsPendingLeavesOneRetryLoop() async throws {
+    let taken = try await takenPort()
+    defer { try? FileManager.default.removeItem(at: taken.folder) }
+    let second = try context(server: ServerSettings(enabled: true, port: taken.port))
+    defer { try? FileManager.default.removeItem(at: second.dataDirectory) }
+    let retries = RetryGate()
+    let binding = FirstCallGate()
+    let server = LocalServer(
+        context: second,
+        control: RecordingControl(dataDirectory: second.dataDirectory),
+        retryWait: { _ in await retries.wait() },
+        beforeListening: { await binding.pass() }
+    )
+
+    let older = Task { try await server.start() }
+    await binding.waitUntilEntered()
+    let newer = Task { try await server.start() }
+    try await Task.sleep(for: .milliseconds(50))
+    binding.open()
+    try await older.value
+    try await newer.value
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(await server.statusLine().hasSuffix("trying again in 2 s"))
+    #expect(retries.waits == 1)
+    await server.stop()
+    await taken.holder.stop()
+}
+
 @Test func turningTheServerOnFromTheMenuFailsAtOnceWhenThePortIsTaken() async throws {
     let first = try context(server: ServerSettings(enabled: true, port: 0))
     defer { try? FileManager.default.removeItem(at: first.dataDirectory) }
