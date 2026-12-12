@@ -106,7 +106,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(infoLines(entries).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 4)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 5)
 }
 
 @Test func sourceLinesAppearAsGreyText() {
