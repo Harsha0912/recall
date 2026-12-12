@@ -27,7 +27,9 @@ extension MCPTools {
         guard let queries else {
             throw APIError.badRequest(Self.nothingRecorded(in: dataFolder))
         }
-        let date = try Self.strings(from: arguments)["date"] ?? Self.yesterday(now: now)
+        let given = try Self.strings(from: arguments)["date"]?
+            .trimmingCharacters(in: .whitespaces)
+        let date = given.flatMap { $0.isEmpty ? nil : $0 } ?? Self.yesterday(now: now)
         let digest = try queries.digest(QueryParameters(["date": date], now: now))
         let text = Self.standupAsk + "\n\n" + digest.markdown
         return .object([

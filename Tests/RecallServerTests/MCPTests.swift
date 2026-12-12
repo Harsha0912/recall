@@ -347,3 +347,19 @@ private func toolText(_ reply: [String: Any]) -> String {
     let message = (reply["error"] as? [String: Any])?["message"] as? String
     #expect(message?.contains("had not recorded anything") == true)
 }
+
+@Test func anEmptyStandupDateMeansYesterday() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"prompts/get","#
+            + #""params":{"name":"standup","arguments":{"date":" "}}}"#
+    )
+
+    let result = try #require(reply["result"] as? [String: Any])
+    let yesterday = MCPTools.yesterday(now: Date())
+    #expect(result["description"] as? String == "Standup for \(yesterday)")
+}
