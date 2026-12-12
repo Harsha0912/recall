@@ -99,18 +99,30 @@ This uses Apple's `SMAppService`, so Recall shows up in System Settings, General
 
 ## The menu bar
 
-The menu bar icon shows what Recall is doing, each state with its own shape:
+The menu bar icon is a ring with an arrow going back round it. The mark inside shows what Recall is doing:
 
-| Icon | Meaning |
+| Inside the ring | Meaning |
 | --- | --- |
-| Circle with a dot (`record.circle`) | Recording |
-| Circle with two bars (`pause.circle`) | Paused by you |
-| Circle with a padlock (`lock.circle`) | Paused because the screen is locked |
-| Triangle with `!` | Needs the Accessibility permission |
-| Octagon with an X | Stopped with an error |
-| Clock arrow | Starting |
+| A dot | Recording |
+| Two bars | Paused by you |
+| A padlock | Paused because the screen is locked |
+| `!` | Needs the Accessibility permission |
+| An X | Stopped with an error |
+| Three small dots | Starting |
 
 A small phone next to the icon means call mode is on. Hover over the icon to read the state in words.
+
+When the menu bar is full, macOS moves icons it has no room for behind « at the left of the status icons, and draws nothing for them. A full-screen app hides the whole bar. Recall notices when its icon is not showing: `recall status` then has a "Menu bar" line saying where to look, and the welcome window says the same. Everything in the menu that changes what Recall does also has a command:
+
+```sh
+recall pause                   # and recall resume
+recall call-mode on            # or off
+recall server on               # or off: the Local server (search page) switch
+recall login-item enable       # or disable: Start at login
+recall quit                    # Quit Recall
+```
+
+`recall quit` asks the running app to quit, the same as the menu item, and waits up to 20 seconds for it to finish saving.
 
 The menu has:
 
@@ -328,7 +340,7 @@ What the tier changes:
 
 ## Where your data lives
 
-Everything Recall records is in `~/Recall`, readable by you only. To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI.
+Everything Recall records is in `~/Library/Application Support/Recall`, readable by you only. An older install that already keeps its history in `~/Recall` goes on using it, unless that folder is a git checkout. To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI.
 
 - `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key.
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
@@ -360,7 +372,7 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. Open search… turns it on the same way when it is off. You can also set it in `config.json` yourself:
+The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. Open search… turns it on the same way when it is off. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
@@ -378,7 +390,7 @@ recall server rotate-token     # a new token; the old one stops working at once
 Every request except `/v1/health` needs the token from `<data folder>/server-token`:
 
 ```sh
-TOKEN=$(cat ~/Recall/server-token)
+TOKEN=$(cat ~/Library/Application\ Support/Recall/server-token)
 curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:3939/v1/search?q=budget&since=today"
 curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:3939/v1/timeline?since=2h"
 curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.0.0.1:3939/v1/control
@@ -433,13 +445,13 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
 }
 ```
 
-With a data folder other than `~/Recall`, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
+With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 
 If the menu bar server is on, Claude Code can also reach it over HTTP. This copies the token into Claude Code's settings, so run it again after `recall server rotate-token`:
 
 ```sh
 claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/mcp \
-  --header "Authorization: Bearer $(cat ~/Recall/server-token)"
+  --header "Authorization: Bearer $(cat ~/Library/Application\ Support/Recall/server-token)"
 ```
 
 ## Search page
@@ -489,7 +501,7 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 scripts/uninstall.sh
 ```
 
-It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (`~/Recall`) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
+It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (the data folder) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
 
 Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can never be opened again.
 
@@ -656,7 +668,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - Speaker names can change for up to 10 minutes after the words were said, when the slower offline pass labels the stretch again (heavy tier only), and they start over when the app restarts. "Speaker 2" today and "Speaker 2" tomorrow are not the same person.
 - The light tier has not been measured on the 8 GB M2 Air it is meant for. Every number here comes from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off.
 - The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
-- Delete removes the words from the database files, not from your disk's history. After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rebuilds both search indexes so the words leave them, and empties the WAL file. A test decrypts every page of `recall.db` and `recall.db-wal` and finds nothing. What Recall cannot reach: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of `~/Recall`. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude `~/Recall` from Time Machine.
+- Delete removes the words from the database files, not from your disk's history. After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rebuilds both search indexes so the words leave them, and empties the WAL file. A test decrypts every page of `recall.db` and `recall.db-wal` and finds nothing. What Recall cannot reach: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of the data folder. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude the data folder from Time Machine.
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
 - Screen text that repeats is stored once, but the keyword index still holds every moment in full, so it is now the biggest part of the text store. Indexing the shared pieces instead would change which moments a search finds.
 - The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, every chunk with sound is kept.

@@ -41,6 +41,14 @@ done
 
 scripts/search-page-dir.sh "$CONTENTS/Resources/Recall_RecallServer.bundle" >/dev/null
 
+echo "==> Drawing the app icon"
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+swift scripts/make-app-icon.swift "$ICONSET"
+iconutil --convert icns --output "$CONTENTS/Resources/AppIcon.icns" "$ICONSET"
+rm -rf "$(dirname "$ICONSET")"
+[[ -s "$CONTENTS/Resources/AppIcon.icns" ]] ||
+    { echo "error: the app icon was not made"; exit 1; }
+
 for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"; do
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$binary"
 done
@@ -58,6 +66,8 @@ cat >"$CONTENTS/Info.plist" <<PLIST
     <string>Recall</string>
     <key>CFBundleExecutable</key>
     <string>RecallApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

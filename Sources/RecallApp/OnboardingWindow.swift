@@ -16,6 +16,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let dataDirectory: URL
     private var window: NSWindow?
     private var model: OnboardingModel?
+    var menuBarItemShown: () -> Bool? = { nil }
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -38,7 +39,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             NSApp.activate()
             return
         }
-        let model = OnboardingModel()
+        let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
         let view = OnboardingView(
             model: model,
             claudeCommand: ClaudeSetup.forThisApp(dataDirectory: dataDirectory).command,

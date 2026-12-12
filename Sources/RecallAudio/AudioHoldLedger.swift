@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 
 public enum AudioDrop: String, CaseIterable, Comparable, Sendable {
     case guardPlaying = "guard playing"
@@ -47,12 +48,18 @@ struct AudioTally: Equatable, Sendable {
         .joined(separator: ", ")
     }
 
-    func summary(held: TimeInterval?) -> String {
+    func summary(held: TimeInterval?, silenced: [AudioDrop: TimeInterval] = [:]) -> String {
         var parts = ["\(Self.seconds(received)) received"]
         if let held { parts.append("\(Self.seconds(held)) held") }
         parts.append("\(Self.seconds(released)) released")
         let list = Self.dropList(drops)
         parts.append(list.isEmpty ? "none dropped" : "\(Self.seconds(dropped)) dropped (\(list))")
+        let shown = silenced.filter { $0.value >= 0.05 }
+        let quiet = Self.dropList(shown)
+        if !quiet.isEmpty {
+            let total = shown.values.reduce(0, +)
+            parts.append("\(Self.seconds(total)) with every app left out (\(quiet))")
+        }
         return parts.joined(separator: ", ")
     }
 }
@@ -69,6 +76,9 @@ final class AudioHoldLedger: @unchecked Sendable {
     private var recent: [(at: ContinuousClock.Instant, tally: AudioTally)] = []
     private var startedAt: ContinuousClock.Instant?
     private var lastLog: ContinuousClock.Instant?
+    private var silencedFor: [AudioDrop: Duration] = [:]
+    private var silent: (reason: AudioDrop, since: ContinuousClock.Instant)?
+    let surveys: SurveyWatch
 
     init(
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -78,9 +88,41 @@ final class AudioHoldLedger: @unchecked Sendable {
     ) {
         self.now = now
         self.write = write
+        surveys = SurveyWatch(name: "system audio", now: now, write: write)
     }
 
     var snapshot: AudioTally { lock.withLock { total } }
+
+    var silencedSeconds: [AudioDrop: TimeInterval] {
+        let time = now()
+        return lock.withLock {
+            var all = silencedFor
+            if let silent {
+                all[silent.reason, default: .zero] += time - silent.since
+            }
+            return all.mapValues {
+                Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18
+            }
+        }
+    }
+
+    func leavingOutEverything(because reason: AudioDrop?) {
+        let time = now()
+        let line: String? = lock.withLock {
+            guard silent?.reason != reason else { return nil }
+            var ended: String?
+            if let silent {
+                let lasted = time - silent.since
+                silencedFor[silent.reason, default: .zero] += lasted
+                ended =
+                    "system audio: every app was left out for "
+                    + "\(SurveyTimes.seconds(lasted)) (\(silent.reason.rawValue))"
+            }
+            silent = reason.map { ($0, time) }
+            return ended
+        }
+        if let line { write(line) }
+    }
 
     func restart() {
         let time = now()
@@ -90,7 +132,10 @@ final class AudioHoldLedger: @unchecked Sendable {
             recent = []
             startedAt = time
             lastLog = nil
+            silencedFor = [:]
+            silent = nil
         }
+        surveys.restart()
     }
 
     func received(_ seconds: TimeInterval) {

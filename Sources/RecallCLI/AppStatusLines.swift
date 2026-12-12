@@ -29,6 +29,9 @@ enum AppStatusLines {
             parts.append(message)
         }
         var lines = ["Recall app:    " + parts.joined(separator: ", ")]
+        if status.menuBarItemShown == false {
+            lines.append("  " + MenuBarHint.statusLine)
+        }
         lines.append("  Permissions: " + permissions(of: status))
         for source in status.sources ?? [] {
             lines.append("  \(source)")

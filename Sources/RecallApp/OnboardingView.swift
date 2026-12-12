@@ -22,6 +22,15 @@ struct OnboardingView: View {
                 }
             }
 
+            if model.menuBarIconHidden {
+                Text(MenuBarHint.welcomeLine)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+            }
+
             connectClaude
 
             Toggle("Start Recall when I log in", isOn: startAtLogin)
@@ -86,7 +95,10 @@ struct OnboardingView: View {
             )
             Text("Pause any time: choose Pause recording in the Recall menu.")
             Text("Delete recent history: choose Delete recent in the Recall menu.")
-            Text("Delete everything: run `scripts/uninstall.sh --delete-data`.")
+            Text(
+                "Delete everything: choose Settings > Open data folder in the Recall menu, "
+                    + "quit Recall, then move that folder to the Trash."
+            )
         }
         .font(.callout)
         .fixedSize(horizontal: false, vertical: true)
