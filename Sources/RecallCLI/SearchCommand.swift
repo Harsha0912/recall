@@ -40,6 +40,8 @@ struct SearchCommand: AsyncParsableCommand {
 
     func validate() throws {
         guard limit > 0 else { throw ValidationError("--limit must be at least 1.") }
+        _ = try Self.date(since, flag: "--since")
+        _ = try Self.date(until, flag: "--until")
     }
 
     func run() async throws {
