@@ -74,7 +74,7 @@ private func texts(_ items: [SearchItem]) -> [String] {
     #expect(SimHash.of(" ... ") == nil)
 }
 
-@Test func threeHitsFromOneWindowBecomeTwo() {
+@Test func differentTextsFromOneWindowAreAllKept() {
     let items = [
         screen("flight to Lisbon leaves at nine"),
         screen("dentist appointment moved to Tuesday"),
@@ -83,30 +83,7 @@ private func texts(_ items: [SearchItem]) -> [String] {
 
     let kept = Diversify.apply(items)
 
-    let expected = [
-        "flight to Lisbon leaves at nine",
-        "dentist appointment moved to Tuesday",
-    ]
-    #expect(texts(kept) == expected)
-    #expect(kept.map(\.similar) == [1, 0])
-}
-
-@Test func theSameAppAndTitleOnAnotherSiteIsAnotherWindow() {
-    let items = [
-        screen("flight to Lisbon leaves at nine", app: "Safari", url: "https://a.example/one"),
-        screen("dentist appointment moved to Tuesday", app: "Safari", url: "https://a.example/2"),
-        screen("grocery list milk eggs bread", app: "Safari", url: "https://b.example/one"),
-        screen("quarterly budget review numbers", app: "Safari", url: "https://A.example/3"),
-    ]
-
-    let kept = Diversify.apply(items)
-
-    let expected = [
-        "flight to Lisbon leaves at nine",
-        "dentist appointment moved to Tuesday",
-        "grocery list milk eggs bread",
-    ]
-    #expect(texts(kept) == expected)
+    #expect(kept == items)
 }
 
 @Test func nearDuplicatesFromOtherWindowsAreDropped() {

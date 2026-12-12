@@ -1914,12 +1914,13 @@ Frames that arrive while the screen is locked or asleep were dropped without bei
 
 A search often found the same window many times: each capture of a page that changed a little is its own moment, so 20 results could be 20 copies of one tab. `Diversify.apply` now runs over the fused, ranked list before the limit is taken, in rank order.
 
-- At most 2 screen results per window, where a window is the app name, the window title and the URL host (lowercased; no URL counts as one empty host). Two keeps a second look at a window, for example an earlier and a later state of a document, without letting one window fill the list.
 - A screen result whose text is within Hamming distance 3 of an already kept screen result's SimHash is dropped, whatever window it came from. This catches the same text seen in two places, such as a build error shown in Xcode and in Terminal.
 - `SimHash` is 64 bits over the lowercased words of the moment's full text (split on anything that is not a letter or digit). Each word is hashed with FNV-1a and then mixed with the MurmurHash3 finalizer, because plain FNV-1a of short words that differ in one character, such as "1" and "3", shares many bits. Swift's `Hasher` is not used because it is seeded per process. Text with no words gets no SimHash and is never treated as a duplicate.
 - The threshold 3 is conservative: a one-word change in a 27-word text gives about 2 to 5, unrelated texts about 30. Only text that is almost the same is dropped. Short texts that share most words, such as "report number 1" and "report number 3", stay well apart (7 or more).
 - The full text is hashed, not the snippet, because a snippet depends on which search found the item and where the match was.
-- Audio results are not grouped or compared. Speech rarely repeats word for word, and two speakers saying the same thing are worth seeing.
-- Each kept result counts what it absorbed in `SearchItem.similar`: a near duplicate counts on the kept result it matched, a third hit from a window counts on that window's top result. Nothing shows the count yet; a later change can show "+N similar".
+- Audio results are not compared. Speech rarely repeats word for word, and two speakers saying the same thing are worth seeing.
+- Each kept result counts the near duplicates it absorbed in `SearchItem.similar`. Nothing shows the count yet; a later change can show "+N similar".
 
 The candidate lists were already 3 times the limit, so the user still gets up to `limit` results when some are dropped.
+
+There is no cap on results per window. A window whose title never changes (Terminal's "zsh", a Slack channel, Mail's "Inbox") holds many unrelated texts, and a cap would hide them with no sign that anything was left out.
