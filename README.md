@@ -159,14 +159,15 @@ Control-Option-Command-C turns call mode on or off, and Control-Option-Command-F
 
 ## Delete recent history
 
-The menu's Delete recent submenu (the last 5, 15 or 60 minutes) asks first, then says what it removed. From a terminal:
+The menu's Delete recent submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
 recall delete --last 15m --yes   # deletes screen text, transcripts, audio, video and vectors
+recall delete --last 1d --yes    # deletes the last 24 hours
 ```
 
-`--last` takes any whole number of minutes (`m`) or hours (`h`), up to a week. A recording that only partly falls in the range is deleted whole.
+`--last` takes any whole number of minutes (`m`), hours (`h`) or days (`d`), up to a week. A recording that only partly falls in the range is deleted whole.
 
 Recall.app holds some recordings in memory before it saves them: the audio chunk in progress, chunks waiting for transcription, and the 5-minute video file in progress. A delete drops those first, then deletes what is saved, so the deleted minutes cannot be saved a moment later.
 

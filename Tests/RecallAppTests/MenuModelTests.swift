@@ -54,7 +54,11 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let pause = buttons(entries).first { $0.action == .control(.pause) }
     #expect(pause?.shortcut?.symbols == "⌃⌥⌘R")
     let deletes = buttons(submenu("Delete recent", in: entries) ?? [])
-    #expect(deletes.map(\.title) == ["Last 5 minutes…", "Last 15 minutes…", "Last 60 minutes…"])
+    #expect(
+        deletes.map(\.title) == [
+            "Last 5 minutes…", "Last 15 minutes…", "Last 60 minutes…", "Last day…",
+        ]
+    )
     #expect(deletes.map(\.action) == MenuModel.deleteChoices.map { .deleteLast(minutes: $0) })
     #expect(deletes.allSatisfy { $0.isEnabled })
     #expect(
@@ -125,7 +129,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(infoLines(entries).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 4)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 5)
 }
 
 @Test func sourceLinesAppearAsGreyText() {

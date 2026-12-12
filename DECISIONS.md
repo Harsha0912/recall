@@ -2009,6 +2009,10 @@ When a source's stop ran past 10 seconds, `LiveSources` set it aside and later p
 
 Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".
 
+## 2026-12-12: Forget recent can delete the last day
+
+The menu gains "Delete last day…" after the 5, 15 and 60-minute items, and `recall delete --last` accepts days (`1d`). `24h` already worked; `d` is added for whole days, positive whole numbers only, under the same one-week cap, so `8d` is refused. The day item uses the same `deleteLast(minutes:)` path and confirmation as the others. `RecentDuration.phrase(minutes:)` names the span, so the menu, the confirmation and the CLI say "the last day" instead of "the last 1440 minutes"; minute counts that are not whole days read as before.
+
 ## 2026-12-12: Search drops near-duplicate screen results
 
 A search often found the same window many times: each capture of a page that changed a little is its own moment, so 20 results could be 20 copies of one tab. `Diversify.apply` now runs over the fused, ranked list before the limit is taken, in rank order.
