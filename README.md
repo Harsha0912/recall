@@ -336,7 +336,7 @@ What the tier changes:
 | Visual record frames per second, at most | 0.5 | 1 |
 | Video kept for | 7 days | 14 days |
 | Audio kept for | 30 days | 30 days |
-| Screen text and transcripts kept for | forever | forever |
+| Screen text and transcripts kept for | 90 days | 90 days |
 | Storage budget | 20 GB | 50 GB |
 | Second, offline speaker label pass | off | on |
 | Meaning search model | potion-base-8M | bge-small-en-v1.5 |
@@ -544,8 +544,8 @@ Measured on this Mac (M5 Max, 64 GB, heavy tier, 4112 x 2658 display). "A day" i
 
 | Store | Per active hour | Per day | Kept for | Steady state with default settings |
 | --- | --- | --- | --- | --- |
-| Screen text and its keyword index | 3.1 MB | 25 MB | forever | grows about 9 GB a year |
-| Meaning search vectors | 2.2 MB | 18 MB | forever | grows about 6.5 GB a year |
+| Screen text and its keyword index | 3.1 MB | 25 MB | 90 days | about 2.3 GB |
+| Meaning search vectors | 2.2 MB | 18 MB | 90 days | about 1.6 GB |
 | Video, busy screen | 155 MB | 1.2 GB | 14 days | 17 GB |
 | Video, nearly idle screen | 4 MB | 32 MB | 14 days | 0.5 GB |
 | Audio, per stream, while someone speaks | 4.5 MB | 9 MB for 2 hours of speech | 30 days | 0.3 GB for one stream, 0.5 GB for both |

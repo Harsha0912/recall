@@ -67,7 +67,10 @@ public struct RetentionJob: Sendable {
             )
             return report
         }
-        _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
+        let purged = (try? database.purgeDeletedContent(textDeleted: report.textRecords > 0))
+        if report.textRecords > 0, purged != true {
+            database.markPurgePending()
+        }
         deleteFiles(of: &report)
         sweepLeftovers(into: &report)
         for name in report.backups {
