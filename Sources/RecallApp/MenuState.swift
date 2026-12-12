@@ -25,6 +25,7 @@ struct MenuState: Equatable {
     var openFailure: String?
     var isDatabaseOpen = false
     var momentCount: Int?
+    var today: TodaySummary?
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?
     var searchHotKey: HotKeyCombo?

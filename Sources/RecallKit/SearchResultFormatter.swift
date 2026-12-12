@@ -7,7 +7,7 @@ public enum SearchResultFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.dateFormat = SinceParser.displayFormat
 
         let blocks = hits.map { hit in
             let moment = hit.moment
