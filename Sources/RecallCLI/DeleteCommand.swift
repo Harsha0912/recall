@@ -11,7 +11,9 @@ struct DeleteCommand: ParsableCommand {
 
     @OptionGroup var data: DataOptions
 
-    @Option(help: "How far back to delete: 5m, 15m, 60m, or any minutes (m) or hours (h).")
+    @Option(
+        help: "How far back to delete: 5m, 15m, 60m, 1d, or any minutes (m), hours (h) or days (d)."
+    )
     var last: String
 
     @Flag(help: "Really delete. Without it, the command only says what it would do.")
@@ -19,10 +21,11 @@ struct DeleteCommand: ParsableCommand {
 
     func run() throws {
         guard let minutes = RecentDuration.minutes(from: last) else {
-            throw ValidationError("Cannot read --last \(last). Try 5m, 15m or 60m.")
+            throw ValidationError("Cannot read --last \(last). Try 5m, 15m, 60m or 1d.")
         }
         guard yes else {
-            print("This deletes everything Recall saved in the last \(minutes) minutes.")
+            let span = RecentDuration.phrase(minutes: minutes)
+            print("This deletes everything Recall saved in the last \(span).")
             print("It cannot be undone. Run again with --yes to delete.")
             throw ExitCode.failure
         }

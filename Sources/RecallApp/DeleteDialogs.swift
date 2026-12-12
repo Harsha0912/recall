@@ -1,14 +1,16 @@
 import AppKit
+import RecallKit
 
 @MainActor
 enum DeleteDialogs {
     static func confirm(minutes: Int) -> Bool {
+        let span = RecentDuration.phrase(minutes: minutes)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Delete the last \(minutes) minutes?"
+        alert.messageText = "Delete the last \(span)?"
         alert.informativeText =
             "Recall deletes the screen text, transcripts, audio and video it saved "
-            + "in the last \(minutes) minutes. A recording that only partly falls in "
+            + "in the last \(span). A recording that only partly falls in "
             + "that time is deleted whole. This cannot be undone."
         alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")

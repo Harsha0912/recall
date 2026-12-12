@@ -1,5 +1,6 @@
 public enum RecentDuration {
-    public static let maximumMinutes = 7 * 24 * 60
+    public static let minutesPerDay = 24 * 60
+    public static let maximumMinutes = 7 * minutesPerDay
 
     public static func minutes(from text: String) -> Int? {
         guard let unit = text.last, let amount = Int(text.dropLast()), amount > 0 else {
@@ -11,8 +12,19 @@ public enum RecentDuration {
         case "h":
             guard amount <= maximumMinutes / 60 else { return nil }
             minutes = amount * 60
+        case "d":
+            guard amount <= maximumMinutes / minutesPerDay else { return nil }
+            minutes = amount * minutesPerDay
         default: return nil
         }
         return minutes <= maximumMinutes ? minutes : nil
+    }
+
+    public static func phrase(minutes: Int) -> String {
+        if minutes > 0, minutes % minutesPerDay == 0 {
+            let days = minutes / minutesPerDay
+            return days == 1 ? "day" : "\(days) days"
+        }
+        return minutes == 1 ? "minute" : "\(minutes) minutes"
     }
 }

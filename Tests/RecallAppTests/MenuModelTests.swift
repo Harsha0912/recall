@@ -45,6 +45,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(
         deletes.map(\.title) == [
             "Delete last 5 minutes…", "Delete last 15 minutes…", "Delete last 60 minutes…",
+            "Delete last day…",
         ]
     )
     #expect(deletes.allSatisfy { $0.isEnabled })

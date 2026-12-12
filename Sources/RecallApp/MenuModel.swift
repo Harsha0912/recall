@@ -1,7 +1,8 @@
 import RecallCore
+import RecallKit
 
 enum MenuModel {
-    static let deleteChoices = [5, 15, 60]
+    static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
     static let pauseChoices = [(15, "Pause for 15 minutes"), (60, "Pause for 1 hour")]
 
     static func entries(for state: MenuState) -> [MenuEntry] {
@@ -109,7 +110,7 @@ enum MenuModel {
         deleteChoices.map { minutes in
             .button(
                 MenuButton(
-                    title: "Delete last \(minutes) minutes…",
+                    title: "Delete last \(RecentDuration.phrase(minutes: minutes))…",
                     action: .deleteLast(minutes: minutes),
                     isEnabled: state.isDatabaseOpen
                 )
