@@ -5,11 +5,25 @@ import Testing
 
 @testable import RecallApp
 
+private func flat(_ entries: [MenuEntry]) -> [MenuEntry] {
+    entries.flatMap { entry -> [MenuEntry] in
+        if case .submenu(_, let children) = entry { return flat(children) }
+        return [entry]
+    }
+}
+
 private func buttons(_ entries: [MenuEntry]) -> [MenuButton] {
-    entries.compactMap {
+    flat(entries).compactMap {
         if case .button(let button) = $0 { return button }
         return nil
     }
+}
+
+private func submenu(_ title: String, in entries: [MenuEntry]) -> [MenuEntry]? {
+    for case .submenu(title, let children) in entries {
+        return children
+    }
+    return nil
 }
 
 private func infoLines(_ entries: [MenuEntry]) -> [String] {
@@ -32,21 +46,15 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(infoLines(entries).contains("Recording"))
     #expect(infoLines(entries).contains("42 moments saved"))
     #expect(titles.contains("Pause recording"))
-    #expect(titles.contains("Pause for 15 minutes"))
-    #expect(titles.contains("Pause for 1 hour"))
+    let timed = buttons(submenu("Pause for", in: entries) ?? [])
+    #expect(timed.map(\.title) == ["15 minutes", "1 hour"])
     #expect(!titles.contains("Resume recording"))
     #expect(!titles.contains("Retry"))
     let pause = buttons(entries).first { $0.action == .control(.pause) }
     #expect(pause?.shortcut?.symbols == "⌃⌥⌘R")
-    let deletes = buttons(entries).filter {
-        if case .deleteLast = $0.action { return true }
-        return false
-    }
-    #expect(
-        deletes.map(\.title) == [
-            "Delete last 5 minutes…", "Delete last 15 minutes…", "Delete last 60 minutes…",
-        ]
-    )
+    let deletes = buttons(submenu("Delete recent", in: entries) ?? [])
+    #expect(deletes.map(\.title) == ["Last 5 minutes…", "Last 15 minutes…", "Last 60 minutes…"])
+    #expect(deletes.map(\.action) == MenuModel.deleteChoices.map { .deleteLast(minutes: $0) })
     #expect(deletes.allSatisfy { $0.isEnabled })
     #expect(
         titles.suffix(4) == [
@@ -77,7 +85,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let titles = buttons(MenuModel.entries(for: state)).map(\.title)
     #expect(titles.contains("Resume recording"))
     #expect(!titles.contains("Pause recording"))
-    #expect(!titles.contains("Pause for 15 minutes"))
+    #expect(submenu("Pause for", in: MenuModel.entries(for: state)) == nil)
 }
 
 @Test func switchesShowAsCheckmarks() {
@@ -140,8 +148,13 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(state.appStatus.message == "disk full")
 }
 
-@Test func startAtLoginSitsAbovePermissions() throws {
-    let entries = MenuModel.entries(for: MenuState())
+@Test func setupItemsLiveInTheSettingsSubmenu() throws {
+    let entries = try #require(submenu("Settings", in: MenuModel.entries(for: MenuState())))
+    #expect(
+        buttons(entries).map(\.action) == [
+            .requestPermissions, .openAccessibilitySettings, .openDataFolder,
+        ]
+    )
     let login = try #require(entries.firstIndex(of: .loginItem))
     guard case .button(let next) = entries[login + 1] else {
         Issue.record("expected a button after Start at login")

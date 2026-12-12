@@ -75,7 +75,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. On the first launch Recall stays paused until you click "Start recording". If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. On the first launch Recall stays paused until you click "Start recording". If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -111,12 +111,14 @@ The menu has:
 - Open search…, which opens the search page in your browser. It needs the local server on (see "Server and MCP"), and is greyed out while the database is not open.
 - Connect to Claude…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
-- Pause for 15 minutes, and Pause for 1 hour.
+- Pause for, a submenu with 15 minutes and 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
 - Visual record, a checkmark. Off means text only.
 - Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
-- Delete last 5, 15 or 60 minutes.
-- One status line per recorder, the number of moments saved, Request permissions…, Open data folder and Quit.
+- Delete recent, a submenu with the last 5, 15 or 60 minutes.
+- One status line per recorder and the number of moments saved.
+- Settings, a submenu with Start at login, Request permissions…, Open Accessibility Settings… and Open data folder.
+- Quit Recall.
 
 Every switch except Local server goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
 
@@ -126,7 +128,7 @@ When the screen locks, the screensaver starts, or another user switches in, Reca
 
 Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
 
-"Pause for 15 minutes" and "Pause for 1 hour" start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
+The timed pauses under "Pause for" start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
 
 ```sh
 recall pause                 # stop all recording
@@ -139,7 +141,7 @@ Control-Option-Command-C turns call mode on or off. Both shortcuts need no permi
 
 ## Delete recent history
 
-The menu's "Delete last 5, 15 or 60 minutes" asks first, then says what it removed. From a terminal:
+The menu's Delete recent submenu (the last 5, 15 or 60 minutes) asks first, then says what it removed. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
