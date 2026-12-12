@@ -2009,6 +2009,21 @@ When a source's stop ran past 10 seconds, `LiveSources` set it aside and later p
 
 Frames that arrive while the screen is locked or asleep were dropped without being counted in the frame ledger, so status showed frames received with no outcome. They are now counted as "screen locked or asleep".
 
+## 2026-12-12: Search drops near-duplicate screen results
+
+A search often found the same window many times: each capture of a page that changed a little is its own moment, so 20 results could be 20 copies of one tab. `Diversify.apply` now runs over the fused, ranked list before the limit is taken, in rank order.
+
+- A screen result whose text is within Hamming distance 3 of an already kept screen result's SimHash is dropped, whatever window it came from. This catches the same text seen in two places, such as a build error shown in Xcode and in Terminal.
+- `SimHash` is 64 bits over the lowercased words of the moment's full text (split on anything that is not a letter or digit). Each word is hashed with FNV-1a and then mixed with the MurmurHash3 finalizer, because plain FNV-1a of short words that differ in one character, such as "1" and "3", shares many bits. Swift's `Hasher` is not used because it is seeded per process. Text with no words gets no SimHash and is never treated as a duplicate.
+- The threshold 3 is conservative: a one-word change in a 27-word text gives about 2 to 5, unrelated texts about 30. Only text that is almost the same is dropped. Short texts that share most words, such as "report number 1" and "report number 3", stay well apart (7 or more).
+- The full text is hashed, not the snippet, because a snippet depends on which search found the item and where the match was.
+- Audio results are not compared. Speech rarely repeats word for word, and two speakers saying the same thing are worth seeing.
+- Each kept result counts the near duplicates it absorbed in `SearchItem.similar`. Nothing shows the count yet; a later change can show "+N similar".
+
+The candidate lists were already 3 times the limit, so the user still gets up to `limit` results when some are dropped.
+
+There is no cap on results per window. A window whose title never changes (Terminal's "zsh", a Slack channel, Mail's "Inbox") holds many unrelated texts, and a cap would hide them with no sign that anything was left out.
+
 ## 2026-12-12: The menu says what Recall saw today
 
 "42,318 moments saved" grew forever and told a person nothing about whether Recall was useful today. The menu now says "Today: 6 apps, 14 web searches" instead: proof that it is working, in words that match what Claude can ask about. It counts distinct apps with a moment saved since midnight with one `count(DISTINCT app_name)` query over the timestamp index, and distinct web searches with the same rule `/v1/searches` uses, from at most 5,000 page addresses. Housekeeping reads it off the main thread at most once a minute, and the menu only redraws when the numbers change, so it costs two small queries a minute and writes nothing. Until the first read, the menu shows the moment count as before; a failed read keeps the last line, and losing the database clears it. No time-spent figure: Recall stores when a window was first and last seen, not how long it was in front, so any number of hours would be made up.
