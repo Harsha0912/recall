@@ -2214,7 +2214,6 @@ The CLI reaches the app the way pause and call mode do: it writes a request with
 ## 2026-12-12: Return cancels a delete
 
 The "Delete the last N minutes?" alert made Delete the first button, so Return deleted, and the button looked like any other. On a real Mac that is one stray key away from losing history that cannot be brought back. Cancel is now the first button, so Return cancels, and Delete is marked destructive so macOS draws it in red. Deleting takes a click on Delete.
-
 ## 2026-12-12: A shortcut opens the search page from any app
 
 Searching your history is the thing Recall is for, but it took a trip to the menu bar. Control-Option-Command-F ("find") now opens the search page from any app, next to the pause (R) and Call mode (C) shortcuts, so all three share one easy-to-remember chord and none is likely to clash with an app's own. It runs the same action as the menu item, so it also turns on the local server when it is off, and does nothing while the database is not open, when the menu item is greyed out. It is set as `hotKeys.search` in `config.json`, and `""` turns it off. The three shortcuts must all differ, and the error names the later one, as before.
@@ -2242,3 +2241,7 @@ The privacy box told people to run `scripts/uninstall.sh --delete-data`, a scrip
 ## 2026-12-12: The welcome window copies the Claude command in place
 
 On a real Mac, "Connect to Claude…" in the welcome window seemed to do nothing. It opened a separate alert with the command, and from a SwiftUI button in an accessory app's window that alert can come up behind the window or not take focus, so a person sees no change. The button now copies the command at once and shows it in the row, with "Copied. Paste it into Terminal and press Return." There is no second window to lose, and the person can read what they are about to run. The menu item keeps its alert, which opens from the menu where nothing covers it.
+
+## 2026-12-12: The welcome window shows what Recall just saw
+
+The "Recall is recording" page said Recall was working, but a new person had to take that on trust. While the page is open, it now asks every 2 seconds for the newest window seen in the last minute and shows it, for example "Recall just saw Safari: Pricing – Wispr Flow". Switching to another app and back shows the line change, which is the quickest proof that recording works and what it keeps. Until then it asks the person to switch to another app and come back, because Recall's own window is the one in front. It reads the 5 newest moments of the last minute off the main thread, with a query bounded on the timestamp index so it stays cheap on a large history, skips moments from Recall's own bundle, shows the title as stored (already redacted), and stops when the page closes.
