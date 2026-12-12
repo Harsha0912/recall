@@ -48,13 +48,12 @@ private func header(_ minutes: Int) -> String {
             \(header(30))
             10:20 Xcode: Line one line two
             10:12 searched "sendable" on github.com
-            10:05 Safari: swift actors - Google Search (www.google.com)
             10:04 searched "swift actors" on www.google.com
             """
     )
 }
 
-@Test func currentContextDropsTheOldestLinesToStayUnderOneKilobyte() {
+@Test func currentContextDropsTheOldestLinesAndSaysHowManyToStayUnderTheLimit() {
     let title = String(repeating: "日", count: 30)
     let visits = (0..<100).map { index in
         WindowVisit(
@@ -78,11 +77,68 @@ private func header(_ minutes: Int) -> String {
     )
 
     let lines = note.split(separator: "\n").map(String.init)
+    let shown = lines.count - 2
     #expect(note.utf8.count <= RecallQueries.currentByteLimit)
-    #expect(lines.count > 2)
-    #expect(lines == [header(30)] + newestFirst.prefix(lines.count - 1))
-    let oneMore = note.utf8.count + 1 + newestFirst[lines.count - 1].utf8.count
+    #expect(shown > 1)
+    #expect(Array(lines.dropLast()) == [header(30)] + newestFirst.prefix(shown))
+    #expect(lines.last?.hasPrefix("\(100 - shown) older entries left out") == true)
+    let oneMore = note.utf8.count + 1 + newestFirst[shown].utf8.count
     #expect(oneMore > RecallQueries.currentByteLimit)
+}
+
+@Test func currentContextLeavesOutUntitledWindowsAndSearchResultPages() {
+    let visits = [
+        WindowVisit(
+            app: "SecurityAgent",
+            windowTitle: "Untitled",
+            url: nil,
+            firstSeen: at(10, 0),
+            lastSeen: at(10, 1)
+        ),
+        WindowVisit(
+            app: "ChatGPT",
+            windowTitle: " (untitled) ",
+            url: nil,
+            firstSeen: at(10, 0),
+            lastSeen: at(10, 2)
+        ),
+        WindowVisit(
+            app: "Chrome",
+            windowTitle: "SQLite WAL checkpoint - Google Search",
+            url: "https://www.google.com/search?q=sqlite+wal+checkpoint",
+            firstSeen: at(10, 0),
+            lastSeen: at(10, 3)
+        ),
+        WindowVisit(
+            app: "Chrome",
+            windowTitle: "Write-Ahead Logging",
+            url: "https://sqlite.org/wal.html",
+            firstSeen: at(10, 3),
+            lastSeen: at(10, 4)
+        ),
+    ]
+    let searches = [
+        WebSearchList.Search(
+            query: "sqlite wal checkpoint",
+            site: "www.google.com",
+            searchedAt: at(10, 3)
+        )
+    ]
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        searches: searches,
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            \(header(30))
+            10:04 Chrome: Write-Ahead Logging (sqlite.org)
+            10:03 searched "sqlite wal checkpoint" on www.google.com
+            """
+    )
 }
 
 @Test func currentContextWithNothingRecordedSaysSo() {
