@@ -32,6 +32,7 @@ public enum ConfigSummary {
     private static func hotKeyLine(_ keys: HotKeySettings) -> String {
         let pause = keys.pauseCombo?.text ?? "off"
         let callMode = keys.callModeCombo?.text ?? "off"
-        return "pause \(pause), call mode \(callMode)"
+        let search = keys.searchCombo?.text ?? "off"
+        return "pause \(pause), call mode \(callMode), search \(search)"
     }
 }

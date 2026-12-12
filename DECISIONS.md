@@ -1960,6 +1960,14 @@ The menu had grown to about 20 items in one list, and the ones people use every 
 
 Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.
 
+## 2026-12-12: Return cancels a delete
+
+The "Delete the last N minutes?" alert made Delete the first button, so Return deleted, and the button looked like any other. On a real Mac that is one stray key away from losing history that cannot be brought back. Cancel is now the first button, so Return cancels, and Delete is marked destructive so macOS draws it in red. Deleting takes a click on Delete.
+
+## 2026-12-12: A shortcut opens the search page from any app
+
+Searching your history is the thing Recall is for, but it took a trip to the menu bar. Control-Option-Command-F ("find") now opens the search page from any app, next to the pause (R) and Call mode (C) shortcuts, so all three share one easy-to-remember chord and none is likely to clash with an app's own. It runs the same action as the menu item, so it also turns on the local server when it is off, and does nothing while the database is not open, when the menu item is greyed out. It is set as `hotKeys.search` in `config.json`, and `""` turns it off. The three shortcuts must all differ, and the error names the later one, as before.
+
 ## 2026-12-12: The empty search page shows where you left off
 
 Coming back to work after a break, the first question is usually "what was I doing?", not a search. The empty page now lists the last 5 places from `/v1/activity` (the past two hours) above the recent web searches. A place is an app, or an app and page address without its query, so a window whose title keeps changing (an unread count, an unsaved marker) shows once, and the search page itself is left out. Each one is drawn like a search result and opens the same detail panel ten seconds before that window was last seen (so the frame shown is still that window, not the next one), so a person sees the screen and the conversation from that moment. It uses only titles and addresses the page could already show, and like the recent searches it never replaces a search the person has started.

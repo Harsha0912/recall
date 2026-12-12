@@ -28,6 +28,7 @@ struct MenuState: Equatable {
     var today: TodaySummary?
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?
+    var searchHotKey: HotKeyCombo?
     var isServerEnabled = false
 
     var phase: Phase {
