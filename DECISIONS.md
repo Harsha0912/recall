@@ -2315,3 +2315,7 @@ The lifecycle coordinator worked out the "Subsystems" line in `recall status` on
 ## 2026-12-12: A wide-spaced card followed by one more number is masked
 
 A card typed in wide columns (`4242      4242      4242      4242      1234`) was left alone, because a run of same-width columns looks like a table. Now the card is masked when its four groups of four open the run and exactly one number follows it, on the same line or the next. Longer runs of 4-digit columns, and rows that start with another number, are still treated as tables, so tables of years and amounts stay readable.
+
+## 2026-12-12: Frames stop when the front app has no bundle ID
+
+The front-window check used to record when it could not name the front app (no bundle ID, or the process had gone). Then the exclusion and private-window rules were never checked for that window. It now drops the frame with the reason `unidentifiedApp`, unless the capture filter already leaves the window out. Apps without a bundle ID are rare, so little is lost, and nothing unchecked gets stored.
