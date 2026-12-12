@@ -116,7 +116,7 @@ The menu has:
 - Visual record, a checkmark. Off means text only.
 - Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
 - Delete recent, a submenu with the last 5, 15 or 60 minutes.
-- One status line per recorder and the number of moments saved.
+- A line for today, such as "Today: 6 apps, 14 web searches", updated once a minute (the number of moments saved until it is first read), and one status line per recorder.
 - Settings, a submenu with Start at login, Request permissions…, Open Accessibility Settings… and Open data folder.
 - Quit Recall.
 

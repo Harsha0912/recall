@@ -64,6 +64,15 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
 }
 
+@Test func todaysSummaryReplacesTheMomentCount() {
+    var state = MenuState()
+    state.momentCount = 42
+    state.today = TodaySummary(apps: 6, searches: 14)
+    let lines = infoLines(MenuModel.entries(for: state))
+    #expect(lines.contains("Today: 6 apps, 14 web searches"))
+    #expect(!lines.contains("42 moments saved"))
+}
+
 @Test func theMenuOpensTheSearchPage() {
     var state = MenuState()
     state.isDatabaseOpen = true

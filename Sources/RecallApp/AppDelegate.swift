@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = RetentionSchedule()
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
+    var todayReadAt: Date?
     private var controlObservation: RecordingObservation?
     private var housekeeping: Timer?
 
@@ -80,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 context.config.server.enabled = controller.state.isServerEnabled
                 let live = try makeSources(context: context)
                 self.context = context
+                todayReadAt = nil
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)

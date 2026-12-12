@@ -45,7 +45,9 @@ enum MenuModel {
         var entries: [MenuEntry] = [
             .info("Recall \(RecallVersion.current)"), .info(state.stateLine),
         ]
-        if let count = state.momentCount {
+        if let today = state.today {
+            entries.append(.info(today.line))
+        } else if let count = state.momentCount {
             entries.append(.info("\(count) moments saved"))
         }
         if state.openFailure != nil {
