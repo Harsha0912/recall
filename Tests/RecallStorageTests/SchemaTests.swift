@@ -58,7 +58,7 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
         )
     )
     let rowID = try #require(
-        try upgraded.moments.rowID(atOrBefore: Date(timeIntervalSince1970: 2_000))
+        try upgraded.moments.rowID(atOrBefore: Date(timeIntervalSince1970: 1_500))
     )
     let frame = try upgraded.video.insertFrame(
         FrameRecord(
