@@ -58,9 +58,10 @@ public enum SinceParser {
             [.year, .month, .day, .hour, .minute, .second],
             from: date
         )
-        guard back.year == wanted.year, back.month == wanted.month, back.day == wanted.day,
-            back.hour == wanted.hour, back.minute == wanted.minute, back.second == wanted.second
-        else {
+        let sameDay = back.year == wanted.year && back.month == wanted.month && back.day == wanted.day
+        let sameClock =
+            back.hour == wanted.hour && back.minute == wanted.minute && back.second == wanted.second
+        guard sameDay, halves.count == 1 || sameClock else {
             return nil
         }
         return date

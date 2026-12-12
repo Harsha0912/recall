@@ -180,3 +180,12 @@ func sinceParserRejectsImpossibleTimes(text: String) {
 
     #expect(SinceParser.date(from: text, calendar: utcCalendar) == printed)
 }
+
+@Test func aDayWhoseMidnightIsSkippedByDaylightSavingStillReads() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/Santiago"))
+
+    let date = try #require(SinceParser.date(from: "2026-09-06", calendar: calendar))
+
+    #expect(calendar.dateComponents([.year, .month, .day], from: date).day == 6)
+}
