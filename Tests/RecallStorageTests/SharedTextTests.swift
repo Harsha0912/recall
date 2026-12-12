@@ -395,3 +395,26 @@ private func checkIndex(_ database: RecallDatabase) throws {
     #expect(try database.embeddings.vectorCount() == 0)
     #expect(try database.moments.search(sharedMarker).count == 1)
 }
+
+@Test func aVersionFiveFileThatAlreadySharesTextGetsTheEmbeddingQueueInstead() throws {
+    let temp = try TempDatabase()
+    let key = try temp.keyStore.loadOrCreateKey()
+    let connection = try Database(url: temp.url, key: key)
+    let earlierBuild = Array(Schema.migrations.prefix(4)) + [Schema.sharedText]
+    try Schema.migrate(connection, steps: earlierBuild)
+    #expect(try Schema.version(of: connection) == 5)
+    #expect(try Schema.hasTable("text_blocks", in: connection))
+    #expect(try !Schema.hasTable("embedding_queue", in: connection))
+
+    let upgraded = try temp.openDatabase()
+
+    #expect(try upgraded.schemaVersion() == 6)
+    let moment = makeMoment("written after the repair about \(sharedMarker)", at: 2_000)
+    try upgraded.moments.insert(moment)
+    #expect(try upgraded.moments.search(sharedMarker).map(\.moment) == [moment])
+    let before = try upgraded.embeddings.watermark(model: model, from: nil)
+    _ = try upgraded.moments.delete(from: .distantPast, to: .distantFuture)
+    let after = try upgraded.embeddings.watermark(model: model, from: before)
+    #expect(after.generation > before.generation)
+    try checkIndex(upgraded)
+}

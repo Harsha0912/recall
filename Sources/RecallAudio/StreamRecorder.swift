@@ -64,6 +64,7 @@ actor StreamRecorder {
         wanted = false
         if !keep {
             discardOnStop = true
+            discards += 1
         }
         retryTask?.cancel()
         retryTask = nil
@@ -219,6 +220,7 @@ actor StreamRecorder {
                 failuresInARow = 0
             }
             for chunk in chunker.append(piece.samples, startingAt: piece.startedAt) {
+                guard drained == session, !discardOnStop else { break }
                 await save(chunk)
             }
         }

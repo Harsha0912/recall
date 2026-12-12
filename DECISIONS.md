@@ -2028,3 +2028,23 @@ They are cut at fixed byte counts, so an edit early in such a line makes every l
 ### Slower tests
 
 The suite went from about 12 s to 47 s on this branch. The worst was `anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile` at 47 s: every frame compared its 160 by 90 thumbnail twice, element by element. The recorder now compares once, the comparison walks raw buffers, and identical thumbnails return at once through `memcmp`; the test uses a small frame. The chunker trimmed its 1 second pre-roll with `removeFirst` on every 30 ms frame, moving 16,000 samples each time; it now trims when the buffer reaches twice the pre-roll and once more when a chunk opens, so the chunks are the same. Full suite: 46.9 s before, 17.3 s after the merge (903 tests). The longest test left is `tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck` at about 13 s under parallel load, which pushes 631 s of audio through the detector.
+
+## 2026-12-12: Second round of review fixes for PR #92
+
+### The budget cuts the oldest text across screen text and speech together
+
+The budget worked out how many text records to delete from moments and transcripts together, then looked for the cut date among moments only. With few moments it found no date and deleted every text record older than a day; with a date, it also deleted every transcript before it. The cut date is now the time of the Nth oldest record across both kinds, so the run deletes about the number it worked out and no more. Tests: a history that is nearly all speech and 10% over, and a folder 1% over with old speech and newer screen text.
+
+### A pause discards audio that a speech check or a stop was still holding
+
+If a stop was saving its last chunk and waiting for the speech check when the user paused, the pause returned without marking that audio as discarded. While the app stayed paused a later step happened to delete the chunk, but pause then resume before the check answered left the chunk saved and transcribed. A pause now counts as a discard, so the waiting save gives up, and the saving loop checks again before each chunk. The test for the stop case fails without the fix. The test for the loop case passes either way, because the fake microphone never puts two chunks in one piece; the check in the loop is there for a real device that does.
+
+### A delete also deletes the copies made before an upgrade, and they count toward the budget
+
+The copy of the database made before an upgrade is kept for 7 days and is readable with the same key. Deleting a time range left the copy alone, so the deleted text was still on disk. Rule: any delete of a time range removes every such copy. A copy that still holds what the user deleted is worse than no copy. The delete report says so, and says which file to remove by hand if one could not be removed. The budget's own text deletion uses the same call and so removes them too.
+
+Disk use now includes those copies and the database's write-ahead log, and `recall status` shows each when it is not empty. When the folder is over budget, the retention run removes the copies first, before any recording. The write-ahead log grows and shrinks with every write, so the budget run merges it into the database before each measurement; otherwise its own deletions would look like growth.
+
+### A database from an earlier build of this branch still opens
+
+Before main took schema version 5 for the embedding queue, this branch used 5 for shared text. A file written then is at version 5 with `text_blocks` and no queue, and step 6 would have failed on it at every launch. At version 5, if `text_blocks` exists, the upgrade now adds the embedding queue instead. Only throwaway test data should be in that state.

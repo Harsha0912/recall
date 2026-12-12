@@ -82,10 +82,16 @@ extension RecallDatabase {
         }
     }
 
-    public func momentTime(oldestPlus offset: Int) throws -> Date? {
+    public func textRecordTime(oldestPlus offset: Int) throws -> Date? {
         try database.locked {
             let statement = try database.prepare(
-                "SELECT timestamp FROM moments ORDER BY timestamp LIMIT 1 OFFSET ?"
+                """
+                SELECT time FROM (
+                    SELECT timestamp AS time FROM moments
+                    UNION ALL
+                    SELECT started_at AS time FROM transcript_segments
+                ) ORDER BY time LIMIT 1 OFFSET ?
+                """
             )
             try statement.bind(max(0, offset), at: 1)
             return try statement.step() ? statement.date(at: 0) : nil

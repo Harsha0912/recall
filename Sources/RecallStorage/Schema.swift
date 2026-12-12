@@ -70,8 +70,10 @@ enum Schema {
                     throw StorageError.unknownSchemaVersion(found)
                 }
                 guard found < steps.count else { return found }
-                try database.execute(steps[found])
-                if found + 1 == sharedTextVersion {
+                let hasSharedText =
+                    try found + 1 == sharedTextVersion && hasTable("text_blocks", in: database)
+                try database.execute(hasSharedText ? embeddingQueue : steps[found])
+                if found + 1 == sharedTextVersion, !hasSharedText {
                     try fillMomentIndex(database) { done, total in
                         progress(UpgradeProgress(toVersion: found + 1, done: done, total: total))
                     }
@@ -106,6 +108,14 @@ enum Schema {
             progress(done, total)
             low += indexBatch
         }
+    }
+
+    static func hasTable(_ name: String, in database: Database) throws -> Bool {
+        let statement = try database.prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
+        )
+        try statement.bind(name, at: 1)
+        return try statement.step()
     }
 
     static func version(of database: Database) throws -> Int {

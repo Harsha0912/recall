@@ -125,3 +125,53 @@ private struct SpeechRig {
     #expect(await check.asked == rig.segments.count)
     #expect(rig.handler.chunks.allSatisfy { $0.startedAt >= start + 598.9 })
 }
+
+@Test func aPauseAndResumeWhileTheSpeechCheckRunsDropsEveryChunkFromBeforeThePause()
+    async throws
+{
+    let check = FakeSpeechCheck(.speech, holds: true)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    rig.mic.push(TestAudio.syllables(seconds: 65), startingAt: Date().addingTimeInterval(-66))
+    #expect(await eventually { await check.isWaiting })
+
+    await rig.recorder.apply(RecordingState(paused: true))
+    await rig.recorder.apply(RecordingState())
+    await check.release()
+
+    #expect(await eventually { await check.answered == 1 })
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(await check.asked == 1)
+    #expect(rig.segments.isEmpty)
+    await rig.recorder.stop()
+    #expect(rig.segments.isEmpty)
+    #expect(rig.mediaFiles.isEmpty)
+    #expect(rig.handler.chunks.isEmpty)
+}
+
+@Test func aPauseAndResumeWhileALockIsSavingTheLastChunkDropsThatChunk() async throws {
+    let check = FakeSpeechCheck(.speech, holds: true)
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+    rig.mic.push(TestAudio.syllables(seconds: 10), startingAt: Date().addingTimeInterval(-11))
+    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+
+    var away = RecordingState()
+    away.isAway = true
+    let locking = Task { [away] in await rig.recorder.apply(away) }
+    #expect(await eventually { await check.isWaiting })
+    await rig.recorder.apply(RecordingState(paused: true))
+    let resuming = Task { await rig.recorder.apply(RecordingState()) }
+    try await Task.sleep(for: .milliseconds(100))
+    await check.release()
+    await locking.value
+    await resuming.value
+
+    #expect(await check.answered == 1)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(rig.segments.isEmpty)
+    await rig.recorder.stop()
+    #expect(rig.segments.isEmpty)
+    #expect(rig.mediaFiles.isEmpty)
+    #expect(rig.handler.chunks.isEmpty)
+}

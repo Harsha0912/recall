@@ -65,6 +65,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var deletesOldText: Bool
     public var shortfall: BudgetShortfall?
     public var errors: [String] = []
+    public var backups: [String] = []
 
     public init(budget: Int64, before: Int64, after: Int64, deletesOldText: Bool) {
         self.budget = budget
@@ -83,14 +84,21 @@ public struct BudgetReport: Equatable, Sendable {
                 + failures
         }
         let over = "Disk use \(Bytes.text(before)) is over the \(Bytes.text(budget)) budget."
+        let copies =
+            "\(backups.count) database \(backups.count == 1 ? "copy" : "copies") from before "
+            + "an upgrade"
         if let shortfall {
-            return over + " Nothing was deleted: " + shortfall.sentence + ". " + shortfall.advice
-                + failures
+            let start =
+                backups.isEmpty
+                ? " Nothing was deleted: "
+                : " \(dryRun ? "Would delete" : "Deleted") \(copies) and nothing else: "
+            return over + start + shortfall.sentence + ". " + shortfall.advice + failures
         }
         if dryRun {
             var parts = [
                 "\(videoSegments.count) video files", "\(audioSegments.count) audio files",
             ]
+            if !backups.isEmpty { parts.insert(copies, at: 0) }
             if needsText { parts.append("the oldest text") }
             return over + " Would delete " + parts.joined(separator: ", ")
                 + ", oldest first, keeping the last 24 hours."
@@ -98,6 +106,7 @@ public struct BudgetReport: Equatable, Sendable {
         var deleted = [
             "\(videoSegments.count) video files", "\(audioSegments.count) audio files",
         ]
+        if !backups.isEmpty { deleted.insert(copies, at: 0) }
         if textRecords > 0 {
             deleted.append("\(textRecords) text records")
         }
@@ -185,14 +194,20 @@ public struct StorageBudget: Sendable {
             deletesOldText: deletesOldText
         )
         do {
-            let plan = try plan(now: now)
+            var plan = try plan(now: now, sizes: settled(now: now))
             report.before = plan.sizes.total
+            if plan.isOver, plan.sizes.backups > 0 {
+                let backups = DatabaseUpgrade.removeAllBackups(in: mediaFolder.dataDirectory)
+                report.backups = backups.removed
+                report.errors += backups.errors
+                plan = try self.plan(now: now, sizes: settled(now: now))
+            }
             report.after = plan.sizes.total
             report.shortfall = plan.shortfall
             guard plan.isOver, plan.shortfall == nil else { return report }
             try deleteVideo(plan.videoSegments, into: &report)
             try deleteAudio(plan.audioSegments, into: &report)
-            var sizes = try measure(now: now)
+            var sizes = try settled(now: now)
             if plan.needsText, sizes.total > budget {
                 try deleteOldestText(
                     over: sizes.total - budget,
@@ -200,7 +215,7 @@ public struct StorageBudget: Sendable {
                     sizes: sizes,
                     into: &report
                 )
-                sizes = try measure(now: now)
+                sizes = try settled(now: now)
             }
             report.after = sizes.total
         } catch {
@@ -220,8 +235,14 @@ public struct StorageBudget: Sendable {
         )
         report.dryRun = true
         do {
-            let plan = try plan(now: now, leaving: gone)
+            var plan = try plan(now: now, leaving: gone)
             report.before = plan.sizes.total
+            if plan.isOver, plan.sizes.backups > 0 {
+                report.backups = DatabaseUpgrade.backups(in: mediaFolder.dataDirectory).map(\.name)
+                var sizes = plan.sizes
+                sizes.backups = 0
+                plan = try self.plan(now: now, sizes: sizes)
+            }
             report.after = plan.sizes.total
             report.shortfall = plan.shortfall
             report.videoSegments = plan.videoSegments
@@ -231,6 +252,11 @@ public struct StorageBudget: Sendable {
             report.errors.append("\(error)")
         }
         return report
+    }
+
+    private func settled(now: Date) throws -> StoreSizes {
+        _ = try? database.purgeDeletedContent(textDeleted: false)
+        return try measure(now: now)
     }
 
     private func measure(now: Date) throws -> StoreSizes {
@@ -288,7 +314,7 @@ public struct StorageBudget: Sendable {
         guard rows > 0 else { return }
         let perRecord = max(1, (sizes.text + sizes.vectors) / Int64(rows))
         let wanted = Int((excess + perRecord - 1) / perRecord)
-        let end = min(cutoff, try database.momentTime(oldestPlus: wanted) ?? cutoff)
+        let end = min(cutoff, try database.textRecordTime(oldestPlus: wanted) ?? cutoff)
         let deleted = try database.deleteRecords(from: .distantPast, to: end)
         report.textRecords += deleted.moments + deleted.transcriptSegments
         report.videoSegments += deleted.videoSegments

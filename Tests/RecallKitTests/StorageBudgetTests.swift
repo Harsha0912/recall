@@ -81,6 +81,26 @@ private struct BudgetFixture {
         )
     }
 
+    func addSpeech(hoursAgo hours: Double, text: String) throws {
+        let start = hoursAgo(hours)
+        _ = try database.transcripts.insert(
+            TranscriptRecord(
+                audioSegmentID: nil,
+                stream: .mic,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(20),
+                text: text
+            )
+        )
+    }
+
+    func textRecords(olderThanHours hours: Double) throws -> Int {
+        let end = hoursAgo(hours)
+        let moments = try database.moments.moments(from: .distantPast, to: end).count
+        let speech = try database.transcripts.segments(from: .distantPast, to: end).count
+        return moments + speech
+    }
+
     func addMoment(hoursAgo hours: Double, text: String) throws {
         try database.moments.insert(
             Moment(
@@ -95,7 +115,9 @@ private struct BudgetFixture {
     }
 
     func total() throws -> Int64 {
-        try StorageUsage.measure(dataDirectory: folder, database: database, now: now).sizes.total
+        try database.purgeDeletedContent(textDeleted: false)
+        return try StorageUsage.measure(dataDirectory: folder, database: database, now: now).sizes
+            .total
     }
 
     func addLongText(moments count: Int, fromHoursAgo first: Double) throws {
@@ -108,7 +130,8 @@ private struct BudgetFixture {
     }
 
     func plan(budget: Int64, deletesOldText: Bool = false) throws -> BudgetPlan {
-        try StorageBudget(
+        try database.purgeDeletedContent(textDeleted: false)
+        return try StorageBudget(
             database: database,
             mediaFolder: media,
             budget: budget,
@@ -268,6 +291,61 @@ private struct BudgetFixture {
     #expect(left.first.map { $0.timestamp > fixture.hoursAgo(200) } == true)
 }
 
+@Test func aMostlyAudioHistoryOverBudgetLosesOnlyItsOldestText() throws {
+    let fixture = try BudgetFixture()
+    for index in 0..<3 {
+        try fixture.addMoment(
+            hoursAgo: 600 - Double(index),
+            text: "note \(index) " + String(repeating: "lorem ipsum \(index) ", count: 40)
+        )
+    }
+    for index in 0..<400 {
+        try fixture.addSpeech(
+            hoursAgo: 500 - Double(index),
+            text: "speech \(index) " + String(repeating: "dolor sit amet \(index) ", count: 40)
+        )
+    }
+    let before = try fixture.textRecords(olderThanHours: 24)
+    let start = try fixture.total()
+
+    let report = try fixture.run(budget: start * 9 / 10, deletesOldText: true)
+
+    let budget = try #require(report.budget)
+    let after = try fixture.textRecords(olderThanHours: 24)
+    #expect(budget.textRecords > 3)
+    #expect(budget.textRecords == before - after)
+    #expect(budget.textRecords <= before / 3)
+    #expect(try fixture.textRecords(olderThanHours: 200) > 0)
+}
+
+@Test func aFolderOnePercentOverBudgetLosesAFewOldRecordsNotEverySpeechRowBeforeThem() throws {
+    let fixture = try BudgetFixture()
+    for index in 0..<400 {
+        try fixture.addSpeech(
+            hoursAgo: 600 - Double(index),
+            text: "speech \(index) " + String(repeating: "dolor sit amet \(index) ", count: 40)
+        )
+    }
+    for index in 0..<50 {
+        try fixture.addMoment(
+            hoursAgo: 100 - Double(index),
+            text: "note \(index) " + String(repeating: "lorem ipsum \(index) ", count: 40)
+        )
+    }
+    let start = try fixture.total()
+
+    let report = try fixture.run(budget: start * 99 / 100, deletesOldText: true)
+
+    let budget = try #require(report.budget)
+    let moments = try fixture.database.moments.moments(from: .distantPast, to: .distantFuture)
+    let speech = try fixture.database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(budget.textRecords > 0)
+    #expect(budget.textRecords <= 45)
+    #expect(moments.count == 50)
+    #expect(speech.count == 400 - budget.textRecords)
+    #expect(speech.first?.startedAt == fixture.hoursAgo(600 - Double(budget.textRecords)))
+}
+
 @Test func underBudgetDeletesNothing() throws {
     let fixture = try BudgetFixture()
     try fixture.addVideo(hoursAgo: 1)
@@ -379,6 +457,64 @@ private func backupStamp(_ date: Date) -> String {
     return formatter.string(from: date)
 }
 
+private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes: Int) throws
+    -> String
+{
+    let name = "recall.db-backup-" + backupStamp(fixture.now.addingTimeInterval(-days * 86_400))
+    try Data(repeating: 1, count: bytes).write(to: fixture.folder.appendingPathComponent(name))
+    try Data(repeating: 1, count: 10).write(
+        to: fixture.folder.appendingPathComponent(name + "-wal")
+    )
+    return name
+}
+
+@Test func upgradeCopiesAndUnmergedWritesCountTowardDiskUse() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addMoment(hoursAgo: 30, text: "a note")
+    let before = try fixture.total()
+    _ = try writeBackup(in: fixture, daysAgo: 2, bytes: 5_000)
+    try Data(repeating: 1, count: 700).write(
+        to: fixture.folder.appendingPathComponent("recall.db-wal")
+    )
+
+    let usage = try StorageUsage.measure(
+        dataDirectory: fixture.folder,
+        database: fixture.database,
+        now: fixture.now
+    )
+
+    #expect(usage.sizes.backups == 5_010)
+    #expect(usage.sizes.journal == 700)
+    #expect(usage.sizes.total >= before + 5_010)
+    #expect(usage.lines(budget: nil)[0].contains("copies from before an upgrade"))
+}
+
+@Test func anOverBudgetRunDeletesUpgradeCopiesBeforeAnyRecording() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addVideo(hoursAgo: 100)
+    try fixture.addVideo(hoursAgo: 50)
+    let start = try fixture.total()
+    let name = try writeBackup(in: fixture, daysAgo: 2, bytes: fileBytes)
+
+    let dry = try RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(videoDays: 3_650, audioDays: 3_650, budgetBytes: start)
+    ).run(now: fixture.now, dryRun: true)
+    let report = try fixture.run(budget: start)
+
+    #expect(dry.budget?.backups == [name])
+    #expect(dry.budget?.videoSegments.isEmpty == true)
+    let budget = try #require(report.budget)
+    #expect(budget.backups == [name])
+    #expect(budget.videoSegments.isEmpty)
+    #expect(budget.summary.contains("Deleted 1 database copy from before an upgrade"))
+    #expect(!budget.isOver)
+    #expect(fixture.media.bytes(of: .video) == Int64(fileBytes) * 2)
+    let left = try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path)
+    #expect(!left.contains { $0.hasPrefix("recall.db-backup-") })
+}
+
 @Test func aDryRunShowsWhatTheBudgetWouldDeleteAndDeletesNothing() throws {
     let fixture = try BudgetFixture()
     for hours in [100.0, 80, 60] {
@@ -419,6 +555,7 @@ private func backupStamp(_ date: Date) -> String {
             height: 2
         )
     )
+    try fixture.database.purgeDeletedContent(textDeleted: false)
     let sizes = try StorageUsage.measure(
         dataDirectory: fixture.folder,
         database: fixture.database,

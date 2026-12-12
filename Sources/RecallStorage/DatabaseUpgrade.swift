@@ -142,6 +142,25 @@ public struct DatabaseUpgrade: Sendable {
         }
     }
 
+    public static func removeAllBackups(in directory: URL) -> (removed: [String], errors: [String])
+    {
+        var removed: [String] = []
+        var errors: [String] = []
+        for backup in backups(in: directory) {
+            do {
+                try removeBackup(named: backup.name, in: directory)
+                removed.append(backup.name)
+            } catch {
+                errors.append("\(backup.name): \(error)")
+            }
+        }
+        return (removed, errors)
+    }
+
+    public static func journalBytes(in directory: URL) -> Int64 {
+        fileSize(directory.appendingPathComponent(RecallDatabase.fileName + "-wal").path)
+    }
+
     public static func backupBytes(in directory: URL) -> Int64 {
         backups(in: directory).reduce(0) { total, backup in
             ["", "-wal", "-shm"].reduce(total) {

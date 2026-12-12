@@ -6,19 +6,34 @@ public struct StoreSizes: Equatable, Sendable {
     public var vectors: Int64
     public var video: Int64
     public var audio: Int64
+    public var backups: Int64
+    public var journal: Int64
 
-    public init(text: Int64 = 0, vectors: Int64 = 0, video: Int64 = 0, audio: Int64 = 0) {
+    public init(
+        text: Int64 = 0,
+        vectors: Int64 = 0,
+        video: Int64 = 0,
+        audio: Int64 = 0,
+        backups: Int64 = 0,
+        journal: Int64 = 0
+    ) {
         self.text = text
         self.vectors = vectors
         self.video = video
         self.audio = audio
+        self.backups = backups
+        self.journal = journal
     }
 
-    public var total: Int64 { text + vectors + video + audio }
+    public var total: Int64 { text + vectors + video + audio + backups + journal }
 
     var parts: String {
-        "text \(Bytes.text(text)), vectors \(Bytes.text(vectors)), "
+        var parts =
+            "text \(Bytes.text(text)), vectors \(Bytes.text(vectors)), "
             + "video \(Bytes.text(video)), audio \(Bytes.text(audio))"
+        if backups > 0 { parts += ", copies from before an upgrade \(Bytes.text(backups))" }
+        if journal > 0 { parts += ", unmerged writes \(Bytes.text(journal))" }
+        return parts
     }
 }
 
@@ -47,7 +62,9 @@ public struct StorageUsage: Equatable, Sendable {
             text: stored.text,
             vectors: stored.vectors,
             video: media.bytes(of: .video),
-            audio: media.bytes(of: .audio)
+            audio: media.bytes(of: .audio),
+            backups: DatabaseUpgrade.backupBytes(in: dataDirectory),
+            journal: DatabaseUpgrade.journalBytes(in: dataDirectory)
         )
         let since = now.addingTimeInterval(-growthWindow)
         guard includesGrowth, let recent = try database?.recentRows(since: since) else {
