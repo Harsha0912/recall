@@ -1394,6 +1394,77 @@ What only a real cycle can show, and how to check it (the exact commands are in 
 - Log out and in with Start at login on and a Keychain that unlocks at login. Recall should be running with no dialog, and `recall status` should show `Start at login: enabled` with the path of the copy you installed. With a Keychain that does not unlock at login, the log should show "the Keychain is not ready yet" lines and then a normal start after you unlock it.
 - Ten sleep and wake cycles in a row, then check that new moments keep arriving.
 
+## 2026-12-05: Store repeated screen text once, write nothing in silence, and keep disk use under a budget
+
+Issues #34, #35 and #36.
+
+### Where the bytes went
+
+`StorageBenchTests.simulatedHourOfScreenText` replays a made-up hour through the real `CapturePipeline` and `EmbeddingIndexer`: 20 minutes of editing a document (a word typed into a random paragraph, a word count and an "Edited" clock in the footer), 20 minutes of reading a long page in a browser (scrolls of 2 to 10 lines, a new page every 5 minutes), and 20 minutes of a chat window (a sidebar of 15 conversations with "N min" ages, a clock, a new message about every 30 seconds). That is 1,800 snapshots, one every 2 seconds, and 716 saved moments. Vectors come from a 384-dimension hashing engine, the size of bge-small. `dbstat` splits the file by table. Before this change:
+
+| Table | Bytes after the hour | Share |
+| --- | --- | --- |
+| `moments` (full text of each moment) | 5.6 MB | 47% |
+| `moment_embeddings` (vectors) and its key | 4.4 MB | 36% |
+| `moments_fts_data` (keyword index) | 1.9 MB | 16% |
+| Total | 12.0 MB | |
+
+Almost every moment repeats the one before it with a line or two changed. `MomentMerge` already folds text that only grows, but a changed clock, a moved cursor or a scroll makes a new moment with the whole text again, and its vectors again.
+
+### Text blocks shared between moments
+
+A moment's text is now split into blocks at line ends, and each distinct block is stored once in `text_blocks`. `moment_blocks` lists a moment's blocks in order. Where a block ends depends on the content: after a line once the block has 64 bytes and the line's FNV-1a hash is divisible by 4, or once it reaches 512 bytes; one line longer than 2,048 bytes is cut at a space. So an edit changes the block around it, and blocks after it line up again at the next content-chosen end. A scroll or a new chat message at the bottom shares every block except one or two at the edges. Joining a moment's blocks gives back its text byte for byte (`blocksJoinBackToTheExactText`).
+
+Search sees the same rows as before. `moments_fts` is still one row per moment, so ranking, snippets, phrase and prefix queries do not change. Its content table is now the view `moment_texts`, which joins the blocks back with `group_concat(... ORDER BY position)` (SQLite 3.44 and newer; SQLCipher 4.20 ships 3.54.1). `MomentStore` writes the index row itself in the same savepoint as the blocks, because a trigger on `moments` fires before the blocks exist. A `BEFORE DELETE` trigger on `moments` removes the index row while the blocks are still there to read. The 16 fixed queries in the bench return the same moments in the same order with the same snippet lengths before and after.
+
+Options I did not take:
+
+- A moment stored as the previous moment plus a diff. Reading a moment walks a chain, and deleting one moment means rewriting the next. Blocks have no chain: deleting is dropping references.
+- Indexing blocks instead of moments in FTS5. That would also shrink the keyword index, which is now the biggest part, but a query with two words on different blocks of one moment would stop matching, and ranking would change. The issue asks for the same results.
+- Compressing each moment's text. FTS5 needs plain text from its content table, so it would need a custom SQL function on every connection, and it does nothing about repeats across moments.
+- FTS5 `detail=column`. Smaller, but phrase queries stop working, and `SearchQuery` turns `ab-cd` into a phrase.
+
+Deleting stays exact. The foreign key from `moment_blocks` to `moments` cascades, and the trigger `text_blocks_release` deletes a block when no moment refers to it any more. With `secure_delete` on, its page is zeroed. `deletingOneMomentKeepsTheTextAnotherMomentStillNeeds` and `deletingTheLastMomentRemovesItsTextFromTheIndexTheVectorsAndEveryPage` check both sides, the second by decrypting every page of `recall.db` and `recall.db-wal`. `moments.rowid` is an `INTEGER PRIMARY KEY`, so `VACUUM` (#72) keeps the rowids that FTS5 and `moment_blocks` point at (`vacuumKeepsSharedTextAndSearchWhole`).
+
+An update (text that grows) writes the new block list under negative positions first, then drops the old positions and renumbers. Dropping first would release a block the new text still uses, and it would be zeroed and written again.
+
+### Vectors shared between moments
+
+The meaning index chunks a moment with the same block rule (target 60% of the model's room, at most the room, 16 chunks at most), so near-duplicate moments give the same chunks. Each chunk's vector is stored once in `embedding_vectors`, keyed by the first 16 bytes of SHA-256 over the model id and the chunk text. `moment_embeddings` rows for new moments carry a `vector_id` and an empty `vector`; rows written before the upgrade keep their own vector, and reads take `coalesce(shared, own)`. Before embedding, `EmbeddingIndexer` asks which chunk keys already exist and sends only the new chunks to the model. The trigger `embedding_vectors_release` deletes a vector when its last row goes, which also covers a model change (`deleteVectors(notFrom:)`). The chunks lost the 200-character overlap the old chunker had, because an overlap moves with the text and would break the sharing.
+
+### Result
+
+| Simulated hour | Before | After |
+| --- | --- | --- |
+| Database bytes | 12.0 MB | 5.1 MB |
+| Per moment | 16.8 KB | 7.1 KB |
+| Chunks sent to the embedding model | 5,053 | 1,474 |
+| Keyword search results, 16 queries | | identical |
+
+The keyword index is now the biggest part (1.9 MB of 5.1 MB), then shared vectors (1.2 MB) and blocks (0.6 MB). Write time for the 1,800 captures, which includes redaction and change detection, measured three times each on this Mac while other builds ran: before 9.5, 18.4 and 27.5 s, after 9.7, 10.0 and 10.8 s. The fastest runs differ by 2%, and the slow outliers were all on the old code, so the write path is no slower. Each insert does a few more statements (one lookup per block), and writes fewer pages.
+
+The migration is number 6 (`Schema.sharedText`, `user_version` 6); it was written as number 5 and moved when main's embedding queue took that number. It adds tables, a view, triggers, the `vector_id` column and rebuilds `moments_fts` against the view. It rewrites no stored text: moments saved before it keep their text in `moments.text`, and the view returns `moments.text || blocks`, so old and new moments live in one table. `versionFourFileUpgradesInPlaceAndOldAndNewMomentsLiveTogether` builds a version 4 file with the old migrations and opens it.
+
+### No audio while nobody speaks
+
+Before, `AudioChunker` cut the stream into 20 to 30 second chunks back to back and kept a chunk unless its loudest 30 ms frame was under -50 dB. In a normal room nearly every chunk passes, so silence became encrypted audio files, `audio_segments` rows and transcription work.
+
+Now the chunker opens a chunk only on a frame that `EnergyVoiceDetector` calls speech, and it starts that chunk with the last second it heard (the pre-roll), so the first word is kept. A chunk closes after 3 seconds without speech, or at a pause after 20 seconds, or at 30 seconds, as before. A chunk with less than 0.15 s of speech frames is dropped, so a click does not become a file. Audio inside a chunk is never trimmed. The 1 second gap rule stays: a gap ends the open chunk and throws away the pre-roll, so audio before a gap is never glued to audio after it. `recall audio record --keep-silence` keeps the old behaviour.
+
+The energy detector still opens chunks for a door, typing or a fan that just started. The project already depends on FluidAudio, which ships Silero VAD (`VadManager`, a 256 ms window model of about 2 MB downloaded once from Hugging Face like the speech models). Parakeet and the diarizer give no cheap speech signal: Parakeet only says "no words" after a full transcription, and the diarizer costs more than that. So `SileroSpeechCheck` runs on each finished chunk before anything is written. If no 256 ms window reaches a probability of 0.5, the chunk is dropped and the audio line in status counts it ("N without speech not saved"). If the model cannot load or fails, the chunk is kept: a broken check must not lose speech. A delete or pause during the check drops the chunk. The threshold is low on purpose; FluidAudio's own default is 0.85. Nobody has run it on a real microphone yet.
+
+### Nothing written while the screen is idle
+
+The screen path already wrote nothing for an unchanged screen: `ChangeDetector` returns `.unchanged` for the same text, and `FrameKeeper` skips frames that changed less than 0.1%, which covers a blinking cursor and the menu bar clock. The open video segment lives in memory and is saved only when a changed frame or a stop arrives. Two tests now pin this down: an hour of the same window leaves `recall.db` and its WAL the same size (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`), and an hour of identical frames keeps one frame and writes no file (`anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile`). The one file that changes while idle is `app-status.json`, which the app rewrites every 30 seconds so `recall status` can tell it is alive.
+
+### Storage budget
+
+`config.json` takes `"storage": {"budgetGB": 50, "deleteOldTextWhenFull": false}`. The default budget is 50 GB on the heavy tier and 20 GB on the light tier. With default retention a busy heavy-tier day is about 1.2 GB of video, so 14 days of it is 17 GB; 50 GB leaves room for months of text and a few weeks of heavy video. The light tier keeps 7 days at about 0.4 GB a day, and 20 GB fits a small disk. These are this Mac's numbers; the light tier is not measured.
+
+After the age rules, the retention job measures disk use and, while it is over the budget, deletes the oldest video, then the oldest audio, through the same delete paths and file removal the age rules use. Text goes only if `deleteOldTextWhenFull` is true, through `deleteRecords`, the same path as `recall delete`, so the scrub and the purge marker work as before. Recording never stops. When the budget is still exceeded, the retention summary says so ("Still over budget ... Recording continues") and `recall status` prints an "Over budget" line saying what the next run will delete or that only text is left.
+
+Database bytes are counted as used pages (`page_count - freelist_count`, which already counts pages still in the WAL), so deleting text counts at once even though the file keeps its free pages for reuse. Vectors are the `dbstat` size of the vector tables and their indexes; text is the rest of the database. Video and audio are the file sizes under `media/video` and `media/audio`. Growth per day comes from the last 3 days (or less, but at least an hour): media from the `bytes` of rows started in that window, text and vectors from the share of moments and transcripts added in it. Sizes print in decimal MB and GB, like Finder.
+
 ## 2026-12-05: Addendum to "A browser in doubt silences system audio only while it plays"
 
 A review of PR 32 found two ways the rule could keep audio from a source in doubt, and three places where a timestamp was later than the sound. The rule now holds to one principle. A wrong silence is acceptable, keeping a sample from a doubtful source is not.
@@ -1845,6 +1916,10 @@ New rows always get a rowid above the old maximum, but some changes make a row b
 
 The watermark is not stored, so every launch reads the history once. That is one scan per launch instead of one every 30 seconds, and it keeps the stored state to a single counter that cannot drift from the rows. A row written with a time in the future stays waiting until that time passes, and the watermark stays below it until then, so the check grows with the rows written since; that is the same as before for those rows and no worse. Deleting many rows raises the number once per row, which costs a small update per row on top of the FTS triggers that already run.
 
+## 2026-12-12: get_current_context is the MCP tool Claude calls first
+
+`get_current_context` answers with a plain-text note, not JSON, of the apps, windows, pages and web searches of the last 30 minutes, newest first. It reads the same rows as `get_recent_activity` and `get_web_searches` (`windowVisits` and `searches`), merges them into one list by time and cleans each name with `DayRecap.oneLine`, so no screen text and no line breaks from a title reach Claude. The note is capped at 1,024 bytes of UTF-8 so that calling it first costs little context: whole lines are dropped from the oldest end until it fits, so a character is never cut in half. The header always stays and is ASCII and short. The formatter, `RecallQueries.currentContext(minutes:visits:searches:timeZone:)`, is a pure function of the rows so it is tested without a database and a later `recall context` command can reuse it. The tool takes no arguments: 30 minutes is what "what am I doing now" means, and `get_recent_activity` already covers longer ranges. The server instructions now say to call it first, and `get_recent_activity` no longer does.
+
 ## 2026-12-12: `recall transcribe --pending` reads config.json
 
 Catching up on waiting audio from a terminal now uses `transcriptionTier` and
@@ -1958,6 +2033,90 @@ The default was `~/Recall`. macOS file systems ignore case, so a code checkout a
 
 Nothing is moved. An install that already has `~/Recall/recall.db`, and no `recall.db` in the Application Support folder, keeps using `~/Recall`. The rule looks at the database, not the folder, so an empty Application Support folder (a half-finished first launch, a restore) cannot hide the old history, so no history is lost and no file is copied while the app may be writing it. A `~/Recall` that holds `.git` is never chosen. `uninstall.sh` picks the folder the same way, and refuses to delete any data folder that holds `.git`.
 
+## 2026-12-05: Addendum to "Store repeated screen text once, write nothing in silence, and keep disk use under a budget"
+
+Review fixes for PR #92.
+
+### The budget never deletes the last day or audio waiting for a transcript
+
+Before, when the database alone was over the budget, every retention run deleted all video and all audio, including a file saved a minute earlier and audio still queued for transcription. The transcript insert for that audio then failed on its foreign key and the words were lost, and the summary said "Recording continues" as if all was well.
+
+Now `StorageBudget.plan` works out the whole step before deleting anything. Video counts as deletable only when it ended more than 24 hours ago. Audio counts only when it ended more than 24 hours ago and has a transcript row (an empty row marks audio with no words). Text counts only before the older of those 24 hours and the start of the oldest audio still waiting for a transcript, and only with `storage.deleteOldTextWhenFull` on. If the deletable bytes cannot cover the excess, the job deletes nothing and says why: either the rest is text that is kept, or the last 24 hours alone are over. Deleting some video to stay over the budget anyway frees space nobody asked for and loses video for nothing. `recall status` prints the same plan in its "Over budget" line, with what to change. Media goes by row id, oldest first, one transaction per row.
+
+The defaults are as the code has them: 50 GB on the heavy tier (this Mac) and 20 GB on the light tier.
+
+`retention run --dry-run` now runs the plan too, leaving out what the age rules would already delete. Text deletion goes through `deleteRecords`, which also removes video and audio rows in that range; their files are now deleted with them. A failure in the budget step no longer throws away the list of what was already deleted: the report keeps it and adds the error.
+
+### A backup before every database upgrade, and no upgrade while an older program holds the file
+
+The owner's real data goes through migration 6, so it gets a copy first. When `RecallDatabase` finds an existing file at an older schema version, it closes its first connection and opens one in SQLite's exclusive locking mode. In WAL mode every connection holds a shared lock on the database file for as long as it is open, so the exclusive open fails with `SQLITE_BUSY` while any other process, an older Recall.app or `recall mcp` for example, still has the file open. Recall then stops with "another process still has it open ... Quit Recall" and changes nothing. That is the enforcement for "quit Recall before upgrading"; the installer's own check only covers a copy running from the install folder. The schema lock file still makes new Recall programs wait their turn, and they now print that another process is upgrading.
+
+With the exclusive lock held, Recall checkpoints the WAL (`TRUNCATE`) and copies `recall.db`, and `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS`. The copy is the encrypted file, so it needs the same Keychain key. Before copying it checks that the disk has twice the file's size free. If the check or the copy fails, the partial copy is removed and the open fails with the reason; Recall cannot run on the old schema because its writes use the new tables, so stopping with a message is the only safe choice. The retention run deletes backups older than 7 days, and `recall status` lists them until then.
+
+Migration 6 used to rebuild `moments_fts` with one `'rebuild'` command, which gives no progress. It now fills the index from `moment_texts` in rowid ranges of 1,000, in the same transaction, and reports after each range. The app shows "Upgrading the database: N of M moments (P%)" as its menu state and in `app-status.json`; the upgrading process also writes the progress to `recall.db-upgrading.json`, and `recall status` prints it while the schema lock is held and skips the database. A file left behind by a crash is ignored because the lock is free.
+
+Measured with `UpgradeBenchTests` (`RECALL_UPGRADE_BENCH=out.json`) on a made-up version 4 database of 100,000 moments, about 3,000 characters each (316 MB of text) and 3 vectors of 384 dimensions per moment: the file was 1.18 GB, the upgrade took 30.1 s with a debug build, and the backup was 1.18 GB. A release build should be faster; I did not measure it.
+
+### The trigger that dropped vectors on an unchanged old moment
+
+Schema 4 has a trigger that deletes a moment's vectors when its `text` column changes. Updating a moment saved before migration 6 moves its text into blocks and writes `text = ''`, so the trigger fired even when the text was the same and good vectors were lost. Migration 5 now drops that trigger and adds one that fires only on a window title change. `MomentStore.update` already deletes the vectors itself when the text changes. Migration 5 is not on `m2-integration` yet, so I changed it in place rather than adding a migration 6.
+
+### Every chunk of a long moment is embedded
+
+The block chunker kept at most 16 chunks. Its chunks aim at 60% of the model's room, so 16 of them cover about 11,000 characters, less than the old overlapping chunker's 16 (about 16,000). The tail of a long page was never in meaning search. I removed the cap rather than documenting it, because the sharing makes the cost one-time: an unchanged chunk is never embedded again. Cost in the bench hour: chunks sent to the model 1,474 before, 1,723 after (17% more, all in the document scenario, whose moments run past 16 chunks); database 5,058,560 bytes before, 5,345,280 after (6% more). A 20,000-character moment now has about 29 chunks and 29 vectors of 1.5 KB. The 16 fixed keyword queries return identical results before and after in every scenario.
+
+`MeaningFixtureTests` (`RECALL_MEANING_FIXTURE=out.json`, runs bge-small from the model folder) is the made-up version of the stew report. Query "a hot meal of meat and vegetables", hybrid mode: a recipe page with a sentence about beef stew ranks above a Finder row of file names, best chunk similarity 0.661 against 0.445. I could not reproduce the reported order with a short page on either chunker (the old chunker gives the stew page 0.634). With the stew sentence at the end of a 20,000-character page, the capped chunker never embeds it: best similarity 0.451, a hair over the Finder row's 0.445, and the snippet is boilerplate. Without the cap it is 0.664 with the stew sentence as the snippet. The test fails on the capped code on that snippet check. "Slow cooked beef dinner" behaves the same.
+
+The 200-character overlap stays gone, as written above: screen text is split at line ends, so a sentence on one line is never cut in two, and an overlap would move with the text and break the sharing.
+
+### Call mode and quiet speech
+
+The README now says that call mode keeps system audio only around speech, so music or a video with no talking is not saved, and where the gate sits: -55 dBFS and 10 dB over the noise floor per 30 ms frame, 0.15 s of such frames, and a Silero probability of 0.5 in one 256 ms window.
+
+### Lines over 2,048 bytes
+
+They are cut at fixed byte counts, so an edit early in such a line makes every later piece new. Filed as #94.
+
+### Slower tests
+
+The suite went from about 12 s to 47 s on this branch. The worst was `anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile` at 47 s: every frame compared its 160 by 90 thumbnail twice, element by element. The recorder now compares once, the comparison walks raw buffers, and identical thumbnails return at once through `memcmp`; the test uses a small frame. The chunker trimmed its 1 second pre-roll with `removeFirst` on every 30 ms frame, moving 16,000 samples each time; it now trims when the buffer reaches twice the pre-roll and once more when a chunk opens, so the chunks are the same. Full suite: 46.9 s before, 17.3 s after the merge (903 tests). The longest test left is `tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck` at about 13 s under parallel load, which pushes 631 s of audio through the detector.
+
+## 2026-12-12: Second round of review fixes for PR #92
+
+### The budget cuts the oldest text across screen text and speech together
+
+The budget worked out how many text records to delete from moments and transcripts together, then looked for the cut date among moments only. With few moments it found no date and deleted every text record older than a day; with a date, it also deleted every transcript before it. The cut date is now the time of the Nth oldest record across both kinds, so the run deletes about the number it worked out and no more. Tests: a history that is nearly all speech and 10% over, and a folder 1% over with old speech and newer screen text.
+
+### A pause discards audio that a speech check or a stop was still holding
+
+If a stop was saving its last chunk and waiting for the speech check when the user paused, the pause returned without marking that audio as discarded. While the app stayed paused a later step happened to delete the chunk, but pause then resume before the check answered left the chunk saved and transcribed. A pause now counts as a discard, so the waiting save gives up, and the saving loop checks again before each chunk. Three tests cover it. One pauses and resumes while a stop is saving its last chunk. One delivers 95 seconds in a single piece, which makes three chunks, pauses while the second waits for the speech check, and finds only the first chunk saved. Both fail without their fix. The third pauses and resumes during the saving loop with audio that arrives in small pieces.
+
+### A delete also deletes the copies made before an upgrade, and they count toward the budget
+
+The copy of the database made before an upgrade is kept for 7 days and is readable with the same key. Deleting a time range left the copy alone, so the deleted text was still on disk. Rule: any delete of a time range removes every such copy. A copy that still holds what the user deleted is worse than no copy. The delete report says so, and says which file to remove by hand if one could not be removed. The budget's own text deletion uses the same call and so removes them too.
+
+Disk use now includes those copies and the database's write-ahead log, and `recall status` shows each when it is not empty. When the folder is over budget, the retention run removes the copies first, before any recording. The write-ahead log grows and shrinks with every write, so the budget run merges it into the database before each measurement; otherwise its own deletions would look like growth.
+
+### A database from an earlier build of this branch still opens
+
+Before main took schema version 5 for the embedding queue, this branch used 5 for shared text. A file written then is at version 5 with `text_blocks` and no queue, and step 6 would have failed on it at every launch. At version 5, if `text_blocks` exists, the upgrade now adds the embedding queue instead. Only throwaway test data should be in that state.
+
 ## 2026-12-12: Rare menu items go in submenus
 
 The menu had grown to about 20 items in one list, and the ones people use every day (search, pause, the switches) were hard to find among the ones they use once (permissions, the data folder) or rarely (timed pauses, deleting recent history). Timed pauses now sit under "Pause for", the three delete choices under "Delete recent", and Start at login, the permission items and Open data folder under "Settings". Deleting is one level deeper on purpose: it cannot be undone, and it still asks first. The status lines stay in the top level, because they are how a person sees that something is wrong.
+
+## 2026-12-12: Open search… turns the local server on
+
+Choosing Open search… with the server off used to show an alert that said to turn on Local server and choose Open search… again. The person had already said what they wanted, so now Open search… turns the server on, exactly as the Local server switch does (it saves `server.enabled` in `config.json` and the checkmark shows it), and then opens the page. The open is queued behind the start, so it never races it. If the server cannot start, the switch's own alert explains why and the page does not open. The server stays on afterwards: it only listens on 127.0.0.1 and needs a token, and turning it off again on its own would surprise people who also use it from Claude. The alert for a server that is on but not running (for example, its port is taken) stays.
+
+## 2026-12-12: Return cancels a delete
+
+The "Delete the last N minutes?" alert made Delete the first button, so Return deleted, and the button looked like any other. On a real Mac that is one stray key away from losing history that cannot be brought back. Cancel is now the first button, so Return cancels, and Delete is marked destructive so macOS draws it in red. Deleting takes a click on Delete.
+
+## 2026-12-12: A shortcut opens the search page from any app
+
+Searching your history is the thing Recall is for, but it took a trip to the menu bar. Control-Option-Command-F ("find") now opens the search page from any app, next to the pause (R) and Call mode (C) shortcuts, so all three share one easy-to-remember chord and none is likely to clash with an app's own. It runs the same action as the menu item, so it also turns on the local server when it is off, and does nothing while the database is not open, when the menu item is greyed out. It is set as `hotKeys.search` in `config.json`, and `""` turns it off. The three shortcuts must all differ, and the error names the later one, as before.
+
+## 2026-12-12: The empty search page shows where you left off
+
+Coming back to work after a break, the first question is usually "what was I doing?", not a search. The empty page now lists the last 5 places from `/v1/activity` (the past two hours) above the recent web searches. A place is an app, or an app and page address without its query, so a window whose title keeps changing (an unread count, an unsaved marker) shows once, and the search page itself is left out. Each one is drawn like a search result and opens the same detail panel ten seconds before that window was last seen (so the frame shown is still that window, not the next one), so a person sees the screen and the conversation from that moment. It uses only titles and addresses the page could already show, and like the recent searches it never replaces a search the person has started.
