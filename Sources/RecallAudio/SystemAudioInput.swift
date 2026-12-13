@@ -88,11 +88,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     func statusDetails() -> [String] {
         lock.withLock {
-            guard filter != nil || ledger.snapshot.received > 0 else { return noteDetails }
-            let hold = ledger.snapshot.summary(
-                held: held.heldSeconds,
-                silenced: ledger.silencedSeconds
-            )
+            let tally = ledger.snapshot
+            guard filter != nil || tally.received > 0 else { return noteDetails }
+            let waiting = held.heldSeconds
+            let hold = tally.summary(held: waiting, silenced: ledger.silencedSeconds)
             let surveys = ledger.surveys.snapshot.summary.map { ["system audio surveys: " + $0] }
             var details = noteDetails
             if !formerGuards.isEmpty {
@@ -102,6 +101,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             }
             details += ["system audio hold: " + hold] + (surveys ?? [])
             if filter != nil, let surveyCounts { details.append(surveyCounts.line) }
+            if reportsSurveyCounts, filter != nil {
+                details.append(tally.sampleBalance(held: waiting))
+            }
             if let requestedAt, let delivery = source.delivery, delivery.session == session {
                 details.append(delivery.line(requestedAt: requestedAt, now: now()))
             }
