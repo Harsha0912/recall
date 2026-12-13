@@ -86,8 +86,11 @@ struct OnboardingView: View {
                 }
                 if let connected {
                     Text(
-                        (connected ? "Connected. " : "Then ")
-                            + "Ask in a new Claude Code session: \"What have I been working on?\""
+                        connected
+                            ? "Connected. Ask in a new Claude Code session: "
+                                + "\"What have I been working on?\""
+                            : "Then ask in a new Claude Code session: "
+                                + "\"What have I been working on?\""
                     )
                     .foregroundStyle(.secondary)
                 }
