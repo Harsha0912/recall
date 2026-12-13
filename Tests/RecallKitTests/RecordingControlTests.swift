@@ -1,12 +1,8 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallTestSupport
 import Testing
-
-private func tempFolder() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-control-tests-\(UUID().uuidString)")
-}
 
 private final class Seen: @unchecked Sendable {
     private let lock = NSLock()
@@ -16,14 +12,14 @@ private final class Seen: @unchecked Sendable {
 }
 
 @Test func noFileMeansTheDefaults() throws {
-    let state = try RecordingControl(dataDirectory: tempFolder()).read()
+    let state = try RecordingControl(dataDirectory: temporaryFolder()).read()
 
     #expect(state == RecordingState())
     #expect(!state.paused && !state.callMode && state.visualRecordEnabled)
 }
 
 @Test func changesAreSavedPrivately() throws {
-    let control = RecordingControl(dataDirectory: tempFolder())
+    let control = RecordingControl(dataDirectory: temporaryFolder())
 
     try control.update { $0.paused = true }
     try control.update { $0.callMode = true }
@@ -37,7 +33,7 @@ private final class Seen: @unchecked Sendable {
 }
 
 @Test func missingKeysTakeDefaultsAndABrokenFilePauses() throws {
-    let control = RecordingControl(dataDirectory: tempFolder())
+    let control = RecordingControl(dataDirectory: temporaryFolder())
     try FileManager.default.createDirectory(
         at: control.dataDirectory,
         withIntermediateDirectories: true
@@ -52,7 +48,7 @@ private final class Seen: @unchecked Sendable {
 }
 
 @Test func anObserverSeesAChangeFromAnotherWriterWithinASecond() async throws {
-    let control = RecordingControl(dataDirectory: tempFolder())
+    let control = RecordingControl(dataDirectory: temporaryFolder())
     let seen = Seen()
     let observation = control.observe(every: 0.1) { seen.add($0) }
     defer { observation.cancel() }
@@ -64,7 +60,7 @@ private final class Seen: @unchecked Sendable {
 }
 
 @Test func anObserverSeesEachChangeWhetherTheFileIsReplacedOrRewritten() async throws {
-    let control = RecordingControl(dataDirectory: tempFolder())
+    let control = RecordingControl(dataDirectory: temporaryFolder())
     let seen = Seen()
     let observation = control.observe(every: 0.1) { seen.add($0) }
     defer { observation.cancel() }
@@ -94,7 +90,7 @@ private final class Seen: @unchecked Sendable {
 }
 
 @Test func aTimedPauseIsSavedAndAnyPauseOrResumeEndsIt() throws {
-    let control = RecordingControl(dataDirectory: tempFolder())
+    let control = RecordingControl(dataDirectory: temporaryFolder())
     let end = Date(timeIntervalSince1970: 1_800_000_900)
 
     try control.update {

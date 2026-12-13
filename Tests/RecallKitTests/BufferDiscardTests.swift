@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 @testable import RecallKit
@@ -15,13 +16,8 @@ private actor DiscardCounter: CaptureSource {
     func discardBuffered() async { discards += 1 }
 }
 
-private func tempFolder() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-discard-tests-\(UUID().uuidString)")
-}
-
 @Test func aDiscardRequestInControlJSONReachesEverySourceOnce() async throws {
-    let folder = tempFolder()
+    let folder = temporaryFolder()
     let control = RecordingControl(dataDirectory: folder)
     try control.update { $0.discardBuffersRequestedAt = Date(timeIntervalSince1970: 100) }
     let counter = DiscardCounter()
@@ -41,7 +37,7 @@ private func tempFolder() -> URL {
 }
 
 @Test func deleteFromTheCLIWaitsForTheAppToConfirm() async throws {
-    let folder = tempFolder()
+    let folder = temporaryFolder()
     let now = Date()
     let status = AppStatus(
         pid: 1,
@@ -79,7 +75,7 @@ private func tempFolder() -> URL {
 }
 
 @Test func deleteWithoutARunningAppDoesNotWriteARequest() throws {
-    let folder = tempFolder()
+    let folder = temporaryFolder()
     let outcome = try BufferDiscardRequest(dataDirectory: folder).send(isRunning: { _ in false })
     #expect(outcome == .appNotRunning)
     #expect(

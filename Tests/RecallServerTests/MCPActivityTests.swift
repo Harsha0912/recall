@@ -1,13 +1,9 @@
 import Foundation
 import RecallKit
+import RecallTestSupport
 import Testing
 
 @testable import RecallServer
-
-private func temporaryFolder() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-mcp-activity-\(UUID().uuidString)")
-}
 
 private func send(_ server: MCPServer, _ message: String) async {
     _ = await server.handle(Data(message.utf8))
