@@ -73,6 +73,17 @@ If you have no such certificate, the script signs "ad hoc" and prints a warning.
 
 Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy is not signed like the app, so the Keychain asks for your password before it can open the database.
 
+### Google Drive sign-in (optional)
+
+The opt-in Google Drive archive needs a Google OAuth client, and its ID and secret are not in this repository. Without one, the build works as before and cannot sign in to Drive. To add yours, create a Google Cloud project with the Drive API on, a consent screen with only the `https://www.googleapis.com/auth/drive.appdata` scope, and an OAuth client of type "Desktop app". Then put the two values in `google-oauth.env` at the top of the repository (git ignores it) and run `scripts/build-app.sh`:
+
+```sh
+RECALL_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
+```
+
+The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
+
 ## Grant permissions
 
 | Permission | What Recall does with it | Without it |
