@@ -75,11 +75,26 @@ package final class PreviewAudioGate: Sendable {
     }
 
     func excludes(_ piece: AudioSamples) -> Bool {
+        excludedParts(of: piece) != nil
+    }
+
+    func excludedParts(of batch: AudioSamples) -> IndexSet? {
         state.withLock { state in
-            if state.players > 0, state.startedAt < piece.heardUntil { return true }
-            return state.ranges.reversed().contains {
-                $0.lowerBound < piece.heardUntil && piece.heardAt <= $0.upperBound
+            guard state.players > 0 || !state.ranges.isEmpty else { return nil }
+            var excluded: IndexSet?
+            for index in 0..<batch.partCount {
+                let piece = batch.part(index)
+                let playing = state.players > 0 && state.startedAt < piece.heardUntil
+                if playing
+                    || state.ranges.reversed().contains(where: {
+                        $0.lowerBound < piece.heardUntil && piece.heardAt <= $0.upperBound
+                    })
+                {
+                    if excluded == nil { excluded = IndexSet() }
+                    excluded?.insert(index)
+                }
             }
+            return excluded
         }
     }
 }

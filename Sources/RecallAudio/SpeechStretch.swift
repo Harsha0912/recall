@@ -18,7 +18,7 @@ struct SpeechStretch {
     func canTake(_ chunk: AudioChunk) -> Bool {
         let followsOn = abs(chunk.startedAt.timeIntervalSince(endedAt)) <= Self.allowedGap
         let isFull = endedAt.timeIntervalSince(startedAt) >= Self.maximumSeconds
-        return followsOn && !isFull
+        return !chunk.startsNewStretch && followsOn && !isFull
     }
 
     mutating func append(_ chunk: AudioChunk) {

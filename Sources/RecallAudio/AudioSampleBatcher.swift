@@ -6,21 +6,34 @@ final class AudioSampleBatcher: @unchecked Sendable {
 
     private let lock = NSLock()
     private let minimumSamples: Int
+    private let isAway: @Sendable () -> Bool
+    private var interrupted = false
     private let deliver: @Sendable (AudioSamples) -> Void
     private var pending: AudioSamples?
     private var closed = false
 
     init(
         minimumSamples: Int = AudioSampleBatcher.batchSamples,
+        isAway: @escaping @Sendable () -> Bool = { false },
         deliver: @escaping @Sendable (AudioSamples) -> Void
     ) {
         self.minimumSamples = minimumSamples
+        self.isAway = isAway
         self.deliver = deliver
     }
 
     func add(_ piece: AudioSamples) {
-        guard !piece.samples.isEmpty else { return }
+        let away = isAway()
         lock.withLock {
+            guard !away else {
+                pending = nil
+                interrupted = true
+                return
+            }
+            guard !piece.samples.isEmpty else { return }
+            var piece = piece
+            piece.startsAfterGap = interrupted
+            interrupted = false
             guard !closed else {
                 deliver(piece)
                 return
@@ -32,7 +45,7 @@ final class AudioSampleBatcher: @unchecked Sendable {
             if pending == nil {
                 pending = piece
             } else {
-                pending?.samples.append(contentsOf: piece.samples)
+                pending?.append(piece)
             }
             if let batch = pending, batch.samples.count >= minimumSamples {
                 pending = nil

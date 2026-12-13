@@ -275,3 +275,109 @@ private func makeContext() throws -> CaptureContext {
     let saved = try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
     #expect(saved.count == 1)
 }
+
+private final class PendingTapInput: AudioInput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var batcher: AudioSampleBatcher?
+    private var sink: (@Sendable (AudioSamples) -> Void)?
+    let buffered: Bool
+
+    private let isAway: @Sendable () -> Bool
+
+    init(buffered: Bool, isAway: @escaping @Sendable () -> Bool) {
+        self.buffered = buffered
+        self.isAway = isAway
+    }
+
+    func permission() -> AudioPermission { .granted }
+
+    func start(
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        lock.withLock {
+            sink = onSamples
+            if buffered { batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples) }
+        }
+    }
+
+    func stop() async {
+        lock.withLock {
+            batcher?.close()
+            batcher = nil
+            sink = nil
+        }
+    }
+
+    func discardHeld() { lock.withLock { batcher?.discard() } }
+
+    func push(_ piece: AudioSamples) {
+        lock.withLock {
+            if let batcher { batcher.add(piece) } else { sink?(piece) }
+        }
+    }
+}
+
+private final class PendingTapHandler: AudioChunkHandler, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Float] = []
+    var samples: [Float] { lock.withLock { values } }
+
+    func handle(_ chunk: AudioChunk) async throws {
+        lock.withLock { values.append(contentsOf: chunk.samples) }
+    }
+}
+
+@MainActor
+@Test(
+    arguments: [true, false],
+    [SystemEvent.screensaverStart, .lock, .sessionResign, .displaySleep]
+)
+func aTapHeardBeforeReturnCannotRideTheNextBatch(buffered: Bool, event: SystemEvent) async throws {
+    let rig = try LifecycleRig()
+    let context = try makeContext()
+    defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+    let input = PendingTapInput(buffered: buffered, isAway: rig.gate.audioCheck)
+    let handler = PendingTapHandler()
+    let recorder = AudioRecorder(
+        context: context,
+        chunkHandler: handler,
+        inputs: [.mic: input],
+        options: AudioRecorderOptions(streams: [.mic]),
+        workFolder: context.dataDirectory.appendingPathComponent("work"),
+        watchesSleep: false,
+        isAway: rig.gate.audioCheck
+    )
+    rig.coordinator.sources = LiveSources(sources: [
+        AwayAwareSource(wrapping: recorder, gate: rig.gate)
+    ])
+    await rig.started()
+    let origin = ContinuousClock.now - .seconds(2)
+    let date = Date() - 2
+    func piece(_ milliseconds: Int, _ samples: [Float]) -> AudioSamples {
+        AudioSamples(
+            samples: samples,
+            startedAt: date + Double(milliseconds) / 1000,
+            heardAt: origin + .milliseconds(milliseconds)
+        )
+    }
+    let prefix =
+        Array(repeating: Float.zero, count: 480) + Array(repeating: Float(0.2), count: 18_720)
+    input.push(piece(-1200, prefix))
+    rig.system.send(event)
+    #expect(rig.gate.stopsAudio == (event != .displaySleep))
+    input.push(piece(0, Array(repeating: 0.7, count: 800)))
+    switch event {
+    case .lock: rig.system.send(.unlock)
+    case .sessionResign: rig.system.send(.sessionActive)
+    case .screensaverStart: rig.system.send(.screensaverStop)
+    default: rig.system.send(.displayWake)
+    }
+    #expect(!rig.gate.stopsAudio)
+    input.push(piece(50, Array(repeating: 0.1, count: 800)))
+    await rig.coordinator.idle()
+    await rig.finish()
+    await recorder.waitForChunkHandler()
+    #expect(handler.samples.starts(with: prefix))
+    #expect(handler.samples.contains(0.7) == (event == .displaySleep))
+}

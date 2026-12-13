@@ -44,6 +44,10 @@ public struct AudioChunker: Sendable {
     }
 
     public mutating func append(_ samples: [Float], startingAt date: Date) -> [AudioChunk] {
+        appendSlice(samples[...], startingAt: date)
+    }
+
+    mutating func appendSlice(_ samples: ArraySlice<Float>, startingAt date: Date) -> [AudioChunk] {
         var finished: [AudioChunk] = []
         let expected = leftoverStart.addingTimeInterval(Double(leftover.count) / sampleRate)
         if isHoldingAudio || !preRoll.isEmpty,
