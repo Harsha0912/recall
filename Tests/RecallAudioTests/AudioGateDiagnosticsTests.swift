@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 import Testing
 
 @testable import RecallAudio
@@ -91,4 +92,67 @@ private func frames(_ count: Int, level: Float = 0) -> [Float] {
     #expect(details.contains { $0.contains("skipped for no speech 0, saved clips 0") })
     #expect(details.contains { $0.contains("emitted 1, checks 0") })
     #expect(!details.joined().contains(blocked.path))
+}
+
+private struct FixedDetailedSpeechCheck: DetailedSpeechCheck {
+    let answer: SpeechOutcome
+
+    func outcome(on samples: [Float]) async -> SpeechOutcome { answer }
+
+    func verdict(on samples: [Float]) async -> SpeechVerdict { answer.verdict }
+}
+
+@Test(arguments: [SpeechOutcome.speech, .unavailable, .failed, .noSpeech], [true, false])
+func audioGatesReportWhyClipsWereSavedWithoutChangingSavePolicy(
+    _ outcome: SpeechOutcome,
+    _ reportsStreamCounts: Bool
+) async throws {
+    let expected: (verdict: SpeechVerdict, speech: Int, unavailable: Int, failed: Int)
+    switch outcome {
+    case .speech: expected = (.speech, 1, 0, 0)
+    case .unavailable: expected = (.unknown, 0, 1, 0)
+    case .failed: expected = (.unknown, 0, 0, 1)
+    case .noSpeech: expected = (.noSpeech, 0, 0, 0)
+    }
+    #expect(outcome.verdict == expected.verdict)
+    let saved = expected.speech + expected.unavailable + expected.failed
+    let skipped = 1 - saved
+    let expectedStatus = saved == 1 ? "1 clip saved" : "1 without speech not saved"
+
+    let context = try makeTestContext()
+    defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+    let mic = FakeAudioInput()
+    let handler = CollectingHandler()
+    let recorder = AudioRecorder(
+        context: context,
+        chunkHandler: handler,
+        inputs: [.mic: mic],
+        options: AudioRecorderOptions(),
+        watchesSleep: false,
+        speechCheck: FixedDetailedSpeechCheck(answer: outcome),
+        reportsStreamCounts: reportsStreamCounts
+    )
+    try await recorder.start()
+    mic.pushInOnePiece(frames(10) + frames(8, level: 0.2) + frames(100), startingAt: Date())
+
+    #expect(await eventually { await recorder.statusLine().contains(expectedStatus) })
+    let details = await recorder.statusDetails()
+    await recorder.stop()
+
+    if reportsStreamCounts {
+        let reasons =
+            "saved speech \(expected.speech), saved unavailable \(expected.unavailable), "
+            + "saved after check failure \(expected.failed)"
+        #expect(details.contains { $0.hasPrefix("mic gates:") && $0.contains(reasons) })
+        let totals = "skipped for no speech \(skipped), saved clips \(saved)"
+        #expect(details.contains { $0.hasSuffix(totals) })
+    } else {
+        #expect(details.isEmpty)
+    }
+    let segments = try context.database.audioSegments.segments(
+        from: .distantPast,
+        to: .distantFuture
+    )
+    #expect(segments.count == saved)
+    #expect(handler.chunks.count == saved)
 }

@@ -246,11 +246,19 @@ actor StreamRecorder {
     }
 
     private func save(_ chunk: AudioChunk) async {
+        var outcome: SpeechOutcome?
         if let speechCheck {
             let before = (session, discards)
             chunker.gates?.checks += 1
             chunker.gates?.pending += 1
-            let verdict = await speechCheck.verdict(on: chunk.samples)
+            let verdict: SpeechVerdict
+            if chunker.gates != nil, let detailed = speechCheck as? any DetailedSpeechCheck {
+                let result = await detailed.outcome(on: chunk.samples)
+                outcome = result
+                verdict = result.verdict
+            } else {
+                verdict = await speechCheck.verdict(on: chunk.samples)
+            }
             chunker.gates?.pending -= 1
             guard before == (session, discards) else {
                 chunker.gates?.invalidated += 1
@@ -264,6 +272,7 @@ actor StreamRecorder {
         do {
             let segment = try saver.save(chunk)
             savedCount += 1
+            if let outcome { chunker.gates?.saved(outcome) }
             lastSaveError = nil
             var saved = chunk
             saved.audioSegmentID = segment.id
