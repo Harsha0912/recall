@@ -5,7 +5,7 @@ import SwiftUI
 struct OnboardingView: View {
     let model: OnboardingModel
     let claudeCommand: String
-    let connectClaude: @Sendable () async -> Bool
+    let runConnect: @Sendable () async -> Bool
     let onSkip: () -> Void
     let onFinish: () -> Void
 
@@ -102,7 +102,7 @@ struct OnboardingView: View {
             Button(connected == true ? "Connected" : "Connect") {
                 connecting = true
                 Task {
-                    let worked = await connectClaude()
+                    let worked = await runConnect()
                     if !worked {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(claudeCommand, forType: .string)
