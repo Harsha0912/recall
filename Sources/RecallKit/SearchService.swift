@@ -56,7 +56,8 @@ public struct SearchService: Sendable {
                 limit: candidates,
                 app: request.app,
                 since: request.since,
-                until: request.until
+                until: request.until,
+                mentioning: request.titleOrURLContains
             )
             lists.add(hits.map { (.screen($0.moment), $0.snippet) }, foundBy: .keyword)
         }
@@ -88,7 +89,9 @@ public struct SearchService: Sendable {
             let matches = try search.nearestMoments(to: query, filter: filter, limit: candidates)
             let moments = try database.moments.moments(rowIDs: matches.map(\.ownerID))
             let results = matches.compactMap { match -> (SearchItem.Source, String)? in
-                guard let moment = moments[match.ownerID] else { return nil }
+                guard let moment = moments[match.ownerID], request.keeps(moment) else {
+                    return nil
+                }
                 let chunks = EmbeddingText.chunks(of: moment, maxCharacters: engine.maxCharacters)
                 return (.screen(moment), Self.snippet(chunks, match.chunk))
             }

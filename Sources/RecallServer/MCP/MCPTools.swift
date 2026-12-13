@@ -109,6 +109,10 @@ struct MCPTools: Sendable {
                 "since": time("Only results from this time on."),
                 "until": time("Only results before this time."),
                 "limit": count("At most this many results (default 20, at most 100)."),
+                "cwd": text(
+                    "Your working directory. Only screen text from windows whose title or web "
+                        + "address contains its folder name, and no speech."
+                ),
             ],
             required: ["q"]
         ),

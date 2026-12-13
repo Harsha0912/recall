@@ -30,7 +30,7 @@ public struct RecallQueries: Sendable {
 
     public func search(_ parameters: QueryParameters) async throws -> SearchResponse {
         try parameters.requireOnly(
-            ["q", "mode", "kind", "app", "speaker", "since", "until", "limit"]
+            ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
         )
         guard let query = try parameters.string("q", maxLength: 500) else {
             throw APIError.badRequest("q is required: the words to look for.")
@@ -53,7 +53,8 @@ public struct RecallQueries: Sendable {
             speaker: try parameters.string("speaker"),
             since: since,
             until: until,
-            limit: try parameters.limit(default: 20, max: 100)
+            limit: try parameters.limit(default: 20, max: 100),
+            titleOrURLContains: try parameters.folderName("cwd")
         )
         return try await searcher.search(request)
     }
