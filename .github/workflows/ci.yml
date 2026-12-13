@@ -48,7 +48,7 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
 
       - name: Build and test
-        run: swift test
+        run: swift test -Xswiftc -enable-incremental-file-hashing
 
       - name: Save the build folder
         if: github.event_name == 'push'
