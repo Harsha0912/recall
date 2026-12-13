@@ -2500,3 +2500,7 @@ Costs:
 - A wrapped key tail shorter than 8 characters is not carried, to avoid masking short common words; that small piece can still be stored.
 - Each saved capture runs the rules over its text a second time to list the secrets, and the list is taken from the text as shown, not from its percent-decoded form.
 - Any other text on the next screen that is exactly one of those strings is masked too.
+
+## 2026-12-13: Clips left for the next launch are not counted as pending
+
+`recall status` counted every audio segment with no transcript row as pending (issue #66). A clip whose live chunk had sound but no words is left with no row on purpose, so that a later launch tries it once more, and the worker adds it to its skipped set so it is not tried again in the same session. A clip whose audio could not be read or that a pause dropped is skipped the same way. Nothing in the running app would ever take these clips, so the count stayed up until the app restarted. The status line now leaves out the clips this session has skipped and names them separately as "to try again at the next launch", so "clips pending" reaches zero when the queue drains. Which clips are done in the database is unchanged.

@@ -9,13 +9,15 @@ public actor TranscriptionStatusSource: CaptureSource {
     static let pendingCountLifetime: TimeInterval = 30
 
     private let work: @Sendable () async -> String
+    private let skipped: @Sendable () async -> Set<Int64>
     private let database: RecallDatabase
     private let now: @Sendable () -> Date
-    private var pendingCount: (count: Int, countedAt: Date)?
+    private var pendingCount: (count: Int, retried: Int, countedAt: Date)?
 
     public init(handler: TranscribingChunkHandler, database: RecallDatabase) {
         self.init(
             work: { [pipeline = handler.pipeline] in await pipeline.statusLine() },
+            skipped: { [pipeline = handler.pipeline] in await pipeline.skippedSegments() },
             database: database,
             now: { Date() }
         )
@@ -23,10 +25,12 @@ public actor TranscriptionStatusSource: CaptureSource {
 
     init(
         work: @escaping @Sendable () async -> String,
+        skipped: @escaping @Sendable () async -> Set<Int64> = { [] },
         database: RecallDatabase,
         now: @escaping @Sendable () -> Date
     ) {
         self.work = work
+        self.skipped = skipped
         self.database = database
         self.now = now
     }
@@ -37,24 +41,31 @@ public actor TranscriptionStatusSource: CaptureSource {
 
     public func statusLine() async -> String {
         let work = await work()
-        guard let pending = pendingClips() else { return work }
-        let count = pending == Self.pendingCountLimit ? "\(pending)+" : "\(pending)"
-        return "\(work), \(count) clips pending"
+        guard let pending = await pendingClips() else { return work }
+        let limited = pending.count == Self.pendingCountLimit
+        var line = "\(work), \(pending.count)\(limited ? "+" : "") clips pending"
+        if pending.retried > 0 {
+            line += ", \(pending.retried) to try again at the next launch"
+        }
+        return line
     }
 
-    private func pendingClips() -> Int? {
+    private func pendingClips() async -> (count: Int, retried: Int)? {
         let time = now()
         if let pendingCount,
             abs(time.timeIntervalSince(pendingCount.countedAt)) < Self.pendingCountLifetime
         {
-            return pendingCount.count
+            return (pendingCount.count, pendingCount.retried)
         }
+        let skipped = await skipped()
         guard
-            let count = try? database.transcripts.pendingAudioSegments(
-                limit: Self.pendingCountLimit
-            ).count
+            let ids = try? database.transcripts.pendingAudioSegments(
+                limit: Self.pendingCountLimit + skipped.count
+            ).compactMap(\.id)
         else { return nil }
-        pendingCount = (count, time)
-        return count
+        let retried = ids.filter { skipped.contains($0) }.count
+        let count = min(ids.count - retried, Self.pendingCountLimit)
+        pendingCount = (count, retried, time)
+        return (count, retried)
     }
 }
