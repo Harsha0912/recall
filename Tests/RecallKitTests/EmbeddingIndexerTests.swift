@@ -1,7 +1,7 @@
 import Foundation
 import RecallCore
 import RecallEmbeddings
-import RecallKit
+@testable import RecallKit
 import RecallStorage
 import Testing
 
@@ -187,4 +187,38 @@ private func runningIndexer(_ fixture: MeaningFixture) -> EmbeddingIndexer {
 
     let hits = try await fixture.service().search(SearchRequest(query: "pottery", mode: .meaning))
     #expect(hits.items.first?.text == moment.text)
+}
+
+@Test func theIndexerCountsFirstAfterWorkAndOnlyRarelyWhenIdle() {
+    let counted = MeaningFixture.start
+    let idle = IndexRound()
+    #expect(EmbeddingIndexer.shouldCount(round: idle, countedAt: nil, now: counted))
+    #expect(
+        EmbeddingIndexer.shouldCount(
+            round: IndexRound(embedded: 1),
+            countedAt: counted,
+            now: counted
+        )
+    )
+    #expect(
+        EmbeddingIndexer.shouldCount(
+            round: IndexRound(failed: 1),
+            countedAt: counted,
+            now: counted
+        )
+    )
+    #expect(
+        !EmbeddingIndexer.shouldCount(
+            round: idle,
+            countedAt: counted,
+            now: counted.addingTimeInterval(299)
+        )
+    )
+    #expect(
+        EmbeddingIndexer.shouldCount(
+            round: idle,
+            countedAt: counted,
+            now: counted.addingTimeInterval(300)
+        )
+    )
 }
