@@ -80,6 +80,8 @@ struct OnboardingView: View {
                         .textSelection(.enabled)
                     Text("Then ask in a new Claude Code session: \"What have I been working on?\"")
                         .foregroundStyle(.secondary)
+                    Text("Choose Allow when Claude asks to use Recall.")
+                        .foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -129,6 +131,7 @@ struct OnboardingDoneView: View {
                 "Work as usual. In a minute, search for something you just saw or said, "
                     + "and Recall finds the moment."
             )
+            .fixedSize(horizontal: false, vertical: true)
             Label(
                 seen.map { "Recall just saw \($0)" }
                     ?? "Switch to another app for a moment, then come back here.",
