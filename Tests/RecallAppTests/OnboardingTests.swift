@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallTestSupport
 import Testing
 
 @testable import RecallApp
@@ -14,13 +15,6 @@ private func report(
         screenRecording: screenRecording,
         microphone: microphone
     )
-}
-
-private struct StubLoginItemService: LoginItemService {
-    func status() -> LoginItemStatus { .disabled }
-    func register() throws {}
-    func unregister() throws {}
-    func openSystemSettings() {}
 }
 
 @Test func thereIsOneStepPerPermissionInOrder() {
@@ -77,7 +71,7 @@ private struct StubLoginItemService: LoginItemService {
     var opened: [URL] = []
     var asked: [Permission] = []
     let model = OnboardingModel(
-        loginItem: LoginItem(service: StubLoginItemService()),
+        loginItem: LoginItem(service: FakeLoginItemService()),
         check: { report(.denied, .denied, .notAsked) },
         ask: { asked.append($0) },
         openSettings: { opened.append($0) }
@@ -96,7 +90,7 @@ private struct StubLoginItemService: LoginItemService {
 @Test func theStepsTurnGreenOnRefresh() {
     var current = report(.denied, .denied, .notAsked)
     let model = OnboardingModel(
-        loginItem: LoginItem(service: StubLoginItemService()),
+        loginItem: LoginItem(service: FakeLoginItemService()),
         check: { current },
         ask: { _ in },
         openSettings: { _ in }
@@ -112,7 +106,7 @@ private struct StubLoginItemService: LoginItemService {
 @Test func theWelcomeWindowSaysWhenTheMenuBarIconIsNotShowing() {
     var shown: Bool? = false
     let model = OnboardingModel(
-        loginItem: LoginItem(service: StubLoginItemService()),
+        loginItem: LoginItem(service: FakeLoginItemService()),
         check: { Permissions.current() },
         ask: { _ in },
         openSettings: { _ in },
