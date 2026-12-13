@@ -9,6 +9,9 @@ cd "$(dirname "$0")/.."
 APP="build/Recall.app"
 CONTENTS="$APP/Contents"
 
+source scripts/lib/build-identity.sh
+SOURCE_REVISION="$(clean_source_revision || true)"
+
 echo "==> Building release binaries"
 swift build -c release --product RecallApp
 swift build -c release --product recall
@@ -87,6 +90,8 @@ cat >"$CONTENTS/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+stamp_build_identity "$SOURCE_REVISION" "$BIN/recall" "$CONTENTS/Info.plist"
 
 if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
     eval "$(tr -d '\r' <google-oauth.env)"

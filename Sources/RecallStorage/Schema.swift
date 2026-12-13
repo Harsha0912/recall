@@ -1,6 +1,6 @@
 import Foundation
 
-enum Schema {
+package enum Schema {
     static let migrations: [String] = [
         """
         CREATE TABLE moments (
@@ -51,7 +51,7 @@ enum Schema {
         "CREATE TABLE away (started_at REAL NOT NULL, ended_at REAL NOT NULL);",
     ]
 
-    static var latestVersion: Int { migrations.count }
+    package static var latestVersion: Int { migrations.count }
 
     static let sharedTextVersion = 6
     static let indexBatch: Int64 = 1_000
