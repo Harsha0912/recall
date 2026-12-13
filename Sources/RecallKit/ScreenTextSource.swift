@@ -73,8 +73,9 @@ public actor ScreenTextSource: CaptureSource {
             return ["OCR: off while the visual record is off or paused"]
         }
         let note = ocr.statusNote()
-        guard ocrMoments > 0 else { return [note] }
-        return ["\(note), \(ocrMoments) \(ocrMoments == 1 ? "moment" : "moments") saved"]
+        let extra = ocr.browserCounts.map { [$0.summary] } ?? []
+        guard ocrMoments > 0 else { return [note] + extra }
+        return ["\(note), \(ocrMoments) \(ocrMoments == 1 ? "moment" : "moments") saved"] + extra
     }
 
     public func discardBuffered() async {

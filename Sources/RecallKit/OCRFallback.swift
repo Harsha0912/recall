@@ -121,6 +121,8 @@ public final class OCRFallback: @unchecked Sendable {
         self.run = run
     }
 
+    var browserCounts: BrowserReadCounts? { (pixels as? RecentFrames)?.verification }
+
     public func text(for snapshot: ScreenSnapshot) -> String? {
         let at = now()
         guard let place = snapshot.window, snapshot.pixelText != .blocked,
@@ -128,6 +130,7 @@ public final class OCRFallback: @unchecked Sendable {
                 || policy.accessibilityTextIsTooShort(snapshot.text),
             let windowID = pixels.frontWindowID(for: place)
         else {
+            if snapshot.pixelText == .emptyDocument { browserCounts?.record(.frontMismatch) }
             leaveWindow(at: at)
             return nil
         }
@@ -235,7 +238,13 @@ public final class OCRFallback: @unchecked Sendable {
             return nil
         }
         let request = WindowRequest(windowID: key.windowID, place: key.place, notBefore: notBefore)
-        guard let pictureTime = pixels.latestPictureTime(for: request) else {
+        let selected: Date?
+        if key.emptyDocument, let frames = pixels as? RecentFrames, frames.verification != nil {
+            selected = frames.browserPictureTime(for: request)
+        } else {
+            selected = pixels.latestPictureTime(for: request)
+        }
+        guard let pictureTime = selected else {
             counts.noFrame += 1
             return nil
         }
@@ -246,6 +255,7 @@ public final class OCRFallback: @unchecked Sendable {
         remember(next, for: key)
         let job = Job(key: key, request: request, pictureTime: pictureTime)
         self.job = job
+        if key.emptyDocument { browserCounts?.record(.scheduled) }
         counts.started += 1
         return job
     }

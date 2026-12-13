@@ -14,6 +14,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
     public let textReuse: IdleTextReuse
+    package var verification: BrowserReadCounts?
 
     public init(
         exclusions: ExclusionList = .defaults,
@@ -123,9 +124,16 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             place: snapshot.window,
             url: snapshot.url
         )
+        let counts = page == nil ? nil : verification
+        if snapshot.window == nil { counts?.record(.noPlace) }
+        if let page, page.readAddressField || page.hitLimit || page.uncertainAddress {
+            counts?.record(.pageUncertain)
+        }
+        var reusedText = true
         let text = textReuse.text(in: reused) {
+            reusedText = false
             guard let page, let address = snapshot.url else { return walker.walkText(from: window) }
-            let result = walker.browserText(from: window, address: address)
+            let result = walker.browserText(from: window, address: address, verification: counts)
             guard !page.readAddressField, !page.hitLimit, !page.uncertainAddress else {
                 return (result.walk.text, true)
             }
@@ -138,9 +146,11 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
                 place.frame.size.width.isFinite, place.frame.size.height.isFinite
             {
                 snapshot.pixelText = .emptyDocument
+                counts?.record(.eligible)
             }
             return result.walk
         }
+        if reusedText { counts?.record(.cached) }
         snapshot.text = text
         return snapshot
     }

@@ -68,7 +68,13 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [UInt32: Kept] = [:]
 
-    public init() {}
+    package let verification: BrowserReadCounts?
+
+    public init() { verification = nil }
+
+    package init(verification: BrowserReadCounts?) {
+        self.verification = verification
+    }
 
     public func frontWindowID(for place: WindowPlace) -> UInt32? {
         Self.uniqueFrontID(for: place, in: OnScreenWindow.all())
@@ -101,6 +107,15 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
                 !filter.hides(windowID: front.windowID, processID: front.place.processID),
                 front.place.frame.intersects(front.display)
             else {
+                if let verification {
+                    if let front = frame.front, frame.filter != nil {
+                        verification.record(
+                            front.place.frame.intersects(front.display) ? .allFiltered : .allOutside
+                        )
+                    } else {
+                        verification.record(.allUnstamped)
+                    }
+                }
                 kept[frame.displayID] = nil
                 return
             }
@@ -129,20 +144,40 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
         return WindowPicture(image: image, capturedAt: kept.frame.capturedAt)
     }
 
-    private func match(_ request: WindowRequest) -> (kept: Kept, rect: CGRect)? {
+    package func browserPictureTime(for request: WindowRequest) -> Date? {
+        match(request, counts: verification)?.kept.frame.capturedAt
+    }
+
+    private func match(_ request: WindowRequest, counts: BrowserReadCounts? = nil) -> (
+        kept: Kept, rect: CGRect
+    )? {
         let all = lock.withLock { kept }
         let center = CGPoint(x: request.place.frame.midX, y: request.place.frame.midY)
-        guard let entry = all.values.first(where: { $0.front.display.contains(center) }),
-            request.windowID == entry.front.windowID,
-            request.place.isSameWindow(asListed: entry.front.place),
-            entry.frame.capturedAt > request.notBefore,
+        guard let entry = all.values.first(where: { $0.front.display.contains(center) }) else {
+            counts?.record(.noFrame)
+            return nil
+        }
+        guard request.windowID == entry.front.windowID,
+            request.place.isSameWindow(asListed: entry.front.place)
+        else {
+            counts?.record(.windowMismatch)
+            return nil
+        }
+        guard entry.frame.capturedAt > request.notBefore else {
+            counts?.record(.stale)
+            return nil
+        }
+        guard
             let rect = PixelCrop.rect(
                 window: entry.front.place.frame,
                 display: entry.front.display,
                 pixelWidth: entry.frame.width,
                 pixelHeight: entry.frame.height
             )
-        else { return nil }
+        else {
+            counts?.record(.cropFailed)
+            return nil
+        }
         return (entry, rect)
     }
 }
