@@ -7,7 +7,7 @@ package final class BrowserReadCounts: @unchecked Sendable {
         case limit, protectedOrFailedRole, missingRole, missingValue, field, addressConflict
         case areaReadFailed, areaMissingAddress, areaConflict, multipleAreas, childrenFailed
         case frontMismatch, noFrame, windowMismatch, stale, cropFailed, scheduled
-        case allUnstamped, allFiltered, allOutside
+        case allUnstamped, allFiltered, allOutside, documentRequested
     }
 
     private let lock = NSLock()

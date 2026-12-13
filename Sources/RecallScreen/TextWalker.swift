@@ -30,7 +30,7 @@ public struct TextWalker {
         address: String,
         verification: BrowserReadCounts? = nil
     ) -> (
-        walk: Walk, canReadEmptyDocument: Bool
+        walk: Walk, canReadEmptyDocument: Bool, interfaceOnly: Bool
     ) {
         var state = WalkState(address: address, deadline: now() + limits.maxDuration)
         if verification != nil { state.events = [] }
@@ -53,7 +53,8 @@ public struct TextWalker {
         }
         return (
             (state.lines.joined(separator: "\n"), !complete || !state.sawWebArea || empty),
-            complete && state.sawWebArea && empty
+            complete && state.sawWebArea && empty,
+            complete && !state.sawWebArea
         )
     }
 
