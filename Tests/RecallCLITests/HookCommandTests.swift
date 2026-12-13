@@ -33,7 +33,7 @@ private let afternoon = Date(timeIntervalSince1970: 1_796_220_300)
     let header = SessionStartHookCommand.header(at: afternoon, timeZone: london)
 
     #expect(header.hasPrefix("Recall's screen memory at 14:05 Europe/London, "))
-    #expect(header.contains("same as get_current_context then. Use it only for the user's first"))
+    #expect(header.contains("get_current_context then. Use this note only for the user's first"))
     #expect(header.contains("call get_current_context for later questions"))
     #expect(header.contains("Use Recall's other tools for older days or specifics."))
     #expect(!header.contains("session start"))
