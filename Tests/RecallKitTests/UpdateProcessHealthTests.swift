@@ -136,13 +136,15 @@ private final class Probe {
     }
 }
 
-@Test func updateProcessHealthPreservesHistoryAcrossRollback() throws {
-    try runUpdateProbe(callBeforeStop: nil)
-}
+@Suite(.serialized) struct UpdateProcessHealthTests {
+    @Test func updateProcessHealthPreservesHistoryAcrossRollback() throws {
+        try runUpdateProbe(callBeforeStop: nil)
+    }
 
-@Test func updateProcessHealthRejectsCallBeforeStop() throws {
-    try runUpdateProbe(callBeforeStop: .manual)
-    try runUpdateProbe(callBeforeStop: .daily)
+    @Test func updateProcessHealthRejectsCallBeforeStop() throws {
+        try runUpdateProbe(callBeforeStop: .manual)
+        try runUpdateProbe(callBeforeStop: .daily)
+    }
 }
 
 private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
