@@ -1091,6 +1091,104 @@ private final class Preparation {
 
 @Suite
 struct UpdateCoordinatorTests {
+    @Test(arguments: [UpdateActivation.Trigger.manual, .daily])
+    func menuAndDailyRequestsUseTheSameStopGate(_ trigger: UpdateActivation.Trigger) throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            let trial = run.trial
+            let bridge = UpdateActivation(
+                directory: trial.directory,
+                key: SymmetricKey(size: .bits256),
+                installed: trial.check.installed.revision
+            )
+            let delivery = try UpdateDelivery(
+                activation: bridge,
+                coordinator: run.coordinator,
+                from: trial.bootstrap,
+                installed: pair.old,
+                candidate: pair.new,
+                review: trial.review,
+                segment: .init(build: trial.check.installed, start: now.addingTimeInterval(-day)),
+                idle: { trigger == .daily }
+            )
+            if let _ = try delivery.prepareRequested() { Issue.record("Unexpected request") }
+            let offer = try #require(try bridge.current(at: now))
+            _ = try bridge.request(trigger, expected: offer.id, at: now)
+            guard case .reserved(let id, _) = try delivery.prepareRequested()
+            else { Issue.record("No reservation"); return }
+            if let _ = try delivery.prepareRequested() { Issue.record("Replayed request") }
+            run.safety = .call
+            #expect(throws: Journal.Failure.ineligible) { try run.verifyStop(id) }
+            let pending = try #require(try trial.journal.current())
+            try #require(pending.transaction.step == .awaitingConfirmation)
+            run.safety = .safe
+            let stop = try run.verifyStop(pending.id)
+            #expect(stop.check.candidate == trial.check.candidate)
+        }
+    }
+
+    @Test(arguments: ["activity", "call", "changedCandidate", "obsolete", "expired", "early"])
+    func deliveryRequiresFreshApprovalAndSafety(_ change: String) throws {
+        try withPair { pair, _, new in
+            let run = try Preparation(pair)
+            let trial = run.trial
+            let bridge = UpdateActivation(
+                directory: trial.directory,
+                key: SymmetricKey(size: .bits256),
+                installed: trial.check.installed.revision
+            )
+            func publish() throws -> UpdateDelivery {
+                try UpdateDelivery(
+                    activation: bridge,
+                    coordinator: run.coordinator,
+                    from: trial.bootstrap,
+                    installed: pair.old,
+                    candidate: pair.new,
+                    review: trial.review,
+                    segment: .init(
+                        build: trial.check.installed,
+                        start: now.addingTimeInterval(-day)
+                    ),
+                    idle: { change != "activity" }
+                )
+            }
+            if change == "early" {
+                run.benchmark = .active(since: now.addingTimeInterval(1 - day))
+                #expect(throws: Journal.Failure.ineligible) { try publish() }
+                #expect(try bridge.current(at: now) == nil)
+                return
+            }
+            let delivery = try publish()
+            let offer = delivery.offer
+            if change == "obsolete" {
+                _ = try publish()
+                #expect(throws: Journal.Failure.conflict) {
+                    try bridge.request(.manual, expected: offer.id, at: now)
+                }
+            } else {
+                _ = try bridge.request(.daily, expected: offer.id, at: now)
+                switch change {
+                case "activity":
+                    #expect(throws: Journal.Failure.ineligible) { try delivery.prepareRequested() }
+                case "call":
+                    run.safety = .call
+                    guard case .checked(let result) = try delivery.prepareRequested()
+                    else { Issue.record("Call did not defer"); return }
+                    #expect(result.report?.decision == .call)
+                case "changedCandidate":
+                    try new.write(Data([1]), "Resources/modified")
+                    guard case .checked(let result) = try delivery.prepareRequested()
+                    else { Issue.record("Unreviewed build"); return }
+                    #expect(result.report?.decision == .unreviewed)
+                default:
+                    run.time = now.addingTimeInterval(60)
+                    if let _ = try delivery.prepareRequested() { Issue.record("Expired request") }
+                }
+            }
+            #expect(try trial.journal.current() == nil)
+        }
+    }
+
     @Test(arguments: [UpdateCadence.Trigger.manual, .daily])
     func aLateCallCanEndWithoutLosingTheUpdate(_ trigger: UpdateCadence.Trigger) throws {
         try withPair { pair, _, _ in

@@ -1,3 +1,4 @@
+import Foundation
 import RecallCore
 
 enum ControlAction: Equatable {
@@ -22,6 +23,7 @@ enum MenuAction: Equatable {
     case toggleLocalServer
     case toggleGoogleDrive
     case signInToGoogleDrive
+    case updateNow(UUID)
     case connectClaude
     case retry
     case quit

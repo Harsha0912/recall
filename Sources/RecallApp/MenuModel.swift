@@ -1,3 +1,4 @@
+import Foundation
 import RecallCore
 import RecallKit
 
@@ -6,7 +7,7 @@ enum MenuModel {
     static let pauseChoices = [(15, "15 minutes"), (60, "1 hour")]
     static let hotKeyPauseMinutes = 60
 
-    static func entries(for state: MenuState) -> [MenuEntry] {
+    static func entries(for state: MenuState, now: Date = .now) -> [MenuEntry] {
         var entries = header(state)
         entries.append(
             .button(
@@ -43,14 +44,14 @@ enum MenuModel {
         }
         entries.append(.separator)
         entries += [
-            .submenu("Settings", settings(state)),
+            .submenu("Settings", settings(state, now: now)),
             .separator,
             button("Quit Recall", .quit),
         ]
         return entries
     }
 
-    private static func settings(_ state: MenuState) -> [MenuEntry] {
+    private static func settings(_ state: MenuState, now: Date) -> [MenuEntry] {
         var entries: [MenuEntry] = [
             button("AI Apps…", .openAIApps),
             button("Unverified browser audio…", .browserAudioSettings),
@@ -59,20 +60,70 @@ enum MenuModel {
             button("Open Accessibility Settings…", .openAccessibilitySettings),
             button("Open data folder", .openDataFolder),
         ]
-        guard let drive = state.googleDrive else { return entries }
-        entries.append(
-            .button(
-                MenuButton(
-                    title: "Keep old video and audio on Google Drive",
-                    action: .toggleGoogleDrive,
-                    isChecked: drive.isOn
+        if let drive = state.googleDrive {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Keep old video and audio on Google Drive",
+                        action: .toggleGoogleDrive,
+                        isChecked: drive.isOn
+                    )
                 )
             )
-        )
-        if drive.needsSignIn {
-            entries.append(button("Sign in to Google Drive again…", .signInToGoogleDrive))
+            if drive.needsSignIn {
+                entries.append(button("Sign in to Google Drive again…", .signInToGoogleDrive))
+            }
+            if let note = drive.note { entries.append(.info(note)) }
         }
-        if let note = drive.note { entries.append(.info(note)) }
+        if let updates = state.updates {
+            entries.append(.separator)
+            entries += updateItems(updates, state: state, now: now)
+        }
+        return entries
+    }
+
+    private static func updateItems(
+        _ updates: UpdateMenuState,
+        state: MenuState,
+        now: Date
+    ) -> [MenuEntry] {
+        let status = updates.availability(in: state)
+        var entries: [MenuEntry] = [
+            .button(
+                MenuButton(
+                    title: "Update Now",
+                    action: .updateNow(updates.id),
+                    isEnabled: status == .ready && !updates.isChecking
+                )
+            )
+        ]
+        let statusLine: String? =
+            switch status {
+            case .ready: nil
+            case .call: "Update deferred until call mode is off"
+            case .unsafeCapture: "Update deferred until capture is safe"
+            case .paused: "Update deferred until recording resumes"
+            case .uncertain: "Update unavailable until Recall can check safely"
+            case .busy: "Updater busy. Try again in a moment."
+            }
+        if updates.isChecking {
+            entries.append(.info("Checking for updates…"))
+        } else if let statusLine {
+            entries.append(.info(statusLine))
+        }
+        let revision = updates.candidateRevision
+        if revision.wholeMatch(of: /[0-9a-f]{40}/) != nil {
+            entries.append(.info("Candidate revision \(revision.prefix(8))"))
+        }
+        if updates.nextCheck <= now {
+            entries.append(.info("Daily update check due"))
+        } else {
+            let relative = RelativeDateTimeFormatter().localizedString(
+                for: updates.nextCheck,
+                relativeTo: now
+            )
+            entries.append(.info("Next daily update check \(relative)"))
+        }
         return entries
     }
 

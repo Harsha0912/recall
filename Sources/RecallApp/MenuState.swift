@@ -44,6 +44,7 @@ struct MenuState: Equatable {
     var recordsPrivateWindows: Bool?
     var claudeLine: String?
     var googleDrive: GoogleDriveStatus?
+    var updates: UpdateMenuState?
 
     var systemAudioWarning: String? {
         guard control.recordsSystemAudio, phase == .recording || phase == .needsPermission,
@@ -131,4 +132,35 @@ struct GoogleDriveStatus: Equatable {
     var isOn: Bool
     var needsSignIn = false
     var note: String?
+}
+
+struct UpdateMenuState: Equatable {
+    enum Status: Equatable {
+        case ready
+        case call
+        case unsafeCapture
+        case paused
+        case uncertain
+        case busy
+    }
+
+    let id: UUID
+    let candidateRevision: String
+    let nextCheck: Date
+    var isChecking = false
+    var status: Status = .ready
+
+    func availability(in state: MenuState) -> Status {
+        if status != .ready { return status }
+        if state.control.paused { return .paused }
+        if state.control.callMode { return .call }
+        if !state.control.recordsScreen { return .unsafeCapture }
+        guard state.isDatabaseOpen, state.phase == .recording,
+            state.buildStamp?.verificationOnly == true,
+            state.buildStamp?.revision != candidateRevision,
+            candidateRevision.utf8.count == 40,
+            candidateRevision.wholeMatch(of: /[0-9a-f]{40}/) != nil
+        else { return .uncertain }
+        return .ready
+    }
 }
