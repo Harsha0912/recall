@@ -407,7 +407,7 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 ## Testing safely
 
-These environment variables keep a test run away from your real history, keys and models. The app and every `recall` command read them.
+These environment variables keep a test run away from your real history, keys and models. Recall.app and `recall` read them.
 
 - `RECALL_DATA_DIR`: the data folder, instead of `~/Library/Application Support/Recall`. `--data-dir` overrides it for one command.
 - `RECALL_KEYCHAIN_SERVICE`: the Keychain service that holds the keys, instead of `io.github.harsha0912.recall`. Set it whenever you set `RECALL_DATA_DIR`, or the test makes and reads keys in your real Keychain items.
