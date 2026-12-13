@@ -127,6 +127,7 @@ public final class CapturePipeline {
         lastSaved = nil
         lastSecrets = nil
         changeDetector = ChangeDetector()
+        provider.forgetLastRead()
         ocr?.reset()
     }
 
