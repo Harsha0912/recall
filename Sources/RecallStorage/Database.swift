@@ -4,6 +4,8 @@ import SQLCipher
 final class Database {
     static let busyTimeoutMilliseconds: Int32 = 5_000
 
+    static let sqlCipherStartStatus: Int32 = sqlite3_initialize()
+
     private let handle: OpaquePointer
 
     private let lock = NSRecursiveLock()
@@ -16,6 +18,10 @@ final class Database {
     ) throws {
         guard key.count == DatabaseKey.byteCount else {
             throw StorageError.badKeyLength(key.count)
+        }
+        let started = Self.sqlCipherStartStatus
+        guard started == SQLITE_OK else {
+            throw StorageError.sqlite(code: started, message: "SQLCipher did not start")
         }
         var connection: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX

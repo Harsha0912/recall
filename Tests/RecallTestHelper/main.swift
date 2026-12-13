@@ -48,6 +48,8 @@ do {
             startedAt: Date(),
             fileExtension: "txt"
         )
+    case "open-many-databases":
+        openManyDatabasesAtOnce(in: dataDirectory, count: 16)
     default:
         print("error: unknown command \(arguments[1])")
         exit(2)
