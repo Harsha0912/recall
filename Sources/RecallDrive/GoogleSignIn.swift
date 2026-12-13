@@ -5,6 +5,7 @@ public enum SignInError: Error, Equatable, Sendable, CustomStringConvertible {
     case refused(String)
     case stateMismatch
     case noCode
+    case noRefreshToken
     case badAddress
 
     public var description: String {
@@ -12,6 +13,7 @@ public enum SignInError: Error, Equatable, Sendable, CustomStringConvertible {
         case .refused(let reason): "Google sign-in was refused: \(reason)."
         case .stateMismatch: "The sign-in answer did not come from the sign-in Recall started."
         case .noCode: "Google sent no sign-in code."
+        case .noRefreshToken: "Google did not let Recall stay signed in. Try signing in again."
         case .badAddress: "Could not build the Google sign-in address."
         }
     }
