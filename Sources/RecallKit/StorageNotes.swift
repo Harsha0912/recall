@@ -30,8 +30,9 @@ public enum StorageNotes {
             let bytes = Bytes.text(DatabaseUpgrade.backupBytes(in: dataDirectory))
             lines.append(
                 "Backup:        \(bytes) of database copies from before an upgrade, the newest "
-                    + "from \(newest.date.formatted(date: .abbreviated, time: .shortened)). "
-                    + "The retention run removes each after \(DatabaseUpgrade.backupDays) days."
+                    + "from \(newest.date.formatted(date: .abbreviated, time: .shortened)) local time. "
+                    + "The retention run removes each after \(DatabaseUpgrade.backupDays) days. "
+                    + "recall delete removes all upgrade backups."
             )
         }
         return lines

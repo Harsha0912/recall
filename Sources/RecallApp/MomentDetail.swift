@@ -1,0 +1,303 @@
+import RecallCore
+import RecallKit
+import RecallStorage
+import SwiftUI
+
+@MainActor
+struct MomentDetail: View {
+    let item: RecallKit.SearchItem
+    let context: CaptureContext
+    let canAccess: @MainActor () -> Bool
+    let onBack: () -> Void
+
+    @State private var model = MomentDetailModel()
+    @State private var scrubIndex: Int?
+
+    private var title: String {
+        switch item.source {
+        case .screen(let moment): moment.windowTitle.isEmpty ? moment.appName : moment.windowTitle
+        case .audio(let record): record.speaker ?? "Audio moment"
+        }
+    }
+
+    private var identity: String {
+        switch item.source {
+        case .screen(let moment): "screen-\(moment.id)"
+        case .audio(let record):
+            "audio-\(record.id.map(String.init) ?? record.startedAt.description)"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if model.loading {
+                        ProgressView("Opening moment…")
+                            .frame(maxWidth: .infinity, minHeight: 220)
+                    } else if let message = model.message {
+                        Label(message, systemImage: "clock.badge.exclamationmark")
+                            .foregroundStyle(.secondary)
+                    } else if model.canShowDetails {
+                        switch item.source {
+                        case .screen(let moment):
+                            screenPreview
+                            textSection("On screen", text: moment.text)
+                        case .audio(let record):
+                            audioPlayer(record: record)
+                            textSection("Transcript", text: record.text)
+                        }
+                        surrounding
+                    }
+                }
+                .padding(24)
+            }
+        }
+        .tint(.blue)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: identity) {
+            scrubIndex = nil
+            await model.load(
+                item: item,
+                context: context,
+                canAccess: canAccess
+            )
+        }
+        .task(id: scrubIndex) {
+            guard scrubIndex == model.frameIndex, model.frame != nil, canAccess() else { return }
+            await model.loadFrame(context: context)
+        }
+        .onDisappear { model.stop() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Button {
+                model.stop()
+                onBack()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 30, height: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to search results")
+            .help("Back to search results")
+            if model.canShowDetails {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.headline).lineLimit(1)
+                    HStack(spacing: 6) {
+                        if case .screen(let moment) = item.source {
+                            Text(moment.appName)
+                            Text("·")
+                        }
+                        Text(
+                            item.time,
+                            format: .dateTime.month(.abbreviated).day().hour().minute().second()
+                        )
+                        .accessibilityIdentifier("recall.search.time")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("Encrypted recording")
+            } else {
+                Text("Moment").font(.headline)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+    }
+
+    private var screenPreview: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(.black.opacity(0.08))
+                if let image = model.image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .accessibilityIdentifier("recall.search.frame")
+                        .accessibilityLabel(
+                            "Screen at \(model.frame?.capturedAt.formatted() ?? "this moment")"
+                        )
+                } else if model.waitingForFrames {
+                    Label(
+                        "Checking for a preview. Recent recordings can take a few minutes to appear.",
+                        systemImage: "clock"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding()
+                } else if model.frameLoading {
+                    ProgressView()
+                } else {
+                    ContentUnavailableView {
+                        Label("Preview unavailable", systemImage: "display")
+                    } description: {
+                        Text(model.previewMessage ?? "No saved preview for this moment.")
+                    }
+                }
+            }
+            .frame(height: model.waitingForFrames ? 76 : 232)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
+            if let frames = model.snapshot?.frames, !frames.isEmpty {
+                HStack(spacing: 12) {
+                    Image(systemName: "film").foregroundStyle(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { Double(model.frameIndex) },
+                            set: {
+                                model.frameIndex = Int($0.rounded())
+                                scrubIndex = model.frameIndex
+                            }
+                        ),
+                        in: 0...Double(max(1, frames.count - 1)),
+                        step: 1
+                    )
+                    .disabled(frames.count < 2)
+                    .accessibilityLabel("Recorded frames")
+                    .accessibilityIdentifier("recall.search.slider")
+                    .accessibilityValue(
+                        model.frame?.capturedAt.formatted(date: .omitted, time: .standard) ?? ""
+                    )
+                    if let frame = model.frame {
+                        Text(frame.capturedAt, format: .dateTime.hour().minute().second())
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func audioPlayer(record: TranscriptRecord) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(record.stream == .mic ? "Microphone" : "System audio", systemImage: "waveform")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+            if let range = model.audioRange {
+                HStack(spacing: 16) {
+                    Button {
+                        model.togglePlayback()
+                    } label: {
+                        Image(systemName: model.playing ? "pause.fill" : "play.fill")
+                            .font(.title3)
+                            .frame(width: 42, height: 42)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel(model.playing ? "Pause audio" : "Play matching audio")
+                    .accessibilityIdentifier("recall.search.play")
+                    VStack(spacing: 6) {
+                        Slider(
+                            value: Binding(get: { model.position }, set: { model.seek(to: $0) }),
+                            in: range
+                        )
+                        .accessibilityLabel("Audio position")
+                        .accessibilityIdentifier("recall.search.audio")
+                        HStack {
+                            Text(
+                                record.startedAt.addingTimeInterval(
+                                    model.position - range.lowerBound
+                                ),
+                                format: .dateTime.hour().minute().second()
+                            )
+                            Spacer()
+                            Text(
+                                Duration.seconds(range.upperBound - range.lowerBound)
+                                    .formatted(.time(pattern: .minuteSecond))
+                            )
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                if model.playing {
+                    Text("Microphone and system audio recording pause during playback.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Label(model.audioMessage ?? "Opening audio…", systemImage: "speaker.slash")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(18)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func textSection(_ heading: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text(text.isEmpty ? "No text was captured for this moment." : text)
+                .font(.body)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var surrounding: some View {
+        if let snapshot = model.snapshot {
+            let moments = snapshot.moments.filter {
+                if case .screen(let selected) = item.source { return $0.id != selected.id }
+                return true
+            }
+            let transcripts = snapshot.transcripts.filter {
+                if case .audio(let selected) = item.source { return $0 != selected }
+                return true
+            }
+            if !moments.isEmpty || !transcripts.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Around this moment")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(Array(moments.prefix(4))) { moment in
+                        nearbyRow(
+                            time: moment.timestamp,
+                            title: moment.appName,
+                            text: moment.windowTitle.isEmpty ? moment.text : moment.windowTitle,
+                            icon: "macwindow"
+                        )
+                    }
+                    ForEach(Array(transcripts.prefix(4).enumerated()), id: \.offset) {
+                        _,
+                        transcript in
+                        nearbyRow(
+                            time: transcript.startedAt,
+                            title: transcript.speaker ?? "Audio",
+                            text: transcript.text,
+                            icon: "waveform"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func nearbyRow(time: Date, title: String, text: String, icon: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).frame(width: 20).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(title).font(.callout.weight(.medium))
+                    Spacer()
+                    Text(time, format: .dateTime.hour().minute().second())
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+}

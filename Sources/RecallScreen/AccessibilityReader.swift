@@ -47,7 +47,9 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     }
 
     func snapshot(of app: NSRunningApplication) -> ScreenSnapshot? {
-        guard let bundleID = app.bundleIdentifier else {
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+            let bundleID = app.bundleIdentifier
+        else {
             return nil
         }
 

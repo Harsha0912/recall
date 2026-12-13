@@ -1,5 +1,5 @@
 const TOKEN_KEY = "recall-token";
-const OPEN_AGAIN = "Choose Open search… in the Recall menu, or run `recall ui`.";
+const OPEN_AGAIN = "Run `recall ui` in Terminal to open a new link.";
 
 export class PageError extends Error {
   constructor(kind, text) {
