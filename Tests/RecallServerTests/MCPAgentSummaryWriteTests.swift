@@ -180,18 +180,18 @@ private func contributeDays(
     var saved: [SavedSummary] = []
     var raw: [String] = []
     for row in rows {
-        let ephemeral = try bank.register(
-            project: project,
-            text: "Simulated raw " + row.day,
-            expires: start.addingTimeInterval(90 * daySeconds),
-            kind: .observation
-        )
-        raw.append(ephemeral)
-        let source = try bank.register(
+        let observations = try row.refs.map { ref in
+            try bank.register(
+                project: project,
+                text: "Simulated raw " + row.day + " " + ref,
+                expires: start.addingTimeInterval(90 * daySeconds)
+            )
+        }
+        raw.append(try #require(observations.first))
+        let source = try bank.registerManifest(
             project: project,
             text: row.manifest,
-            expires: .distantFuture,
-            kind: .observation
+            observationIDs: observations
         )
         let draft = row.draft(source)
         let receipt = try await author.read("contribute_finding", draft, as: Receipt.self)
@@ -278,7 +278,8 @@ private func afterSimulatedRawExpiry(
     let item = try #require(changed.items.first)
     try #require(item.id == id && item.revision == 2 && item.author == writer)
     let next = try #require(changed.cursor)
-    try bank.remove(sourceID: first.source)
+    let original = try #require(checkpoint.simulatedRawSources.first)
+    try bank.remove(sourceID: original)
     return next
 }
 
@@ -326,7 +327,7 @@ func syntheticMCPAgentSummaryWrites() async throws {
     let trace = SummaryTrace()
     func open(_ days: Int) throws -> FindingBank {
         let time = start.addingTimeInterval(Double(days) * daySeconds)
-        return try FindingBank(directory: folder, key: key, now: { time })
+        return try FindingBank(linkedDirectory: folder, key: key, now: { time })
     }
     let checkpoint = try await contributeDays(rows, bank: open(0), trace: trace, start: start)
     let cursor = try await afterSimulatedRawExpiry(checkpoint, bank: open(91), trace: trace)
