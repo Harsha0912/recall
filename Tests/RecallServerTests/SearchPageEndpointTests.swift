@@ -7,7 +7,7 @@ import Testing
 
 @Test(arguments: [
     "/v1/apps", "/v1/speakers", "/v1/search/modes", "/v1/frames", "/v1/frame?id=1",
-    "/v1/context?at=1h", "/v1/recording",
+    "/v1/frame?id=1&display=1", "/v1/context?at=1h", "/v1/recording",
 ])
 func theSearchPageEndpointsNeedTheToken(path: String) async throws {
     let test = try await TestServer.start()
@@ -112,6 +112,12 @@ func theSearchPageEndpointsNeedTheToken(path: String) async throws {
     ("/v1/frame?id=1&at=1h", "Pass either id"),
     ("/v1/frame?id=abc", "id must be"),
     ("/v1/frame?id=-4", "id must be"),
+    ("/v1/frame?id=1&display=main", "display must be"),
+    ("/v1/frame?id=1&display=-1", "display must be"),
+    ("/v1/frame?id=1&display=4294967296", "display must be"),
+    ("/v1/frame?id=1&display=", "display must be"),
+    ("/v1/frame?at=1h&display=main", "display must be"),
+    ("/v1/frame?at=1h&display=", "display must be"),
 ])
 func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
     let test = try await TestServer.start()
@@ -127,17 +133,43 @@ func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
 @Test func theFrameEndpointReturnsAPictureOfASeededSegment() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let start = test.now.addingTimeInterval(-1_100)
+    let start = Date(timeIntervalSince1970: test.now.timeIntervalSince1970.rounded(.down) - 1_100)
     let times = await test.seedVideo(start: start)
-    #expect(times.count == 4)
+    try #require(times.count == 4)
 
     let since = ISO8601DateFormatter().string(from: start.addingTimeInterval(-60))
     let list = try await test.get("/v1/frames?since=\(since)&limit=3")
     let frames = try #require(list.json?["frames"] as? [[String: Any]])
-    #expect(frames.count == 3)
+    try #require(frames.count == 3)
     #expect(list.json?["hasMore"] as? Bool == true)
     #expect(frames.first?.keys.sorted() == ["capturedAt", "displayID", "id"])
     let id = try #require(frames[1]["id"] as? Int)
+
+    let playback = try #require(test.queries.mediaFiles).store().playbackFolder
+    #expect(playback.path.hasPrefix(test.folder.path))
+    func plaintextFiles() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
+        return names.filter { $0.hasSuffix(".mp4") }
+    }
+
+    let display = try #require(frames[1]["displayID"] as? Int)
+    let exact = "/v1/frame?id=\(id)&display=\(display)"
+    let wrongDisplay = "/v1/frame?id=\(id)&display=\(display + 1)"
+    let mismatch = try await test.fetch(wrongDisplay, token: test.token)
+    #expect(mismatch.status == 404)
+    #expect(mismatch.headers["content-type"] != "image/jpeg")
+    #expect(mismatch.headers["x-recall-frame-id"] == nil)
+    #expect(mismatch.headers["x-recall-display-id"] == nil)
+    #expect(plaintextFiles().isEmpty)
+
+    let formatter = ISO8601DateFormatter()
+    let matched = try await test.fetch(exact, token: test.token)
+    #expect(matched.status == 200)
+    #expect(matched.headers["content-type"] == "image/jpeg")
+    #expect(matched.headers["x-recall-frame-id"] == "\(id)")
+    #expect(matched.headers["x-recall-display-id"] == "\(display)")
+    #expect(matched.headers["x-recall-captured-at"] == formatter.string(from: times[1]))
+    expectSecurityHeaders(matched.headers)
 
     let byID = try await test.fetch("/v1/frame?id=\(id)", token: test.token)
     let at = ISO8601DateFormatter().string(from: start.addingTimeInterval(0.4))
@@ -150,15 +182,63 @@ func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
     expectSecurityHeaders(byID.headers)
     #expect(byTime.status == 200)
     #expect(byTime.headers["x-recall-frame-id"] == "\(frames[0]["id"] as? Int ?? 0)")
-    let playback = try #require(test.queries.mediaFiles).store().playbackFolder
-    #expect(playback.path.hasPrefix(test.folder.path))
-    func plaintextFiles() -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: playback.path)) ?? []
-        return names.filter { $0.hasSuffix(".mp4") }
-    }
+    #expect(byID.headers["x-recall-display-id"] == "\(display)")
+    #expect(byTime.headers["x-recall-display-id"] == "\(display)")
+    #expect(byTime.headers["x-recall-captured-at"] == formatter.string(from: times[0]))
     #expect(plaintextFiles().count == 1)
     await test.queries.frameCache.clear()
     #expect(plaintextFiles().isEmpty)
+}
+
+@Test func nearestFrameHonorsTheRequestedDisplay() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let start = Date(timeIntervalSince1970: test.now.timeIntervalSince1970.rounded(.down) - 1_100)
+    let later = start.addingTimeInterval(30)
+    await test.seedVideo(start: start, displayID: 1)
+    await test.seedVideo(start: later, displayID: 2)
+    let formatter = ISO8601DateFormatter()
+    let path = "/v1/frame?at=\(formatter.string(from: start))"
+    let closest = try await test.fetch(path, token: test.token)
+    let selected = try await test.fetch(path + "&display=2", token: test.token)
+    let absent = try await test.fetch(path + "&display=3", token: test.token)
+
+    #expect(closest.status == 200)
+    #expect(closest.headers["x-recall-display-id"] == "1")
+    #expect(closest.headers["x-recall-captured-at"] == formatter.string(from: start))
+    #expect(selected.status == 200)
+    #expect(selected.headers["content-type"] == "image/jpeg")
+    #expect(selected.headers["x-recall-display-id"] == "2")
+    #expect(selected.headers["x-recall-captured-at"] == formatter.string(from: later))
+    #expect(absent.status == 404)
+    #expect(absent.headers["x-recall-display-id"] == nil)
+    await test.queries.frameCache.clear()
+}
+
+@Test func aFrameLinkedToAnotherDisplayIsRejectedBeforeDecryption() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let start = test.now.addingTimeInterval(-1_100)
+    await test.seedVideo(start: start)
+    let original = try test.database.video.frame(nearest: start, displayID: 1)
+    var frame = try #require(original)
+    frame.id = nil
+    frame.displayID = 2
+    let saved = try test.database.video.insertFrame(frame)
+    let id = try #require(saved.id)
+    let at = ISO8601DateFormatter().string(from: start)
+    let exact = "/v1/frame?id=\(id)"
+    for path in [exact, exact + "&display=2", "/v1/frame?at=\(at)&display=2"] {
+        let response = try await test.fetch(path, token: test.token)
+        #expect(response.status == 404)
+        #expect(response.headers["content-type"] != "image/jpeg")
+        #expect(response.headers["x-recall-display-id"] == nil)
+    }
+    let playback = try #require(test.queries.mediaFiles).store().playbackFolder
+    if FileManager.default.fileExists(atPath: playback.path) {
+        let files = try FileManager.default.contentsOfDirectory(atPath: playback.path)
+        #expect(!files.contains { $0.hasSuffix(".mp4") })
+    }
 }
 
 @Test func theFrameEndpointSays404WhenThereIsNoFrame() async throws {

@@ -501,7 +501,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/speakers` | `limit` (100, at most 500). Speaker labels, most recent first |
 | `GET /v1/search/modes` | none. The search modes that work now, and why meaning search is off |
 | `GET /v1/frames` | `since`, `until` (the last hour by default), `display`, `limit` (300, at most 1000). Frame ids and times, no pictures |
-| `GET /v1/frame` | `id`, or `at` for the closest frame within 10 minutes, and `display`. One frame as a JPEG |
+| `GET /v1/frame` | `id` for an exact frame or `at` for the closest frame within 10 minutes. Optional `display` restricts either lookup. A malformed display ID returns 400 and a display mismatch for an exact frame returns 404. The JPEG includes `X-Recall-Frame-Id`, `X-Recall-Display-Id` and `X-Recall-Captured-At` response headers |
 | `GET /v1/context` | `at` (required), `span` in seconds (60, at most 600). The screen text on screen at `at` and what was said `span` seconds either side |
 | `POST /v1/ui/ticket` | none. A one-time link to the search page |
 | `POST /v1/ui/session` | body `{"ticket": "..."}`, no token. Trades a ticket, once, for a token that only works for `GET` routes |

@@ -113,7 +113,7 @@ struct TestServer {
     }
 
     @discardableResult
-    func seedVideo(start: Date) async -> [Date] {
+    func seedVideo(start: Date, displayID: UInt32 = 1) async -> [Date] {
         let folder = folder
         let key = mediaKey
         return await SyntheticVideo.record(
@@ -126,7 +126,8 @@ struct TestServer {
                 )
             },
             dataDirectory: folder,
-            start: start
+            start: start,
+            displayID: displayID
         )
     }
 
