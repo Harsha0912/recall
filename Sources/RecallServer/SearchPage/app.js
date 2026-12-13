@@ -72,7 +72,18 @@ function closeDetail() {
   openedFrom?.focus();
 }
 
+// `#ticket=X&at=<ISO 8601 or unix seconds>` opens the page on the hour around that moment.
+function applyAt(value) {
+  const at = new Date(/^\d+$/.test(value) ? Number(value) * 1000 : value);
+  if (Number.isNaN(at.getTime())) return;
+  const local = (ms) => new Date(ms - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  form.elements.when.value = "custom";
+  form.elements.from.value = local(at.getTime() - 30 * 60_000);
+  form.elements.to.value = local(at.getTime() + 30 * 60_000);
+}
+
 async function start() {
+  const at = new URLSearchParams(location.hash.slice(1)).get("at");
   try {
     await startSession();
     await loadFilterChoices(form);
@@ -80,6 +91,7 @@ async function start() {
     showProblem(error);
     return;
   }
+  if (at) applyAt(at);
   syncControls(form);
   status.textContent = "Type a word or a description and press Enter.";
   document.getElementById("query").focus();
