@@ -42,8 +42,9 @@ struct OnboardingView: View {
 
             HStack {
                 Text(
-                    "Skip for now keeps Recall paused until you choose Resume recording "
-                        + "in the menu. A missing permission only turns off that part."
+                    "On the first launch, Skip for now leaves Recall paused until you choose "
+                        + "Resume recording in the menu. "
+                        + "A missing permission only turns off that part."
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
