@@ -2528,6 +2528,10 @@ Costs:
 - In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
 - A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
 
+## 2026-12-13: The server uses RecallKit's search types
+
+RecallServer had its own `SearchMode`, `SearchKind` and `SearchRequest`, copies of RecallKit's, and `ServiceSearch` converted between the two through raw values, falling back to `.keyword` or `.hybrid` when a case was missing. The server now uses RecallKit's types directly and the converter is gone, so a new mode or filter is added once and a missing case fails to build. The cases, raw values and `Codable` encoding were the same in both, so REST and MCP output does not change. The one difference was the default mode of `SearchRequest(query:)`: `.keyword` in the server and `.hybrid` in RecallKit. Every server call site passes a mode, so nothing relied on it. The server keeps its own JSON shape for an answer, `{mode, results, note}` with `SearchResult` entries, renamed from `SearchResponse` to `SearchReply` so it no longer shares a name with RecallKit's `SearchResponse`, which holds `SearchItem` values.
+
 ## 2026-12-13: The audio commands no longer take --keychain-service
 
 `recall audio record` and `recall audio export` had a `--keychain-service` option that no other command had, while `RECALL_KEYCHAIN_SERVICE` already changed the service in every Recall program. Someone could test the audio commands with the flag and then run `recall search` or `recall status` without it, which reads the real keys. The flag is gone, so the environment variable is the one way to use throwaway keys, and the README lists it with the other testing variables under "Testing safely". This replaces "The audio commands take --keychain-service" above.

@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 import RecallStorage
 
 public struct KeywordSearch: SearchProviding {
@@ -10,13 +11,13 @@ public struct KeywordSearch: SearchProviding {
 
     public var supportedModes: [SearchMode] { [.keyword] }
 
-    public func search(_ request: SearchRequest) throws -> SearchResponse {
+    public func search(_ request: SearchRequest) throws -> SearchReply {
         let wantsScreen = request.kind != .audio && request.speaker == nil
         let wantsAudio =
             request.kind != .screen && request.app == nil && request.titleOrURLContains == nil
         let screen = wantsScreen ? try screenResults(request) : []
         let audio = wantsAudio ? try audioResults(request) : []
-        return SearchResponse(
+        return SearchReply(
             mode: .keyword,
             results: Self.interleave(screen, audio, limit: request.limit)
         )
