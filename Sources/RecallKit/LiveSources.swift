@@ -91,7 +91,12 @@ public actor LiveSources {
                 reportsStreamCounts: VerificationLaunch.marked,
                 isAway: audioAway
             ),
-            FrameRecorder(context: context, isAway: isAway, recentFrames: frames),
+            FrameRecorder(
+                context: context,
+                isAway: isAway,
+                recentFrames: frames,
+                reportsSurveyCounts: VerificationLaunch.marked
+            ),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]
     }
