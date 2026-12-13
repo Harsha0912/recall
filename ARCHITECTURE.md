@@ -156,7 +156,7 @@ Depends on RecallStorage and RecallCore. Its folder is `Tests/RecallTestHelper`,
 
 ### RecallTestSupport
 
-Depends on RecallServer, RecallStorage and RecallEmbeddings. Its folder is `Tests/RecallTestSupport`. It holds the fakes the tests share: `HashingEmbeddingEngine` and `KeywordSearch`. Only the test targets `RecallEmbeddingsTests`, `RecallKitTests` and `RecallServerTests` depend on it, so it is never shipped in Recall.app.
+Depends on RecallServer, RecallStorage and RecallEmbeddings. Its folder is `Tests/RecallTestSupport`. It holds the fakes and helpers the tests share: `HashingEmbeddingEngine`, `KeywordSearch`, `FakeLoginItemService` and `temporaryFolder(_:)`. Only the test targets `RecallEmbeddingsTests`, `RecallKitTests`, `RecallServerTests` and `RecallAppTests` depend on it, so it is never shipped in Recall.app.
 
 ### Test targets
 

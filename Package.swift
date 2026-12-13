@@ -151,7 +151,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RecallAppTests",
-            dependencies: ["RecallApp", "RecallKit", "RecallCore"]
+            dependencies: ["RecallApp", "RecallKit", "RecallCore", "RecallTestSupport"]
         ),
     ]
 )

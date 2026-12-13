@@ -1,49 +1,7 @@
 import Foundation
 import RecallKit
+import RecallTestSupport
 import Testing
-
-private final class FakeLoginItemService: LoginItemService, @unchecked Sendable {
-    private let lock = NSLock()
-    private var current: LoginItemStatus
-    private let afterRegister: LoginItemStatus
-    private let registerError: (any Error)?
-    private(set) var registerCalls = 0
-    private(set) var unregisterCalls = 0
-    private(set) var settingsOpened = 0
-
-    init(
-        status: LoginItemStatus,
-        afterRegister: LoginItemStatus = .enabled,
-        registerError: (any Error)? = nil
-    ) {
-        self.current = status
-        self.afterRegister = afterRegister
-        self.registerError = registerError
-    }
-
-    func status() -> LoginItemStatus {
-        lock.withLock { current }
-    }
-
-    func register() throws {
-        try lock.withLock {
-            registerCalls += 1
-            if let registerError { throw registerError }
-            current = afterRegister
-        }
-    }
-
-    func unregister() throws {
-        lock.withLock {
-            unregisterCalls += 1
-            current = .disabled
-        }
-    }
-
-    func openSystemSettings() {
-        lock.withLock { settingsOpened += 1 }
-    }
-}
 
 private struct Refused: Error {}
 

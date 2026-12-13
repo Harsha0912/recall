@@ -1,13 +1,9 @@
 import CryptoKit
 import Foundation
+import RecallTestSupport
 import Testing
 
 @testable import RecallEmbeddings
-
-func temporaryFolder() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-models-tests-\(UUID().uuidString)")
-}
 
 private func fakeModel(files: [String: String]) -> EmbeddingModel {
     EmbeddingModel(
