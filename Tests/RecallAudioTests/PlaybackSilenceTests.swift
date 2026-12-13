@@ -574,3 +574,15 @@ private func churn(
     let chunks = await rig.finish()
     #expect(callPieces(in: chunks) < 20)
 }
+
+@Test func statusReportsTheRemainingPrivacyHoldWhenTheBrowserClears() async throws {
+    let rig = try await startedRig()
+    let prefix = "Recent window privacy check."
+    #expect(!rig.input.statusDetails().contains { $0.hasPrefix(prefix) })
+    rig.survey.set(AudioSilence(bundleIDs: []))
+    await rig.survey(at: 4)
+    #expect(rig.input.statusDetails().contains { $0.hasPrefix(prefix) })
+    await rig.survey(at: 16)
+    #expect(!rig.input.statusDetails().contains { $0.hasPrefix(prefix) })
+    _ = await rig.finish()
+}

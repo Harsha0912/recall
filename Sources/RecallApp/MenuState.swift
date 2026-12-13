@@ -14,6 +14,7 @@ struct MenuState: Equatable {
         case starting
         case recording
         case paused(until: Date?)
+        case asleep
         case away
         case needsPermission
         case upgrading(UpgradeProgress)
@@ -70,6 +71,7 @@ struct MenuState: Equatable {
         if let upgrade, !isDatabaseOpen {
             return .upgrading(upgrade)
         }
+        if isAsleep { return .asleep }
         if control.paused {
             return .paused(until: pausedUntil)
         }
@@ -90,6 +92,7 @@ struct MenuState: Equatable {
         case .recording: "Recording"
         case .paused(nil): "Paused"
         case .paused(let until?): "Paused until \(Self.time(until))"
+        case .asleep: "Paused while the Mac is asleep"
         case .away: "Paused while the screen is locked"
         case .needsPermission: "Needs Accessibility permission"
         case .upgrading(let progress): progress.line
@@ -102,6 +105,7 @@ struct MenuState: Equatable {
         case .starting: (.starting, nil)
         case .recording: (.recording, nil)
         case .paused: (.paused, nil)
+        case .asleep: (.paused, "Mac asleep")
         case .away: (.paused, "screen locked")
         case .needsPermission: (.needsPermission, nil)
         case .upgrading(let progress): (.starting, progress.line)

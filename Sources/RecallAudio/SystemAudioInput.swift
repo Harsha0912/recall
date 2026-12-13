@@ -76,7 +76,13 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 silenced: ledger.silencedSeconds
             )
             let surveys = ledger.surveys.snapshot.summary.map { ["system audio surveys: " + $0] }
-            return noteDetails + ["system audio hold: " + hold] + (surveys ?? [])
+            var details = noteDetails
+            if !formerGuards.isEmpty {
+                details.append(
+                    "Recent window privacy check. Some system audio may still be omitted."
+                )
+            }
+            return details + ["system audio hold: " + hold] + (surveys ?? [])
         }
     }
 

@@ -7,6 +7,7 @@ extension SystemAudioInput {
         let task = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: refreshInterval)
+                guard !Task.isCancelled else { return }
                 await self?.refreshFilter()
             }
         }

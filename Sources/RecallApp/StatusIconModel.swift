@@ -22,11 +22,12 @@ struct StatusIconModel: Equatable {
 
     init(state: MenuState) {
         let (glyph, words) = Self.picture(for: state.phase)
-        let callMode = state.control.callMode
+        let callMode = state.control.callMode && !state.isAsleep
         self.init(
             glyph: glyph,
             showsCallMark: callMode,
-            tooltip: callMode ? words + " Call mode is on: system audio records too." : words
+            tooltip: callMode
+                ? words + " " + (state.systemAudioWarning ?? "Call mode is on.") : words
         )
     }
 
@@ -40,6 +41,8 @@ struct StatusIconModel: Equatable {
             (.paused, "Recall is paused.")
         case .paused(let until?):
             (.paused, "Recall is paused until \(MenuState.time(until)).")
+        case .asleep:
+            (.paused, "Recall is paused while the Mac is asleep.")
         case .away:
             (.away, "Recall is paused while the screen is locked.")
         case .needsPermission:
