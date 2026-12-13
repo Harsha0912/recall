@@ -262,12 +262,7 @@ private final class Probe {
                 payload: payload,
                 signature: signer.signature(for: payload.signingBytes())
             )
-            let check = UpdateCheck(
-                installed: previous.build,
-                candidate: candidate,
-                approval: .init(installed: payload.installed, candidate: payload.candidate),
-                benchmark: .active(since: baseline)
-            )
+            let benchmark = UpdateCheck.Benchmark.active(since: baseline)
 
             func observe() throws -> Tx.Observation {
                 let build = try verifier.inspect(bundle: installed.root)
@@ -289,18 +284,16 @@ private final class Probe {
                 )
             }
 
-            func prepare(_ trigger: UpdateCadence.Trigger, at time: Date, current: Bool = false)
-                throws -> UpdateCoordinator.Result
-            {
-                let coordinator = UpdateCoordinator(
+            func coordinator(now: @escaping () -> Date) -> UpdateCoordinator {
+                UpdateCoordinator(
                     directory: history,
                     key: key,
                     assessment: gate,
-                    now: { time },
+                    now: now,
                     observe: {
                         let state = try observe()
                         return .init(
-                            benchmark: check.benchmark,
+                            benchmark: benchmark,
                             paused: false,
                             safety: state.safety,
                             schema: state.schema,
@@ -308,7 +301,12 @@ private final class Probe {
                         )
                     }
                 )
-                return try coordinator.prepare(
+            }
+
+            func prepare(_ trigger: UpdateCadence.Trigger, at time: Date, current: Bool = false)
+                throws -> UpdateCoordinator.Result
+            {
+                try coordinator(now: { time }).prepare(
                     trigger,
                     from: origin,
                     installed: installed.root,
@@ -334,6 +332,7 @@ private final class Probe {
                 stop.transaction.originalLaunch == active?.evidence.launch
             else { Issue.record("Expected a confirmed reservation for the running probe"); return }
 
+            var confirmation: UpdateCoordinator.ConfirmedStop?
             var finalCapture: Date?
             func step(_ action: Tx.Step) throws {
                 let saved = try #require(try journal.current())
@@ -344,6 +343,14 @@ private final class Probe {
                 switch action {
                 case .stop, .stopForRollback:
                     let child = try #require(active)
+                    if action == .stop {
+                        let gate = coordinator(now: { UpdateProbeFixture.timestamp(base: legBase) })
+                        confirmation = try gate.verifyBeforeStop(
+                            expected: token,
+                            installed: installed.root,
+                            candidate: alternate.root
+                        )
+                    }
                     let before = UpdateProbeFixture.timestamp(base: legBase)
                     try child.stop(finalBase: action == .stop ? legBase : nil)
                     active = nil
@@ -379,9 +386,11 @@ private final class Probe {
                     Issue.record("Unexpected terminal step")
                     return
                 }
+                let confirmed = try #require(confirmation)
+                try #require(confirmed.id != token)
                 _ = try journal.reconcile(
-                    expected: saved.id,
-                    check: check,
+                    expected: action == .stop ? confirmed.id : saved.id,
+                    check: confirmed.check,
                     observation: observe(),
                     paused: false,
                     stoppedAtLastCapture: lastCapture,

@@ -155,6 +155,10 @@ struct UpdateTransaction: Sendable, Codable {
         lastObservation = observation.time
     }
 
+    mutating func requireStopConfirmation() {
+        step = .awaitingConfirmation
+    }
+
     mutating func confirmStop(at time: Date) {
         step = .stop
         lastObservation = time
