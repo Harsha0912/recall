@@ -16,6 +16,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     }
 
     public var videoDoubts: [AudioDoubt] = []
+    private var readFailures: [AudioDoubt: Set<String>] = [:]
 
     static func make(
         apps: [ScreenApp],
@@ -78,6 +79,11 @@ public struct CaptureFilterPlan: Equatable, Sendable {
                     doubt != .unreadWindow(app: app.displayName) || window.mayShowAPage
                 {
                     doubts.insert(doubt)
+                    if case .unreadWindow = doubt,
+                        let failure = browserReads.videoReadFailures[window.windowID]
+                    {
+                        plan.readFailures[doubt, default: []].insert(failure)
+                    }
                 }
             }
         }
@@ -130,7 +136,10 @@ public struct CaptureFilterPlan: Equatable, Sendable {
 
     public var leftOutNote: String? {
         let parts = videoDoubts.map { doubt in
-            doubt == .noAccessibility
+            if let failures = readFailures[doubt] {
+                return doubt.reason + " (" + failures.sorted().joined(separator: ", ") + ")"
+            }
+            return doubt == .noAccessibility
                 ? "every browser window (Accessibility is not granted)" : doubt.reason
         }
         guard let last = parts.last else { return nil }

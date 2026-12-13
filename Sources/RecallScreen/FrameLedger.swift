@@ -12,7 +12,23 @@ public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
     case copyFailed = "copy failed"
     case savingBehind = "saving fell behind"
     case frontWindow = "private window in front"
+    case browserAddressUnavailable = "browser address unavailable"
+    case frontChanged = "front window changed"
+    case unknownApp = "front app unidentified"
+    case blockedApp = "blocked app in front"
+    case blockedSite = "blocked site in front"
     case away = "screen locked or asleep"
+
+    static func front(_ reason: ExclusionReason) -> FrameDrop {
+        switch reason {
+        case .browserURLUnavailable: .browserAddressUnavailable
+        case .frontWindowChanged: .frontChanged
+        case .unidentifiedApp: .unknownApp
+        case .blockedApp: .blockedApp
+        case .blockedHost: .blockedSite
+        case .privateWindow: .frontWindow
+        }
+    }
 
     public static func < (lhs: FrameDrop, rhs: FrameDrop) -> Bool {
         allCases.firstIndex(of: lhs) ?? 0 < allCases.firstIndex(of: rhs) ?? 0

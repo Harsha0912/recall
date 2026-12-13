@@ -93,18 +93,29 @@ public final class WindowRecords: @unchecked Sendable {
             begin(windows)
             let browserWindows = windows.filter { browserPIDs.contains($0.processID) }
             let wanted = browserWindows.filter { $0.isOnScreen && $0.mayShowAPage }
+            var reads = BrowserWindowReads()
+            var timedOut = false
             reading: for (app, picked) in chosen(from: wanted) {
-                guard inTime() else { break }
+                guard inTime() else {
+                    timedOut = true
+                    break
+                }
                 lastTried[app] = surveys
                 let found = candidates(app)
                 for window in picked {
-                    guard inTime() else { break reading }
+                    guard inTime() else {
+                        timedOut = true
+                        break reading
+                    }
                     let (read, facts) = BrowserWindowAddresses.examine(
                         window,
                         among: found,
                         alongside: browserWindows
                     )
                     let page = read.flatMap { $0 == .unreadable ? nil : $0 }
+                    if page == nil {
+                        reads.videoReadFailures[window.windowID] = facts.videoReadFailure
+                    }
                     keep(
                         window,
                         titles: facts.accessibilityTitles ?? [],
@@ -113,10 +124,14 @@ public final class WindowRecords: @unchecked Sendable {
                     )
                 }
             }
-            var reads = BrowserWindowReads()
             for window in browserWindows {
                 guard let record = valid(window), let page = record.page else {
                     reads.unreadable.insert(window.windowID)
+                    if timedOut, window.isOnScreen, window.mayShowAPage,
+                        reads.videoReadFailures[window.windowID] == nil
+                    {
+                        reads.videoReadFailures[window.windowID] = "window survey timed out"
+                    }
                     continue
                 }
                 reads.fill(window.windowID, with: page, titles: record.accessibilityTitles)

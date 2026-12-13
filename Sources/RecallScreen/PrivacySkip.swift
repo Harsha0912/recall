@@ -4,31 +4,33 @@ struct PrivacySkip: Equatable, Sendable {
     static let longestGap: TimeInterval = 10
 
     private(set) var app: String?
-    private(set) var since: Date?
+    private var drop: FrameDrop = .frontWindow
     private var lastAt: Date?
     private var day: Date?
     private var skippedOnDay: TimeInterval = 0
 
-    mutating func blocked(app: String?, at date: Date, calendar: Calendar = .current) {
+    mutating func blocked(
+        app: String?,
+        at date: Date,
+        drop: FrameDrop = .frontWindow,
+        calendar: Calendar = .current
+    ) {
         let today = calendar.startOfDay(for: date)
         if today != day {
             day = today
             skippedOnDay = 0
-            lastAt = since == nil ? nil : max(lastAt ?? today, today)
+            lastAt = lastAt.map { max($0, today) }
         }
         if let lastAt, date > lastAt {
             skippedOnDay += min(date.timeIntervalSince(lastAt), Self.longestGap)
         }
-        if since == nil {
-            since = date
-        }
+        self.drop = drop
         self.app = app
         lastAt = date
     }
 
     mutating func allowed() {
         app = nil
-        since = nil
         lastAt = nil
     }
 
@@ -37,13 +39,15 @@ struct PrivacySkip: Equatable, Sendable {
     }
 
     func note(now: Date, calendar: Calendar = .current) -> String? {
-        guard let since else { return nil }
-        let window =
-            app.map { "a private or blocked window of \($0)" } ?? "a private or blocked window"
+        guard let lastAt else { return nil }
+        let reason = drop.rawValue + (app.map { " (\($0))" } ?? "")
         let seconds = Int(skippedToday(now: now, calendar: calendar))
         let total = seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min"
-        let start = since.formatted(date: .omitted, time: .shortened)
-        return
-            "skipping frames while \(window) is in front, since \(start) (\(total) skipped today)"
+        let time = lastAt.formatted(
+            date: calendar.isDate(lastAt, inSameDayAs: now) ? .omitted : .numeric,
+            time: .shortened
+        )
+        let note = "last frame skipped at \(time), \(reason)"
+        return seconds > 0 ? note + ", \(total) skipped today" : note
     }
 }
