@@ -5,7 +5,7 @@ extension FrameRecorder {
     func handle(_ checked: CheckedFrame) async {
         let frame = checked.frame
         counts.seen += 1
-        guard frame.capturedAt > discardedUntil else { return }
+        if let discardedUntil, frame.heldAt <= discardedUntil { return }
         if checked.capturedWhileAway || isAway() {
             keeper.forgetThumbnail(displayID: frame.displayID)
             recentFrames?.forget(displayID: frame.displayID)
@@ -50,7 +50,7 @@ extension FrameRecorder {
         {
             openSegments[frame.displayID] = nil
             await save(open, endingAt: frame.capturedAt)
-            guard frame.capturedAt > discardedUntil else { return false }
+            if let discardedUntil, frame.heldAt <= discardedUntil { return false }
         }
         let segment =
             try openSegments[frame.displayID]
@@ -60,9 +60,14 @@ extension FrameRecorder {
     }
 
     func saveOpenSegments(endingAt end: Date) async {
+        let discardsBefore = discardCount
         let segments = openSegments.values
         openSegments = [:]
         for segment in segments {
+            guard discardCount == discardsBefore else {
+                segment.cancel()
+                continue
+            }
             await save(segment, endingAt: end)
         }
         await savesFinished()

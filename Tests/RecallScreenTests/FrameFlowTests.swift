@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import RecallCore
+import ScreenCaptureKit
 import Testing
 
 @testable import RecallScreen
@@ -128,6 +129,52 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     flow.gate.filterChanging()
     #expect(flow.arrived(frame(at: 0.1), onDisplayAt: display) == false)
     #expect(flow.ledger.snapshot.drops == [.filterChanging: 1])
+}
+
+@Test func surveyBuildsFiltersOnlyForDisplaysThatNeedAnUpdate() async {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    let steady = plan(apps: [10])
+    let tighter = plan(apps: [10], leavingOut: [7, 8])
+    let displays: [UInt32] = [1, 2]
+    let first = Counter()
+    let second = Counter()
+    await flow.started(plan: steady, displays: displays)
+
+    func survey(_ target: CaptureFilterPlan, failing: UInt32? = nil) async -> FrameFlow.Surveyed {
+        await ScreenCaptureFrameSource.updateFilters(
+            flow: flow,
+            startedAt: lines.now,
+            plan: target,
+            displays: displays,
+            makeFilter: { id in
+                (id == 1 ? first : second).add()
+                return SCContentFilter()
+            },
+            update: { id, _ in id != failing }
+        )
+    }
+
+    for _ in 0..<10 {
+        lines.set(lines.now + ScreenCaptureFrameSource.restingSurveyGap)
+        let result = await survey(steady)
+        #expect(!result.filterChanged)
+    }
+    #expect(first.value == 0)
+    #expect(second.value == 0)
+
+    let failed = await survey(tighter, failing: 1)
+    #expect(failed.retryIn == .milliseconds(500))
+    #expect(first.value == 1)
+    #expect(second.value == 1)
+    #expect(!flow.gate.allowsFrame(onDisplayAt: display))
+
+    lines.set(lines.now + .milliseconds(500))
+    let retry = await survey(tighter)
+    #expect(retry.filterChanged)
+    #expect(first.value == 2)
+    #expect(second.value == 1)
+    #expect(flow.gate.allowsFrame(onDisplayAt: display))
 }
 
 @Test func noSurveyRunsWhileAFailedFilterUpdateWaitsToRetry() async {

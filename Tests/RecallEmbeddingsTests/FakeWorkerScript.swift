@@ -1,5 +1,6 @@
 import Foundation
 import RecallEmbeddings
+import RecallTestSupport
 
 struct FakeWorkerScript {
     static let crashMarker = "CRASH-THE-WORKER"

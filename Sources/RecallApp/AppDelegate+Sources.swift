@@ -30,7 +30,10 @@ extension AppDelegate {
             isAway: isAway,
             audioAway: gate.audioCheck,
             frames: frames
-        ).map { AwayAwareSource(wrapping: $0, gate: gate) as any CaptureSource }
+        ).map { source -> any StatusSource in
+            guard let recorder = source as? any CaptureSource else { return source }
+            return AwayAwareSource(wrapping: recorder, gate: gate)
+        }
         let meaning = MeaningSetup(tier: context.tier)
         let engine = meaning.engine()
         let search = ServiceSearch(
@@ -50,7 +53,7 @@ extension AppDelegate {
                 _ = try await restorer.restore(file)
             }
         )
-        let unwrapped: [any CaptureSource] = [
+        let unwrapped: [any StatusSource] = [
             LocalServer(context: context, control: controller.control, searcher: search),
             AwayStoppingSource(
                 wrapping: EmbeddingIndexer(

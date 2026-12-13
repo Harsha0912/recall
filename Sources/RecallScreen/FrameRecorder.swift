@@ -32,7 +32,7 @@ public actor FrameRecorder: CaptureSource {
     var counts = FrameCounts()
     var problem: String?
     var lastFailure: String?
-    var discardedUntil = Date.distantPast
+    var discardedUntil: ContinuousClock.Instant?
     var discardCount = 0
     var privacySkip = PrivacySkip()
 
@@ -188,7 +188,7 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func discardBuffered() async {
-        discardedUntil = max(discardedUntil, now())
+        discardedUntil = .now
         recentFrames?.forgetAll()
         discardOpenSegments()
         keeper.reset()

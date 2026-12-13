@@ -7,12 +7,14 @@ public struct ArchiveReport: Equatable, Sendable {
     public var alreadyThere: [String] = []
     public var errors: [String] = []
     public var offloaded: [String] = []
+    public var forgotten: [String] = []
 
     public var summary: String {
         var line =
             "Archived \(uploaded.count) files to Google Drive; "
             + "\(alreadyThere.count) were there already; "
-            + "\(offloaded.count) removed from this Mac."
+            + "\(offloaded.count) removed from this Mac; "
+            + "\(forgotten.count) deleted copies removed from Drive."
         if !errors.isEmpty { line += " Not archived: \(errors.joined(separator: "; "))." }
         return line
     }
@@ -51,31 +53,75 @@ public struct MediaArchiver: Sendable {
         return (report, try job.run(now: now, keepsMedia: true))
     }
 
+    public func backUp(
+        _ database: RecallDatabase,
+        finishedBefore cutoff: Date,
+        limit: Int = 100
+    ) async throws -> ArchiveReport {
+        let video = try database.video.segments(from: .distantPast, to: cutoff)
+            .filter { $0.endedAt < cutoff }
+            .map(\.file)
+        let audio = try database.audioSegments.segments(from: .distantPast, to: cutoff)
+            .filter { $0.endedAt < cutoff }
+            .map(\.file)
+        let forget = DriveForgetList.pending(in: mediaFolder.dataDirectory)
+        let finished = (video + audio).filter { !forget.contains($0) && isOnThisMac($0) }
+        guard !finished.isEmpty || !forget.isEmpty else { return ArchiveReport() }
+        var report = ArchiveReport()
+        let stored = try await drive.list()
+        var handled = forget.subtracting(stored.map(\.name))
+        for copy in stored where forget.contains(copy.name) {
+            do {
+                try await drive.delete(id: copy.id)
+                report.forgotten.append(copy.name)
+                handled.insert(copy.name)
+            } catch {
+                report.errors.append("\(copy.name): \(error)")
+            }
+        }
+        try DriveForgetList.remove(handled, in: mediaFolder.dataDirectory)
+        let names = Set(stored.map(\.name))
+        report.alreadyThere = finished.filter(names.contains)
+        let files = Array(finished.filter { !names.contains($0) }.suffix(limit))
+        let uploads = await store(files, against: [:], checksCopies: false)
+        report.uploaded = uploads.uploaded
+        report.errors += uploads.errors
+        return report
+    }
+
     func isOnThisMac(_ file: String) -> Bool {
         guard let url = try? mediaFolder.url(for: file) else { return false }
         return FileManager.default.fileExists(atPath: url.path)
     }
 
-    func matches(_ copy: DriveFile, _ file: String) throws -> Bool {
+    func matches(_ copy: DriveFile, _ file: String, checksContent: Bool) throws -> Bool {
         let url = try mediaFolder.url(for: file)
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map { Int64($0) }
+        guard checksContent else { return copy.size == size }
         let md5 = try DriveClient.md5(of: url)
         return copy.size == size && copy.md5Checksum == md5
     }
 
     public func archive(_ files: [String]) async -> ArchiveReport {
-        var report = ArchiveReport()
         let stored: [String: DriveFile]
         do {
             let copies = try await drive.list().map { ($0.name, $0) }
             stored = Dictionary(copies) { first, _ in first }
         } catch {
-            report.errors.append("\(error)")
-            return report
+            return ArchiveReport(errors: ["\(error)"])
         }
+        return await store(files, against: stored, checksCopies: true)
+    }
+
+    func store(
+        _ files: [String],
+        against stored: [String: DriveFile],
+        checksCopies: Bool
+    ) async -> ArchiveReport {
+        var report = ArchiveReport()
         for file in files {
             if let copy = stored[file] {
-                if (try? matches(copy, file)) == true {
+                if (try? matches(copy, file, checksContent: checksCopies)) == true {
                     report.alreadyThere.append(file)
                 } else {
                     report.errors.append("\(file): the copy on Google Drive does not match")

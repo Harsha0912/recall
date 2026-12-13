@@ -29,6 +29,13 @@ public struct RecentDeleter: Sendable {
             }
         }
         report.filesDeleted += PendingMediaRows.discard(in: mediaFolder, writtenSince: start)
+        if GoogleDriveSwitch.isOn(in: mediaFolder.dataDirectory) {
+            do {
+                try DriveForgetList.add(files, in: mediaFolder.dataDirectory)
+            } catch {
+                report.fileErrors.append("copies on Google Drive: \(error)")
+            }
+        }
         return report
     }
 }

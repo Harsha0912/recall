@@ -13,6 +13,7 @@ public actor LiveSources {
     public static let stopTimeout: TimeInterval = 10
 
     public nonisolated let sources: [any CaptureSource]
+    private nonisolated let reporters: [any StatusSource]
     private var observation: RecordingObservation?
     private var failures: [String: String] = [:]
     private var lastWork: Task<Void, Never>?
@@ -26,13 +27,14 @@ public actor LiveSources {
     private var reportHandler: (@Sendable (Report) -> Void)?
 
     public init(
-        sources: [any CaptureSource],
+        sources: [any StatusSource],
         onDiscard: @escaping @Sendable (Date) -> Void = { _ in },
         stopWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
             try await Task.sleep(for: .seconds($0))
         }
     ) {
-        self.sources = sources
+        self.reporters = sources
+        self.sources = sources.compactMap { $0 as? any CaptureSource }
         self.stopWait = stopWait
         self.onDiscard = onDiscard
     }
@@ -60,7 +62,7 @@ public actor LiveSources {
         isAway: @escaping @Sendable () -> Bool = { false },
         audioAway: @escaping @Sendable () -> Bool = { false },
         frames: RecentFrames? = nil
-    ) -> [any CaptureSource] {
+    ) -> [any StatusSource] {
         let detection = BrowserDetection(config: context.config)
         let transcription = TranscribingChunkHandler(context: context)
         return [
@@ -213,8 +215,9 @@ public actor LiveSources {
 
     public func statusLines() async -> [String] {
         var lines: [String] = []
-        for (index, source) in sources.enumerated() {
-            if stillStopping.contains(index) {
+        for source in reporters {
+            let index = sources.firstIndex { $0 === source }
+            if let index, stillStopping.contains(index) {
                 lines.append(
                     "\(source.name): stop still running after \(Int(Self.stopTimeout)) s"
                 )

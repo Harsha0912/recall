@@ -159,22 +159,25 @@ public actor ScreenCaptureFrameSource: FrameSource {
             self.flow === flow
         else { return }
         watch.phase("filter update")
-        let byDisplay = Dictionary(uniqueKeysWithValues: streams.map { ($0.displayID, $0) })
-        nonisolated(unsafe) let filters = Dictionary(
-            uniqueKeysWithValues: content.displays.map {
-                ($0.displayID, content.filter(for: $0, plan: plan))
-            }
-        )
-        let result = await flow.surveyed(
+        nonisolated(unsafe) let snapshot = content
+        let result = await Self.updateFilters(
+            flow: flow,
             startedAt: startedAt,
             plan: plan,
-            displays: streams.map(\.displayID)
-        ) { displayID in
-            guard let stream = byDisplay[displayID], let filter = filters[displayID] else {
-                return false
+            displays: streams.map(\.displayID),
+            makeFilter: { id in
+                guard let display = snapshot.displays.first(where: { $0.displayID == id }) else {
+                    return nil
+                }
+                return snapshot.filter(for: display, plan: plan)
+            },
+            update: { [streams] id, filter in
+                guard let stream = streams.first(where: { $0.displayID == id }) else {
+                    return false
+                }
+                return await stream.update(filter)
             }
-            return await stream.update(filter)
-        }
+        )
         guard self.flow === flow else { return }
         if result.filterChanged {
             Self.log(plan)
@@ -189,6 +192,20 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         for frame in result.released {
             deliver?(frame)
+        }
+    }
+
+    static func updateFilters(
+        flow: FrameFlow,
+        startedAt: ContinuousClock.Instant,
+        plan: CaptureFilterPlan,
+        displays: [UInt32],
+        makeFilter: @Sendable (UInt32) -> SCContentFilter?,
+        update: @Sendable (UInt32, SCContentFilter) async -> Bool
+    ) async -> FrameFlow.Surveyed {
+        await flow.surveyed(startedAt: startedAt, plan: plan, displays: displays) { id in
+            guard let filter = makeFilter(id) else { return false }
+            return await update(id, filter)
         }
     }
 

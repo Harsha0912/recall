@@ -4,6 +4,7 @@ import RecallCore
 import RecallKit
 import RecallScreen
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 private actor RecordingSource: CaptureSource {
@@ -31,13 +32,8 @@ private actor RecordingSource: CaptureSource {
     func discardBuffered() async { calls.append("discard") }
 }
 
-private func tempFolder() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-sources-tests-\(UUID().uuidString)")
-}
-
 @Test func sourcesGetTheSwitchesThenStartAndFollowChanges() async throws {
-    let control = RecordingControl(dataDirectory: tempFolder())
+    let control = RecordingControl(dataDirectory: temporaryFolder())
     try control.update { $0.paused = true }
     let source = RecordingSource(name: "Fake")
     let live = LiveSources(sources: [source])
@@ -55,7 +51,7 @@ private func tempFolder() -> URL {
     let fine = RecordingSource(name: "Fine")
     let live = LiveSources(sources: [broken, fine])
 
-    await live.start(control: RecordingControl(dataDirectory: tempFolder()))
+    await live.start(control: RecordingControl(dataDirectory: temporaryFolder()))
     let lines = await live.statusLines()
     await live.stop()
 
@@ -65,7 +61,7 @@ private func tempFolder() -> URL {
 }
 
 @Test func theStandardListHasScreenTextAudioAndTheVisualRecord() throws {
-    let folder = tempFolder()
+    let folder = temporaryFolder()
     let keys = InMemoryKeyStore()
     let database = try RecallDatabase.open(in: folder, keyStore: keys)
     let context = CaptureContext(
@@ -89,9 +85,11 @@ private func tempFolder() -> URL {
         interval: 2
     )
 
-    let names = LiveSources.standard(context: context, screenText: screen).map(\.name)
+    let standard = LiveSources.standard(context: context, screenText: screen)
+    let started = LiveSources(sources: standard).sources.map(\.name)
 
-    #expect(names == ["Screen text", "Audio", "Visual record", "Transcription"])
+    #expect(standard.map(\.name) == ["Screen text", "Audio", "Visual record", "Transcription"])
+    #expect(started == ["Screen text", "Audio", "Visual record"])
 }
 
 @Test func screenTextSkipsCapturingWhilePaused() async throws {
