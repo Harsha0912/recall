@@ -514,6 +514,8 @@ The MCP server has eight tools: `get_current_context`, `search`, `get_timeline`,
 
 It also offers one prompt, `standup`, which hands the assistant the recap of one day (yesterday by default, or a `date` like 2026-11-28) and asks it to draft a standup update: what you did, what is next, and what is blocking you. In Claude Code it shows up as the slash command `/mcp__recall__standup`.
 
+It also offers one resource, `recall://context/current`, the same note `get_current_context` returns. In Claude Code, type `@recall:recall://context/current` (or `@` and pick it from the list) to attach what you are doing now to a message, without waiting for a tool call.
+
 **Codex** is opt-in. With the Codex CLI on your PATH, run the signed copy of Recall from the app.
 
 ```sh
