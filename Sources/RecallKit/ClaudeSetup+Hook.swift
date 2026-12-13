@@ -3,8 +3,16 @@ import Foundation
 extension ClaudeSetup {
     public static let hookMatcher = "startup|clear|compact"
 
-    public static func settingsFile(home: URL) -> URL {
-        home.appendingPathComponent(".claude/settings.json")
+    public static func configDirectory(home: URL, environment: [String: String]) -> URL {
+        guard let folder = environment["CLAUDE_CONFIG_DIR"], !folder.isEmpty else {
+            return home.appendingPathComponent(".claude")
+        }
+        return URL(fileURLWithPath: folder, isDirectory: true)
+    }
+
+    public static func settingsFile(home: URL, environment: [String: String]) -> URL {
+        configDirectory(home: home, environment: environment)
+            .appendingPathComponent("settings.json")
     }
 
     public var hookCommand: String {
