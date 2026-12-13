@@ -2383,3 +2383,7 @@ A CPU profile on the Mac, taken while the user was active, put `MomentStore.repl
 ## 2026-12-12: macOS password prompts are never recorded
 
 The Mac test found the text of Keychain and admin password prompts saved as moments under SecurityAgent (the prompt's message, not the password). SecurityAgent (`com.apple.SecurityAgent`) is now skipped in code, for screen text and for the video (`effectiveBundleIDs`, which the video filter also reads, so its child processes are left out too), not added to the default list, because the list is saved in each user's config and an existing install would never pick up a new default. A user cannot turn this off; nothing in a password prompt is worth keeping.
+
+## 2026-12-12: A search's time is when it was first made
+
+In the 20-question benchmark, "what did I search right after the SQLite search?" got the wrong answer because the SQLite search, repeated later, was listed only at its later time. Two things moved a search's time to its last sighting: `pageAddresses` dated each page by the newest moment showing it, and `searches` kept the newest of several pages with the same query. Now a page is dated by the first moment showing it, and a query listed once keeps its earliest page. The list is still newest first, by that first time. The Researching block, which counts every page, is unchanged except that each page is dated by its first sighting.

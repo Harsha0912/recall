@@ -23,9 +23,9 @@ extension MomentStore {
         try database.locked {
             let statement = try database.prepare(
                 """
-                SELECT url, max(timestamp) FROM moments
+                SELECT url, min(timestamp) FROM moments
                 WHERE url IS NOT NULL AND timestamp >= ?1 AND timestamp < ?2
-                GROUP BY url ORDER BY max(timestamp) DESC LIMIT ?3
+                GROUP BY url ORDER BY min(timestamp) DESC LIMIT ?3
                 """
             )
             try statement.bind(start, at: 1)

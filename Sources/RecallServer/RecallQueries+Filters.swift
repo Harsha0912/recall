@@ -31,16 +31,23 @@ extension RecallQueries {
     ) throws -> [WebSearchList.Search] {
         let pages = try database.moments.pageAddresses(from: start, to: end, limit: 5_000)
         let redactor = Redactor()
-        var seen: Set<String> = []
+        var firstIndex: [String: Int] = [:]
         var searches: [WebSearchList.Search] = []
-        for page in pages where searches.count < limit {
-            guard let query = WebSearch.query(in: page.url).map(redactor.redact),
-                repeats || seen.insert(query.lowercased()).inserted
-            else { continue }
+        for page in pages {
+            guard let query = WebSearch.query(in: page.url).map(redactor.redact) else { continue }
             let site = URLComponents(string: page.url)?.host ?? ""
-            searches.append(WebSearchList.Search(query: query, site: site, searchedAt: page.seenAt))
+            let search = WebSearchList.Search(query: query, site: site, searchedAt: page.seenAt)
+            if repeats {
+                searches.append(search)
+            } else if let index = firstIndex[query.lowercased()] {
+                searches[index] = search
+            } else {
+                firstIndex[query.lowercased()] = searches.count
+                searches.append(search)
+            }
         }
-        return searches
+        searches.sort { $0.searchedAt > $1.searchedAt }
+        return Array(searches.prefix(limit))
     }
 
     public func recentActivity(_ parameters: QueryParameters) throws -> ActivityList {
