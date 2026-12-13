@@ -1,7 +1,8 @@
 import Foundation
 import RecallCore
-import RecallKit
 import Testing
+
+@testable import RecallKit
 
 private actor SlowToResumeSource: CaptureSource {
     nonisolated let name = "Slow"
@@ -28,12 +29,46 @@ private actor SlowToResumeSource: CaptureSource {
 
 private actor LastStateSource: CaptureSource {
     nonisolated let name = "Last"
-    private(set) var last: RecordingState?
+    private(set) var states: [RecordingState] = []
+    var last: RecordingState? { states.last }
 
     func start() async throws {}
     func stop() async {}
     func statusLine() async -> String { "fine" }
-    func apply(_ state: RecordingState) async { last = state }
+    func apply(_ state: RecordingState) async { states.append(state) }
+}
+
+@Test func aFailedRereadPausesUntilTheUnchangedControlCanBeReadAgain() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let control = RecordingControl(dataDirectory: folder)
+    try control.write(RecordingState())
+    let source = LastStateSource()
+    let live = LiveSources(sources: [source])
+    await live.start(control: control)
+    #expect(await source.last?.recordsScreen == true)
+
+    await live.follow(RecordingState()) { throw CocoaError(.fileReadUnknown) }
+    #expect(await source.states.contains(.unreadable))
+    try await waitFor(within: 3) { await source.last?.recordsScreen == true }
+    #expect(await source.last?.recordsScreen == true)
+    await live.stop()
+}
+
+@Test func aBriefResumeDuringRereadCannotHideTheNextPause() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let control = RecordingControl(dataDirectory: folder)
+    let paused = RecordingState(paused: true)
+    try control.write(paused)
+    let source = LastStateSource()
+    let live = LiveSources(sources: [source])
+    await live.start(control: control)
+
+    await live.follow(paused) { RecordingState() }
+    try await waitFor(within: 3) { await source.last == paused }
+    #expect(await source.states == [paused, RecordingState(), paused])
+    await live.stop()
 }
 
 @Test func aPauseAfterAResumeIsNeverOverwrittenByTheResume() async throws {

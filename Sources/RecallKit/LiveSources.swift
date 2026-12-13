@@ -86,8 +86,8 @@ public actor LiveSources {
 
     private func startNow(control: RecordingControl) async {
         observation?.cancel()
-        let watcher = control.observe { [weak self] _ in
-            Task { await self?.follow(control) }
+        let watcher = control.observe { [weak self] delivered in
+            Task { await self?.follow(delivered, read: control.read) }
         }
         observation = watcher
         let state = watcher.initial
@@ -109,9 +109,16 @@ public actor LiveSources {
         }
     }
 
-    func follow(_ control: RecordingControl) async {
+    func follow(
+        _ delivered: RecordingState,
+        read: @escaping @Sendable () throws -> RecordingState
+    ) async {
         await inOrder {
-            let state = control.currentOrPaused()
+            let current = try? read()
+            if current != delivered {
+                await self.observation?.requestRetry()
+            }
+            let state = current ?? .unreadable
             await self.applyNow(state)
             await self.discardIfAsked(state)
         }

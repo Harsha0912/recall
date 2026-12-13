@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import Testing
+import os
 
 @testable import RecallKit
 
@@ -131,6 +132,39 @@ private final class Seen: @unchecked Sendable {
     #expect(poll() == state)
     state.paused = false
     #expect(poll() == state)
+}
+
+@Test func retryDeliversARealPauseEvenWhenTheLastPollWasPaused() {
+    let retry = OSAllocatedUnfairLock(initialState: false)
+    let paused = RecordingState(paused: true)
+    let (_, poll) = RecordingControl.makePoll(read: { paused }, stamp: { "same" }, retry: retry)
+    #expect(poll() == nil)
+    retry.withLock { $0 = true }
+    #expect(poll() == paused)
+    #expect(poll() == nil)
+}
+
+@Test func repeatedReadFailuresNotifyOnceAndRecoverToAnExplicitPause() {
+    let retry = OSAllocatedUnfairLock(initialState: false)
+    var unavailable = false
+    let (_, poll) = RecordingControl.makePoll(
+        read: {
+            if unavailable { throw CocoaError(.fileReadUnknown) }
+            return RecordingState(paused: true)
+        },
+        stamp: { "same" },
+        retry: retry
+    )
+    #expect(poll() == nil)
+    unavailable = true
+    retry.withLock { $0 = true }
+    #expect(poll() == .unreadable)
+    retry.withLock { $0 = true }
+    #expect(poll() == nil)
+    #expect(poll() == nil)
+    unavailable = false
+    #expect(poll() == RecordingState(paused: true))
+    #expect(poll() == nil)
 }
 
 @Test func anUnchangedControlFileSkipsReadsOnlyAfterSuccess() throws {

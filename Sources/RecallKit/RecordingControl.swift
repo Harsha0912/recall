@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import os
 
 public struct RecordingControl: Sendable {
     public static let fileName = "control.json"
@@ -59,7 +60,8 @@ public struct RecordingControl: Sendable {
         let timer = DispatchSource.makeTimerSource(
             queue: DispatchQueue(label: "io.github.harsha0912.recall.control")
         )
-        let (initial, poll) = Self.makePoll(read: read, stamp: fileStamp)
+        let retry = OSAllocatedUnfairLock(initialState: false)
+        let (initial, poll) = Self.makePoll(read: read, stamp: fileStamp, retry: retry)
         timer.schedule(deadline: .now() + interval, repeating: interval)
         timer.setEventHandler {
             if let change = poll() {
@@ -67,27 +69,31 @@ public struct RecordingControl: Sendable {
             }
         }
         timer.resume()
-        return RecordingObservation(timer: timer, initial: initial)
+        return RecordingObservation(timer: timer, initial: initial, retry: retry)
     }
 
     static func makePoll(
         read: @escaping () throws -> RecordingState,
-        stamp: @escaping () -> String?
+        stamp: @escaping () -> String?,
+        retry: OSAllocatedUnfairLock<Bool> = OSAllocatedUnfairLock(initialState: false)
     ) -> (initial: RecordingState, poll: () -> RecordingState?) {
-        let initial = (try? read()) ?? .unreadable
+        let initial = try? read()
         var last = initial
         var lastStamp: String?
         let poll: () -> RecordingState? = {
+            let forceDelivery = retry.withLock { pending in
+                defer { pending = false }
+                return pending
+            }
             let currentStamp = stamp()
-            if let currentStamp, currentStamp == lastStamp { return nil }
+            if !forceDelivery, let currentStamp, currentStamp == lastStamp { return nil }
             let state = try? read()
             lastStamp = state == nil ? nil : currentStamp
-            let now = state ?? .unreadable
-            guard now != last else { return nil }
-            last = now
-            return now
+            guard state != last || (forceDelivery && state != nil) else { return nil }
+            last = state
+            return state ?? .unreadable
         }
-        return (initial, poll)
+        return (initial ?? .unreadable, poll)
     }
 
     func fileStamp() -> String? {
@@ -100,12 +106,21 @@ public struct RecordingControl: Sendable {
 
 public final class RecordingObservation: Sendable {
     private let timer: any DispatchSourceTimer
-
+    private let retry: OSAllocatedUnfairLock<Bool>
     let initial: RecordingState
 
-    init(timer: any DispatchSourceTimer, initial: RecordingState) {
+    init(
+        timer: any DispatchSourceTimer,
+        initial: RecordingState,
+        retry: OSAllocatedUnfairLock<Bool>
+    ) {
+        self.retry = retry
         self.timer = timer
         self.initial = initial
+    }
+
+    func requestRetry() {
+        retry.withLock { $0 = true }
     }
 
     public func cancel() {
