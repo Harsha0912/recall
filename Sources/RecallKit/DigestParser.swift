@@ -103,7 +103,7 @@ public enum DigestFailure: Error, Equatable, CustomStringConvertible {
         case .noKey:
             "The media key that encrypts digests is not available."
         case .stopped:
-            "The digest was stopped before the model ran."
+            "The digest stopped before it could be saved."
         case .deletedMeanwhile(let day):
             "You deleted recordings from \(day) while its digest was written, so it was dropped."
         case .dayDeleted(let day):

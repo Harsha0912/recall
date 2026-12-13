@@ -125,10 +125,19 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 14)
     let held = try #require(try ProcessLock.digestWorker.tryAcquire(in: fixture.folder))
+    defer { held.release() }
+    try FileManager.default.createDirectory(
+        at: fixture.digests.url,
+        withIntermediateDirectories: true
+    )
+    let partial = fixture.digests.url.appendingPathComponent(
+        ".recall-digest.2026-12-11.\(UUID()).partial"
+    )
+    try Data("pending".utf8).write(to: partial)
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
 
     let report = await fixture.job(generator).run(now: DigestFixture.date("2026-12-12", hour: 4))
-    held.release()
+    #expect(FileManager.default.fileExists(atPath: partial.path))
 
     #expect(report.problem == DigestFailure.busy.description)
     #expect(await generator.prompts.isEmpty)

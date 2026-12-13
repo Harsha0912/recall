@@ -58,7 +58,6 @@ public struct DigestJob: Sendable {
 
     public func run(now: Date) async -> Report {
         var report = Report()
-        defer { folder.removeLeftovers() }
         let due: [String]
         let held: ProcessLock.Held?
         do {
@@ -72,7 +71,10 @@ public struct DigestJob: Sendable {
             report.problem = DigestFailure.busy.description
             return report
         }
-        defer { held.release() }
+        defer {
+            folder.removeLeftovers()
+            held.release()
+        }
         for day in due {
             if shouldStop() {
                 report.stoppedEarly = true
@@ -101,7 +103,7 @@ public struct DigestJob: Sendable {
                 case .nothingRecorded:
                     report.empty.append(day)
                     _ = try? DigestStateFile.update(in: dataDirectory) {
-                        $0.skipped[day] = .nothingRecorded
+                        if !$0.isDeleted(day) { $0.skipped[day] = .nothingRecorded }
                     }
                 }
             } catch DigestFailure.deletedMeanwhile, DigestFailure.dayDeleted {

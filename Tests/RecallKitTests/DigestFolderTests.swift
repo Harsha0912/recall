@@ -80,3 +80,123 @@ import Testing
         ) == ["2026-12-30", "2026-12-31"]
     )
 }
+
+@Test func plainExportsPreserveAnExistingFoldersPermissions() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let folder = try #require(fixture.plainFolder)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+
+    try fixture.digests.write("first", day: "2026-12-11")
+    try fixture.digests.write("second", day: "2026-12-11")
+
+    let attributes = try FileManager.default.attributesOfItem(atPath: folder.path)
+    #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o755)
+    let plain = try #require(fixture.digests.plainURL(day: "2026-12-11"))
+    #expect(try String(contentsOf: plain, encoding: .utf8) == "second")
+}
+
+@Test func plainExportsRefuseUnrelatedFilesDirectoriesAndSymlinks() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let folder = try #require(fixture.plainFolder)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let unrelated = folder.appendingPathComponent("2026-12-09.md")
+    try Data("my notes".utf8).write(to: unrelated)
+    let directory = folder.appendingPathComponent("2026-12-10.md")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let inside = directory.appendingPathComponent("keep")
+    try Data("inside".utf8).write(to: inside)
+    let link = folder.appendingPathComponent("2026-12-11.md")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: unrelated)
+
+    for day in ["2026-12-09", "2026-12-10", "2026-12-11"] {
+        #expect(throws: CocoaError.self) { try fixture.digests.write("export", day: day) }
+    }
+
+    #expect(try String(contentsOf: unrelated, encoding: .utf8) == "my notes")
+    #expect(try String(contentsOf: inside, encoding: .utf8) == "inside")
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == unrelated.path)
+}
+
+@Test func plainExportsRefuseAnotherDataFoldersExports() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    try fixture.digests.write("first owner", day: "2026-12-11")
+    let other = DigestFolder(
+        dataDirectory: fixture.folder.appendingPathComponent("other-data"),
+        calendar: digestCalendar,
+        files: fixture.files,
+        plainFolder: fixture.plainFolder
+    )
+
+    #expect(throws: CocoaError.self) { try other.write("other owner", day: "2026-12-11") }
+    #expect(try fixture.text(of: "2026-12-11") == "first owner")
+}
+
+@Test func aPlainRewriteRejectsHardLinksAndPreservesTheSealedDigest() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let day = "2026-12-11"
+    let digests = fixture.digests
+    try digests.write("one", day: day)
+    try digests.write("two", day: day)
+    let plain = try #require(digests.plainURL(day: day))
+    let other = fixture.folder.appendingPathComponent("link.md")
+    try FileManager.default.linkItem(at: plain, to: other)
+    #expect(throws: CocoaError.self) { try digests.write("three", day: day) }
+    #expect(try digests.read(day: day) == "two")
+    #expect(try String(contentsOf: other, encoding: .utf8) == "two")
+}
+
+@Test func deletingWithMissingDigestFoldersIsHarmless() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+
+    let removal = fixture.digests.delete(overlapping: .distantPast, to: .distantFuture)
+
+    #expect(removal.failures.isEmpty)
+}
+
+@Test func anUnreadableExportFolderIsReportedAndSealedDeletionContinues() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let folder = try #require(fixture.plainFolder)
+    let day = "2026-12-11"
+    try fixture.digests.write("owned", day: day)
+    let files = FileManager.default
+    try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+
+    let removal = fixture.digests.delete(overlapping: .distantPast, to: .distantFuture)
+
+    #expect(removal.failures.count == 1)
+    #expect(removal.plain.isEmpty)
+    #expect(removal.sealed == [day])
+    try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    let plain = try #require(fixture.digests.plainURL(day: day))
+    #expect(try String(contentsOf: plain, encoding: .utf8) == "owned")
+    let retry = fixture.digests.delete(overlapping: .distantPast, to: .distantFuture)
+    #expect(retry.plain == [day])
+    #expect(retry.failures.isEmpty)
+}
+
+@Test func deletingRejectsASubstitutedDigestFolder() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let day = "2026-12-11"
+    try fixture.digests.write("owned", day: day)
+    let files = FileManager.default
+    let folder = fixture.digests.url
+    let moved = fixture.folder.appendingPathComponent("moved")
+    try files.moveItem(at: folder, to: moved)
+    try files.createSymbolicLink(at: folder, withDestinationURL: moved)
+
+    let removal = fixture.digests.delete(overlapping: .distantPast, to: .distantFuture)
+
+    #expect(removal.failures.count == 1)
+    #expect(removal.sealed.isEmpty)
+    #expect(removal.plain == [day])
+    #expect(fixture.digests.exists(day: day))
+}

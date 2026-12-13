@@ -205,6 +205,38 @@ extension FakeDigestGenerator {
     }
 }
 
+@Test(arguments: [false, true])
+func aForcedDigestCannotUndoANewerDeletion(alreadyDeleted: Bool) async throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let day = "2026-12-11"
+    try fixture.addMoment(day, hour: 9)
+    if alreadyDeleted {
+        try DigestStateFile.update(in: fixture.folder) { $0.deleted(days: [day]) }
+    }
+    let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+    await generator.setBlocks()
+    let writer = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: generator
+    )
+    let run = Task { try await writer.write(day: day, force: true, byHand: true) }
+    await generator.waitForCall()
+    let report = try fixture.deleter.delete(
+        from: DigestFixture.date(day, hour: 9),
+        to: DigestFixture.date(day, hour: 10),
+        now: DigestFixture.date("2026-12-12", hour: 4)
+    )
+    await generator.release()
+    #expect(report.fileErrors.isEmpty)
+    await #expect(throws: DigestFailure.deletedMeanwhile(day)) { try await run.value }
+    #expect(!fixture.digests.exists(day: day))
+    let plain = try #require(fixture.digests.plainURL(day: day))
+    #expect(!FileManager.default.fileExists(atPath: plain.path))
+    #expect(try DigestStateFile.read(in: fixture.folder).isDeleted(day))
+}
+
 @Test func writingADeletedDayByHandNeedsForce() async throws {
     let fixture = try DigestFixture()
     defer { fixture.remove() }
@@ -274,4 +306,43 @@ extension FakeDigestGenerator {
     #expect(report.written == ["2026-12-11"])
     #expect(await generator.prompts.count == 2)
     #expect(try DigestStateFile.read(in: fixture.folder).writtenEarly.isEmpty)
+}
+
+@Test func aManualDigestStopsWhenCallModeStarts() async throws {
+    let fixture = try DigestFixture()
+    defer { fixture.remove() }
+    let day = "2026-12-11"
+    try fixture.addMoment(day, hour: 9)
+    let control = RecordingControl(dataDirectory: fixture.folder)
+    let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+    let writer = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: generator
+    )
+    try control.update { $0.callMode = true }
+    await #expect(throws: DigestFailure.stopped) {
+        try await writer.writeFromCommand(day: day, force: true)
+    }
+    #expect(await generator.prompts.isEmpty)
+
+    try control.update { $0.callMode = false }
+    let running = FakeDigestGenerator(answers: [goodDigestAnswer])
+    await running.setBlocks()
+    let command = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: running
+    )
+    let run = Task { try await command.writeFromCommand(day: day, force: true) }
+    await running.waitForCall()
+    try control.update { $0.callMode = true }
+    let deadline = ContinuousClock.now + .seconds(10)
+    while await running.stops == 0, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    await running.release()
+    await #expect(throws: DigestFailure.stopped) { try await run.value }
+    #expect(await running.stops == 1)
+    #expect(!fixture.digests.exists(day: day))
 }

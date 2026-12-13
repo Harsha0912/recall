@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 import Testing
 
@@ -113,11 +114,143 @@ import Testing
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.digests.write("# a", day: "2026-12-10")
-    let partial = fixture.digests.url.appendingPathComponent(".2026-12-11.ABC.partial")
+    let partial = fixture.digests.url.appendingPathComponent(
+        ".recall-digest.2026-12-11.\(UUID()).partial"
+    )
     try Data("half a digest".utf8).write(to: partial)
 
     _ = fixture.digests.delete(overlapping: .distantPast, to: .distantPast)
 
     #expect(!FileManager.default.fileExists(atPath: partial.path))
     #expect(fixture.digests.days() == ["2026-12-10"])
+}
+
+@Test func deletingDigestsLeavesUnrelatedPlainFilesAndNonregularTargetsAlone() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    try fixture.digests.write("owned", day: "2026-12-08")
+    let folder = try #require(fixture.plainFolder)
+    let unrelated = folder.appendingPathComponent("2026-12-09.md")
+    try Data("my notes".utf8).write(to: unrelated)
+    let directory = folder.appendingPathComponent("2026-12-10.md")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let inside = directory.appendingPathComponent("keep")
+    try Data("inside".utf8).write(to: inside)
+    let link = folder.appendingPathComponent("2026-12-11.md")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: unrelated)
+
+    let removal = fixture.digests.delete(
+        overlapping: DigestFixture.date("2026-12-08", hour: 0),
+        to: DigestFixture.date("2026-12-12", hour: 0)
+    )
+
+    #expect(removal.plain == ["2026-12-08"])
+    #expect(try String(contentsOf: unrelated, encoding: .utf8) == "my notes")
+    #expect(try String(contentsOf: inside, encoding: .utf8) == "inside")
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == unrelated.path)
+}
+
+@Test func partialCleanupRemovesOnlyOwnedPlainPartialsAndNeverDirectories() throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    try fixture.digests.write("owned", day: "2026-12-08")
+    let folder = try #require(fixture.plainFolder)
+    let owned = folder.appendingPathComponent(".recall-digest.2026-12-08.\(UUID()).partial")
+    try FileManager.default.moveItem(
+        at: try #require(fixture.digests.plainURL(day: "2026-12-08")),
+        to: owned
+    )
+    let unrelated = folder.appendingPathComponent(".notes.partial")
+    try Data("my notes".utf8).write(to: unrelated)
+    let unowned = folder.appendingPathComponent(".recall-digest.2026-12-09.\(UUID()).partial")
+    try Data("not an export".utf8).write(to: unowned)
+    let directory = fixture.digests.url.appendingPathComponent(
+        ".recall-digest.2026-12-10.\(UUID()).partial"
+    )
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let inside = directory.appendingPathComponent("keep")
+    try Data("inside".utf8).write(to: inside)
+    let link = folder.appendingPathComponent(".recall-digest.2026-12-11.\(UUID()).partial")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: unrelated)
+
+    fixture.digests.removeLeftovers()
+
+    #expect(!FileManager.default.fileExists(atPath: owned.path))
+    #expect(try String(contentsOf: unrelated, encoding: .utf8) == "my notes")
+    #expect(try String(contentsOf: unowned, encoding: .utf8) == "not an export")
+    #expect(try String(contentsOf: inside, encoding: .utf8) == "inside")
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == unrelated.path)
+}
+
+@Test(arguments: [true, false])
+func deletingEitherSideOfMidnightInvalidatesBothDaysOfASpanningTranscript(
+    deleteBeforeMidnight: Bool
+) async throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let midnight = DigestFixture.date("2026-12-11", hour: 0)
+    let days = ["2026-12-10", "2026-12-11"]
+    let otherDay = deleteBeforeMidnight ? days[1] : days[0]
+    let now = DigestFixture.date("2026-12-12", hour: 12)
+    for day in days + ["2026-12-09", "2026-12-12"] {
+        try fixture.digests.write("existing digest", day: day)
+    }
+    try fixture.database.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: midnight.addingTimeInterval(-2),
+            endedAt: midnight.addingTimeInterval(5),
+            speaker: "Sam",
+            text: "Review the layout."
+        )
+    )
+    let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+    await generator.setBlocks()
+    let writer = DigestWriter(
+        database: fixture.database,
+        folder: fixture.digests,
+        generator: generator
+    )
+    let run = Task {
+        try await writer.write(day: otherDay, force: true, byHand: true, now: now)
+    }
+    await generator.waitForCall()
+    let report = try fixture.deleter.delete(
+        from: deleteBeforeMidnight ? midnight.addingTimeInterval(-60) : midnight,
+        to: deleteBeforeMidnight ? midnight : midnight.addingTimeInterval(60),
+        now: now
+    )
+    await generator.release()
+    await #expect(throws: DigestFailure.deletedMeanwhile(otherDay)) { try await run.value }
+    #expect(report.records.transcriptSegments == 1)
+    #expect(report.digestsDeleted == days)
+    #expect(report.plainDigestsDeleted == days)
+    #expect(fixture.digests.days() == ["2026-12-09", "2026-12-12"])
+    let state = try DigestStateFile.read(in: fixture.folder)
+    #expect(state.skipped == ["2026-12-10": .deleted, "2026-12-11": .deleted])
+}
+
+@Test func aMomentUpdatedExactlyAtMidnightInvalidatesBothDays() throws {
+    let fixture = try DigestFixture()
+    defer { fixture.remove() }
+    let midnight = DigestFixture.date("2026-12-11", hour: 0)
+    try fixture.database.moments.insert(
+        Moment(
+            timestamp: midnight.addingTimeInterval(-5),
+            appName: "Notes",
+            bundleID: "com.example.notes",
+            windowTitle: "Fair plan",
+            text: "Review the layout.",
+            source: .accessibility,
+            updatedAt: midnight
+        )
+    )
+    let report = try fixture.deleter.delete(
+        from: midnight.addingTimeInterval(-60),
+        to: midnight,
+        now: midnight.addingTimeInterval(60)
+    )
+    #expect(report.records.moments == 1)
+    let state = try DigestStateFile.read(in: fixture.folder)
+    #expect(state.skipped == ["2026-12-10": .deleted, "2026-12-11": .deleted])
 }

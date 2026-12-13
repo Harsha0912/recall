@@ -6,7 +6,7 @@ Issue #7. Once a day the menu bar app writes `<data folder>/digests/YYYY-MM-DD.m
 
 - Heavy tier only. On the light tier (under 16 GB, or `transcriptionTier: light`) the digest is off and `recall status` says why. There is no hosted model and no API key setting: the issue's optional API key is dropped.
 - Off by default. `config.json` turns it on: `"digest": {"enabled": true, "hour": 3}`. `hour` is 0 to 23, default 3. The model is downloaded only after it is turned on.
-- One file per day, rendered through kanjali17's `DigestMarkdown` template, with one line after it that says a local model wrote it and can be wrong. No database table and no schema change.
+- One file per day, rendered through the existing `DigestMarkdown` template, with one line after it that says a local model wrote it and can be wrong. No database table and no schema change.
 - The file is encrypted, like audio and video. A plain Markdown copy is written only when `"digest": {"plainTextFolder": "/some/path"}` is set.
 - The model runs in its own process, `recall-digest-worker`, which is started for the digest and stopped right after, as the embedding worker is.
 
@@ -14,7 +14,7 @@ Issue #7. Once a day the menu bar app writes `<data folder>/digests/YYYY-MM-DD.m
 
 A digest sums up everything recorded that day: who you talked to, what you worked on, what you promised. As plain Markdown it would be the most readable file in the data folder, readable by any program running as you, while everything it was made from is encrypted. So it is stored with the media key in the same format as audio and video (`EncryptedFileFormat`: AES-GCM in chunks, a random header per file, a final-chunk flag), sealed in memory because a digest is a few kilobytes (`EncryptedFileStore.sealed` and `opened`). It is not under `media/`, because the media sweep deletes files there that no database row points at, and a digest has no row. `MediaFolder.hasFiles` counts sealed digests too, so Recall never makes a new media key while digests exist that the old key opened.
 
-Every reader goes through `DigestFolder.read`, which decrypts: `recall digest --show` and the `get_digest` MCP tool and REST endpoint. The search page does not show digests. The plain copy is an opt-in for people who want to open the file in another app, at the cost that it sits outside Recall's encryption; README "Known limits" says so.
+Every reader goes through `DigestFolder.read`, which decrypts: `recall digest --show` and the `get_digest` MCP tool and REST endpoint. The search page does not show digests. The plain copy is an opt-in for people who want to open the file in another app, at the cost that it sits outside Recall's encryption; README "Known limits" says so. Recall preserves an existing export directory’s permissions. An extended attribute ties exports to their data directory; only regular files with matching ownership are replaced or deleted. Existing unrelated date files, symlinks and directories stay untouched. Temporary files use a Recall-specific day-and-UUID name; plain temporary files also require the ownership attribute before cleanup. Removal uses unlink, never recursive directory deletion. Export fails if the filesystem does not support the ownership attribute.
 
 ## The model
 

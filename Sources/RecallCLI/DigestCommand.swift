@@ -61,7 +61,7 @@ struct DigestCommand: AsyncParsableCommand {
         if let refusal = Self.refusal(day: wantedDay, force: force, now: Date()) {
             throw ValidationError(refusal.description)
         }
-        let callMode = (try? RecordingControl(dataDirectory: directory).read().callMode) ?? false
+        let callMode = try RecordingControl(dataDirectory: directory).read().callMode
         switch setup.decide(callMode: callMode, batteryLow: false, busy: false) {
         case .off(let reason), .wait(let reason):
             print("Digest: \(reason)")
@@ -86,11 +86,11 @@ struct DigestCommand: AsyncParsableCommand {
         let started = Date()
         let outcome: DigestWriter.Outcome
         do {
-            outcome = try await writer.write(day: wantedDay, force: force, byHand: force)
+            outcome = try await writer.writeFromCommand(day: wantedDay, force: force)
             await generator.stop()
         } catch {
             await generator.stop()
-            try? DigestStateFile.update(in: directory) {
+            _ = try? DigestStateFile.update(in: directory) {
                 $0.failed(day: wantedDay, message: String(describing: error), at: Date())
             }
             throw error
@@ -120,7 +120,7 @@ struct DigestCommand: AsyncParsableCommand {
             fetch: ProgressFetch.fetch { progress(name, $0) }
         )
         try await setup.model.download(into: folder)
-        try? DigestStateFile.update(in: data.directory) {
+        _ = try? DigestStateFile.update(in: data.directory) {
             $0.downloadFailures = 0
             $0.downloadFailedAt = nil
         }

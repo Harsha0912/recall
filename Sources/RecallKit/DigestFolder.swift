@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Foundation
 import RecallStorage
 
@@ -15,6 +17,12 @@ public struct DigestFolder: Sendable {
     public let calendar: Calendar
     public let plainFolder: URL?
     private let files: LazyMediaFiles?
+    private static let exportAttribute = "org.recall.digest-export"
+    private static let partialPrefix = ".recall-digest."
+
+    private var exportOwner: Data {
+        Data(SHA256.hash(data: Data(url.standardizedFileURL.path.utf8)))
+    }
 
     public init(
         dataDirectory: URL,
@@ -67,57 +75,147 @@ public struct DigestFolder: Sendable {
 
     @discardableResult
     public func write(_ markdown: String, day: String) throws -> URL {
+        guard DigestDay.interval(of: day, in: calendar) != nil else {
+            throw DigestFailure.notADay(day)
+        }
+        if let plainFolder, let plain = plainURL(day: day) {
+            try Self.preparePlainFolder(plainFolder)
+            try requireExportTarget(plain)
+        }
         let sealed = try store().sealed(Data(markdown.utf8))
         try Self.makePrivateFolder(url)
         removeLeftovers()
         let target = fileURL(day: day)
-        try Self.replace(target, with: sealed, in: url, name: day)
-        if let plainFolder, let plain = plainURL(day: day) {
-            try Self.makePrivateFolder(plainFolder)
-            try Self.replace(plain, with: Data(markdown.utf8), in: plainFolder, name: day)
+        try Self.replace(target, with: sealed, in: url, name: day) {
+            if let plainFolder, let plain = plainURL(day: day) {
+                try Self.replace(
+                    plain,
+                    with: Data(markdown.utf8),
+                    in: plainFolder,
+                    name: day,
+                    owner: exportOwner
+                )
+            }
         }
         return target
     }
 
     public func delete(overlapping start: Date, to end: Date) -> Removal {
+        removeFiles { interval in
+            interval.start < end && interval.end > start
+        }
+    }
+
+    public func removeLeftovers() {
+        _ = removeFiles { _ in false }
+    }
+
+    private func removeFiles(including matches: (DateInterval) -> Bool) -> Removal {
         var removal = Removal()
-        removeLeftovers()
-        let plainDays =
-            plainFolder.map { folder in
-                ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
-                    .filter { $0.hasSuffix(".md") }.map { String($0.dropLast(3)) }
-            } ?? []
-        for day in Set(days() + plainDays).sorted() {
-            guard let interval = DigestDay.interval(of: day, in: calendar),
-                interval.start < end, interval.end > start
-            else { continue }
-            if exists(day: day) {
-                do {
-                    try FileManager.default.removeItem(at: fileURL(day: day))
-                    removal.sealed.append(day)
-                } catch {
-                    removal.failures.append("\(fileURL(day: day).path): \(error)")
-                }
+        for plain in [false, true] {
+            guard let folder = plain ? plainFolder : url else { continue }
+            let suffix = plain ? ".md" : Self.sealedSuffix
+            let names: [String]
+            do {
+                guard let type = try Self.fileType(folder) else { continue }
+                guard type == S_IFDIR else { throw POSIXError(.ENOTDIR) }
+                names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            } catch {
+                removal.failures.append("Could not check digest folder \(folder.path): \(error)")
+                continue
             }
-            if let plain = plainURL(day: day), FileManager.default.fileExists(atPath: plain.path) {
+            for name in names.sorted() {
+                let partial = isPartialName(name)
+                let day = String(name.dropLast(suffix.count))
+                if !partial {
+                    guard name.hasSuffix(suffix),
+                        let interval = DigestDay.interval(of: day, in: calendar),
+                        matches(interval)
+                    else { continue }
+                }
+                let file = folder.appendingPathComponent(name)
                 do {
-                    try FileManager.default.removeItem(at: plain)
-                    removal.plain.append(day)
+                    if plain {
+                        guard try ownsExport(file) else { continue }
+                    } else if partial, try Self.fileType(file) != S_IFREG {
+                        continue
+                    }
+                    try Self.unlinkFile(file)
+                    if partial { continue }
+                    if plain {
+                        removal.plain.append(day)
+                    } else {
+                        removal.sealed.append(day)
+                    }
                 } catch {
-                    removal.failures.append("\(plain.path): \(error)")
+                    removal.failures.append("\(file.path): \(error)")
                 }
             }
         }
         return removal
     }
 
-    public func removeLeftovers() {
-        for folder in [url, plainFolder].compactMap({ $0 }) {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            for name in names where name.hasPrefix(".") && name.hasSuffix(".partial") {
-                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
-            }
+    private func isPartialName(_ name: String) -> Bool {
+        guard name.hasPrefix(Self.partialPrefix), name.hasSuffix(".partial") else { return false }
+        let parts = name.dropFirst(Self.partialPrefix.count).dropLast(".partial".count)
+            .split(separator: ".")
+        return parts.count == 2 && DigestDay.interval(of: String(parts[0]), in: calendar) != nil
+            && UUID(uuidString: String(parts[1])) != nil
+    }
+
+    private func ownsExport(_ file: URL) throws -> Bool {
+        guard try Self.fileType(file) == S_IFREG else { return false }
+        let owner = exportOwner
+        var found = [UInt8](repeating: 0, count: owner.count)
+        let count = getxattr(
+            file.path,
+            Self.exportAttribute,
+            &found,
+            found.count,
+            0,
+            XATTR_NOFOLLOW
+        )
+        if count < 0 {
+            if errno == ENOATTR || errno == ERANGE { return false }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        return count == owner.count && Data(found) == owner
+    }
+
+    private func requireExportTarget(_ target: URL) throws {
+        guard try Self.fileType(target) != nil else { return }
+        guard try ownsExport(target) else {
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
+        }
+    }
+
+    private static func fileType(_ file: URL) throws -> mode_t? {
+        var information = stat()
+        guard lstat(file.path, &information) == 0 else {
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return information.st_mode & S_IFMT
+    }
+
+    private static func unlinkFile(_ file: URL) throws {
+        guard unlink(file.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private static func preparePlainFolder(_ folder: URL) throws {
+        if let type = try fileType(folder) {
+            guard type == S_IFDIR else {
+                throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: folder.path])
+            }
+            return
+        }
+        try FileManager.default.createDirectory(
+            at: folder,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
     }
 
     private func store() throws -> EncryptedFileStore {
@@ -135,24 +233,69 @@ public struct DigestFolder: Sendable {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
     }
 
-    private static func replace(_ target: URL, with data: Data, in folder: URL, name: String)
-        throws
-    {
-        let partial = folder.appendingPathComponent(".\(name).\(UUID().uuidString).partial")
-        guard
-            FileManager.default.createFile(
-                atPath: partial.path,
-                contents: data,
-                attributes: [.posixPermissions: 0o600]
-            )
-        else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: partial.path])
+    private static func replace(
+        _ target: URL,
+        with data: Data,
+        in folder: URL,
+        name: String,
+        owner: Data? = nil,
+        beforePublish: () throws -> Void = {}
+    ) throws {
+        let partial = folder.appendingPathComponent(
+            "\(partialPrefix)\(name).\(UUID().uuidString).partial"
+        )
+        let descriptor = open(partial.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer {
+            close(descriptor)
+            _ = unlink(partial.path)
+        }
+        if let owner {
+            let result = owner.withUnsafeBytes {
+                fsetxattr(descriptor, exportAttribute, $0.baseAddress, $0.count, 0, 0)
+            }
+            guard result == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+        try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).write(contentsOf: data)
+        try beforePublish()
+        if let owner {
+            if renamex_np(partial.path, target.path, UInt32(RENAME_EXCL)) == 0 { return }
+            guard errno == EEXIST else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            try rewriteExport(target, data: data, owner: owner)
+            return
         }
         guard rename(partial.path, target.path) == 0 else {
-            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            try? FileManager.default.removeItem(at: partial)
-            throw error
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+    }
+
+    private static func rewriteExport(_ target: URL, data: Data, owner: Data) throws {
+        let descriptor = open(target.path, O_WRONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(descriptor) }
+        var info = stat()
+        var found = [UInt8](repeating: 0, count: owner.count)
+        guard fstat(descriptor, &info) == 0,
+            info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+            fgetxattr(descriptor, exportAttribute, &found, owner.count, 0, 0) == owner.count,
+            Data(found) == owner
+        else {
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
+        }
+        guard fchmod(descriptor, 0o600) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: data)
     }
 }
 

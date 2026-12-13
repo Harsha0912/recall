@@ -335,7 +335,7 @@ What it reads and what it does not:
 - At most 12,000 characters of a day go to the model, by hour, and fewer when they do not fit the model's 8,192 tokens, as with Chinese or Japanese text. The cut part is left out of the digest.
 - Text in window titles and calls is passed to the model as data. A page titled like a chat instruction does not become one.
 
-To keep a plain Markdown copy for other apps, name a folder: `"digest": {"plainTextFolder": "~/Digests"}`. Each digest is then also written there as `YYYY-MM-DD.md`, readable by you only. "Known limits" says what that costs.
+To keep a plain Markdown copy for other apps, name a folder: `"digest": {"plainTextFolder": "~/Digests"}`. Each digest is then also written there as `YYYY-MM-DD.md`, readable by you only. Recall leaves the folder’s existing permissions and unrelated files alone, and refuses to replace a file it did not export. Filesystems that cannot store ownership metadata cannot receive plain exports. "Known limits" says what that costs.
 
 The model is in `~/Library/Application Support/Recall/models/Qwen/Qwen3-8B-GGUF` (`RECALL_MODELS_DIR` moves it). To remove it, turn the digest off, quit Recall and delete that folder. `scripts/uninstall.sh --delete-data` removes it only when it is inside the data folder, which is the default.
 

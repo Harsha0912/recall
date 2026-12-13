@@ -25,6 +25,24 @@ public struct DigestWriter: Sendable {
 
     private var dataDirectory: URL { folder.url.deletingLastPathComponent() }
 
+    public func writeFromCommand(day: String, force: Bool) async throws -> Outcome {
+        let control = RecordingControl(dataDirectory: dataDirectory)
+        let shouldStop: @Sendable () -> Bool = {
+            (try? control.read().callMode) ?? true
+        }
+        let watcher = Task {
+            while !Task.isCancelled {
+                if shouldStop() {
+                    await generator.stop()
+                    return
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        defer { watcher.cancel() }
+        return try await write(day: day, force: force, byHand: force, shouldStop: shouldStop)
+    }
+
     public func write(
         day: String,
         force: Bool = false,
@@ -38,7 +56,9 @@ public struct DigestWriter: Sendable {
         if !force, folder.exists(day: day) {
             return .alreadyWritten(folder.fileURL(day: day))
         }
-        if !byHand, try DigestStateFile.read(in: dataDirectory).isDeleted(day) {
+        let initial = try DigestStateFile.read(in: dataDirectory)
+        let canRewrite = byHand && force
+        if !canRewrite, initial.isDeleted(day) {
             throw DigestFailure.dayDeleted(day)
         }
         let moments = try database.moments.moments(from: interval.start, to: interval.end)
@@ -64,8 +84,11 @@ public struct DigestWriter: Sendable {
         let markdown = DigestMarkdown.render(sections) + "\n" + Self.note + "\n"
         let directory = dataDirectory
         let file = try DigestStateFile.locked(in: directory) {
+            guard !shouldStop() else { throw DigestFailure.stopped }
             var state = try DigestStateFile.read(in: directory)
-            if state.isDeleted(day), !byHand {
+            guard state.deletionIDs[day] == initial.deletionIDs[day],
+                !state.isDeleted(day) || (canRewrite && initial.isDeleted(day))
+            else {
                 throw DigestFailure.deletedMeanwhile(day)
             }
             let file = try folder.write(markdown, day: day)

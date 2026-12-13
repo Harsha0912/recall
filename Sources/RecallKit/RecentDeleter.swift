@@ -46,19 +46,25 @@ public struct RecentDeleter: Sendable {
             }
         }
         report.filesDeleted += PendingMediaRows.discard(in: mediaFolder, writtenSince: start)
-        deleteDigests(from: start, to: end, now: now, into: &report)
+        let sources = records.digestSourceInterval
+        deleteDigests(
+            from: min(start, sources?.start ?? start),
+            to: max(end, sources?.end ?? end),
+            through: max(min(end, now.addingTimeInterval(1)), sources?.end ?? .distantPast),
+            into: &report
+        )
         return report
     }
 
     private func deleteDigests(
         from start: Date,
         to end: Date,
-        now: Date,
+        through cutoff: Date,
         into report: inout DeletionReport
     ) {
         let touched = DigestDay.days(
             from: start,
-            until: min(end, now.addingTimeInterval(1)),
+            until: cutoff,
             in: digests.calendar
         )
         let dataDirectory = mediaFolder.dataDirectory
