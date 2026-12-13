@@ -2405,3 +2405,7 @@ The menu said "Connect to Claude…" and the welcome window said "Connect to Cla
 ## 2026-12-13: The welcome window says what Skip for now does and marks Start recording
 
 On a real Mac, "Skip for now" closed the window with no hint that Recall stays paused. The footnote next to the buttons now says that on the first launch Skip for now leaves Recall paused until Resume recording is chosen in the menu (on later opens, when a permission went missing, Recall is already recording and skipping leaves it so), in place of the old "change it any time" line. "Start recording" uses the prominent button style so it reads as the main choice. It still has no Return shortcut, so pressing Return in the window does not start recording by accident.
+
+## 2026-12-13: Remember each running app's browser kind by process
+
+Every window survey asked `BrowserDetection` for each running app's kind, and each answer read the app's `Info.plist` date so an updated bundle would be inspected again. A screen-only idle profile on the M2 Air put that file read and the Launch Services work under it at about 11% of Recall's busy samples. A running process keeps the code it launched with, so its kind cannot change while it runs. `kind(processID:bundleID:)` now remembers the answer per process and bundle ID, and only a new process reads the bundle again. A process whose bundle cannot be found yet is not remembered, so it is retried on the next survey, as before.

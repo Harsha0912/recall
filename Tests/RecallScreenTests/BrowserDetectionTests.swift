@@ -152,6 +152,16 @@ private final class Counter: @unchecked Sendable {
     #expect(inspections.count == 2)
 }
 
+@Test func aRunningAppKeepsItsKindWithoutRereadingItsBundle() throws {
+    let bundle = try FakeBundle(name: "Fork", files: forkFiles)
+    defer { bundle.remove() }
+    let detection = BrowserDetection(locate: { _ in bundle.url })
+    #expect(detection.kind(processID: 50, bundleID: "com.example.fork") == .browser)
+    try FileManager.default.removeItem(at: bundle.url)
+    #expect(detection.kind(processID: 50, bundleID: "com.example.fork") == .browser)
+    #expect(detection.kind(processID: 51, bundleID: "com.example.fork") == .other)
+}
+
 @Test func theWindowWatcherCoversADetectedBrowserButNotAnElectronApp() throws {
     let fork = try FakeBundle(name: "Fork", files: forkFiles)
     let chat = try FakeBundle(name: "Chat", files: electronFiles)
