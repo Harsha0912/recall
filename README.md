@@ -339,7 +339,7 @@ To keep a plain Markdown copy for other apps, name a folder: `"digest": {"plainT
 
 The model is in `~/Library/Application Support/Recall/models/Qwen/Qwen3-8B-GGUF` (`RECALL_MODELS_DIR` moves it). To remove it, turn the digest off, quit Recall and delete that folder. `scripts/uninstall.sh --delete-data` removes it only when it is inside the data folder, which is the default.
 
-Deleting recent history also deletes the digest, and the plain copy, of every day the deleted time touches, and the app writes no digest of those days on its own any more, even from what is left. Deleting 5 minutes of today means no digest of today. The delete report names those days. `recall digest --day ... --force` writes one by hand from what is left.
+Deleting recent history removes each affected day’s encrypted digest and its verified plain export. Recall leaves edited, copied or unverifiable files alone and warns when a possible export remains at the expected path. Recall stops writing digests automatically for those days. Deleting 5 minutes of today means no digest of today. The delete report names those days. `recall digest --day ... --force` writes one by hand from what is left.
 
 What it costs, measured on made-up days ("Nightly digest model" under Benchmarks has the numbers): 5.0 GB of disk for the model, about 6.4 GB of memory while it runs (most of it the model file mapped into memory), and 25 to 40 seconds a day on an M5 Max. The model process starts only for the digest and quits right after.
 
@@ -798,7 +798,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - A database made before delete started scrubbing freed pages still holds text deleted back then in its free pages, until a one-time `VACUUM` rewrites the file ([#72](https://github.com/Harsha0912/recall/issues/72)).
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
 - A delete rebuilds the whole search index, which took 1.2 s on a test database of 100,000 moments (221 MB). Recording waits for it. The time grows with the size of your history.
-- A plain text digest copy (`digest.plainTextFolder`) is outside Recall's encryption. Any program running as you can read it, and so can backups and sync tools that reach that folder. Delete recent history removes it while the setting points at it; if you change or remove the setting, old copies stay where they are.
+- A plain text digest copy (`digest.plainTextFolder`) is outside Recall's encryption. Any program running as you can read it, and so can backups and sync tools that reach that folder. Recall only replaces or deletes the original, unchanged export in the configured folder. Even unchanged copies may remain if metadata was lost, the file moved or the setting changed. Check those locations separately.
 - The nightly digest usually runs on the morning wake, not in the night, when the Mac sleeps at night.
 
 ## Contributing

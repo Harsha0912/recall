@@ -20,8 +20,8 @@ public struct DigestFolder: Sendable {
     private static let exportAttribute = "org.recall.digest-export"
     private static let partialPrefix = ".recall-digest."
 
-    private var exportOwner: Data {
-        Data(SHA256.hash(data: Data(url.standardizedFileURL.path.utf8)))
+    private func exportOwner(day: String) -> Data {
+        Data(SHA256.hash(data: Data("\(url.standardizedFileURL.path)/\(day)".utf8)))
     }
 
     public init(
@@ -80,7 +80,7 @@ public struct DigestFolder: Sendable {
         }
         if let plainFolder, let plain = plainURL(day: day) {
             try Self.preparePlainFolder(plainFolder)
-            try requireExportTarget(plain)
+            try requireExportTarget(plain, day: day)
         }
         let sealed = try store().sealed(Data(markdown.utf8))
         try Self.makePrivateFolder(url)
@@ -93,7 +93,7 @@ public struct DigestFolder: Sendable {
                     with: Data(markdown.utf8),
                     in: plainFolder,
                     name: day,
-                    owner: exportOwner
+                    owner: exportOwner(day: day)
                 )
             }
         }
@@ -125,8 +125,9 @@ public struct DigestFolder: Sendable {
                 continue
             }
             for name in names.sorted() {
-                let partial = isPartialName(name)
-                let day = String(name.dropLast(suffix.count))
+                let temporaryDay = partialDay(name)
+                let partial = temporaryDay != nil
+                let day = temporaryDay ?? String(name.dropLast(suffix.count))
                 if !partial {
                     guard name.hasSuffix(suffix),
                         let interval = DigestDay.interval(of: day, in: calendar),
@@ -136,7 +137,12 @@ public struct DigestFolder: Sendable {
                 let file = folder.appendingPathComponent(name)
                 do {
                     if plain {
-                        guard try ownsExport(file) else { continue }
+                        guard try ownsExport(file, day: day) else {
+                            removal.failures.append(
+                                "Could not verify \(file.path). Plain text may remain. Check the file before removing it."
+                            )
+                            continue
+                        }
                     } else if partial, try Self.fileType(file) != S_IFREG {
                         continue
                     }
@@ -155,36 +161,70 @@ public struct DigestFolder: Sendable {
         return removal
     }
 
-    private func isPartialName(_ name: String) -> Bool {
-        guard name.hasPrefix(Self.partialPrefix), name.hasSuffix(".partial") else { return false }
+    private func partialDay(_ name: String) -> String? {
+        guard name.hasPrefix(Self.partialPrefix), name.hasSuffix(".partial") else { return nil }
         let parts = name.dropFirst(Self.partialPrefix.count).dropLast(".partial".count)
-            .split(separator: ".")
-        return parts.count == 2 && DigestDay.interval(of: String(parts[0]), in: calendar) != nil
-            && UUID(uuidString: String(parts[1])) != nil
+            .split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, DigestDay.interval(of: String(parts[0]), in: calendar) != nil,
+            UUID(uuidString: String(parts[1])) != nil
+        else { return nil }
+        return String(parts[0])
     }
 
-    private func ownsExport(_ file: URL) throws -> Bool {
+    private func ownsExport(_ file: URL, day: String) throws -> Bool {
         guard try Self.fileType(file) == S_IFREG else { return false }
-        let owner = exportOwner
-        var found = [UInt8](repeating: 0, count: owner.count)
-        let count = getxattr(
-            file.path,
-            Self.exportAttribute,
-            &found,
-            found.count,
-            0,
-            XATTR_NOFOLLOW
-        )
-        if count < 0 {
-            if errno == ENOATTR || errno == ERANGE { return false }
+        let descriptor = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return try Self.matchesExport(descriptor, at: file, owner: exportOwner(day: day))
+    }
+
+    private static func exportIdentity(_ inode: ino_t, size: off_t, owner: Data) -> Data {
+        owner + Data("/\(inode)/\(size)/".utf8)
+    }
+
+    private static func matchesExport(_ descriptor: Int32, at file: URL, owner: Data) throws -> Bool
+    {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0,
+            info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1
+        else { return false }
+        let identity = exportIdentity(info.st_ino, size: info.st_size, owner: owner)
+        let count = identity.count + SHA256.Digest.byteCount
+        var found = [UInt8](repeating: 0, count: count)
+        guard fgetxattr(descriptor, exportAttribute, &found, count, 0, 0) == count,
+            found.starts(with: identity)
+        else { return false }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 65536), !chunk.isEmpty {
+            hash.update(data: chunk)
+        }
+        var current = stat()
+        return Data(found) == identity + Data(hash.finalize())
+            && lstat(file.path, &current) == 0 && current.st_dev == info.st_dev
+            && current.st_ino == info.st_ino && current.st_nlink == 1
+    }
+
+    private static func markExport(_ descriptor: Int32, owner: Data, data: Data) throws {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        return count == owner.count && Data(found) == owner
+        let marker =
+            exportIdentity(info.st_ino, size: off_t(data.count), owner: owner)
+            + Data(SHA256.hash(data: data))
+        let result = marker.withUnsafeBytes {
+            fsetxattr(descriptor, exportAttribute, $0.baseAddress, $0.count, 0, 0)
+        }
+        guard result == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
-    private func requireExportTarget(_ target: URL) throws {
+    private func requireExportTarget(_ target: URL, day: String) throws {
         guard try Self.fileType(target) != nil else { return }
-        guard try ownsExport(target) else {
+        guard try ownsExport(target, day: day) else {
             throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
         }
     }
@@ -252,14 +292,7 @@ public struct DigestFolder: Sendable {
             close(descriptor)
             _ = unlink(partial.path)
         }
-        if let owner {
-            let result = owner.withUnsafeBytes {
-                fsetxattr(descriptor, exportAttribute, $0.baseAddress, $0.count, 0, 0)
-            }
-            guard result == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-        }
+        if let owner { try markExport(descriptor, owner: owner, data: data) }
         try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).write(contentsOf: data)
         try beforePublish()
         if let owner {
@@ -276,18 +309,12 @@ public struct DigestFolder: Sendable {
     }
 
     private static func rewriteExport(_ target: URL, data: Data, owner: Data) throws {
-        let descriptor = open(target.path, O_WRONLY | O_NOFOLLOW | O_NONBLOCK)
+        let descriptor = open(target.path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         defer { close(descriptor) }
-        var info = stat()
-        var found = [UInt8](repeating: 0, count: owner.count)
-        guard fstat(descriptor, &info) == 0,
-            info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-            fgetxattr(descriptor, exportAttribute, &found, owner.count, 0, 0) == owner.count,
-            Data(found) == owner
-        else {
+        guard try matchesExport(descriptor, at: target, owner: owner) else {
             throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
         }
         guard fchmod(descriptor, 0o600) == 0 else {
@@ -295,7 +322,9 @@ public struct DigestFolder: Sendable {
         }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         try handle.truncate(atOffset: 0)
+        try handle.seek(toOffset: 0)
         try handle.write(contentsOf: data)
+        try markExport(descriptor, owner: owner, data: data)
     }
 }
 

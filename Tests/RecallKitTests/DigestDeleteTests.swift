@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RecallCore
 import RecallStorage
@@ -253,4 +254,63 @@ func deletingEitherSideOfMidnightInvalidatesBothDaysOfASpanningTranscript(
     #expect(report.records.moments == 1)
     let state = try DigestStateFile.read(in: fixture.folder)
     #expect(state.skipped == ["2026-12-10": .deleted, "2026-12-11": .deleted])
+}
+
+@Test(arguments: [true, false])
+func aPlainExportReassignedToAnotherDayIsPreserved(copy: Bool) throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let digests = fixture.digests
+    let first = "2026-12-07"
+    let second = "2026-12-08"
+    try digests.write("original", day: first)
+    let original = try #require(digests.plainURL(day: first))
+    let other = try #require(digests.plainURL(day: second))
+    if copy {
+        try FileManager.default.copyItem(at: original, to: other)
+    } else {
+        try FileManager.default.moveItem(at: original, to: other)
+    }
+    #expect(throws: CocoaError.self) { try digests.write("replacement", day: second) }
+    #expect(try digests.read(day: second) == nil)
+    let result = digests.delete(
+        overlapping: DigestFixture.date(second, hour: 0),
+        to: DigestFixture.date(second, hour: 1)
+    )
+    #expect(result.plain.isEmpty)
+    #expect(result.failures.first?.contains("Plain text may remain") == true)
+    #expect(try String(contentsOf: other, encoding: .utf8) == "original")
+}
+
+@Test(arguments: [true, false])
+func editedOrUnmarkedExportsSurviveReplacementAndWarnOnDelete(stripMetadata: Bool) throws {
+    let fixture = try DigestFixture(plainCopies: true)
+    defer { fixture.remove() }
+    let digests = fixture.digests
+    let day = "2026-12-08"
+    try digests.write("first", day: day)
+    try digests.write("draft", day: day)
+    let plain = try #require(digests.plainURL(day: day))
+    if stripMetadata {
+        #expect(removexattr(plain.path, "org.recall.digest-export", XATTR_NOFOLLOW) == 0)
+    } else {
+        let handle = try FileHandle(forWritingTo: plain)
+        try handle.write(contentsOf: Data("notes".utf8))
+        try handle.close()
+    }
+    #expect(throws: CocoaError.self) { try digests.write("replacement", day: day) }
+    #expect(try digests.read(day: day) == "draft")
+    let report = try fixture.deleter.delete(
+        from: DigestFixture.date(day, hour: 0),
+        to: DigestFixture.date(day, hour: 1),
+        now: DigestFixture.date(day, hour: 2)
+    )
+    #expect(report.digestsDeleted == [day])
+    #expect(report.plainDigestsDeleted.isEmpty)
+    #expect(
+        report.fileErrors.contains {
+            $0.contains(plain.path) && $0.contains("Plain text may remain")
+        }
+    )
+    #expect(try String(contentsOf: plain, encoding: .utf8) == (stripMetadata ? "draft" : "notes"))
 }
