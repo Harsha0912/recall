@@ -263,6 +263,7 @@ struct UpdateJournal {
         paused: Bool? = nil,
         stoppedAtLastCapture: Date? = nil,
         health: UpdateTransaction.Health? = nil,
+        launchFailure: UpdateTransaction.LaunchFailure? = nil,
         rollbackSafe: Bool = false
     ) throws -> Checkpoint {
         try locked { prior, save in
@@ -272,7 +273,8 @@ struct UpdateJournal {
             case .updated, .rolledBack, .needsAttention: return prior
             default: break
             }
-            guard paused == false || (paused == nil && assessment == nil),
+            guard launchFailure == nil || prior.sequence != nil,
+                paused == false || (paused == nil && assessment == nil),
                 check.installed == transaction.previous.build,
                 check.candidate == transaction.candidate,
                 check.decision(at: observation.time, trigger: .manual) == .eligible
@@ -287,6 +289,7 @@ struct UpdateJournal {
                 observation,
                 stoppedAtLastCapture: stoppedAtLastCapture,
                 health: health,
+                launchFailure: launchFailure,
                 rollbackSafe: rollbackSafe,
                 forwardAuthorized: prior.sequence?.authorizesForwardProgress(at: observation.time)
                     ?? true

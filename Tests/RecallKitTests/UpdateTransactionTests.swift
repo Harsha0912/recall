@@ -201,6 +201,59 @@ struct UpdateTransactionTests {
         #expect(transaction.step == .needsAttention)
     }
 
+    @Test func rejectedSpawnRequiresVerifiedStoppedCandidateAndSafeRecovery() throws {
+        var pending = try begin()
+        pending.advance(observed(1, installed: old, alternate: new), stoppedAtLastCapture: now)
+        pending.advance(observed(2))
+        try #require(pending.step == .launch)
+
+        for status in [
+            observed(3, running: .unknown), observed(3, running: updated),
+            observed(3, installed: nil), observed(3, alternate: nil),
+            observed(3, installed: old, alternate: new), observed(3, schema: 2),
+            observed(3, safety: .call), observed(1),
+        ] {
+            var rejected = pending
+            rejected.advance(status, launchFailure: .notStarted, rollbackSafe: true)
+            #expect(rejected.step == .needsAttention)
+        }
+        var contradictory = pending
+        contradictory.advance(
+            observed(3),
+            health: proof(),
+            launchFailure: .notStarted,
+            rollbackSafe: true
+        )
+        #expect(contradictory.step == .needsAttention)
+        var unsafe = pending
+        unsafe.advance(observed(3), launchFailure: .notStarted)
+        #expect(unsafe.step == .needsAttention)
+        var late = try launched()
+        late.advance(observed(5), launchFailure: .notStarted, rollbackSafe: true)
+        #expect(late.step == .needsAttention)
+
+        pending.advance(observed(3), launchFailure: .notStarted, rollbackSafe: true)
+        try #require(pending.step == .restore)
+        pending.advance(observed(4, installed: old, alternate: new))
+        try #require(pending.step == .relaunch)
+        let id = UUID()
+        let recovered = Transaction.Runtime.running(build: old, launchID: id)
+        pending.advance(observed(5, installed: old, alternate: new, running: recovered))
+        try #require(pending.step == .verifyRecovery)
+        pending.advance(
+            observed(7, installed: old, alternate: new, running: recovered),
+            health: proof(id: id, capture: 6)
+        )
+        guard case .rolledBack(let change) = pending.step else {
+            Issue.record("The original build did not recover")
+            return
+        }
+        #expect(change.previous == segment)
+        #expect(change.candidate == new)
+        #expect(change.next.build == old)
+        #expect(change.captureGap == 6)
+    }
+
     @Test func buildMetadataHasABoundedUTF8SizeBeforeAnyStop() {
         let oversized = String(repeating: "é", count: 257)
         for candidate in [
