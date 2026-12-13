@@ -3,6 +3,7 @@ import Foundation
 public enum StorageError: Error, Equatable {
     case wrongKey
     case badKeyLength(Int)
+    case keyNotAccepted(code: Int32)
     case notSQLCipher
     case unknownSchemaVersion(Int)
     case sqlite(code: Int32, message: String)
@@ -21,8 +22,15 @@ extension StorageError: CustomStringConvertible {
         switch self {
         case .wrongKey:
             return "The key in the Keychain does not open this database."
+        case .badKeyLength(0):
+            return "The database key is empty, so Recall did not try to open the database."
         case .badKeyLength(let count):
             return "The database key is \(count) bytes long instead of 32."
+        case .keyNotAccepted(let code):
+            return """
+                SQLCipher did not accept the 32-byte database key (SQLite error \(code)). \
+                The key had the right length, so the failure is inside SQLCipher.
+                """
         case .notSQLCipher:
             return "Recall was built against plain SQLite, which cannot encrypt. Rebuild it."
         case .unknownSchemaVersion(let version):

@@ -2536,3 +2536,11 @@ Costs:
 - A crash after `VACUUM` and before the row is written means one more `VACUUM` on the next launch.
 - If another program is reading the database during the checkpoint, the result says busy and the app logs `checkpointBusy: true`. The row is still written; the old pages stay in the WAL and in the file's old tail until a later checkpoint, which SQLite runs on its own as writes continue.
 - The app only tries once per launch, so a database reopened in the same launch (for example after Retry) waits for the next launch.
+
+## 2026-12-13: Reject a wrong-length key before opening, and name SQLCipher key failures
+
+Issue #89 saw one test fail with SQLCipher's "PRAGMA key requires a key of one or more characters". That text is SQLCipher's catch-all for any non-OK result from `sqlite3_key_v2` (see `pragma.c` in SQLCipher), not proof of an empty key: `Database` already refused any key that was not 32 bytes before running `PRAGMA key`, both on main and at the failing commit, so Recall always sends 64 hex digits. The test keys come from a fresh `InMemoryKeyStore` per test and a per-test UUID temp folder, so no shared key state was found that parallel tests could race on. The real cause is not known.
+
+Two small changes make the next failure easier to read:
+- `Database.init` checks the key length before `sqlite3_open_v2`, so an empty or short key never reaches SQLCipher at all and no file is created. `StorageError.badKeyLength(0)` now says the key is empty.
+- A failure of `PRAGMA key` itself is thrown as `StorageError.keyNotAccepted(code:)`, whose message says the key had the right length and the failure is inside SQLCipher, instead of SQLCipher's misleading text. The cost: the SQLite message text is dropped; the code is kept.
