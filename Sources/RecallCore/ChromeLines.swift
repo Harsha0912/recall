@@ -20,13 +20,13 @@ public enum ChromeLines {
     }
 
     public static func strip(_ text: String, chrome: Set<String>) -> String {
-        text.split(whereSeparator: \.isNewline)
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .filter { !chrome.contains($0.trimmingCharacters(in: .whitespaces)) }
             .joined(separator: "\n")
     }
 
     static func shortLines(_ text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline)
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && $0.count < maxLength }
     }
