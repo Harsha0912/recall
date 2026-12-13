@@ -19,10 +19,14 @@ private func errorValue(_ error: AXError) -> AnyObject {
 @Test func aRoleCountsAsSecureWhenEitherReadFailsOrSaysSecure() {
     let secure = AttributeRead.value(AccessibilityRole.secureTextField)
     let field = AttributeRead.value(AccessibilityRole.textField)
-    #expect(AXElementNode.judgeRole(field) { .missing } == (AccessibilityRole.textField, false))
+    let plain = AXElementNode.judgeRole(field) { .missing }
+    #expect(plain.role == AccessibilityRole.textField)
+    #expect(!plain.isSecure)
     #expect(AXElementNode.judgeRole(field) { .failed }.isSecure)
     #expect(AXElementNode.judgeRole(field) { secure }.isSecure)
     #expect(AXElementNode.judgeRole(secure) { .missing }.isSecure)
-    #expect(AXElementNode.judgeRole(.failed) { .missing } == (nil, true))
-    #expect(AXElementNode.judgeRole(.missing) { .missing } == (nil, false))
+    let failed = AXElementNode.judgeRole(.failed) { .missing }
+    #expect(failed.role == nil)
+    #expect(failed.isSecure)
+    #expect(!AXElementNode.judgeRole(.missing) { .missing }.isSecure)
 }

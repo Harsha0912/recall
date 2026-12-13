@@ -52,9 +52,8 @@ struct AXElementNode: AccessibilityNode {
         // swift-format-ignore: NeverForceUnwrap
         let value = item as! AXValue
         var error = AXError.success
-        guard AXValueGetType(value) == .axError, AXValueGetValue(value, .axError, &error) else {
-            return .missing
-        }
+        guard AXValueGetType(value) == .axError else { return .missing }
+        guard AXValueGetValue(value, .axError, &error) else { return .failed }
         return AttributeRead(error: error)
     }
 
