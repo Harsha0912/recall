@@ -73,10 +73,12 @@ private struct Journey {
     }
 
     func offload() async throws -> ArchiveReport {
+        let copy = try driveCopy()
         let drive = ScriptedDrive([
             (200, nil, #"{"files":[]}"#),
             (200, "https://www.googleapis.com/upload/drive/v3/files?upload_id=1", ""),
-            (200, nil, try driveCopy()),
+            (200, nil, copy),
+            (200, nil, #"{"files":[\#(copy)]}"#),
         ])
         let archiver = MediaArchiver(
             drive: DriveClient(transport: drive, accessToken: { "t" }),
