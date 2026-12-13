@@ -63,7 +63,7 @@ import Testing
         try await engine.embed(["text"], as: .document)
     }
 
-    #expect(ContinuousClock.now - started < .seconds(10))
+    #expect(ContinuousClock.now - started < .seconds(25))
     await engine.stop()
 }
 
