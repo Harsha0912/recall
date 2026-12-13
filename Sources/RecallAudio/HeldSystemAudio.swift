@@ -1,26 +1,27 @@
 import Foundation
 
 struct DropStretch: Equatable, Sendable {
-    var range: ClosedRange<Date>
+    var from: ContinuousClock.Instant?
+    var until: ContinuousClock.Instant?
     var reason: AudioDrop
 }
 
 struct HeldSystemAudio: Sendable {
-    static let longestHold: TimeInterval = 10
-    static let filterSettleTime: TimeInterval = 2
+    static let longestHold: Duration = .seconds(10)
+    static let filterSettleTime: Duration = .seconds(2)
     private static let rate = Double(AudioChunk.transcriptionSampleRate)
-    private static let mostSamples = Int(longestHold * rate)
+    private static let mostSamples = Int(longestHold / .seconds(1) * rate)
 
     private var pieces: [AudioSamples] = []
     private var heldSamples = 0
-    private var keptFrom: Date
+    private var keptFrom: ContinuousClock.Instant?
 
-    init(keptFrom: Date) {
+    init(keptFrom: ContinuousClock.Instant? = nil) {
         self.keptFrom = keptFrom
     }
 
-    var oldest: Date? {
-        pieces.map(\.startedAt).min()
+    var oldest: ContinuousClock.Instant? {
+        pieces.map(\.heardAt).min()
     }
 
     var heldSeconds: TimeInterval {
@@ -29,7 +30,7 @@ struct HeldSystemAudio: Sendable {
 
     mutating func hold(_ piece: AudioSamples) -> [AudioDrop: TimeInterval] {
         guard !piece.samples.isEmpty else { return [:] }
-        guard piece.startedAt >= keptFrom else { return [.settling: piece.seconds] }
+        guard let keptFrom, piece.heardAt >= keptFrom else { return [.settling: piece.seconds] }
         pieces.append(piece)
         heldSamples += piece.samples.count
         var trimmed: TimeInterval = 0
@@ -42,12 +43,12 @@ struct HeldSystemAudio: Sendable {
     }
 
     mutating func release(
-        surveyedAt: Date,
-        suspectFrom: Date? = nil,
+        surveyedAt: ContinuousClock.Instant,
+        suspectFrom: ContinuousClock.Instant? = nil,
         dropping silenced: [DropStretch] = []
     ) -> (released: [AudioSamples], dropped: [AudioDrop: TimeInterval]) {
         let cleared = min(surveyedAt, suspectFrom ?? surveyedAt)
-        let count = pieces.prefix { $0.endedAt <= cleared }.count
+        let count = pieces.prefix { $0.heardUntil <= cleared }.count
         var dropped: [AudioDrop: TimeInterval] = [:]
         var released: [AudioSamples] = []
         for piece in pieces.prefix(count) {
@@ -58,7 +59,7 @@ struct HeldSystemAudio: Sendable {
             }
         }
         pieces.removeFirst(count)
-        let suspect = pieces.prefix { $0.endedAt <= surveyedAt }
+        let suspect = pieces.prefix { $0.heardUntil <= surveyedAt }
         let suspectSeconds = suspect.reduce(0) { $0 + $1.seconds }
         if suspectSeconds > 0 { dropped[.windowEvent, default: 0] += suspectSeconds }
         pieces.removeFirst(suspect.count)
@@ -66,11 +67,11 @@ struct HeldSystemAudio: Sendable {
         return (released, dropped)
     }
 
-    mutating func drop(capturedBefore date: Date) -> TimeInterval {
-        let gone = pieces.filter { $0.startedAt < date }.reduce(0) { $0 + $1.seconds }
-        pieces.removeAll { $0.startedAt < date }
+    mutating func drop(heardBefore instant: ContinuousClock.Instant) -> TimeInterval {
+        let gone = pieces.filter { $0.heardAt < instant }.reduce(0) { $0 + $1.seconds }
+        pieces.removeAll { $0.heardAt < instant }
         heldSamples = pieces.reduce(0) { $0 + $1.samples.count }
-        keptFrom = max(keptFrom, date)
+        keptFrom = keptFrom.map { max($0, instant) }
         return gone
     }
 
@@ -99,15 +100,22 @@ extension AudioSamples {
         Double(samples.count) / Double(AudioChunk.transcriptionSampleRate)
     }
 
-    var endedAt: Date {
-        startedAt.addingTimeInterval(seconds)
+    var length: Duration {
+        .nanoseconds(
+            Int64(samples.count) * 1_000_000_000 / Int64(AudioChunk.transcriptionSampleRate)
+        )
     }
 
-    func overlaps(_ ranges: [ClosedRange<Date>]) -> Bool {
-        ranges.contains { $0.lowerBound < endedAt && startedAt <= $0.upperBound }
+    var heardUntil: ContinuousClock.Instant {
+        heardAt + length
+    }
+
+    func overlaps(_ stretch: DropStretch) -> Bool {
+        (stretch.from.map { $0 < heardUntil } ?? true)
+            && (stretch.until.map { heardAt <= $0 } ?? true)
     }
 
     func firstOverlap(_ stretches: [DropStretch]) -> AudioDrop? {
-        stretches.first { overlaps([$0.range]) }?.reason
+        stretches.first { overlaps($0) }?.reason
     }
 }

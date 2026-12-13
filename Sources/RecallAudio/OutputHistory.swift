@@ -1,12 +1,12 @@
 import Foundation
 
 struct OutputHistory: Sendable {
-    static let leadMargin: TimeInterval = 0.25
+    static let leadMargin: Duration = .milliseconds(250)
 
     struct Interval: Equatable, Sendable {
-        var on: Date
-        var off: Date?
-        var settled: Date?
+        var on: ContinuousClock.Instant?
+        var off: ContinuousClock.Instant?
+        var settled: ContinuousClock.Instant?
         var reason: AudioDrop
     }
 
@@ -16,8 +16,8 @@ struct OutputHistory: Sendable {
     private var live: Set<AudioProcess.Key> = []
     private var intervals: [AudioProcess.Key: [Interval]] = [:]
     private var unattributed: [Interval] = []
-    private var seenOff: [AudioProcess.Key: Date] = [:]
-    private var lastRead: Date?
+    private var seenOff: [AudioProcess.Key: ContinuousClock.Instant] = [:]
+    private var lastRead: ContinuousClock.Instant?
 
     init(watching: Bool = false) {
         self.watching = watching
@@ -27,8 +27,8 @@ struct OutputHistory: Sendable {
 
     mutating func record(
         _ processes: [AudioProcess]?,
-        startedAt start: Date,
-        finishedAt end: Date,
+        startedAt start: ContinuousClock.Instant,
+        finishedAt end: ContinuousClock.Instant,
         event: AudioOutputEvent?
     ) {
         guard watching else {
@@ -39,7 +39,7 @@ struct OutputHistory: Sendable {
         guard let processes else {
             readable = false
             if event != nil {
-                unattributed.append(Interval(on: .distantPast, off: end, reason: .readFailed))
+                unattributed.append(Interval(on: nil, off: end, reason: .readFailed))
             }
             return
         }
@@ -55,15 +55,15 @@ struct OutputHistory: Sendable {
             seenOff[gone] = nil
         }
         if previous != nil || event == .list {
-            noteListChange(seen: seen, since: previous ?? .distantPast, until: end, event: event)
+            noteListChange(seen: seen, since: previous, until: end, event: event)
         }
         live = seen
     }
 
     private mutating func noteListChange(
         seen: Set<AudioProcess.Key>,
-        since: Date,
-        until end: Date,
+        since: ContinuousClock.Instant?,
+        until end: ContinuousClock.Instant,
         event: AudioOutputEvent?
     ) {
         let changed = seen.symmetricDifference(live)
@@ -79,13 +79,13 @@ struct OutputHistory: Sendable {
 
     private mutating func note(
         _ process: AudioProcess,
-        startedAt start: Date,
-        finishedAt end: Date,
-        previous: Date?,
+        startedAt start: ContinuousClock.Instant,
+        finishedAt end: ContinuousClock.Instant,
+        previous: ContinuousClock.Instant?,
         event: AudioOutputEvent?
     ) {
         let key = process.key
-        let since = event == nil ? .distantPast : (seenOff[key] ?? previous ?? .distantPast)
+        let since = event == nil ? nil : (seenOff[key] ?? previous)
         let open = isOpen(key)
         if process.isRunningOutput {
             if !open {
@@ -97,13 +97,16 @@ struct OutputHistory: Sendable {
             close(key, at: end)
         } else if event == .output(objectID: process.objectID) {
             intervals[key, default: []].append(
-                Interval(on: .distantPast, off: end, reason: .pulse)
+                Interval(on: nil, off: end, reason: .pulse)
             )
         }
         seenOff[key] = start
     }
 
-    mutating func settle(surveyStartedAt start: Date, finishedAt end: Date) {
+    mutating func settle(
+        surveyStartedAt start: ContinuousClock.Instant,
+        finishedAt end: ContinuousClock.Instant
+    ) {
         for (key, list) in intervals {
             intervals[key] = Self.settled(list, surveyStartedAt: start, finishedAt: end)
         }
@@ -112,8 +115,8 @@ struct OutputHistory: Sendable {
 
     private static func settled(
         _ list: [Interval],
-        surveyStartedAt start: Date,
-        finishedAt end: Date
+        surveyStartedAt start: ContinuousClock.Instant,
+        finishedAt end: ContinuousClock.Instant
     ) -> [Interval] {
         list.map { interval in
             var interval = interval
@@ -124,7 +127,7 @@ struct OutputHistory: Sendable {
         }
     }
 
-    mutating func forget(settledBefore date: Date) {
+    mutating func forget(settledBefore date: ContinuousClock.Instant) {
         let keeps = { (interval: Interval) -> Bool in
             guard let settled = interval.settled else { return true }
             return settled >= date
@@ -165,11 +168,9 @@ struct OutputHistory: Sendable {
     func ranges(for app: PlaybackSilence) -> [DropStretch] {
         let owned = objects(of: app).flatMap { intervals[$0] ?? [] }
         return (owned + unattributed).map { interval in
-            let start =
-                interval.on == .distantPast
-                ? Date.distantPast : interval.on.addingTimeInterval(-Self.leadMargin)
-            return DropStretch(
-                range: start...(interval.settled ?? .distantFuture),
+            DropStretch(
+                from: interval.on.map { $0 - Self.leadMargin },
+                until: interval.settled,
                 reason: interval.reason
             )
         }
@@ -183,7 +184,7 @@ struct OutputHistory: Sendable {
         intervals[key]?.last.map { $0.off == nil } ?? false
     }
 
-    private mutating func close(_ key: AudioProcess.Key, at now: Date) {
+    private mutating func close(_ key: AudioProcess.Key, at now: ContinuousClock.Instant) {
         guard var list = intervals[key], !list.isEmpty else { return }
         list[list.count - 1].off = now
         intervals[key] = list

@@ -123,7 +123,7 @@ struct MCPTools: Sendable {
         tool(
             "get_transcript",
             "What was said, in time order, with speaker labels. Defaults to the last hour. "
-                + "A page holds about 4,000 characters of speech; when hasMore is true, "
+                + "A page holds about 6 KB of entries; when hasMore is true, "
                 + "pass nextSince as since to read on. For the latest talk, use a short since "
                 + "such as 15m.",
             properties: [
@@ -163,6 +163,10 @@ struct MCPTools: Sendable {
                 "since": time("Start time. Defaults to 2 hours before until."),
                 "until": time("End time. Defaults to now."),
                 "limit": count("At most this many windows (default 20, at most 100)."),
+                "cwd": text(
+                    "Your working directory. Only windows whose title or web address "
+                        + "contains its folder name, such as a project's repo or docs."
+                ),
             ]
         ),
         tool(

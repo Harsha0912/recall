@@ -70,6 +70,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
+    func present(in window: NSWindow) {
+        guard let view = window.contentView, window.isKeyWindow else { return }
+        menu.popUp(
+            positioning: nil,
+            at: NSPoint(x: 16, y: view.isFlipped ? view.bounds.height - 38 : 38),
+            in: view
+        )
+    }
+
+    func cancelMenu() {
+        menu.cancelTracking()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         actions = []

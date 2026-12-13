@@ -23,6 +23,7 @@ struct MenuState: Equatable {
     var control = RecordingState()
     var pausedUntil: Date?
     var isAway = false
+    var isAsleep = false
     var lastTick: TickResult?
     var openFailure: String?
     var isDatabaseOpen = false
@@ -31,6 +32,7 @@ struct MenuState: Equatable {
     var today: TodaySummary?
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?
+    var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
     var contextHotKey: HotKeyCombo?
     var isServerEnabled = false
@@ -38,6 +40,29 @@ struct MenuState: Equatable {
     var recordsPrivateWindows: Bool?
     var digestFailed = false
     var claudeLine: String?
+
+    var systemAudioWarning: String? {
+        guard control.recordsSystemAudio, phase == .recording || phase == .needsPermission,
+            let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") })
+        else { return nil }
+        let system =
+            audio.hasPrefix("Audio: system ")
+            ? String(audio.dropFirst("Audio: system ".count))
+            : audio.components(separatedBy: ", system ").dropFirst().first ?? ""
+        if audio.hasPrefix("Audio: failed to start") || audio.hasPrefix("Audio: stop still running")
+            || system.hasPrefix("off") || system.hasPrefix("needs ")
+            || system.hasPrefix("waiting to retry") || system.hasPrefix("saving nothing")
+            || system.contains(", last save failed:")
+        {
+            return "System audio needs attention. Check Audio in the Recall menu."
+        }
+        if system.hasPrefix("recording (silenced:")
+            || sourceLines.contains(where: { $0.hasPrefix("  Recent window privacy check.") })
+        {
+            return "System audio may be limited. Check Audio in the Recall menu."
+        }
+        return nil
+    }
 
     var phase: Phase {
         if let openFailure {

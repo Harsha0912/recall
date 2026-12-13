@@ -7,6 +7,14 @@ extension MomentStore {
         var moment: Moment
     }
 
+    package func rowID(for id: UUID) throws -> Int64? {
+        try database.locked {
+            let statement = try database.prepare("SELECT rowid FROM moments WHERE id = ?")
+            try statement.bind(id.uuidString, at: 1)
+            return try statement.step() ? statement.int64(at: 0) : nil
+        }
+    }
+
     func storedRow(id: UUID) throws -> StoredRow? {
         let statement = try database.prepare(
             "SELECT \(Self.columns), m.rowid FROM moments AS m WHERE m.id = ?"

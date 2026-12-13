@@ -16,6 +16,7 @@ extension AppDelegate {
             pipeline: pipeline,
             interval: context.config.captureInterval,
             isAway: isAway,
+            secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
             onReport: { [weak self] report in
                 Task { @MainActor in self?.handle(report) }
             }
@@ -34,6 +35,7 @@ extension AppDelegate {
             isReady: { meaning.folder.isDownloaded(meaning.model) },
             unavailableReason: { meaning.unavailableReason }
         )
+        panelSearch = PanelSearch(context: context, search: search)
         let unwrapped: [any CaptureSource] = [
             LocalServer(context: context, control: controller.control, searcher: search),
             AwayStoppingSource(
@@ -52,6 +54,7 @@ extension AppDelegate {
 
     private func buffersDiscarded(at request: Date) {
         logger.log("delete request: dropped buffered audio, video and screen text state")
+        searchPanel.dismiss()
         statusWriter.buffersDiscardedAt = request
         statusWriter.write(controller.state)
         refreshSourceLines()

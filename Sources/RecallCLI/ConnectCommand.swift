@@ -29,24 +29,17 @@ struct ConnectCommand: ParsableCommand {
         }
         print("Running: \(setup.command)")
         fflush(stdout)
-        let process = Process()
-        process.executableURL = claude
-        process.arguments = setup.arguments
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            print("`claude mcp add` failed. If Recall is already added, run")
-            print("`claude mcp remove --scope user recall` and then `recall connect` again.")
-            throw ExitCode(process.terminationStatus)
+        let status = try setup.connect(using: claude)
+        guard status == 0 else {
+            print("`claude mcp add` failed. Its message above says why.")
+            throw ExitCode(status)
         }
         print("Done. Start a new Claude Code session and ask it what you worked on today.")
         print("Then `recall status --claude` shows whether it asked Recall.")
     }
 
     static func findClaude(path: String?) -> URL? {
-        (path ?? "").split(separator: ":")
-            .map { URL(fileURLWithPath: String($0)).appendingPathComponent("claude") }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        ClaudeSetup.findClaude(in: (path ?? "").split(separator: ":").map(String.init))
     }
 
     static func recall(beside executable: URL?) -> URL? {

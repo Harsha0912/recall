@@ -4,14 +4,15 @@ import RecallStorage
 
 public struct RecordEntry: Codable, Equatable, Sendable {
     public static let maxTextLength = 2_000
-    public static let pageTextBudget = 4_000
+    public static let pageByteBudget = 6_000
 
     static func pageCount(of all: [RecordEntry], limit: Int) -> Int {
         let end = min(limit, all.count)
+        let encoder = ServerJSON.encoder
         var used = 0
         for (index, entry) in all.prefix(end).enumerated() {
-            used += entry.text.count
-            if used > pageTextBudget, index > 0 {
+            used += (try? encoder.encode(entry).count) ?? entry.text.utf8.count
+            if used > pageByteBudget, index > 0 {
                 return endOfSecond(all, from: index, before: end)
             }
         }

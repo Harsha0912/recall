@@ -6,6 +6,7 @@ import ScreenCaptureKit
 
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
+    public static let restingSurveyGap: Duration = .seconds(60)
 
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
@@ -17,6 +18,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var refresher: CoalescingRefresh?
     private var flow: FrameFlow?
     private var receivedAtLastSurvey = 0
+    private var streamsResting = false
+    private var lastSurveyAt = ContinuousClock.now
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
 
@@ -85,6 +88,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await stream.stop()
         }
         streams = []
+        streamsResting = false
         windowEvents.stop()
         await flow?.stopped()
         records.forget()
@@ -94,6 +98,29 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     func refresh() async {
         await refresher?.request()
+    }
+
+    private func periodicRefresh(resting: Bool) async {
+        await restStreams(resting)
+        guard let flow else { return }
+        let due = Self.surveyDue(
+            resting: resting,
+            heldFrames: flow.held.count,
+            sinceLast: ContinuousClock.now - lastSurveyAt
+        )
+        if due { await refresh() }
+    }
+
+    static func surveyDue(resting: Bool, heldFrames: Int, sinceLast: Duration) -> Bool {
+        !resting || heldFrames > 0 || sinceLast >= restingSurveyGap
+    }
+
+    private func restStreams(_ resting: Bool) async {
+        guard resting != streamsResting else { return }
+        streamsResting = resting
+        for stream in streams {
+            await stream.rest(resting)
+        }
     }
 
     private func gated(flow: FrameFlow, displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
@@ -114,9 +141,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private func refreshOnce() async {
         guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
         let startedAt = ContinuousClock.now
+        lastSurveyAt = startedAt
         let watch = flow.ledger.surveys
         let received = flow.ledger.snapshot.received
-        watch.begin(afterWaiting: received - receivedAtLastSurvey >= 2)
+        watch.begin(afterWaiting: !streamsResting && received - receivedAtLastSurvey >= 2)
         receivedAtLastSurvey = received
         defer { watch.finish() }
         guard let (content, plan) = try? await survey(watch: watch), !streams.isEmpty,
@@ -193,7 +221,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.refreshInterval)
-                await self?.refresh()
+                await self?.periodicRefresh(resting: UserInput.isResting())
             }
         }
     }

@@ -78,7 +78,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(!lines.contains("42 moments saved"))
 }
 
-@Test func theMenuOpensTheSearchPage() {
+@Test func theMenuOpensNativeSearch() {
     var state = MenuState()
     state.isDatabaseOpen = true
     state.searchHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+F")
@@ -100,7 +100,27 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(copy?.shortcut?.symbols == "⌃⌥⌘K")
 }
 
-@Test func withoutAnOpenDatabaseTheSearchItemIsOff() {
+@Test func searchIsAvailableDuringStartupUnlessLockedOrAsleep() {
+    func searchEnabled(_ state: MenuState) -> Bool? {
+        buttons(MenuModel.entries(for: state)).first { $0.action == .openSearchPage }?.isEnabled
+    }
+
+    var state = MenuState()
+    #expect(searchEnabled(state) == true)
+    state.control.paused = true
+    #expect(searchEnabled(state) == true)
+    state.isAway = true
+    #expect(searchEnabled(state) == false)
+    state.isAway = false
+    state.isAsleep = true
+    #expect(searchEnabled(state) == false)
+    state.isDatabaseOpen = true
+    #expect(searchEnabled(state) == false)
+    state.isAsleep = false
+    #expect(searchEnabled(state) == true)
+}
+
+@Test func whenTheDatabaseFailsToOpenTheSearchItemIsOff() {
     var state = MenuState()
     state.openFailure = "recall.db was deleted or replaced while Recall was running"
     let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
@@ -229,7 +249,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         setup.command
-            == "claude mcp add --scope user recall -- "
+            == "claude mcp remove --scope user recall 2>/dev/null; "
+            + "claude mcp add --scope user recall -- "
             + "'/Users/a b/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
 }
@@ -241,7 +262,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         setup.command
-            == "claude mcp add --scope user recall "
+            == "claude mcp remove --scope user recall 2>/dev/null; "
+            + "claude mcp add --scope user recall "
             + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
             + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
@@ -265,4 +287,16 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     state.digestFailed = true
 
     #expect(infoLines(MenuModel.entries(for: state)).contains(MenuModel.digestFailedLine))
+}
+
+@Test func aSearchShortcutConflictLeavesTheMenuAvailableWithRecoveryAdvice() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.searchShortcutIssue = "Shortcut unavailable"
+    let entries = MenuModel.entries(for: state)
+    #expect(infoLines(entries).contains("Shortcut unavailable"))
+    let search = buttons(entries).first { $0.action == .openSearchPage }
+    #expect(search?.isEnabled == true)
+    #expect(search?.shortcut == nil)
+    #expect(!state.isServerEnabled)
 }

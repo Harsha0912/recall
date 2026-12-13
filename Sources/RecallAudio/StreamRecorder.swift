@@ -14,7 +14,9 @@ actor StreamRecorder {
     private let saver: AudioSegmentSaver
     private let timing: RetryTiming
     private let speechCheck: (any SpeechCheck)?
+    private let previews: PreviewAudioGate
     private let isAway: @Sendable () -> Bool
+    private let now: @Sendable () -> ContinuousClock.Instant
     private var chunker: AudioChunker
     private var queue: ChunkQueue?
 
@@ -29,8 +31,8 @@ actor StreamRecorder {
     private var discardOnStop = false
     private var busy = false
     private var session = 0
-    private var runningSince = Date.distantPast
-    private var discardedUntil = Date.distantPast
+    private var runningSince: ContinuousClock.Instant?
+    private var discardedUntil: ContinuousClock.Instant?
     private var failuresInARow = 0
     private var samplesIn: AsyncStream<AudioSamples>.Continuation?
     private var drainTask: Task<Void, Never>?
@@ -42,7 +44,9 @@ actor StreamRecorder {
         chunker: AudioChunker,
         timing: RetryTiming,
         speechCheck: (any SpeechCheck)? = nil,
-        isAway: @escaping @Sendable () -> Bool
+        previews: PreviewAudioGate = .shared,
+        isAway: @escaping @Sendable () -> Bool,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.stream = chunker.stream
         self.input = input
@@ -50,7 +54,9 @@ actor StreamRecorder {
         self.chunker = chunker
         self.timing = timing
         self.speechCheck = chunker.rules.gatesOnSpeech ? speechCheck : nil
+        self.previews = previews
         self.isAway = isAway
+        self.now = now
     }
 
     func turnOn(sendingTo queue: ChunkQueue) async {
@@ -82,7 +88,7 @@ actor StreamRecorder {
         discards += 1
         chunker.discard()
         input.discardHeld()
-        discardedUntil = Date()
+        discardedUntil = now()
     }
 
     func statusDetails() -> [String] {
@@ -124,11 +130,12 @@ actor StreamRecorder {
         stopDuringStart = nil
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
+        let previews = self.previews
         let isAway = self.isAway
         do {
             try await input.start(
                 onSamples: { piece in
-                    guard !isAway() else { return }
+                    guard !isAway(), !previews.excludes(piece) else { return }
                     continuation.yield(piece)
                 },
                 onStop: { [weak self] reason in
@@ -149,7 +156,7 @@ actor StreamRecorder {
         }
         running = true
         discardOnStop = false
-        runningSince = Date()
+        runningSince = now()
         samplesIn = continuation
         phase = .recording
         drainTask = Task { await self.drain(pieces, session: current) }
@@ -201,8 +208,8 @@ actor StreamRecorder {
 
     private func scheduleRetry(after delay: TimeInterval) {
         retryTask?.cancel()
-        retryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+        retryTask = Task { [weak self, wait = timing.wait] in
+            await wait(delay)
             guard !Task.isCancelled else { return }
             await self?.tryStart()
         }
@@ -211,12 +218,12 @@ actor StreamRecorder {
     private func drain(_ pieces: AsyncStream<AudioSamples>, session drained: Int) async {
         for await piece in pieces {
             guard drained == session else { return }
-            guard piece.startedAt >= discardedUntil else { continue }
+            guard discardedUntil.map({ piece.heardAt >= $0 }) ?? true else { continue }
             guard !discardOnStop else {
                 chunker.discard()
                 continue
             }
-            if failuresInARow > 0, Date().timeIntervalSince(runningSince) > 30 {
+            if failuresInARow > 0, let runningSince, now() - runningSince > .seconds(30) {
                 failuresInARow = 0
             }
             for chunk in chunker.append(piece.samples, startingAt: piece.startedAt) {

@@ -289,6 +289,19 @@ func badControlBodiesAre400s(body: String) async throws {
     #expect(windows.allSatisfy { $0["text"] == nil })
 }
 
+@Test func recentActivityForAFolderKeepsWindowsNamingIt() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let (_, byURL) = try await test.get("/v1/activity?cwd=/Users/sam/Code/Example")
+    let (_, byTitle) = try await test.get("/v1/activity?cwd=/Users/sam/groceries/")
+
+    let urlWindows = try #require(byURL?["windows"] as? [[String: Any]])
+    let titleWindows = try #require(byTitle?["windows"] as? [[String: Any]])
+    #expect(urlWindows.compactMap { $0["windowTitle"] as? String } == ["Budget sheet"])
+    #expect(titleWindows.compactMap { $0["windowTitle"] as? String } == ["Groceries"])
+}
+
 @Test func recentActivityIncludesAWindowThatGrewIntoTheRange() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

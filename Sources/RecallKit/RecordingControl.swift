@@ -60,8 +60,12 @@ public struct RecordingControl: Sendable {
             queue: DispatchQueue(label: "io.github.harsha0912.recall.control")
         )
         var last = currentOrPaused()
+        var lastStamp = fileStamp()
         timer.schedule(deadline: .now() + interval, repeating: interval)
         timer.setEventHandler {
+            let stamp = fileStamp()
+            guard stamp != lastStamp else { return }
+            lastStamp = stamp
             let now = currentOrPaused()
             if now != last {
                 last = now
@@ -70,6 +74,13 @@ public struct RecordingControl: Sendable {
         }
         timer.resume()
         return RecordingObservation(timer: timer)
+    }
+
+    func fileStamp() -> String {
+        var info = stat()
+        guard stat(fileURL.path, &info) == 0 else { return "missing" }
+        let changed = info.st_mtimespec
+        return "\(changed.tv_sec).\(changed.tv_nsec) \(info.st_ino) \(info.st_size)"
     }
 }
 

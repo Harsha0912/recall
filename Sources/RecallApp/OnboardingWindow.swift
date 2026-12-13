@@ -37,6 +37,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return true
     }
 
+    func bringForwardIfVisible() -> Bool {
+        guard let window, window.isVisible else { return false }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
     func show() {
         if let window {
             window.makeKeyAndOrderFront(nil)
@@ -44,9 +51,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             return
         }
         let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
+        let setup = ClaudeSetup.forThisApp(dataDirectory: dataDirectory)
         let view = OnboardingView(
             model: model,
-            claudeCommand: ClaudeSetup.forThisApp(dataDirectory: dataDirectory).command,
+            claudeCommand: setup.command,
+            runConnect: { await Task.detached { setup.connectFromApp() }.value },
             onSkip: { [weak self] in self?.finish(startRecording: false) },
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )
@@ -87,8 +96,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             shortcut: searchShortcut()?.symbols,
             latestSeen: latestSeen,
             onSearch: { [weak self, weak window] in
-                self?.onOpenSearch()
                 window?.performClose(nil)
+                DispatchQueue.main.async { [weak self] in self?.onOpenSearch() }
             },
             onDone: { [weak window] in window?.performClose(nil) }
         )

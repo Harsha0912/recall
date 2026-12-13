@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 import Testing
 
 @testable import RecallServer
@@ -19,29 +20,32 @@ private func fullScreens(_ count: Int) -> [RecordEntry] {
     }
 }
 
-@Test func aTimelinePageStopsAtTheTextBudgetAndPointsToTheRest() {
+private func bytes(_ entries: [RecordEntry]) throws -> Int {
+    try entries.reduce(0) { $0 + (try ServerJSON.encoder.encode($1).count) }
+}
+
+@Test func aTimelinePageStopsAtTheByteBudgetAndPointsToTheRest() throws {
     let all = fullScreens(1_001)
     let page = TimelinePage(newestFirst: all, limit: 1_000, since: .distantPast)
-    let text = page.entries.reduce(0) { $0 + $1.text.count }
 
-    #expect(text <= RecordEntry.pageTextBudget)
-    #expect(page.entries.count == RecordEntry.pageTextBudget / RecordEntry.maxTextLength)
+    #expect(try bytes(page.entries) <= RecordEntry.pageByteBudget)
+    #expect(try bytes(Array(all.prefix(page.entries.count + 1))) > RecordEntry.pageByteBudget)
     #expect(page.hasMore)
     #expect(page.nextUntil != nil)
 }
 
-@Test func aTranscriptPageStopsAtTheTextBudget() {
+@Test func aTranscriptPageStopsAtTheByteBudget() throws {
     let all = fullScreens(600).reversed().map { $0 }
     let page = RecordPage(sorted: all, limit: 500)
 
-    #expect(page.entries.reduce(0) { $0 + $1.text.count } <= RecordEntry.pageTextBudget)
+    #expect(try bytes(page.entries) <= RecordEntry.pageByteBudget)
     #expect(page.hasMore)
     #expect(page.nextSince == all[page.entries.count].startedAt)
 }
 
 @Test func aPageAlwaysHoldsAtLeastOneEntry() {
     var one = fullScreens(2)
-    one[0].text = String(repeating: "b", count: RecordEntry.pageTextBudget + 1)
+    one[0].text = String(repeating: "b", count: RecordEntry.pageByteBudget + 1)
     let page = TimelinePage(newestFirst: one, limit: 10, since: .distantPast)
 
     #expect(page.entries.count == 1)
@@ -58,4 +62,22 @@ private func fullScreens(_ count: Int) -> [RecordEntry] {
     #expect(page.entries.count == 3)
     #expect(page.hasMore)
     #expect(page.nextUntil == Date(timeIntervalSince1970: 9_001))
+}
+
+@Test func labelsAndTimesCountTowardThePage() throws {
+    let lines = (0..<400).map { index in
+        RecordEntry(
+            transcript: TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: Double(index)),
+                endedAt: Date(timeIntervalSince1970: Double(index) + 0.5),
+                speaker: "me",
+                text: "ok"
+            )
+        )
+    }
+    let page = RecordPage(sorted: lines, limit: 2_000)
+
+    #expect(try bytes(page.entries) <= RecordEntry.pageByteBudget)
+    #expect(page.hasMore)
 }

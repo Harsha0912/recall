@@ -204,66 +204,66 @@ private func startedRig(
 }
 
 @Test func theHistoryKeepsAnIntervalWhenItsObjectIsReusedByAnotherProcess() {
-    let start = Date(timeIntervalSinceReferenceDate: 1_000)
+    let start = ContinuousClock.now
     var history = OutputHistory(watching: true)
     history.record([helper(on: false)], startedAt: start, finishedAt: start, event: nil)
     history.record(
         [helper(on: true)],
-        startedAt: start.addingTimeInterval(0.5),
-        finishedAt: start.addingTimeInterval(0.6),
+        startedAt: start + .seconds(0.5),
+        finishedAt: start + .seconds(0.6),
         event: .output(objectID: 7)
     )
     let reused = AudioProcess(objectID: 7, processID: 99, bundleID: "com.example.other")
     history.record(
         [reused],
-        startedAt: start.addingTimeInterval(1),
-        finishedAt: start.addingTimeInterval(1),
+        startedAt: start + .seconds(1),
+        finishedAt: start + .seconds(1),
         event: nil
     )
 
     #expect(
-        history.ranges(for: chrome).map(\.range)
+        history.ranges(for: chrome).map { [$0.from, $0.until] }
             == [
-                start.addingTimeInterval(-0.25)...Date.distantFuture,
-                start.addingTimeInterval(0.25)...Date.distantFuture,
+                [start + .seconds(-0.25), nil],
+                [start + .seconds(0.25), nil],
             ]
     )
     history.settle(
-        surveyStartedAt: start.addingTimeInterval(2),
-        finishedAt: start.addingTimeInterval(2.1)
+        surveyStartedAt: start + .seconds(2),
+        finishedAt: start + .seconds(2.1)
     )
     #expect(
-        history.ranges(for: chrome).map(\.range)
+        history.ranges(for: chrome).map { [$0.from, $0.until] }
             == [
-                start.addingTimeInterval(-0.25)...start.addingTimeInterval(2.1),
-                start.addingTimeInterval(0.25)...start.addingTimeInterval(2.1),
+                [start + .seconds(-0.25), start + .seconds(2.1)],
+                [start + .seconds(0.25), start + .seconds(2.1)],
             ]
     )
     #expect(!history.isLoud(chrome))
-    history.forget(settledBefore: start.addingTimeInterval(3))
+    history.forget(settledBefore: start + .seconds(3))
     #expect(history.ranges(for: chrome).isEmpty)
 }
 
 @Test func aSurveyThatStartedBeforeTheFlagWentOffDoesNotSettleIt() {
-    let start = Date(timeIntervalSinceReferenceDate: 1_000)
+    let start = ContinuousClock.now
     var history = OutputHistory(watching: true)
     history.record([helper(on: false)], startedAt: start, finishedAt: start, event: nil)
     history.record(
         [helper(on: true)],
-        startedAt: start.addingTimeInterval(1),
-        finishedAt: start.addingTimeInterval(1),
+        startedAt: start + .seconds(1),
+        finishedAt: start + .seconds(1),
         event: .output(objectID: 7)
     )
     history.record(
         [helper(on: false)],
-        startedAt: start.addingTimeInterval(2),
-        finishedAt: start.addingTimeInterval(2),
+        startedAt: start + .seconds(2),
+        finishedAt: start + .seconds(2),
         event: .output(objectID: 7)
     )
 
     history.settle(
-        surveyStartedAt: start.addingTimeInterval(1.5),
-        finishedAt: start.addingTimeInterval(2.5)
+        surveyStartedAt: start + .seconds(1.5),
+        finishedAt: start + .seconds(2.5)
     )
 
     #expect(history.isLoud(chrome))

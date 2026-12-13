@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
+    let searchPanel = SearchPanelController()
+    var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
         gate: awayGate,
         control: controller.control,
@@ -35,7 +37,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)
+        -> Bool
+    {
+        if OnboardingWindow.shared(for: dataDirectory).bringForwardIfVisible() { return false }
+        openSearchPage()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
@@ -172,6 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
+        if awayGate.isAway || state.isAway { statusItem.cancelMenu() }
+        searchPanel.update(state, away: awayGate.isAway, search: panelSearch)
         statusItem.show(state)
         statusWriter.write(state)
     }
@@ -199,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch request.kind {
         case .serverOn: setLocalServer(enabled: true)
         case .serverOff: setLocalServer(enabled: false)
-        case .quit: NSApp.terminate(nil)
+        case .quit: RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
         }
     }
 

@@ -1,0 +1,316 @@
+import RecallKit
+import RecallStorage
+import SwiftUI
+
+@MainActor
+struct SearchPanelView: View {
+    @ObservedObject var model: SearchPanelModel
+    let canAccess: @MainActor (CaptureContext) -> Bool
+    let dismiss: () -> Void
+    var openMenu: () -> Void = {}
+
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    var body: some View {
+        Group {
+            if let item = model.detail, let context = model.search?.context {
+                MomentDetail(
+                    item: item,
+                    context: context,
+                    canAccess: { model.detail == item && canAccess(context) },
+                    onBack: model.back
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("recall.search.detail")
+            } else {
+                VStack(spacing: 0) {
+                    header
+                    if model.filtered { activeFilters }
+                    Divider()
+                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    footer
+                }
+                .task(id: model.focus) {
+                    await Task.yield()
+                    focused = true
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if solid {
+                Color(nsColor: .windowBackgroundColor)
+            } else {
+                Rectangle().fill(.regularMaterial)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .strokeBorder(.primary.opacity(0.16))
+                .allowsHitTesting(false)
+        }
+        .task(id: model.search == nil ? nil : model.request) {
+            if let search = model.search { await model.refresh(model.request, using: search) }
+        }
+        .task(id: model.search != nil) {
+            if let options = try? await model.search?.filters(), !Task.isCancelled {
+                model.apps = options.apps
+                model.speakers = options.speakers
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(focused ? Color.accentColor : .secondary)
+                .accessibilityHidden(true)
+            TextField("Search what you saw or heard", text: $model.request.query)
+                .font(.system(size: 23))
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .accessibilityLabel("Search Recall")
+                .accessibilityIdentifier("recall.search.query")
+                .disableAutocorrection(true)
+            if !model.request.query.isEmpty {
+                Button {
+                    model.request.query = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear search")
+            }
+            Divider().frame(height: 22)
+            filters
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 70)
+    }
+
+    private var filters: some View {
+        Menu {
+            Picker("When", selection: $model.period) {
+                ForEach(SearchPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Picker("Source", selection: $model.request.kind) {
+                Text("Screen and audio").tag(SearchKind.all)
+                Text("Screen").tag(SearchKind.screen)
+                Text("Audio").tag(SearchKind.audio)
+            }
+            Picker("App", selection: $model.request.app) {
+                Text("Any app").tag(String?.none)
+                ForEach(model.apps, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            Picker("Speaker", selection: $model.request.speaker) {
+                Text("Anyone").tag(String?.none)
+                ForEach(model.speakers, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            Picker("Search by", selection: $model.request.mode) {
+                Text("Words and meaning").tag(SearchMode.hybrid)
+                Text("Keywords").tag(SearchMode.keyword)
+                Text("Meaning").tag(SearchMode.meaning)
+            }
+            if model.filtered {
+                Divider()
+                Button("Reset filters", action: model.resetFilters)
+            }
+        } label: {
+            Image(
+                systemName: model.filtered
+                    ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
+            )
+            .font(.system(size: 21))
+            .foregroundStyle(model.filtered ? Color.accentColor : .secondary)
+        }
+        .pickerStyle(.menu)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Filter by date, source, app, speaker or search mode")
+        .accessibilityLabel("Search filters")
+        .onChange(of: model.request.kind) {
+            if model.request.kind == .audio { model.request.app = nil }
+            if model.request.kind == .screen { model.request.speaker = nil }
+        }
+        .onChange(of: model.request.app) {
+            if model.request.app != nil && model.request.kind == .audio {
+                model.request.kind = .all
+            }
+        }
+        .onChange(of: model.request.speaker) {
+            if model.request.speaker != nil && model.request.kind == .screen {
+                model.request.kind = .all
+            }
+        }
+    }
+
+    private var activeFilters: some View {
+        HStack(spacing: 8) {
+            if model.period != .all { chip(model.period.rawValue) { model.period = .all } }
+            if model.request.kind != .all {
+                chip(model.request.kind.rawValue.capitalized) { model.request.kind = .all }
+            }
+            if let app = model.request.app { chip(app) { model.request.app = nil } }
+            if let speaker = model.request.speaker { chip(speaker) { model.request.speaker = nil } }
+            if model.request.mode != .hybrid {
+                chip(model.request.mode.rawValue.capitalized) { model.request.mode = .hybrid }
+            }
+            Spacer(minLength: 0)
+            Button("Reset", action: model.resetFilters).buttonStyle(.link)
+        }
+        .font(.callout).padding(.horizontal, 22).padding(.bottom, 12)
+    }
+
+    private func chip(_ name: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 5) {
+                Text(name).lineLimit(1)
+                Image(systemName: "xmark").font(.caption2)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Remove \(name)")
+    }
+
+    @ViewBuilder private var content: some View {
+        if model.openFailed {
+            message(
+                "History unavailable",
+                "Choose Retry from the Recall menu below to open the database again.",
+                "lock"
+            )
+        } else if model.search == nil && model.completed == nil {
+            ProgressView("Opening history…").controlSize(.small)
+        } else if model.loading {
+            ProgressView().controlSize(.small).accessibilityLabel("Searching history")
+        } else if let error = model.error {
+            message("Search unavailable", error, "exclamationmark.circle")
+        } else if model.items.isEmpty {
+            if model.request.query.isEmpty && !model.filtered {
+                message(
+                    "No moments yet",
+                    model.paused
+                        ? "Resume recording to capture new moments."
+                        : "Your recent screen and audio moments will appear here.",
+                    "clock"
+                )
+            } else {
+                message(
+                    "No matches",
+                    model.note ?? "Try fewer words or a wider time range.",
+                    "magnifyingglass"
+                )
+            }
+        } else {
+            results
+        }
+    }
+
+    private func message(_ title: String, _ subtitle: String, _ icon: String) -> some View {
+        VStack(spacing: 9) {
+            Image(systemName: icon).font(.system(size: 28)).foregroundStyle(.secondary)
+            Text(title).font(.title3.weight(.semibold))
+            Text(subtitle).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .padding(24)
+    }
+
+    private var results: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(
+                model.request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Recent moments" : "Top matches"
+            )
+            .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            .padding(.leading, 23).padding(.top, 13)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(model.items.indices, id: \.self) { index in
+                            let item = model.items[index]
+                            Button {
+                                model.selection = index
+                                model.open()
+                            } label: {
+                                SearchPanelRow(
+                                    item: item,
+                                    query: model.request.query,
+                                    selected: model.selection == index
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("recall.search.row.\(index)")
+                            .accessibilityAddTraits(model.selection == index ? .isSelected : [])
+                            .id(index)
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.bottom, 8)
+                }
+                .onChange(of: model.selection, initial: true) { proxy.scrollTo(model.selection) }
+                .onChange(of: model.completed) { proxy.scrollTo(0, anchor: .top) }
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Button(action: openMenu) {
+                HStack(spacing: 5) {
+                    if model.systemAudioWarning != nil {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text("Check audio").fontWeight(.medium)
+                    } else {
+                        Image(systemName: "clock.arrow.circlepath")
+                        Text("Recall").fontWeight(.medium)
+                    }
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel("Recall menu")
+            .accessibilityHint(model.systemAudioWarning ?? "")
+            .accessibilityIdentifier("recall.search.menu")
+            .help(model.systemAudioWarning ?? "Recording controls and settings")
+            if model.paused {
+                Label("Paused", systemImage: "pause.circle.fill")
+            }
+            if let issue = model.shortcutIssue {
+                Label(issue, systemImage: "keyboard.badge.exclamationmark")
+                    .lineLimit(1).help(issue)
+            }
+            if let note = model.note, !model.loading, !model.items.isEmpty {
+                Text(note).lineLimit(1).help(note)
+            }
+            Spacer(minLength: 6)
+            if !model.items.isEmpty && !model.loading {
+                hint("↑ ↓", "Select")
+                hint("↩", "Open")
+            }
+            Button(action: dismiss) { hint("esc", "Close") }
+                .buttonStyle(.plain).accessibilityLabel("Close search")
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20).frame(height: 41)
+    }
+
+    private func hint(_ key: String, _ title: String) -> some View {
+        HStack(spacing: 5) {
+            Text(key).font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 5).frame(height: 18)
+                .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+            Text(title)
+        }.fixedSize()
+    }
+}

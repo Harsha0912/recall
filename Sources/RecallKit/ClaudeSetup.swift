@@ -18,8 +18,13 @@ public struct ClaudeSetup: Equatable, Sendable {
         return arguments + ["--", recall.path, "mcp"]
     }
 
+    public static let removeArguments = ["mcp", "remove", "--scope", "user", "recall"]
+
     public var command: String {
-        var parts = ["claude mcp add --scope user recall"]
+        var parts = [
+            "claude mcp remove --scope user recall 2>/dev/null;",
+            "claude mcp add --scope user recall",
+        ]
         if let folder = customFolder {
             parts.append("-e \(Self.quoted("RECALL_DATA_DIR=" + folder))")
         }
@@ -35,5 +40,43 @@ public struct ClaudeSetup: Equatable, Sendable {
 
     static func quoted(_ text: String) -> String {
         "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
+}
+
+extension ClaudeSetup {
+    public static func findClaude(in folders: [String]) -> URL? {
+        folders.map { URL(fileURLWithPath: $0).appendingPathComponent("claude") }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    public static func usualFolders(path: String?, home: URL) -> [String] {
+        (path ?? "").split(separator: ":").map(String.init)
+            + [".local/bin", ".claude/local"].map { home.appendingPathComponent($0).path }
+            + ["/opt/homebrew/bin", "/usr/local/bin"]
+    }
+
+    public func connect(using claude: URL, output: FileHandle? = nil) throws -> Int32 {
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = ([claude.deletingLastPathComponent().path] + [environment["PATH"]])
+            .compactMap { $0 }.joined(separator: ":")
+        let remove = Process()
+        remove.executableURL = claude
+        remove.arguments = Self.removeArguments
+        remove.environment = environment
+        remove.standardError = FileHandle.nullDevice
+        remove.standardOutput = FileHandle.nullDevice
+        try remove.run()
+        remove.waitUntilExit()
+        let add = Process()
+        add.executableURL = claude
+        add.arguments = arguments
+        add.environment = remove.environment
+        if let output {
+            add.standardOutput = output
+            add.standardError = output
+        }
+        try add.run()
+        add.waitUntilExit()
+        return add.terminationStatus
     }
 }
