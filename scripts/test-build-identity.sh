@@ -3,6 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 source scripts/lib/build-identity.sh
+preflight="$PWD/scripts/check-verification-app.sh"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 cd "$fixture"
@@ -72,4 +73,44 @@ for schema_value in 0 -1 1.2.3 ""; do
         exit 1
     fi
 done
+expect_preflight_refusal() {
+    local output
+    if output="$(bash "$preflight" Fixture.app "$1" 2>&1)" || [[ "$output" != "error: $2" ]]; then
+        echo "Unexpected preflight result: $output" >&2
+        exit 1
+    fi
+}
+
+mkdir -p Fixture.app/Contents
+plist=Fixture.app/Contents/Info.plist
+plutil -create xml1 "$plist"
+schema_value=17
+stamp_build_identity "$revision" fixture_cli "$plist"
+expect_preflight_refusal "$revision" "missing verification-only marker"
+plutil -create xml1 "$plist"
+fixture_changes=" M Package.swift"
+if stamp_verification_identity "$revision" "$plist" 2>/dev/null; then
+    echo "Accepted dirty verification source" >&2
+    exit 1
+fi
+expect_preflight_refusal "$revision" "verification revision mismatch"
+fixture_changes=""
+plutil -create xml1 "$plist"
+stamp_verification_identity "$revision" "$plist"
+expect_preflight_refusal abcdef0123456789abcdef0123456789abcdef01 "verification revision mismatch"
+expect_preflight_refusal "$revision" "invalid verification bundle or signature"
+for field in RecallGoogleClientID RecallGoogleClientSecret; do
+    plutil -insert "$field" -string fixture "$plist"
+    expect_preflight_refusal "$revision" "verification bundle contains a Drive client"
+    plutil -remove "$field" "$plist"
+done
+/usr/bin/python3 - <<'PYTHON'
+import plistlib
+
+with open("Fixture.app/Contents/Info.plist", "rb") as file:
+    assert plistlib.load(file) == {
+        "RecallVerificationOnly": True,
+        "RecallVerificationRevision": "0123456789abcdef0123456789abcdef01234567",
+    }
+PYTHON
 echo "Build identity checks passed"

@@ -29,6 +29,22 @@ func scriptsPassShellcheck() async throws {
     #expect(try await runTool(shellcheck ?? "", ["-x"] + paths) == 0)
 }
 
+@Test func installRejectsVerificationBuildBeforeProbingOrReplacing() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try PropertyListSerialization.data(
+        fromPropertyList: ["RecallVerificationOnly": true],
+        format: .binary,
+        options: 0
+    ).write(to: sandbox.fakeApp.appendingPathComponent("Contents/Info.plist"))
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho probe >> \"$FAKE_CALL_LOG\"\nexit 1\n")
+    let result = try await sandbox.install(["--force", "--allow-signature-downgrade"])
+    #expect(result.status != 0)
+    #expect(result.output.contains("verification-only"))
+    #expect(sandbox.calls().isEmpty)
+    #expect(!sandbox.exists(sandbox.installedApp))
+}
+
 @Test func installCopiesTheAppLinksTheCommandAndCanRunTwice() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }

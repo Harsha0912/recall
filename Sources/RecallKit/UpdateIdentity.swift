@@ -78,6 +78,7 @@ struct UpdateIdentity {
                 options: [],
                 format: nil
             ) as? [String: Any],
+            info[VerificationLaunch.marker] == nil,
             info["CFBundleExecutable"] as? String == "RecallApp",
             info["CFBundlePackageType"] as? String == "APPL",
             let identifier = info["CFBundleIdentifier"] as? String,
