@@ -309,35 +309,52 @@ private func trialOnCopies(
             payload: payload,
             signature: signer.signature(for: payload.signingBytes())
         )
-        func assess(_ trigger: UpdateCadence.Trigger, at date: Date) throws -> UpdateCadence.Outcome
-        {
-            try UpdateCadence(
+        func prepare(
+            _ trigger: UpdateCadence.Trigger,
+            at date: Date
+        ) throws -> UpdateCoordinator.Result {
+            let coordinator = UpdateCoordinator(
+                directory: folder,
+                key: key,
                 assessment: gate,
-                history: cadence,
                 now: { date },
-                evidence: {
-                    .init(
-                        installed: installed,
-                        candidate: alternate,
-                        review: review,
-                        releases: releases,
+                observe: { [launch] in
+                    let current = try gate.identity.verify(bundle: installed, approved: old)
+                    return .init(
                         benchmark: check.benchmark,
-                        schema: old.schema,
                         paused: false,
-                        safety: .safe
+                        safety: .safe,
+                        schema: current.schema,
+                        runtime: .running(build: current, launchID: launch)
                     )
                 }
-            ).check(trigger)
+            )
+            return try coordinator.prepare(
+                trigger,
+                from: origin,
+                installed: installed,
+                candidate: alternate,
+                review: review,
+                segment: segment
+            )
         }
         if rollback {
-            let early = try assess(.daily, at: now.addingTimeInterval(-1))
-            guard early.report?.decision == .baseline, early.nextDaily == now
+            guard case .checked(let early) = try prepare(.daily, at: now.addingTimeInterval(-1)),
+                early.report?.decision == .baseline, early.nextDaily == now,
+                try journal.current() == nil
             else { throw InspectionFailure.unexpectedDecision }
         }
-        let result = try assess(rollback ? .daily : .manual, at: time)
-        guard result.report?.decision == .eligible(sequence: target), result.nextDaily == tomorrow
+        let prepared = try prepare(rollback ? .daily : .manual, at: time)
+        guard case .reserved(let token, let result) = prepared,
+            result.report?.decision == .eligible(sequence: target), result.nextDaily == tomorrow,
+            case .pending(let pending) = try prepare(.daily, at: time), pending == token
         else { throw InspectionFailure.unexpectedDecision }
-        let waiting = try assess(.daily, at: time)
+        let waiting = try UpdateCadence(
+            assessment: gate,
+            history: cadence,
+            now: { time },
+            evidence: { throw InspectionFailure.unexpectedDecision }
+        ).check(.daily)
         guard waiting.report == nil, waiting.nextDaily == tomorrow
         else { throw InspectionFailure.unexpectedDecision }
 
@@ -352,18 +369,11 @@ private func trialOnCopies(
                 runtime: running.map { .running(build: build, launchID: $0) } ?? .stopped
             )
         }
-        let stop = try journal.reserve(
-            from: origin,
-            installed: installed,
-            candidate: alternate,
-            review: review,
-            trigger: rollback ? .daily(lastCheck: nil) : .manual,
-            benchmark: check.benchmark,
-            paused: false,
-            segment: segment,
-            observation: observation(0, launch)
-        )
-        var id = stop.id
+        guard let stop = try journal.current(), stop.id == token, stop.transaction.step == .stop,
+            stop.transaction.originalLaunch == launch, stop.transaction.previous == segment,
+            stop.transaction.candidate == new, stop.completed == expected
+        else { throw InspectionFailure.exchangeTrial }
+        var id = token
         func advance(
             _ step: Tx.Step,
             _ seconds: TimeInterval,

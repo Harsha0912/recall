@@ -51,14 +51,15 @@ struct UpdateCadence {
     func check(_ trigger: Trigger) throws -> Outcome {
         try history.withExclusiveAccess { stored, save in
             guard let stored else { throw Failure.discontinuity }
-            return try check(trigger, stored: stored, save: save)
+            return try checkLocked(trigger, stored: stored, save: save)
         }
     }
 
-    private func check(
+    func checkLocked(
         _ trigger: Trigger,
         stored: State,
-        save: (State) throws -> Void
+        save: (State) throws -> Void,
+        reserve: ((UpdateAssessment.Report, UpdateCheck.Trigger, Date) throws -> Date)? = nil
     ) throws -> Outcome {
         var state = stored
         let start = now()
@@ -106,6 +107,7 @@ struct UpdateCadence {
             return time
         }
 
+        let schedule: UpdateCheck.Trigger = trigger == .manual ? .manual : .daily(lastCheck: last)
         let input: Evidence
         let report: UpdateAssessment.Report
         do {
@@ -118,13 +120,27 @@ struct UpdateCadence {
                 candidate: input.candidate,
                 review: input.review,
                 history: input.releases,
-                trigger: trigger == .manual ? .manual : .daily(lastCheck: last),
+                trigger: schedule,
                 benchmark: input.benchmark,
                 now: time,
                 schema: input.schema,
                 paused: input.paused,
                 safety: input.safety
             )
+            if case .eligible = report.decision, let reserve {
+                let checked = try completionTime()
+                state.lastObserved = checked
+                if let expiry = input.review?.payload.expiresAt,
+                    let seconds = Int64(exactly: checked.timeIntervalSince1970.rounded(.down)),
+                    seconds < expiry
+                {
+                    let confirmed = try reserve(report, schedule, checked)
+                    guard valid(confirmed), confirmed >= checked else {
+                        throw Failure.discontinuity
+                    }
+                    state.lastObserved = confirmed
+                }
+            }
         } catch {
             let failed = try completionTime()
             state.lastObserved = failed
