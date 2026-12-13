@@ -467,7 +467,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/frame` | `id`, or `at` for the closest frame within 10 minutes, and `display`. One frame as a JPEG |
 | `GET /v1/context` | `at` (required), `span` in seconds (60, at most 600). The screen text on screen at `at` and what was said `span` seconds either side |
 | `POST /v1/ui/ticket` | none. A one-time link to the search page |
-| `POST /v1/ui/session` | body `{"ticket": "..."}`, no token. Trades a ticket for the token, once |
+| `POST /v1/ui/session` | body `{"ticket": "..."}`, no token. Trades a ticket, once, for a token that only works for `GET` routes |
 
 Search on the server is the same search as `recall search`. `mode` defaults to `hybrid` and runs as keyword, with a note in the answer, until the meaning model is on disk. Until then `mode=meaning` is an error that names the modes you can use. The server never downloads a model; the app's indexer or `recall index run` does.
 
@@ -550,7 +550,7 @@ An open result shows:
 
 Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.
 
-How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for the server token, keeps the token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link says to run `recall ui`, and so does an open page after `recall server rotate-token`.
+How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for a read-only token that can search and look but cannot pause recording, keeps that token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link says to run `recall ui`, and so does an open page after the server restarts.
 
 How frames are shown: the server decrypts that 5-minute video file into a private temporary file, reads one frame, deletes the file and sends the picture. Nothing is cached, on disk or in the browser.
 

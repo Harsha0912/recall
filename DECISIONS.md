@@ -2540,3 +2540,9 @@ Costs:
 - A crash after `VACUUM` and before the row is written means one more `VACUUM` on the next launch.
 - If another program is reading the database during the checkpoint, the result says busy and the app logs `checkpointBusy: true`. The row is still written; the old pages stay in the WAL and in the file's old tail until a later checkpoint, which SQLite runs on its own as writes continue.
 - The app only tries once per launch, so a database reopened in the same launch (for example after Retry) waits for the next launch.
+
+## 2026-12-13: The search page gets a read-only token
+
+`POST /v1/ui/session` used to hand the page the server's full token, which can also change the recording switches through `POST /v1/control`. The page only reads, so a script that ever ran in the page would have had more power than the page needs. Now `HTTPServer.start` makes one random read-only token per server run and the session trade hands out that one. `RequestGuard` accepts it only for `GET` requests; any other method (`POST /v1/control`, `POST /mcp`, `POST /v1/ui/ticket`) gets 403 `read_only_token`. The server token keeps working everywhere. The rule is by method rather than a route list because every route that changes something, or that hands out more access, is a `POST`, and a new `GET` route has to be read-only anyway.
+
+Costs: `recall server rotate-token` no longer cuts off an open search page, because the page token lives until the server stops. Restarting the server (or the app) ends every page token.

@@ -18,6 +18,7 @@ public final class HTTPServer: Sendable {
 
     public func start(port: UInt16) async throws -> UInt16 {
         _ = try token.loadOrCreate()
+        let readOnlyToken = try ServerToken.randomToken()
         let boundPort = boundPort
         let readToken: @Sendable () -> String? = { [token] in try? token.read() }
         let router = Router(
@@ -26,9 +27,10 @@ public final class HTTPServer: Sendable {
             requestGuard: RequestGuard(
                 port: { boundPort.value },
                 allowedOrigins: allowedOrigins,
-                token: readToken
+                token: readToken,
+                readOnlyToken: readOnlyToken
             ),
-            searchPage: SearchPageRoutes(tickets: tickets, token: readToken)
+            searchPage: SearchPageRoutes(tickets: tickets, readOnlyToken: readOnlyToken)
         )
         let http = HTTPListener { request in await router.respond(to: request) }
         let actual = try await http.start(port: port)

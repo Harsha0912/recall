@@ -2,7 +2,7 @@ import Foundation
 
 struct SearchPageRoutes: Sendable {
     let tickets: SearchPageTickets
-    let token: @Sendable () -> String?
+    let readOnlyToken: String
 
     static func isPublic(_ request: HTTPRequest) -> Bool {
         request.path == "/" || request.path == "/ui" || request.path.hasPrefix("/ui/")
@@ -45,7 +45,7 @@ struct SearchPageRoutes: Sendable {
 
     private func session(body: Data) throws -> SessionResponse {
         let ticket = try? JSONDecoder().decode(SessionRequest.self, from: body).ticket
-        guard let ticket, tickets.redeem(ticket), let token = token() else {
+        guard let ticket, tickets.redeem(ticket) else {
             throw APIError(
                 status: 403,
                 code: "bad_ticket",
@@ -53,7 +53,7 @@ struct SearchPageRoutes: Sendable {
                     + "Run `recall ui` in Terminal to open a new link."
             )
         }
-        return SessionResponse(token: token)
+        return SessionResponse(token: readOnlyToken)
     }
 
     private struct TicketResponse: Encodable {

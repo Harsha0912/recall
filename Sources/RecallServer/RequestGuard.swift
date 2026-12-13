@@ -4,6 +4,7 @@ struct RequestGuard: Sendable {
     var port: @Sendable () -> UInt16
     var allowedOrigins: [String]
     var token: @Sendable () -> String?
+    var readOnlyToken: String?
 
     func rejection(for request: HTTPRequest, needsToken: Bool) -> APIError? {
         let port = port()
@@ -25,14 +26,17 @@ struct RequestGuard: Sendable {
                     + "\"server\": {\"allowedOrigins\": [...]} in config.json."
             )
         }
-        if needsToken && !hasValidToken(request) {
+        guard needsToken, !sends(token(), in: request) else {
+            return nil
+        }
+        guard sends(readOnlyToken, in: request) else {
             return .unauthorized
         }
-        return nil
+        return request.method == "GET" ? nil : .readOnlyToken
     }
 
-    private func hasValidToken(_ request: HTTPRequest) -> Bool {
-        guard let expected = token(), let header = request.headers["authorization"] else {
+    private func sends(_ expected: String?, in request: HTTPRequest) -> Bool {
+        guard let expected, let header = request.headers["authorization"] else {
             return false
         }
         let prefix = "Bearer "
