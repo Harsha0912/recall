@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isFreePageScrubDue = true
     var googleDrive: (client: GoogleClient, session: DriveSession)?
     var googleSignIn: Task<Void, Never>?
+    var googleBackUp = RetentionSchedule(interval: AppDelegate.googleBackUpInterval)
+    var isGoogleBackUpRunning = false
     var todayReadAt: Date?
     var awaySince: Date?
     private var controlObservation: RecordingObservation?

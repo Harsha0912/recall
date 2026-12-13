@@ -51,19 +51,33 @@ public struct MediaArchiver: Sendable {
         return (report, try job.run(now: now, keepsMedia: true))
     }
 
+    public func backUp(_ database: RecallDatabase, finishedBefore cutoff: Date) async throws
+        -> ArchiveReport
+    {
+        let video = try database.video.segments(from: .distantPast, to: cutoff)
+            .filter { $0.endedAt < cutoff }
+            .map(\.file)
+        let audio = try database.audioSegments.segments(from: .distantPast, to: cutoff)
+            .filter { $0.endedAt < cutoff }
+            .map(\.file)
+        let files = (video + audio).filter(isOnThisMac)
+        return await files.isEmpty ? ArchiveReport() : archive(files, checksCopies: false)
+    }
+
     func isOnThisMac(_ file: String) -> Bool {
         guard let url = try? mediaFolder.url(for: file) else { return false }
         return FileManager.default.fileExists(atPath: url.path)
     }
 
-    func matches(_ copy: DriveFile, _ file: String) throws -> Bool {
+    func matches(_ copy: DriveFile, _ file: String, checksContent: Bool) throws -> Bool {
         let url = try mediaFolder.url(for: file)
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map { Int64($0) }
+        guard checksContent else { return copy.size == size }
         let md5 = try DriveClient.md5(of: url)
         return copy.size == size && copy.md5Checksum == md5
     }
 
-    public func archive(_ files: [String]) async -> ArchiveReport {
+    public func archive(_ files: [String], checksCopies: Bool = true) async -> ArchiveReport {
         var report = ArchiveReport()
         let stored: [String: DriveFile]
         do {
@@ -75,7 +89,7 @@ public struct MediaArchiver: Sendable {
         }
         for file in files {
             if let copy = stored[file] {
-                if (try? matches(copy, file)) == true {
+                if (try? matches(copy, file, checksContent: checksCopies)) == true {
                     report.alreadyThere.append(file)
                 } else {
                     report.errors.append("\(file): the copy on Google Drive does not match")
