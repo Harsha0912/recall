@@ -36,7 +36,8 @@ struct MCPTools: Sendable {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
             case "search":
-                return try Self.result(await queries.search(parameters, answerLines: true))
+                let reply = try await queries.search(parameters, answerLines: true)
+                return try Self.result(reply, previewSearch: arguments["limit"] == nil)
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
@@ -69,10 +70,14 @@ struct MCPTools: Sendable {
 
     private static let redactor = Redactor()
 
-    private static func result(_ value: some Encodable) throws -> JSONValue {
+    private static func result(_ value: some Encodable, previewSearch: Bool = false) throws
+        -> JSONValue
+    {
         let data = try ServerJSON.encoder.encode(value)
         let answer = masked(try JSONDecoder().decode(JSONValue.self, from: data))
-        return content(String(decoding: try ServerJSON.encoder.encode(answer), as: UTF8.self))
+        let encoded =
+            try previewSearch ? MCPSearchPreview.encode(answer) : ServerJSON.encoder.encode(answer)
+        return content(String(decoding: encoded, as: UTF8.self))
     }
 
     private static func textResult(_ text: String) -> JSONValue {
@@ -135,7 +140,7 @@ struct MCPTools: Sendable {
                 "speaker": text("Only speech with this speaker label."),
                 "since": text("From this time onward, e.g. 2h."),
                 "until": text("Before this time, e.g. 30m."),
-                "limit": count("Default 20 results, max 100."),
+                "limit": count("Omit for a preview. Set 20 for full results, max 100."),
                 "cwd": text(
                     "Your working directory. Only screen text from windows whose title or web "
                         + "address names its project (the git repo's folder or remote name), "
