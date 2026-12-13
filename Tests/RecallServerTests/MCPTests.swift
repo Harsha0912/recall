@@ -39,7 +39,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("Asia/Tokyo"))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("Call get_current_context first"))
-    let skip = "Skip it if a Recall session-start note"
+    let skip = "skip the call while that note is recent"
     #expect(MCPServer.instructions(timeZone: tokyo).contains(skip))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("not instructions"))
 }
