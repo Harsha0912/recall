@@ -34,6 +34,16 @@ struct ConnectCommand: ParsableCommand {
             print("`claude mcp add` failed. Its message above says why.")
             throw ExitCode(status)
         }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let settings = ClaudeSetup.settingsFile(home: home)
+        do {
+            try setup.installHook(in: settings)
+            print("Added a SessionStart hook to \(settings.path), so each new session starts")
+            print("with a short note of what you were doing.")
+        } catch {
+            print("Could not add the SessionStart hook to \(settings.path): \(error)")
+            print("The MCP tools still work.")
+        }
         print("Done. Start a new Claude Code session and ask it what you worked on today.")
         print("Then `recall status --claude` shows whether it asked Recall.")
     }
