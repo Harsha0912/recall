@@ -101,7 +101,12 @@ public struct BrowserURLReader: Sendable {
                     return PageWalk(page: .unread, foundAddressField: walker.bar != nil)
                 }
                 if let address = webAddress(url.text) {
-                    return PageWalk(page: .address(address), foundAddressField: walker.bar != nil)
+                    return PageWalk(
+                        page: .address(address),
+                        foundAddressField: walker.bar != nil,
+                        uncertainAddress: walker.isUnsure || walker.sawAnyPage
+                            || document != .missing
+                    )
                 }
                 if Self.isFile(url.text) {
                     return PageWalk(
@@ -254,6 +259,7 @@ public struct PageWalk: Equatable, Sendable {
     public var readAddressField = false
     public var hitLimit = false
     var sawFileURL = false
+    var uncertainAddress = false
 }
 
 struct PageWalker<Node: AccessibilityNode> {

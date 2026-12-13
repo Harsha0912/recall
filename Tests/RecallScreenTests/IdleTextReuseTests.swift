@@ -144,3 +144,84 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     _ = reuse.text(in: window(), walk: walker.walk)
     #expect(walker.walks == 2)
 }
+
+@Test func idleBrowserRetriesWhenDocumentTextAppears() throws {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let url = "https://garden.example/board/overview"
+    let body = FakeNode.text("Orchard inventory available after loading")
+    func tree(_ children: [FakeNode]) -> FakeNode {
+        let address = FakeNode(role: "AXTextField", value: url, label: "Address and search bar")
+        return FakeNode(
+            role: "AXWindow",
+            document: url,
+            children: [
+                FakeNode(role: "AXToolbar", children: [address]),
+                FakeNode(role: "AXWebArea", url: url, children: children),
+            ]
+        )
+    }
+    var key = window("Board")
+    key.bundleID = "com.google.Chrome"
+    let loading = tree([])
+    let loaded = tree([body])
+    let reader = BrowserURLReader()
+    key.url = reader.url(in: loading)
+    try #require(key.url == url && reader.url(in: loaded) == url)
+    let instant = ContinuousClock.now
+    let walker = TextWalker(limits: .standard, now: { instant })
+    let source = AccessibilityReader(walker: walker, textReuse: reuse)
+    func read(_ node: FakeNode) -> String {
+        let page = ScreenSnapshot(
+            appName: "Browser",
+            bundleID: key.bundleID,
+            windowTitle: key.title,
+            text: "",
+            capturedAt: clock.time,
+            isBrowser: true,
+            window: key.place
+        )
+        return source.readContent(in: node, snapshot: page).text
+    }
+    let first = read(loading)
+    #expect(!first.contains("Orchard"))
+    clock.time += 10
+    let second = read(loaded)
+    #expect(body.valueWasRead)
+    #expect(body.roleReads == 1)
+    #expect(second.contains("Orchard inventory"))
+    for _ in 1...5 {
+        clock.time += 10
+        #expect(read(loaded) == second)
+    }
+    #expect(body.roleReads == 1)
+    clock.time += 10
+    let fresh = read(loaded)
+    #expect(body.roleReads == 2)
+    #expect(fresh.contains("Orchard inventory"))
+}
+
+@Test func idleBrowserDoesNotReuseConflictingWebAreas() {
+    let clock = FakeInputClock()
+    let reader = AccessibilityReader(textReuse: makeReuse(clock))
+    let url = "https://garden.example/board"
+    let page = ScreenSnapshot(
+        appName: "Browser",
+        bundleID: "com.google.Chrome",
+        windowTitle: "Board",
+        text: "",
+        capturedAt: clock.time,
+        isBrowser: true,
+        window: window("Board").place
+    )
+    let forbidden = FakeNode.text("Private account")
+    let conflict = FakeNode(role: "AXWebArea", url: "https://bank.example", children: [forbidden])
+    let first = FakeNode(role: "AXWebArea", url: url, children: [.text("Original board")])
+    let mixed = FakeNode(role: "AXWindow", document: url, children: [first, conflict])
+    #expect(reader.readContent(in: mixed, snapshot: page).text == "Original board")
+    #expect(!forbidden.valueWasRead)
+    clock.time += 10
+    let next = FakeNode(role: "AXWebArea", url: url, children: [.text("New board")])
+    let clean = FakeNode(role: "AXWindow", document: url, children: [next])
+    #expect(reader.readContent(in: clean, snapshot: page).text == "New board")
+}
