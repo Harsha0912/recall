@@ -490,6 +490,41 @@ private func trialOnCopies(
     )
 }
 
+private func withSignedCopies<Result>(
+    _ directory: URL,
+    verifier: UpdateIdentity,
+    old: UpdateBuild,
+    new: UpdateBuild,
+    run: (URL) throws -> Result
+) throws -> Result {
+    let installed = directory.appendingPathComponent("Installed.app", isDirectory: true)
+    let candidate = directory.appendingPathComponent("Candidate.app", isDirectory: true)
+    let folder = directory.deletingLastPathComponent().appendingPathComponent(
+        "exchange-" + UUID().uuidString,
+        isDirectory: true
+    )
+    guard mkdir(folder.path, 0o700) == 0 else { throw InspectionFailure.staging }
+    let trial: Result
+    do {
+        try FileManager.default.copyItem(
+            at: installed,
+            to: folder.appendingPathComponent("Current.app")
+        )
+        try FileManager.default.copyItem(
+            at: candidate,
+            to: folder.appendingPathComponent("Alternate.app")
+        )
+        trial = try run(folder)
+        _ = try verifier.verify(bundle: installed, approved: old)
+        _ = try verifier.verify(bundle: candidate, approved: new)
+    } catch {
+        try FileManager.default.removeItem(at: folder)
+        throw error
+    }
+    try FileManager.default.removeItem(at: folder)
+    return trial
+}
+
 private func inspectStagedPair(_ directory: URL) throws {
     let installed = directory.appendingPathComponent("Installed.app", isDirectory: true)
     let candidate = directory.appendingPathComponent("Candidate.app", isDirectory: true)
@@ -539,29 +574,9 @@ private func inspectStagedPair(_ directory: URL) throws {
     let evidence = try JSONEncoder().encode(review)
     print("STAGED_UPDATE_V2 " + String(decoding: evidence, as: UTF8.self))
 
-    let folder = directory.deletingLastPathComponent().appendingPathComponent(
-        "exchange-" + UUID().uuidString,
-        isDirectory: true
-    )
-    guard mkdir(folder.path, 0o700) == 0 else { throw InspectionFailure.staging }
-    let trial: ExchangeEvidence
-    do {
-        try FileManager.default.copyItem(
-            at: installed,
-            to: folder.appendingPathComponent("Current.app")
-        )
-        try FileManager.default.copyItem(
-            at: candidate,
-            to: folder.appendingPathComponent("Alternate.app")
-        )
-        trial = try trialOnCopies(folder: folder, old: old, new: new, now: now)
-        _ = try verifier.verify(bundle: installed, approved: old)
-        _ = try verifier.verify(bundle: candidate, approved: new)
-    } catch {
-        try FileManager.default.removeItem(at: folder)
-        throw error
+    let trial = try withSignedCopies(directory, verifier: verifier, old: old, new: new) { folder in
+        try trialOnCopies(folder: folder, old: old, new: new, now: now)
     }
-    try FileManager.default.removeItem(at: folder)
     let exchanged = try JSONEncoder().encode(trial)
     print("STAGED_UPDATE_V3 " + String(decoding: exchanged, as: UTF8.self))
 }
@@ -679,6 +694,19 @@ func inspectSignedUpdateFixtures() {
                     }
                 }
             }
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_VERIFICATION_PAIR"] != nil))
+    func superviseSignedVerificationPair() throws {
+        let token = ProcessInfo.processInfo.environment["RECALL_VERIFICATION_PAIR"] ?? ""
+        let directory = try stagingDirectory(token)
+        let identity = UpdateIdentity.verificationFixtures()
+        let old = try identity.inspect(bundle: directory.appendingPathComponent("Installed.app"))
+        let new = try identity.inspect(bundle: directory.appendingPathComponent("Candidate.app"))
+        try #require(old.revision != new.revision)
+        try withSignedCopies(directory, verifier: identity, old: old, new: new) { folder in
+            try SignedPairSupervisor(folder: folder, old: old, new: new).run()
         }
     }
 
