@@ -50,6 +50,7 @@ private func recorder(_ test: VisualTestFolder, away: AwayFlag) -> FrameRecorder
 
     await frames.handle(squareFrame(x: 0, at: 3_600))
     await frames.handle(squareFrame(x: 150, at: 10))
+    try await waitUntil { await frames.frameCounts().segmentsSaved == 1 }
 
     let counts = await frames.frameCounts()
     #expect(counts.kept == 2)

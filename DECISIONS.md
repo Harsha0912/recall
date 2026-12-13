@@ -2500,3 +2500,12 @@ Costs:
 - A wrapped key tail shorter than 8 characters is not carried, to avoid masking short common words; that small piece can still be stored.
 - Each saved capture runs the rules over its text a second time to list the secrets, and the list is taken from the text as shown, not from its percent-decoded form.
 - Any other text on the next screen that is exactly one of those strings is masked too.
+
+## 2026-12-13: Save closed video segments off the recorder actor
+
+`FrameRecorder` used to call `SegmentSaver.save` inside the actor. With `BusyRetry.standard` and the 5 second busy timeout, a locked database could hold the actor for about 30 seconds, so it took no frames, answered no status call and could not stop. Now a closed segment is handed to a detached task. Each task waits for the one before it, so segments are saved in order, one at a time, and the task holds the segment until its save ends. The counts and the last failure are updated back on the actor. A segment that closes when its time is up no longer makes `handle` wait for the save. `saveOpenSegments`, and so `stop()` and pausing, wait for every queued save, so nothing is lost at quit, but the actor stays free to answer while they wait. `discardBuffered` skips a queued segment that started at or before the discard time and then waits for the queue, so "delete last minutes" only deletes after every earlier save has landed.
+
+Costs:
+- `stop()` still returns only when queued saves finish, which can take as long as the database stays busy. Capture stops at once.
+- The synchronous save now blocks one thread of the shared task pool instead of the actor.
+- The audio saver (`AudioSegmentSaver`) still saves inside its actor and is unchanged.
