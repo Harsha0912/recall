@@ -2505,6 +2505,10 @@ Costs:
 
 `ProcessLock.held` used to wait on `flock(LOCK_EX)` with no limit. `RecallDatabase` and `EncryptedFileStore` read the Keychain while they hold `ProcessLock.keyCreation`, so a Keychain read stuck on a password prompt nobody answers made every other Recall program opening a new data folder wait with it, silently. The wait is now a `LOCK_NB` loop that tries every 50 ms until a deadline, 30 seconds by default, and then throws `StorageError.lockWaitTimedOut`, whose message names the lock file and points at a Keychain prompt. The schema lock passes no limit (`.infinity`), because it is held for a whole database upgrade, which can take minutes on a large history, and its waiters already report the upgrade's progress. The cost: a waiter notices a freed lock up to 50 ms later than before, and a key creation that truly takes over 30 seconds, such as a prompt the user answers slowly, fails in the other program instead of finishing there.
 
+## 2026-12-13: Arm the embedding worker's timeout before writing the request
+
+`WorkerProcess.blockingExchange` used to write the request first and set the timeout alarm after. When the write failed because the worker had closed its standard input, `stoppedError` waited for the worker to exit with no alarm set, so a worker that closed its input but kept running (stuck in the model, say) blocked that thread, and every later embed call behind the turn lock, forever. The alarm is now set before the write, so that wait, and a write that blocks on a full pipe, end when the request timeout kills the worker, and the call fails with `timedOut`. The cost: the time spent writing a request now counts toward its timeout.
+
 ## 2026-12-13: Comment check parsing rules for YAML quotes, shell arithmetic and block scalars
 
 - In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
