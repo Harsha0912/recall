@@ -9,12 +9,14 @@ app=""
 prefix="$HOME/Applications"
 bin_dir="$HOME/.local/bin"
 force=false
+allow_signature_downgrade=false
 
 usage() {
     cat <<'USAGE'
 Installs Recall.app and puts the `recall` command on your PATH. No sudo.
 
 Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
+                          [--allow-signature-downgrade]
 
   --app PATH     Install this Recall.app instead of building one.
   --prefix DIR   Folder to copy Recall.app into. Default: ~/Applications.
@@ -23,6 +25,9 @@ Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
   --force        If the installed copy is running, quit it, replace it and
                  open it again. Also replaces a `recall` file that is not
                  our link.
+  --allow-signature-downgrade
+                 Replace a certificate-signed app with an ad hoc or unsigned
+                 build. macOS may ask for permissions and Keychain access again.
 
 USAGE
 }
@@ -33,6 +38,7 @@ while [[ $# -gt 0 ]]; do
         --prefix) prefix="${2:?--prefix needs a folder}"; shift 2 ;;
         --bin-dir) bin_dir="${2:?--bin-dir needs a folder}"; shift 2 ;;
         --force) force=true; shift ;;
+        --allow-signature-downgrade) allow_signature_downgrade=true; shift ;;
         -h | --help) usage; exit 0 ;;
         *) echo "error: unknown option $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -61,12 +67,84 @@ if [[ ! -w "$prefix" ]]; then
     exit 1
 fi
 
+if [[ -d "$link" && ! -L "$link" ]]; then
+    echo "error: $link is a directory. Pick another folder with --bin-dir." >&2
+    exit 1
+fi
 if [[ -e "$link" && ! -L "$link" && "$force" != true ]]; then
     echo "error: $link exists and is not a link. Move it away or pass --force." >&2
     exit 1
 fi
 
+signature_kind() {
+    local details
+    if details="$(LC_ALL=C codesign -dvv "$1" 2>&1)"; then
+        if grep -qx 'Signature=adhoc' <<<"$details"; then
+            echo "ad hoc"
+            return
+        elif grep -q '^Authority=' <<<"$details"; then
+            echo "certificate"
+            return
+        fi
+    elif [[ "$details" == *": code object is not signed at all" ]]; then
+        echo "unsigned"
+        return
+    fi
+    echo "error: could not determine the code signature of $1. Check it with codesign -dvv before installing." >&2
+    return 1
+}
+
 was_running=false
+replaced=false
+link_stage=""
+remove_stage() {
+    rm -rf "$1" || echo "warning: could not remove $1" >&2
+}
+
+rollback_install() {
+    if [[ -n "$link_stage" ]]; then
+        remove_stage "$link_stage"
+    fi
+    if [[ "$replaced" == true ]]; then
+        mv "$dest" "$stage/Recall.app" || return 1
+    fi
+    if [[ -e "$stage/previous.app" || -L "$stage/previous.app" ]]; then
+        mv "$stage/previous.app" "$dest" || return 1
+    fi
+    remove_stage "$stage"
+    if [[ "$was_running" == true ]]; then
+        open_app "$dest"
+    fi
+}
+
+stage="$(mktemp -d "$prefix/.recall-install.XXXXXXXX")"
+trap rollback_install EXIT
+ditto "$app" "$stage/Recall.app"
+
+incoming="$(signature_kind "$stage/Recall.app")"
+if [[ "$incoming" == certificate ]]; then
+    if ! codesign --verify --deep --strict "$stage/Recall.app"; then
+        echo "error: signature verification failed for the staged Recall.app. Rebuild it before installing." >&2
+        exit 1
+    fi
+else
+    cat >&2 <<WARN
+WARNING: This Recall.app build is $incoming. After a rebuild, macOS may ask
+for Keychain access again. You may need to grant Accessibility, Screen
+Recording and Microphone permissions again.
+To use a consistent signing identity, rebuild with an Apple Development
+certificate. See "Why the signing step matters" in README.md.
+WARN
+    if [[ -e "$dest" ]]; then
+        installed="$(signature_kind "$dest")"
+        if [[ "$installed" == certificate && "$allow_signature_downgrade" != true ]]; then
+            echo "error: keeping the certificate-signed app. To accept this risk, pass --allow-signature-downgrade. --force alone will not downgrade it." >&2
+            exit 1
+        fi
+    fi
+fi
+
+link_stage="$(mktemp -d "$bin_dir/.recall-link.XXXXXXXX")"
 if [[ -n "$(app_pids "$dest")" ]]; then
     if [[ "$force" != true ]]; then
         echo "error: Recall is running from $dest. Quit it from its menu, or pass --force." >&2
@@ -76,32 +154,19 @@ if [[ -n "$(app_pids "$dest")" ]]; then
     quit_app "$dest"
 fi
 
-echo "==> Copying Recall.app to $dest"
-rm -rf "$dest.new"
-ditto "$app" "$dest.new"
-rm -rf "$dest"
-mv "$dest.new" "$dest"
+echo "==> Installing Recall.app at $dest"
+if [[ -e "$dest" || -L "$dest" ]]; then
+    mv "$dest" "$stage/previous.app"
+fi
+mv "$stage/Recall.app" "$dest"
+replaced=true
 
 echo "==> Linking $link"
-ln -sfn "$dest/Contents/MacOS/recall" "$link"
-
-signature="$(codesign -dv "$dest" 2>&1 || true)"
-if grep -q "Signature=adhoc" <<<"$signature" || grep -q "not signed" <<<"$signature"; then
-    cat <<'WARN'
-
-!!! WARNING: this Recall.app has no Apple Development signature (ad hoc or
-!!! unsigned). macOS treats every new build as a different app, so after
-!!! each rebuild:
-!!!   - the Keychain asks for your login password before Recall can open
-!!!     its database, and
-!!!   - the Accessibility, Screen Recording and Microphone switches stop
-!!!     working until you turn them off and on again.
-!!! Fix it once with a free certificate: Xcode > Settings > Accounts, sign
-!!! in with your Apple ID, Manage Certificates, +, Apple Development. Then
-!!! run this script again. README.md explains more.
-
-WARN
-fi
+ln -s "$dest/Contents/MacOS/recall" "$link_stage/recall"
+mv -fh "$link_stage/recall" "$link"
+trap - EXIT
+remove_stage "$stage"
+remove_stage "$link_stage"
 
 if [[ "$was_running" == true ]]; then
     echo "==> Opening Recall again"
@@ -120,6 +185,6 @@ esac
 echo ""
 echo "Start Recall:     open \"$dest\""
 echo "Start at login:   the welcome window, or: recall login-item enable"
-echo "Upgrade later:    run this script again. Your permissions stay."
+echo "Upgrade later:    use the same signing identity. macOS may ask for permissions again."
 echo ""
 "$dest/Contents/MacOS/recall" permissions

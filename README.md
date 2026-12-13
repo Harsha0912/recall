@@ -48,6 +48,7 @@ The script builds Recall.app, copies it to `~/Applications` and links the `recal
 - `--app path/to/Recall.app` installs a build you already have instead of building.
 - `--bin-dir DIR` puts the `recall` link somewhere else.
 - `--force` quits a running copy, replaces it and opens it again.
+- `--allow-signature-downgrade` lets an ad hoc or unsigned build replace a certificate-signed copy. Use this only if you accept possible permission and Keychain prompts.
 
 Then run `open ~/Applications/Recall.app`. An icon appears in the menu bar, and on the first launch a welcome window walks through the three permissions.
 
@@ -63,9 +64,11 @@ While the upgrade runs, the menu says "Upgrading the database: N of M moments" a
 
 ### Why the signing step matters
 
-macOS remembers two things about Recall: the permission switches, and which programs may read Recall's keys in your Keychain. It recognises Recall by its bundle ID and code signature, not by where the file sits. The build script signs with your "Apple Development" certificate, and that signature stays the same every time you rebuild, so every grant survives an upgrade.
+macOS uses Recall's code signature when deciding whether to allow access to the Keychain and other protected resources. Reusing the same Apple Development identity helps macOS recognise the app across upgrades. You may still need to grant permissions again.
 
-If you have no such certificate, the script signs "ad hoc" and prints a warning. Then every rebuild looks like a brand new app: the Keychain asks for your password and each permission switch has to be turned off and on again. To get a free certificate, open Xcode, go to Settings, Accounts, sign in with your Apple ID, then Manage Certificates, +, Apple Development. To pick a different certificate, set `RECALL_SIGN_IDENTITY` to its name or hash before running the script.
+If the build script cannot find an Apple Development certificate, it signs ad hoc. The installer warns before installing an ad hoc or unsigned build. If the installed app has a certificate signature, the installer stops before quitting or replacing it, even with `--force`. Rebuild with the same identity or explicitly accept the risk with `--allow-signature-downgrade`.
+
+To get a free certificate, open Xcode, go to Settings, Accounts, sign in with your Apple ID, then Manage Certificates, +, Apple Development. To pick a different certificate, set `RECALL_SIGN_IDENTITY` to its name or hash before building.
 
 ### Build without installing
 
@@ -611,7 +614,7 @@ Three things the script leaves behind:
 ## Troubleshooting
 
 - **A permission is on but Recall acts as if it is off.** Quit Recall from its menu and open it again. Screen Recording always needs this, and macOS offers a Quit & Reopen button for it.
-- **The Keychain asks for your password after every build, or the switches stop working.** Your build is signed ad hoc, and install.sh prints a big warning when it is. An ad hoc signature is a fingerprint of the exact file, so each build looks like a new app. Make a free certificate once (see "Why the signing step matters") and run `scripts/install.sh` again. You may need to turn each switch off and on one last time.
+- **The Keychain asks for your password after every build, or the switches stop working.** Check the signing warning in `scripts/install.sh`. An ad hoc signature changes when the build changes. Rebuild with a consistent certificate (see "Why the signing step matters"). You may need to turn each switch off and on again.
 - **The welcome window does not come back.** It remembers what you skipped in `onboarding.json` in the data folder. Delete that file and reopen Recall.
 
 ## How much disk
