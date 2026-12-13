@@ -44,12 +44,42 @@ public final class FindingBank: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private var grants: [UUID: FindingScope] = [:]
     private let cursorKey: SymmetricKey
+    private let linked: Bool
 
-    public init(
+    public convenience init(
         directory: URL,
         key: Data,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws {
+        try self.init(directory: directory, key: key, linked: false, now: now)
+    }
+
+    package convenience init(
+        linkedDirectory: URL,
+        key: Data,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
+        guard key.count == DatabaseKey.byteCount else { throw StorageError.badKeyLength(key.count) }
+        let isolated = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: key),
+            info: Data("recall.findings.linked.v1".utf8),
+            outputByteCount: DatabaseKey.byteCount
+        )
+        try self.init(
+            directory: linkedDirectory,
+            key: isolated.withUnsafeBytes { Data($0) },
+            linked: true,
+            now: now
+        )
+    }
+
+    private init(
+        directory: URL,
+        key: Data,
+        linked: Bool,
+        now: @escaping @Sendable () -> Date
+    ) throws {
+        self.linked = linked
         guard directory.isFileURL else { throw FindingError.invalid }
         let manager = FileManager.default
         try manager.createDirectory(
@@ -62,11 +92,13 @@ public final class FindingBank: @unchecked Sendable {
             attributes[.posixPermissions] as? Int == 0o700,
             attributes[.ownerAccountID] as? Int == Int(geteuid())
         else { throw FindingError.denied }
-        let url = directory.appendingPathComponent("findings.sqlite")
-        for name in try manager.contentsOfDirectory(atPath: directory.path) {
-            guard [url.lastPathComponent, "findings.sqlite-journal"].contains(name) else {
-                throw FindingError.denied
-            }
+        let name = linked ? "linked-findings.sqlite" : "findings.sqlite"
+        let url = directory.appendingPathComponent(name)
+        let allowed = [name, name + "-journal"]
+        let contents = try manager.contentsOfDirectory(atPath: directory.path)
+        if linked && !contents.isEmpty && !contents.contains(name) { throw FindingError.denied }
+        for name in contents {
+            guard allowed.contains(name) else { throw FindingError.denied }
             let file = try manager.attributesOfItem(
                 atPath: directory.appendingPathComponent(name).path
             )
@@ -75,6 +107,10 @@ public final class FindingBank: @unchecked Sendable {
             else { throw FindingError.denied }
         }
         db = try Database(url: url, key: key)
+        if contents.isEmpty {
+            let created = try manager.contentsOfDirectory(atPath: directory.path)
+            guard created.allSatisfy({ allowed.contains($0) }) else { throw FindingError.denied }
+        }
         self.now = now
         cursorKey = HKDF<SHA256>.deriveKey(
             inputKeyMaterial: SymmetricKey(data: key),
@@ -82,7 +118,11 @@ public final class FindingBank: @unchecked Sendable {
             outputByteCount: 32
         )
         try db.inTransaction {
+            if linked && !contents.isEmpty {
+                try db.execute("SELECT manifest, observation FROM manifest_links LIMIT 0")
+            }
             try db.execute(FindingStore.schema)
+            if linked { try db.execute(FindingStore.manifestSchema) }
             try FindingStore(db: db, now: now()).expire()
             try db.execute(FindingStore.sourceSchema)
         }
@@ -120,12 +160,31 @@ public final class FindingBank: @unchecked Sendable {
         }
     }
 
+    package func registerManifest(
+        project: String,
+        text: String,
+        observationIDs: [String]
+    ) throws -> String {
+        guard linked else { throw FindingError.denied }
+        return try afterExpiry { store in
+            try FindingStore.validate(project, bytes: 64)
+            try FindingStore.validate(text, bytes: 2048)
+            return try store.registerManifest(project: project, text: text, ids: observationIDs)
+        }
+    }
+
     public func remove(sourceID: String) throws {
-        try afterExpiry { try $0.remove(sourceID) }
+        try afterExpiry { store in
+            if linked { try store.withdrawManifests(for: sourceID, replacing: false) }
+            try store.remove(sourceID)
+        }
     }
 
     public func replace(sourceID: String, text: String, expires: Date) throws -> String {
-        try afterExpiry { try $0.replace(sourceID, text: text, expires: expires) }
+        try afterExpiry { store in
+            if linked { try store.withdrawManifests(for: sourceID, replacing: true) }
+            return try store.replace(sourceID, text: text, expires: expires)
+        }
     }
 
     fileprivate func allows(

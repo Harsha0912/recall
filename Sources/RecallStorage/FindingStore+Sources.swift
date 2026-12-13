@@ -43,6 +43,59 @@ extension FindingStore {
         END;
         """
 
+    static let manifestSchema = """
+        CREATE TABLE IF NOT EXISTS manifest_links(
+            manifest TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+            observation TEXT NOT NULL,
+            PRIMARY KEY(manifest, observation)
+        );
+        CREATE INDEX IF NOT EXISTS by_observation ON manifest_links(observation);
+        """
+
+    func registerManifest(project: String, text: String, ids: [String]) throws -> String {
+        guard (1...64).contains(ids.count) else { throw FindingError.invalid }
+        for id in ids { try Self.validateID(id) }
+        guard Set(ids).count == ids.count else { throw FindingError.invalid }
+        let manifest = try register(
+            project: project,
+            text: text,
+            expires: .distantFuture,
+            kind: .observation
+        )
+        for id in ids {
+            let link = try db.prepare(
+                """
+                INSERT INTO manifest_links(manifest, observation)
+                SELECT ?, id FROM sources
+                WHERE id = ? AND project = ? AND kind = ? AND expires > ?
+                AND NOT EXISTS (SELECT 1 FROM manifest_links WHERE manifest = sources.id)
+                """
+            )
+            try link.bind(manifest, at: 1)
+            try link.bind(id, at: 2)
+            try link.bind(project, at: 3)
+            try link.bind(FindingSourceKind.observation.rawValue, at: 4)
+            try link.bind(now, at: 5)
+            _ = try link.step()
+            guard db.changes == 1 else { throw FindingError.unavailable }
+        }
+        return manifest
+    }
+
+    func withdrawManifests(for id: String, replacing: Bool) throws {
+        try Self.validateID(id)
+        if replacing {
+            let row = try db.prepare("SELECT 1 FROM manifest_links WHERE manifest = ?")
+            try row.bind(id, at: 1)
+            guard try !row.step() else { throw FindingError.unavailable }
+        }
+        let withdraw = try db.prepare(
+            "DELETE FROM sources WHERE id IN (SELECT manifest FROM manifest_links WHERE observation = ?)"
+        )
+        try withdraw.bind(id, at: 1)
+        _ = try withdraw.step()
+    }
+
     func remove(_ id: String) throws {
         try Self.validateID(id)
         let delete = try db.prepare("DELETE FROM sources WHERE id = ?")
