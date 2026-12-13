@@ -44,14 +44,14 @@ final class WorkerProcess: @unchecked Sendable {
     }
 
     private func blockingExchange(_ line: String, timeout: Duration) throws -> String {
+        let alarm = DispatchWorkItem { [weak self] in self?.killForTimeout() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout.timeInterval, execute: alarm)
+        defer { alarm.cancel() }
         do {
             try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
         } catch {
             throw stoppedError(timeout: timeout)
         }
-        let alarm = DispatchWorkItem { [weak self] in self?.killForTimeout() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout.timeInterval, execute: alarm)
-        defer { alarm.cancel() }
         while true {
             if let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
                 let reply = String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self)

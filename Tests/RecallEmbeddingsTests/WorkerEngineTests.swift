@@ -52,6 +52,21 @@ import Testing
     await engine.stop()
 }
 
+@Test func aWorkerThatClosesItsInputButKeepsRunningTimesOut() async throws {
+    let worker = try FakeWorkerScript(
+        body: "read -r line\nexec 0<&-\necho '{\"ready\":true}'\nexec sleep 30\n"
+    )
+    let engine = worker.engine(requestTimeout: .milliseconds(300))
+    let started = ContinuousClock.now
+
+    await #expect(throws: EmbeddingWorkerError.timedOut(seconds: 0)) {
+        try await engine.embed(["text"], as: .document)
+    }
+
+    #expect(ContinuousClock.now - started < .seconds(25))
+    await engine.stop()
+}
+
 @Test func aWorkerThatQuitsBeforeItIsReadyFailsPrepare() async throws {
     let worker = try FakeWorkerScript(body: "exit 3\n")
     let engine = worker.engine()

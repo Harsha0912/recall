@@ -2505,6 +2505,10 @@ Costs:
 
 `recall status` counted every audio segment with no transcript row as pending (issue #66). A clip whose live chunk had sound but no words is left with no row on purpose, so that a later launch tries it once more, and the worker adds it to its skipped set so it is not tried again in the same session. A clip whose audio could not be read or that a pause dropped is skipped the same way. Nothing in the running app would ever take these clips, so the count stayed up until the app restarted. The status line now leaves out the clips this session has skipped and names them separately as "to try again at the next launch", so "clips pending" reaches zero when the queue drains. Which clips are done in the database is unchanged.
 
+## 2026-12-13: Arm the embedding worker's timeout before writing the request
+
+`WorkerProcess.blockingExchange` used to write the request first and set the timeout alarm after. When the write failed because the worker had closed its standard input, `stoppedError` waited for the worker to exit with no alarm set, so a worker that closed its input but kept running (stuck in the model, say) blocked that thread, and every later embed call behind the turn lock, forever. The alarm is now set before the write, so that wait, and a write that blocks on a full pipe, end when the request timeout kills the worker, and the call fails with `timedOut`. The cost: the time spent writing a request now counts toward its timeout.
+
 ## 2026-12-13: Comment check parsing rules for YAML quotes, shell arithmetic and block scalars
 
 - In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
