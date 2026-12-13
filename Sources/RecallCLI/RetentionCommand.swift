@@ -25,6 +25,10 @@ struct RetentionRunCommand: ParsableCommand {
 
     func run() throws {
         let config = try ConfigFile.load(dataDirectory: data.directory)
+        if !dryRun, GoogleDriveSwitch.isOn(in: data.directory) {
+            FileHandle.standardError.write(Data((GoogleDriveSwitch.cleanupNote + "\n").utf8))
+            throw ExitCode.failure
+        }
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
             print("No recordings yet.")
             return

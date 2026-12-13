@@ -5,13 +5,11 @@ import RecallStorage
 
 extension AppDelegate {
     static let googleSignInTimeout: Duration = .seconds(300)
-    static let googleDriveKey = "keepsOldMediaOnGoogleDrive"
     static let signInAgainNote =
         "Sign in to Google Drive again. Old recordings stay on this Mac until you do."
 
     var keepsOldMediaOnGoogleDrive: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.googleDriveKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.googleDriveKey) }
+        GoogleDriveSwitch.isOn(in: dataDirectory)
     }
 
     func setUpGoogleDrive() {
@@ -86,7 +84,7 @@ extension AppDelegate {
                 let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
                 _ = NSWorkspace.shared.open(try signIn.authorizationURL())
                 try await session.finishSignIn(signIn, callback: try await receiver.callback())
-                keepsOldMediaOnGoogleDrive = true
+                try GoogleDriveSwitch.set(true, in: dataDirectory)
                 logger.log("google drive: signed in")
             } catch is CancellationError {
                 note = "Google sign-in was not finished in time. Try again."
@@ -121,7 +119,7 @@ extension AppDelegate {
                         try await drive.delete(id: file.id)
                     }
                 }
-                keepsOldMediaOnGoogleDrive = false
+                try GoogleDriveSwitch.set(false, in: dataDirectory)
                 try await session.signOut()
                 logger.log("google drive: signed out, deleted copies \(deleteCopies)")
             } catch {
