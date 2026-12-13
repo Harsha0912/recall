@@ -42,7 +42,9 @@ struct OnboardingView: View {
 
             HStack {
                 Text(
-                    "A missing permission only turns off that part. Change it any time from the menu."
+                    "On the first launch, Skip for now leaves Recall paused until you choose "
+                        + "Resume recording in the menu. "
+                        + "A missing permission only turns off that part."
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -50,6 +52,7 @@ struct OnboardingView: View {
                 Spacer()
                 Button("Skip for now", action: onSkip)
                 Button("Start recording", action: onFinish)
+                    .buttonStyle(.borderedProminent)
             }
         }
         .padding(24)
