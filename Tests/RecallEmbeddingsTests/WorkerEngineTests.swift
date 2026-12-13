@@ -55,8 +55,19 @@ import Testing
 
 @Test func aWorkerThatClosesItsInputButKeepsRunningTimesOut() async throws {
     let worker = try FakeWorkerScript(
-        body: "read -r line\nexec 0<&-\necho '{\"ready\":true}'\nexec sleep 30\n"
+        body: """
+            read -r line
+            exec 0<&-
+            echo '{"ready":true}'
+            read -r release < "$0.gate"
+            """
     )
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let gate = worker.executable.path + ".gate"
+    try #require(mkfifo(gate, 0o600) == 0)
+    let holder = open(gate, O_RDWR | O_CLOEXEC)
+    try #require(holder >= 0)
+    defer { close(holder) }
     let engine = worker.engine(requestTimeout: .milliseconds(300))
 
     await #expect(throws: EmbeddingWorkerError.timedOut(seconds: 0)) {
@@ -64,6 +75,38 @@ import Testing
     }
 
     await engine.stop()
+}
+
+@Test func aWorkerThatClosesOutputCannotHoldTheIndexerUntilItsTimeout() async throws {
+    let worker = try FakeWorkerScript()
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine(requestTimeout: .seconds(4))
+    let failure = EmbeddingWorkerError.failed("Worker output closed without an exit status")
+    await #expect(throws: failure) {
+        try await engine.embed([FakeWorkerScript.closeOutputMarker], as: .document)
+    }
+    #expect(await engine.workerProcessIdentifier == nil)
+    #expect(try await engine.embed(["next"], as: .document) == [[0.6, 0.8]])
+    #expect(worker.launches() == 2)
+    await engine.stop()
+}
+
+@Test func aWorkerThatClosesItsInputWhileExitingReportsItsStatus() async throws {
+    let worker = try FakeWorkerScript(
+        body: """
+            read -r line
+            exec 0<&-
+            echo '{"ready":true}'
+            exit 3
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine()
+
+    await #expect(throws: EmbeddingWorkerError.exited(status: 3)) {
+        try await engine.embed(["text"], as: .document)
+    }
+    #expect(await engine.workerProcessIdentifier == nil)
 }
 
 @Test func aWorkerThatQuitsBeforeItIsReadyFailsPrepare() async throws {
