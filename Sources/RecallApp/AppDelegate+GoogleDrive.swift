@@ -48,10 +48,10 @@ extension AppDelegate {
     func runRetention(_ job: RetentionJob, drive: DriveSession?, media: MediaFolder) async throws
         -> RetentionReport
     {
-        guard let drive, keepsOldMediaOnGoogleDrive else {
+        guard keepsOldMediaOnGoogleDrive else {
             return try await Task.detached { try job.run() }.value
         }
-        guard (try? await drive.isSignedIn()) == true else {
+        guard let drive, (try? await drive.isSignedIn()) == true else {
             await showGoogleDrive(note: nil)
             return try await Task.detached { try job.run(keepsMedia: true) }.value
         }
@@ -103,7 +103,8 @@ extension AppDelegate {
         alert.informativeText =
             "Recall signs out of Google. From now on, old recordings are deleted from this "
             + "Mac without a copy. The copies already on Drive stay there unless you delete "
-            + "them, and deleting them cannot be undone."
+            + "them. Recordings that are only on Drive can no longer be played once their "
+            + "copies are deleted, and deleting them cannot be undone."
         alert.addButton(withTitle: "Turn Off, Keep Copies")
         alert.addButton(withTitle: "Turn Off, Delete Copies").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
