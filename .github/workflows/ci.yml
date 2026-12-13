@@ -60,6 +60,13 @@ jobs:
           path: .build
           key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
 
+      - name: Test MCP over stdio
+        run: /usr/bin/python3 scripts/test_mcp_stdio.py "$(swift build --show-bin-path)/recall"
+
       - name: Build Recall.app
         if: github.event_name == 'push'
         run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+
+      - name: Test packaged MCP over stdio
+        if: github.event_name == 'push'
+        run: /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
