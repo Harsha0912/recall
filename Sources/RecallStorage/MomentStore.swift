@@ -44,23 +44,35 @@ public final class MomentStore: @unchecked Sendable {
     public func update(_ moment: Moment) throws {
         try database.inWriteScope {
             guard let old = try storedRow(id: moment.id) else { return }
-            try index(rowID: old.rowID, moment: old.moment, command: "delete")
-            try rewriteBlocks(of: moment.text, rowID: old.rowID)
+            let textChanged = old.moment.text != moment.text
+            let reindex =
+                textChanged || old.moment.windowTitle != moment.windowTitle
+                || old.moment.url != moment.url
+            if reindex {
+                try index(rowID: old.rowID, moment: old.moment, command: "delete")
+            }
+            if textChanged {
+                try rewriteBlocks(of: moment.text, rowID: old.rowID)
+            }
             let statement = try database.prepare(
                 """
-                UPDATE moments SET window_title = ?, url = ?, text = '', updated_at = ?
-                WHERE rowid = ?
+                UPDATE moments SET window_title = ?, url = ?, updated_at = ?,
+                    text = iif(?5, '', text)
+                WHERE rowid = ?4
                 """
             )
             try statement.bind(moment.windowTitle, at: 1)
             try statement.bind(moment.url, at: 2)
             try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 3)
             try statement.bind(old.rowID, at: 4)
+            try statement.bind(textChanged ? 1 : 0, at: 5)
             _ = try statement.step()
-            var indexed = moment
-            indexed.appName = old.moment.appName
-            try index(rowID: old.rowID, moment: indexed, command: nil)
-            if old.moment.text != moment.text {
+            if reindex {
+                var indexed = moment
+                indexed.appName = old.moment.appName
+                try index(rowID: old.rowID, moment: indexed, command: nil)
+            }
+            if textChanged {
                 try forgetVectors(rowID: old.rowID)
             }
         }
