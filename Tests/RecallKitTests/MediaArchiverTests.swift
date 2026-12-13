@@ -478,3 +478,89 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
         try await restorer.restore(fixture.file)
     }
 }
+
+@Test func offloadKeepsMediaWhenTheSecondListingFails() async throws {
+    let fixture = try ArchivingRetentionFixture()
+
+    let report = try await fixture.offload([
+        (200, nil, listing(try fixture.copy(id: "a"))),
+        (500, nil, ""),
+    ])
+
+    #expect(report.alreadyThere == [fixture.file])
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == [DriveError.http(status: 500).description])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsMediaWhenTheRecheckedCopyHasAnotherSize() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let url = try fixture.media.url(for: fixture.file)
+    let size = try Data(contentsOf: url).count + 1
+    let md5 = try DriveClient.md5(of: url)
+    let row = #"{"id":"a","name":"\#(fixture.file)","size":"\#(size)","md5Checksum":"\#(md5)"}"#
+
+    let report = try await fixture.offload([
+        (200, nil, listing(try fixture.copy(id: "a"))),
+        (200, nil, listing(row)),
+    ])
+
+    #expect(report.alreadyThere == [fixture.file])
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): the copy on Google Drive does not match"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsMediaWhenTheRecheckedCopyHasAnotherChecksum() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let size = try Data(contentsOf: try fixture.media.url(for: fixture.file)).count
+    let row = #"{"id":"a","name":"\#(fixture.file)","size":"\#(size)","md5Checksum":"0"}"#
+
+    let report = try await fixture.offload([
+        (200, nil, listing(try fixture.copy(id: "a"))),
+        (200, nil, listing(row)),
+    ])
+
+    #expect(report.alreadyThere == [fixture.file])
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): the copy on Google Drive does not match"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsMediaWhenTheCopyOnDriveIsEmptyOrHasNoChecksum() async throws {
+    for isEmpty in [true, false] {
+        let fixture = try ArchivingRetentionFixture()
+        let url = try fixture.media.url(for: fixture.file)
+        let realSize = try Data(contentsOf: url).count
+        let realMD5 = try DriveClient.md5(of: url)
+        let size = isEmpty ? 0 : realSize
+        let md5 = isEmpty ? #","md5Checksum":"\#(realMD5)""# : ""
+        let row = #"{"id":"a","name":"\#(fixture.file)","size":"\#(size)"\#(md5)}"#
+
+        let report = try await fixture.offload([(200, nil, listing(row))])
+
+        #expect(report.alreadyThere.isEmpty)
+        #expect(report.offloaded.isEmpty)
+        #expect(
+            report.errors == ["\(fixture.file): \(RestoreError.incompleteOnDrive(fixture.file))"]
+        )
+        #expect(fixture.fileExists)
+    }
+}
+
+@Test func restoringRefusesWhenTwoListingPagesEachHaveACopy() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let first = listing(try fixture.copy(id: "a"), next: "2")
+    let second = listing(try fixture.copy(id: "b"))
+    try FileManager.default.removeItem(at: try fixture.media.url(for: fixture.file))
+    let drive = ScriptedDrive([(200, nil, first), (200, nil, second)])
+    let restorer = MediaRestorer(
+        drive: DriveClient(transport: drive, accessToken: { "t" }),
+        mediaFolder: fixture.media
+    )
+
+    await #expect(throws: RestoreError.severalOnDrive(fixture.file)) {
+        try await restorer.restore(fixture.file)
+    }
+    #expect(drive.calls == ["GET", "GET"])
+}
