@@ -122,7 +122,10 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_transcript",
-            "What was said, in time order, with speaker labels. Defaults to the last hour.",
+            "What was said, in time order, with speaker labels. Defaults to the last hour. "
+                + "A page holds about 4,000 characters of speech; when hasMore is true, "
+                + "pass nextSince as since to read on. For the latest talk, use a short since "
+                + "such as 15m.",
             properties: [
                 "since": time("Start time. Defaults to one hour before until."),
                 "until": time("End time. Defaults to now."),

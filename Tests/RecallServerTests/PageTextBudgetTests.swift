@@ -47,3 +47,15 @@ private func fullScreens(_ count: Int) -> [RecordEntry] {
     #expect(page.entries.count == 1)
     #expect(page.hasMore)
 }
+
+@Test func aPageNeverEndsInsideASecondSoTheNextPageMovesOn() {
+    var all = fullScreens(4)
+    for (index, seconds) in [10_000.9, 10_000.4, 10_000.1, 9_000.0].enumerated() {
+        all[index].startedAt = Date(timeIntervalSince1970: seconds)
+    }
+    let page = TimelinePage(newestFirst: all, limit: 10, since: .distantPast)
+
+    #expect(page.entries.count == 3)
+    #expect(page.hasMore)
+    #expect(page.nextUntil == Date(timeIntervalSince1970: 9_001))
+}

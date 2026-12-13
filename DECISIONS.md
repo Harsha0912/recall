@@ -2387,3 +2387,9 @@ The Mac test found the text of Keychain and admin password prompts saved as mome
 ## 2026-12-12: A search's time is when it was first made
 
 In the 20-question benchmark, "what did I search right after the SQLite search?" got the wrong answer because the SQLite search, repeated later, was listed only at its later time. Two things moved a search's time to its last sighting: `pageAddresses` dated each page by the newest moment showing it, and `searches` kept the newest of several pages with the same query. Now a page is dated by the first moment showing it, and a query listed once keeps its earliest page. The list is still newest first, by that first time. The Researching block, which counts every page, is unchanged except that each page is dated by its first sighting.
+
+## 2026-12-12: A timeline or transcript page holds about 4,000 characters
+
+In the 20-question benchmark one `get_transcript` call returned 32,840 bytes, about 14,800 tokens, for "what was said in the last conversation?". The page text budget was 32,000 characters. It is now 4,000, which with the JSON around each entry is about 2,500 tokens for short speech segments. A page still holds at least one entry, and `hasMore` with `nextSince` or `nextUntil` reads the rest. The tool description says how to page and suggests a short `since` for the latest talk, since the transcript reads oldest first.
+
+A smaller budget made one old edge reachable: the timeline's `nextUntil` is rounded down to the second plus one, so a page that stopped inside a second sent the next request back to the same entries forever. A page now never ends inside a second when it is cut by the text budget; it takes the rest of that second's entries, a few at most at one capture every 2 seconds.
