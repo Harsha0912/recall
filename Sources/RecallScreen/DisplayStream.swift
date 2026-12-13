@@ -73,12 +73,20 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
         of type: SCStreamOutputType
     ) {
+        let heldAt = ContinuousClock.Instant.now
         guard type == .screen, Self.isCompleteFrame(sampleBuffer),
             let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
         else {
             return
         }
-        onFrame(ScreenFrame(pixelBuffer: pixelBuffer, capturedAt: Date(), displayID: displayID))
+        onFrame(
+            ScreenFrame(
+                pixelBuffer: pixelBuffer,
+                capturedAt: Date(),
+                displayID: displayID,
+                heldAt: heldAt
+            )
+        )
     }
 
     private static func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {

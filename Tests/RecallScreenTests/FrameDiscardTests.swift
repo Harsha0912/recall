@@ -19,7 +19,7 @@ final class HoldingEncoder: VideoSegmentEncoder, @unchecked Sendable {
     }
 
     func append(_ pixelBuffer: CVPixelBuffer, at offset: TimeInterval) async throws -> Bool {
-        await gate.passThrough()
+        if !gate.holdFinish { await gate.passThrough() }
         lock.withLock {
             if cancelled { gate.noteAppendAfterCancel() }
         }
@@ -27,7 +27,8 @@ final class HoldingEncoder: VideoSegmentEncoder, @unchecked Sendable {
     }
 
     func finish(at offset: TimeInterval) async throws -> Data {
-        Data("not a real movie".utf8)
+        if gate.holdFinish { await gate.passThrough() }
+        return Data("not a real movie".utf8)
     }
 
     func cancel() {
@@ -41,6 +42,12 @@ final class EncoderGate: @unchecked Sendable {
     private var isOpen = false
     private var held = false
     private var misuse = 0
+
+    let holdFinish: Bool
+
+    init(holdFinish: Bool = false) {
+        self.holdFinish = holdFinish
+    }
 
     var isHolding: Bool { lock.withLock { waiting != nil } }
     var appendsAfterCancel: Int { lock.withLock { misuse } }
@@ -121,6 +128,59 @@ private func holdingRecorder(
 
     let saved = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
     #expect(saved.isEmpty)
+}
+
+@Test func videoDeleteIgnoresWallClockChanges() async throws {
+    let test = try VisualTestFolder()
+    let gate = EncoderGate()
+    gate.open()
+    let frames = holdingRecorder(test, source: FakeFrameSource(), gate: gate)
+    let queued = squareFrame(x: 0, at: 3_700)
+
+    await frames.discardBuffered()
+    await frames.handle(queued)
+    await frames.handle(squareFrame(x: 100, at: -3_500))
+    await frames.saveOpenSegments(endingAt: moment(-3_499))
+
+    let saved = try test.context.database.video.frames(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.capturedAt) == [moment(-3_500)])
+}
+
+@Test func aDeleteDuringRolloverRejectsThePendingFrame() async throws {
+    let test = try VisualTestFolder()
+    let gate = EncoderGate(holdFinish: true)
+    defer { gate.open() }
+    let frames = holdingRecorder(test, source: FakeFrameSource(), gate: gate)
+    await frames.handle(squareFrame(x: 0, at: 0))
+    let rollover = Task { await frames.handle(squareFrame(x: 100, at: 301)) }
+    try await waitUntil { gate.isHolding }
+    try #require(gate.isHolding)
+
+    await frames.discardBuffered()
+    gate.open()
+    await rollover.value
+    await frames.saveOpenSegments(endingAt: moment(302))
+
+    #expect(try test.context.database.video.frameCount() == 0)
+}
+
+@Test func aDeleteWhileFinishingOneDisplayDiscardsAllDisplays() async throws {
+    let test = try VisualTestFolder()
+    let gate = EncoderGate(holdFinish: true)
+    defer { gate.open() }
+    let frames = holdingRecorder(test, source: FakeFrameSource(), gate: gate)
+    await frames.handle(squareFrame(x: 0, at: 1, displayID: 1))
+    await frames.handle(squareFrame(x: 100, at: 1, displayID: 2))
+    try #require(await frames.frameCounts().kept == 2)
+
+    let saving = Task { await frames.saveOpenSegments(endingAt: moment(2)) }
+    try await waitUntil { gate.isHolding }
+    try #require(gate.isHolding)
+    await frames.discardBuffered()
+    gate.open()
+    await saving.value
+
+    #expect(try test.context.database.video.frameCount() == 0)
 }
 
 @Test func thePrivacyCheckUsesTheMomentOfCapture() async throws {
