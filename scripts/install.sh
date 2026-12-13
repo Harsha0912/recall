@@ -97,9 +97,13 @@ signature_kind() {
 was_running=false
 replaced=false
 link_stage=""
+remove_stage() {
+    rm -rf "$1" || echo "warning: could not remove $1" >&2
+}
+
 rollback_install() {
     if [[ -n "$link_stage" ]]; then
-        rm -rf "$link_stage"
+        remove_stage "$link_stage"
     fi
     if [[ "$replaced" == true ]]; then
         mv "$dest" "$stage/Recall.app" || return 1
@@ -107,7 +111,7 @@ rollback_install() {
     if [[ -e "$stage/previous.app" || -L "$stage/previous.app" ]]; then
         mv "$stage/previous.app" "$dest" || return 1
     fi
-    rm -rf "$stage"
+    remove_stage "$stage"
     if [[ "$was_running" == true ]]; then
         open_app "$dest"
     fi
@@ -161,7 +165,8 @@ echo "==> Linking $link"
 ln -s "$dest/Contents/MacOS/recall" "$link_stage/recall"
 mv -fh "$link_stage/recall" "$link"
 trap - EXIT
-rm -rf "$stage" "$link_stage"
+remove_stage "$stage"
+remove_stage "$link_stage"
 
 if [[ "$was_running" == true ]]; then
     echo "==> Opening Recall again"

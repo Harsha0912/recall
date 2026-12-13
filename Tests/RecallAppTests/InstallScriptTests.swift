@@ -188,6 +188,48 @@ func installChecksTheStagedSignatureBeforeQuitting(change: String) async throws 
     #expect(sandbox.calls() == ["osascript", "restored"])
 }
 
+@Test(arguments: ["install", "link"], [true, false])
+func installReopensDespiteCleanupFailure(stage: String, failLink: Bool) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try #require(try await sandbox.install().status == 0)
+    let original = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: original)
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho 999999901\n")
+    try sandbox.addFakeTool(
+        "open",
+        """
+        #!/bin/sh
+        [ -d "$2" ] || exit 1
+        if [ -f "$2/original" ]; then
+            echo original >> "$FAKE_CALL_LOG"
+        else
+            echo replacement >> "$FAKE_CALL_LOG"
+        fi
+        """
+    )
+    try sandbox.addFakeTool(
+        "rm",
+        """
+        #!/bin/sh
+        case "$*" in
+            *.recall-\(stage).*) exit 19 ;;
+        esac
+        exec /bin/rm "$@"
+        """
+    )
+    if failLink {
+        try sandbox.addFakeTool("ln", "#!/bin/sh\nexit 17\n")
+    }
+    let result = try await sandbox.install(["--force"])
+    #expect(result.status == (failLink ? 17 : 0))
+    #expect(result.output.contains("warning: could not remove"))
+    #expect(result.output.contains(".recall-\(stage)."))
+    #expect(sandbox.exists(original) == failLink)
+    let expected = failLink ? ["original"] : ["replacement", "recall permissions"]
+    #expect(sandbox.calls() == ["recall permissions", "osascript"] + expected)
+}
+
 @Test func installWillNotReplaceACommandThatIsNotItsLink() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
