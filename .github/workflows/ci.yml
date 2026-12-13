@@ -50,13 +50,6 @@ jobs:
       - name: Build and test
         run: swift test -Xswiftc -enable-incremental-file-hashing
 
-      - name: Save the build folder
-        if: github.event_name == 'push'
-        uses: actions/cache/save@v6
-        with:
-          path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-
       - name: Test MCP over stdio
         run: /usr/bin/python3 scripts/test_mcp_stdio.py "$(swift build --show-bin-path)/recall"
 
@@ -67,3 +60,10 @@ jobs:
       - name: Test packaged MCP over stdio
         if: github.event_name == 'push'
         run: /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
+
+      - name: Save the build folder
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
