@@ -88,7 +88,7 @@ public struct BrowserURLReader: Sendable {
         }
         var walker = PageWalker<Node>(root: window, deadline: now() + maxDuration)
         walker.isUnsure = document == .failed
-        var sawFile = Self.isFile(document.text)
+        let fileDocument = Self.isFile(document.text)
         while let (node, inToolbar) = walker.next(within: maxNodes, now: now) {
             let (role, isSecure) = node.readRole()
             if isSecure || role == nil {
@@ -103,7 +103,13 @@ public struct BrowserURLReader: Sendable {
                 if let address = webAddress(url.text) {
                     return PageWalk(page: .address(address), foundAddressField: walker.bar != nil)
                 }
-                sawFile = sawFile || Self.isFile(url.text)
+                if Self.isFile(url.text) {
+                    return PageWalk(
+                        page: .unread,
+                        foundAddressField: walker.bar != nil,
+                        sawFileURL: true
+                    )
+                }
                 walker.sawPage(isInternal: isInternal(url.text), source: isSource(url.text))
             }
             if walker.isInterface, role == AccessibilityRole.textField {
@@ -119,9 +125,15 @@ public struct BrowserURLReader: Sendable {
             }
             walker.enqueue(children: children, role: role, inToolbar: inToolbar)
         }
-        var result = finish(walker)
-        if result.page == .unread && sawFile { result.sawFileURL = true }
-        return result
+        if fileDocument {
+            return PageWalk(
+                page: .unread,
+                foundAddressField: walker.bar != nil,
+                hitLimit: !walker.isComplete,
+                sawFileURL: true
+            )
+        }
+        return finish(walker)
     }
 
     private static func isFile(_ text: String?) -> Bool {
@@ -206,7 +218,7 @@ public struct BrowserURLReader: Sendable {
                 return nil
             }
         }
-        return "https://" + text
+        return webAddress("https://" + text)
     }
 
     private func webAddress(_ candidate: String?) -> String? {
@@ -214,7 +226,11 @@ public struct BrowserURLReader: Sendable {
             return nil
         }
         let isWeb = candidate.hasPrefix("https://") || candidate.hasPrefix("http://")
-        return isWeb ? candidate : nil
+        guard isWeb, let host = URL(string: candidate)?.host(), !host.isEmpty,
+            host != ".", host != "..", !host.hasPrefix("~"),
+            !host.contains(where: { "/\\?#".contains($0) || $0.isWhitespace })
+        else { return nil }
+        return candidate
     }
 }
 
