@@ -6,11 +6,13 @@ public struct ArchiveReport: Equatable, Sendable {
     public var uploaded: [String] = []
     public var alreadyThere: [String] = []
     public var errors: [String] = []
+    public var offloaded: [String] = []
 
     public var summary: String {
         var line =
             "Archived \(uploaded.count) files to Google Drive; "
-            + "\(alreadyThere.count) were there already."
+            + "\(alreadyThere.count) were there already; "
+            + "\(offloaded.count) removed from this Mac."
         if !errors.isEmpty { line += " Not archived: \(errors.joined(separator: "; "))." }
         return line
     }
@@ -32,27 +34,52 @@ public struct MediaArchiver: Sendable {
         return video.map(\.file) + audio.map(\.file)
     }
 
-    public func runRetention(_ job: RetentionJob, now: Date = Date()) async throws
-        -> (archive: ArchiveReport, retention: RetentionReport?)
+    public func offload(_ job: RetentionJob, now: Date = Date()) async throws
+        -> (archive: ArchiveReport, retention: RetentionReport)
     {
-        let files = Self.files(goingIn: try job.run(now: now, dryRun: true))
-        let archived = await files.isEmpty ? ArchiveReport() : self.archive(files)
-        guard archived.errors.isEmpty else { return (archived, nil) }
-        return (archived, try job.run(now: now, onlyMedia: Set(files)))
+        let planned = Self.files(goingIn: try job.run(now: now, dryRun: true))
+        let files = planned.filter(isOnThisMac)
+        var report = await files.isEmpty ? ArchiveReport() : self.archive(files)
+        for file in report.uploaded + report.alreadyThere {
+            do {
+                try FileManager.default.removeItem(at: try mediaFolder.url(for: file))
+                report.offloaded.append(file)
+            } catch {
+                report.errors.append("\(file): \(error)")
+            }
+        }
+        return (report, try job.run(now: now, keepsMedia: true))
+    }
+
+    func isOnThisMac(_ file: String) -> Bool {
+        guard let url = try? mediaFolder.url(for: file) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    func matches(_ copy: DriveFile, _ file: String) throws -> Bool {
+        let url = try mediaFolder.url(for: file)
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map { Int64($0) }
+        let md5 = try DriveClient.md5(of: url)
+        return copy.size == size && copy.md5Checksum == md5
     }
 
     public func archive(_ files: [String]) async -> ArchiveReport {
         var report = ArchiveReport()
-        let stored: Set<String>
+        let stored: [String: DriveFile]
         do {
-            stored = Set(try await drive.list().map(\.name))
+            let copies = try await drive.list().map { ($0.name, $0) }
+            stored = Dictionary(copies) { first, _ in first }
         } catch {
             report.errors.append("\(error)")
             return report
         }
         for file in files {
-            if stored.contains(file) {
-                report.alreadyThere.append(file)
+            if let copy = stored[file] {
+                if (try? matches(copy, file)) == true {
+                    report.alreadyThere.append(file)
+                } else {
+                    report.errors.append("\(file): the copy on Google Drive does not match")
+                }
                 continue
             }
             guard file.hasSuffix(".enc") else {

@@ -99,7 +99,7 @@ let package = Package(
 
         .target(
             name: "RecallTestSupport",
-            dependencies: ["RecallServer", "RecallStorage", "RecallEmbeddings"],
+            dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
             path: "Tests/RecallTestSupport"
         ),
 

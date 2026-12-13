@@ -14,6 +14,9 @@ final class Database {
         exclusive: Bool = false,
         busyMilliseconds: Int32 = busyTimeoutMilliseconds
     ) throws {
+        guard key.count == DatabaseKey.byteCount else {
+            throw StorageError.badKeyLength(key.count)
+        }
         var connection: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let status = sqlite3_open_v2(url.path, &connection, flags, nil)
@@ -121,11 +124,12 @@ final class Database {
     }
 
     private func unlock(with key: Data, exclusive: Bool) throws {
-        guard key.count == DatabaseKey.byteCount else {
-            throw StorageError.badKeyLength(key.count)
-        }
         let hex = key.map { String(format: "%02x", $0) }.joined()
-        try execute("PRAGMA key = \"x'\(hex)'\"")
+        do {
+            try execute("PRAGMA key = \"x'\(hex)'\"")
+        } catch StorageError.sqlite(let code, let message) {
+            throw StorageError.keyNotAccepted(code: code, message: message)
+        }
         if exclusive {
             try execute("PRAGMA locking_mode = EXCLUSIVE")
         }

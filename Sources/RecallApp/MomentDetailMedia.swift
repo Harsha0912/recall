@@ -165,8 +165,12 @@ final class MomentDetailMemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @u
 actor MomentMovieReader {
     private var cached: (segment: VideoSegment, movie: MomentDetailMemoryMovie)?
 
-    func image(frame: FrameRecord, momentID: UUID, context: CaptureContext) async throws -> CGImage
-    {
+    func image(
+        frame: FrameRecord,
+        momentID: UUID,
+        context: CaptureContext,
+        offloaded: OffloadedMedia? = nil
+    ) async throws -> CGImage {
         try Task.checkCancellation()
         let database = context.database
         guard let id = frame.id, let rowID = frame.momentRowID,
@@ -181,6 +185,13 @@ actor MomentMovieReader {
             movie = cached.movie
         } else {
             cached = nil
+            try Task.checkCancellation()
+            try await offloaded?.ensure(segment.file) {
+                guard try database.video.frame(id: id) == frame,
+                    try database.moments.rowID(for: momentID) == rowID
+                else { return false }
+                return try database.video.segment(id: frame.videoSegmentID) == segment
+            }
             try Task.checkCancellation()
             let bytes = try context.mediaFiles.store().read(segment.file)
             movie = MomentDetailMemoryMovie(data: bytes)

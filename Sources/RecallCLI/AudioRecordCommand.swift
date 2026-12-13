@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RecallAudio
 import RecallCore
+import RecallKeychain
 import RecallKit
 import RecallScreen
 import RecallStorage
@@ -25,7 +26,6 @@ struct AudioRecordCommand: ParsableCommand {
     }
 
     @OptionGroup var data: DataOptions
-    @OptionGroup var keys: KeychainOptions
 
     @Option(help: "How long to record, in seconds (1 to 3600).")
     var seconds: Int
@@ -44,7 +44,7 @@ struct AudioRecordCommand: ParsableCommand {
 
     func run() throws {
         let directory = data.directory
-        let keyStore = keys.keyStore
+        let keyStore = KeychainKeyStore()
         let context = CaptureContext(
             config: try ConfigFile.load(dataDirectory: directory),
             hardware: HardwareTier.current(),

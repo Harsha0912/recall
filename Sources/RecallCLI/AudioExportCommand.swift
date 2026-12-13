@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallKeychain
 import RecallKit
 import RecallStorage
 
@@ -10,7 +11,6 @@ struct AudioExportCommand: ParsableCommand {
     )
 
     @OptionGroup var data: DataOptions
-    @OptionGroup var keys: KeychainOptions
 
     @Argument(help: "The clip's id, as recall audio record prints it.")
     var segmentID: Int64
@@ -24,7 +24,7 @@ struct AudioExportCommand: ParsableCommand {
             throw ValidationError("\(out) already exists. Pick a new file name.")
         }
         let directory = data.directory
-        let keyStore = keys.keyStore
+        let keyStore = KeychainKeyStore()
         guard let database = try RecallDatabase.openExisting(in: directory, keyStore: keyStore)
         else {
             print("No recordings yet.")

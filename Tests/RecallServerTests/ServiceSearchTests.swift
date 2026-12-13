@@ -73,3 +73,10 @@ private func seededDatabase() throws -> RecallDatabase {
     let answer = try await search.search(SearchRequest(query: "Lisbon", mode: .hybrid))
     #expect(answer.mode == .keyword)
 }
+
+@Test func aSearchReplyKeepsItsJSONShape() throws {
+    let reply = SearchReply(mode: .hybrid, results: [], note: "No model.")
+    let json = try ServerJSON.encoder.encode(reply)
+    let expected = #"{"mode":"hybrid","note":"No model.","results":[]}"#
+    #expect(String(decoding: json, as: UTF8.self) == expected)
+}
