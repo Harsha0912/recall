@@ -129,7 +129,8 @@ extension AppDelegate {
     }
 
     func runRetentionIfDue(now: Date = Date()) {
-        guard let context, !isRetentionRunning, retention.isDue(now: now) else { return }
+        guard let context, !isRetentionRunning, !isGoogleBackUpRunning, retention.isDue(now: now)
+        else { return }
         retention.markRun(at: now)
         isRetentionRunning = true
         let media = MediaFolder(dataDirectory: context.dataDirectory)

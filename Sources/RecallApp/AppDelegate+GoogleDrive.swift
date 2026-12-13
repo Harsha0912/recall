@@ -5,6 +5,8 @@ import RecallStorage
 
 extension AppDelegate {
     static let googleSignInTimeout: Duration = .seconds(300)
+    nonisolated static let googleBackUpInterval: TimeInterval = 15 * 60
+    static let googleBackUpSettle: TimeInterval = 5 * 60
     static let signInAgainNote =
         "Sign in to Google Drive again. Old recordings stay on this Mac until you do."
 
@@ -43,6 +45,33 @@ extension AppDelegate {
     func signInToGoogleDriveAgain() {
         guard let drive = googleDrive else { return }
         signInToGoogleDrive(drive.client, drive.session)
+    }
+
+    func backUpToGoogleDriveIfDue(now: Date = Date()) {
+        guard keepsOldMediaOnGoogleDrive, let session = googleDrive?.session, let context,
+            !isGoogleBackUpRunning, !isRetentionRunning, googleBackUp.isDue(now: now)
+        else { return }
+        googleBackUp.markRun(at: now)
+        isGoogleBackUpRunning = true
+        let database = context.database
+        let archiver = MediaArchiver(
+            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
+        )
+        let cutoff = now.addingTimeInterval(-Self.googleBackUpSettle)
+        Task {
+            defer { isGoogleBackUpRunning = false }
+            guard (try? await session.isSignedIn()) == true else { return }
+            do {
+                let report = try await Task.detached {
+                    try await archiver.backUp(database, finishedBefore: cutoff)
+                }.value
+                logger.log("google drive backup: \(report.summary, privacy: .public)")
+            } catch {
+                let reason = String(describing: error)
+                logger.error("google drive backup: \(reason, privacy: .public)")
+            }
+        }
     }
 
     func runRetention(_ job: RetentionJob, drive: DriveSession?, media: MediaFolder) async throws
@@ -106,6 +135,11 @@ extension AppDelegate {
     }
 
     private func turnOffGoogleDrive(_ session: DriveSession) {
+        guard !isGoogleBackUpRunning else {
+            let note = "Recall is copying recordings to Google Drive. Try again soon."
+            Task { await showGoogleDrive(note: note) }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Stop keeping old video and audio on Google Drive?"
         alert.informativeText =
@@ -127,6 +161,10 @@ extension AppDelegate {
                     for file in try await drive.list() {
                         try await drive.delete(id: file.id)
                     }
+                    try DriveForgetList.remove(
+                        DriveForgetList.pending(in: dataDirectory),
+                        in: dataDirectory
+                    )
                 }
                 try GoogleDriveSwitch.set(false, in: dataDirectory)
                 try await session.signOut()

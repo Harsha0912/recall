@@ -262,3 +262,69 @@ private struct ArchivingRetentionFixture {
     #expect(fixture.fileExists)
     #expect(try fixture.database.video.segments(from: .distantPast, to: fixture.now).count == 1)
 }
+
+@Test func backingUpCopiesFinishedRecordingsAndKeepsThemOnThisMac() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let url = try fixture.media.url(for: fixture.file)
+    let size = try Data(contentsOf: url).count
+    let md5 = try DriveClient.md5(of: url)
+    let drive = ScriptedDrive([
+        (200, nil, #"{"files":[]}"#),
+        (200, "https://www.googleapis.com/upload/drive/v3/files?upload_id=1", ""),
+        (200, nil, #"{"id":"b","name":"x","size":"\#(size)","md5Checksum":"\#(md5)"}"#),
+    ])
+
+    let report = try await fixture.archiver(drive)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+
+    #expect(report.uploaded == [fixture.file])
+    #expect(report.offloaded.isEmpty)
+    #expect(fixture.fileExists)
+}
+
+@Test func backingUpSkipsCopiesAlreadyOnDriveAndRecordingsStillGoing() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let size = try Data(contentsOf: try fixture.media.url(for: fixture.file)).count
+    let listed = #"{"id":"a","name":"\#(fixture.file)","size":"\#(size)","md5Checksum":"0"}"#
+    let drive = ScriptedDrive([(200, nil, #"{"files":[\#(listed)]}"#)])
+    let started = fixture.now.addingTimeInterval(-20 * 24 * 60 * 60)
+
+    let report = try await fixture.archiver(drive)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+    let early = try await fixture.archiver(ScriptedDrive([]))
+        .backUp(fixture.database, finishedBefore: started.addingTimeInterval(30))
+
+    #expect(report.alreadyThere == [fixture.file])
+    #expect(drive.calls == ["GET"])
+    #expect(early == ArchiveReport())
+}
+
+@Test func backingUpDeletesCopiesOfRecordingsDeletedWhileDriveIsOn() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    try GoogleDriveSwitch.set(true, in: fixture.folder)
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    _ = try deleter.delete(from: .distantPast, to: .distantFuture)
+    let listed = #"{"id":"a","name":"\#(fixture.file)","size":"1","md5Checksum":"0"}"#
+    let drive = ScriptedDrive([(200, nil, #"{"files":[\#(listed)]}"#), (204, nil, "")])
+
+    let report = try await fixture.archiver(drive)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+
+    #expect(report.forgotten == [fixture.file])
+    #expect(drive.calls == ["GET", "DELETE"])
+    #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+}
+
+@Test func backingUpKeepsANameToForgetUntilItsCopyIsGone() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    try DriveForgetList.add([fixture.file], in: fixture.folder)
+    let listed = #"{"id":"a","name":"\#(fixture.file)","size":"1","md5Checksum":"0"}"#
+    let drive = ScriptedDrive([(200, nil, #"{"files":[\#(listed)]}"#), (500, nil, "")])
+
+    let report = try await fixture.archiver(drive)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+
+    #expect(report.forgotten.isEmpty)
+    #expect(report.uploaded.isEmpty)
+    #expect(DriveForgetList.pending(in: fixture.folder) == [fixture.file])
+}

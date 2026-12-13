@@ -84,7 +84,7 @@ RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 
 The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
-In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
+In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
 
 ## Grant permissions
 
@@ -390,6 +390,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
+- `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
 - `recall.db-purge-pending` is an empty file that appears when a delete removed text from search but could not finish scrubbing the database file. The app retries every 5 seconds, and the next delete or retention run tries too. The file goes away when the scrub finishes.
 
 Outside that folder:

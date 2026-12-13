@@ -54,6 +54,7 @@ extension AppDelegate {
             logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
         }
         runRetentionIfDue()
+        backUpToGoogleDriveIfDue()
         scrubFreePagesIfDue()
         finishPendingPurge()
         readTodayIfDue()
