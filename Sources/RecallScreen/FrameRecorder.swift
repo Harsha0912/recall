@@ -46,6 +46,8 @@ public actor FrameRecorder: CaptureSource {
     var captureCount = 0
     var failuresInARow = 0
     var restartTask: Task<Void, Never>?
+    var saving: Task<Void, Never>?
+    let saveQueue = DispatchQueue(label: "recall.frame-recorder.save")
     let restartTiming: RestartTiming
     let displaysAwake: @Sendable () -> Bool
 
@@ -98,6 +100,7 @@ public actor FrameRecorder: CaptureSource {
         now: @escaping @Sendable () -> Date,
         makeEncoder: @escaping MakeVideoEncoder,
         restartTiming: RestartTiming = RestartTiming(),
+        busyRetry: BusyRetry = .standard,
         ledger: FrameLedger = FrameLedger(),
         displaysAwake: @escaping @Sendable () -> Bool = FrameRecorder.anyDisplayAwake,
         isAway: @escaping @Sendable () -> Bool = { false },
@@ -110,7 +113,11 @@ public actor FrameRecorder: CaptureSource {
         self.context = context
         self.source = source
         self.frontWindow = frontWindow
-        self.saver = SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
+        self.saver = SegmentSaver(
+            database: context.database,
+            mediaFiles: context.mediaFiles,
+            busyRetry: busyRetry
+        )
         self.segmentDuration = segmentDuration
         self.now = now
         self.keeper = FrameKeeper(maxFramesPerSecond: context.visualRecord.maxFramesPerSecond)
@@ -185,6 +192,7 @@ public actor FrameRecorder: CaptureSource {
         recentFrames?.forgetAll()
         discardOpenSegments()
         keeper.reset()
+        await savesFinished()
     }
 
     public func statusDetails() -> [String] {
