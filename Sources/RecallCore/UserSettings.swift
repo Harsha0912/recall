@@ -14,6 +14,9 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var audio: AudioSettings?
     public var storage: StorageSettings?
     public var server: ServerSettings?
+    public var alwaysBrowserBundleIDs: [String]
+    public var neverBrowserBundleIDs: [String]
+
     public var hotKeys: HotKeySettings?
     public var digest: DigestSettings?
 
@@ -26,6 +29,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         audio: AudioSettings? = nil,
         storage: StorageSettings? = nil,
         server: ServerSettings? = nil,
+        alwaysBrowserBundleIDs: [String] = [],
+        neverBrowserBundleIDs: [String] = [],
         hotKeys: HotKeySettings? = nil,
         digest: DigestSettings? = nil
     ) {
@@ -37,6 +42,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         self.audio = audio
         self.storage = storage
         self.server = server
+        self.alwaysBrowserBundleIDs = alwaysBrowserBundleIDs
+        self.neverBrowserBundleIDs = neverBrowserBundleIDs
         self.hotKeys = hotKeys
         self.digest = digest
     }
@@ -65,6 +72,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio)
         storage = try container.decodeIfPresent(StorageSettings.self, forKey: .storage)
         server = try container.decodeIfPresent(ServerSettings.self, forKey: .server)
+        alwaysBrowserBundleIDs =
+            try container.decodeIfPresent([String].self, forKey: .alwaysBrowserBundleIDs) ?? []
+        neverBrowserBundleIDs =
+            try container.decodeIfPresent([String].self, forKey: .neverBrowserBundleIDs) ?? []
         hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
         digest = try container.decodeIfPresent(DigestSettings.self, forKey: .digest)
     }
@@ -125,6 +136,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
 
     public func applied(to config: RecallConfig) throws -> RecallConfig {
         var result = config
+        result.alwaysBrowserBundleIDs = alwaysBrowserBundleIDs
+        result.neverBrowserBundleIDs = neverBrowserBundleIDs
         result.exclusions.bundleIDs.formUnion(excludedBundleIDs)
         result.exclusions.hosts.append(contentsOf: excludedHosts)
         if let recordPrivateWindows {
@@ -227,5 +240,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case server
         case hotKeys
         case digest
+        case alwaysBrowserBundleIDs
+        case neverBrowserBundleIDs
     }
 }

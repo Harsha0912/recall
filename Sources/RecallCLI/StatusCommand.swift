@@ -53,8 +53,12 @@ struct StatusCommand: ParsableCommand {
         } else {
             print("Moments saved: none. No recordings yet.")
         }
+        let config = try ConfigFile.load(dataDirectory: directory)
+        for line in BrowserDetection(config: config).statusLines() {
+            print(TerminalText.clean(line))
+        }
         let policy = RetentionPolicy.resolve(
-            config: try ConfigFile.load(dataDirectory: directory),
+            config: config,
             hardware: HardwareTier.current()
         )
         let usage = try StorageUsage.measure(dataDirectory: directory, database: database)

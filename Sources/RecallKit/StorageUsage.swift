@@ -64,7 +64,10 @@ public struct StorageUsage: Equatable, Sendable {
             video: media.bytes(of: .video),
             audio: media.bytes(of: .audio),
             backups: DatabaseUpgrade.backupBytes(in: dataDirectory),
-            journal: DatabaseUpgrade.journalBytes(in: dataDirectory)
+            journal: DatabaseUpgrade.journalBytes(
+                in: dataDirectory,
+                excludingLiveBytes: stored.text + stored.vectors
+            )
         )
         let since = now.addingTimeInterval(-growthWindow)
         guard includesGrowth, let recent = try database?.recentRows(since: since) else {
