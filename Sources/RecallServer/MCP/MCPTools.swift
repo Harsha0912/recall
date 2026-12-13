@@ -79,7 +79,7 @@ struct MCPTools: Sendable {
         content(outgoing(text))
     }
 
-    private static func content(_ text: String) -> JSONValue {
+    static func content(_ text: String) -> JSONValue {
         .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
     }
 
@@ -110,7 +110,7 @@ struct MCPTools: Sendable {
             || [0x00AD, 0x034F, 0x180E, 0x200B, 0x3164, 0xFEFF].contains(value)
     }
 
-    private static func errorResult(_ message: String) -> JSONValue {
+    static func errorResult(_ message: String) -> JSONValue {
         .object([
             "content": .array([.object(["type": "text", "text": .string(message)])]),
             "isError": .bool(true),
@@ -229,11 +229,12 @@ struct MCPTools: Sendable {
         ),
     ]
 
-    private static func tool(
+    static func tool(
         _ name: String,
         _ description: String,
         properties: [String: JSONValue],
-        required: [String] = []
+        required: [String] = [],
+        readOnly: Bool = true
     ) -> JSONValue {
         .object([
             "name": .string(name),
@@ -244,7 +245,8 @@ struct MCPTools: Sendable {
                 "required": .array(required.map(JSONValue.string)),
                 "additionalProperties": .bool(false),
             ]),
-            "annotations": .object(["readOnlyHint": .bool(true), "openWorldHint": .bool(false)]),
+            "annotations": .object(["readOnlyHint": .bool(readOnly), "openWorldHint": .bool(false)]
+            ),
         ])
     }
 

@@ -1,0 +1,224 @@
+import CryptoKit
+import Foundation
+
+public enum FindingPermission: Hashable, Sendable {
+    case read, contribute, evidence
+}
+
+public enum FindingSourceKind: String, Codable, Sendable {
+    case observation, userDecision
+}
+
+public enum FindingError: Error, Equatable {
+    case denied, invalid, conflict, unavailable
+}
+
+public struct FindingPreview: Codable, Sendable, Equatable {
+    public let id: String
+    public let revision: Int
+    public let deleted: Bool
+    public let author: String?
+    public let sourceID: String?
+    public let preview: String?
+    public let kind: String?
+    public let timestamp: Double?
+    public let untrusted: Bool
+}
+
+public struct FindingPage: Codable, Sendable {
+    public let items: [FindingPreview]
+    public let cursor: String?
+    public let hasMore: Bool
+}
+
+public struct FindingEvidence: Codable, Sendable {
+    public let sourceID: String
+    public let sourceKind: FindingSourceKind
+    public let text: String
+    public let finding: String
+    public let untrusted: Bool
+}
+
+public final class FindingBank: @unchecked Sendable {
+    private let db: Database
+    private let now: @Sendable () -> Date
+    private var grants: [UUID: FindingScope] = [:]
+    private let cursorKey: SymmetricKey
+
+    public init(
+        directory: URL,
+        key: Data,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
+        guard directory.isFileURL else { throw FindingError.invalid }
+        let manager = FileManager.default
+        try manager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let attributes = try manager.attributesOfItem(atPath: directory.path)
+        guard attributes[.type] as? FileAttributeType == .typeDirectory,
+            attributes[.posixPermissions] as? Int == 0o700,
+            attributes[.ownerAccountID] as? Int == Int(geteuid())
+        else { throw FindingError.denied }
+        let url = directory.appendingPathComponent("findings.sqlite")
+        for name in try manager.contentsOfDirectory(atPath: directory.path) {
+            guard [url.lastPathComponent, "findings.sqlite-journal"].contains(name) else {
+                throw FindingError.denied
+            }
+            let file = try manager.attributesOfItem(
+                atPath: directory.appendingPathComponent(name).path
+            )
+            guard file[.type] as? FileAttributeType == .typeRegular,
+                file[.referenceCount] as? Int == 1
+            else { throw FindingError.denied }
+        }
+        db = try Database(url: url, key: key)
+        self.now = now
+        cursorKey = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: key),
+            info: Data("recall.findings.cursor.v1".utf8),
+            outputByteCount: 32
+        )
+        try db.inTransaction {
+            try db.execute(FindingStore.schema)
+            try FindingStore(db: db, now: now()).expire()
+        }
+    }
+
+    public func grant(
+        author: String,
+        project: String,
+        permissions: Set<FindingPermission> = []
+    ) throws -> FindingSession {
+        try FindingStore.validate(author, bytes: 64)
+        try FindingStore.validate(project, bytes: 64)
+        let token = UUID()
+        db.locked {
+            grants[token] = FindingScope(author: author, project: project, permissions: permissions)
+        }
+        return FindingSession(bank: self, token: token)
+    }
+
+    public func revoke(_ session: FindingSession) throws {
+        guard session.bank === self else { throw FindingError.denied }
+        db.locked { grants[session.token] = nil }
+    }
+
+    public func register(
+        project: String,
+        text: String,
+        expires: Date,
+        kind: FindingSourceKind = .observation
+    ) throws -> String {
+        try afterExpiry { store in
+            try FindingStore.validate(project, bytes: 64)
+            try FindingStore.validate(text, bytes: 2048)
+            return try store.register(project: project, text: text, expires: expires, kind: kind)
+        }
+    }
+
+    public func remove(sourceID: String) throws {
+        try afterExpiry { _ in
+            try FindingStore.validateID(sourceID)
+            let delete = try db.prepare("DELETE FROM sources WHERE id = ?")
+            try delete.bind(sourceID, at: 1)
+            _ = try delete.step()
+        }
+    }
+
+    fileprivate func allows(_ token: UUID, _ permission: FindingPermission) -> Bool {
+        db.locked {
+            guard let scope = grants[token], scope.permissions.contains(permission) else {
+                return false
+            }
+            return permission != .evidence || scope.permissions.contains(.read)
+        }
+    }
+
+    fileprivate func access<T>(
+        _ token: UUID,
+        _ permission: FindingPermission,
+        _ operation: (FindingStore, FindingScope, SymmetricKey) throws -> T
+    ) throws -> T {
+        try afterExpiry { store in
+            guard allows(token, permission), let scope = grants[token] else {
+                throw FindingError.denied
+            }
+            return try operation(store, scope, cursorKey)
+        }
+    }
+
+    private func afterExpiry<T>(_ operation: (FindingStore) throws -> T) throws -> T {
+        try db.inTransaction {
+            let store = FindingStore(db: db, now: now())
+            try store.expire()
+            return Result {
+                try db.inWriteScope { try operation(store) }
+            }
+        }.get()
+    }
+}
+
+struct FindingScope {
+    let author: String
+    let project: String
+    let permissions: Set<FindingPermission>
+}
+
+public struct FindingSession: Sendable {
+    fileprivate let bank: FindingBank
+    fileprivate let token: UUID
+
+    public func allows(_ permission: FindingPermission) -> Bool {
+        bank.allows(token, permission)
+    }
+
+    package func write(
+        _ parse: () throws -> (requestID: String, action: FindingWrite, text: String)
+    ) throws -> FindingPreview {
+        try bank.access(token, .contribute) { store, scope, _ in
+            let input = try parse()
+            return try store.write(scope, input.requestID, input.action, input.text)
+        }
+    }
+
+    public func contribute(requestID: String, sourceID: String, text: String) throws
+        -> FindingPreview
+    {
+        try write { (requestID, .create(sourceID), text) }
+    }
+
+    public func correct(
+        requestID: String,
+        id: String,
+        revision: Int,
+        text: String
+    ) throws -> FindingPreview {
+        try write { (requestID, .correct(id, revision), text) }
+    }
+
+    public func search(
+        query: String,
+        cursor: String? = nil,
+        limit: Int = 5
+    ) throws -> FindingPage {
+        try bank.access(token, .read) { store, scope, key in
+            try FindingStore.validate(query, bytes: 128)
+            return try store.page(scope, key, query, cursor, limit)
+        }
+    }
+
+    public func changes(cursor: String? = nil, limit: Int = 5) throws -> FindingPage {
+        try bank.access(token, .read) { store, scope, key in
+            try store.page(scope, key, nil, cursor, limit)
+        }
+    }
+
+    public func evidence(id: String) throws -> FindingEvidence {
+        try bank.access(token, .evidence) { store, scope, _ in
+            try store.evidence(scope, id)
+        }
+    }
+}
