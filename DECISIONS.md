@@ -2405,3 +2405,7 @@ The menu said "Connect to Claude…" and the welcome window said "Connect to Cla
 ## 2026-12-13: The welcome window says what Skip for now does and marks Start recording
 
 On a real Mac, "Skip for now" closed the window with no hint that Recall stays paused. The footnote next to the buttons now says that on the first launch Skip for now leaves Recall paused until Resume recording is chosen in the menu (on later opens, when a permission went missing, Recall is already recording and skipping leaves it so), in place of the old "change it any time" line. "Start recording" uses the prominent button style so it reads as the main choice. It still has no Return shortcut, so pressing Return in the window does not start recording by accident.
+
+## 2026-12-13: The control file is read only when it changes
+
+The app and `LiveSources` each watch `control.json` every half second, and each tick opened the file and decoded its JSON. A screen-only idle profile on the M2 Air put `RecordingControl.read < observe` at 6.3% of Recall's busy samples. Now each tick only reads the file's modification date and file number, and reads the JSON when either changed. The file number catches an atomic replace even within one timestamp, and the date catches a rewrite in place. A deleted file changes both, so it still goes back to the defaults. Watching the folder with a file system event source was not used, because the database in the same folder changes all the time.
