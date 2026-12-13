@@ -88,11 +88,19 @@ public struct SearchService: Sendable {
         if request.searchesScreen {
             let matches = try search.nearestMoments(to: query, filter: filter, limit: candidates)
             let moments = try database.moments.moments(rowIDs: matches.map(\.ownerID))
+            let chrome = try EmbeddingIndexer.chromeByApp(
+                for: moments.values.filter { request.keeps($0) },
+                moments: database.moments
+            )
             let results = matches.compactMap { match -> (SearchItem.Source, String)? in
                 guard let moment = moments[match.ownerID], request.keeps(moment) else {
                     return nil
                 }
-                let chunks = EmbeddingText.chunks(of: moment, maxCharacters: engine.maxCharacters)
+                let chunks = EmbeddingText.chunks(
+                    of: moment,
+                    maxCharacters: engine.maxCharacters,
+                    chrome: chrome[EmbeddingIndexer.appKey(moment)] ?? []
+                )
                 return (.screen(moment), Self.snippet(chunks, match.chunk))
             }
             lists.add(results, foundBy: .meaning)
@@ -114,9 +122,11 @@ public struct SearchService: Sendable {
     }
 
     static func snippet(_ chunks: [String], _ index: Int) -> String {
-        guard chunks.indices.contains(index) else { return "" }
-        let lines = chunks[index].split(separator: "\n", maxSplits: 1)
-        let body = lines.count == 2 ? String(lines[1]) : chunks[index]
+        let picked = chunks.indices.contains(index) ? index : 0
+        guard chunks.indices.contains(picked) else { return "" }
+        let chunk = chunks[picked]
+        let lines = chunk.split(separator: "\n", maxSplits: 1)
+        let body = lines.count == 2 ? String(lines[1]) : chunk
         return body.count > 160 ? String(body.prefix(160)) + "…" : body
     }
 }

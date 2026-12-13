@@ -26,6 +26,7 @@ public actor EmbeddingIndexer: CaptureSource {
     private var faultWait: Duration
     private var watermark: PendingWatermark?
     private var countedAt: Date?
+    private var chromeCache: [String: ChromeEntry] = [:]
     private let sleep: @Sendable (Duration) async -> Void
     private let now: @Sendable () -> Date
 
@@ -173,15 +174,24 @@ public actor EmbeddingIndexer: CaptureSource {
         let settled = now.addingTimeInterval(-Self.settleDelay)
         let store = database.embeddings
         let model = engine.modelID
+        let pending = try store.pendingMoments(
+            model: model,
+            settledBefore: settled,
+            limit: batchSize,
+            after: mark?.momentRowID ?? 0
+        )
+        let chrome = try cachedChrome(for: pending, now: now)
         let moments = try await index(
-            try store.pendingMoments(
-                model: model,
-                settledBefore: settled,
-                limit: batchSize,
-                after: mark?.momentRowID ?? 0
-            ),
+            pending,
             engine: engine,
-            plan: { try Self.momentPlan($0, store: store, engine: engine) },
+            plan: { row in
+                try Self.momentPlan(
+                    row,
+                    store: store,
+                    engine: engine,
+                    chrome: chrome[Self.appKey(row.moment)] ?? []
+                )
+            },
             markFailed: { try store.markFailed($0, model: model) }
         )
         let transcripts = try await index(
@@ -205,13 +215,70 @@ public actor EmbeddingIndexer: CaptureSource {
         return moments + transcripts
     }
 
+    static let chromeSample = 200
+
+    static func appKey(_ moment: Moment) -> String {
+        moment.bundleID.isEmpty ? moment.appName : moment.bundleID
+    }
+
+    static let chromeLifetime: TimeInterval = 600
+
+    func cachedChrome(for pending: [PendingMoment], now: Date) throws -> [String: Set<String>] {
+        var result: [String: Set<String>] = [:]
+        var stale: [Moment] = []
+        for row in pending {
+            let key = Self.appKey(row.moment)
+            if let entry = chromeCache[key],
+                (0..<Self.chromeLifetime).contains(now.timeIntervalSince(entry.at))
+            {
+                result[key] = entry.chrome
+            } else {
+                stale.append(row.moment)
+            }
+        }
+        for (key, lines) in try Self.chromeByApp(for: stale, moments: database.moments) {
+            chromeCache[key] = ChromeEntry(chrome: lines, at: now)
+            result[key] = lines
+        }
+        return result
+    }
+
+    static func chromeByApp(
+        for pending: [PendingMoment],
+        moments: MomentStore
+    ) throws -> [String: Set<String>] {
+        try chromeByApp(for: pending.map(\.moment), moments: moments)
+    }
+
+    static func chromeByApp(
+        for shown: [Moment],
+        moments: MomentStore
+    ) throws -> [String: Set<String>] {
+        var chrome: [String: Set<String>] = [:]
+        for key in Set(shown.map { appKey($0) }) where !key.isEmpty {
+            let recent = try moments.recentMoments(
+                from: .distantPast,
+                to: .distantFuture,
+                app: key,
+                limit: chromeSample
+            )
+            chrome[key] = ChromeLines.detect(recent.reversed().map(\.text))
+        }
+        return chrome
+    }
+
     static func momentPlan(
         _ pending: PendingMoment,
         store: EmbeddingStore,
-        engine: any EmbeddingEngine
+        engine: any EmbeddingEngine,
+        chrome: Set<String> = []
     ) throws -> EmbedPlan? {
         let model = engine.modelID
-        let pieces = EmbeddingText.chunks(of: pending.moment, maxCharacters: engine.maxCharacters)
+        let pieces = EmbeddingText.chunks(
+            of: pending.moment,
+            maxCharacters: engine.maxCharacters,
+            chrome: chrome
+        )
         guard !pieces.isEmpty else { return nil }
         let keys = pieces.map { EmbeddingStore.chunkKey(model: model, text: $0) }
         var known = try store.storedChunkKeys(keys)
@@ -346,6 +413,11 @@ public actor EmbeddingIndexer: CaptureSource {
         let indexed = counts.indexedMoments + counts.indexedTranscripts
         return "\(indexed) indexed, \(counts.pendingTotal) waiting, \(counts.failedTotal) failed"
     }
+}
+
+struct ChromeEntry {
+    var chrome: Set<String>
+    var at: Date
 }
 
 struct EmbedPlan {
