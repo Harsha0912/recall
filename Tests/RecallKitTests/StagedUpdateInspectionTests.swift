@@ -309,11 +309,8 @@ private func trialOnCopies(
             payload: payload,
             signature: signer.signature(for: payload.signingBytes())
         )
-        func prepare(
-            _ trigger: UpdateCadence.Trigger,
-            at date: Date
-        ) throws -> UpdateCoordinator.Result {
-            let coordinator = UpdateCoordinator(
+        func coordinator(at date: Date) -> UpdateCoordinator {
+            UpdateCoordinator(
                 directory: folder,
                 key: key,
                 assessment: gate,
@@ -329,7 +326,12 @@ private func trialOnCopies(
                     )
                 }
             )
-            return try coordinator.prepare(
+        }
+        func prepare(
+            _ trigger: UpdateCadence.Trigger,
+            at date: Date
+        ) throws -> UpdateCoordinator.Result {
+            try coordinator(at: date).prepare(
                 trigger,
                 from: origin,
                 installed: installed,
@@ -373,7 +375,22 @@ private func trialOnCopies(
             stop.transaction.originalLaunch == launch, stop.transaction.previous == segment,
             stop.transaction.candidate == new, stop.completed == expected
         else { throw InspectionFailure.exchangeTrial }
-        var id = token
+        let confirmed = try coordinator(at: time).verifyBeforeStop(
+            expected: token,
+            installed: installed,
+            candidate: alternate
+        )
+        guard confirmed.id != token, confirmed.check.installed == old,
+            confirmed.check.candidate == new, confirmed.check.approval == check.approval,
+            confirmed.check.benchmark == check.benchmark,
+            let fresh = try journal.current(), fresh.id == confirmed.id,
+            fresh.transaction.step == .stop, fresh.transaction.originalLaunch == launch,
+            fresh.transaction.previous == segment, fresh.transaction.candidate == new,
+            fresh.transaction.lastObservation == time, fresh.completed == expected,
+            fresh.sequence == stop.sequence,
+            fresh.sequence?.authorizesForwardProgress(at: time) == true
+        else { throw InspectionFailure.exchangeTrial }
+        var id = confirmed.id
         func advance(
             _ step: Tx.Step,
             _ seconds: TimeInterval,
@@ -404,7 +421,7 @@ private func trialOnCopies(
             }
             let next = try journal.reconcile(
                 expected: id,
-                check: check,
+                check: confirmed.check,
                 observation: observed,
                 paused: false,
                 stoppedAtLastCapture: step == .stop ? time : nil,

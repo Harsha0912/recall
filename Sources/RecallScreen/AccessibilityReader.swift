@@ -14,6 +14,8 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
     public let textReuse: IdleTextReuse
+    package var verification: BrowserReadCounts?
+    private let documentRequests = ChromeDocumentRequests()
 
     public init(
         exclusions: ExclusionList = .defaults,
@@ -87,12 +89,26 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             detection.kind(processID: app.processIdentifier, bundleID: bundleID)
             == .browser
         snapshot.isBrowser = isBrowser
-        return readContent(in: window, snapshot: snapshot)
+        return readContent(
+            in: window,
+            snapshot: snapshot,
+            launchDate: bundleID == "com.google.Chrome" ? app.launchDate : nil
+        ) {
+            guard app.isActive, !app.isTerminated else { return .invalidUIElement }
+            self.verification?.record(.documentRequested)
+            return AXUIElementSetAttributeValue(
+                appElement,
+                "AXEnhancedUserInterface" as CFString,
+                kCFBooleanTrue
+            )
+        }
     }
 
     func readContent<Node: AccessibilityNode>(
         in window: Node,
-        snapshot initial: ScreenSnapshot
+        snapshot initial: ScreenSnapshot,
+        launchDate: Date? = nil,
+        requestDocument: (() -> AXError)? = nil
     ) -> ScreenSnapshot {
         var snapshot = initial
         let bundleID = snapshot.bundleID
@@ -123,9 +139,28 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             place: snapshot.window,
             url: snapshot.url
         )
+        let counts = page == nil ? nil : verification
+        if snapshot.window == nil { counts?.record(.noPlace) }
+        if let page, page.readAddressField || page.hitLimit || page.uncertainAddress {
+            counts?.record(.pageUncertain)
+        }
+        var reusedText = true
         let text = textReuse.text(in: reused) {
+            reusedText = false
             guard let page, let address = snapshot.url else { return walker.walkText(from: window) }
-            let result = walker.browserText(from: window, address: address)
+            let result = walker.browserText(from: window, address: address, verification: counts)
+            if result.interfaceOnly, bundleID == "com.google.Chrome",
+                !page.hitLimit, !page.uncertainAddress, let requestDocument,
+                let place = snapshot.window, place.processID > 0, place.title == windowTitle,
+                !windowTitle.isEmpty, let url = URL(string: address),
+                url.host()?.isEmpty == false, url.user == nil, url.password == nil
+            {
+                documentRequests.request(
+                    for: place.processID,
+                    launched: launchDate,
+                    send: requestDocument
+                )
+            }
             guard !page.readAddressField, !page.hitLimit, !page.uncertainAddress else {
                 return (result.walk.text, true)
             }
@@ -138,9 +173,11 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
                 place.frame.size.width.isFinite, place.frame.size.height.isFinite
             {
                 snapshot.pixelText = .emptyDocument
+                counts?.record(.eligible)
             }
             return result.walk
         }
+        if reusedText { counts?.record(.cached) }
         snapshot.text = text
         return snapshot
     }
@@ -170,5 +207,49 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             "AXManualAccessibility" as CFString,
             kCFBooleanTrue
         )
+    }
+}
+
+final class ChromeDocumentRequests: @unchecked Sendable {
+    private struct Attempt {
+        let launched: Date?
+        var retryAfter: ContinuousClock.Instant?
+    }
+
+    private let lock = NSLock()
+    private var attempts: [Int32: Attempt] = [:]
+
+    @discardableResult
+    func request(
+        for processID: Int32,
+        launched: Date?,
+        at now: ContinuousClock.Instant = .now,
+        send: () -> AXError
+    ) -> Bool {
+        let first = Attempt(launched: launched)
+        let admission: Attempt? = lock.withLock {
+            if let prior = attempts[processID] {
+                if let launched, let previous = prior.launched, launched > previous {
+                    attempts[processID] = first
+                    return first
+                }
+                guard prior.launched == launched, let retry = prior.retryAfter, now >= retry
+                else { return nil }
+                attempts[processID] = first
+                return prior
+            }
+            attempts[processID] = first
+            return first
+        }
+        guard let admission else { return false }
+        let result = send()
+        if result == .invalidUIElement, admission.retryAfter == nil {
+            lock.withLock {
+                if attempts[processID]?.launched == launched {
+                    attempts[processID]?.retryAfter = now + .seconds(60)
+                }
+            }
+        }
+        return true
     }
 }

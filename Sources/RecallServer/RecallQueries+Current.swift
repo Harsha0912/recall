@@ -159,8 +159,8 @@ extension RecallQueries {
         }
         let header =
             (sessionNote + [
-                "Last \(minutes) minutes, newest first, times in \(timeZone.identifier), "
-                    + "no screen text:"
+                "Last \(minutes) minutes of windows and pages opened and searches made, "
+                    + "newest first, times in \(timeZone.identifier), no screen text:"
             ]).joined(separator: "\n")
         let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
         var shown = all

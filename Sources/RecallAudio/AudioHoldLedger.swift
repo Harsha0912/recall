@@ -48,6 +48,35 @@ struct AudioTally: Equatable, Sendable {
         .joined(separator: ", ")
     }
 
+    func sampleBalance(held: TimeInterval) -> String {
+        let rate = AudioChunk.transcriptionSampleRate
+        let prefix = "system audio balance: rounded samples at \(rate) Hz, "
+        let unavailable = prefix + "unavailable"
+        func samples(_ seconds: TimeInterval) -> Int64? {
+            let value = seconds * Double(rate)
+            guard value.isFinite, value >= 0, value.ulp <= 0.01,
+                abs(value - value.rounded()) <= 0.01
+            else {
+                return nil
+            }
+            return Int64(exactly: value.rounded())
+        }
+        guard let input = samples(received), let output = samples(released),
+            let waiting = samples(held), let lost = samples(dropped)
+        else { return unavailable }
+        var reasons: [String] = []
+        var sum: Int64 = 0
+        for reason in AudioDrop.allCases {
+            guard let count = samples(drops[reason] ?? 0) else { return unavailable }
+            sum += count
+            reasons.append("\(reason.rawValue) \(count)")
+        }
+        guard sum == lost else { return unavailable }
+        let delta = input - output - waiting - lost
+        return prefix + "received \(input), released \(output), held \(waiting), dropped \(lost), "
+            + "delta \(delta) (" + reasons.joined(separator: ", ") + ")"
+    }
+
     func summary(held: TimeInterval?, silenced: [AudioDrop: TimeInterval] = [:]) -> String {
         var parts = ["\(Self.seconds(received)) received"]
         if let held { parts.append("\(Self.seconds(held)) held") }

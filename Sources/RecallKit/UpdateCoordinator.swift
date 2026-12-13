@@ -22,6 +22,78 @@ struct UpdateCoordinator {
     let now: () -> Date
     let observe: () throws -> Status
 
+    private var history: UpdateCadenceHistory {
+        UpdateCadenceHistory(directory: directory, key: key, assessment: assessment)
+    }
+
+    private var journal: UpdateJournal {
+        UpdateJournal(directory: directory, key: key, assessment: assessment)
+    }
+
+    struct ConfirmedStop {
+        let id: UUID
+        let check: UpdateCheck
+    }
+
+    private func verifiedStatus(
+        _ transaction: UpdateTransaction,
+        installed: URL,
+        candidate: URL
+    ) throws -> (Status, UpdateCheck) {
+        let approval = UpdateCheck.Approval(
+            installed: transaction.previous.build,
+            candidate: transaction.candidate
+        )
+        var observed: Status?
+        try assessment.identity.verifyUpgrade(
+            installed: installed,
+            candidate: candidate,
+            approval: approval
+        ) {
+            observed = try observe()
+        }
+        guard let status = observed else { throw UpdateJournal.Failure.ineligible }
+        let check = UpdateCheck(
+            installed: approval.installed,
+            candidate: approval.candidate,
+            approval: approval,
+            benchmark: status.benchmark
+        )
+        return (status, check)
+    }
+
+    func verifyBeforeStop(expected: UUID, installed: URL, candidate: URL) throws -> ConfirmedStop {
+        try history.withExclusiveAccess { stored, _ in
+            guard let stored else { throw UpdateCadence.Failure.discontinuity }
+            let pending = try journal.recheckStop(expected: expected)
+            let (status, check) = try verifiedStatus(
+                pending.transaction,
+                installed: installed,
+                candidate: candidate
+            )
+            let time = now()
+            let eligible =
+                time >= stored.lastObserved
+                && check.decision(at: time, trigger: .manual) == .eligible
+                && !status.paused && status.safety == .safe
+                && status.schema == check.installed.schema
+                && status.runtime
+                    == .running(
+                        build: check.installed,
+                        launchID: pending.transaction.originalLaunch
+                    )
+            let validated = try journal.validateStop(
+                expected: pending.id,
+                at: time,
+                eligible: eligible
+            )
+            guard eligible, validated.transaction.step == .stop,
+                validated.sequence?.authorizesForwardProgress(at: time) == true
+            else { throw UpdateJournal.Failure.ineligible }
+            return ConfirmedStop(id: validated.id, check: check)
+        }
+    }
+
     func prepare(
         _ trigger: UpdateCadence.Trigger,
         from origin: UpdateJournal.Origin,
@@ -30,8 +102,6 @@ struct UpdateCoordinator {
         review: UpdateAssessment.SignedReview?,
         segment: UpdateTransaction.Segment
     ) throws -> Result {
-        let history = UpdateCadenceHistory(directory: directory, key: key, assessment: assessment)
-        let journal = UpdateJournal(directory: directory, key: key, assessment: assessment)
         return try history.withExclusiveAccess { stored, save in
             guard let stored else { throw UpdateCadence.Failure.discontinuity }
             let prior = try journal.current()
@@ -91,7 +161,8 @@ struct UpdateCoordinator {
                     benchmark: initial.benchmark,
                     paused: initial.paused,
                     segment: segment,
-                    observation: observation
+                    observation: observation,
+                    awaitingConfirmation: true
                 ) {
                     guard try observe() == initial else { throw UpdateJournal.Failure.ineligible }
                     confirmed = now()
@@ -105,14 +176,29 @@ struct UpdateCoordinator {
                 return confirmed
             }
             guard let stop else { return .checked(outcome) }
-            let status = try observe()
+            guard let report = outcome.report, case .eligible = report.decision else {
+                let pending = try journal.validateStop(
+                    expected: stop.id,
+                    at: lastObserved,
+                    eligible: false
+                )
+                return .pending(pending.id)
+            }
+            let (status, _) = try verifiedStatus(
+                stop.transaction,
+                installed: installed,
+                candidate: candidate
+            )
             let completion = now()
-            try journal.validateStop(expected: stop.id)
-            guard status == initial, let report = outcome.report, case .eligible = report.decision,
-                completion >= lastObserved,
-                stop.sequence?.authorizesForwardProgress(at: completion) == true
-            else { return .pending(stop.id) }
-            return .reserved(stop.id, outcome)
+            let validated = try journal.validateStop(
+                expected: stop.id,
+                at: completion,
+                eligible: status == initial && completion >= lastObserved
+            )
+            guard validated.transaction.step == .stop,
+                validated.sequence?.authorizesForwardProgress(at: completion) == true
+            else { return .pending(validated.id) }
+            return .reserved(validated.id, outcome)
         }
     }
 }

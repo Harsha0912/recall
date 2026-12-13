@@ -13,6 +13,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let deadline: SurveyDeadline
     let outputWatch: (any AudioOutputWatch)?
     let ledger: AudioHoldLedger
+    let reportsSurveyCounts: Bool
+    private var surveyCounts: AudioSurveyCounts?
     var silencedBy = AudioDrop.silenced
     var history = OutputHistory()
     var guards: [PlaybackSilence] = []
@@ -53,6 +55,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         deadline: SurveyDeadline = SurveyDeadline(),
         outputWatch: (any AudioOutputWatch)? = nil,
         ledger: AudioHoldLedger = AudioHoldLedger(),
+        reportsSurveyCounts: Bool = false,
         logSurvey: @escaping @Sendable (String) -> Void = {
             AudioLog.logger.log("\($0, privacy: .public)")
         }
@@ -67,6 +70,16 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.deadline = deadline
         self.outputWatch = outputWatch
         self.ledger = ledger
+        self.reportsSurveyCounts = reportsSurveyCounts
+    }
+
+    func countSurvey(session current: Int, _ update: (inout AudioSurveyCounts) -> Void) {
+        guard reportsSurveyCounts else { return }
+        lock.withLock {
+            guard session == current, var counts = surveyCounts else { return }
+            update(&counts)
+            surveyCounts = counts
+        }
     }
 
     func statusNote() -> String? {
@@ -75,11 +88,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     func statusDetails() -> [String] {
         lock.withLock {
-            guard filter != nil || ledger.snapshot.received > 0 else { return noteDetails }
-            let hold = ledger.snapshot.summary(
-                held: held.heldSeconds,
-                silenced: ledger.silencedSeconds
-            )
+            let tally = ledger.snapshot
+            guard filter != nil || tally.received > 0 else { return noteDetails }
+            let waiting = held.heldSeconds
+            let hold = tally.summary(held: waiting, silenced: ledger.silencedSeconds)
             let surveys = ledger.surveys.snapshot.summary.map { ["system audio surveys: " + $0] }
             var details = noteDetails
             if !formerGuards.isEmpty {
@@ -88,6 +100,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 )
             }
             details += ["system audio hold: " + hold] + (surveys ?? [])
+            if filter != nil, let surveyCounts { details.append(surveyCounts.line) }
+            if reportsSurveyCounts, filter != nil {
+                details.append(tally.sampleBalance(held: waiting))
+            }
             if let requestedAt, let delivery = source.delivery, delivery.session == session {
                 details.append(delivery.line(requestedAt: requestedAt, now: now()))
             }
@@ -185,6 +201,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     private func resetSession() async -> Int {
         let (current, refresh, observer, update) = lock.withLock {
             session += 1
+            if reportsSurveyCounts { surveyCounts = AudioSurveyCounts() }
             defer {
                 onSamples = nil
                 filter = nil

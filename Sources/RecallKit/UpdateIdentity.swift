@@ -56,7 +56,12 @@ struct UpdateIdentity {
         try read(bundle).build
     }
 
-    func verifyUpgrade(installed: URL, candidate: URL, approval: UpdateCheck.Approval) throws {
+    func verifyUpgrade(
+        installed: URL,
+        candidate: URL,
+        approval: UpdateCheck.Approval,
+        beforeFinalDigest: () throws -> Void = {}
+    ) throws {
         let prior = try read(installed)
         let next = try read(candidate)
         guard prior.build == approval.installed, next.build == approval.candidate,
@@ -64,8 +69,10 @@ struct UpdateIdentity {
             prior.build.permissionIdentity == next.build.permissionIdentity,
             prior.build.schema == next.build.schema,
             prior.drive == nil || prior.drive == next.drive,
-            prior.digestWorker == nil || prior.digestWorker == next.digestWorker,
-            try Self.digest(Self.snapshot(installed).files) == approval.installed.digest,
+            prior.digestWorker == nil || prior.digestWorker == next.digestWorker
+        else { throw Failure.identityMismatch }
+        try beforeFinalDigest()
+        guard try Self.digest(Self.snapshot(installed).files) == approval.installed.digest,
             try Self.digest(Self.snapshot(candidate).files) == approval.candidate.digest
         else { throw Failure.identityMismatch }
     }

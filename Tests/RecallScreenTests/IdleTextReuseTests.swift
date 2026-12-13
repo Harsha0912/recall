@@ -225,3 +225,81 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     let clean = FakeNode(role: "AXWindow", document: url, children: [next])
     #expect(reader.readContent(in: clean, snapshot: page).text == "New board")
 }
+
+@Test func browserVerificationCountsWalkReasonsWithoutContent() {
+    let clock = FakeInputClock()
+    let counts = BrowserReadCounts()
+    let instant = ContinuousClock.now
+    var reader = AccessibilityReader(
+        walker: TextWalker(limits: .standard, now: { instant }),
+        textReuse: makeReuse(clock)
+    )
+    #expect(reader.verification == nil)
+    reader.verification = counts
+    let url = "https://garden.example/board"
+    let page = ScreenSnapshot(
+        appName: "Browser",
+        bundleID: "com.google.Chrome",
+        windowTitle: "Board",
+        text: "",
+        capturedAt: clock.time,
+        isBrowser: true,
+        window: window("Board").place
+    )
+    func read(_ children: [FakeNode]) -> ScreenSnapshot {
+        let root = FakeNode(role: "AXWindow", document: url, children: children)
+        return reader.readContent(in: root, snapshot: page)
+    }
+    let empty = FakeNode(role: "AXWebArea", url: url)
+    #expect(read([]).pixelText == .blocked)
+    #expect(read([empty]).pixelText == .emptyDocument)
+    let field = FakeNode(role: "AXSecureTextField", value: "Synthetic hidden value")
+    #expect(read([empty, field, field]).pixelText == .blocked)
+    #expect(!field.valueWasRead)
+    let failed = FakeNode(role: "AXWebArea", url: url, childrenFail: true)
+    #expect(read([failed]).pixelText == .blocked)
+    let body = FakeNode.text("Synthetic page contents")
+    let loaded = FakeNode(role: "AXWebArea", url: url, children: [body])
+    #expect(read([loaded]).text == "Synthetic page contents")
+    clock.time += 10
+    #expect(read([loaded]).text == "Synthetic page contents")
+    #expect(body.roleReads == 1)
+    #expect(
+        counts.summary
+            == "Verification browser walk=5 cached=1 interfaceOnly=1 empty=1 document=1 staticText=1 eligible=1 protectedOrFailedRole=1 childrenFailed=1"
+    )
+}
+
+@Test func browserVerificationSeparatesUnreachableDocumentReasons() {
+    let counts = BrowserReadCounts()
+    let instant = ContinuousClock.now
+    var walker = TextWalker(limits: .standard, now: { instant })
+    let address = "https://garden.example/board"
+    let body = FakeNode.text("Synthetic body")
+    let areas = [
+        FakeNode(role: "AXWebArea", children: [body], urlFails: true),
+        FakeNode(role: "AXWebArea", children: [body]),
+        FakeNode(role: "AXWebArea", url: "https://other.example/", children: [body]),
+    ]
+    for area in areas {
+        let result = walker.browserText(
+            from: FakeNode(role: "AXWindow", children: [area]),
+            address: address,
+            verification: counts
+        )
+        #expect(result.walk.text.isEmpty)
+        #expect(!result.canReadEmptyDocument)
+    }
+    walker.limits.maxNodes = 1
+    let limited = walker.browserText(
+        from: FakeNode(role: "AXWindow", children: areas),
+        address: address,
+        verification: counts
+    )
+    #expect(limited.walk.stoppedEarly)
+    #expect(!body.valueWasRead)
+    #expect(
+        counts.summary
+            == "Verification browser walk=4 interfaceOnly=1 limit=1 areaReadFailed=1 areaMissingAddress=1 areaConflict=1"
+    )
+}

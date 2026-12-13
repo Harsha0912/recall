@@ -267,6 +267,7 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
         }
         offsets.sort()
         let rows = try await recordMarkerMovie(test, scale: nil, offsets: offsets)
+        try #require(rows.count == 53)
         let database = test.context.database
         let segment = try #require(try database.video.segment(id: rows[0].videoSegmentID))
         let files = try test.files()

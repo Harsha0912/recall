@@ -63,12 +63,12 @@ private func probe() async throws -> Int32 {
         let revision = bundle.infoDictionary?["RecallRevision"] as? String,
         let mode = bundle.infoDictionary?["ProbeSearchMode"] as? String,
         ["keyword", "meaning"].contains(mode),
-        CommandLine.arguments.count == 2, let seconds = Int(CommandLine.arguments[1])
+        CommandLine.arguments.count == 2, let base = Int(CommandLine.arguments[1])
     else { throw Failure.fixture }
     let folder = root.appendingPathComponent("history", isDirectory: true)
     let db = try UpdateProbeFixture.open(in: root)
     let launch = UUID()
-    let timestamp = Date(timeIntervalSince1970: Double(seconds))
+    let timestamp = UpdateProbeFixture.timestamp(base: base)
     var moment = Moment(
         id: launch,
         timestamp: timestamp,
@@ -101,8 +101,8 @@ private func probe() async throws -> Int32 {
     ]
     try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: report))
     if let line = readLine() {
-        guard let end = Int(line), end > seconds else { throw Failure.fixture }
-        moment.updatedAt = Date(timeIntervalSince1970: Double(end))
+        guard let end = Int(line), end > base else { throw Failure.fixture }
+        moment.updatedAt = UpdateProbeFixture.timestamp(base: end)
         try db.moments.update(moment)
     }
     return required == 1 ? 0 : 1

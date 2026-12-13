@@ -1153,3 +1153,34 @@ func browserDirectMatchingAddressKeepsDocumentEligibility(label: String) {
     #expect(try allMoments(store).isEmpty)
     #expect(rig.pixels.requests.isEmpty)
 }
+
+@Test func verificationBrowserStatusAddsOnlyAggregateCounts() async throws {
+    let manager = FileManager.default
+    let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try manager.createDirectory(
+        at: folder,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700]
+    )
+    defer { try? manager.removeItem(at: folder) }
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
+    let counts = BrowserReadCounts()
+    counts.record(.walk)
+    counts.record(.eligible)
+    let source = ScreenTextSource(
+        pipeline: CapturePipeline(
+            provider: FakeSnapshotProvider([]),
+            store: store,
+            exclusions: .defaults,
+            ocr: OCRFallback(pixels: RecentFrames(verification: counts))
+        ),
+        interval: 60,
+        isTrusted: { true }
+    )
+    let details = await source.statusDetails()
+    #expect(
+        details == [
+            "OCR: 0 reads, no eligible window yet", "Verification browser walk=1 eligible=1",
+        ]
+    )
+}
