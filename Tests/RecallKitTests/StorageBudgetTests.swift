@@ -688,3 +688,30 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     #expect(usage.sizes.total == Int64(mainSize) + journal)
     #expect(usage.sizes.journal > 0)
 }
+
+@Test func aRealRunDeletesOnlyTheMediaItIsAllowedTo() throws {
+    let fixture = try BudgetFixture()
+    for hours in [100.0, 80] {
+        try fixture.addVideo(hoursAgo: hours)
+    }
+    let start = try fixture.total()
+    let job = RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(
+            videoDays: 3_650,
+            audioDays: 3_650,
+            budgetBytes: start - Int64(fileBytes) / 2
+        )
+    )
+
+    let dry = try job.run(now: fixture.now, dryRun: true)
+    let planned = try #require(dry.budget).videoSegments
+    let held = try job.run(now: fixture.now, onlyMedia: [])
+    let allowed = try job.run(now: fixture.now, onlyMedia: Set(planned.map(\.file)))
+
+    #expect(planned.map(\.startedAt) == [fixture.hoursAgo(100)])
+    #expect(held.budget?.videoSegments.isEmpty == true)
+    #expect(allowed.budget?.videoSegments.map(\.startedAt) == [fixture.hoursAgo(100)])
+    #expect(fixture.media.bytes(of: .video) == Int64(fileBytes))
+}

@@ -25,7 +25,11 @@ public struct RetentionJob: Sendable {
         self.freeSpace = freeSpace
     }
 
-    public func run(now: Date = Date(), dryRun: Bool = false) throws -> RetentionReport {
+    public func run(
+        now: Date = Date(),
+        dryRun: Bool = false,
+        onlyMedia: Set<String>? = nil
+    ) throws -> RetentionReport {
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
         let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
@@ -85,7 +89,7 @@ public struct RetentionJob: Sendable {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
-        report.budget = storageBudget(now: now)?.enforce(now: now)
+        report.budget = storageBudget(now: now)?.enforce(now: now, onlyMedia: onlyMedia)
         return report
     }
 

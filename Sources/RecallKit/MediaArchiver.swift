@@ -32,6 +32,15 @@ public struct MediaArchiver: Sendable {
         return video.map(\.file) + audio.map(\.file)
     }
 
+    public func runRetention(_ job: RetentionJob, now: Date = Date()) async throws
+        -> (archive: ArchiveReport, retention: RetentionReport?)
+    {
+        let files = Self.files(goingIn: try job.run(now: now, dryRun: true))
+        let archived = await files.isEmpty ? ArchiveReport() : self.archive(files)
+        guard archived.errors.isEmpty else { return (archived, nil) }
+        return (archived, try job.run(now: now, onlyMedia: Set(files)))
+    }
+
     public func archive(_ files: [String]) async -> ArchiveReport {
         var report = ArchiveReport()
         let stored: Set<String>

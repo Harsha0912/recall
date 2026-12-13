@@ -149,3 +149,89 @@ private struct ArchiveFixture {
 
     #expect(MediaArchiver.files(goingIn: report) == ["media/video/a", "media/audio/b"])
 }
+
+private struct ArchivingRetentionFixture {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-archiving-retention-\(UUID().uuidString)")
+    let database: RecallDatabase
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let file: String
+
+    init() throws {
+        database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        let files = try EncryptedFileStore(
+            dataDirectory: folder,
+            key: DatabaseKey.random(),
+            playbackFolder: folder.appendingPathComponent("playback")
+        )
+        let start = now.addingTimeInterval(-20 * 24 * 60 * 60)
+        file = try files.write(
+            Data("v".utf8),
+            kind: .video,
+            startedAt: start,
+            fileExtension: "mov"
+        )
+        _ = try database.video.insertSegment(
+            VideoSegment(
+                displayID: 1,
+                file: file,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(60),
+                bytes: 1,
+                width: 2,
+                height: 2
+            )
+        )
+    }
+
+    var media: MediaFolder { MediaFolder(dataDirectory: folder) }
+
+    var job: RetentionJob {
+        RetentionJob(
+            database: database,
+            mediaFolder: media,
+            policy: RetentionPolicy(videoDays: 14, audioDays: 30)
+        )
+    }
+
+    func archiver(_ drive: ScriptedDrive) -> MediaArchiver {
+        MediaArchiver(
+            drive: DriveClient(transport: drive, accessToken: { "t" }),
+            mediaFolder: media
+        )
+    }
+
+    var fileExists: Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path)
+    }
+}
+
+@Test func oldMediaIsDeletedOnlyAfterItIsOnDrive() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let url = try fixture.media.url(for: fixture.file)
+    let size = try Data(contentsOf: url).count
+    let md5 = try DriveClient.md5(of: url)
+    let drive = ScriptedDrive([
+        (200, nil, #"{"files":[]}"#),
+        (200, "https://www.googleapis.com/upload/drive/v3/files?upload_id=1", ""),
+        (200, nil, #"{"id":"b","name":"x","size":"\#(size)","md5Checksum":"\#(md5)"}"#),
+    ])
+
+    let result = try await fixture.archiver(drive).runRetention(fixture.job, now: fixture.now)
+
+    #expect(result.archive.uploaded == [fixture.file])
+    #expect(result.retention?.videoSegments.count == 1)
+    #expect(!fixture.fileExists)
+}
+
+@Test func oldMediaStaysWhenDriveCannotTakeIt() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let drive = ScriptedDrive([(500, nil, "")])
+
+    let result = try await fixture.archiver(drive).runRetention(fixture.job, now: fixture.now)
+
+    #expect(!result.archive.errors.isEmpty)
+    #expect(result.retention == nil)
+    #expect(fixture.fileExists)
+    #expect(try fixture.database.video.segments(from: .distantPast, to: fixture.now).count == 1)
+}
