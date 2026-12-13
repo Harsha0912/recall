@@ -137,6 +137,15 @@ private final class Probe {
 }
 
 @Test func updateProcessHealthPreservesHistoryAcrossRollback() throws {
+    try runUpdateProbe(callBeforeStop: nil)
+}
+
+@Test func updateProcessHealthRejectsCallBeforeStop() throws {
+    try runUpdateProbe(callBeforeStop: .manual)
+    try runUpdateProbe(callBeforeStop: .daily)
+}
+
+private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
     let executable = try probeExecutable()
     try withProbeDirectory { root in
         let installed = StagedApp(
@@ -264,6 +273,7 @@ private final class Probe {
             )
             let benchmark = UpdateCheck.Benchmark.active(since: baseline)
 
+            var safety = Tx.Safety.safe
             func observe() throws -> Tx.Observation {
                 let build = try verifier.inspect(bundle: installed.root)
                 let other = try verifier.inspect(bundle: alternate.root)
@@ -276,7 +286,7 @@ private final class Probe {
                 }
                 return Tx.Observation(
                     time: UpdateProbeFixture.timestamp(base: legBase),
-                    safety: .safe,
+                    safety: safety,
                     verifiedInstalled: build,
                     verifiedAlternate: other,
                     schema: schema,
@@ -332,6 +342,7 @@ private final class Probe {
                 stop.transaction.originalLaunch == active?.evidence.launch
             else { Issue.record("Expected a confirmed reservation for the running probe"); return }
 
+            var swaps = 0
             var confirmation: UpdateCoordinator.ConfirmedStop?
             var finalCapture: Date?
             func step(_ action: Tx.Step) throws {
@@ -368,6 +379,7 @@ private final class Probe {
                         renamex_np(installed.root.path, alternate.root.path, UInt32(RENAME_SWAP))
                             == 0
                     )
+                    swaps += 1
                 case .launch, .relaunch:
                     active = try launch(
                         action == .launch ? candidate : previous.build,
@@ -397,6 +409,75 @@ private final class Probe {
                     health: health,
                     rollbackSafe: schema == previous.build.schema
                 )
+            }
+
+            if callBeforeStop == trigger {
+                let child = try #require(active)
+                let current = child.evidence.launch
+                let priorLaunches = launches
+                try #require(completed.count == (trigger == .manual ? 0 : 1))
+                try #require(
+                    priorLaunches.last == current && priorLaunches.count == completed.count + 1
+                )
+                try #require(stop.sequence?.installed == sequence - 1)
+                try #require(stop.transaction.previous == previous)
+                safety = .call
+                do {
+                    try step(.stop)
+                    try step(.exchange)
+                    Issue.record("An active call allowed an update")
+                    return
+                } catch UpdateJournal.Failure.ineligible {}
+                try #require(confirmation == nil && finalCapture == nil && swaps == 0)
+                let pending = try #require(try journal.current())
+                try #require(
+                    pending.id != token && pending.transaction.step == .awaitingConfirmation
+                )
+                try #require(
+                    pending.transaction.originalLaunch == current && pending.completed == completed
+                )
+                try #require(pending.sequence == stop.sequence)
+                safety = .safe
+                let reopened = coordinator(now: { UpdateProbeFixture.timestamp(base: legBase) })
+                #expect(throws: UpdateJournal.Failure.conflict) {
+                    try reopened.verifyBeforeStop(
+                        expected: token,
+                        installed: installed.root,
+                        candidate: alternate.root
+                    )
+                }
+                let state = try observe()
+                try #require(state.runtime == .running(build: previous.build, launchID: current))
+                try #require(
+                    state.verifiedInstalled == previous.build
+                        && state.verifiedAlternate == candidate
+                )
+                try #require(active === child && launches == priorLaunches)
+                try #require(
+                    child.process.isRunning && child.process.processIdentifier == child.evidence.pid
+                )
+                try #require(try latest(current).updatedAt == nil)
+
+                let beforeCleanup = UpdateProbeFixture.timestamp(base: legBase)
+                try child.stop(finalBase: legBase)
+                active = nil
+                let end = try #require(try latest(current).updatedAt)
+                try #require(
+                    end >= beforeCleanup && end <= UpdateProbeFixture.timestamp(base: legBase)
+                )
+                let durable = try #require(try journal.current())
+                try #require(durable.id == pending.id && durable.completed == completed)
+                try #require(
+                    durable.sequence == stop.sequence && durable.transaction.previous == previous
+                )
+                let rows = try database.moments.moments(
+                    from: seed.timestamp,
+                    to: end.addingTimeInterval(1)
+                )
+                try #require(rows.first == seed)
+                try #require(rows.dropFirst().map(\.id) == priorLaunches)
+                try #require(rows.compactMap(\.updatedAt) == completed.map(\.lastCapture) + [end])
+                return
             }
 
             try step(.stop)
@@ -431,6 +512,7 @@ private final class Probe {
             previous = change.next
         }
 
+        try #require(callBeforeStop == nil)
         try active?.stop()
         active = nil
         let reopened = try UpdateProbeFixture.open(in: root)
