@@ -20,8 +20,8 @@ private func twoColorMovie() async throws -> Data {
 func momentMovieShowsTheFrameAtTheRequestedMillisecond() async throws {
     let movie = MomentDetailMemoryMovie(data: try await twoColorMovie())
 
-    let later = try await movie.image(at: 750)
-    let earlier = try await movie.image(at: 0)
+    let later = try await movie.image(at: 750, elapsed: 0.75)
+    let earlier = try await movie.image(at: 0, elapsed: 0)
     let second = try centerColor(later)
     let first = try centerColor(earlier)
     #expect(second.blueComponent > 0.8 && second.redComponent < 0.2)

@@ -26,18 +26,16 @@ public struct FrameReader: Sendable {
         guard let segment = try database.video.segment(id: frame.videoSegmentID) else {
             throw FrameReaderError.segmentMissing(frame.videoSegmentID)
         }
-        guard segment.displayID == frame.displayID else {
-            throw FrameReaderError.displayMismatch
-        }
+        try ExactFrameImage.validate(frame, segment: segment, database: database)
         guard let cache else {
             let plainURL = try files.decryptToTemporaryFile(segment.file)
             defer { try? FileManager.default.removeItem(at: plainURL) }
-            return try await Self.image(at: frame.offsetMilliseconds, in: plainURL)
+            return try await image(of: frame, segment: segment, in: plainURL)
         }
         let lease = await cache.acquire(segment.file, from: files)
         do {
             let plainURL = try await lease.plaintext.value
-            let image = try await Self.image(at: frame.offsetMilliseconds, in: plainURL)
+            let image = try await self.image(of: frame, segment: segment, in: plainURL)
             await cache.release(lease, failed: false)
             return image
         } catch {
@@ -46,12 +44,19 @@ public struct FrameReader: Sendable {
         }
     }
 
-    private static func image(at milliseconds: Int, in plainURL: URL) async throws -> CGImage {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: plainURL))
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        let time = CMTime(value: CMTimeValue(milliseconds), timescale: 1_000)
-        return try await generator.image(at: time).image
+    private func image(of frame: FrameRecord, segment: VideoSegment, in url: URL) async throws
+        -> CGImage
+    {
+        let image = try await ExactFrameImage.image(
+            in: AVURLAsset(url: url),
+            milliseconds: frame.offsetMilliseconds,
+            elapsed: frame.capturedAt.timeIntervalSince(segment.startedAt)
+        )
+        guard try database.video.segment(id: frame.videoSegmentID) == segment else {
+            throw FrameReaderError.unverifiedFrame
+        }
+        try ExactFrameImage.validate(frame, segment: segment, database: database)
+        return image
     }
 
     public static func writePNG(_ image: CGImage, to url: URL) throws {
@@ -76,12 +81,14 @@ public struct FrameReader: Sendable {
 public enum FrameReaderError: Error, Equatable, CustomStringConvertible {
     case segmentMissing(Int64)
     case displayMismatch
+    case unverifiedFrame
     case couldNotWrite(String)
 
     public var description: String {
         switch self {
         case .segmentMissing(let id): "video segment \(id) is missing"
         case .displayMismatch: "frame and video segment belong to different displays"
+        case .unverifiedFrame: "could not verify the exact video frame"
         case .couldNotWrite(let path): "could not write \(path)"
         }
     }

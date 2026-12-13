@@ -51,6 +51,26 @@ extension VideoStore {
         try frames(where: "id = ?1", binding: { try $0.bind(id, at: 1) }).first
     }
 
+    package func isUniqueFrame(_ frame: FrameRecord) throws -> Bool {
+        guard frame.offsetMilliseconds >= 0, frame.offsetMilliseconds <= Int.max - 3 else {
+            return false
+        }
+        let rows = try frames(
+            where: """
+                video_segment_id = ?1 AND
+                (offset_ms BETWEEN ?2 AND ?3 OR captured_at BETWEEN ?4 AND ?5) LIMIT 2
+                """,
+            binding: { statement in
+                try statement.bind(frame.videoSegmentID, at: 1)
+                try statement.bind(frame.offsetMilliseconds - 3, at: 2)
+                try statement.bind(frame.offsetMilliseconds + 3, at: 3)
+                try statement.bind(frame.capturedAt.addingTimeInterval(-0.003), at: 4)
+                try statement.bind(frame.capturedAt.addingTimeInterval(0.003), at: 5)
+            }
+        )
+        return rows == [frame]
+    }
+
     public func frames(forMomentRowID rowID: Int64, from start: Date, to end: Date) throws
         -> [FrameRecord]
     {

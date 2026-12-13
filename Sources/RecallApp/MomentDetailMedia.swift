@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 import UniformTypeIdentifiers
 
@@ -140,7 +141,7 @@ final class MomentDetailMemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @u
         return true
     }
 
-    func image(at offset: Int) async throws -> CGImage {
+    func image(at offset: Int, elapsed: TimeInterval) async throws -> CGImage {
         try Task.checkCancellation()
         guard let url = URL(string: "recall-memory://preview/movie.mp4") else {
             throw CocoaError(.fileReadCorruptFile)
@@ -150,15 +151,13 @@ final class MomentDetailMemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @u
             self,
             queue: DispatchQueue(label: "recall.preview.memory")
         )
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 1440, height: 900)
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        let result = try await generator.image(
-            at: CMTime(value: Int64(offset), timescale: 1000)
+        let image = try await ExactFrameImage.image(
+            in: asset,
+            milliseconds: offset,
+            elapsed: elapsed,
+            preview: true
         )
-        return withExtendedLifetime(self) { result.image }
+        return withExtendedLifetime(self) { image }
     }
 }
 
@@ -180,6 +179,7 @@ actor MomentMovieReader {
             frame.offsetMilliseconds >= 0, frame.capturedAt >= segment.startedAt,
             frame.capturedAt <= segment.endedAt
         else { throw CocoaError(.fileNoSuchFile) }
+        try ExactFrameImage.validate(frame, segment: segment, database: database)
         let movie: MomentDetailMemoryMovie
         if let cached, cached.segment == segment {
             movie = cached.movie
@@ -197,12 +197,16 @@ actor MomentMovieReader {
             movie = MomentDetailMemoryMovie(data: bytes)
             cached = (segment, movie)
         }
-        let image = try await movie.image(at: frame.offsetMilliseconds)
+        let image = try await movie.image(
+            at: frame.offsetMilliseconds,
+            elapsed: frame.capturedAt.timeIntervalSince(segment.startedAt)
+        )
         try Task.checkCancellation()
         guard try database.video.frame(id: id) == frame,
             try database.moments.rowID(for: momentID) == rowID,
             try database.video.segment(id: frame.videoSegmentID) == segment
         else { throw CocoaError(.fileNoSuchFile) }
+        try ExactFrameImage.validate(frame, segment: segment, database: database)
         return image
     }
 }
