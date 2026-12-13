@@ -78,7 +78,8 @@ enum MenuModel {
 
     private static func header(_ state: MenuState) -> [MenuEntry] {
         var entries: [MenuEntry] = [
-            .info("Recall \(RecallVersion.current)"), .info(state.stateLine),
+            .info("Recall \(RecallVersion.current)\(state.buildStamp?.suffix ?? "")"),
+            .info(state.stateLine),
         ]
         if let today = state.today {
             entries.append(.info(today.line))

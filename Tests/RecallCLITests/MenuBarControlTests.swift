@@ -100,3 +100,54 @@ func statusSaysNothingAboutTheMenuBarWhenTheIconShowsOrIsUnknown(shown: Bool?) t
     #expect(server.contains("on"))
     #expect(server.contains("off"))
 }
+
+@Test func appStatusDisplaysOnlyOneValidReportedRevision() throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try writeStatus(in: folder, menuBarItemShown: true)
+    let file = AppStatusFile.url(in: folder)
+    let original = try #require(
+        try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+    )
+    func header(_ updates: [String: Any]) throws -> String {
+        var fields = original
+        for (name, value) in updates { fields[name] = value }
+        try JSONSerialization.data(withJSONObject: fields).write(to: file)
+        return try #require(AppStatusLines.lines(in: folder).first)
+    }
+    let revision = String(repeating: "0123cafe", count: 5)
+    let plain = try header([:])
+    #expect(plain.contains("version 0.1.0, reported"))
+    let ordinary = try header(["revision": revision])
+    #expect(ordinary.contains("version 0.1.0 (0123cafe), reported"))
+    #expect(!ordinary.contains(revision))
+    let verification = try header(["verificationRevision": revision])
+    #expect(verification.contains("version 0.1.0 (verification only, 0123cafe), reported"))
+    for invalid in [
+        ["revision": revision, "verificationRevision": revision],
+        ["revision": revision + "\nextra"],
+        ["verificationRevision": revision.uppercased()],
+        ["revision": String(revision.prefix(8))],
+        ["revision": 123],
+        ["verificationRevision": ["data": "extra"]],
+        ["revision": revision, "verificationRevision": [123]],
+        ["revision": 123, "verificationRevision": revision],
+        ["revision": revision, "verificationRevision": NSNull()],
+    ] as [[String: Any]] {
+        let line = try header(invalid)
+        #expect(line.contains("version 0.1.0, reported") && !line.contains("extra"))
+        let status = try #require(try AppStatusFile.read(in: folder))
+        #expect(status.buildStamp == nil && status.state == .recording)
+        #expect(!status.isStale(isRunning: { _ in true }))
+        let outcome = try BufferDiscardRequest(dataDirectory: folder).send(
+            now: status.writtenAt,
+            timeout: 0,
+            isRunning: { $0 == status.pid }
+        )
+        #expect(outcome == .noAnswer)
+    }
+    let injected = try header(["version": "0.1.0\nextra", "revision": revision])
+    #expect(!injected.contains("extra") && !injected.contains("0123cafe"))
+    let stale = try header(["writtenAt": "2001-01-01T00:00:00Z", "revision": revision])
+    #expect(stale.contains("not running") && !stale.contains("0123cafe"))
+}

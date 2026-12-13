@@ -59,7 +59,7 @@ final class AppStatusWriter {
         if omitsMicrophone {
             sources.append("Verification only: microphone omitted, system audio requires Call mode")
         }
-        let status = AppStatus(
+        var status = AppStatus(
             pid: ProcessInfo.processInfo.processIdentifier,
             version: RecallVersion.current,
             accessibilityTrusted: permissions.accessibility == .granted,
@@ -80,6 +80,7 @@ final class AppStatusWriter {
             menuBarItemShown: state.menuBarItemShown,
             recordsPrivateWindows: state.recordsPrivateWindows
         )
+        status.buildStamp = state.buildStamp
         if let last = lastStatus, !heartbeatDue(at: now), Self.sameExceptTimes(last, status) {
             return
         }
