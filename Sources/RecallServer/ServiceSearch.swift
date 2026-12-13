@@ -31,23 +31,21 @@ public struct ServiceSearch: SearchProviding {
         readyEngine == nil ? unavailableReason() : nil
     }
 
-    public func search(_ request: SearchRequest) async throws -> SearchResponse {
-        let answer: RecallKit.SearchResponse
+    public func search(_ request: SearchRequest) async throws -> SearchReply {
+        let answer: SearchResponse
         do {
-            answer = try await localSearch(Self.serviceRequest(request))
+            answer = try await localSearch(request)
         } catch let error as SearchError {
             throw APIError.badRequest(error.description)
         }
-        return SearchResponse(
-            mode: SearchMode(rawValue: answer.mode.rawValue) ?? .keyword,
+        return SearchReply(
+            mode: answer.mode,
             results: answer.items.map(Self.result),
             note: answer.note
         )
     }
 
-    public func localSearch(_ request: RecallKit.SearchRequest) async throws
-        -> RecallKit.SearchResponse
-    {
+    public func localSearch(_ request: SearchRequest) async throws -> SearchResponse {
         try Task.checkCancellation()
         let service = SearchService(
             database: database,
@@ -57,20 +55,6 @@ public struct ServiceSearch: SearchProviding {
         let answer = try await service.search(request)
         try Task.checkCancellation()
         return answer
-    }
-
-    static func serviceRequest(_ request: SearchRequest) -> RecallKit.SearchRequest {
-        RecallKit.SearchRequest(
-            query: request.query,
-            mode: RecallKit.SearchMode(rawValue: request.mode.rawValue) ?? .hybrid,
-            kind: RecallKit.SearchKind(rawValue: request.kind.rawValue) ?? .all,
-            app: request.app,
-            speaker: request.speaker,
-            since: request.since,
-            until: request.until,
-            limit: request.limit,
-            titleOrURLContains: request.titleOrURLContains
-        )
     }
 
     static func result(_ item: SearchItem) -> SearchResult {

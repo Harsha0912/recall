@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 import RecallStorage
 
 public struct RecordEntry: Codable, Equatable, Sendable {
@@ -97,7 +98,7 @@ public struct TimelinePage: Codable, Equatable, Sendable {
     }
 }
 
-public struct SearchResponse: Codable, Equatable, Sendable {
+public struct SearchReply: Codable, Equatable, Sendable {
     public var mode: SearchMode
     public var results: [SearchResult]
     public var note: String?
