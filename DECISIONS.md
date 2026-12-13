@@ -2514,3 +2514,16 @@ Costs:
 - In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
 - In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
 - A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
+
+## 2026-12-13: One-time VACUUM for databases made before secure delete
+
+Databases created before `PRAGMA secure_delete` still hold text deleted back then in free pages and in the free space of live pages. `RecallDatabase.scrubFreePagesOnceIfDue()` fixes that once. It creates a `free_pages_scrubbed` table if missing and, when that table has no row, runs `VACUUM`, writes a row with the time, and runs `PRAGMA wal_checkpoint(TRUNCATE)` so the rewritten pages reach the main file and the old tail is cut off. Only the menu bar app calls it, from housekeeping next to retention, once per launch and off the main thread, so `recall` CLI and MCP opens never pay for it or wait on it. It throws, and the app logs the error like the other housekeeping steps. `VACUUM` cannot run inside a transaction, so this is not a migration step (migrations each run in `BEGIN IMMEDIATE`), and the flag is a table rather than a `user_version` bump so the upgrade path does not make one more full backup copy, which would hold the same deleted text for 7 days. A brand-new database (stored version 0) was written with secure delete from the start, so `connect` writes the row right after the migrations and it never runs `VACUUM`. SQLCipher runs `VACUUM` in place with the same key.
+
+`VACUUM` can need free disk space up to twice the size of the database (a temporary copy plus the WAL), so the function first checks that the disk has at least twice `page_count × page_size` free. If not, it writes no row, returns `notEnoughSpace` and the app logs it; the next launch tries again.
+
+Costs:
+- If another process holds the write lock past the 5 second busy timeout, the error is logged, no row is written, and the next launch tries again.
+- While `VACUUM` runs it holds the database lock, so on a large database recording writes wait for the full rewrite once.
+- A crash after `VACUUM` and before the row is written means one more `VACUUM` on the next launch.
+- If another program is reading the database during the checkpoint, the result says busy and the app logs `checkpointBusy: true`. The row is still written; the old pages stay in the WAL and in the file's old tail until a later checkpoint, which SQLite runs on its own as writes continue.
+- The app only tries once per launch, so a database reopened in the same launch (for example after Retry) waits for the next launch.
