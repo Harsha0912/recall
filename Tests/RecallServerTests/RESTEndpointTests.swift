@@ -252,7 +252,7 @@ func badControlBodiesAre400s(body: String) async throws {
     #expect(unknown.status == 404)
 }
 
-@Test func webSearchesListEachSearchOnceNewestFirst() async throws {
+@Test func webSearchesListEachSearchOnceAtItsFirstTimeNewestFirst() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
     for (offset, url) in [
@@ -278,8 +278,8 @@ func badControlBodiesAre400s(body: String) async throws {
 
     #expect(status == 200)
     let searches = try #require(json?["searches"] as? [[String: Any]])
-    #expect(searches.compactMap { $0["query"] as? String } == ["swift actors", "sqlcipher"])
-    #expect(searches.compactMap { $0["site"] as? String } == ["www.google.com", "www.youtube.com"])
+    #expect(searches.compactMap { $0["query"] as? String } == ["sqlcipher", "Swift actors"])
+    #expect(searches.compactMap { $0["site"] as? String } == ["www.youtube.com", "www.google.com"])
 }
 
 @Test func recentActivityListsWindowsNewestFirstWithoutText() async throws {
