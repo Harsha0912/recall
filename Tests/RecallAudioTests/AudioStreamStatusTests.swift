@@ -45,17 +45,26 @@ private func totals(_ stream: AudioStream, samples: Int = 0, rejected: Int = 0, 
     mic.push(quiet, startingAt: start)
     #expect(
         await eventually {
-            await recorder.statusDetails() == [totals(.mic, samples: quiet.count), totals(.system)]
+            let details = await recorder.statusDetails()
+            return details.count == 3 && details[0] == totals(.mic, samples: quiet.count)
+                && details[1].hasPrefix(
+                    "mic gates: frames 33, above quiet threshold 0, detected 0, "
+                )
+                && details[2] == totals(.system)
         }
     )
     let speech = TestAudio.syllables(seconds: 2) + TestAudio.silence(seconds: 4)
     mic.push(speech, startingAt: start.addingTimeInterval(1))
     let rejected = totals(.mic, samples: quiet.count + speech.count, rejected: 1)
-    #expect(await eventually { await recorder.statusDetails() == [rejected, totals(.system)] })
+    #expect(await eventually { await recorder.statusDetails().first == rejected })
+    let details = await recorder.statusDetails()
+    let gates = try #require(details.first { $0.hasPrefix("mic gates:") })
+    #expect(details == [rejected, gates, totals(.system)])
+    #expect(gates.contains("emitted 1, checks 1, pending 0, invalidated 0, save failures 0"))
 
     system.push(speech, startingAt: start)
     let saved = totals(.system, samples: speech.count, saved: 1)
-    #expect(await eventually { await recorder.statusDetails() == [rejected, saved] })
+    #expect(await eventually { await recorder.statusDetails() == [rejected, gates, saved] })
     #expect(
         await recorder.statusLine()
             == "mic recording, system recording, 1 clip saved, 1 without speech not saved"
@@ -64,7 +73,7 @@ private func totals(_ stream: AudioStream, samples: Int = 0, rejected: Int = 0, 
     await recorder.apply(RecordingState(paused: true, callMode: true))
     #expect(await recorder.statusDetails().isEmpty)
     await recorder.apply(RecordingState(callMode: true))
-    #expect(await recorder.statusDetails() == [rejected, saved])
+    #expect(await recorder.statusDetails() == [rejected, gates, saved])
     await recorder.stop()
     #expect(await recorder.statusDetails().isEmpty)
 }
