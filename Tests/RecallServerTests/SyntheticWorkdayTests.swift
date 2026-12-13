@@ -54,9 +54,19 @@ private func mcpSearch(_ server: MCPServer, query: String) async throws -> Searc
 
 private enum WorkdayError: Error {
     case invalidReply
+    case invalidSyntheticTranscript
 }
 
 @Test func syntheticWorkday() async throws {
+    let transcript = ProcessInfo.processInfo.environment["RECALL_WORKDAY_INCLUDED_ASR"]
+    if let transcript {
+        let words = transcript.lowercased().split { " ,.".contains($0) }
+        guard transcript.utf8.count <= 128, transcript.utf8.allSatisfy({ $0 < 128 }),
+            words == [
+                "saffron", "canyon", "velvet", "cello", "saffron", "canyon", "velvet", "cello",
+            ]
+        else { throw WorkdayError.invalidSyntheticTranscript }
+    }
     let start = DispatchTime.now().uptimeNanoseconds
     let cpu = ProcessUsage.current().cpuSeconds
     let folder = temporaryFolder("recall-workday")
@@ -67,7 +77,12 @@ private enum WorkdayError: Error {
     let events = [
         WorkdayEvent(hour: 9, query: "marigold", text: "Draft marigold schedule", source: .screen),
         WorkdayEvent(hour: 11, query: "moonstone", text: "Open moonstone ledger", source: nil),
-        WorkdayEvent(hour: 13, query: "cobalt", text: "Approve cobalt samples", source: .audio),
+        WorkdayEvent(
+            hour: 13,
+            query: transcript == nil ? "cobalt" : "saffron",
+            text: transcript ?? "Approve cobalt samples",
+            source: .audio
+        ),
         WorkdayEvent(hour: 17, query: "juniper", text: "Send juniper summary", source: .screen),
     ]
     let blocked = "com.1password.1password"
@@ -138,6 +153,9 @@ private enum WorkdayError: Error {
         "elapsed_us": Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000),
         "cpu_us": Int((ProcessUsage.current().cpuSeconds - cpu) * 1_000_000),
     ]
+    if let transcript {
+        counts["included_asr_words"] = transcript.split { " ,.".contains($0) }.count
+    }
     if measured { counts["test_process_peak_rss_bytes"] = usage.ru_maxrss }
     let report = try JSONEncoder().encode(counts)
     print("WORKDAY_V1 \(String(decoding: report, as: UTF8.self))")
