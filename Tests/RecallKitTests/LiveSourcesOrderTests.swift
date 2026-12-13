@@ -99,10 +99,14 @@ private actor LastStateSource: CaptureSource {
     try control.update { $0.paused = true }
     try await Task.sleep(for: .milliseconds(1_500))
     await slow.letGo()
-    try await waitFor { await last.last?.paused == true }
-    try await Task.sleep(for: .milliseconds(300))
-
-    #expect(try control.read().paused)
-    #expect(await last.last?.paused == true)
+    try await waitFor {
+        let states = await last.states
+        return states.contains { !$0.paused } && states.last?.paused == true
+    }
     await live.stop()
+
+    let states = await last.states
+    #expect(try control.read().paused)
+    #expect(states.contains { !$0.paused })
+    #expect(states.last?.paused == true)
 }
