@@ -109,10 +109,9 @@ public final class CapturePipeline {
             timestamp: snapshot.capturedAt,
             appName: snapshot.appName,
             bundleID: snapshot.bundleID,
-            windowTitle: redactor.redact(snapshot.windowTitle),
+            windowTitle: redactor.redactURL(snapshot.windowTitle),
             url: snapshot.url.map(redactor.redactURL),
-            text: source == .ocr
-                ? redactor.redactURL(snapshot.text) : redactor.redact(snapshot.text),
+            text: redactor.redactURL(snapshot.text),
             source: source
         )
     }
