@@ -1,16 +1,16 @@
 import Foundation
 
 struct RequestGuard: Sendable {
-    var port: @Sendable () -> UInt16
+    var port: @Sendable () -> UInt16?
     var allowedOrigins: [String]
     var token: @Sendable () -> String?
-    var readOnlyToken: @Sendable () -> String?
+    var readOnlyToken: @Sendable (String) -> String
 
-    func rejection(for request: HTTPRequest, needsToken: Bool) -> APIError? {
-        let port = port()
+    func authorize(_ request: HTTPRequest, needsToken: Bool) throws -> String? {
+        guard let port = port() else { throw APIError.unauthorized }
         let allowedHosts = ["127.0.0.1:\(port)", "localhost:\(port)"]
         guard let host = request.headers["host"]?.lowercased(), allowedHosts.contains(host) else {
-            return APIError(
+            throw APIError(
                 status: 403,
                 code: "bad_host",
                 message: "The Host header must be 127.0.0.1:\(port) or localhost:\(port)."
@@ -19,24 +19,23 @@ struct RequestGuard: Sendable {
         if let origin = request.headers["origin"], origin != "http://\(host)",
             !allowedOrigins.contains(origin)
         {
-            return APIError(
+            throw APIError(
                 status: 403,
                 code: "origin_not_allowed",
                 message: "Requests from web pages are refused. To allow \(origin), add it to "
                     + "\"server\": {\"allowedOrigins\": [...]} in config.json."
             )
         }
-        guard needsToken, !sends(token(), in: request) else {
-            return nil
-        }
-        guard sends(readOnlyToken(), in: request) else {
-            return .unauthorized
-        }
-        return request.method == "GET" ? nil : .readOnlyToken
+        guard needsToken else { return nil }
+        guard let current = token() else { throw APIError.unauthorized }
+        if sends(current, in: request) { return current }
+        guard sends(readOnlyToken(current), in: request) else { throw APIError.unauthorized }
+        guard request.method == "GET" else { throw APIError.readOnlyToken }
+        return nil
     }
 
-    private func sends(_ expected: String?, in request: HTTPRequest) -> Bool {
-        guard let expected, let header = request.headers["authorization"] else {
+    private func sends(_ expected: String, in request: HTTPRequest) -> Bool {
+        guard let header = request.headers["authorization"] else {
             return false
         }
         let prefix = "Bearer "

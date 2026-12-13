@@ -1,8 +1,22 @@
 import Foundation
 
 struct SearchPageRoutes: Sendable {
-    let tickets: SearchPageTickets
-    let readOnlyToken: @Sendable () -> String?
+    private let tickets = SearchPageTickets()
+    let readToken: @Sendable () -> String?
+    let pageToken: @Sendable (String) -> String
+
+    init(
+        readToken: @escaping @Sendable () -> String?,
+        pageToken: @escaping @Sendable (String) -> String
+    ) {
+        self.readToken = readToken
+        self.pageToken = pageToken
+    }
+
+    func issueTicket() throws -> String {
+        guard let current = readToken() else { throw APIError.unauthorized }
+        return try tickets.issue(for: pageToken(current))
+    }
 
     static func isPublic(_ request: HTTPRequest) -> Bool {
         request.path == "/" || request.path == "/ui" || request.path.hasPrefix("/ui/")
@@ -10,7 +24,7 @@ struct SearchPageRoutes: Sendable {
             || (request.method == "POST" && request.path == "/v1/ui/session")
     }
 
-    func respond(to request: HTTPRequest) throws -> HTTPResponse? {
+    func respond(to request: HTTPRequest, authorizedToken: String?) throws -> HTTPResponse? {
         switch (request.method, request.path) {
         case ("GET", "/"), ("GET", "/ui"):
             return HTTPResponse(status: 308, headers: ["Location": "/ui/"])
@@ -19,7 +33,8 @@ struct SearchPageRoutes: Sendable {
         case ("GET", let path) where path.hasPrefix("/ui/"):
             return try staticFile(String(path.dropFirst("/ui/".count)))
         case ("POST", "/v1/ui/ticket"):
-            let ticket = try tickets.issue()
+            guard let authorizedToken else { throw APIError.unauthorized }
+            let ticket = try tickets.issue(for: pageToken(authorizedToken))
             return .json(TicketResponse(ticket: ticket, path: "/ui/#ticket=\(ticket)"))
         case ("POST", "/v1/ui/session"):
             return .json(try session(body: request.body))
@@ -45,11 +60,13 @@ struct SearchPageRoutes: Sendable {
 
     private func session(body: Data) throws -> SessionResponse {
         let ticket = try? JSONDecoder().decode(SessionRequest.self, from: body).ticket
-        guard let ticket, tickets.redeem(ticket), let token = readOnlyToken() else {
+        guard let ticket, let token = readToken().map(pageToken),
+            tickets.redeem(ticket, for: token)
+        else {
             throw APIError(
                 status: 403,
                 code: "bad_ticket",
-                message: "This link was already used or is more than two minutes old. "
+                message: "This link is no longer valid. "
                     + "Run `recall ui` in Terminal to open a new link."
             )
         }
