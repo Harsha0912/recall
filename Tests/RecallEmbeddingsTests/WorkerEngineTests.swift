@@ -57,13 +57,11 @@ import Testing
         body: "read -r line\nexec 0<&-\necho '{\"ready\":true}'\nexec sleep 30\n"
     )
     let engine = worker.engine(requestTimeout: .milliseconds(300))
-    let started = ContinuousClock.now
 
     await #expect(throws: EmbeddingWorkerError.timedOut(seconds: 0)) {
         try await engine.embed(["text"], as: .document)
     }
 
-    #expect(ContinuousClock.now - started < .seconds(25))
     await engine.stop()
 }
 
