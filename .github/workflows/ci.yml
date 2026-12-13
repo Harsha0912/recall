@@ -48,7 +48,15 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
 
       - name: Build and test
-        run: swift test -Xswiftc -enable-incremental-file-hashing
+        run: swift test -Xswiftc -enable-incremental-file-hashing --skip 'LegacyFrameTests'
+
+      - name: Test legacy video playback
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/legacy-frame-tests.log"
+          swift test --skip-build --filter 'LegacyFrameTests' 2>&1 | tee "$log"
+          grep -F 'Suite LegacyFrameTests passed' "$log"
 
       - name: Test MCP over stdio
         run: /usr/bin/python3 scripts/test_mcp_stdio.py "$(swift build --show-bin-path)/recall"
