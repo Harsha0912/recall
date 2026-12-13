@@ -176,14 +176,12 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
         let appElement = AXUIElementCreateApplication(app.processID)
         AXUIElementSetMessagingTimeout(appElement, AccessibilityReader.messagingTimeout)
         let root = AXElementNode(element: appElement)
-        let focused = root.node(kAXFocusedWindowAttribute).map { [$0] } ?? []
-        let candidates = focused + root.nodes(kAXWindowsAttribute)
-        guard
-            let match = candidates.first(where: { candidate in
-                candidate.frame.map { BrowserWindowAddresses.isSamePlace($0, window.frame) }
-                    ?? false
-            })
-        else { return nil }
+        let isFront = { (candidate: AXElementNode) in
+            candidate.frame.map { BrowserWindowAddresses.isSamePlace($0, window.frame) } ?? false
+        }
+        let focused = root.node(kAXFocusedWindowAttribute).flatMap { isFront($0) ? $0 : nil }
+        let match = focused ?? root.nodes(kAXWindowsAttribute).first(where: isFront)
+        guard let match else { return nil }
         return FrontWindowRead(
             title: match.title ?? "",
             url: app.isBrowser ? urlReader.url(in: match) : nil
