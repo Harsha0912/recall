@@ -2501,6 +2501,15 @@ Costs:
 - Each saved capture runs the rules over its text a second time to list the secrets, and the list is taken from the text as shown, not from its percent-decoded form.
 - Any other text on the next screen that is exactly one of those strings is masked too.
 
+## 2026-12-13: Save closed video segments off the recorder actor
+
+`FrameRecorder` used to call `SegmentSaver.save` inside the actor. With `BusyRetry.standard` and the 5 second busy timeout, a locked database could hold the actor for about 30 seconds, so it took no frames, answered no status call and could not stop. Now a closed segment is saved on a private serial `DispatchQueue` owned by the recorder, so the blocking save waits on that queue's thread, not on the actor or a thread of the shared task pool. A small task per segment waits for the one before it, hands the save to the queue and awaits it without blocking a thread, then updates the counts and the last failure on the actor, so segments are saved and counted in order. A segment that closes when its time is up no longer makes `handle` wait for the save. `saveOpenSegments`, and so `stop()` and pausing, wait for every queued save, so nothing is lost at quit, but the actor stays free to answer while they wait. `discardBuffered` waits for every queued save before it returns, as the old inline save did, so "delete last minutes" deletes only after every earlier save has landed and its rows are in range.
+
+Costs:
+- `stop()` still returns only when queued saves finish, which can take as long as the database stays busy. Capture stops at once.
+- While the database stays busy, each closed segment waiting in the queue keeps its encoded video in memory until its save ends.
+- The audio saver (`AudioSegmentSaver`) still saves inside its actor and is unchanged.
+
 ## 2026-12-13: The key lock wait gives up after 30 seconds
 
 `ProcessLock.held` used to wait on `flock(LOCK_EX)` with no limit. `RecallDatabase` and `EncryptedFileStore` read the Keychain while they hold `ProcessLock.keyCreation`, so a Keychain read stuck on a password prompt nobody answers made every other Recall program opening a new data folder wait with it, silently. The wait is now a `LOCK_NB` loop that tries every 50 ms until a deadline, 30 seconds by default, and then throws `StorageError.lockWaitTimedOut`, whose message names the lock file and points at a Keychain prompt. The schema lock passes no limit (`.infinity`), because it is held for a whole database upgrade, which can take minutes on a large history, and its waiters already report the upgrade's progress. The cost: a waiter notices a freed lock up to 50 ms later than before, and a key creation that truly takes over 30 seconds, such as a prompt the user answers slowly, fails in the other program instead of finishing there.
@@ -2518,6 +2527,10 @@ Costs:
 ## 2026-12-13: The server uses RecallKit's search types
 
 RecallServer had its own `SearchMode`, `SearchKind` and `SearchRequest`, copies of RecallKit's, and `ServiceSearch` converted between the two through raw values, falling back to `.keyword` or `.hybrid` when a case was missing. The server now uses RecallKit's types directly and the converter is gone, so a new mode or filter is added once and a missing case fails to build. The cases, raw values and `Codable` encoding were the same in both, so REST and MCP output does not change. The one difference was the default mode of `SearchRequest(query:)`: `.keyword` in the server and `.hybrid` in RecallKit. Every server call site passes a mode, so nothing relied on it. The server keeps its own JSON shape for an answer, `{mode, results, note}` with `SearchResult` entries, renamed from `SearchResponse` to `SearchReply` so it no longer shares a name with RecallKit's `SearchResponse`, which holds `SearchItem` values.
+
+## 2026-12-13: The audio commands no longer take --keychain-service
+
+`recall audio record` and `recall audio export` had a `--keychain-service` option that no other command had, while `RECALL_KEYCHAIN_SERVICE` already changed the service in every Recall program. Someone could test the audio commands with the flag and then run `recall search` or `recall status` without it, which reads the real keys. The flag is gone, so the environment variable is the one way to use throwaway keys, and the README lists it with the other testing variables under "Testing safely". This replaces "The audio commands take --keychain-service" above.
 
 ## 2026-12-13: One-time VACUUM for databases made before secure delete
 
