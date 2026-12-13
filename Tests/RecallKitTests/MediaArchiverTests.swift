@@ -226,17 +226,40 @@ private struct ArchivingRetentionFixture {
     var fileExists: Bool {
         FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path)
     }
+
+    func copy(id: String = "a", name: String? = nil) throws -> String {
+        let url = try media.url(for: file)
+        let size = try Data(contentsOf: url).count
+        let md5 = try DriveClient.md5(of: url)
+        let name = name ?? file
+        return #"{"id":"\#(id)","name":"\#(name)","size":"\#(size)","md5Checksum":"\#(md5)"}"#
+    }
+
+    func emptyTheFile() throws {
+        try Data().write(to: try media.url(for: file))
+    }
+
+    func offload(_ answers: [(status: Int, location: String?, body: String)]) async throws
+        -> ArchiveReport
+    {
+        try await archiver(ScriptedDrive(answers)).offload(job, now: now).archive
+    }
+
+    func offloadAfterUploading(_ uploaded: String) async throws -> ArchiveReport {
+        try await offload([
+            (200, nil, #"{"files":[]}"#),
+            (200, "https://www.googleapis.com/upload/drive/v3/files?upload_id=1", ""),
+            (200, nil, uploaded),
+        ])
+    }
 }
 
 @Test func oldMediaLeavesThisMacOnlyOnceItIsOnDriveAndStaysListed() async throws {
     let fixture = try ArchivingRetentionFixture()
-    let url = try fixture.media.url(for: fixture.file)
-    let size = try Data(contentsOf: url).count
-    let md5 = try DriveClient.md5(of: url)
     let drive = ScriptedDrive([
         (200, nil, #"{"files":[]}"#),
         (200, "https://www.googleapis.com/upload/drive/v3/files?upload_id=1", ""),
-        (200, nil, #"{"id":"b","name":"x","size":"\#(size)","md5Checksum":"\#(md5)"}"#),
+        (200, nil, try fixture.copy(id: "b")),
     ])
 
     let result = try await fixture.archiver(drive).offload(fixture.job, now: fixture.now)
@@ -265,13 +288,10 @@ private struct ArchivingRetentionFixture {
 
 @Test func backingUpCopiesFinishedRecordingsAndKeepsThemOnThisMac() async throws {
     let fixture = try ArchivingRetentionFixture()
-    let url = try fixture.media.url(for: fixture.file)
-    let size = try Data(contentsOf: url).count
-    let md5 = try DriveClient.md5(of: url)
     let drive = ScriptedDrive([
         (200, nil, #"{"files":[]}"#),
         (200, "https://www.googleapis.com/upload/drive/v3/files?upload_id=1", ""),
-        (200, nil, #"{"id":"b","name":"x","size":"\#(size)","md5Checksum":"\#(md5)"}"#),
+        (200, nil, try fixture.copy(id: "b")),
     ])
 
     let report = try await fixture.archiver(drive)
@@ -327,4 +347,88 @@ private struct ArchivingRetentionFixture {
     #expect(report.forgotten.isEmpty)
     #expect(report.uploaded.isEmpty)
     #expect(DriveForgetList.pending(in: fixture.folder) == [fixture.file])
+}
+
+@Test func offloadKeepsTheFileWhenOnePageListsTwoCopies() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let first = try fixture.copy(id: "a")
+    let second = try fixture.copy(id: "b")
+
+    let report = try await fixture.offload([(200, nil, #"{"files":[\#(first),\#(second)]}"#)])
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): Google Drive has more than one copy"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsTheFileWhenTwoPagesListACopyEach() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let first = try fixture.copy(id: "a")
+    let second = try fixture.copy(id: "b")
+
+    let report = try await fixture.offload([
+        (200, nil, #"{"files":[\#(first)],"nextPageToken":"p2"}"#),
+        (200, nil, #"{"files":[\#(second)]}"#),
+    ])
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): Google Drive has more than one copy"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsTheFileWhenTheListedCopyHasNoID() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let copy = try fixture.copy(id: "")
+
+    let report = try await fixture.offload([(200, nil, #"{"files":[\#(copy)]}"#)])
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): the copy on Google Drive does not match"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsTheFileWhenTheListedCopyIsEmpty() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    try fixture.emptyTheFile()
+    let copy = try fixture.copy()
+
+    let report = try await fixture.offload([(200, nil, #"{"files":[\#(copy)]}"#)])
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): the copy on Google Drive does not match"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsTheFileWhenTheUploadedCopyHasNoID() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let uploaded = try fixture.copy(id: "")
+
+    let report = try await fixture.offloadAfterUploading(uploaded)
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): \(DriveError.uploadMismatch(name: fixture.file))"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsTheFileWhenTheUploadedCopyHasAnotherName() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let uploaded = try fixture.copy(name: "x")
+
+    let report = try await fixture.offloadAfterUploading(uploaded)
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): \(DriveError.uploadMismatch(name: fixture.file))"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadKeepsTheFileWhenTheUploadedCopyIsEmpty() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    try fixture.emptyTheFile()
+    let uploaded = try fixture.copy()
+
+    let report = try await fixture.offloadAfterUploading(uploaded)
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): \(DriveError.uploadMismatch(name: fixture.file))"])
+    #expect(fixture.fileExists)
 }

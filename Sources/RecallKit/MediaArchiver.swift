@@ -83,7 +83,7 @@ public struct MediaArchiver: Sendable {
         let names = Set(stored.map(\.name))
         report.alreadyThere = finished.filter(names.contains)
         let files = Array(finished.filter { !names.contains($0) }.suffix(limit))
-        let uploads = await store(files, against: [:], checksCopies: false)
+        let uploads = await store(files, against: [:])
         report.uploaded = uploads.uploaded
         report.errors += uploads.errors
         return report
@@ -94,34 +94,31 @@ public struct MediaArchiver: Sendable {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
-    func matches(_ copy: DriveFile, _ file: String, checksContent: Bool) throws -> Bool {
+    func isTrusted(_ copy: DriveFile, of file: String) throws -> Bool {
+        guard !copy.id.isEmpty, copy.name == file, (copy.size ?? 0) > 0 else { return false }
         let url = try mediaFolder.url(for: file)
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map { Int64($0) }
-        guard checksContent else { return copy.size == size }
         let md5 = try DriveClient.md5(of: url)
         return copy.size == size && copy.md5Checksum == md5
     }
 
     public func archive(_ files: [String]) async -> ArchiveReport {
-        let stored: [String: DriveFile]
+        let stored: [String: [DriveFile]]
         do {
-            let copies = try await drive.list().map { ($0.name, $0) }
-            stored = Dictionary(copies) { first, _ in first }
+            stored = try await Dictionary(grouping: drive.list(), by: \.name)
         } catch {
             return ArchiveReport(errors: ["\(error)"])
         }
-        return await store(files, against: stored, checksCopies: true)
+        return await store(files, against: stored)
     }
 
-    func store(
-        _ files: [String],
-        against stored: [String: DriveFile],
-        checksCopies: Bool
-    ) async -> ArchiveReport {
+    func store(_ files: [String], against stored: [String: [DriveFile]]) async -> ArchiveReport {
         var report = ArchiveReport()
         for file in files {
-            if let copy = stored[file] {
-                if (try? matches(copy, file, checksContent: checksCopies)) == true {
+            if let copies = stored[file] {
+                if copies.count > 1 {
+                    report.errors.append("\(file): Google Drive has more than one copy")
+                } else if let copy = copies.first, (try? isTrusted(copy, of: file)) == true {
                     report.alreadyThere.append(file)
                 } else {
                     report.errors.append("\(file): the copy on Google Drive does not match")
@@ -133,7 +130,11 @@ public struct MediaArchiver: Sendable {
                 continue
             }
             do {
-                _ = try await drive.upload(try mediaFolder.url(for: file), name: file)
+                let url = try mediaFolder.url(for: file)
+                let uploaded = try await drive.upload(url, name: file)
+                guard try isTrusted(uploaded, of: file) else {
+                    throw DriveError.uploadMismatch(name: file)
+                }
                 report.uploaded.append(file)
             } catch let error as DriveError where error == .signedOut || error == .driveFull {
                 report.errors.append("\(error)")
