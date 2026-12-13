@@ -139,7 +139,10 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     private var onSamples: (@Sendable (AudioSamples) -> Void)?
     private var onStop: (@Sendable (String) -> Void)?
     private(set) var startCount = 0
-    private(set) var filters: [SystemAudioFilter] = []
+    private var appliedFilters: [SystemAudioFilter] = []
+    var filters: [SystemAudioFilter] { lock.withLock { appliedFilters } }
+    private var listingCount = 0
+    var listings: Int { lock.withLock { listingCount } }
     private var listingFails = false
     private let instant: @Sendable (Date) -> ContinuousClock.Instant
 
@@ -169,6 +172,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
 
     func listedApps() async throws -> [ListedApp] {
         try lock.withLock {
+            listingCount += 1
             if listingFails { throw CocoaError(.featureUnsupported) }
             return apps
         }
@@ -182,7 +186,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         lock.withLock {
             startCount += 1
             self.filter = filter
-            filters.append(filter)
+            appliedFilters.append(filter)
             self.onSamples = onSamples
             self.onStop = onStop
         }
@@ -191,7 +195,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     func update(filter: SystemAudioFilter) async throws {
         lock.withLock {
             self.filter = filter
-            filters.append(filter)
+            appliedFilters.append(filter)
         }
     }
 

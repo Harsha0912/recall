@@ -34,7 +34,7 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
     #expect(!off.showsCallMark)
     #expect(on.showsCallMark)
     #expect(on.glyph == off.glyph)
-    #expect(on.tooltip == "Recall is recording. Call mode is on: system audio records too.")
+    #expect(on.tooltip == "Recall is recording. Call mode is on.")
 }
 
 @Test func aTimedPauseSaysWhenItEnds() {
@@ -44,4 +44,114 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
         $0.pausedUntil = end
     }
     #expect(paused.tooltip == "Recall is paused until \(MenuState.time(end)).")
+}
+
+@Test func sleepOverridesRecordingUntilTheMacWakes() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.control.callMode = true
+    state.isAsleep = true
+    #expect(state.stateLine.contains("asleep"))
+    #expect(state.appStatus.state == .paused)
+    #expect(state.appStatus.message == "Mac asleep")
+    let icon = StatusIconModel(state: state)
+    #expect(icon.glyph == .paused)
+    #expect(icon.tooltip.contains("asleep"))
+    #expect(!icon.showsCallMark)
+
+    state.isAsleep = false
+    #expect(state.phase == .recording)
+    #expect(StatusIconModel(state: state).showsCallMark)
+    state.isAway = true
+    state.isAsleep = true
+    #expect(state.phase == .asleep)
+    state.isAsleep = false
+    #expect(state.phase == .away)
+}
+
+@MainActor
+@Test(arguments: [
+    "Audio: mic recording, system off, 2 clips saved",
+    "Audio: system needs Screen Recording permission",
+    "Audio: failed to start: private detail",
+    "Audio: mic off, system waiting to retry (private detail)",
+    "Audio: system saving nothing (private detail)",
+    "Audio: mic recording, system recording (silenced: private detail)",
+    "Audio: system recording, last save failed: private detail",
+])
+func limitedSystemAudioWarnsWithoutExposingSourceDetails(line: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.control.callMode = true
+    state.sourceLines = [line]
+    let panel = SearchPanelModel()
+    panel.request.query = "unchanged"
+    panel.shortcutIssue = "Shortcut unavailable"
+    panel.update(state, search: nil)
+    let icon = StatusIconModel(state: state)
+    #expect(icon.showsCallMark)
+    #expect(icon.tooltip.contains("Check Audio in the Recall menu."))
+    #expect(!icon.tooltip.contains("private detail"))
+    #expect(panel.systemAudioWarning?.contains("Check Audio") == true)
+    #expect(panel.systemAudioWarning?.contains("private detail") == false)
+    state.sourceLines = ["Audio: mic off, system recording, 2 clips saved"]
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning == nil)
+    #expect(panel.request.query == "unchanged")
+    #expect(panel.focus == 0)
+    #expect(panel.shortcutIssue == "Shortcut unavailable")
+}
+
+@MainActor @Test func recentWindowAudioWarningRespectsRecordingState() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.sourceLines = [
+        "Audio: mic recording, system recording, 2 clips saved",
+        "  Recent window privacy check. Some system audio may still be omitted.",
+    ]
+    let panel = SearchPanelModel()
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning == nil)
+    state.control.callMode = true
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning?.contains("may be limited") == true)
+    for index in 0...2 {
+        state.control.paused = index == 0
+        state.isAsleep = index == 1
+        state.isAway = index == 2
+        panel.update(state, search: nil)
+        #expect(panel.systemAudioWarning == nil)
+        #expect(!StatusIconModel(state: state).tooltip.contains("Check Audio"))
+    }
+    state.isAway = false
+    state.sourceLines = ["Audio: mic waiting to retry (private detail), system recording"]
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning == nil)
+}
+
+@MainActor @Test func screenPermissionGapKeepsExplicitAudioFailuresVisible() {
+    var state = MenuState()
+    state.control.callMode = true
+    state.lastTick = .needsPermission
+    let panel = SearchPanelModel()
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning == nil)
+    state.sourceLines = ["Audio: mic recording, system waiting to retry (private detail)"]
+    panel.update(state, search: nil)
+    let icon = StatusIconModel(state: state)
+    #expect(icon.glyph == .needsPermission)
+    #expect(icon.tooltip.contains("Accessibility"))
+    #expect(icon.tooltip.contains("Check Audio"))
+    #expect(!icon.tooltip.contains("private detail"))
+    #expect(panel.systemAudioWarning?.contains("Check Audio") == true)
+    state.lastTick = nil
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning == nil)
+    state.lastTick = .failed("stopped")
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning == nil)
+    state.lastTick = .needsPermission
+    state.control.isAway = true
+    panel.update(state, search: nil)
+    #expect(panel.systemAudioWarning == nil)
 }
