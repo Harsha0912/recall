@@ -115,7 +115,8 @@ struct MCPTools: Sendable {
                 "limit": count("At most this many results (default 20, at most 100)."),
                 "cwd": text(
                     "Your working directory. Only screen text from windows whose title or web "
-                        + "address contains its folder name, and no speech."
+                        + "address names its project (the git repo's folder or remote name), "
+                        + "and no speech."
                 ),
             ],
             required: ["q"]
@@ -175,7 +176,8 @@ struct MCPTools: Sendable {
                 "limit": count("At most this many windows (default 20, at most 100)."),
                 "cwd": text(
                     "Your working directory. Only windows whose title or web address "
-                        + "contains its folder name, such as a project's repo or docs."
+                        + "names its project (the git repo's folder or remote name), such as "
+                        + "the repo's pull requests or docs."
                 ),
             ]
         ),
