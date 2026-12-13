@@ -34,17 +34,15 @@ public final class OCRFallback: @unchecked Sendable {
         var url: String?
         var place: WindowPlace
 
-        static func == (one: WindowKey, other: WindowKey) -> Bool {
-            one.bundleID == other.bundleID && one.url == other.url
-                && one.place.processID == other.place.processID
-                && one.place.title == other.place.title
-        }
-
         func hash(into hasher: inout Hasher) {
             hasher.combine(bundleID)
             hasher.combine(url)
             hasher.combine(place.processID)
             hasher.combine(place.title)
+            hasher.combine(place.frame.minX)
+            hasher.combine(place.frame.minY)
+            hasher.combine(place.frame.width)
+            hasher.combine(place.frame.height)
         }
     }
 

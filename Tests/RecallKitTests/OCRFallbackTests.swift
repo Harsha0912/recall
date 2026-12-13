@@ -468,6 +468,32 @@ func aWindowTheTextPathRefusesIsNeverReadFromPixels(refused: ScreenSnapshot) thr
     #expect(rig.ocr.text(for: snapshot()) == nil)
 }
 
+@Test(arguments: [true, false])
+func sameTitleWindowsAtDifferentPositionsDoNotShareOCR(switchDuringRead: Bool) {
+    let rig = Rig(reply: "First board")
+    let ocr = rig.ocr
+    let second = snapshot(
+        window: WindowPlace(
+            processID: place.processID,
+            frame: place.frame.offsetBy(dx: 900, dy: 0),
+            title: place.title
+        )
+    )
+    rig.pixels.show(shade(0.5), at: 99)
+    if switchDuringRead {
+        rig.recognizer.whileReading { _ = ocr.text(for: second) }
+        #expect(ocr.text(for: snapshot()) == nil)
+    } else {
+        #expect(ocr.text(for: snapshot()) == "First board")
+    }
+
+    #expect(ocr.text(for: second) == nil)
+    rig.clock.set(102)
+    rig.pixels.show(shade(0.2), at: 101)
+    rig.recognizer.respond(with: "Second board")
+    #expect(ocr.text(for: second) == "Second board")
+}
+
 @Test func leavingForAnExcludedWindowCancelsTheRead() throws {
     let rig = Rig(holdsJobs: true)
     rig.pixels.show(shade(0.5), at: 50)
