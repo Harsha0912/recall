@@ -54,12 +54,12 @@ private final class Probe {
     private let exited = DispatchGroup()
     let evidence: Evidence
 
-    init(app: StagedApp, products: URL, base: Int) throws {
+    init(app: StagedApp, products: URL, base: Int, attempt: UUID) throws {
         let root = app.root.deletingLastPathComponent()
         let output = Pipe()
         process.currentDirectoryURL = root
         process.executableURL = app.url("MacOS/RecallApp")
-        process.arguments = [String(base)]
+        process.arguments = [String(base), attempt.uuidString]
         process.environment = [
             "HOME": root.path, "TMPDIR": root.path, "DYLD_FRAMEWORK_PATH": products.path,
         ]
@@ -210,14 +210,16 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
         }
 
         var launches = [UUID]()
-        func launch(_ build: UpdateBuild, base: Int) throws -> Probe {
+        func launch(_ build: UpdateBuild, base: Int, attempt: UUID = UUID()) throws -> Probe {
             let before = UpdateProbeFixture.timestamp(base: base)
             let child = try Probe(
                 app: installed,
                 products: executable.deletingLastPathComponent(),
-                base: base
+                base: base,
+                attempt: attempt
             )
             let evidence = child.evidence
+            try #require(evidence.launch == attempt)
             try #require(evidence.revision == build.revision && evidence.schema == build.schema)
             try #require(executables[build.revision] == evidence.inode)
             try #require(evidence.direct == 1 && evidence.mcp == 1)
@@ -276,22 +278,20 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
             let benchmark = UpdateCheck.Benchmark.active(since: baseline)
 
             var safety = Tx.Safety.safe
-            func observe() throws -> Tx.Observation {
-                let build = try verifier.inspect(bundle: installed.root)
-                let other = try verifier.inspect(bundle: alternate.root)
+            func observe() throws -> UpdateCoordinator.Status {
                 var runtime = Tx.Runtime.stopped
                 if let active {
+                    let build = try verifier.inspect(bundle: installed.root)
                     try #require(
                         active.process.isRunning && active.evidence.revision == build.revision
                     )
                     runtime = .running(build: build, launchID: active.evidence.launch)
                 }
-                return Tx.Observation(
-                    time: UpdateProbeFixture.timestamp(base: legBase),
+                return .init(
+                    benchmark: benchmark,
+                    paused: false,
                     safety: safety,
-                    verifiedInstalled: build,
-                    verifiedAlternate: other,
-                    schema: schema,
+                    schema: try database.schemaVersion(),
                     runtime: runtime
                 )
             }
@@ -302,16 +302,7 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
                     key: key,
                     assessment: gate,
                     now: now,
-                    observe: {
-                        let state = try observe()
-                        return .init(
-                            benchmark: benchmark,
-                            paused: false,
-                            safety: state.safety,
-                            schema: state.schema,
-                            runtime: state.runtime
-                        )
-                    }
+                    observe: observe
                 )
             }
 
@@ -347,70 +338,71 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
             var swaps = 0
             var confirmation: UpdateCoordinator.ConfirmedStop?
             var finalCapture: Date?
-            func step(_ action: Tx.Step) throws {
-                let saved = try #require(try journal.current())
-                try #require(saved.transaction.step == action)
-                try #require(saved.completed == completed)
-                var health: Tx.Health?
-                var lastCapture: Date?
-                switch action {
-                case .stop, .stopForRollback:
-                    let child = try #require(active)
-                    if action == .stop {
-                        let gate = coordinator(now: { UpdateProbeFixture.timestamp(base: legBase) })
-                        confirmation = try gate.verifyBeforeStop(
-                            expected: token,
-                            installed: installed.root,
-                            candidate: alternate.root
-                        )
-                    }
-                    let before = UpdateProbeFixture.timestamp(base: legBase)
-                    try child.stop(finalBase: action == .stop ? legBase : nil)
-                    active = nil
-                    if action == .stop {
-                        let record = try latest(child.evidence.launch)
-                        let end = try #require(record.updatedAt)
-                        try #require(
-                            end >= before && end <= UpdateProbeFixture.timestamp(base: legBase)
-                        )
-                        lastCapture = end
-                        finalCapture = end
-                    }
-                case .exchange, .restore:
+            let liveCoordinator = coordinator(now: { UpdateProbeFixture.timestamp(base: legBase) })
+            let host = UpdateHost(
+                coordinator: liveCoordinator,
+                installed: installed.root,
+                candidate: alternate.root,
+                exchange: {
                     try #require(
                         renamex_np(installed.root.path, alternate.root.path, UInt32(RENAME_SWAP))
                             == 0
                     )
                     swaps += 1
-                case .launch, .relaunch:
-                    active = try launch(
-                        action == .launch ? candidate : previous.build,
-                        base: legBase
-                    )
-                case .verify, .verifyRecovery:
+                },
+                launch: { build, attempt in
+                    active = try launch(build, base: legBase, attempt: attempt)
+                },
+                stopForRollback: { launchID in
+                    let child = try #require(active)
+                    try #require(child.evidence.launch == launchID)
+                    try child.stop()
+                    active = nil
+                },
+                health: { launchID in
                     let evidence = try #require(active?.evidence)
-                    try #require(evidence.required == (rollback && action == .verify ? -1 : 1))
-                    health = Tx.Health(
+                    try #require(evidence.launch == launchID)
+                    let failedCandidate = rollback && evidence.revision == candidate.revision
+                    try #require(evidence.required == (failedCandidate ? -1 : 1))
+                    return Tx.Health(
                         launchID: evidence.launch,
                         firstCapture: try latest(evidence.launch).timestamp,
                         searchPassed: evidence.direct == 1,
                         mcpPassed: evidence.mcp == 1 && evidence.required == 1
                     )
-                default:
-                    Issue.record("Unexpected terminal step")
-                    return
+                },
+                rollbackSafe: { original in
+                    try database.schemaVersion() == original.schema
                 }
-                let confirmed = try #require(confirmation)
-                try #require(confirmed.id != token)
-                _ = try journal.reconcile(
-                    expected: action == .stop ? confirmed.id : saved.id,
-                    check: confirmed.check,
-                    observation: observe(),
-                    paused: false,
-                    stoppedAtLastCapture: lastCapture,
-                    health: health,
-                    rollbackSafe: schema == previous.build.schema
+            )
+
+            func stopAndExchange() throws -> UpdateJournal.Checkpoint {
+                try #require(stop.completed == completed)
+                let child = try #require(active)
+                let confirmed = try liveCoordinator.verifyBeforeStop(
+                    expected: token,
+                    installed: installed.root,
+                    candidate: alternate.root
                 )
+                confirmation = confirmed
+                try #require(confirmed.id != token)
+                try #require(
+                    confirmed.check.installed == previous.build
+                        && confirmed.check.candidate == candidate
+                )
+                let before = UpdateProbeFixture.timestamp(base: legBase)
+                try child.stop(finalBase: legBase)
+                active = nil
+                let end = try #require(try latest(child.evidence.launch).updatedAt)
+                try #require(end >= before && end <= UpdateProbeFixture.timestamp(base: legBase))
+                finalCapture = end
+                let swap = try host.advance(
+                    expected: confirmed.id,
+                    lastCapture: end,
+                    stoppedLaunch: child.evidence.launch
+                )
+                try #require(swap.transaction.step == .exchange && swap.completed == completed)
+                return try host.advance(expected: swap.id)
             }
 
             if callBeforeStop == trigger {
@@ -425,8 +417,7 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
                 try #require(stop.transaction.previous == previous)
                 safety = .call
                 do {
-                    try step(.stop)
-                    try step(.exchange)
+                    _ = try stopAndExchange()
                     Issue.record("An active call allowed an update")
                     return
                 } catch UpdateJournal.Failure.ineligible {}
@@ -450,10 +441,8 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
                 }
                 let state = try observe()
                 try #require(state.runtime == .running(build: previous.build, launchID: current))
-                try #require(
-                    state.verifiedInstalled == previous.build
-                        && state.verifiedAlternate == candidate
-                )
+                try #require(try verifier.inspect(bundle: installed.root) == previous.build)
+                try #require(try verifier.inspect(bundle: alternate.root) == candidate)
                 try #require(active === child && launches == priorLaunches)
                 try #require(
                     child.process.isRunning && child.process.processIdentifier == child.evidence.pid
@@ -482,16 +471,18 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
                 return
             }
 
-            try step(.stop)
-            try step(.exchange)
-            try step(.launch)
-            try step(.verify)
-            if rollback {
-                try step(.stopForRollback)
-                try step(.restore)
-                try step(.relaunch)
-                try step(.verifyRecovery)
+            var checkpoint = try stopAndExchange()
+            let steps: [Tx.Step] =
+                rollback
+                ? [.launch, .verify, .stopForRollback, .restore, .relaunch, .verifyRecovery]
+                : [.launch, .verify]
+            for step in steps {
+                try #require(
+                    checkpoint.transaction.step == step && checkpoint.completed == completed
+                )
+                checkpoint = try host.advance(expected: checkpoint.id)
             }
+            try #require(swaps == (rollback ? 2 : 1))
 
             let launchID = try #require(active?.evidence.launch)
             let change = Tx.Transition(

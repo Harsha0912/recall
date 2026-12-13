@@ -63,11 +63,11 @@ private func probe() async throws -> Int32 {
         let revision = bundle.infoDictionary?["RecallRevision"] as? String,
         let mode = bundle.infoDictionary?["ProbeSearchMode"] as? String,
         ["keyword", "meaning"].contains(mode),
-        CommandLine.arguments.count == 2, let base = Int(CommandLine.arguments[1])
+        CommandLine.arguments.count == 3, let base = Int(CommandLine.arguments[1]),
+        let launch = UUID(uuidString: CommandLine.arguments[2])
     else { throw Failure.fixture }
     let folder = root.appendingPathComponent("history", isDirectory: true)
     let db = try UpdateProbeFixture.open(in: root)
-    let launch = UUID()
     let timestamp = UpdateProbeFixture.timestamp(base: base)
     var moment = Moment(
         id: launch,

@@ -46,6 +46,8 @@ struct UpdateJournal {
         let id: UUID
         let transaction: UpdateTransaction
         fileprivate let history: [UpdateTransaction.Transition]
+        fileprivate(set) var confirmedLaunch: UUID?
+        fileprivate(set) var launchIntent: Bool?
 
         fileprivate func replacing(_ transaction: UpdateTransaction) -> Checkpoint {
             Checkpoint(sequence: sequence, id: UUID(), transaction: transaction, history: history)
@@ -124,9 +126,12 @@ struct UpdateJournal {
         }
     }
 
-    func validateStop(expected: UUID, at time: Date, safety: UpdateTransaction.Safety) throws
-        -> Checkpoint
-    {
+    func validateStop(
+        expected: UUID,
+        at time: Date,
+        safety: UpdateTransaction.Safety,
+        proof: UpdateCoordinator.StopProof? = nil
+    ) throws -> Checkpoint {
         try locked { prior, save in
             guard let prior, prior.id == expected, prior.transaction.step == .awaitingConfirmation,
                 let sequence = prior.sequence
@@ -143,9 +148,33 @@ struct UpdateJournal {
             } else {
                 return prior
             }
-            let validated = prior.replacing(transaction)
+            var validated = prior.replacing(transaction)
+            if let proof, proof.launch == transaction.originalLaunch, safety == .safe,
+                sequence.authorizesForwardProgress(at: time)
+            {
+                validated.confirmedLaunch = proof.launch
+            }
             try save(validated, 64 * 1024)
             return validated
+        }
+    }
+
+    func recordLaunchIntent(expected: UUID, at time: Date) throws -> Checkpoint {
+        try locked { prior, save in
+            guard let prior, prior.id == expected, let sequence = prior.sequence,
+                prior.confirmedLaunch == prior.transaction.originalLaunch,
+                prior.launchIntent == nil
+            else { throw Failure.conflict }
+            let tx = prior.transaction
+            guard time >= tx.lastObservation,
+                tx.step == .relaunch
+                    || (tx.step == .launch && sequence.authorizesForwardProgress(at: time))
+            else { throw Failure.ineligible }
+            var intent = prior.replacing(tx)
+            intent.confirmedLaunch = prior.confirmedLaunch
+            intent.launchIntent = true
+            try save(intent, 0)
+            return intent
         }
     }
 
@@ -302,7 +331,8 @@ struct UpdateJournal {
                 sequence: sequence,
                 id: UUID(),
                 transaction: transaction,
-                history: prior.history
+                history: prior.history,
+                confirmedLaunch: prior.confirmedLaunch
             )
             try save(checkpoint, 0)
             return checkpoint
