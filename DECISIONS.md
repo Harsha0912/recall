@@ -2412,7 +2412,7 @@ On a real Mac, "Skip for now" closed the window with no hint that Recall stays p
 
 ## 2026-12-13: The control file is read only when it changes
 
-The app and `LiveSources` each watch `control.json` every half second, and each tick opened the file and decoded its JSON. A screen-only idle profile on the M2 Air put `RecordingControl.read < observe` at 6.3% of Recall's busy samples. Now each tick only reads the file's modification date and file number, and reads the JSON when either changed. The file number catches an atomic replace even within one timestamp, and the date catches a rewrite in place. A deleted file changes both, so it still goes back to the defaults. Watching the folder with a file system event source was not used, because the database in the same folder changes all the time.
+The app and `LiveSources` each watch `control.json` every half second, and each tick opened the file and decoded its JSON. A screen-only idle profile on the M2 Air put `RecordingControl.read < observe` at 6.3% of Recall's busy samples. Now each tick only reads the file's modification date and file number, and reads the JSON when either changed. A later profile showed `FileManager.attributesOfItem` cost more than the read it replaced, because it builds a dictionary of every attribute, so the check is now one `stat` call that also compares the size. The file number catches an atomic replace even within one timestamp, and the date catches a rewrite in place. A deleted file changes both, so it still goes back to the defaults. Watching the folder with a file system event source was not used, because the database in the same folder changes all the time.
 
 ## 2026-12-13: Remember each running app's browser kind by process
 
