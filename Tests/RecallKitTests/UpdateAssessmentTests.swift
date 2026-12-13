@@ -1091,6 +1091,75 @@ private final class Preparation {
 
 @Suite
 struct UpdateCoordinatorTests {
+    @Test(arguments: [UpdateCadence.Trigger.manual, .daily])
+    func aLateCallCanEndWithoutLosingTheUpdate(_ trigger: UpdateCadence.Trigger) throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            guard case .reserved(let token, _) = try run.prepare(trigger)
+            else { Issue.record("Expected a reservation"); return }
+            let trial = run.trial
+            let reserved = try #require(try trial.journal.current())
+            var id = token
+            run.safety = .call
+            for delay in [5.0, 10.0] {
+                run.time = now.addingTimeInterval(delay)
+                #expect(throws: Journal.Failure.ineligible) { try run.verifyStop(id) }
+                let saved = try #require(try trial.journal.current())
+                #expect(saved.id != id)
+                #expect(saved.transaction.step == .awaitingConfirmation)
+                #expect(saved.transaction.originalLaunch == trial.original)
+                #expect(saved.sequence == reserved.sequence)
+                #expect(saved.completed.isEmpty)
+                #expect(throws: Journal.Failure.conflict) { try run.verifyStop(id) }
+                id = saved.id
+            }
+            run.safety = .safe
+            run.time = now.addingTimeInterval(15)
+            let confirmation = try run.verifyStop(id)
+            #expect(throws: Journal.Failure.conflict) { try run.verifyStop(id) }
+            let stop = try #require(try trial.journal.current())
+            #expect(stop.id == confirmation.id && stop.transaction.step == .stop)
+            #expect(stop.sequence == reserved.sequence)
+            let result = try trial.finish(stop, rollback: false)
+            #expect(result.completed.count == 1)
+            #expect(result.completed.first?.next.build == trial.check.candidate)
+        }
+    }
+
+    @Test(arguments: ["pause", "capture", "unknown", "clock", "launch", "expiry", "tamper"])
+    func retryAfterCallRequiresANewSafeObservation(_ change: String) throws {
+        try withPair { pair, _, candidate in
+            let run = try Preparation(pair)
+            guard case .reserved(let id, _) = try run.prepare(.daily)
+            else { Issue.record("Expected a reservation"); return }
+            run.time = now.addingTimeInterval(10)
+            run.safety = .call
+            #expect(throws: Journal.Failure.ineligible) { try run.verifyStop(id) }
+            let deferred = try #require(try run.trial.journal.current())
+            run.time = now.addingTimeInterval(11)
+            run.safety = .safe
+            switch change {
+            case "pause": run.paused = true
+            case "capture": run.safety = .unsafeCapture
+            case "unknown": run.safety = .uncertain
+            case "clock": run.time = now.addingTimeInterval(9)
+            case "launch": run.launch = UUID()
+            case "expiry": run.time = now.addingTimeInterval(60)
+            default: try candidate.write(Data([2]), "Resources/change")
+            }
+            if change == "tamper" {
+                #expect(throws: UpdateIdentity.Failure.identityMismatch) {
+                    try run.verifyStop(deferred.id)
+                }
+            } else {
+                #expect(throws: Journal.Failure.ineligible) { try run.verifyStop(deferred.id) }
+            }
+            let saved = try #require(try run.trial.journal.current())
+            #expect(saved.id != deferred.id && saved.completed.isEmpty)
+            #expect(throws: Journal.Failure.conflict) { try run.verifyStop(deferred.id) }
+        }
+    }
+
     @Test(arguments: [true, false])
     func onlyOneTriggerReservesAndRestartReturnsTheSamePendingID(manualFirst: Bool) throws {
         try withPair { pair, _, _ in
@@ -1439,7 +1508,7 @@ struct UpdateCoordinatorTests {
                     _ = try bounded.validateStop(
                         expected: pending.id,
                         at: run.time,
-                        eligible: false
+                        safety: .uncertain
                     )
                     Issue.record("Expected insufficient journal capacity")
                 }

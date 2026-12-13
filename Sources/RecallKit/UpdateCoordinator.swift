@@ -72,10 +72,10 @@ struct UpdateCoordinator {
                 candidate: candidate
             )
             let time = now()
-            let eligible =
+            let unchanged =
                 time >= stored.lastObserved
                 && check.decision(at: time, trigger: .manual) == .eligible
-                && !status.paused && status.safety == .safe
+                && !status.paused
                 && status.schema == check.installed.schema
                 && status.runtime
                     == .running(
@@ -85,9 +85,9 @@ struct UpdateCoordinator {
             let validated = try journal.validateStop(
                 expected: pending.id,
                 at: time,
-                eligible: eligible
+                safety: unchanged ? status.safety : .uncertain
             )
-            guard eligible, validated.transaction.step == .stop,
+            guard unchanged, status.safety == .safe, validated.transaction.step == .stop,
                 validated.sequence?.authorizesForwardProgress(at: time) == true
             else { throw UpdateJournal.Failure.ineligible }
             return ConfirmedStop(id: validated.id, check: check)
@@ -180,7 +180,7 @@ struct UpdateCoordinator {
                 let pending = try journal.validateStop(
                     expected: stop.id,
                     at: lastObserved,
-                    eligible: false
+                    safety: .uncertain
                 )
                 return .pending(pending.id)
             }
@@ -190,10 +190,14 @@ struct UpdateCoordinator {
                 candidate: candidate
             )
             let completion = now()
+            let unchanged =
+                status.benchmark == initial?.benchmark && !status.paused
+                && status.schema == initial?.schema && status.runtime == initial?.runtime
+                && completion >= lastObserved
             let validated = try journal.validateStop(
                 expected: stop.id,
                 at: completion,
-                eligible: status == initial && completion >= lastObserved
+                safety: unchanged ? status.safety : .uncertain
             )
             guard validated.transaction.step == .stop,
                 validated.sequence?.authorizesForwardProgress(at: completion) == true

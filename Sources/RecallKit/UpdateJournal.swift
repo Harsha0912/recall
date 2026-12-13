@@ -108,7 +108,10 @@ struct UpdateJournal {
 
     func recheckStop(expected: UUID) throws -> Checkpoint {
         try locked { prior, save in
-            guard let prior, prior.id == expected, prior.transaction.step == .stop,
+            guard let prior, prior.id == expected,
+                prior.transaction.step == .stop
+                    || (prior.transaction.step == .awaitingConfirmation
+                        && prior.transaction.deferredForCallAt != nil),
                 let sequence = prior.sequence
             else { throw Failure.conflict }
             guard sequence.authorizesForwardProgress(at: prior.transaction.lastObservation)
@@ -121,18 +124,25 @@ struct UpdateJournal {
         }
     }
 
-    func validateStop(expected: UUID, at time: Date, eligible: Bool) throws -> Checkpoint {
+    func validateStop(expected: UUID, at time: Date, safety: UpdateTransaction.Safety) throws
+        -> Checkpoint
+    {
         try locked { prior, save in
             guard let prior, prior.id == expected, prior.transaction.step == .awaitingConfirmation,
                 let sequence = prior.sequence
             else { throw Failure.conflict }
             guard time >= prior.transaction.lastObservation,
                 let seconds = Int64(exactly: time.timeIntervalSince1970.rounded(.down)),
-                seconds >= sequence.expiresAt
-                    || (eligible && sequence.authorizesForwardProgress(at: time))
+                seconds >= sequence.expiresAt || sequence.authorizesForwardProgress(at: time)
             else { return prior }
             var transaction = prior.transaction
-            transaction.confirmStop(at: time)
+            if seconds >= sequence.expiresAt || safety == .safe {
+                transaction.confirmStop(at: time)
+            } else if safety == .call {
+                transaction.deferForCall(at: time)
+            } else {
+                return prior
+            }
             let validated = prior.replacing(transaction)
             try save(validated, 64 * 1024)
             return validated
