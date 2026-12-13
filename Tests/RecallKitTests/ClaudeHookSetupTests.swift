@@ -70,7 +70,7 @@ private func commands(_ group: [String: Any]) -> [String] {
         .appendingPathComponent("recall-hook-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
-    let file = ClaudeSetup.settingsFile(home: root)
+    let file = ClaudeSetup.settingsFile(home: root, environment: [:])
 
     try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(),
@@ -86,4 +86,35 @@ private func commands(_ group: [String: Any]) -> [String] {
 
     #expect(throws: (any Error).self) { try setup.installHook(in: file) }
     #expect(try String(contentsOf: file, encoding: .utf8) == "not json")
+}
+
+@Test func settingsFileFollowsClaudeConfigDirLikeTheMCPEntry() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-hook-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let home = root.appendingPathComponent("home")
+    let config = root.appendingPathComponent("claude-config")
+    let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+
+    #expect(
+        ClaudeSetup.settingsFile(home: home, environment: [:]).path
+            == home.appendingPathComponent(".claude/settings.json").path
+    )
+    #expect(
+        ClaudeSetup.settingsFile(home: home, environment: ["CLAUDE_CONFIG_DIR": ""]).path
+            == home.appendingPathComponent(".claude/settings.json").path
+    )
+
+    let file = ClaudeSetup.settingsFile(
+        home: home,
+        environment: ["CLAUDE_CONFIG_DIR": config.path]
+    )
+    try setup.installHook(in: file)
+    let written = try JSONSerialization.jsonObject(
+        with: Data(contentsOf: config.appendingPathComponent("settings.json"))
+    )
+
+    #expect(file.path == config.appendingPathComponent("settings.json").path)
+    #expect(sessionStart(written as? [String: Any] ?? [:]).map(commands) == [[setup.hookCommand]])
+    #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path))
 }

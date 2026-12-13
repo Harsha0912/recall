@@ -11,6 +11,7 @@ private struct PageWindow: WindowAddressSource {
     var reader = BrowserURLReader()
     func address() -> String? { reader.url(in: node) }
     func page() -> BrowserPage { reader.page(in: node) }
+    func walk() -> PageWalk { reader.walk(in: node) }
 }
 
 private let chrome = ScreenApp(processID: 30, bundleID: "com.google.Chrome", name: "Google Chrome")
@@ -197,4 +198,89 @@ func extensionAndFilePagesStillSilence(text: String) {
         browserReads: result.reads
     )
     #expect(plan.exceptedWindowIDs == [1])
+}
+
+private func videoPlan(
+    _ node: FakeNode,
+    title: String = "Sample",
+    inTime: Bool = true,
+    rules: ExclusionList = exclusions
+) -> CaptureFilterPlan {
+    let window = ScreenWindow(
+        windowID: 1,
+        processID: chrome.processID,
+        title: "Sample",
+        frame: frame
+    )
+    let candidate = PageWindow(frame: frame, title: title, node: node)
+    let reads = WindowRecords().browserReads(
+        windows: [window],
+        browserPIDs: [chrome.processID],
+        inTime: { inTime },
+        candidates: { _ in [candidate] }
+    )
+    return CaptureFilterPlan.make(
+        apps: [chrome],
+        windows: [window],
+        exclusions: rules,
+        ownProcessID: 1,
+        browserReads: reads
+    )
+}
+
+@Test func videoExplainsFileExclusionWithoutNamingThePage() {
+    let file = "file:///private/example.html"
+    for node in [
+        barWindow(file), FakeNode(role: "AXWindow", document: file),
+        barWindow("", pages: [FakeNode(role: "AXWebArea", url: file)]),
+    ] {
+        let plan = videoPlan(node)
+        #expect(plan.exceptedWindowIDs == [1])
+        #expect(
+            plan.leftOutNote
+                == "leaving out of the video a Google Chrome window that could not be read"
+                + " (no verified web address, file URL detected)"
+        )
+    }
+}
+
+@Test func videoAdmitsVerifiedLoopbackAndExplainsUnmatchedWindows() async {
+    let page = barWindow("http://127.0.0.1:8080/example")
+    let allowed = videoPlan(page)
+    #expect(allowed.clearedBrowserWindows == [1: "Sample"])
+    #expect(allowed.leftOutNote == nil)
+    let mismatch = videoPlan(page, title: "Other")
+    #expect(mismatch.exceptedWindowIDs == [1])
+    #expect(mismatch.leftOutNote?.hasSuffix("(titles differ)") == true)
+    let late = videoPlan(page, inTime: false)
+    #expect(late.leftOutNote?.hasSuffix("(window survey timed out)") == true)
+    let flow = FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: exclusions,
+        ledger: FrameLedger(write: { _ in }),
+        listWindows: { [] }
+    )
+    await flow.started(plan: mismatch, displays: [1])
+    let result = await flow.surveyed(startedAt: .now, plan: late, displays: [1]) { _ in
+        Issue.record("Updating the reason should reuse the display filter")
+        return false
+    }
+    #expect(!result.filterChanged)
+    #expect(await flow.plan?.leftOutNote == late.leftOutNote)
+    let recovered = await flow.surveyed(startedAt: .now, plan: allowed, displays: [1]) { _ in true }
+    #expect(recovered.filterChanged)
+    #expect(await flow.plan?.leftOutNote == nil)
+}
+
+@Test func videoStillLeavesOutBlockedAndPrivateLoopbackPages() {
+    let page = barWindow("127.0.0.1:8080/example")
+    var rules = exclusions
+    rules.hosts.append("127.0.0.1")
+    let blocked = videoPlan(page, rules: rules)
+    #expect(blocked.exceptedWindowIDs == [1])
+    #expect(blocked.leftOutNote == "leaving out of the video a blocked site in Google Chrome")
+    let hidden = videoPlan(page, title: "Sample - Incognito")
+    #expect(hidden.exceptedWindowIDs == [1])
+    #expect(hidden.leftOutNote == "leaving out of the video a private window in Google Chrome")
 }

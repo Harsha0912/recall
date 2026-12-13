@@ -193,6 +193,7 @@ struct BrowserWindowReads: Equatable, Sendable {
     var internalPages: Set<UInt32> = []
     var sourceViews: [UInt32: String] = [:]
     var facts: [UInt32: WindowReadFacts] = [:]
+    var videoReadFailures: [UInt32: String] = [:]
     var accessibilityTitles: [UInt32: [String]] = [:]
 
     func page(of windowID: UInt32) -> WindowRead? {
@@ -243,6 +244,15 @@ struct WindowReadFacts: Equatable, Sendable {
     var sharesFrame = false
     var outOfTime = false
     var accessibilityTitles: [String]?
+
+    var videoReadFailure: String {
+        if !listed { return "no matching Accessibility window" }
+        guard let walk else { return (mismatch ?? .ambiguous).rawValue }
+        if walk.hitLimit { return "window read hit its node or time limit" }
+        if walk.sawFileURL { return "no verified web address, file URL detected" }
+        if walk.page != .unread { return WindowMismatch.ambiguous.rawValue }
+        return "no verified web address"
+    }
 }
 
 protocol WindowAddressSource {
