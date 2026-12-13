@@ -16,7 +16,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private let addresses = BrowserWindowAddresses()
     private let records = WindowRecords()
     private var refresher: CoalescingRefresh?
-    private var flow: FrameFlow?
+    private var flow: FrameFlow? {
+        didSet { surveyFailed = false }
+    }
+    private var surveyFailed = false
     private var receivedAtLastSurvey = 0
     private var streamsResting = false
     private var lastSurveyAt = ContinuousClock.now
@@ -30,7 +33,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     public func leftOutNote() async -> String? {
         guard let flow else { return nil }
-        let notes = [await flow.filterNote, await flow.plan?.leftOutNote].compactMap { $0 }
+        let filter = await flow.filterNote
+        let exclusions = await flow.plan?.leftOutNote
+        guard self.flow === flow else { return nil }
+        let warning = surveyFailed ? "window survey failed, exclusions may be out of date" : nil
+        let notes = [warning, filter, exclusions].compactMap { $0 }
         return notes.isEmpty ? nil : notes.joined(separator: ", ")
     }
 
@@ -53,9 +60,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             exclusions: exclusions,
             ledger: settings.ledger
         )
-        self.flow = flow
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
-        await flow.started(plan: plan, displays: content.displays.map(\.displayID))
+        await beginFlow(flow, plan: plan, displays: content.displays.map(\.displayID))
         Self.log(plan)
         do {
             for display in content.displays {
@@ -74,6 +80,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
             throw error
         }
         watchForChanges(flow: flow, onStop: onStop)
+    }
+
+    func beginFlow(_ flow: FrameFlow, plan: CaptureFilterPlan, displays: [UInt32]) async {
+        self.flow = flow
+        await flow.started(plan: plan, displays: displays)
     }
 
     public func stop() async {
@@ -146,6 +157,23 @@ public actor ScreenCaptureFrameSource: FrameSource {
         ).take { watch?.phase($0) }
     }
 
+    func repeatSurvey<Snapshot>(
+        for flow: FrameFlow,
+        take: @Sendable (isolated ScreenCaptureFrameSource) async throws -> Snapshot
+    ) async -> Snapshot? {
+        do {
+            let snapshot = try await take(self)
+            guard self.flow === flow else { return nil }
+            if !Task.isCancelled { surveyFailed = false }
+            return snapshot
+        } catch {
+            if self.flow === flow, !Task.isCancelled, !(error is CancellationError) {
+                surveyFailed = true
+            }
+            return nil
+        }
+    }
+
     private func refreshOnce() async {
         guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
         let startedAt = ContinuousClock.now
@@ -155,9 +183,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watch.begin(afterWaiting: !streamsResting && received - receivedAtLastSurvey >= 2)
         receivedAtLastSurvey = received
         defer { watch.finish() }
-        guard let (content, plan) = try? await survey(watch: watch), !streams.isEmpty,
-            self.flow === flow
-        else { return }
+        let surveyResult = await repeatSurvey(for: flow) { source in
+            try await source.survey(watch: watch)
+        }
+        guard let (content, plan) = surveyResult, !streams.isEmpty, self.flow === flow else {
+            return
+        }
         watch.phase("filter update")
         nonisolated(unsafe) let snapshot = content
         let result = await Self.updateFilters(
