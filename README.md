@@ -604,12 +604,27 @@ These runs were measured when the heavy tier recorded at full resolution (1.0). 
 
 ### CPU, memory, battery and disk
 
-Not measured yet. See issue #11.
+Measured on the M2 Air with `sample`, 3 minutes each, as a share of one core, on builds 60dd935 (CPU) and 2aa0653 (disk). Idle means nobody used the Mac but the room was not silent, so speech detection and transcription ran. Capturing means opening 6 web pages in Chrome. The M5 Max is not measured yet. See issue #11.
 
 | Machine | Tier | CPU while idle | CPU while capturing | Memory | Disk per hour |
 | --- | --- | --- | --- | --- | --- |
-| M2 Air, 8 GB | light | TBD | TBD | TBD | TBD |
+| M2 Air, 8 GB | light | 6.4% average, 43.2% peak | 4.6% average, 11.8% peak | TBD | about 15 MB with video and audio |
 | M5 Max, 64 GB | heavy | TBD | TBD | TBD | TBD |
+
+### Compared with Screenpipe
+
+Recall's numbers are from the M2 Air above. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
+
+| | Recall | Screenpipe |
+| --- | --- | --- |
+| Answer "what have I been working on?" | 1 MCP call and 579 tokens on a scripted test day (build 60dd935) | Search tools over the raw capture history |
+| Screen text, search index and vectors per 8-hour workday | About 3.6 MB, scaled from a 40-minute run on 2aa0653 | Not published |
+| CPU while idle | 6.4% of one core, room not silent | About 5 to 20% |
+| Telemetry | None. Nothing leaves the Mac | PostHog and Sentry on by default, can be turned off |
+| Encryption at rest | Always: SQLCipher database and encrypted media files, keys in the Keychain | Optional |
+| Password prompts and password managers | Never recorded: the macOS password prompt and 23 password-manager apps are left out of text and video | Password filters and a PII model |
+| Platforms | macOS only | macOS, Windows and Linux |
+| License | MIT, free | Source-available commercial license, free and paid plans |
 
 ## Sleep, lock and login
 
