@@ -55,14 +55,16 @@ public final class MomentStore: @unchecked Sendable {
             }
             let statement = try database.prepare(
                 """
-                UPDATE moments SET window_title = ?, url = ?, text = '', updated_at = ?
-                WHERE rowid = ?
+                UPDATE moments SET window_title = ?, url = ?, updated_at = ?,
+                    text = iif(?5, '', text)
+                WHERE rowid = ?4
                 """
             )
             try statement.bind(moment.windowTitle, at: 1)
             try statement.bind(moment.url, at: 2)
             try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 3)
             try statement.bind(old.rowID, at: 4)
+            try statement.bind(textChanged ? 1 : 0, at: 5)
             _ = try statement.step()
             if reindex {
                 var indexed = moment
