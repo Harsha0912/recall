@@ -38,13 +38,154 @@ func scriptsPassShellcheck() async throws {
     #expect(sandbox.exists(sandbox.installedApp.appendingPathComponent("Contents/MacOS/recall")))
     let target = try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.link.path)
     #expect(target == sandbox.installedApp.path + "/Contents/MacOS/recall")
-    #expect(first.output.contains("WARNING"), "an unsigned app must get the loud warning")
+    let warning = try #require(first.output.range(of: "WARNING"))
+    let installing = try #require(first.output.range(of: "==> Installing"))
+    #expect(warning.lowerBound < installing.lowerBound)
+    #expect(first.output.contains("unsigned"))
+    #expect(!first.output.contains("Your permissions stay"))
     #expect(first.output.contains("Add \(sandbox.binDir.path) to your PATH"))
     #expect(first.output.contains("fake recall permissions"))
 
     let second = try await sandbox.install()
     #expect(second.status == 0, "\(second.output)")
     #expect(!sandbox.exists(sandbox.prefix.appendingPathComponent("Recall.app.new")))
+}
+
+@Test(arguments: ["ad hoc", "unsigned"])
+func installRequiresExplicitConsentToDowngradeASignedApp(kind: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let signature = sandbox.fakeApp.appendingPathComponent("signature")
+    try "Authority=Apple Development: Test".write(to: signature, atomically: true, encoding: .utf8)
+    let first = try await sandbox.install()
+    try #require(first.status == 0)
+    #expect(!first.output.contains("WARNING"))
+
+    if kind == "ad hoc" {
+        try "Signature=adhoc".write(to: signature, atomically: true, encoding: .utf8)
+    } else {
+        try FileManager.default.removeItem(at: signature)
+    }
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho probe >> \"$FAKE_CALL_LOG\"\nexit 1\n")
+    let refused = try await sandbox.install(["--force"])
+    #expect(refused.status != 0)
+    #expect(refused.output.contains(kind))
+    #expect(refused.output.contains("--allow-signature-downgrade"))
+    #expect(sandbox.calls() == ["recall permissions"])
+    let installed = sandbox.installedApp.appendingPathComponent("signature")
+    #expect(
+        try String(contentsOf: installed, encoding: .utf8) == "Authority=Apple Development: Test"
+    )
+
+    let accepted = try await sandbox.install(["--allow-signature-downgrade"])
+    #expect(accepted.status == 0, "\(accepted.output)")
+    #expect(accepted.output.contains("WARNING"))
+    #expect(sandbox.calls() == ["recall permissions", "probe", "recall permissions"])
+}
+
+@Test(arguments: [true, false])
+func installStopsWhenTheSignatureCannotBeDetermined(incoming: Bool) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try #require(try await sandbox.install().status == 0)
+    let original = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: original)
+    let app = incoming ? sandbox.fakeApp : sandbox.installedApp
+    try "unrecognized".write(
+        to: app.appendingPathComponent("signature"),
+        atomically: true,
+        encoding: .utf8
+    )
+    let result = try await sandbox.install(["--force", "--allow-signature-downgrade"])
+    #expect(result.status != 0)
+    #expect(result.output.contains("could not determine"))
+    #expect(sandbox.exists(original))
+}
+
+@Test(arguments: ["ditto", "ln"])
+func failedInstallKeepsThePreviousApp(tool: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try #require(try await sandbox.install().status == 0)
+    let original = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: original)
+    try sandbox.addFakeTool(tool, "#!/bin/sh\nexit 1\n")
+    let result = try await sandbox.install()
+    #expect(result.status != 0)
+    #expect(sandbox.exists(original))
+    #expect(sandbox.exists(sandbox.link))
+}
+
+@Test(arguments: ["adhoc", "invalid"])
+func installChecksTheStagedSignatureBeforeQuitting(change: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let signature = sandbox.fakeApp.appendingPathComponent("signature")
+    try "Authority=Apple Development: Test".write(to: signature, atomically: true, encoding: .utf8)
+    try #require(try await sandbox.install().status == 0)
+    let original = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: original)
+    try sandbox.addFakeTool(
+        "ditto",
+        """
+        #!/bin/sh
+        cp -R "$1" "$2" || exit 1
+        if [ "\(change)" = "adhoc" ]; then
+            echo Signature=adhoc > "$2/signature"
+        else
+            touch "$2/invalid"
+        fi
+        """
+    )
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho probe >> \"$FAKE_CALL_LOG\"\nexit 1\n")
+    let result = try await sandbox.install(["--force"])
+    #expect(result.status != 0)
+    let reason = change == "adhoc" ? "--allow-signature-downgrade" : "signature verification failed"
+    #expect(result.output.contains(reason))
+    #expect(sandbox.exists(original))
+    #expect(sandbox.calls() == ["recall permissions"])
+}
+
+@Test func failedInstallRemovesFreshAppAndKeepsExistingCommandLink() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try FileManager.default.createDirectory(at: sandbox.binDir, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(
+        atPath: sandbox.link.path,
+        withDestinationPath: "other"
+    )
+    try sandbox.addFakeTool("ln", "#!/bin/sh\nexit 1\n")
+    let result = try await sandbox.install()
+    #expect(result.status != 0)
+    #expect(!sandbox.exists(sandbox.installedApp))
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.link.path) == "other")
+}
+
+@Test func failedInstallRestoresAndReopensTheRunningAppSymlink() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try FileManager.default.createDirectory(at: sandbox.prefix, withIntermediateDirectories: true)
+    let target = "../build/Recall.app"
+    try FileManager.default.createSymbolicLink(
+        atPath: sandbox.installedApp.path,
+        withDestinationPath: target
+    )
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho 999999901\n")
+    try sandbox.addFakeTool("ln", "#!/bin/sh\nexit 1\n")
+    try sandbox.addFakeTool(
+        "open",
+        """
+        #!/bin/sh
+        [ -L "$2" ] && [ -d "$2" ] && echo restored >> "$FAKE_CALL_LOG"
+        """
+    )
+    let result = try await sandbox.install(["--force"])
+    #expect(result.status != 0)
+    #expect(
+        try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.installedApp.path)
+            == target
+    )
+    #expect(sandbox.calls() == ["osascript", "restored"])
 }
 
 @Test func installWillNotReplaceACommandThatIsNotItsLink() async throws {
