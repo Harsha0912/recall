@@ -25,7 +25,7 @@ struct MCPTools: Sendable {
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
-        "get_recent_activity", "get_current_context",
+        "get_recent_activity", "get_current_context", "get_recent_errors",
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
@@ -41,6 +41,8 @@ struct MCPTools: Sendable {
                 return try Self.textResult(queries.recentActivityNote(parameters))
             case "get_current_context":
                 return try Self.textResult(queries.currentContext(parameters))
+            case "get_recent_errors":
+                return try Self.textResult(queries.recentErrors(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
@@ -177,6 +179,17 @@ struct MCPTools: Sendable {
                 + "web pages and web searches of the last 30 minutes, newest first, "
                 + "without screen text. Takes no arguments.",
             properties: [:]
+        ),
+        tool(
+            "get_recent_errors",
+            "Error lines the user saw on screen, newest first, one line each: compiler and "
+                + "crash errors, exceptions, npm errors, and 4xx or 5xx page titles. "
+                + "Defaults to the last 2 hours. Call it when the user is debugging.",
+            properties: [
+                "since": time("Start time. Defaults to 2 hours before until."),
+                "until": time("End time. Defaults to now."),
+                "limit": count("At most this many lines (default 5, at most 20)."),
+            ]
         ),
     ]
 
