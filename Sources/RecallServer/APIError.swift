@@ -26,6 +26,13 @@ public struct APIError: Error, Equatable, Encodable, Sendable {
             + "Run `recall server token` to find it."
     )
 
+    static let readOnlyToken = APIError(
+        status: 403,
+        code: "read_only_token",
+        message: "The search page's token can only read. "
+            + "Use the server token from `recall server token` to change anything."
+    )
+
     private enum CodingKeys: String, CodingKey {
         case code, message
     }
