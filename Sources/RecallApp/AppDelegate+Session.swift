@@ -59,6 +59,7 @@ extension AppDelegate {
         finishPendingPurge()
         readTodayIfDue()
         noteTimeAway()
+        runDigestIfDue()
     }
 
     static let awayAfter: TimeInterval = 300
@@ -136,6 +137,8 @@ extension AppDelegate {
 
     private func stopIfDatabaseIsGone() {
         guard let watch = databaseWatch, !watch.isStillThere() else { return }
+        requestDigestStop(because: "the database was deleted or replaced")
+        digest.download?.cancel()
         databaseWatch = nil
         logger.error("recall.db was deleted or replaced: stopping every source")
         queueLifecycle {

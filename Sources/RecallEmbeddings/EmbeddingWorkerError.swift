@@ -20,7 +20,7 @@ public enum EmbeddingWorkerError: Error, Equatable, CustomStringConvertible {
         }
     }
 
-    static func signalName(_ signal: Int32) -> String {
+    public static func signalName(_ signal: Int32) -> String {
         guard let name = strsignal(signal) else { return "signal \(signal)" }
         return "signal \(signal), \(String(cString: name))"
     }

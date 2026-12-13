@@ -39,6 +39,7 @@ struct MenuState: Equatable {
     var isServerEnabled = false
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
+    var digestFailed = false
     var claudeLine: String?
     var googleDrive: GoogleDriveStatus?
 

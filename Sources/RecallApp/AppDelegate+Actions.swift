@@ -110,6 +110,7 @@ extension AppDelegate {
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
         Task {
+            await stopDigest(because: "a delete")
             await sources?.discardBuffered()
             logger.log("delete: dropped buffered audio, video and screen text state")
             do {

@@ -1,25 +1,44 @@
 import Foundation
 
-final class WorkerProcess: @unchecked Sendable {
+public final class WorkerProcess: @unchecked Sendable {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
     private let queue = DispatchQueue(label: "recall.embedding-worker")
     private let alarms = DispatchQueue(label: "recall.embedding-worker-alarm")
-    private let exited = DispatchSemaphore(value: 0)
+    private let exitSignal = DispatchSemaphore(value: 0)
     private let timeoutLock = NSLock()
     private var buffer = Data()
     private var timedOut = false
+    private var hasExited = false
+    private var exitWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(launch: EmbeddingWorkerLaunch) throws {
-        process.executableURL = launch.executable
-        process.arguments = launch.arguments
-        process.environment = launch.environment
+    convenience init(launch: EmbeddingWorkerLaunch) throws {
+        try self.init(
+            executable: launch.executable,
+            arguments: launch.arguments,
+            environment: launch.environment
+        )
+    }
+
+    public init(
+        executable: URL,
+        arguments: [String],
+        environment: [String: String],
+        qualityOfService: QualityOfService = .default
+    ) throws {
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment
+        process.qualityOfService = qualityOfService
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        process.terminationHandler = { [exited] _ in exited.signal() }
+        process.terminationHandler = { [weak self, exitSignal] _ in
+            exitSignal.signal()
+            self?.noteExit()
+        }
         try process.run()
     }
 
@@ -27,9 +46,9 @@ final class WorkerProcess: @unchecked Sendable {
         stop()
     }
 
-    var processIdentifier: Int32 { process.processIdentifier }
+    public var processIdentifier: Int32 { process.processIdentifier }
 
-    func exchange(_ line: String, timeout: Duration) async throws -> String {
+    public func exchange(_ line: String, timeout: Duration) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 continuation.resume(
@@ -39,7 +58,31 @@ final class WorkerProcess: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    public var isRunning: Bool { process.isRunning }
+
+    public func exited() async {
+        await withCheckedContinuation { continuation in
+            let done = timeoutLock.withLock {
+                if hasExited { return true }
+                exitWaiters.append(continuation)
+                return false
+            }
+            if done { continuation.resume() }
+        }
+    }
+
+    private func noteExit() {
+        let waiters = timeoutLock.withLock {
+            hasExited = true
+            defer { exitWaiters = [] }
+            return exitWaiters
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    public func stop() {
         try? input.fileHandleForWriting.close()
         if process.isRunning {
             kill(process.processIdentifier, SIGKILL)
@@ -53,7 +96,8 @@ final class WorkerProcess: @unchecked Sendable {
         do {
             try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
         } catch {
-            if process.isRunning, exited.wait(timeout: .now() + .milliseconds(50)) == .timedOut {
+            if process.isRunning, exitSignal.wait(timeout: .now() + .milliseconds(50)) == .timedOut
+            {
                 killForTimeout()
             }
             throw stoppedError(timeout: timeout)
@@ -93,7 +137,7 @@ final class WorkerProcess: @unchecked Sendable {
 
     private func stoppedError(timeout: Duration) -> EmbeddingWorkerError {
         if process.isRunning {
-            _ = exited.wait(timeout: .now() + 1)
+            _ = exitSignal.wait(timeout: .now() + 1)
         }
         let killed = timeoutLock.withLock { timedOut }
         let timeoutError = EmbeddingWorkerError.timedOut(seconds: Int(timeout.timeInterval))

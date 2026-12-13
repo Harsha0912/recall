@@ -10,6 +10,12 @@ public struct EmbeddingModel: Equatable, Sendable {
         public var path: String
         public var sha256: String
         public var bytes: Int
+
+        public init(path: String, sha256: String, bytes: Int) {
+            self.path = path
+            self.sha256 = sha256
+            self.bytes = bytes
+        }
     }
 
     public var kind: Kind

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 public enum MediaKind: String, CaseIterable, Sendable {
@@ -73,8 +74,40 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     public func hasFiles() -> Bool {
-        MediaSweep.files(under: root).contains { path in
-            !(path as NSString).lastPathComponent.hasPrefix(".")
+        let digests = dataDirectory.appendingPathComponent("digests", isDirectory: true)
+        let sealedDigests =
+            (try? FileManager.default.contentsOfDirectory(atPath: digests.path)) ?? []
+        return sealedDigests.contains { name in
+            name.hasSuffix(".md.enc") || Self.isDigestRecovery(name, in: digests)
         }
+            || MediaSweep.files(under: root).contains { path in
+                !(path as NSString).lastPathComponent.hasPrefix(".")
+            }
+    }
+
+    private static func isDigestRecovery(_ name: String, in folder: URL) -> Bool {
+        guard name.hasPrefix(".recall-digest."), name.hasSuffix(".recovery") else { return false }
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 5, UUID(uuidString: String(parts[3])) != nil,
+            parts[2].wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil
+        else { return false }
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.timeZone = .gmt
+        date.dateFormat = "yyyy-MM-dd"
+        guard date.date(from: String(parts[2])) != nil else { return false }
+        let flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+        let descriptor = open(folder.appendingPathComponent(name).path, flags)
+        guard descriptor >= 0 else { return errno != ENOENT && errno != ELOOP }
+        defer { close(descriptor) }
+        var info = stat()
+        let size = EncryptedFileFormat.headerSize
+        guard fstat(descriptor, &info) == 0 else { return true }
+        guard info.st_mode & S_IFMT == S_IFREG,
+            info.st_size >= size + EncryptedFileFormat.nonceSize + EncryptedFileFormat.tagSize
+        else { return false }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        guard let header = try? handle.read(upToCount: size) else { return true }
+        return (try? EncryptedFileFormat.chunkSize(fromHeader: header)) != nil
     }
 }

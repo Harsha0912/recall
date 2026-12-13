@@ -167,3 +167,43 @@ func roundTripsSmallAndMultiChunkData(length: Int) throws {
         try EncryptedFileStore.open(in: folder, keyStore: InMemoryKeyStore())
     }
 }
+
+@Test func aDisplacedDigestAlonePreventsCreatingANewMediaKey() throws {
+    let store = try makeStore()
+    let directory = store.folder.dataDirectory
+    let manager = FileManager.default
+    defer { try? manager.removeItem(at: directory) }
+    let digests = directory.appendingPathComponent("digests", isDirectory: true)
+    try manager.createDirectory(at: digests, withIntermediateDirectories: true)
+    let id = UUID().uuidString
+    let recovery = digests.appendingPathComponent(".recall-digest.2026-12-11.\(id).recovery")
+    let bytes = try store.sealed(sample)
+    for name in [
+        "unrelated.recovery",
+        ".recall-digest.2026-12-11.\(id).partial",
+        ".recall-digest.2026-12-11.invalid.recovery",
+        ".recall-digest.2026-02-30.\(id).recovery",
+    ] {
+        try bytes.write(to: digests.appendingPathComponent(name))
+    }
+    var junk = Data(repeating: 0, count: bytes.count)
+    junk.replaceSubrange(0..<4, with: Data("RCLM".utf8))
+    try junk.write(to: recovery)
+    #expect(!store.folder.hasFiles())
+    try manager.removeItem(at: recovery)
+    try manager.createSymbolicLink(
+        at: recovery,
+        withDestinationURL: digests.appendingPathComponent("unrelated.recovery")
+    )
+    #expect(!store.folder.hasFiles())
+    try manager.removeItem(at: recovery)
+    try bytes.write(to: recovery)
+    let keys = InMemoryKeyStore()
+    #expect(throws: EncryptedFileError.keyMissingForExistingMedia(path: store.folder.root.path)) {
+        try EncryptedFileStore.open(in: directory, keyStore: keys)
+    }
+    #expect(try keys.readKey(named: .media) == nil)
+    try manager.removeItem(at: recovery)
+    _ = try EncryptedFileStore.open(in: directory, keyStore: keys)
+    #expect(try keys.readKey(named: .media) != nil)
+}

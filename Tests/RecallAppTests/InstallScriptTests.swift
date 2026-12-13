@@ -277,7 +277,9 @@ func installReopensDespiteCleanupFailure(stage: String, failLink: Bool) async th
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
     #expect(try await sandbox.install().status == 0)
-    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    let digests = sandbox.dataDir.appendingPathComponent("digests")
+    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
+    try Data("# Digest".utf8).write(to: digests.appendingPathComponent("2026-12-11.md.enc"))
 
     #expect(try await sandbox.uninstall(["--delete-data"]).status == 0)
     #expect(!sandbox.exists(sandbox.dataDir))

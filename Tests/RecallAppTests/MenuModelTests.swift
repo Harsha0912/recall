@@ -283,6 +283,15 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows: recorded"))
 }
 
+@Test func theMenuMentionsTheDigestOnlyWhenItFailed() {
+    var state = MenuState()
+    #expect(!infoLines(MenuModel.entries(for: state)).contains { $0.contains("Digest") })
+
+    state.digestFailed = true
+
+    #expect(infoLines(MenuModel.entries(for: state)).contains(MenuModel.digestFailedLine))
+}
+
 @Test func aSearchShortcutConflictLeavesTheMenuAvailableWithRecoveryAdvice() {
     var state = MenuState()
     state.isDatabaseOpen = true

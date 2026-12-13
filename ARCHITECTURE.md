@@ -46,12 +46,13 @@ When a window that passed step 2 gives fewer than 20 letters of Accessibility te
 Depends on nothing. Plain data and rules. It does not touch the screen, the microphone or the database, which makes it the easiest module to test and the best place to start reading.
 
 - `Moment` is one saved screen moment. Search returns these.
-- `RecallConfig` holds the settings: data folder, capture interval, exclusion list, transcription tier, visual record, audio, server and shortcuts.
-- `UserSettings` is what a person can put in `<data folder>/config.json`. It is added on top of the defaults. A misspelled key is an error, so a typo cannot quietly leave a bank unblocked. `MediaSettings.swift`, `ServerSettings` and `HotKeySettings` hold the nested parts.
+- `RecallConfig` holds the settings: data folder, capture interval, exclusion list, transcription tier, visual record, audio, server, shortcuts and the nightly digest.
+- `UserSettings` is what a person can put in `<data folder>/config.json`. It is added on top of the defaults. A misspelled key is an error, so a typo cannot quietly leave a bank unblocked. `MediaSettings.swift`, `ServerSettings`, `HotKeySettings` and `DigestSettings` hold the nested parts.
 - `ExclusionList` decides what must never be saved. `exclusionReason` says why (`ExclusionReason`), so the app can show "paused: private window" instead of a silent gap. The starting values live in `ExclusionDefaults.swift`.
 - `Redactor` masks secrets with a list of `RedactionRule`s. Each rule is a regex plus an optional check, such as the Luhn checksum for card numbers. The rules live in `RedactionRule+BuiltIn.swift` (API keys), `+PrivateKeys`, `+URLs`, `+Passwords` and `+Cards`. To add one, write a `static let` in the right file and put it in the `builtIn` list. Every repeat in a regex needs an upper bound or a fixed anchor before it, or a page of odd text can take a minute to redact. `RedactorPerformanceTests` feeds each rule 50,000 characters of hostile text and fails if it takes 2 seconds.
 - `HardwareTier` looks at the Mac's memory and picks `light` (under 16 GB) or `heavy`. `TranscriptionTier` is the user's setting: `auto`, `light` or `heavy`. `TierDefaults` holds every per-tier number in one table.
 - `RecordingState` holds the switches in `control.json`, and `CaptureSource` is the protocol every recorder follows. "Shared pieces" below explains both.
+- `ParentWatch` calls back when a parent process exits. The embedding and digest workers use it to quit when the app that started them is gone.
 - `WebSearch` reads the words typed into a web search back out of a saved page address, such as `swift actors` from `google.com/search?q=swift+actors`. It knows the common search engines plus YouTube, GitHub, Stack Overflow and Wikipedia.
 
 ### RecallStorage
@@ -112,14 +113,27 @@ Depends on RecallCore, RecallStorage and FluidAudio (only its `Diarizer` trait).
 
 Depends on RecallCore and swift-embeddings (its `Embeddings` product). Turns text into vectors with a local model, for meaning search. It knows nothing about the database. "Meaning search" below describes it.
 
+### RecallDigest
+
+Depends on nothing. The few types the digest worker and its client share: `DigestPrompt` (instructions, the day's text, a token limit and a grammar), `DigestGeneration` (the answer and its timings), `DigestWorkerReply`, `DigestWorkerLine` (one JSON object per line) and `DigestWorkerLoop`, which answers one line at a time and loads the model on the first request. "Nightly digest" below describes the rest.
+
+### RecallLlama
+
+Depends on `llama`, the llama.cpp xcframework from a pinned GitHub release (a SwiftPM binary target). `LlamaGenerator` loads a GGUF model with every layer on the GPU, builds the Qwen chat prompt and samples an answer, optionally held to a GBNF grammar. Only `recall-digest-worker` imports it.
+
+### RecallDigestWorker
+
+The `recall-digest-worker` program. Depends on RecallDigest, RecallLlama and RecallCore. It reads digest requests on standard input and writes answers on standard output, and quits when its input closes or its parent exits. The app and `recall digest` start it beside themselves.
+
 ### RecallKit
 
-Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio, RecallEmbeddings and RecallDrive. The wiring shared by the app and the CLI. `KeychainDefaults.swift` adds `RecallDatabase.open(in:)` and friends with the Keychain as the key store, for the app and the CLI.
+Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio, RecallEmbeddings, RecallDigest and RecallDrive. The wiring shared by the app and the CLI. `KeychainDefaults.swift` adds `RecallDatabase.open(in:)` and friends with the Keychain as the key store, for the app and the CLI.
 
 - `CapturePipeline` runs the screen path above. `CapturePipeline.live(config:)` builds the real one: `AccessibilityReader`, the database in the data folder, and the key from the Keychain.
 - `CaptureContext.live(config:)` builds the context the app runs with. Code that only needs moments opens a `RecallDatabase` and uses its `moments`.
 - `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
-- `RecentDeleter` deletes the last N minutes, and `RetentionJob` deletes old audio and video.
+- `RecentDeleter` deletes the last N minutes, and the sealed digests and plain copies of the days they touch. `RetentionJob` deletes old audio and video.
+- `DigestWriter`, `DigestJob`, `DigestSchedule` and `DigestSetup` write the nightly digest. "Nightly digest" below describes them.
 - `MediaArchiver` uploads to Google Drive the media files a retention run would delete. A file already on Drive counts only if Drive's size and MD5 match the file on the Mac. `offload` does a dry run, uploads what it lists, removes from the Mac only the files whose Drive copy is checked, and then runs retention with `keepsMedia`, which deletes no recording rows and no media, so offloaded recordings stay searchable. Files already gone from the Mac are skipped, and the storage budget plans only with files still on the Mac. The app calls it while Google Drive is on. `backUp` uploads every finished recording still on the Mac and keeps it there; a copy already on Drive is trusted by size here, because `offload` checks the MD5 again before anything leaves the Mac.
 - `MediaRestorer` brings one media file back from Google Drive when it is missing on the Mac, using the single copy on Drive with the same relative path.
 - `OffloadedMedia` runs a restore only when a media file is missing on the Mac, shares one restore between two opens of the same file, and then asks the caller whether the row still exists. If the row was deleted meanwhile, it deletes the restored file and throws `fileNoSuchFile`, so deletion wins.
@@ -138,7 +152,7 @@ Depends on RecallCore, RecallStorage, RecallKit and RecallEmbeddings. A web serv
 
 ### RecallCLI
 
-The `recall` command. Depends on RecallKit, RecallCore, RecallServer, RecallAudio, RecallStorage, RecallKeychain and swift-argument-parser. Each subcommand has its own file: `search`, `index`, `capture`, `status`, `pause`, `resume`, `call-mode`, `delete`, `retention`, `audio`, `transcribe`, `transcript`, `config`, `permissions`, `login-item`, `server`, `mcp`, `visual`, `frame` and `version`. `RecallCommand.swift` lists them. Try `recall --help`.
+The `recall` command. Depends on RecallKit, RecallCore, RecallServer, RecallAudio, RecallStorage, RecallKeychain and swift-argument-parser. Each subcommand has its own file: `search`, `index`, `digest`, `capture`, `status`, `pause`, `resume`, `call-mode`, `delete`, `retention`, `audio`, `transcribe`, `transcript`, `config`, `permissions`, `login-item`, `server`, `mcp`, `visual`, `frame` and `version`. `RecallCommand.swift` lists them. Try `recall --help`.
 
 ### RecallApp
 
@@ -183,10 +197,12 @@ build/Recall.app/Contents/
   Info.plist                    bundle ID, version, LSUIElement (no Dock icon)
   MacOS/RecallApp               the menu bar app
   MacOS/recall                  the CLI
+  MacOS/recall-digest-worker    runs the digest model, started only for the digest
   Frameworks/SQLCipher.framework
+  Frameworks/llama.framework    llama.cpp, arm64 only, used by recall-digest-worker
 ```
 
-SQLCipher is a dynamic framework, so the script adds `@executable_path/../Frameworks` to both binaries' search paths with `install_name_tool`. Then it signs from the inside out: framework, CLI, app. With a real certificate it turns on the hardened runtime too. "Signing and the app bundle" below explains why signing decides whether permissions survive a rebuild.
+SQLCipher and llama.cpp are dynamic frameworks, so the script adds `@executable_path/../Frameworks` to the binaries' search paths with `install_name_tool`. It strips llama.framework to its arm64 slice (15 MB instead of 31 MB). Then it signs from the inside out: frameworks, CLI and worker, app. With a real certificate it turns on the hardened runtime too. "Signing and the app bundle" below explains why signing decides whether permissions survive a rebuild.
 
 SwiftPM also builds two resource bundles, one for swift-crypto and one for swift-transformers. The app ships neither, because nothing reads them at run time, and the script stops when a new one appears so someone checks. DECISIONS.md says why and how it was tested.
 
@@ -373,6 +389,37 @@ Meaning search turns text into vectors, lists of numbers whose direction says wh
 - `EmbeddingIndexer` asks for rows with no vectors from the current model, oldest change at least a minute ago, newest first, 16 at a time. It embeds them and saves the vectors only if the row still has the text it embedded. When nothing is waiting it sleeps 30 seconds. Between passes it keeps a watermark in memory, the highest moment rowid and transcript id below which every row is done, and only looks above it. **Schema version 5** adds `embedding_queue`, one number that triggers raise whenever a vector or a row is deleted or a transcript's text changes; when that number moves, the next pass checks the whole history once. It runs at background priority, waits on low battery (`BatteryCheck`), and keeps running while recording is paused, because it records nothing. When the model changes, it deletes the old model's vectors first.
 - `SearchService.search(_:)` runs up to four searches: keyword (the FTS5 search) and meaning, over screen text and over transcripts. `MeaningSearch` compares the query vector with every stored vector that passes the filters, one at a time, and keeps each row's best chunk. `RankFusion` merges the ranked lists by position, not by score. `ResultLists` makes sure a row found by both searches appears once. `SearchItemFormatter` prints the result.
 
+### Nightly digest
+
+The digest is a Markdown file per day, encrypted with the media key, written by a local model in its own process. docs/decisions/2026-12-12-nightly-digest-from-a-local-model.md says why it is built this way.
+
+```
+  app housekeeping, once a minute           recall digest --day D
+           |                                        |
+   DigestSetup + DigestPolicy  (tier, config, call mode, battery, upkeep)
+           |  run                                   |
+   DigestJob + DigestSchedule (due days)            |
+           |                                        |
+           v                                        v
+   DigestWriter: moments + transcripts of the day -> DigestInput -> DigestRequest
+           |
+           v  one JSON line                  recall-digest-worker (own process)
+   WorkerDigestGenerator  <-------------->   DigestWorkerLoop -> LlamaGenerator
+           |  one JSON line back                    (llama.cpp, Metal)
+           v
+   DigestParser -> DigestSections -> DigestMarkdown -> DigestFolder (digests/D.md.enc)
+```
+
+- `DigestSetup` holds the settings, the tier, the model and where the worker is, and `DigestPolicy.decide` turns those plus call mode, battery and upkeep into off, wait, download or run. `recall status` prints `DigestSetup.statusLine`.
+- `DigestModel.standard` is the pinned GGUF file. `ModelFolder.download(repository:revision:files:)` fetches it into a hidden folder, checks its SHA-256 and renames the folder into place, the same way as the embedding models. `ProgressFetch` reports how far the download is, which the app saves in `digest-status.json`.
+- `DigestSchedule.dueDays` lists the days before today with no file, at most 3, once the configured hour has passed. `DigestState` remembers attempts (at most 2 a day), days with nothing recorded, days the user deleted from, the last day written and the last failure.
+- `DigestJob.run` processes due days and waits for the worker to exit. The app checks the database file identity and current call mode at generation and publication. Each job has its own stop flag.
+- `WorkerDigestGenerator` starts the worker at background quality of service and turns a crash, an exit or a timeout (20 minutes) into a plain sentence. Once stopped it starts no worker again; the app makes a new one per job.
+- `DigestFolder` seals each digest with `EncryptedFileStore.sealed` (the media key, the media file format, in memory) and is the only reader (`read(day:)` decrypts), for `recall digest --show` and `get_digest`. With `digest.plainTextFolder` set it also writes a plain copy. It writes through a hidden `.partial` file and a rename, and removes leftover `.partial` files.
+- `DigestChat` splits the chat prompt into template and content pieces, so `LlamaGenerator` can tokenize window titles and transcripts without special tokens. The worker cuts whole lines off the day when the prompt does not fit its context.
+- Digest reads, publication and recent deletion share `digest-status.json.lock`. A separate owner-only `digest-deletions.json` records random IDs per deleted day. A writer checks the pending run, deletion ID, consent and stop state before publication. The app and CLI use `digest-worker.lock` to limit workers to one per data folder.
+- Every test uses `FakeDigestGenerator` or a shell script in place of the worker. No test downloads or runs the real model. `Tests/RecallDigestBench` is a program, not a test, for a real run on a made-up day in a throwaway folder; the README lists its numbers.
+
 ### Menu bar controls
 
 The app keeps its state in plain values, and AppKit only draws them:
@@ -425,7 +472,7 @@ RecallServer answers other programs: a REST API and an MCP server. It uses Apple
                         RecallQueries  --> SearchProviding (ServiceSearch -> SearchService)
                               |        --> RecallDatabase (moments, transcripts)
                               |        --> RecordingControl (POST /v1/control only)
-                              `------> <data folder>/digests/<date>.md
+                              `------> <data folder>/digests/<date>.md.enc
 ```
 
 - **Two ways in, one set of answers.** `RecallQueries` holds search, timeline, transcript, digest and control. REST query strings and MCP tool arguments both become a `QueryParameters` (a dictionary of strings), so both go through the same checks, limits and error messages. `MCPTools` turns typed JSON arguments into the strings REST would have received.

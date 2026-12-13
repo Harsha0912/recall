@@ -17,6 +17,15 @@ struct TestServer {
     let mediaKey: Data
     let now = Date()
 
+    var digests: DigestFolder {
+        let folder = folder
+        let key = mediaKey
+        return DigestFolder(
+            dataDirectory: folder,
+            files: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) }
+        )
+    }
+
     static func start(allowedOrigins: [String] = []) async throws -> TestServer {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-server-tests-\(UUID().uuidString)")

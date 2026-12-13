@@ -111,3 +111,46 @@ func aCutNoteThatCannotFitIsOmitted(limit: Int) {
 
     #expect(text == "00:00\n- Notes: aaaa\n\(DigestInput.cutNote)")
 }
+
+@Test func spokenLinesJoinTheirHourAfterTheApps() {
+    let moments = [moment(9, 5, "Zoom", "Weekly sync")]
+    let base = Date(timeIntervalSince1970: 1_795_824_000)
+    let speech = [
+        DigestInput.Speech(
+            time: base.addingTimeInterval(9 * 3600 + 600),
+            speaker: "Sam",
+            text: "ship it\nfriday"
+        ),
+        DigestInput.Speech(time: base.addingTimeInterval(11 * 3600), speaker: nil, text: "hello"),
+        DigestInput.Speech(time: base.addingTimeInterval(11 * 3600 + 5), speaker: "", text: "  "),
+    ]
+
+    let text = DigestInput.text(for: moments, speech: speech, calendar: utc)
+
+    #expect(
+        text == """
+            09:00
+            - Zoom: Weekly sync
+            - Said by Sam: ship it friday
+            11:00
+            - Said by someone: hello
+            """
+    )
+}
+
+@Test func longSpeechIsShortenedAndEachHourKeepsAFewLines() {
+    let base = Date(timeIntervalSince1970: 1_795_824_000 + 14 * 3600)
+    let speech = (0..<20).map {
+        DigestInput.Speech(
+            time: base.addingTimeInterval(Double($0)),
+            speaker: "Me",
+            text: String(repeating: "w", count: 500)
+        )
+    }
+
+    let lines = DigestInput.text(for: [], speech: speech, calendar: utc)
+        .split(separator: "\n")
+
+    #expect(lines.count == 1 + DigestInput.speechLinesPerHour)
+    #expect(lines[1].count == "- Said by Me: ".count + DigestInput.speechLineLimit)
+}

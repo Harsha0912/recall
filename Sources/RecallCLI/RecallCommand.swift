@@ -13,6 +13,7 @@ struct RecallCommand: AsyncParsableCommand {
             ContextCommand.self,
             HookCommand.self,
             IndexCommand.self,
+            DigestCommand.self,
             CaptureCommand.self,
             StatusCommand.self,
             PauseCommand.self,

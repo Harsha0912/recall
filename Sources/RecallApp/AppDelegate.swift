@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isGoogleBackUpRunning = false
     var todayReadAt: Date?
     var awaySince: Date?
+    var digest = DigestRunState()
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
     private var menuBarWatch = MenuBarItemWatch()
@@ -208,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
                 self?.followRequest(state)
+                self?.digestCallModeChanged(state.callMode)
                 self?.refreshSourceLines()
             }
         }

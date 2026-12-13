@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .executable(name: "recall", targets: ["RecallCLI"]),
         .executable(name: "RecallApp", targets: ["RecallApp"]),
+        .executable(name: "recall-digest-worker", targets: ["RecallDigestWorker"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
@@ -25,6 +26,22 @@ let package = Package(
     ],
     targets: [
         .target(name: "RecallCore"),
+
+        .target(name: "RecallDigest"),
+
+        .binaryTarget(
+            name: "llama",
+            url:
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-xcframework.zip",
+            checksum: "63ce4af225bd12da9bfde5afe81bcb4e98c9e18a7d8ca6781e8dbc978870a271"
+        ),
+
+        .target(name: "RecallLlama", dependencies: ["llama", "RecallDigest"]),
+
+        .executableTarget(
+            name: "RecallDigestWorker",
+            dependencies: ["RecallDigest", "RecallLlama", "RecallCore"]
+        ),
 
         .target(
             name: "RecallStorage",
@@ -63,7 +80,7 @@ let package = Package(
             name: "RecallKit",
             dependencies: [
                 "RecallCore", "RecallStorage", "RecallKeychain", "RecallScreen", "RecallAudio",
-                "RecallEmbeddings", "RecallDrive",
+                "RecallEmbeddings", "RecallDigest", "RecallDrive",
             ]
         ),
 
@@ -113,6 +130,14 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "RecallDigestBench",
+            dependencies: [
+                "RecallKit", "RecallCore", "RecallStorage", "RecallEmbeddings", "RecallDigest",
+            ],
+            path: "Tests/RecallDigestBench"
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
@@ -143,7 +168,7 @@ let package = Package(
             name: "RecallKitTests",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio",
-                "RecallEmbeddings", "RecallDrive", "RecallTestSupport",
+                "RecallEmbeddings", "RecallDigest", "RecallDrive", "RecallTestSupport",
             ]
         ),
         .testTarget(

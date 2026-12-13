@@ -4,6 +4,7 @@ import RecallKit
 enum MenuModel {
     static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
     static let pauseChoices = [(15, "15 minutes"), (60, "1 hour")]
+    static let digestFailedLine = "Digest failed: run recall status to see why"
 
     static func entries(for state: MenuState) -> [MenuEntry] {
         var entries = header(state)
@@ -90,6 +91,9 @@ enum MenuModel {
         }
         if state.openFailure != nil {
             entries.append(button("Retry", .retry))
+        }
+        if state.digestFailed {
+            entries.append(.info(digestFailedLine))
         }
         return entries
     }

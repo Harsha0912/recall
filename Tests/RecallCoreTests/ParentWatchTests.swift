@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import RecallEmbeddings
+@testable import RecallCore
 
 private func startCat() throws -> (Process, Pipe) {
     let process = Process()

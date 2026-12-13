@@ -13,6 +13,7 @@ source scripts/lib/build-identity.sh
 SOURCE_REVISION="$(clean_source_revision || true)"
 
 echo "==> Building release binaries"
+swift build -c release --product recall-digest-worker
 swift build -c release --product RecallApp
 swift build -c release --product recall
 BIN="$(swift build -c release --show-bin-path)"
@@ -23,7 +24,27 @@ rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks"
 cp "$BIN/RecallApp" "$CONTENTS/MacOS/RecallApp"
 cp "$BIN/recall" "$CONTENTS/MacOS/recall"
+cp "$BIN/recall-digest-worker" "$CONTENTS/MacOS/recall-digest-worker"
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
+LLAMA_FRAMEWORK="$BIN/llama.framework"
+if [[ ! -d "$LLAMA_FRAMEWORK" ]]; then
+    LLAMA_FRAMEWORK="$(find .build/artifacts -path '*/llama.xcframework/macos-*/llama.framework' \
+        -maxdepth 6 | head -1)"
+fi
+[[ -d "$LLAMA_FRAMEWORK" ]] || { echo "error: llama.framework was not found"; exit 1; }
+cp -R "$LLAMA_FRAMEWORK" "$CONTENTS/Frameworks/"
+LLAMA="$CONTENTS/Frameworks/llama.framework/Versions/A/llama"
+[[ -f "$LLAMA" && ! -L "$LLAMA" ]] || LLAMA="$CONTENTS/Frameworks/llama.framework/llama"
+[[ -f "$LLAMA" ]] || { echo "error: no llama binary inside llama.framework"; exit 1; }
+LLAMA_ARCHS="$(lipo -archs "$LLAMA")"
+case " $LLAMA_ARCHS " in
+    *" arm64 "*) ;;
+    *) echo "error: llama.framework has no arm64 code ($LLAMA_ARCHS)"; exit 1 ;;
+esac
+if [[ "$LLAMA_ARCHS" != "arm64" ]]; then
+    lipo "$LLAMA" -thin arm64 -output "$LLAMA.arm64"
+    mv "$LLAMA.arm64" "$LLAMA"
+fi
 
 mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do
@@ -52,7 +73,8 @@ rm -rf "$(dirname "$ICONSET")"
 [[ -s "$CONTENTS/Resources/AppIcon.icns" ]] ||
     { echo "error: the app icon was not made"; exit 1; }
 
-for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"; do
+for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall" \
+    "$CONTENTS/MacOS/recall-digest-worker"; do
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$binary"
 done
 
@@ -137,6 +159,8 @@ sign() {
 
 xattr -cr "$APP"
 sign "$CONTENTS/Frameworks/SQLCipher.framework"
+sign "$CONTENTS/Frameworks/llama.framework"
+sign --identifier "$BUNDLE_ID.digest-worker" "$CONTENTS/MacOS/recall-digest-worker"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$CONTENTS/MacOS/recall"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 

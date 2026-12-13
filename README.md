@@ -334,6 +334,55 @@ What it records:
 
 Pause and delete throw away the 5-minute file in progress. Quitting, or switching to text only, saves it. Without the Screen Recording permission, `recall status` shows "Visual record: needs Screen Recording permission" and screen text keeps working.
 
+## Nightly digest
+
+Recall can write one encrypted Markdown recap per day in `digests/YYYY-MM-DD.md.enc`. Qwen3 8B runs locally through llama.cpp. Recall sends the prompt to a worker on this Mac. A connected client can read the result with the `get_digest` MCP tool and may pass it to its model provider. If no digest exists, the tool returns a short recap built from the day’s apps and windows.
+
+Each digest includes a summary, project notes, conversations and possible follow-ups. Its last line identifies the local model as the author.
+
+Digests are off by default. On the heavy tier, you can enable them in `config.json`.
+
+```json
+{"digest": {"enabled": true, "hour": 3}}
+```
+
+The first run downloads a 5 GB model from huggingface.co after checking for 7 GB of free disk space. Follow the download with `recall status`. The app retries failed downloads after 1, 2, 4 and 8 hours. Use `recall digest` for another manual attempt. Turning digests off cancels the app’s download and stops new digests. Existing files remain available.
+
+The app checks once a minute after the configured hour, from 0 to 23, which defaults to 3 a.m. local time. It catches up on missing days from the past three days, newest first. This can use several gigabytes of memory and GPU time after you wake the Mac.
+
+The app defers generation during calls, when running on battery below 50%, and during storage upkeep. Entering call mode stops the current model job so the app can retry later. It skips empty days and retries a failed day once.
+
+To write or read one by hand:
+
+```sh
+recall digest                             # write yesterday's, and print where it went
+recall digest --day 2026-12-11            # write a given day
+recall digest --day 2026-12-11 --force    # write it again even if the file exists
+recall digest --show --day 2026-12-11     # decrypt and print it
+```
+
+Use `--force` to write today’s digest or a future date. After the day ends, Recall checks that the original inputs still exist before replacing an early digest. A manual rewrite uses only the history that remains. Only one model job can run per data folder.
+
+`recall status` shows digest availability, model download progress, the last day written and the last failure. A recent failure also appears in the menu for up to two days.
+
+### Inputs and copies
+
+- The model uses stored app names, window titles and transcripts. It skips screen text, video and audio files. An exclusion added later may leave previously saved information in older recordings.
+- At most 12,000 characters of a day go to the model, by hour, and fewer when they do not fit the model's 8,192 tokens, as with Chinese or Japanese text. The cut part is left out of the digest.
+- Recall treats titles and transcripts as data. A model may still follow misleading text or invent details. Verify consequential information against the original moments.
+
+For a readable Markdown copy, add `"plainTextFolder": "~/Digests"` inside the enabled `digest` object. Other apps, sync services and backups with access to that folder can read these files. Recall verifies ownership before replacing or deleting an export. If you switch folders or turn exports off, a later deletion can warn that an old copy remains. Restore the original folder and setting, then retry that deletion. Check any moved or edited copies yourself.
+
+The model is in `~/Library/Application Support/Recall/models/Qwen/Qwen3-8B-GGUF` (`RECALL_MODELS_DIR` moves it). To remove it, turn the digest off, quit Recall and delete that folder. `scripts/uninstall.sh --delete-data` removes it only when it is inside the data folder, which is the default.
+
+**How long a recap lasts.** Automatic cleanup can remove the original text and recordings. It keeps the encrypted daily summary and any Markdown copy you chose to export until you delete them. A summary can still contain details from a conversation after its transcript expires. Use `recall digest --show --day YYYY-MM-DD` or `get_digest` to read a saved day. A recap cannot restore the original recording.
+
+Deleting recent history checks the original start and end of each digest day, even after you change time zones. Recall stores those times as extended attributes on each encrypted digest and plain copy. New digests require a file system that supports extended attributes. If a file lacks a valid time range, Recall leaves it in place and warns you to check it when it could cover the deleted time. Recall leaves edited, copied or unverifiable files alone and warns when a possible export remains at the expected path. Recall stops writing digests automatically for those days. Deleting 5 minutes of today means no digest of today. The delete report names those days. `recall digest --day ... --force` writes one by hand from what is left.
+
+What it costs, measured on made-up days ("Nightly digest model" under Benchmarks has the numbers): 5.0 GB of disk for the model, about 6.4 GB of memory while it runs (most of it the model file mapped into memory), and 25 to 40 seconds a day on an M5 Max. The model process starts only for the digest and quits right after.
+
+A model can state things that are wrong, merge two people, or miss what mattered. Check the moments before you rely on a digest.
+
 ## Settings
 
 Settings live in `config.json` in the data folder. `recall config path` prints where it goes, and `recall config show` prints every setting in effect. Every key is optional. Quit and reopen Recall after editing.
@@ -348,7 +397,8 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "audio": {"retentionDays": 30, "multilingual": false},
   "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false, "textRetentionDays": 90},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F", "context": "ctrl+opt+cmd+K"}
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F", "context": "ctrl+opt+cmd+K"},
+  "digest": {"enabled": false, "hour": 3, "plainTextFolder": null}
 }
 ```
 
@@ -362,6 +412,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
+- `digest` turns on the nightly digest and sets the hour it may start, 0 to 23. `plainTextFolder`, a full path or one starting with `~/`, also keeps a plain Markdown copy of each digest there; it is unset by default. Heavy tier only. "Nightly digest" explains it. The app reads this key within a minute, without a restart.
 - `hotKeys` changes the four shortcuts: pause, Call mode, opening the search panel, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
@@ -378,6 +429,7 @@ What the tier changes:
 | Storage budget | 20 GB | 50 GB |
 | Second, offline speaker label pass | off | on |
 | Meaning search model | potion-base-8M | bge-small-en-v1.5 |
+| Nightly digest | not available | Qwen3 8B, when turned on |
 
 ### Connect an AI app
 
@@ -415,6 +467,8 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `config.json` is your settings, if you made one.
 - `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
+- `digests/YYYY-MM-DD.md.enc` are the nightly digests, if you turned them on, encrypted with the media key. `recall digest --show --day YYYY-MM-DD` prints one.
+- `digest-status.json` tracks generation and download progress. `digest-deletions.json` records day labels and random IDs so a lost or outdated status file cannot revive a deleted digest. The companion file `digest-cleanup.json` tracks pending deletions, exported dates, coverage and folder fingerprints. Keep all three in backups. The lock files coordinate local readers and writers.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time.
@@ -427,7 +481,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 Outside that folder:
 
 - Two items in your login Keychain, service `io.github.harsha0912.recall`: "Recall database key" (account `database-key`) and "Recall media key" (account `media-key`). If you turned on Google Drive, a third item holds the Google sign-in (account `google-refresh-token`). If `RECALL_KEYCHAIN_SERVICE` is set, every Recall program uses that service name instead.
-- The meaning search models in `~/Library/Application Support/Recall/models` (`RECALL_MODELS_DIR` moves them).
+- The meaning search models and the digest model in `~/Library/Application Support/Recall/models` (`RECALL_MODELS_DIR` moves them).
 - The speech and speaker models in `~/Library/Application Support/FluidAudio/Models`.
 
 One catch about backups: the login keychain is an ordinary file, and Time Machine backs it up, encrypted with your login password. So a Time Machine backup holds both `recall.db` and its key, and someone with the backup and your login password could read your history.
@@ -489,7 +543,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/search` | `q` (required), `mode` (`hybrid`, `keyword`, `meaning`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
 | `GET /v1/timeline` | `since`, `until`, `limit` (30, at most 1000). Screen text and speech, newest first |
 | `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
-| `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; without one, a short recap of that day's apps, windows and searches |
+| `GET /v1/digest` | `date` like `2026-11-28`. Decrypts `<data folder>/digests/<date>.md.enc`; without one, a short recap of that day's apps, windows and searches |
 | `GET /v1/searches` | `since`, `until`, `limit` (20, at most 100). What was typed into web searches, newest first, each search once at the time it was first made. The last 24 hours by default |
 | `GET /v1/activity` | `since`, `until`, `limit` (20, at most 100). One entry per app, window and page with first and last seen, newest first, no screen text. The last 2 hours by default |
 | `GET /v1/recording` | none. The contents of `control.json`, such as `paused` and `callMode`. An unreadable file counts as paused, as it does for recording |
@@ -701,6 +755,31 @@ Measured on the M2 Air. CPU is a 3-minute `sample` per row on build 60dd935, as 
 | M2 Air, 8 GB | light | 6.4% average, 43.2% peak | 4.6% average, 11.8% peak | TBD | about 15 MB with video and audio |
 | M5 Max, 64 GB | heavy | TBD | TBD | TBD | TBD |
 
+### Nightly digest model
+
+Measured on December 12, 2026 on an M5 Max with 64 GB (Mac17,6, macOS 27.2.1), Qwen3 8B Q4_K_M through llama.cpp b13171 on Metal, through the build queue at background priority, which is how the app starts the worker too. The GPU was checked to be under 60 % busy before each run. Days are made up: the English one is `Tests/RecallDigestBench` (15 windows and 9 lines of speech); the Japanese one is 12,000 characters of made-up speech lines.
+
+| Run | Model load | Prompt | Answer | Total | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| English day, worker alone | 2.7 s | 649 tokens, 0.4 s | 355 tokens, 21.8 s | 25.5 s | 6.4 GB resident, 1.5 GB footprint |
+| English day, whole path to the encrypted file | 1.8 s | 649 tokens, 0.4 s | 355 tokens, 21.5 s | 23.8 s | same worker |
+| Japanese day, 12,000 characters, worker alone | 2.0 s | 6,315 tokens after cutting 3,786 characters, 10.6 s | 396 tokens, 25.7 s | 38.7 s | 5.3 GB resident, 1.5 GB footprint |
+| English day, first version, model file not in the disk cache | 9.9 s | 627 tokens, 0.8 s | 63 tokens, 3.1 s | 14.4 s | 6.4 GB resident |
+
+Time to the first answer token is the model load plus the prompt: about 3 s with the model file in the disk cache, about 11 s without it, and 13 s for the long Japanese day. The last row is from before the grammar asked for at least one project, when the model left every list empty. Memory comes from `/usr/bin/time -l` on `recall-digest-worker`: "maximum resident set size" counts the 5 GB model file mapped into memory, "peak memory footprint" does not. The worker binary is 0.9 MB and `llama.framework` adds 15 MB to the app (arm64 slice).
+
+The commands:
+
+```sh
+swift build -c release --product recall-digest-worker
+swift build -c release --product RecallDigestBench
+mkdir -p .build/digest-run && cd .build/digest-run
+# download the pinned file into models/Qwen/Qwen3-8B-GGUF/<revision>/ and check its SHA-256
+../release/RecallDigestBench --out bench --print-request > request.jsonl
+/usr/bin/time -l ../release/recall-digest-worker --model models/.../Qwen3-8B-Q4_K_M.gguf < request.jsonl
+../release/RecallDigestBench --out bench --models models --worker ../release/recall-digest-worker
+```
+
 ### Compared with Screenpipe
 
 Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, with the build named where we have it. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
@@ -814,6 +893,8 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - A database made before delete started scrubbing freed pages held text deleted back then in its free pages. The first time the menu bar app starts with the fix, it runs a one-time `VACUUM` that rewrites the file without them, if the disk has at least twice the database's size free. A local upgrade backup made before that open still holds them until it expires after 7 days or a delete removes it.
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
 - A delete rebuilds the whole search index, which took 1.2 s on a test database of 100,000 moments (221 MB). Recording waits for it. The time grows with the size of your history.
+- A plain text digest copy (`digest.plainTextFolder`) is outside Recall's encryption. Any program running as you can read it, and so can backups and sync tools that reach that folder. Recall only replaces or deletes the original, unchanged export in the configured folder. Even unchanged copies may remain if metadata was lost, the file moved or the setting changed. Check those locations separately. If Recall cannot read `config.json` during deletion, it warns that plain copies may remain. Repair the settings and retry deletion for the affected time range.
+- The nightly digest usually runs on the morning wake, not in the night, when the Mac sleeps at night.
 
 ## Contributing
 

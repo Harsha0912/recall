@@ -55,7 +55,7 @@ struct DeleteCommand: ParsableCommand {
         let report = try deleter.deleteLast(minutes: minutes)
         print(report.summary)
         for failure in report.fileErrors {
-            FileHandle.standardError.write(Data("could not delete \(failure)\n".utf8))
+            FileHandle.standardError.write(Data("Deletion incomplete. \(failure)\n".utf8))
         }
         if !report.fileErrors.isEmpty {
             throw ExitCode.failure

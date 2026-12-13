@@ -20,6 +20,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
     public var neverBrowserBundleIDs: [String]
 
     public var hotKeys: HotKeySettings
+    public var digest: DigestSettings
 
     public init(
         dataDirectory: URL = RecallConfig.defaultDataDirectory,
@@ -32,7 +33,8 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         server: ServerSettings = ServerSettings(),
         alwaysBrowserBundleIDs: [String] = [],
         neverBrowserBundleIDs: [String] = [],
-        hotKeys: HotKeySettings = HotKeySettings()
+        hotKeys: HotKeySettings = HotKeySettings(),
+        digest: DigestSettings = DigestSettings()
     ) {
         self.dataDirectory = dataDirectory
         self.captureInterval = captureInterval
@@ -45,6 +47,7 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         self.alwaysBrowserBundleIDs = alwaysBrowserBundleIDs
         self.neverBrowserBundleIDs = neverBrowserBundleIDs
         self.hotKeys = hotKeys
+        self.digest = digest
     }
 
     public static let legacyDatabaseFileName = "recall.db"
