@@ -2593,11 +2593,4 @@ Issue #83 listed helpers and fakes that test files copied. `RecallTestSupport` n
 
 ## 2026-12-13: The SessionStart hook follows CLAUDE_CONFIG_DIR
 
-`recall connect` registers the MCP server by running `claude mcp add`, and `claude` itself reads
-`CLAUDE_CONFIG_DIR`, so that entry already landed in the right config folder. The hook was written
-by Recall directly to `~/.claude/settings.json`, so with `CLAUDE_CONFIG_DIR` set Claude Code never
-saw it. `ClaudeSetup.settingsFile(home:environment:)` now uses `CLAUDE_CONFIG_DIR` when it is set
-and not empty, as Claude Code does, and falls back to `~/.claude`. The environment is a parameter
-so tests do not depend on the machine's own variables. Recall has no command that removes the hook
-or the Claude Code MCP entry (`uninstall.sh` and the AI apps window do not touch Claude Code), so
-there was no removal path to bring in line.
+`recall connect` registers the MCP server by running `claude mcp add`, and `claude` itself reads `CLAUDE_CONFIG_DIR`, so that entry already landed in the right config folder. The hook was written by Recall directly to `~/.claude/settings.json`, so with `CLAUDE_CONFIG_DIR` set Claude Code never saw it. `ClaudeSetup.settingsFile(home:environment:)` now uses `CLAUDE_CONFIG_DIR` when it is set and not empty, as Claude Code does, and falls back to `~/.claude`. The environment is a parameter so tests do not depend on the machine's own variables. Recall has no command that removes the hook or the Claude Code MCP entry (`uninstall.sh` and the AI apps window do not touch Claude Code), so there was no removal path to bring in line.
