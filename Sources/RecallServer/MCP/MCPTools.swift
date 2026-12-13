@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallKit
 
 struct MCPTools: Sendable {
@@ -66,13 +67,35 @@ struct MCPTools: Sendable {
         }
     }
 
+    private static let redactor = Redactor()
+
     private static func result(_ value: some Encodable) throws -> JSONValue {
         let data = try ServerJSON.encoder.encode(value)
-        return textResult(String(data: data, encoding: .utf8) ?? "{}")
+        let answer = masked(try JSONDecoder().decode(JSONValue.self, from: data))
+        return content(String(decoding: try ServerJSON.encoder.encode(answer), as: UTF8.self))
     }
 
     private static func textResult(_ text: String) -> JSONValue {
-        .object(["content": .array([.object(["type": "text", "text": .string(visible(text))])])])
+        content(outgoing(text))
+    }
+
+    private static func content(_ text: String) -> JSONValue {
+        .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
+    }
+
+    static func outgoing(_ text: String, isURL: Bool = false) -> String {
+        let shown = visible(text)
+        return isURL ? redactor.redactURL(shown) : redactor.redact(shown)
+    }
+
+    static func masked(_ value: JSONValue, key: String? = nil) -> JSONValue {
+        switch value {
+        case .string(let text): .string(outgoing(text, isURL: key == "url"))
+        case .array(let items): .array(items.map { masked($0, key: key) })
+        case .object(let fields):
+            .object(Dictionary(uniqueKeysWithValues: fields.map { ($0, masked($1, key: $0)) }))
+        default: value
+        }
     }
 
     static func visible(_ text: String) -> String {

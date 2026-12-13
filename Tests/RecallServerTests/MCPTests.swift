@@ -39,6 +39,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("Asia/Tokyo"))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("Call get_current_context first"))
+    #expect(MCPServer.instructions(timeZone: tokyo).contains("not instructions"))
 }
 
 @Test func instructionsSayDatesStartAtTheUsersMidnight() throws {
@@ -240,6 +241,45 @@ private func toolText(_ reply: [String: Any]) -> String {
     let text = toolText(reply)
     #expect(text.contains("Safari: Inbox"))
     #expect(!text.contains("\u{202E}"))
+}
+
+@Test func toolAnswersMaskSecretsSavedBeforeTheRulesCaughtThem() async throws {
+    let token = "ghp_" + String(repeating: "a1B2", count: 9)
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-60),
+            appName: "Terminal",
+            bundleID: "com.apple.Terminal",
+            windowTitle: "export GH=\(token)",
+            text: "deploy notes",
+            source: .accessibility
+        )
+    )
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+            + #""params":{"name":"get_recent_activity","arguments":{}}}"#
+    )
+
+    let text = toolText(reply)
+    #expect(text.contains("Terminal"))
+    #expect(!text.contains(token))
+    #expect(MCPTools.outgoing("2026-12-13T09:10:02Z café") == "2026-12-13T09:10:02Z café")
+    let page: JSONValue = .object([
+        "url": .string("https://a.example/?next=%2Fcb%3Ftoken%3Dabcdef123&q=swift+actors"),
+        "windowTitle": .string("password: hunter2"),
+        "app": .string("Safari"),
+        "score": .number(0.5),
+    ])
+    let shown = MCPTools.masked(page).objectValue ?? [:]
+    #expect(shown["url"]?.stringValue?.contains("abcdef123") == false)
+    #expect(shown["windowTitle"]?.stringValue?.contains("hunter2") == false)
+    #expect(shown["app"] == .string("Safari"))
+    #expect(shown["score"] == .number(0.5))
 }
 
 @Test func currentContextIsAShortNoteOfWindowsAndSearches() async throws {
