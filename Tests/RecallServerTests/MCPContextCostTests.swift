@@ -19,7 +19,8 @@ private func sample(
     _ server: MCPServer,
     rows: Int,
     method: String,
-    params: [String: JSONValue] = [:]
+    params: [String: JSONValue] = [:],
+    marker: String = "MCP_SAMPLE"
 ) async throws {
     let request = JSONValue.object([
         "jsonrpc": .string("2.0"), "id": .integer(1), "method": .string(method),
@@ -39,11 +40,21 @@ private func sample(
         result: result,
         nanos: nanos
     )
-    print("MCP_SAMPLE " + String(decoding: try ServerJSON.encoder.encode(sample), as: UTF8.self))
+    let encoded = try ServerJSON.encoder.encode(sample)
+    print(marker + " " + String(decoding: encoded, as: UTF8.self))
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_CONTEXT_COST"] == "1"))
 func syntheticMCPContextCost() async throws {
+    try await measureHistory(defaultSearch: false)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_DEFAULT_SEARCH_COST"] == "1"))
+func syntheticMCPDefaultSearchCost() async throws {
+    try await measureHistory(defaultSearch: true)
+}
+
+private func measureHistory(defaultSearch: Bool) async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let db = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
@@ -84,6 +95,11 @@ func syntheticMCPContextCost() async throws {
         }
         inserted = rows
         try #require(try db.moments.count() == rows)
+        let projects = ["Atlas", "Beacon", "Cedar", "Delta", "Elm"]
+        if defaultSearch {
+            try await sampleDefaultSearch(server, rows: rows, queries: projects)
+            continue
+        }
         try await sample(server, rows: rows, method: "initialize")
         try await sample(server, rows: rows, method: "tools/list")
         try await sample(
@@ -93,7 +109,7 @@ func syntheticMCPContextCost() async throws {
             params: ["name": .string("get_current_context"), "arguments": .object([:])]
         )
         for _ in 0..<5 {
-            for query in ["Atlas", "Beacon", "Cedar", "Delta", "Elm"] {
+            for query in projects {
                 try await sample(
                     server,
                     rows: rows,
@@ -102,6 +118,48 @@ func syntheticMCPContextCost() async throws {
                         "name": .string("search"),
                         "arguments": .object(["q": .string(query), "limit": .integer(5)]),
                     ]
+                )
+            }
+        }
+    }
+    guard defaultSearch else { return }
+
+    var stress = (0..<24).map { index in
+        let body = (0..<19).map { "field\(index)x\($0)" }.joined(separator: " ")
+        return ("Report \(index)", "Common entry \(index). \(body)")
+    }
+    let escaped = String(repeating: "\"\\\t雪", count: 48)
+    stress.append(("Quoted\n" + escaped, "Escaping " + escaped + " end"))
+    stress.append(("Shared title", "Twins approved the green proposal."))
+    stress.append(("Shared title", "Twins rejected the orange proposal."))
+    for (index, entry) in stress.enumerated() {
+        try db.moments.insert(
+            Moment(
+                timestamp: Date(timeIntervalSince1970: 1_735_776_000 + Double(index * 60)),
+                appName: "Notebook",
+                bundleID: "example.notebook",
+                windowTitle: entry.0,
+                text: entry.1,
+                source: .accessibility
+            )
+        )
+    }
+    let rows = inserted + stress.count
+    try #require(try db.moments.count() == rows)
+    try await sampleDefaultSearch(server, rows: rows, queries: ["Common", "Escaping", "Twins"])
+}
+
+private func sampleDefaultSearch(_ server: MCPServer, rows: Int, queries: [String]) async throws {
+    for _ in 0..<5 {
+        for query in queries {
+            let q = JSONValue.string(query)
+            for arguments in [["q": q], ["q": q, "limit": JSONValue.integer(20)]] {
+                try await sample(
+                    server,
+                    rows: rows,
+                    method: "tools/call",
+                    params: ["name": .string("search"), "arguments": .object(arguments)],
+                    marker: "MCP_DEFAULT_SAMPLE"
                 )
             }
         }
