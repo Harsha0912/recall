@@ -173,15 +173,24 @@ public actor EmbeddingIndexer: CaptureSource {
         let settled = now.addingTimeInterval(-Self.settleDelay)
         let store = database.embeddings
         let model = engine.modelID
+        let pending = try store.pendingMoments(
+            model: model,
+            settledBefore: settled,
+            limit: batchSize,
+            after: mark?.momentRowID ?? 0
+        )
+        let chrome = try Self.chromeByApp(for: pending, moments: database.moments)
         let moments = try await index(
-            try store.pendingMoments(
-                model: model,
-                settledBefore: settled,
-                limit: batchSize,
-                after: mark?.momentRowID ?? 0
-            ),
+            pending,
             engine: engine,
-            plan: { try Self.momentPlan($0, store: store, engine: engine) },
+            plan: { row in
+                try Self.momentPlan(
+                    row,
+                    store: store,
+                    engine: engine,
+                    chrome: chrome[Self.appKey(row.moment)] ?? []
+                )
+            },
             markFailed: { try store.markFailed($0, model: model) }
         )
         let transcripts = try await index(
@@ -205,13 +214,41 @@ public actor EmbeddingIndexer: CaptureSource {
         return moments + transcripts
     }
 
+    static let chromeSample = 200
+
+    static func appKey(_ moment: Moment) -> String {
+        moment.bundleID.isEmpty ? moment.appName : moment.bundleID
+    }
+
+    static func chromeByApp(
+        for pending: [PendingMoment],
+        moments: MomentStore
+    ) throws -> [String: Set<String>] {
+        var chrome: [String: Set<String>] = [:]
+        for key in Set(pending.map { appKey($0.moment) }) where !key.isEmpty {
+            let recent = try moments.recentMoments(
+                from: .distantPast,
+                to: .distantFuture,
+                app: key,
+                limit: chromeSample
+            )
+            chrome[key] = ChromeLines.detect(recent.reversed().map(\.text))
+        }
+        return chrome
+    }
+
     static func momentPlan(
         _ pending: PendingMoment,
         store: EmbeddingStore,
-        engine: any EmbeddingEngine
+        engine: any EmbeddingEngine,
+        chrome: Set<String> = []
     ) throws -> EmbedPlan? {
         let model = engine.modelID
-        let pieces = EmbeddingText.chunks(of: pending.moment, maxCharacters: engine.maxCharacters)
+        let pieces = EmbeddingText.chunks(
+            of: pending.moment,
+            maxCharacters: engine.maxCharacters,
+            chrome: chrome
+        )
         guard !pieces.isEmpty else { return nil }
         let keys = pieces.map { EmbeddingStore.chunkKey(model: model, text: $0) }
         var known = try store.storedChunkKeys(keys)
