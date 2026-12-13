@@ -60,6 +60,7 @@ public actor LiveSources {
         isAway: @escaping @Sendable () -> Bool = { false },
         audioAway: @escaping @Sendable () -> Bool = { false }
     ) -> [any CaptureSource] {
+        let detection = BrowserDetection(config: context.config)
         let transcription = TranscribingChunkHandler(context: context)
         return [
             screenText,
@@ -68,9 +69,18 @@ public actor LiveSources {
                 chunkHandler: transcription,
                 silencedApps: {
                     [exclusions = context.config.exclusions, memory = WindowRecords()] in
-                    await SystemAudioPrivacy.silence(exclusions: exclusions, memory: memory)
+                    await SystemAudioPrivacy.silence(
+                        exclusions: exclusions,
+                        memory: memory,
+                        detection: detection
+                    )
                 },
-                windowEvents: BrowserWindowEvents(),
+                windowEvents: BrowserWindowEvents(
+                    host: LiveBrowserWatchHost(
+                        detection: detection,
+                        exclusions: context.config.exclusions
+                    )
+                ),
                 watchesSleep: false,
                 speechCheck: SileroSpeechCheck(),
                 isAway: audioAway

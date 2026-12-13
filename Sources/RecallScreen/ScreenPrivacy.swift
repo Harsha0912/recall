@@ -133,11 +133,17 @@ enum FrontWindowJudge {
 
 public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
     public var exclusions: ExclusionList
+    public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
 
-    public init(exclusions: ExclusionList, urlReader: BrowserURLReader = BrowserURLReader()) {
+    public init(
+        exclusions: ExclusionList,
+        urlReader: BrowserURLReader = BrowserURLReader(),
+        detection: BrowserDetection = .shared
+    ) {
         self.exclusions = exclusions
         self.urlReader = urlReader
+        self.detection = detection
     }
 
     public func block(for frame: ScreenFrame) -> FrontWindowBlock? {
@@ -146,13 +152,13 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             ownProcessID: ProcessInfo.processInfo.processIdentifier,
             filter: frame.filter,
             exclusions: exclusions,
-            app: Self.app(processID:),
+            app: { Self.app(processID: $0, detection: detection) },
             read: read(_:window:),
             arrived: frame.arrivedFront
         )
     }
 
-    static func app(processID: Int32) -> FrontApp? {
+    static func app(processID: Int32, detection: BrowserDetection = .shared) -> FrontApp? {
         guard let running = NSRunningApplication(processIdentifier: processID),
             let bundleID = running.bundleIdentifier
         else { return nil }
@@ -160,7 +166,7 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             processID: processID,
             bundleID: bundleID,
             name: running.localizedName,
-            isBrowser: BrowserDetection.shared.kind(processID: processID, bundleID: bundleID)
+            isBrowser: detection.kind(processID: processID, bundleID: bundleID)
                 == .browser
         )
     }

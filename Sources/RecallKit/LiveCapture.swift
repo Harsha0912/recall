@@ -27,7 +27,10 @@ extension CapturePipeline {
         -> CapturePipeline
     {
         CapturePipeline(
-            provider: AccessibilityReader(exclusions: config.exclusions),
+            provider: AccessibilityReader(
+                exclusions: config.exclusions,
+                detection: BrowserDetection(config: config)
+            ),
             store: try store ?? MomentStore.open(in: config.dataDirectory),
             exclusions: config.exclusions
         )

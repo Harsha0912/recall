@@ -7,6 +7,7 @@ public struct WindowDoubt: Hashable, Sendable {
     public var isSmall: Bool
     public var listed: Bool
     public var walked: Bool
+    private let mismatch: WindowMismatch?
     public var foundAddressField: Bool
     public var readAddressField: Bool
     public var hitLimit: Bool
@@ -23,6 +24,7 @@ public struct WindowDoubt: Hashable, Sendable {
             || window.frame.height < ScreenWindow.normalMinimumSide
         listed = facts.listed
         walked = facts.walk != nil
+        mismatch = facts.mismatch
         foundAddressField = facts.walk?.foundAddressField ?? false
         readAddressField = facts.walk?.readAddressField ?? false
         hitLimit = facts.walk?.hitLimit ?? false
@@ -49,6 +51,7 @@ public struct WindowDoubt: Hashable, Sendable {
             parts.append("Accessibility did not list it")
         } else if !walked {
             parts.append("Accessibility listed it but no single match was walked")
+            parts.append((mismatch ?? .ambiguous).rawValue)
         } else {
             parts.append(foundAddressField ? "address field found" : "no address field found")
             if foundAddressField {

@@ -84,50 +84,96 @@ public enum AudioDoubt: Hashable, Sendable, Comparable {
 public enum AudioPrivacySurvey {
     public static func current(
         exclusions: ExclusionList,
-        memory: WindowRecords? = nil
+        memory: WindowRecords? = nil,
+        detection: BrowserDetection = .shared
     ) async -> AudioPrivacy {
         guard CGPreflightScreenCaptureAccess(),
             let content = try? await SCShareableContent.everything()
         else {
             return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, doubts: [.noWindowList])
         }
-        let apps = content.screenApps()
+        let apps = content.screenApps(detection: detection)
         let windows = content.screenWindows()
         let browsers = Set(
             apps.filter(\.isBrowser).map(\.processID)
         )
+        let titleReads = WindowTitleReads.recorded(
+            windows: windows,
+            processIDs: Set(
+                apps.filter {
+                    detection.needsPrivateTitleCheck(bundleID: $0.bundleID, exclusions: exclusions)
+                }.map(\.processID)
+            ),
+            records: memory ?? WindowRecords(),
+            deadline: ContinuousClock.now + WindowTitleReads.budget
+        )
         let fresh = BrowserWindowAddresses().reads(windows: windows, browserPIDs: browsers)
         let browserWindows = windows.filter { browsers.contains($0.processID) }
         let reads = memory?.recall(fresh, windows: browserWindows) ?? fresh
-        return privacy(apps: apps, windows: windows, reads: reads, exclusions: exclusions)
+        return privacy(
+            apps: apps,
+            windows: windows,
+            reads: reads,
+            exclusions: exclusions,
+            titleReads: titleReads,
+            detection: detection
+        )
     }
 
     static func privacy(
         apps: [ScreenApp],
         windows: [ScreenWindow],
         reads: BrowserWindowReads,
-        exclusions: ExclusionList
+        exclusions: ExclusionList,
+        titleReads: WindowTitleReads = WindowTitleReads(),
+        detection: BrowserDetection = .shared
     ) -> AudioPrivacy {
-        var browsers: [Int32: ScreenApp] = [:]
+        var checkedApps: [Int32: ScreenApp] = [:]
         for app in apps
-        where app.isBrowser
-            && exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: "", url: nil) == nil
-        {
-            browsers[app.processID] = app
+        where exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: "", url: nil) == nil {
+            if app.isBrowser
+                || detection.needsPrivateTitleCheck(bundleID: app.bundleID, exclusions: exclusions)
+            {
+                checkedApps[app.processID] = app
+            }
         }
         var doubts = Set<AudioDoubt>()
         var perBrowser: [Int32: Set<AudioDoubt>] = [:]
         var unread: [String: [WindowDoubt]] = [:]
         for window in windows {
-            guard let app = browsers[window.processID],
-                let found = doubt(
+            guard let app = checkedApps[window.processID] else { continue }
+            let found: AudioDoubt?
+            if app.isBrowser {
+                found = doubt(
                     about: window,
                     in: app,
                     among: windows,
                     reads: reads,
                     exclusions: exclusions
                 )
-            else { continue }
+            } else if exclusions.isPrivateWindow(title: window.title)
+                || titleReads.isPrivate(window, exclusions: exclusions)
+            {
+                found = .privateWindow(app: app.displayName)
+            } else {
+                guard
+                    window.isNormalOnScreen
+                        || (window.mayHoldAPage(among: windows)
+                            && (window.frame.isEmpty
+                                || (!window.isOnScreen && window.mayShowAPage)))
+                else { continue }
+                let titles = titleReads.titles[window.windowID] ?? []
+                if !titleReads.trusted {
+                    found = .noAccessibility
+                } else if titleReads.unread.contains(window.windowID) || titles.isEmpty
+                    || titles.contains(where: \.isEmpty)
+                {
+                    found = .unreadWindow(app: app.displayName)
+                } else {
+                    continue
+                }
+            }
+            guard let found else { continue }
             doubts.insert(found)
             perBrowser[app.processID, default: []].insert(found)
             if case .unreadWindow(let name) = found {
@@ -143,7 +189,7 @@ public enum AudioPrivacySurvey {
                 AppWindowDoubts(app: $0, windows: unread[$0] ?? [])
             },
             browsers: perBrowser.keys.sorted().compactMap { processID in
-                guard let app = browsers[processID] else { return nil }
+                guard let app = checkedApps[processID] else { return nil }
                 return BrowserDoubts(
                     processID: processID,
                     bundleID: app.bundleID,

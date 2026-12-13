@@ -16,6 +16,9 @@ public struct RecallConfig: Equatable, Codable, Sendable {
     public var storage: StorageSettings
 
     public var server: ServerSettings
+    public var alwaysBrowserBundleIDs: [String]
+    public var neverBrowserBundleIDs: [String]
+
     public var hotKeys: HotKeySettings
 
     public init(
@@ -27,6 +30,8 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         audio: AudioSettings = AudioSettings(),
         storage: StorageSettings = StorageSettings(),
         server: ServerSettings = ServerSettings(),
+        alwaysBrowserBundleIDs: [String] = [],
+        neverBrowserBundleIDs: [String] = [],
         hotKeys: HotKeySettings = HotKeySettings()
     ) {
         self.dataDirectory = dataDirectory
@@ -37,6 +42,8 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         self.audio = audio
         self.storage = storage
         self.server = server
+        self.alwaysBrowserBundleIDs = alwaysBrowserBundleIDs
+        self.neverBrowserBundleIDs = neverBrowserBundleIDs
         self.hotKeys = hotKeys
     }
 

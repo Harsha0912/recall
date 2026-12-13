@@ -72,7 +72,10 @@ public enum ExclusionCheck {
         }
     }
 
-    public static func run(exclusions: ExclusionList = .defaults) async throws -> Result {
+    public static func run(
+        exclusions: ExclusionList = .defaults,
+        detection: BrowserDetection = .shared
+    ) async throws -> Result {
         let ownProcessID = ProcessInfo.processInfo.processIdentifier
         let content = try await SCShareableContent.everything()
         guard
@@ -89,7 +92,7 @@ public enum ExclusionCheck {
         else {
             return Result(foundWindow: false, ownProcessID: ownProcessID)
         }
-        let apps = content.screenApps()
+        let apps = content.screenApps(detection: detection)
         let windows = content.screenWindows()
         let owner = window.owningApplication
         let ownerBundleID = owner?.bundleIdentifier ?? ""
