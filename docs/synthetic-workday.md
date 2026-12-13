@@ -8,6 +8,18 @@ scripts/verify-workday.py
 
 The script takes no input paths or recording options. It filters Swift Testing to `syntheticWorkday`. The test creates a temporary encrypted database with an in-memory key and removes the folder on exit. It uses no microphone, display, sound output, installed app, Keychain, model or listening socket.
 
+## Check a synthetic speech transcript
+
+By default, the 13:00 event uses fixed text (`transcript_input` is `fixed`). To check a recognizer's output, use only the synthetic `included` clip from `bench/voice_fixtures.py`. Run recognition separately. Pipe its plain transcript to the runner.
+
+```sh
+scripts/verify-workday.py --included-asr-stdin < included-transcript.txt
+```
+
+Supply one ASCII line of at most 128 bytes, including any line ending. The eight words must match the fixture in order, ignoring case, commas, periods, and spaces. Other input fails before Swift starts. Keep the transcript local.
+
+Check for `transcript_input` equal to `included_asr_stdin`, `offline.included_asr_words` equal to 8, and `status` equal to `pass`. Both search interfaces must return the transcript with its original case and punctuation. The blocked marker must still yield zero hits. The runner cannot verify the transcript's origin. It lists `asr` under `skipped` because it runs no recognizer.
+
 ## Read the result
 
 The script prints one JSON object. It limits the Swift command to 30 minutes. Exit zero means the offline checks passed. A missing or duplicate test report, a failed test or a wrong count fails the run. Check `revision` and `dirty` before comparing reports. For local diagnostics, use `taskpolicy -b nice -n 10 swift test -j 6 --skip-update --disable-automatic-resolution --filter syntheticWorkday`. Keep the raw build log local.
@@ -18,7 +30,7 @@ The `workday-v1` fixture uses January 5, 2026 in UTC. It advances timestamps wit
 | --- | --- | --- |
 | 09:00 | Notebook draft | One screen result |
 | 11:00 | Default blocked app | No result |
-| 13:00 | Generated system transcript | One audio result |
+| 13:00 | Fixed or supplied system transcript | One audio result |
 | 17:00 | Notebook summary | One screen result |
 
 - `storage_and_exclusion` equals one when the capture pipeline reports the expected blocked app and storage contains two screen moments and one transcript.
