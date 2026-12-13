@@ -2501,6 +2501,10 @@ Costs:
 - Each saved capture runs the rules over its text a second time to list the secrets, and the list is taken from the text as shown, not from its percent-decoded form.
 - Any other text on the next screen that is exactly one of those strings is masked too.
 
+## 2026-12-13: Arm the embedding worker's timeout before writing the request
+
+`WorkerProcess.blockingExchange` used to write the request first and set the timeout alarm after. When the write failed because the worker had closed its standard input, `stoppedError` waited for the worker to exit with no alarm set, so a worker that closed its input but kept running (stuck in the model, say) blocked that thread, and every later embed call behind the turn lock, forever. The alarm is now set before the write, so that wait, and a write that blocks on a full pipe, end when the request timeout kills the worker, and the call fails with `timedOut`. The cost: the time spent writing a request now counts toward its timeout.
+
 ## 2026-12-13: Comment check parsing rules for YAML quotes, shell arithmetic and block scalars
 
 - In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
