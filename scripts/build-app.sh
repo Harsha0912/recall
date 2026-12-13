@@ -88,6 +88,19 @@ cat >"$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
+if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
+    source <(tr -d '\r' <google-oauth.env)
+fi
+if [[ -n "${RECALL_GOOGLE_CLIENT_ID:-}" && -n "${RECALL_GOOGLE_CLIENT_SECRET:-}" ]]; then
+    echo "==> Adding the Google Drive sign-in client"
+    /usr/libexec/PlistBuddy \
+        -c "Add :RecallGoogleClientID string $RECALL_GOOGLE_CLIENT_ID" \
+        -c "Add :RecallGoogleClientSecret string $RECALL_GOOGLE_CLIENT_SECRET" \
+        "$CONTENTS/Info.plist"
+else
+    echo "==> No Google client set: this build cannot sign in to Google Drive"
+fi
+
 echo "==> Choosing a signing identity"
 IDENTITY="${RECALL_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then

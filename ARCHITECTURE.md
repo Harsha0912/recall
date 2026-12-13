@@ -85,7 +85,7 @@ Depends on RecallStorage. `KeychainKeyStore` keeps each key in the macOS Keychai
 
 ### RecallDrive
 
-Depends only on Foundation and CryptoKit. A small Google Drive client for the opt-in archive of old video and audio: `DriveClient` uploads a file into Drive's hidden app folder (`appDataFolder`), lists and deletes files there. An upload counts only when the size and MD5 that Drive reports match the file on the Mac; otherwise the copy on Drive is deleted and the upload fails. It takes the access token from a closure and sends requests through `DriveTransport`, so tests use a fake and need no network. `MediaArchiver` in RecallKit is its only caller.
+Depends only on Foundation and CryptoKit. A small Google Drive client for the opt-in archive of old video and audio: `DriveClient` uploads a file into Drive's hidden app folder (`appDataFolder`), lists and deletes files there. An upload counts only when the size and MD5 that Drive reports match the file on the Mac; otherwise the copy on Drive is deleted and the upload fails. It takes the access token from a closure and sends requests through `DriveTransport`, so tests use a fake and need no network. `MediaArchiver` in RecallKit is its only caller. `GoogleSignIn` builds the sign-in address (PKCE, `drive.appdata` scope only), checks the answer's `state`, and builds the token and refresh requests. `GoogleClient.fromInfo` reads the client ID and secret that `scripts/build-app.sh` puts in Info.plist; a build without them has no Drive sign-in.
 
 ### RecallScreen
 
