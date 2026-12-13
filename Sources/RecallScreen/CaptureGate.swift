@@ -37,12 +37,10 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
-    func frontWindow() -> FrontWindowStamp {
-        FrontWindowStamp(
-            FrontWindowJudge.frontWindow(
-                in: listWindows(),
-                ownProcessID: ProcessInfo.processInfo.processIdentifier
-            )
+    func frontWindow() -> OnScreenWindow? {
+        FrontWindowJudge.frontWindow(
+            in: listWindows(),
+            ownProcessID: ProcessInfo.processInfo.processIdentifier
         )
     }
 

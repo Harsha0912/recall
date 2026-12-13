@@ -1,14 +1,17 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallServer
 import RecallStorage
 
 extension AppDelegate {
     func makeSources(context: CaptureContext) throws -> LiveSources {
+        let frames = context.visualRecord.enabled ? RecentFrames() : nil
         let pipeline = try CapturePipeline.live(
             config: context.config,
-            store: context.database.moments
+            store: context.database.moments,
+            frames: frames
         )
         let gate = awayGate
         let isAway: @Sendable () -> Bool = { gate.isAway }
@@ -25,7 +28,8 @@ extension AppDelegate {
             context: context,
             screenText: screenText,
             isAway: isAway,
-            audioAway: gate.audioCheck
+            audioAway: gate.audioCheck,
+            frames: frames
         ).map { AwayAwareSource(wrapping: $0, gate: gate) as any CaptureSource }
         let meaning = MeaningSetup(tier: context.tier)
         let engine = meaning.engine()

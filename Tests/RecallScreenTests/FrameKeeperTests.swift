@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
-import RecallScreen
 import Testing
+
+@testable import RecallScreen
 
 private func textScreen(cursor: Bool = false, extraLine: Bool = false) -> LumaThumbnail {
     let buffer = PixelBuffers.make(width: 1_600, height: 900) { context in
@@ -60,4 +61,16 @@ private func textScreen(cursor: Bool = false, extraLine: Bool = false) -> LumaTh
     #expect(keeper.shouldKeep(picture, displayID: 2, at: moment(5)))
     keeper.reset()
     #expect(keeper.shouldKeep(picture, displayID: 1, at: moment(5)))
+}
+
+@Test func forgettingOneThumbnailKeepsTheRateLimitAndOtherDisplays() {
+    var keeper = FrameKeeper(maxFramesPerSecond: 0.5)
+    let picture = textScreen()
+    keeper.markKept(picture, displayID: 1, at: moment(0))
+    keeper.markKept(picture, displayID: 2, at: moment(0))
+
+    keeper.forgetThumbnail(displayID: 1)
+    #expect(!keeper.shouldKeep(picture, displayID: 1, at: moment(1)))
+    #expect(keeper.shouldKeep(picture, displayID: 1, at: moment(2)))
+    #expect(!keeper.shouldKeep(picture, displayID: 2, at: moment(2)))
 }

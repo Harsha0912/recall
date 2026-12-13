@@ -19,6 +19,7 @@ extension FrameRecorder {
         } else if !wanted && capturing {
             await stopCapture(keepOpenSegments: !state.paused)
         } else if state.paused {
+            recentFrames?.forgetAll()
             discardOpenSegments()
         }
         if !wanted {
@@ -91,6 +92,7 @@ extension FrameRecorder {
         inbox = nil
         await consumer?.value
         consumer = nil
+        recentFrames?.forgetAll()
         if keepOpenSegments && !state.paused {
             await saveOpenSegments(endingAt: now())
         } else {
