@@ -4,7 +4,7 @@ import RecallKit
 import RecallStorage
 
 extension RecallQueries {
-    static let currentMinutes = 30
+    public static let currentMinutes = 30
     static let currentByteLimit = 1_300
     static let sessionHours = 4
     static let sessionLimit = 3
