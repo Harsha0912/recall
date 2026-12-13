@@ -3,7 +3,7 @@ import Testing
 
 @testable import RecallStorage
 
-@Test func sqlCipherHasFinishedStartingBeforeAnyDatabaseOpens() throws {
+@Test func sqlCipherStartsCleanly() throws {
     let database = try TempDatabase()
 
     _ = try Database(url: database.url, key: DatabaseKey.random())
