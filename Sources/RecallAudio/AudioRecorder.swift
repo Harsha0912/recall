@@ -40,7 +40,8 @@ public actor AudioRecorder: CaptureSource {
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
                     windowEvents: windowEvents,
-                    outputWatch: CoreAudioOutputWatch()
+                    outputWatch: CoreAudioOutputWatch(),
+                    reportsSurveyCounts: reportsStreamCounts
                 ),
             ],
             options: options,
