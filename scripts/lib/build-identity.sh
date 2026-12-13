@@ -26,3 +26,13 @@ stamp_build_identity() {
         -c "Add :RecallSchemaVersion integer $schema" \
         "$plist"
 }
+
+stamp_verification_identity() {
+    local revision="$1" plist="$2"
+    /usr/bin/plutil -insert RecallVerificationOnly -bool true "$plist" || return 1
+    if [[ -z "$revision" || "$revision" != "$(clean_source_revision)" ]]; then
+        echo "error: verification requires a clean, unchanged revision" >&2
+        return 1
+    fi
+    /usr/bin/plutil -insert RecallVerificationRevision -string "$revision" "$plist"
+}

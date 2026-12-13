@@ -317,3 +317,14 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 
     #expect(buttons(settings).contains { $0.action == .signInToGoogleDrive })
 }
+
+@Test func verificationLaunchSkipsAssistantSetupBeforeCommandResolution() {
+    let setup = ClaudeSetup.forThisApp(
+        dataDirectory: URL(fileURLWithPath: "/fixture", isDirectory: true),
+        marked: true
+    ) {
+        Issue.record("Verification must skip assistant setup")
+        return URL(fileURLWithPath: "/unused", isDirectory: false)
+    }
+    #expect(setup == nil)
+}

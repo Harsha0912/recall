@@ -129,6 +129,12 @@ struct ScriptSandbox {
     private func makeFakeApp() throws {
         let macOS = fakeApp.appendingPathComponent("Contents/MacOS")
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(
+            fromPropertyList: [String: String](),
+            format: .xml,
+            options: 0
+        )
+        .write(to: fakeApp.appendingPathComponent("Contents/Info.plist"))
         try writeExecutable(macOS.appendingPathComponent("RecallApp"), "#!/bin/sh\nexit 0\n")
         try writeExecutable(
             macOS.appendingPathComponent("recall"),

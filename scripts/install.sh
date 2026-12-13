@@ -121,6 +121,16 @@ stage="$(mktemp -d "$prefix/.recall-install.XXXXXXXX")"
 trap rollback_install EXIT
 ditto "$app" "$stage/Recall.app"
 
+plist="$stage/Recall.app/Contents/Info.plist"
+if ! /usr/bin/plutil -lint "$plist" >/dev/null 2>&1; then
+    echo "error: missing or invalid app Info.plist" >&2
+    exit 1
+fi
+if /usr/bin/plutil -type RecallVerificationOnly "$plist" >/dev/null 2>&1; then
+    echo "error: cannot install a verification-only build" >&2
+    exit 1
+fi
+
 incoming="$(signature_kind "$stage/Recall.app")"
 if [[ "$incoming" == certificate ]]; then
     if ! codesign --verify --deep --strict "$stage/Recall.app"; then

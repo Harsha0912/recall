@@ -4,7 +4,7 @@ import SwiftUI
 
 struct OnboardingView: View {
     let model: OnboardingModel
-    let claudeCommand: String
+    let claudeCommand: String?
     let runConnect: @Sendable () async -> Bool
     let onSkip: () -> Void
     let onFinish: () -> Void
@@ -36,7 +36,7 @@ struct OnboardingView: View {
                     .background(.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            connectClaude
+            if let claudeCommand { connectClaude(claudeCommand) }
 
             Toggle("Start Recall when I log in", isOn: startAtLogin)
             if let message = model.loginItemMessage {
@@ -69,7 +69,7 @@ struct OnboardingView: View {
         Binding(get: { model.startsAtLogin }, set: { model.setStartsAtLogin($0) })
     }
 
-    private var connectClaude: some View {
+    private func connectClaude(_ claudeCommand: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect to Claude Code (optional)").font(.headline)

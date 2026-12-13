@@ -8,11 +8,18 @@ public enum TestHooks {
     public static func refusal(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         dataDirectory: URL,
-        defaultDirectory: URL = RecallConfig.defaultDataDirectory
+        defaultDirectory: URL? = nil
     ) -> String? {
         guard environment[environmentKey] == "1" else {
             return "test hooks are off. Set \(environmentKey)=1 for both Recall.app and recall."
         }
+        if VerificationLaunch.marked {
+            guard VerificationLaunch.allowed(environment: environment),
+                DataDirectory.resolve(environment: environment).path == dataDirectory.path
+            else { return "verification requires isolated test folders and service" }
+            return nil
+        }
+        let defaultDirectory = defaultDirectory ?? RecallConfig.defaultDataDirectory
         if sameFolder(dataDirectory, defaultDirectory) {
             return "test hooks never run on the default data folder "
                 + "\(defaultDirectory.path). Use a throwaway RECALL_DATA_DIR."
