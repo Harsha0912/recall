@@ -4,6 +4,8 @@ import RecallStorage
 
 extension RecallQueries {
     static let errorLimit = 5
+    static let searchWindow: TimeInterval = 600
+    static let searchesPerError = 2
 
     public func recentErrors(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly(["since", "until", "limit"])
@@ -14,27 +16,63 @@ extension RecallQueries {
             to: range.until,
             newestFirst: true
         )
-        return Self.errorNote(moments, limit: limit, timeZone: .current)
+        let found = try searches(
+            from: range.since,
+            to: range.until.addingTimeInterval(Self.searchWindow),
+            limit: 1_000,
+            repeats: true
+        )
+        return Self.errorNote(moments, searches: found, limit: limit, timeZone: .current)
     }
 
-    static func errorNote(_ moments: [Moment], limit: Int, timeZone: TimeZone) -> String {
+    static func errorNote(
+        _ moments: [Moment],
+        searches: [WebSearchList.Search] = [],
+        limit: Int,
+        timeZone: TimeZone
+    ) -> String {
         let clock = DayRecap.clockFormatter(timeZone)
+        var firstSeen: [String: Date] = [:]
+        for moment in moments {
+            for error in ErrorLineDetector.errors(in: moment.text, title: moment.windowTitle) {
+                firstSeen[error] = min(firstSeen[error] ?? moment.timestamp, moment.timestamp)
+            }
+        }
+        let oldestFirst = searches.sorted { $0.searchedAt < $1.searchedAt }
         var seen: Set<String> = []
         var lines: [String] = []
-        for moment in moments where lines.count < limit {
+        var shownErrors = 0
+        for moment in moments where shownErrors < limit {
             let errors = ErrorLineDetector.errors(in: moment.text, title: moment.windowTitle)
             for error in errors {
-                guard lines.count < limit, seen.insert(error).inserted else { continue }
+                guard shownErrors < limit, seen.insert(error).inserted else { continue }
+                shownErrors += 1
                 let shown = DayRecap.oneLine(error)
                 lines.append(
                     "\(clock.string(from: moment.timestamp)) \(DayRecap.oneLine(moment.appName)): "
                         + shown
                 )
+                let start = firstSeen[error] ?? moment.timestamp
+                lines += searchLines(after: start, in: oldestFirst)
             }
         }
         guard !lines.isEmpty else { return "No error lines were on screen in that time." }
         let header =
             "Error lines seen on screen, newest first, times in \(timeZone.identifier):"
         return ([header] + lines).joined(separator: "\n")
+    }
+
+    static func searchLines(after start: Date, in searches: [WebSearchList.Search]) -> [String] {
+        let end = start.addingTimeInterval(searchWindow)
+        var queries: Set<String> = []
+        var lines: [String] = []
+        for search in searches where search.searchedAt >= start && search.searchedAt <= end {
+            guard lines.count < searchesPerError,
+                queries.insert(search.query.lowercased()).inserted
+            else { continue }
+            let site = search.site.isEmpty ? "" : " on \(DayRecap.oneLine(search.site))"
+            lines.append("  then searched \"\(DayRecap.oneLine(search.query))\"\(site)")
+        }
+        return lines
     }
 }
