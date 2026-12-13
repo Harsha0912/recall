@@ -7,8 +7,8 @@ extension AppDelegate {
         let alert = NSAlert()
         alert.messageText = "Connect Recall to Claude Code"
         alert.informativeText =
-            "Run this command in Terminal once. Claude Code then starts Recall's MCP server "
-            + "by itself, and Claude can search your history."
+            "Run this command in Terminal once. Then ask in a new Claude Code session: "
+            + "\"What have I been working on?\" Choose Allow when Claude asks to use Recall."
         let command = NSTextField(wrappingLabelWithString: setup.command)
         command.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         command.preferredMaxLayoutWidth = 320
