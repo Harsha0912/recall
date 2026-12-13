@@ -120,7 +120,7 @@ Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio,
 - `CaptureContext.live(config:)` builds the context the app runs with. `MomentStore.open(in:)` and `openExisting(in:)` are shortcuts to the `RecallDatabase` openers for code that only needs moments.
 - `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
 - `RecentDeleter` deletes the last N minutes, and `RetentionJob` deletes old audio and video.
-- `MediaArchiver` uploads the media files a retention run is about to delete to Google Drive, skipping files already there. `runRetention` does a dry run, uploads what it lists, and runs the real deletion only when every upload worked; otherwise nothing is deleted and the next run tries again. Nothing in the app calls it yet.
+- `MediaArchiver` uploads the media files a retention run is about to delete to Google Drive, skipping files already there. `runRetention` does a dry run, uploads what it lists, and runs the real deletion only when every upload worked; otherwise nothing is deleted and the next run tries again. `RetentionOutcome.run` picks the path: with a signed-in `DriveSession` it archives through `MediaArchiver`, otherwise it runs `RetentionJob` alone.
 - `SearchService` runs keyword and meaning search together, and `EmbeddingIndexer` fills in the vectors.
 - `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
 - `MomentMerge` decides when a growing window updates the last moment instead of adding one. It never merges an `ocr` moment into an `accessibility` one or the other way round.
@@ -390,7 +390,7 @@ The app keeps its state in plain values, and AppKit only draws them:
 - `GlobalHotKeys` registers shortcuts with Carbon's `RegisterEventHotKey`. `HotKeyCombo` (RecallCore) reads `"ctrl+opt+cmd+R"` and knows the key codes, so `config.json` is checked in tests.
 - `SessionWatcher` listens for sleep and wake (`NSWorkspace`) and for lock, screensaver and user switching. `AwayGate` (RecallKit) remembers why nobody is at the Mac, and `AwayAwareSource` wraps each recorder so it gets `isAway` while away, which stops it and saves what it holds. `control.json` is never touched for this, so unlocking cannot undo a pause you chose.
 - Sleep stops every source and wake starts them again. Starts and stops queue behind each other (`queueLifecycle`), so a quick sleep and wake cannot run them out of order.
-- A 5-second housekeeping timer ends timed pauses and runs `RetentionJob` when `RetentionSchedule` says it is due. Both compare clock times, so after a long sleep each runs once, not once per missed tick.
+- A 5-second housekeeping timer ends timed pauses and runs `RetentionJob` when `RetentionSchedule` says it is due. When the build has a Google client and the user is signed in to Drive (`AppDelegate.driveSession`), the run uploads the old video and audio to Drive before deleting them. Both compare clock times, so after a long sleep each runs once, not once per missed tick.
 - `RetentionJob` (RecallKit) deletes audio segments and video segments, with their frames and files, that ended before the cutoff. A segment that started before the cutoff but ends after it stays. It never deletes moments or transcripts. `recall retention run` runs the same job.
 - `app-status.json` gained `pausedUntil`, `hotKeys` and `retention`, all optional.
 

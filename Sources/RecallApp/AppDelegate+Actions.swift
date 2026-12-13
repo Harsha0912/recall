@@ -127,22 +127,31 @@ extension AppDelegate {
         guard let context, !isRetentionRunning, retention.isDue(now: now) else { return }
         retention.markRun(at: now)
         isRetentionRunning = true
+        let mediaFolder = MediaFolder(dataDirectory: context.dataDirectory)
         let job = RetentionJob(
             database: context.database,
-            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory),
+            mediaFolder: mediaFolder,
             policy: context.retention,
             mediaFiles: context.mediaFiles
         )
+        let session = driveSession
         Task {
             defer { isRetentionRunning = false }
             do {
-                let report = try await Task.detached { try job.run() }.value
+                let outcome = try await Task.detached {
+                    try await RetentionOutcome.run(job, drive: session, mediaFolder: mediaFolder)
+                }.value
                 await localServer?.clearFrameCache()
-                logger.log("retention: \(report.summary, privacy: .public)")
-                for failure in report.fileErrors {
-                    logger.error("retention could not delete \(failure, privacy: .public)")
+                if let archive = outcome.archive {
+                    logger.log("archive: \(archive.summary, privacy: .public)")
                 }
-                statusWriter.retention = report.summary
+                if let report = outcome.retention {
+                    logger.log("retention: \(report.summary, privacy: .public)")
+                    for failure in report.fileErrors {
+                        logger.error("retention could not delete \(failure, privacy: .public)")
+                    }
+                }
+                statusWriter.retention = outcome.summary
             } catch {
                 logger.error("retention failed: \(String(describing: error), privacy: .public)")
                 statusWriter.retention = "failed: \(error)"

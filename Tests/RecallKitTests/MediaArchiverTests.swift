@@ -235,3 +235,52 @@ private struct ArchivingRetentionFixture {
     #expect(fixture.fileExists)
     #expect(try fixture.database.video.segments(from: .distantPast, to: fixture.now).count == 1)
 }
+
+private func session(refreshToken: String?, _ drive: ScriptedDrive) -> DriveSession {
+    DriveSession(
+        client: GoogleClient(id: "id", secret: "secret"),
+        vault: TokenVault(read: { refreshToken }, save: { _ in }, remove: {}),
+        transport: drive
+    )
+}
+
+@Test func retentionDeletesWithoutDriveWhenSignedOut() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let drive = ScriptedDrive([])
+
+    let outcome = try await RetentionOutcome.run(
+        fixture.job,
+        drive: session(refreshToken: nil, drive),
+        mediaFolder: fixture.media,
+        transport: drive,
+        now: fixture.now
+    )
+
+    #expect(outcome.archive == nil)
+    #expect(outcome.retention?.videoSegments.count == 1)
+    #expect(outcome.summary == outcome.retention?.summary)
+    #expect(!fixture.fileExists)
+    #expect(drive.calls.isEmpty)
+}
+
+@Test func retentionArchivesFirstWhenSignedIn() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let drive = ScriptedDrive([
+        (200, nil, #"{"access_token":"a","expires_in":3600}"#),
+        (500, nil, ""),
+    ])
+
+    let outcome = try await RetentionOutcome.run(
+        fixture.job,
+        drive: session(refreshToken: "r", drive),
+        mediaFolder: fixture.media,
+        transport: drive,
+        now: fixture.now
+    )
+
+    #expect(outcome.archive?.errors.isEmpty == false)
+    #expect(outcome.retention == nil)
+    #expect(outcome.summary == outcome.archive?.summary)
+    #expect(fixture.fileExists)
+    #expect(drive.calls == ["POST", "GET"])
+}
