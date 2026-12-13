@@ -4,7 +4,7 @@ struct RequestGuard: Sendable {
     var port: @Sendable () -> UInt16
     var allowedOrigins: [String]
     var token: @Sendable () -> String?
-    var readOnlyToken: String?
+    var readOnlyToken: @Sendable () -> String?
 
     func rejection(for request: HTTPRequest, needsToken: Bool) -> APIError? {
         let port = port()
@@ -29,7 +29,7 @@ struct RequestGuard: Sendable {
         guard needsToken, !sends(token(), in: request) else {
             return nil
         }
-        guard sends(readOnlyToken, in: request) else {
+        guard sends(readOnlyToken(), in: request) else {
             return .unauthorized
         }
         return request.method == "GET" ? nil : .readOnlyToken
