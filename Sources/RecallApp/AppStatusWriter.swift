@@ -6,6 +6,7 @@ import RecallKit
 @MainActor
 final class AppStatusWriter {
     private let dataDirectory: URL
+    private let omitsMicrophone: Bool
     private let logger: Logger
     private var lastStatus: AppStatus?
     private var lastCaptureAt: Date?
@@ -22,11 +23,13 @@ final class AppStatusWriter {
     init(
         dataDirectory: URL,
         logger: Logger,
+        omitsMicrophone: Bool = VerificationLaunch.current?.omitsMicrophone == true,
         readPermissions: @escaping () -> PermissionReport = Permissions.current,
         readLoginItem: @escaping () -> LoginItemStatus = { LoginItem.system.status }
     ) {
         self.dataDirectory = dataDirectory
         self.logger = logger
+        self.omitsMicrophone = omitsMicrophone
         self.readPermissions = readPermissions
         self.readLoginItem = readLoginItem
     }
@@ -52,6 +55,10 @@ final class AppStatusWriter {
             loginItem = readLoginItem()
             loginItemReadAt = now
         }
+        var sources = state.sourceLines
+        if omitsMicrophone {
+            sources.append("Verification only: microphone omitted, system audio requires Call mode")
+        }
         let status = AppStatus(
             pid: ProcessInfo.processInfo.processIdentifier,
             version: RecallVersion.current,
@@ -62,7 +69,7 @@ final class AppStatusWriter {
             writtenAt: now,
             screenRecording: permissions.screenRecording,
             microphone: permissions.microphone,
-            sources: state.sourceLines.isEmpty ? nil : state.sourceLines,
+            sources: sources.isEmpty ? nil : sources,
             pausedUntil: state.control.pausedUntil,
             retention: retention,
             hotKeys: hotKeys,

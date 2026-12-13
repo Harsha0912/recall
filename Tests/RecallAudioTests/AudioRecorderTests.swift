@@ -14,7 +14,11 @@ private struct Rig {
     let workFolder: URL
     let recorder: AudioRecorder
 
-    init(mic: FakeAudioInput = FakeAudioInput(), timing: RetryTiming = .fast) throws {
+    init(
+        mic: FakeAudioInput = FakeAudioInput(),
+        timing: RetryTiming = .fast,
+        options: AudioRecorderOptions = AudioRecorderOptions()
+    ) throws {
         self.mic = mic
         context = try makeTestContext()
         workFolder = context.dataDirectory.appendingPathComponent("work")
@@ -22,7 +26,7 @@ private struct Rig {
             context: context,
             chunkHandler: handler,
             inputs: [.mic: mic, .system: system],
-            options: AudioRecorderOptions(),
+            options: options,
             timing: timing,
             workFolder: workFolder,
             watchesSleep: false
@@ -105,6 +109,26 @@ extension RetryTiming {
     #expect(one != two)
     #expect(one == AudioSegmentSaver.defaultWorkFolder(for: URL(fileURLWithPath: "/tmp/a")))
     #expect(one.deletingLastPathComponent().lastPathComponent == "recall-audio")
+}
+
+@Test func systemOnlyRecorderNeverStartsMicAndRespectsCallModeAndPause() async throws {
+    let rig = try Rig(options: AudioRecorderOptions(streams: [.system]))
+    await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+    try await rig.recorder.start()
+    #expect(rig.system.startCount == 0)
+    await rig.recorder.apply(RecordingState(callMode: false))
+    #expect(rig.system.startCount == 0)
+    await rig.recorder.apply(RecordingState(callMode: true))
+    #expect(rig.system.isRunning)
+    await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+    #expect(!rig.system.isRunning)
+    await rig.recorder.apply(RecordingState(callMode: true))
+    #expect(rig.system.isRunning)
+    await rig.recorder.apply(RecordingState(callMode: false))
+    #expect(!rig.system.isRunning)
+    await rig.recorder.stop()
+    #expect(rig.mic.permissionChecks == 0)
+    #expect(rig.mic.startCount == 0)
 }
 
 @Test func systemAudioRecordsOnlyInCallMode() async throws {

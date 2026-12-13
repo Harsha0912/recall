@@ -1,18 +1,49 @@
+import CoreFoundation
 import Darwin
 import Foundation
+import RecallAudio
+import RecallCore
 import RecallKeychain
 
-public enum VerificationLaunch {
+public struct VerificationLaunch: Sendable {
+    public static let noMic = "RECALL_VERIFICATION_NO_MIC"
+    public static let current = resolve(environment: ProcessInfo.processInfo.environment)
+    let audio: AudioRecorderOptions
+    public var omitsMicrophone: Bool { !audio.streams.contains(.mic) }
+
     static let marker = "RecallVerificationOnly"
     public static var marked: Bool { Bundle.main.infoDictionary?[marker] != nil }
 
     public static func allowed(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
-        allowed(marked: marked, environment: environment)
+        resolve(environment: environment) != nil
     }
 
-    static func allowed(
+    static func resolve(
+        environment: [String: String],
+        info: [String: Any] = Bundle.main.infoDictionary ?? [:],
+        home: String? = nil,
+        signed: () -> Bool = { (try? UpdateIdentity.signature(at: Bundle.main.bundleURL)) != nil }
+    ) -> VerificationLaunch? {
+        let requested = environment[noMic] != nil
+        if requested {
+            guard environment[noMic] == "1",
+                let flag = info[marker] as? NSNumber,
+                CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue,
+                let revision = info["RecallVerificationRevision"] as? String,
+                revision.utf8.count == 40, revision.allSatisfy({ "0123456789abcdef".contains($0) }),
+                signed()
+            else { return nil }
+        }
+        guard isolated(marked: info[marker] != nil, environment: environment, home: home)
+        else { return nil }
+        return VerificationLaunch(
+            audio: requested ? AudioRecorderOptions(streams: [.system]) : AudioRecorderOptions()
+        )
+    }
+
+    private static func isolated(
         marked: Bool,
         environment: [String: String],
         home: String? = nil

@@ -63,6 +63,7 @@ public actor LiveSources {
         audioAway: @escaping @Sendable () -> Bool = { false },
         frames: RecentFrames? = nil
     ) -> [any StatusSource] {
+        guard let launch = VerificationLaunch.current else { return [] }
         let detection = BrowserDetection(config: context.config)
         let transcription = TranscribingChunkHandler(context: context)
         return [
@@ -70,6 +71,7 @@ public actor LiveSources {
             AudioRecorder(
                 context: context,
                 chunkHandler: transcription,
+                options: launch.audio,
                 silencedApps: {
                     [exclusions = context.config.exclusions, memory = WindowRecords()] in
                     await SystemAudioPrivacy.silence(
