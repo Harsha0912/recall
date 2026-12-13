@@ -28,7 +28,7 @@ enum MenuModel {
                 )
             )
         )
-        entries.append(button("Connect to Claude…", .connectClaude))
+        entries.append(button("Connect to Claude Code…", .connectClaude))
         if let line = state.claudeLine {
             entries.append(.info(line))
         }

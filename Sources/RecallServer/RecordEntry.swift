@@ -4,17 +4,27 @@ import RecallStorage
 
 public struct RecordEntry: Codable, Equatable, Sendable {
     public static let maxTextLength = 2_000
-    public static let pageTextBudget = 32_000
+    public static let pageTextBudget = 4_000
 
     static func pageCount(of all: [RecordEntry], limit: Int) -> Int {
+        let end = min(limit, all.count)
         var used = 0
-        for (index, entry) in all.prefix(limit).enumerated() {
+        for (index, entry) in all.prefix(end).enumerated() {
             used += entry.text.count
             if used > pageTextBudget, index > 0 {
-                return index
+                return endOfSecond(all, from: index, before: end)
             }
         }
-        return min(limit, all.count)
+        return end
+    }
+
+    private static func endOfSecond(_ all: [RecordEntry], from index: Int, before end: Int) -> Int {
+        let second = all[index - 1].startedAt.timeIntervalSince1970.rounded(.down)
+        var cut = index
+        while cut < end, all[cut].startedAt.timeIntervalSince1970.rounded(.down) == second {
+            cut += 1
+        }
+        return cut
     }
 
     public var kind: SearchResult.Kind

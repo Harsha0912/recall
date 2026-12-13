@@ -42,7 +42,9 @@ struct OnboardingView: View {
 
             HStack {
                 Text(
-                    "A missing permission only turns off that part. Change it any time from the menu."
+                    "On the first launch, Skip for now leaves Recall paused until you choose "
+                        + "Resume recording in the menu. "
+                        + "A missing permission only turns off that part."
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -50,6 +52,7 @@ struct OnboardingView: View {
                 Spacer()
                 Button("Skip for now", action: onSkip)
                 Button("Start recording", action: onFinish)
+                    .buttonStyle(.borderedProminent)
             }
         }
         .padding(24)
@@ -64,9 +67,9 @@ struct OnboardingView: View {
     private var connectClaude: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Connect to Claude (optional)").font(.headline)
+                Text("Connect to Claude Code (optional)").font(.headline)
                 Text(
-                    "Lets Claude ask Recall about your recent work. "
+                    "Lets Claude Code ask Recall about your recent work. "
                         + "Claude sees only the answers to what it asks."
                 )
                 if copiedCommand {
@@ -75,6 +78,8 @@ struct OnboardingView: View {
                     Text(claudeCommand)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
+                    Text("Then ask in a new Claude Code session: \"What have I been working on?\"")
+                        .foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -91,7 +96,8 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Your privacy").font(.headline)
             Text(
-                "Everything stays on this Mac, encrypted with a key in your Keychain. Nothing is sent anywhere."
+                "Everything stays on this Mac, encrypted with a key in your Keychain. "
+                    + "Nothing is sent anywhere unless you connect Claude."
             )
             Text("Pause any time: choose Pause recording in the Recall menu.")
             Text("Delete recent history: choose Delete recent in the Recall menu.")

@@ -72,10 +72,9 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             capturedAt: Date()
         )
 
-        let isBrowser = BrowserDetection.shared.isBrowser(
-            bundleID: bundleID,
-            bundleURL: app.bundleURL
-        )
+        let isBrowser =
+            BrowserDetection.shared.kind(processID: app.processIdentifier, bundleID: bundleID)
+            == .browser
         snapshot.isBrowser = isBrowser
         if exclusions.exclusionReason(bundleID: bundleID, windowTitle: windowTitle, url: nil)
             != nil

@@ -28,7 +28,7 @@ What Recall never records:
 
 Before saving text, Recall masks card numbers, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
-Nothing is sent anywhere. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
+Nothing is sent anywhere unless you connect Claude Code or Claude Desktop, which then send Recall's answers to Claude. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
 
 ## Install
 
@@ -81,7 +81,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Copy Setup Command" in the Connect to Claude row copies the `claude mcp add` command and shows it in the window, ready to paste into Terminal. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Copy Setup Command" in the Connect to Claude Code row copies the `claude mcp add` command and shows it in the window, ready to paste into Terminal. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -127,7 +127,7 @@ recall quit                    # Quit Recall
 The menu has:
 
 - Open search… (Control-Option-Command-F from any app), which opens the search page in your browser. It turns the local server on first if it is off (see "Server and MCP"), and is greyed out while the database is not open.
-- Connect to Claude…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
+- Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
 - Pause for, a submenu with 15 minutes and 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
@@ -470,7 +470,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/timeline` | `since`, `until`, `limit` (30, at most 1000). Screen text and speech, newest first |
 | `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
 | `GET /v1/digest` | `date` like `2026-11-28`. Reads `<data folder>/digests/<date>.md`; without one, a short recap of that day's apps, windows and searches |
-| `GET /v1/searches` | `since`, `until`, `limit` (20, at most 100). What was typed into web searches, newest first, each search once. The last 24 hours by default |
+| `GET /v1/searches` | `since`, `until`, `limit` (20, at most 100). What was typed into web searches, newest first, each search once at the time it was first made. The last 24 hours by default |
 | `GET /v1/activity` | `since`, `until`, `limit` (20, at most 100). One entry per app, window and page with first and last seen, newest first, no screen text. The last 2 hours by default |
 | `GET /v1/recording` | none. The contents of `control.json`, such as `paused` and `callMode`. An unreadable file counts as paused, as it does for recording |
 | `POST /v1/control` | body `{"paused": true}`, `{"callMode": false}` or both |
@@ -486,13 +486,13 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 
 Search on the server is the same search as `recall search`. `mode` defaults to `hybrid` and runs as keyword, with a note in the answer, until the meaning model is on disk. Until then `mode=meaning` is an error that names the modes you can use. The server never downloads a model; the app's indexer or `recall index run` does.
 
-Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`, `2h`, `3d` ago. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
+Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`, `2h`, `3d` ago. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, or by its text budget of about 4,000 characters a page, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
 
 Requests from web pages are refused, except from the search page this server serves itself, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
 
 ### Use Recall from Claude Code or Claude Desktop
 
-The MCP server has six tools: `search`, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
+The MCP server has six tools: `search`, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once at the time it was first made, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
 
 It also offers one prompt, `standup`, which hands the assistant the recap of one day (yesterday by default, or a `date` like 2026-11-28) and asks it to draft a standup update: what you did, what is next, and what is blocking you. In Claude Code it shows up as the slash command `/mcp__recall__standup`.
 
@@ -517,7 +517,7 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
 }
 ```
 
-To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under Connect to Claude… in the menu. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
+To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under Connect to Claude Code… in the menu. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
 
 With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 
@@ -656,11 +656,11 @@ These runs were measured when the heavy tier recorded at full resolution (1.0). 
 
 ### CPU, memory, battery and disk
 
-Not measured yet. See issue #11.
+Measured on the M2 Air. CPU is a 3-minute `sample` per row on build 60dd935, as a share of one core. Disk is a 40-minute span on 2aa0653, scaled to an hour. Idle means nobody used the Mac but the room was not silent, so speech detection and transcription ran. Capturing means opening 6 web pages in Chrome. The M5 Max is not measured yet. See issue #11.
 
 | Machine | Tier | CPU while idle | CPU while capturing | Memory | Disk per hour |
 | --- | --- | --- | --- | --- | --- |
-| M2 Air, 8 GB | light | TBD | TBD | TBD | TBD |
+| M2 Air, 8 GB | light | 6.4% average, 43.2% peak | 4.6% average, 11.8% peak | TBD | about 15 MB with video and audio |
 | M5 Max, 64 GB | heavy | TBD | TBD | TBD | TBD |
 
 ### Nightly digest model
@@ -687,6 +687,21 @@ mkdir -p .build/digest-run && cd .build/digest-run
 /usr/bin/time -l ../release/recall-digest-worker --model models/.../Qwen3-8B-Q4_K_M.gguf < request.jsonl
 ../release/RecallDigestBench --out bench --models models --worker ../release/recall-digest-worker
 ```
+
+### Compared with Screenpipe
+
+Recall's CPU and disk numbers are from the M2 Air above. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
+
+| | Recall | Screenpipe |
+| --- | --- | --- |
+| Answer "what have I been working on?" | 1 MCP call and 579 tokens on a scripted test day (build 60dd935) | Search tools over the raw capture history |
+| Screen text, search index and vectors per 8-hour workday | At least 3.6 MB, scaled from a 40-minute run on 2aa0653 (vectors were undercounted while the index waited for battery) | Not published |
+| CPU | 6.4% of one core idle (room not silent), 4.6% capturing | About 5 to 20% while capturing |
+| Telemetry | None. Your history never leaves the Mac | PostHog and Sentry on by default, can be turned off |
+| Encryption at rest | Always: SQLCipher database and encrypted media files, keys in the Keychain | Optional |
+| Password prompts and password managers | Never recorded: the macOS password prompt and 23 password-manager and 2FA bundle IDs (about 15 apps) are left out of text and video | Password filters and a PII model |
+| Platforms | macOS only | macOS, Windows and Linux |
+| License | MIT, free | Source-available commercial license, free and paid plans |
 
 ## Sleep, lock and login
 

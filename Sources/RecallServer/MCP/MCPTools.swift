@@ -122,7 +122,10 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_transcript",
-            "What was said, in time order, with speaker labels. Defaults to the last hour.",
+            "What was said, in time order, with speaker labels. Defaults to the last hour. "
+                + "A page holds about 4,000 characters of speech; when hasMore is true, "
+                + "pass nextSince as since to read on. For the latest talk, use a short since "
+                + "such as 15m.",
             properties: [
                 "since": time("Start time. Defaults to one hour before until."),
                 "until": time("End time. Defaults to now."),
@@ -140,7 +143,8 @@ struct MCPTools: Sendable {
         tool(
             "get_web_searches",
             "What the user typed into web searches (Google, YouTube, GitHub and others), "
-                + "newest first, each search once. Defaults to the last 24 hours. "
+                + "newest first, each search once at the time it was first made. "
+                + "Defaults to the last 24 hours. "
                 + "Call it to learn what the user has been looking into.",
             properties: [
                 "since": time("Start time. Defaults to 24 hours before until."),

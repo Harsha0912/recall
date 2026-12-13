@@ -204,7 +204,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 
 @Test func theMenuOffersToConnectClaude() {
     let connect = buttons(MenuModel.entries(for: MenuState())).first {
-        $0.title == "Connect to Claude…"
+        $0.title == "Connect to Claude Code…"
     }
     #expect(connect?.action == .connectClaude)
 }

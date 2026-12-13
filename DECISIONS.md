@@ -2383,3 +2383,29 @@ A CPU profile on the Mac, taken while the user was active, put `MomentStore.repl
 ## 2026-12-12: macOS password prompts are never recorded
 
 The Mac test found the text of Keychain and admin password prompts saved as moments under SecurityAgent (the prompt's message, not the password). SecurityAgent (`com.apple.SecurityAgent`) is now skipped in code, for screen text and for the video (`effectiveBundleIDs`, which the video filter also reads, so its child processes are left out too), not added to the default list, because the list is saved in each user's config and an existing install would never pick up a new default. A user cannot turn this off; nothing in a password prompt is worth keeping.
+
+## 2026-12-12: A search's time is when it was first made
+
+In the 20-question benchmark, "what did I search right after the SQLite search?" got the wrong answer because the SQLite search, repeated later, was listed only at its later time. Two things moved a search's time to its last sighting: `pageAddresses` dated each page by the newest moment showing it, and `searches` kept the newest of several pages with the same query. Now a page is dated by the first moment showing it, and a query listed once keeps its earliest page. The list is still newest first, by that first time. The Researching block, which counts every page, is unchanged except that each page is dated by its first sighting.
+
+## 2026-12-12: A timeline or transcript page holds about 4,000 characters
+
+In the 20-question benchmark one `get_transcript` call returned 32,840 bytes, about 14,800 tokens, for "what was said in the last conversation?". The page text budget was 32,000 characters. It is now 4,000, which with the JSON around each entry is about 2,500 tokens for short speech segments. A page still holds at least one entry, and `hasMore` with `nextSince` or `nextUntil` reads the rest. The tool description says how to page and suggests a short `since` for the latest talk, since the transcript reads oldest first.
+
+A smaller budget made one old edge reachable: the timeline's `nextUntil` is rounded down to the second plus one, so a page that stopped inside a second sent the next request back to the same entries forever. A page now never ends inside a second when it is cut by the text budget; it takes the rest of that second's entries, a few at most at one capture every 2 seconds.
+
+## 2026-12-13: The local server's off line names the menu item
+
+When the server was off, the menu showed "Local server: off. Turn it on in the Recall menu", which pointed at the menu it was already in without naming the item. The same line also shows in `recall status`. It now says "off. Choose Local server (search page) in the Recall menu, or run `recall server on`", so it names the exact item and works in both places.
+
+## 2026-12-13: Say Claude Code wherever Recall sets up Claude, and suggest a first question
+
+The menu said "Connect to Claude…" and the welcome window said "Connect to Claude", but the command both give is `claude mcp add`, which only Claude Code runs. The menu item, its alert, the welcome row and the `recall status --claude` hint now all say Claude Code. Claude Desktop still works through its own config file, as the README explains; the app does not set it up. After the command is copied, the welcome row suggests a first question, "What have I been working on?", so a person can check right away that the connection works. The privacy box said "Nothing is sent anywhere" just under the Claude row; it now says "Nothing is sent anywhere unless you connect Claude", because once connected, Claude Code or Claude Desktop sends Recall's answers to Claude. The README's privacy line says the same.
+
+## 2026-12-13: The welcome window says what Skip for now does and marks Start recording
+
+On a real Mac, "Skip for now" closed the window with no hint that Recall stays paused. The footnote next to the buttons now says that on the first launch Skip for now leaves Recall paused until Resume recording is chosen in the menu (on later opens, when a permission went missing, Recall is already recording and skipping leaves it so), in place of the old "change it any time" line. "Start recording" uses the prominent button style so it reads as the main choice. It still has no Return shortcut, so pressing Return in the window does not start recording by accident.
+
+## 2026-12-13: Remember each running app's browser kind by process
+
+Every window survey asked `BrowserDetection` for each running app's kind, and each answer read the app's `Info.plist` date so an updated bundle would be inspected again. A screen-only idle profile on the M2 Air put that file read and the Launch Services work under it at about 11% of Recall's busy samples. A running process keeps the code it launched with, so its kind cannot change while it runs. `kind(processID:bundleID:)` now remembers the answer per process and bundle ID, and only a new process reads the bundle again. The front-app checks in `AccessibilityReader` and `ScreenPrivacy` ask by process too, so they share that answer. A process whose bundle cannot be found yet is not remembered, so it is retried on the next survey.

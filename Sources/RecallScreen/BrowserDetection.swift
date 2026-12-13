@@ -30,7 +30,7 @@ public final class BrowserDetection: @unchecked Sendable {
 
     private let lock = NSLock()
     private var engines: [String: BundleEngine] = [:]
-    private var bundleURLs: [String: URL?] = [:]
+    private var processKinds: [String: AppKind] = [:]
     private let inspect: @Sendable (URL) -> BundleEngine
     private let locate: @Sendable (Int32) -> URL?
 
@@ -61,14 +61,11 @@ public final class BrowserDetection: @unchecked Sendable {
     public func kind(processID: Int32, bundleID: String) -> AppKind {
         if Self.isListed(bundleID: bundleID) { return .browser }
         let key = "\(processID)\n\(bundleID)"
-        let url: URL?
-        if let known = lock.withLock({ bundleURLs[key] }) {
-            url = known
-        } else {
-            url = locate(processID)
-            lock.withLock { bundleURLs[key] = url }
-        }
-        return kind(bundleID: bundleID, bundleURL: url)
+        if let known = lock.withLock({ processKinds[key] }) { return known }
+        guard let url = locate(processID) else { return kind(bundleID: bundleID, bundleURL: nil) }
+        let found = kind(bundleID: bundleID, bundleURL: url)
+        lock.withLock { processKinds[key] = found }
+        return found
     }
 
     public func isBrowser(bundleID: String, bundleURL: URL?) -> Bool {
