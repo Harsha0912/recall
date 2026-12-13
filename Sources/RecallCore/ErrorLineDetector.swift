@@ -9,22 +9,21 @@ public enum ErrorLineDetector {
     ]
 
     public static func errors(in text: String, title: String = "") -> [String] {
-        let lines = [title] + text.split(whereSeparator: \.isNewline).map(String.init)
-        var found: [String] = []
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        var found: [String] = isHTTPError(title) ? [shown(title)] : []
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard isError(trimmed) else { continue }
-            let shown = String(withoutHomeFolder(trimmed).prefix(longestLine))
-            if !found.contains(shown) { found.append(shown) }
+            let kept = shown(trimmed)
+            if !found.contains(kept) { found.append(kept) }
         }
         return found
     }
 
     static func isError(_ line: String) -> Bool {
         line.contains(/(?:^|: )(?:[Ff]atal )?[Ee]rror: \S/)
-            || line.contains(/^[\w.]*(?:Error|Exception): \S/)
+            || line.contains(/^(?:Uncaught (?:\(in promise\) )?)?[\w.]*(?:Error|Exception): \S/)
             || line.contains(/^npm (?:ERR!|error)\s/)
-            || isHTTPError(line)
     }
 
     static func isHTTPError(_ line: String) -> Bool {
@@ -32,7 +31,7 @@ public enum ErrorLineDetector {
         return httpReasons.contains { match.1.hasPrefix($0) }
     }
 
-    static func withoutHomeFolder(_ line: String) -> String {
-        line.replacing(/\/Users\/[^\/\s]+/, with: "~")
+    static func shown(_ line: String) -> String {
+        String(line.replacing(/\/Users\/[^\/\s]+/, with: "~").prefix(longestLine))
     }
 }

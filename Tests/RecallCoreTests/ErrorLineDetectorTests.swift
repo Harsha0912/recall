@@ -49,10 +49,20 @@ import Testing
     )
 }
 
+@Test func findsBrowserConsoleErrors() {
+    let console = """
+        Uncaught TypeError: Cannot read properties of undefined (reading 'map')
+        Uncaught (in promise) Error: Request failed with status code 401
+        """
+
+    #expect(ErrorLineDetector.errors(in: console).count == 2)
+}
+
 @Test func findsHTTPErrorsInPageTitles() {
     #expect(ErrorLineDetector.errors(in: "", title: "404 Not Found") == ["404 Not Found"])
     #expect(ErrorLineDetector.errors(in: "", title: "502 Bad Gateway · nginx").count == 1)
     #expect(ErrorLineDetector.errors(in: "", title: "Room 404 is down the hall").isEmpty)
+    #expect(ErrorLineDetector.errors(in: "404 Not Found: the page does not exist").isEmpty)
 }
 
 @Test func ignoresOrdinaryTextAboutErrors() {
