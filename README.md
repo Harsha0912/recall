@@ -630,18 +630,29 @@ Measured on the M2 Air. CPU is a 3-minute `sample` per row on build 60dd935, as 
 
 ### Compared with Screenpipe
 
-Recall's CPU and disk numbers are from the M2 Air above. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
+Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, with the build named where we have it. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
 
 | | Recall | Screenpipe |
 | --- | --- | --- |
 | Answer "what have I been working on?" | 1 MCP call and 579 tokens on a scripted test day (build 60dd935) | Search tools over the raw capture history |
-| Screen text, search index and vectors per 8-hour workday | At least 3.6 MB, scaled from a 40-minute run on 2aa0653 (vectors were undercounted while the index waited for battery) | Not published |
-| CPU | 6.4% of one core idle (room not silent), 4.6% capturing | About 5 to 20% while capturing |
+| 20-question benchmark of everyday questions | 18 of 20 right on 60dd935, one of them borderline. Both misses passed on a re-run (e83ec2d) after a fix and a test setup correction | Not published |
+| Disk per 8-hour workday | About 110 MB with text, vectors, video and audio, projected from about 7 recorded hours on one test-heavy day. Text and vectors were about 1.2 MB an hour of that | Not published |
+| CPU while idle | About 1.3% of one core after PR 300 (4ec0299, down from about 2.3%). Still being cut toward 1%, and a run with the microphone on is pending | About 5 to 20% while capturing |
+| Memory while idle | 27 to 45 MB, no growth; up to 295 MB right after speech (e83ec2d) | About 0.5 to 3 GB for capture |
 | Telemetry | None. Your history never leaves the Mac | PostHog and Sentry on by default, can be turned off |
 | Encryption at rest | Always: SQLCipher database and encrypted media files, keys in the Keychain | Optional |
 | Password prompts and password managers | Never recorded: the macOS password prompt and 23 password-manager and 2FA bundle IDs (about 15 apps) are left out of text and video | Password filters and a PII model |
 | Platforms | macOS only | macOS, Windows and Linux |
 | License | MIT, free | Source-available commercial license, free and paid plans |
+
+Screenpipe does more in some places: it runs on Windows and Linux, and it has a plugin system. Recall is built to give Claude a small, useful summary instead of the raw history:
+
+- **Copy context.** Control-Option-Command-K copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
+- **Call receipt.** `recall status --claude` and the menu show how many times Claude asked today and about how many tokens Recall sent back.
+- **Research topics.** The context note lists up to 3 topics you searched for in the last 3 days.
+- **Error lines.** `get_recent_errors` gives Claude the compiler errors, exceptions and error pages you just saw, one line each.
+- **Project-scoped search.** Claude Code can limit `search` and `get_recent_activity` to windows about its own project folder.
+- **Time away.** Time away from the Mac is not counted as time spent on a window.
 
 ## Sleep, lock and login
 
