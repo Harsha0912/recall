@@ -52,7 +52,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(!titles.contains("Resume recording"))
     #expect(!titles.contains("Retry"))
     let pause = buttons(entries).first { $0.action == .control(.pause) }
-    #expect(pause?.shortcut?.symbols == "⌃⌥⌘R")
+    #expect(pause?.shortcut == nil)
+    #expect(timed.map(\.shortcut?.symbols) == [nil, "⌃⌥⌘R"])
     let deletes = buttons(submenu("Delete recent", in: entries) ?? [])
     #expect(
         deletes.map(\.title) == [

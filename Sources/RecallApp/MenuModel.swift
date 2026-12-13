@@ -4,6 +4,7 @@ import RecallKit
 enum MenuModel {
     static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
     static let pauseChoices = [(15, "15 minutes"), (60, "1 hour")]
+    static let hotKeyPauseMinutes = 60
 
     static func entries(for state: MenuState) -> [MenuEntry] {
         var entries = header(state)
@@ -109,15 +110,17 @@ enum MenuModel {
         } else {
             entries.append(
                 .button(
-                    MenuButton(
-                        title: "Pause recording",
-                        action: .control(.pause),
-                        shortcut: state.pauseHotKey
-                    )
+                    MenuButton(title: "Pause recording", action: .control(.pause))
                 )
             )
             let timed = pauseChoices.map { minutes, title in
-                button(title, .control(.pauseFor(minutes: minutes)))
+                MenuEntry.button(
+                    MenuButton(
+                        title: title,
+                        action: .control(.pauseFor(minutes: minutes)),
+                        shortcut: minutes == hotKeyPauseMinutes ? state.pauseHotKey : nil
+                    )
+                )
             }
             entries.append(.submenu("Pause for", timed))
         }
