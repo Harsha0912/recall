@@ -4,7 +4,7 @@ import RecallStorage
 
 public struct RecordEntry: Codable, Equatable, Sendable {
     public static let maxTextLength = 2_000
-    public static let pageTextBudget = 32_000
+    public static let pageTextBudget = 4_000
 
     static func pageCount(of all: [RecordEntry], limit: Int) -> Int {
         var used = 0
