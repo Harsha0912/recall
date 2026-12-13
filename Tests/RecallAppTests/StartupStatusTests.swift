@@ -31,6 +31,7 @@ import Testing
     #expect(initial.message == "Setup pending")
     #expect(!initial.accessibilityTrusted)
     #expect(initial.lastCaptureAt == nil)
+    #expect(initial.sources == nil)
 
     for beat in 1...5 {
         let due = start.addingTimeInterval(Double(beat) * AppStatus.heartbeat)
@@ -96,4 +97,34 @@ import Testing
     #expect(status.state == .recording)
     #expect(status.lastCaptureAt == later)
     #expect(status.isStale(now: stale, isRunning: { _ in true }))
+}
+
+@MainActor
+@Test func verificationMicOmissionIsVisibleAtPausedStartup() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let writer = AppStatusWriter(
+        dataDirectory: folder,
+        logger: Logger(),
+        omitsMicrophone: true,
+        readPermissions: {
+            PermissionReport(
+                accessibility: .granted,
+                screenRecording: .granted,
+                microphone: .granted
+            )
+        },
+        readLoginItem: { .disabled }
+    )
+    var state = MenuState()
+    state.control.paused = true
+    writer.write(state)
+    let status = try #require(try AppStatusFile.read(in: folder))
+    #expect(status.state == .paused)
+    #expect(status.microphone == .granted)
+    let evidence = "Verification only: microphone omitted, system audio requires Call mode"
+    #expect(status.sources == [evidence])
+    state.sourceLines = ["Screen paused"]
+    writer.write(state)
+    #expect(try AppStatusFile.read(in: folder)?.sources == ["Screen paused", evidence])
 }

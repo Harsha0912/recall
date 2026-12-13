@@ -1,7 +1,7 @@
 import AppKit
 import RecallKit
 
-guard VerificationLaunch.allowed() else { exit(EXIT_FAILURE) }
+guard VerificationLaunch.current != nil else { exit(EXIT_FAILURE) }
 
 let app = NSApplication.shared
 let appDelegate = AppDelegate()
