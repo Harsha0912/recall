@@ -119,6 +119,16 @@ def shell_spans(t):
                     continue
                 i += 1
                 continue
+            if t.startswith("((", i) or t.startswith("$((", i):
+                depth = 0
+                j = i + (c == "$")
+                while j < n:
+                    depth += {"(": 1, ")": -1}.get(t[j], 0)
+                    j += 1
+                    if depth == 0:
+                        break
+                i = j
+                continue
             if c == "<":
                 m = HEREDOC.match(t, i)
                 if m:
@@ -193,24 +203,32 @@ def hash_line_spans(t, allow_inline=True):
     spans = []
     pos = 0
     block_indent = None
+    block_is_shell = False
     for line in t.splitlines(keepends=True):
         body = line.rstrip("\n")
         stripped = body.lstrip(" ")
         indent = len(body) - len(stripped)
         if block_indent is not None:
             if stripped == "" or indent > block_indent:
-                for a, b in shell_spans(body):
-                    spans.append((pos + a, pos + b))
+                if block_is_shell:
+                    for a, b in shell_spans(body):
+                        spans.append((pos + a, pos + b))
                 pos += len(line)
                 continue
             block_indent = None
         quote = None
+        skip = False
         for k, ch in enumerate(body):
+            if skip:
+                skip = False
+                continue
             if quote:
-                if ch == quote:
+                if ch == quote == "'" and body[k + 1 : k + 2] == "'":
+                    skip = True
+                elif ch == quote:
                     quote = None
                 continue
-            if ch in "'\"" and allow_inline:
+            if ch in "'\"" and allow_inline and (k == 0 or body[k - 1] in " \t[{,=("):
                 quote = ch
                 continue
             if ch == "#" and (k == 0 or (allow_inline and body[k - 1] in " \t")):
@@ -221,6 +239,7 @@ def hash_line_spans(t, allow_inline=True):
             if pos <= a < pos + len(body):
                 code = body[: a - pos]
         if allow_inline and re.search(r":\s*[|>][-+]?\s*$", code):
+            block_is_shell = re.match(r"\s*(- )?run:", code) is not None
             block_indent = len(code) - len(code.lstrip(" "))
             if code.lstrip(" ").startswith("- "):
                 block_indent += 2
@@ -448,6 +467,9 @@ MUST_FAIL = [
     ("a.yml", "# note\nname: CI\n"),
     ("a.yml", "on:\n  push: [main] # trailing\n"),
     ("a.yml", "steps:\n  - run: |\n      echo hi\n      # inside a run block\n"),
+    ("a.yml", "name: Don't build # note\n"),
+    ("a.yml", "name: 'Don''t' # note\n"),
+    ("a.sh", "x=$(( 1 << n ))\n# note\nn\n"),
     ("a.js", "const a = 1; // note\n"),
     ("a.js", "/* note */ const a = 1;\n"),
     ("a.css", "/* note */\nbody { color: red; }\n"),
@@ -475,6 +497,10 @@ MUST_PASS = [
     ("a.py", "#!/usr/bin/env python3\nx = '# not'\ny = \"a#b\"\n"),
     ("a.yml", 'name: "a # b"\nurl: http://x#y\ngroup: ci-${{ github.ref }}\n'),
     ("a.yml", "steps:\n  - run: |\n      echo \"$#\"\n"),
+    ("a.yml", "body:\n  - type: markdown\n    value: |\n      # Heading\n"),
+    ("a.yml", "x: [a, 'b # c']\ny: it's\n"),
+    ("a.yml", "name: 'Don''t # x'\nrun-name: ${{ format('a # {0}', x) }}\n"),
+    ("a.toml", "name=\"a # b\"\nother='a # b'\n"),
     ("a.js", 'const u = "http://x//y"; const t = `${a}//${b}`; const r = /\\/\\//g;\n'),
     ("a.css", 'a { color: #fff; background: url("http://x/y"); }\n'),
     ("a.html", '<a href="http://x/#top">x</a>\n'),

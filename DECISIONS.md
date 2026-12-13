@@ -2504,3 +2504,9 @@ Costs:
 ## 2026-12-13: Clips left for the next launch are not counted as pending
 
 `recall status` counted every audio segment with no transcript row as pending (issue #66). A clip whose live chunk had sound but no words is left with no row on purpose, so that a later launch tries it once more, and the worker adds it to its skipped set so it is not tried again in the same session. A clip whose audio could not be read or that a pause dropped is skipped the same way. Nothing in the running app would ever take these clips, so the count stayed up until the app restarted. The status line now leaves out the clips this session has skipped and names them separately as "to try again at the next launch", so "clips pending" reaches zero when the queue drains. Which clips are done in the database is unchanged.
+
+## 2026-12-13: Comment check parsing rules for YAML quotes, shell arithmetic and block scalars
+
+- In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
+- In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
+- A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
