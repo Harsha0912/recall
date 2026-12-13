@@ -9,6 +9,7 @@ struct MomentDetail: View {
     let context: CaptureContext
     let canAccess: @MainActor () -> Bool
     let onBack: () -> Void
+    var offloaded: OffloadedMedia?
 
     @State private var model = MomentDetailModel()
     @State private var scrubIndex: Int?
@@ -62,6 +63,7 @@ struct MomentDetail: View {
             await model.load(
                 item: item,
                 context: context,
+                offloaded: offloaded,
                 canAccess: canAccess
             )
         }

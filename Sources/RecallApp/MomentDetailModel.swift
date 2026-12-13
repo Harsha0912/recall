@@ -33,6 +33,7 @@ final class MomentDetailModel {
     private var loadID = UUID()
     private var imageID = UUID()
     private var reader = MomentMovieReader()
+    private var offloaded: OffloadedMedia?
     private var playbackTask: Task<Void, Never>?
 
     var canShowDetails: Bool {
@@ -47,6 +48,7 @@ final class MomentDetailModel {
     func load(
         item: SearchItem,
         context: CaptureContext,
+        offloaded: OffloadedMedia? = nil,
         canAccess: @escaping @MainActor () -> Bool = { true },
         now: Date = Date(),
         wait: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -54,6 +56,7 @@ final class MomentDetailModel {
         guard !Task.isCancelled, canAccess() else { return }
         stop()
         self.canAccess = canAccess
+        self.offloaded = offloaded
         let token = UUID()
         loadID = token
         defer {
@@ -125,7 +128,12 @@ final class MomentDetailModel {
         do {
             try await Task.sleep(for: .milliseconds(65))
             guard token == imageID, canAccess() else { return }
-            let decoded = try await reader.image(frame: frame, momentID: momentID, context: context)
+            let decoded = try await reader.image(
+                frame: frame,
+                momentID: momentID,
+                context: context,
+                offloaded: offloaded
+            )
             guard !Task.isCancelled, token == imageID, canAccess() else { return }
             image = NSImage(cgImage: decoded, size: .zero)
             frameLoading = false
@@ -137,6 +145,7 @@ final class MomentDetailModel {
     }
 
     private func loadAudio(record: TranscriptRecord, context: CaptureContext, token: UUID) async {
+        let offloaded = self.offloaded
         do {
             let (range, data) = try await Task.detached(priority: .userInitiated) {
                 guard let id = record.audioSegmentID,
@@ -147,6 +156,9 @@ final class MomentDetailModel {
                         duration: segment.endedAt.timeIntervalSince(segment.startedAt)
                     )
                 else { throw CocoaError(.fileReadCorruptFile) }
+                try await offloaded?.ensure(segment.file) {
+                    try context.database.audioSegments.segment(id: id) == segment
+                }
                 return (range, try context.mediaFiles.store().read(segment.file))
             }.value
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
@@ -218,6 +230,7 @@ final class MomentDetailModel {
         loadID = UUID()
         imageID = UUID()
         reader = MomentMovieReader()
+        offloaded = nil
         playbackTask?.cancel()
         playbackTask = nil
         player?.stop()
