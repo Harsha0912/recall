@@ -20,7 +20,26 @@ public enum SinceParser {
             return calendar.date(byAdding: .day, value: -1, to: today)
         default:
             return relativeDate(from: input, now: now) ?? calendarDate(from: input, calendar)
+                ?? clockTime(from: input, now: now, calendar)
         }
+    }
+
+    private static func clockTime(
+        from input: String,
+        now: Date,
+        _ calendar: Calendar
+    ) -> Date? {
+        guard let time = numbers(in: Substring(input), separator: ":", widths: [1, 2], [2, 2]),
+            time[0] < 24, time[1] < 60
+        else {
+            return nil
+        }
+        return calendar.nextDate(
+            after: now.addingTimeInterval(1),
+            matching: DateComponents(hour: time[0], minute: time[1], second: 0),
+            matchingPolicy: .nextTime,
+            direction: .backward
+        )
     }
 
     private static func relativeDate(from input: String, now: Date) -> Date? {

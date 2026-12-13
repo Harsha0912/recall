@@ -253,7 +253,11 @@ struct MCPTools: Sendable {
     }
 
     private static func time(_ description: String) -> JSONValue {
-        text(description + " ISO 8601, a date like 2026-11-28, today, or 30m, 2h, 3d ago.")
+        text(
+            description
+                + " ISO 8601, a date like 2026-11-28, today, 30m, 2h, 3d ago, or a clock time "
+                + "like 14:05 (the latest one, in the user's time zone)."
+        )
     }
 
     private static func count(_ description: String) -> JSONValue {

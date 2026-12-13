@@ -221,7 +221,7 @@ recall status --tables                                       # table sizes, sear
 
 - `--mode` is `hybrid`, `keyword` or `meaning`. Hybrid is the default once the meaning model is downloaded. Before that, search runs keyword only and prints one line saying why. `--mode meaning` without a model is an error. In keyword mode every word must match.
 - `--kind` is `screen`, `audio` or `all`. `--app` only applies to screen text and `--speaker` only to audio, so either one alone leaves the other kind out. With both, screen text is searched by app and audio by speaker, and the results are merged.
-- `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday` or a date like `2026-11-28`. An impossible date such as `2026-02-31` is an error.
+- `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday`, a date like `2026-11-28`, or a clock time like `14:05` (the latest one that has passed). An impossible date such as `2026-02-31` is an error.
 - Each result shows its kind, its time, and the app, window and URL (screen) or the speaker (audio). Search shows how many similar screen matches it grouped under each result. In JSON, the `similar` field gives this count.
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
@@ -504,7 +504,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 
 Search on the server is the same search as `recall search`. `mode` defaults to `hybrid` and runs as keyword, with a note in the answer, until the meaning model is on disk. Until then `mode=meaning` is an error that names the modes you can use. The server never downloads a model; the app's indexer or `recall index run` does.
 
-Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`, `2h`, `3d` ago. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, or by its budget of about 6 KB of entries a page, timestamps and labels included, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
+Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, `30m`, `2h`, `3d` ago, or a clock time like `14:05`, which means the latest 14:05 that has passed, in your time zone, so the start and end times of today's sessions in `get_current_context` work as they are. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, or by its budget of about 6 KB of entries a page, timestamps and labels included, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
 
 Requests from web pages are refused, except from the search page this server serves itself, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
 
