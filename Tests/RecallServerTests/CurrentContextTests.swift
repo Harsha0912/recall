@@ -329,7 +329,8 @@ private func header(_ minutes: Int) -> String {
     )
     #expect(
         warning(stale: true, now: at(33, 0))
-            == "Note: Recall.app is not running, so nothing after Fri Nov 28 09:40 was recorded."
+            == "Note: Recall.app is not running, so nothing after Fri Nov 28 09:40 "
+            + "was recorded."
     )
     status.state = .paused
     status.pausedUntil = at(10, 15)
