@@ -79,9 +79,12 @@ extension RecallQueries {
             try searches(from: readingStart, to: since, limit: Self.readingSearchLimit)
                 .map { $0.query.lowercased() }
         )
-        var sessions = SessionSplitter.split(
-            try database.moments.moments(from: sessionStart, to: until, withText: false)
+        let recent = try database.moments.moments(
+            from: sessionStart,
+            to: until,
+            withText: false
         )
+        var sessions = SessionSplitter.split(recent)
         var lastActiveDay: Date?
         if sessions.isEmpty {
             (sessions, lastActiveDay) = try lastActiveDaySessions(before: sessionStart)
@@ -98,6 +101,7 @@ extension RecallQueries {
                 now: until,
                 limit: Self.readingLimit
             ),
+            handles: Handles.find(in: recent),
             timeZone: .current
         )
     }
@@ -127,11 +131,13 @@ extension RecallQueries {
         sessions: [WorkSession] = [],
         lastActiveDay: Date? = nil,
         reading: [ReadingCluster] = [],
+        handles: [Handle] = [],
         timeZone: TimeZone
     ) -> String {
         let clock = DayRecap.clockFormatter(timeZone)
         let sessionNote =
             sessionLines(sessions, lastActiveDay: lastActiveDay, clock: clock, timeZone: timeZone)
+            + handleLines(handles, clock: clock)
             + readingLines(reading, timeZone: timeZone)
         let pages = visits.filter { visit in
             !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
@@ -190,6 +196,14 @@ extension RecallQueries {
             } ?? "in the last \(sessionHours) hours"
         let header = "Work sessions \(span), newest first, times in \(timeZone.identifier):"
         return [header] + lines
+    }
+
+    static func handleLines(_ handles: [Handle], clock: DateFormatter) -> [String] {
+        guard !handles.isEmpty else { return [] }
+        let names = handles.map { handle in
+            "\(shortLabel(handle.name)) (\(clock.string(from: handle.lastSeen)))"
+        }
+        return ["Open in the last \(sessionHours) hours: " + names.joined(separator: ", ")]
     }
 
     static func readingLines(_ clusters: [ReadingCluster], timeZone: TimeZone) -> [String] {
