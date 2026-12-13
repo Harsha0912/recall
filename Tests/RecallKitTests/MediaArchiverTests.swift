@@ -83,8 +83,10 @@ private struct ArchiveFixture {
     let old = try fixture.write("already up")
     let new = try fixture.write("12345")
     let md5 = try DriveClient.md5(of: try fixture.media.url(for: new))
+    let oldMD5 = try DriveClient.md5(of: try fixture.media.url(for: old))
+    let listed = #"{"id":"a","name":"\#(old)","size":"10","md5Checksum":"\#(oldMD5)"}"#
     let drive = ScriptedDrive([
-        (200, nil, #"{"files":[{"id":"a","name":"\#(old)"}]}"#),
+        (200, nil, #"{"files":[\#(listed)]}"#),
         (200, "https://www.googleapis.com/upload/drive/v3/files?upload_id=1", ""),
         (200, nil, #"{"id":"b","name":"\#(new)","size":"5","md5Checksum":"\#(md5)"}"#),
     ])
@@ -93,6 +95,18 @@ private struct ArchiveFixture {
 
     #expect(report == ArchiveReport(uploaded: [new], alreadyThere: [old], errors: []))
     #expect(drive.calls == ["GET", "POST", "PUT"])
+}
+
+@Test func aCopyOnDriveThatDoesNotMatchIsNotTrusted() async throws {
+    let fixture = ArchiveFixture()
+    let file = try fixture.write("on this mac")
+    let listed = #"{"id":"a","name":"\#(file)","size":"11","md5Checksum":"0"}"#
+    let drive = ScriptedDrive([(200, nil, #"{"files":[\#(listed)]}"#)])
+
+    let report = await fixture.archiver(drive).archive([file])
+
+    #expect(report.alreadyThere.isEmpty)
+    #expect(report.errors == ["\(file): the copy on Google Drive does not match"])
 }
 
 @Test func archivingStopsWhenDriveNeedsSignInAgain() async throws {
@@ -214,7 +228,7 @@ private struct ArchivingRetentionFixture {
     }
 }
 
-@Test func oldMediaIsDeletedOnlyAfterItIsOnDrive() async throws {
+@Test func oldMediaLeavesThisMacOnlyOnceItIsOnDriveAndStaysListed() async throws {
     let fixture = try ArchivingRetentionFixture()
     let url = try fixture.media.url(for: fixture.file)
     let size = try Data(contentsOf: url).count
@@ -225,21 +239,26 @@ private struct ArchivingRetentionFixture {
         (200, nil, #"{"id":"b","name":"x","size":"\#(size)","md5Checksum":"\#(md5)"}"#),
     ])
 
-    let result = try await fixture.archiver(drive).runRetention(fixture.job, now: fixture.now)
+    let result = try await fixture.archiver(drive).offload(fixture.job, now: fixture.now)
 
     #expect(result.archive.uploaded == [fixture.file])
-    #expect(result.retention?.videoSegments.count == 1)
+    #expect(result.archive.offloaded == [fixture.file])
+    #expect(result.retention.videoSegments.isEmpty)
     #expect(!fixture.fileExists)
+    #expect(try fixture.database.video.segments(from: .distantPast, to: fixture.now).count == 1)
+
+    let again = try await fixture.archiver(ScriptedDrive([])).offload(fixture.job, now: fixture.now)
+    #expect(again.archive == ArchiveReport())
 }
 
 @Test func oldMediaStaysWhenDriveCannotTakeIt() async throws {
     let fixture = try ArchivingRetentionFixture()
     let drive = ScriptedDrive([(500, nil, "")])
 
-    let result = try await fixture.archiver(drive).runRetention(fixture.job, now: fixture.now)
+    let result = try await fixture.archiver(drive).offload(fixture.job, now: fixture.now)
 
     #expect(!result.archive.errors.isEmpty)
-    #expect(result.retention == nil)
+    #expect(result.archive.offloaded.isEmpty)
     #expect(fixture.fileExists)
     #expect(try fixture.database.video.segments(from: .distantPast, to: fixture.now).count == 1)
 }
