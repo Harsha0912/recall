@@ -281,7 +281,7 @@ recall audio record --seconds 10 --stream mic        # mic, system or both
 recall audio export 3 --out clip.m4a                 # the id comes from the record output
 ```
 
-`record` prints one line per saved clip. It keeps only chunks with sound in them; add `--keep-silence` to test a microphone in a quiet room. The exported file is not encrypted, so delete it when you are done. Both commands take `--data-dir`, and `--keychain-service <name>` keeps the keys of a throwaway test apart from your real ones. Run them from the `recall` inside Recall.app or from a terminal that has the Microphone permission.
+`record` prints one line per saved clip. It keeps only chunks with sound in them; add `--keep-silence` to test a microphone in a quiet room. The exported file is not encrypted, so delete it when you are done. Both commands take `--data-dir`. To keep a throwaway test's keys apart from your real ones, set `RECALL_KEYCHAIN_SERVICE` (see [Testing safely](#testing-safely)). Run them from the `recall` inside Recall.app or from a terminal that has the Microphone permission.
 
 To run the real speech model locally: `RECALL_LIVE_ASR=1 swift test --filter "LiveTranscription|LiveDiarizerMemory"`.
 
@@ -404,6 +404,21 @@ If the database or the media files exist but their key is gone, Recall stops wit
 Recall removes leftover files on its own: media files no recording points at (for example when deleting a file failed), half-written files from a crash, and decrypted playback copies in the temp folder. It does this at launch and with each retention run, and it never touches a file changed in the last 15 minutes.
 
 ARCHITECTURE.md shows the order in which the privacy steps run.
+
+## Testing safely
+
+These environment variables keep a test run away from your real history, keys and models. The app and every `recall` command read them.
+
+- `RECALL_DATA_DIR`: the data folder, instead of `~/Library/Application Support/Recall`. `--data-dir` overrides it for one command.
+- `RECALL_KEYCHAIN_SERVICE`: the Keychain service that holds the keys, instead of `io.github.harsha0912.recall`. Set it whenever you set `RECALL_DATA_DIR`, or the test makes and reads keys in your real Keychain items.
+- `RECALL_MODELS_DIR`: the meaning search models folder, instead of `~/Library/Application Support/Recall/models`.
+- `RECALL_VIDEO_SEGMENT_SECONDS`: the length of each visual record segment, 10 to 300 seconds instead of 300, so a test saves a segment sooner.
+
+```sh
+RECALL_DATA_DIR=$(mktemp -d) RECALL_KEYCHAIN_SERVICE=io.github.harsha0912.recall.dev swift run RecallApp
+```
+
+Afterwards, delete the throwaway Keychain items in Keychain Access: search for the service name you used.
 
 ## Server and MCP
 

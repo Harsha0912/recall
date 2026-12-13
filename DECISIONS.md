@@ -2510,3 +2510,7 @@ Costs:
 - In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
 - In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
 - A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
+
+## 2026-12-13: The audio commands no longer take --keychain-service
+
+`recall audio record` and `recall audio export` had a `--keychain-service` option that no other command had, while `RECALL_KEYCHAIN_SERVICE` already changed the service in every Recall program. Someone could test the audio commands with the flag and then run `recall search` or `recall status` without it, which reads the real keys. The flag is gone, so the environment variable is the one way to use throwaway keys, and the README lists it with the other testing variables under "Testing safely". This replaces "The audio commands take --keychain-service" above.
