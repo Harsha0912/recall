@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 
 struct MCPTools: Sendable {
     let queries: RecallQueries?
