@@ -9,11 +9,12 @@ import Testing
     #expect(DisplayStream.frameInterval(maxFramesPerSecond: 0.1, resting: true) == 10)
 }
 
-@Test func anUntouchedMacSurveysOnlyForHeldFramesOrEveryEightSeconds() {
+@Test func anUntouchedMacSurveysOnlyForHeldFramesOrOnceAMinute() {
     let due = ScreenCaptureFrameSource.surveyDue(resting:heldFrames:sinceLast:)
 
     #expect(due(false, 0, .seconds(2)))
     #expect(!due(true, 0, .seconds(2)))
     #expect(due(true, 1, .seconds(2)))
-    #expect(due(true, 0, .seconds(8)))
+    #expect(!due(true, 0, .seconds(8)))
+    #expect(due(true, 0, .seconds(60)))
 }
