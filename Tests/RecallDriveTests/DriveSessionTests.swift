@@ -59,6 +59,14 @@ private struct BoxTransport: DriveTransport {
     {
         box.answer(request)
     }
+
+    func download(for request: URLRequest) async throws -> (URL, URLResponse) {
+        let (body, response) = box.answer(request)
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-download-\(UUID().uuidString)")
+        try body.write(to: file)
+        return (file, response)
+    }
 }
 
 private let client = GoogleClient(id: "id", secret: "secret")

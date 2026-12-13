@@ -32,6 +32,14 @@ private final class FakeDrive: DriveTransport, @unchecked Sendable {
         answer(request, file: file)
     }
 
+    func download(for request: URLRequest) async throws -> (URL, URLResponse) {
+        let (body, response) = answer(request, file: nil)
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-download-\(UUID().uuidString)")
+        try body.write(to: file)
+        return (file, response)
+    }
+
     private func answer(_ request: URLRequest, file: URL?) -> (Data, URLResponse) {
         lock.withLock {
             requests.append(request)
@@ -149,4 +157,62 @@ func driveRefusalsBecomeClearErrors(status: Int, body: String, expected: DriveEr
     try await client(drive).delete(id: "gone")
 
     #expect(drive.recorded.map(\.httpMethod) == ["DELETE"])
+}
+
+private func downloadFolder() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-download-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+private func contents(of folder: URL) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+}
+
+@Test func aDownloadIsCheckedAndThenMovedIntoPlace() async throws {
+    let source = try temporaryFile("encrypted bytes")
+    defer { try? FileManager.default.removeItem(at: source) }
+    let md5 = try DriveClient.md5(of: source)
+    let folder = try downloadFolder()
+    let destination = folder.appendingPathComponent("a.mov.enc")
+    let drive = FakeDrive([.init(status: 200, body: "encrypted bytes")])
+    let file = DriveFile(id: "f1", name: "a.mov.enc", size: 15, md5Checksum: md5)
+
+    try await client(drive).download(file, to: destination)
+
+    #expect(try Data(contentsOf: destination) == Data("encrypted bytes".utf8))
+    #expect(try contents(of: folder) == ["a.mov.enc"])
+    #expect(drive.recorded.first?.url?.path == "/drive/v3/files/f1")
+    #expect(drive.recorded.first?.url?.query == "alt=media")
+    #expect(drive.recorded.first?.value(forHTTPHeaderField: "Authorization") == "Bearer token-1")
+}
+
+@Test func aDownloadThatDoesNotMatchLeavesNothingBehind() async throws {
+    let folder = try downloadFolder()
+    let destination = folder.appendingPathComponent("a.mov.enc")
+    let drive = FakeDrive([.init(status: 200, body: "encrypted bytes")])
+    let file = DriveFile(id: "f1", name: "a.mov.enc", size: 15, md5Checksum: "0000")
+
+    await #expect(throws: DriveError.downloadMismatch(name: "a.mov.enc")) {
+        try await client(drive).download(file, to: destination)
+    }
+    #expect(try contents(of: folder).isEmpty)
+}
+
+@Test func aDownloadNeverReplacesAFileThatIsThere() async throws {
+    let source = try temporaryFile("encrypted bytes")
+    defer { try? FileManager.default.removeItem(at: source) }
+    let md5 = try DriveClient.md5(of: source)
+    let folder = try downloadFolder()
+    let destination = folder.appendingPathComponent("a.mov.enc")
+    try Data("kept".utf8).write(to: destination)
+    let drive = FakeDrive([.init(status: 200, body: "encrypted bytes")])
+    let file = DriveFile(id: "f1", name: "a.mov.enc", size: 15, md5Checksum: md5)
+
+    await #expect(throws: (any Error).self) {
+        try await client(drive).download(file, to: destination)
+    }
+    #expect(try Data(contentsOf: destination) == Data("kept".utf8))
+    #expect(try contents(of: folder) == ["a.mov.enc"])
 }
