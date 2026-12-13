@@ -113,6 +113,58 @@ private func startedRig(
     #expect(callPieces(in: chunks) == 25)
 }
 
+@Test func consecutiveSilentSurveysChargeTheCurrentReasonWithoutRefiltering() async throws {
+    let clock = LedgerClock()
+    let ledger = AudioHoldLedger(now: { clock.now }, write: { _ in })
+    let watch = FakeOutputWatch([helper(on: true)])
+    let rig = try SystemAudioRig(silence: guarded(), outputWatch: watch, ledger: ledger)
+    try await rig.recorder.start()
+    await rig.recorder.apply(RecordingState(callMode: true))
+
+    rig.source.play([call.processID: callLevel], seconds: 1, from: rig.at(0))
+    clock.advance(.seconds(1))
+    rig.survey.set(AudioSilence(bundleIDs: [], everything: true))
+    await rig.survey(at: 1)
+    rig.source.play([call.processID: callLevel], seconds: 2, from: rig.at(1))
+    clock.advance(.seconds(2))
+    #expect(ledger.silencedSeconds == [.surveyLoud: 1, .silenced: 2])
+
+    watch.set([], notify: false)
+    rig.survey.set(guarded())
+    await rig.survey(at: 3)
+    #expect(rig.input.statusNote()?.contains("has not been seen") == true)
+    rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(3))
+    clock.advance(.seconds(3))
+    #expect(ledger.silencedSeconds == [.surveyLoud: 1, .silenced: 5])
+    #expect(abs((ledger.snapshot.drops[.surveyLoud] ?? 0) - 1) < 0.001)
+    #expect(abs((ledger.snapshot.drops[.silenced] ?? 0) - 5) < 0.001)
+    #expect(ledger.snapshot.released == 0)
+    #expect(rig.source.filters == [.hearingNothing])
+
+    rig.survey.set(AudioSilence(bundleIDs: []))
+    await rig.survey(at: 6)
+    rig.source.play([call.processID: callLevel], seconds: 2, from: rig.at(7))
+    clock.advance(.seconds(3))
+    await rig.survey(at: 9)
+    #expect(ledger.silencedSeconds == [.surveyLoud: 1, .silenced: 5])
+    #expect(rig.source.filters == [.hearingNothing, .leavingOut([])])
+    let chunks = await rig.finish()
+    #expect(callPieces(in: chunks) == 20)
+}
+
+@Test func aPlaybackSurveyCanReplaceAnAllAppHoldWithoutRefiltering() async throws {
+    let rig = try await startedRig(
+        silence: AudioSilence(bundleIDs: [], everything: true),
+        watch: FakeOutputWatch([helper(on: true)])
+    )
+    rig.survey.set(guarded())
+    await rig.survey(at: 1)
+    rig.source.play([call.processID: callLevel], seconds: 1, from: rig.at(1))
+    #expect(rig.input.ledger.snapshot.drops.keys.sorted() == [.surveyLoud])
+    #expect(rig.source.filters == [.hearingNothing])
+    #expect(await rig.finish().isEmpty)
+}
+
 @Test func aBrowserThatCannotBeMappedSilencesEverythingAsBefore() async throws {
     let rig = try await startedRig(watch: FakeOutputWatch([helper(on: false)], canWatch: false))
 
