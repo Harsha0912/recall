@@ -289,7 +289,7 @@ func savedText(_ outcome: CaptureOutcome) -> String? {
 @Test func forgettingTheLastSavedAlsoForgetsTheLastRead() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")
-    let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
     let provider = FakeSnapshotProvider([])
     let pipeline = CapturePipeline(provider: provider, store: store, exclusions: .defaults)
 
