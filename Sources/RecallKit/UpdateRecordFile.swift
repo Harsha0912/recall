@@ -3,14 +3,14 @@ import Darwin
 import Foundation
 
 struct UpdateRecordFile<Record: Codable & Identifiable> where Record.ID == UUID {
-    enum Kind: String { case updates, cadence }
+    enum Kind: String { case updates, cadence, activation }
     private typealias Failure = UpdateJournal.Failure
     let directory: URL
     let key: SymmetricKey
     let purpose: Data
     let kind: Kind
     let limit: Int
-    private var noLinks: Int32 { kind == .cadence ? O_NOFOLLOW_ANY : O_NOFOLLOW }
+    private var noLinks: Int32 { kind == .updates ? O_NOFOLLOW : O_NOFOLLOW_ANY }
     private var name: String { kind.rawValue + ".sealed" }
     private var lockName: String { kind.rawValue + ".lock" }
 

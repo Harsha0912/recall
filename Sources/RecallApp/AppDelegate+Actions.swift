@@ -38,6 +38,8 @@ extension AppDelegate {
             signInToGoogleDriveAgain()
         case .connectClaude:
             showClaudeSetup()
+        case .updateNow(let id):
+            checkForUpdate(manual: id)
         case .retry:
             controller.update { $0.openFailure = nil }
             start()

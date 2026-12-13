@@ -62,6 +62,7 @@ extension AppDelegate {
         finishPendingPurge()
         readTodayIfDue()
         noteTimeAway()
+        checkForUpdate()
     }
 
     static let awayAfter: TimeInterval = 300

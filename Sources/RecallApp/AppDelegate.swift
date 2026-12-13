@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var googleBackUp = RetentionSchedule(interval: AppDelegate.googleBackUpInterval)
     var isGoogleBackUpRunning = false
     var todayReadAt: Date?
+    lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
