@@ -638,3 +638,85 @@ private func churn(
     #expect(!rig.input.statusDetails().contains { $0.hasPrefix(prefix) })
     _ = await rig.finish()
 }
+
+@Test(
+    .enabled(if: ProcessInfo.processInfo.environment["RECALL_PLAYBACK_TRANSITION_CONTROL"] == "1"),
+    arguments: [2.5, 6.0, 15.0, 26.0]
+)
+func formerGuardPlaybackTransitionControl(delay: Double) async throws {
+    let clock = TestClock(Date(timeIntervalSince1970: 0))
+    let source = FakeSystemAudioSource(
+        apps: [ListedApp(processID: chromeApp, bundleID: chrome.bundleID)],
+        heard: { clock.heard(at: $0) }
+    )
+    let watch = FakeOutputWatch([helper(on: true)])
+    let survey = FakeSurvey(guarded())
+    let ledger = AudioHoldLedger(now: { clock.instant }, write: { _ in })
+    let timer = TestTimer()
+    defer {
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+    }
+    let input = SystemAudioInput(
+        silencedApps: { await survey.answer() },
+        source: source,
+        runningApps: { source.listed },
+        now: { clock.instant },
+        refreshInterval: nil,
+        deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+        outputWatch: watch,
+        ledger: ledger,
+        logSurvey: { _ in }
+    )
+    let (counts, output) = AsyncStream.makeStream(of: Int.self)
+    try await input.start(
+        onSamples: { piece in
+            let allowedOnly = piece.samples.allSatisfy { $0 == callLevel }
+            #expect(allowedOnly)
+            output.yield(piece.samples.count)
+        },
+        onStop: { _ in Issue.record("Unexpected stop") }
+    )
+    let rate = AudioChunk.transcriptionSampleRate
+    #expect(source.filters == [.hearingNothing])
+    source.push(Array(repeating: chromeLevel, count: rate), startingAt: clock.now)
+    let returned = 1.0
+    clock.set(clock.wall(at: returned))
+    watch.set([helper(on: false)])
+    survey.set(AudioSilence(bundleIDs: []))
+    for offset in stride(from: 0.5, to: delay, by: 2.0) {
+        clock.set(clock.wall(at: returned + offset))
+        await input.refreshFilter()
+    }
+    #expect(source.filters.last == .leavingOut([]))
+    #expect(ledger.snapshot.released == 0)
+    let start = returned + delay
+    clock.set(clock.wall(at: start))
+    watch.set([helper(on: true)])
+    let burst = 32 * piece
+    for index in 0..<32 {
+        clock.set(clock.wall(at: start + Double(index) / 10))
+        if index == 16 { await input.refreshFilter() }
+        source.push(Array(repeating: callLevel, count: piece), startingAt: clock.now)
+    }
+    clock.set(clock.wall(at: start + 3.2))
+    watch.set([helper(on: false)])
+    clock.set(clock.wall(at: start + 3.5))
+    await input.refreshFilter()
+    let tally = ledger.snapshot
+    let held = input.heldSeconds
+    await input.stop()
+    output.finish()
+    var delivered = 0
+    for await count in counts { delivered += count }
+    let guardedSamples = delay == 2.5 || delay == 6 ? burst : 0
+    let expected = burst - guardedSamples
+    #expect(held == 0)
+    #expect(delivered == expected)
+    #expect(abs(tally.received * Double(rate) - Double(rate + burst)) < 0.01)
+    #expect(abs(tally.released * Double(rate) - Double(expected)) < 0.01)
+    #expect(abs((tally.drops[.surveyLoud] ?? 0) - 1) < 0.000001)
+    let guardedSeconds = tally.drops[.guardPlaying] ?? 0
+    #expect(abs(guardedSeconds * Double(rate) - Double(guardedSamples)) < 0.01)
+    #expect(abs(tally.dropped - 1 - guardedSeconds) < 0.000001)
+}
