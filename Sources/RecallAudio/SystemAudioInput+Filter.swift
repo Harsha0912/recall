@@ -180,16 +180,29 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
-        switch await deadline.run({ [self] in
+        let outcome = await deadline.run { [self] in
             try Task.checkCancellation()
             guard lock.withLock({ session == current }) else { throw CancellationError() }
             ledger.surveys.phase("window list")
-            let apps = try await source.listedApps(session: current)
+            let apps: [ListedApp]
+            do {
+                countSurvey(session: current) { $0.listing.attempts += 1 }
+                let start = reportsSurveyCounts ? now() : nil
+                defer {
+                    if let start {
+                        let elapsed = now() - start
+                        countSurvey(session: current) { $0.listing.finish(elapsed) }
+                    }
+                }
+                apps = try await source.listedApps(session: current)
+            }
             try Task.checkCancellation()
             guard lock.withLock({ session == current }) else { throw CancellationError() }
             ledger.surveys.phase("privacy check")
             return try await filter(for: apps, surveyedAt: surveyedAt, session: current)
-        }) {
+        }
+        countSurvey(session: current) { $0.record(outcome) }
+        return switch outcome {
         case .finished(let found): .success(found)
         case .failed(let error): .failure(error)
         case .timedOut: .failure(SurveyTimedOut())
@@ -212,7 +225,13 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async throws -> (SystemAudioFilter, SurveyNote) {
+        countSurvey(session: current) { $0.privacy.attempts += 1 }
+        let start = reportsSurveyCounts ? now() : nil
         let silence = await silencedApps()
+        if let start {
+            let elapsed = now() - start
+            countSurvey(session: current) { $0.privacy.finish(elapsed) }
+        }
         try Task.checkCancellation()
         guard lock.withLock({ session == current }) else { throw CancellationError() }
         if silence.everything {
