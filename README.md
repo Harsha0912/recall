@@ -351,8 +351,16 @@ By default Recall tries to exclude private browser windows from captured screen 
 - Apps in `excludedBundleIDs` and the built-in list are still left out of text, video and audio. To keep Tor Browser or Mullvad Browser out, add `org.torproject.torbrowser` or `net.mullvad.mullvadbrowser` there.
 - Blocked sites are still left out of screen text and video, in private windows too, and they still silence system audio whenever Recall can read the window's address.
 - In call mode, an unreadable offscreen window alone no longer blocks the browser. A blocked site in such a window can reach the recording. A readable blocked address still triggers the website rule.
-- A browser window on screen whose address could not be read still silences system audio while that browser plays, and without the Accessibility permission system audio stays silenced, as before.
+- By default, an unreadable browser window on screen still silences system audio while that browser plays. Without Accessibility permission, system audio stays silenced.
 - Redaction of secrets is unchanged.
+
+### Keep system audio when a browser window is unreadable
+
+**An unreadable window can hide a blocked site. Recall can record its sound.** Pause recording or exclude the entire browser before sensitive playback.
+
+To keep system audio in this case, set both `"recordPrivateWindows": true` and `"recordUnverifiedBrowserAudio": true` in `config.json`. Quit and reopen Recall. Both settings default to false.
+
+The second setting affects only system audio. Recall still checks for blocked addresses and excluded apps. Missing Accessibility permission or an unavailable window list still prevents recording system audio.
 
 ## Where your data lives
 

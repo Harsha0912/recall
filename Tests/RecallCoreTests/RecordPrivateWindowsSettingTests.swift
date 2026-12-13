@@ -32,5 +32,6 @@ import Testing
     let list = try JSONDecoder().decode(ExclusionList.self, from: old)
 
     #expect(!list.recordsPrivateWindows)
+    #expect(!list.recordsUnverifiedBrowserAudio)
     #expect(list.isPrivateWindow(title: "P"))
 }

@@ -8,6 +8,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var excludedBundleIDs: [String]
     public var excludedHosts: [String]
     public var recordPrivateWindows: Bool?
+    public var recordUnverifiedBrowserAudio: Bool?
     public var captureIntervalSeconds: Double?
     public var transcriptionTier: TranscriptionTier?
     public var visualRecord: VisualRecordSettings?
@@ -53,6 +54,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         recordPrivateWindows = try container.decodeIfPresent(
             Bool.self,
             forKey: .recordPrivateWindows
+        )
+        recordUnverifiedBrowserAudio = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .recordUnverifiedBrowserAudio
         )
         captureIntervalSeconds = try container.decodeIfPresent(
             Double.self,
@@ -135,6 +140,9 @@ public struct UserSettings: Equatable, Codable, Sendable {
         if let recordPrivateWindows {
             result.exclusions.recordsPrivateWindows = recordPrivateWindows
         }
+        if let recordUnverifiedBrowserAudio {
+            result.exclusions.recordsUnverifiedBrowserAudio = recordUnverifiedBrowserAudio
+        }
         if let interval = captureIntervalSeconds {
             guard interval.isFinite, interval >= Self.minimumCaptureInterval else {
                 throw UserSettingsError.intervalTooShort(interval)
@@ -212,6 +220,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case excludedBundleIDs
         case excludedHosts
         case recordPrivateWindows
+        case recordUnverifiedBrowserAudio
         case captureIntervalSeconds
         case transcriptionTier
         case visualRecord

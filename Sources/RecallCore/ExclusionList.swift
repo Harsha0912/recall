@@ -9,6 +9,8 @@ public struct ExclusionList: Equatable, Codable, Sendable {
 
     public var recordsPrivateWindows: Bool
 
+    public var recordsUnverifiedBrowserAudio = false
+
     public init(
         bundleIDs: Set<String>,
         hosts: [String],
@@ -28,6 +30,9 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         privateWindowMarkers = try container.decode([String].self, forKey: .privateWindowMarkers)
         recordsPrivateWindows =
             try container.decodeIfPresent(Bool.self, forKey: .recordsPrivateWindows) ?? false
+        recordsUnverifiedBrowserAudio =
+            try container.decodeIfPresent(Bool.self, forKey: .recordsUnverifiedBrowserAudio)
+            ?? false
     }
 
     public var privateWindowsLine: String {

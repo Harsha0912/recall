@@ -231,7 +231,11 @@ public enum AudioPrivacySurvey {
             || ((address != nil || isInternal) && titlePrivacy != .notPrivate)
         guard unread, window.mayHoldAPage(among: windows) else { return nil }
         guard reads.trusted else { return .noAccessibility }
-        if exclusions.recordsPrivateWindows, !window.isOnScreen { return nil }
+        if exclusions.recordsPrivateWindows,
+            !window.isOnScreen || exclusions.recordsUnverifiedBrowserAudio
+        {
+            return nil
+        }
         return .unreadWindow(app: name)
     }
 }
