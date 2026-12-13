@@ -119,68 +119,6 @@ private func verifyMarker(_ image: CGImage, index: Int) throws {
     }
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [Int32(600), Int32(1000)])
-func exactImageUsesVerifiedSampleTime(scale: Int32) async throws {
-    let test = try VisualTestFolder()
-    defer { try? FileManager.default.removeItem(at: test.folder) }
-    let database = test.context.database
-    let rows = try await recordMarkerMovie(
-        test,
-        scale: scale,
-        offsets: [0, 2, 4.00125, 6.00275, 8.003625, 10.004875, 12.125]
-    )
-    let expected =
-        scale == 600
-        ? [0, 2000, 4001, 6002, 8003, 10004, 12125]
-        : [0, 2000, 4001, 6003, 8004, 10005, 12125]
-    #expect(rows.map(\.offsetMilliseconds) == expected)
-    let reader = FrameReader(database: database, files: try test.files())
-    for (index, row) in rows.enumerated() {
-        let id = try #require(row.id)
-        let stored = try #require(try database.video.frame(id: id))
-        try verifyMarker(try await reader.image(of: stored), index: index)
-    }
-    #expect(try database.video.frames(from: moment(0), to: moment(14)) == rows)
-    var mismatch = rows[1]
-    mismatch.displayID = 2
-    await #expect(throws: FrameReaderError.displayMismatch) {
-        _ = try await reader.image(of: mismatch)
-    }
-    let absent = try database.video.insertFrame(
-        FrameRecord(
-            capturedAt: moment(3),
-            displayID: 1,
-            videoSegmentID: rows[0].videoSegmentID,
-            offsetMilliseconds: 3000
-        )
-    )
-    await #expect(throws: FrameReaderError.unverifiedFrame) {
-        _ = try await reader.image(of: absent)
-    }
-    _ = try database.video.insertFrame(rows[2])
-    await #expect(throws: FrameReaderError.unverifiedFrame) {
-        _ = try await reader.image(of: rows[2])
-    }
-    _ = try database.video.deleteFrames(from: moment(6), to: moment(7))
-    await #expect(throws: FrameReaderError.unverifiedFrame) {
-        _ = try await reader.image(of: rows[3])
-    }
-}
-
-@Test(.timeLimit(.minutes(1)))
-func legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() async throws {
-    let test = try VisualTestFolder()
-    defer { try? FileManager.default.removeItem(at: test.folder) }
-    let database = test.context.database
-    let rows = try await recordMarkerMovie(test, scale: 600, offsets: [0, 2, 2.00225])
-    let removed = try database.video.deleteFrames(from: moment(2.001), to: moment(3))
-    try #require(removed == 1)
-    let reader = FrameReader(database: database, files: try test.files())
-    await #expect(throws: FrameReaderError.unverifiedFrame) {
-        _ = try await reader.image(of: rows[1])
-    }
-}
-
 @Test func exactFrameRejectsInconsistentClocks() throws {
     for (ms, seconds, scale) in [
         (-1, 0.0, 600), (Int.max, 1, 600), (100, 0.102, 600),
@@ -250,70 +188,137 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
     return times
 }
 
-@Test(.timeLimit(.minutes(1)))
-func originalWriterRecoversEachFractionalFrameByOrdinal() async throws {
-    let test = try VisualTestFolder()
-    defer { try? FileManager.default.removeItem(at: test.folder) }
-    var offsets = [0.0, 6.00275, 8.003625]
-    var slot = 1
-    for fraction in [1, 166, 167, 249, 499, 501, 751, 833, 834, 999] {
-        for millisecond in 0..<5 {
-            if slot == 24 || slot == 32 { slot += 1 }
-            let micros = millisecond * 1000 + fraction
-            offsets.append(Double(slot) / 4 + Double(micros) / 1_000_000)
-            slot += 1
-        }
-    }
-    offsets.sort()
-    let rows = try await recordMarkerMovie(test, scale: nil, offsets: offsets)
-    let database = test.context.database
-    let segment = try #require(try database.video.segment(id: rows[0].videoSegmentID))
-    let files = try test.files()
-    let movie = try files.decryptToTemporaryFile(segment.file)
-    defer { try? FileManager.default.removeItem(at: movie) }
-    let times = try await originalSampleTimes(movie, count: rows.count)
-    let cache = DecryptedSegmentCache()
-    let reader = FrameReader(database: database, files: files, cache: cache)
-    do {
+@Suite(.serialized) struct LegacyFrameTests {
+    @Test(.serialized, .timeLimit(.minutes(1)), arguments: [Int32(600), Int32(1000)])
+    func exactImageUsesVerifiedSampleTime(scale: Int32) async throws {
+        let test = try VisualTestFolder()
+        defer { try? FileManager.default.removeItem(at: test.folder) }
+        let database = test.context.database
+        let rows = try await recordMarkerMovie(
+            test,
+            scale: scale,
+            offsets: [0, 2, 4.00125, 6.00275, 8.003625, 10.004875, 12.125]
+        )
+        let expected =
+            scale == 600
+            ? [0, 2000, 4001, 6002, 8003, 10004, 12125]
+            : [0, 2000, 4001, 6003, 8004, 10005, 12125]
+        #expect(rows.map(\.offsetMilliseconds) == expected)
+        let reader = FrameReader(database: database, files: try test.files())
         for (index, row) in rows.enumerated() {
             let id = try #require(row.id)
             let stored = try #require(try database.video.frame(id: id))
-            let elapsed = stored.capturedAt.timeIntervalSince(segment.startedAt)
-            let candidate = try ExactFrameImage.position(
-                milliseconds: stored.offsetMilliseconds,
-                elapsed: elapsed,
-                scale: 600
+            try verifyMarker(try await reader.image(of: stored), index: index)
+        }
+        #expect(try database.video.frames(from: moment(0), to: moment(14)) == rows)
+        var mismatch = rows[1]
+        mismatch.displayID = 2
+        await #expect(throws: FrameReaderError.displayMismatch) {
+            _ = try await reader.image(of: mismatch)
+        }
+        let absent = try database.video.insertFrame(
+            FrameRecord(
+                capturedAt: moment(3),
+                displayID: 1,
+                videoSegmentID: rows[0].videoSegmentID,
+                offsetMilliseconds: 3000
             )
-            let actual = times[index]
-            let agrees = CMTimeCompare(candidate, actual) == 0
-            #expect(agrees, "Ordinal \(index) expected \(candidate.value), read \(actual.value)")
-            if !agrees {
-                await #expect(throws: FrameReaderError.unverifiedFrame) {
-                    _ = try await reader.image(of: stored)
-                }
-                continue
-            }
-            let image = try await reader.image(of: stored)
-            let bitmap = try #require(
-                CGContext(
-                    data: nil,
-                    width: 320,
-                    height: 192,
-                    bitsPerComponent: 8,
-                    bytesPerRow: 320,
-                    space: CGColorSpaceCreateDeviceGray(),
-                    bitmapInfo: CGImageAlphaInfo.none.rawValue
-                )
-            )
-            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 192))
-            let data = try #require(bitmap.data)
-            withExtendedLifetime(bitmap) {
-                verifyOrdinal(data.advanced(by: 96 * 320), index: index)
+        )
+        await #expect(throws: FrameReaderError.unverifiedFrame) {
+            _ = try await reader.image(of: absent)
+        }
+        _ = try database.video.insertFrame(rows[2])
+        await #expect(throws: FrameReaderError.unverifiedFrame) {
+            _ = try await reader.image(of: rows[2])
+        }
+        _ = try database.video.deleteFrames(from: moment(6), to: moment(7))
+        await #expect(throws: FrameReaderError.unverifiedFrame) {
+            _ = try await reader.image(of: rows[3])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() async throws {
+        let test = try VisualTestFolder()
+        defer { try? FileManager.default.removeItem(at: test.folder) }
+        let database = test.context.database
+        let rows = try await recordMarkerMovie(test, scale: 600, offsets: [0, 2, 2.00225])
+        let removed = try database.video.deleteFrames(from: moment(2.001), to: moment(3))
+        try #require(removed == 1)
+        let reader = FrameReader(database: database, files: try test.files())
+        await #expect(throws: FrameReaderError.unverifiedFrame) {
+            _ = try await reader.image(of: rows[1])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func originalWriterRecoversEachFractionalFrameByOrdinal() async throws {
+        let test = try VisualTestFolder()
+        defer { try? FileManager.default.removeItem(at: test.folder) }
+        var offsets = [0.0, 6.00275, 8.003625]
+        var slot = 1
+        for fraction in [1, 166, 167, 249, 499, 501, 751, 833, 834, 999] {
+            for millisecond in 0..<5 {
+                if slot == 24 || slot == 32 { slot += 1 }
+                let micros = millisecond * 1000 + fraction
+                offsets.append(Double(slot) / 4 + Double(micros) / 1_000_000)
+                slot += 1
             }
         }
-    } catch {
+        offsets.sort()
+        let rows = try await recordMarkerMovie(test, scale: nil, offsets: offsets)
+        let database = test.context.database
+        let segment = try #require(try database.video.segment(id: rows[0].videoSegmentID))
+        let files = try test.files()
+        let movie = try files.decryptToTemporaryFile(segment.file)
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let times = try await originalSampleTimes(movie, count: rows.count)
+        let cache = DecryptedSegmentCache()
+        let reader = FrameReader(database: database, files: files, cache: cache)
+        do {
+            for (index, row) in rows.enumerated() {
+                let id = try #require(row.id)
+                let stored = try #require(try database.video.frame(id: id))
+                let elapsed = stored.capturedAt.timeIntervalSince(segment.startedAt)
+                let candidate = try ExactFrameImage.position(
+                    milliseconds: stored.offsetMilliseconds,
+                    elapsed: elapsed,
+                    scale: 600
+                )
+                let actual = times[index]
+                let agrees = CMTimeCompare(candidate, actual) == 0
+                #expect(
+                    agrees,
+                    "Ordinal \(index) expected \(candidate.value), read \(actual.value)"
+                )
+                if !agrees {
+                    await #expect(throws: FrameReaderError.unverifiedFrame) {
+                        _ = try await reader.image(of: stored)
+                    }
+                    continue
+                }
+                let image = try await reader.image(of: stored)
+                let bitmap = try #require(
+                    CGContext(
+                        data: nil,
+                        width: 320,
+                        height: 192,
+                        bitsPerComponent: 8,
+                        bytesPerRow: 320,
+                        space: CGColorSpaceCreateDeviceGray(),
+                        bitmapInfo: CGImageAlphaInfo.none.rawValue
+                    )
+                )
+                bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 192))
+                let data = try #require(bitmap.data)
+                withExtendedLifetime(bitmap) {
+                    verifyOrdinal(data.advanced(by: 96 * 320), index: index)
+                }
+            }
+        } catch {
+            await cache.deleteAll()
+            throw error
+        }
         await cache.deleteAll()
-        throw error
     }
-    await cache.deleteAll()
 }
