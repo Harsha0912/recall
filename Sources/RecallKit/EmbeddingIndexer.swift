@@ -7,6 +7,12 @@ public actor EmbeddingIndexer: CaptureSource {
     public nonisolated let name = "Meaning index"
 
     public static let settleDelay: TimeInterval = 60
+    public static let idleCountInterval: TimeInterval = 300
+
+    static func shouldCount(round: IndexRound, countedAt: Date?, now: Date) -> Bool {
+        guard let countedAt, round.isEmpty else { return true }
+        return now.timeIntervalSince(countedAt) >= idleCountInterval
+    }
 
     private let database: RecallDatabase
     private let engine: (any EmbeddingEngine)?
@@ -19,6 +25,7 @@ public actor EmbeddingIndexer: CaptureSource {
     private var lastLine = "starting"
     private var faultWait: Duration
     private var watermark: PendingWatermark?
+    private var countedAt: Date?
     private let sleep: @Sendable (Duration) async -> Void
     private let now: @Sendable () -> Date
 
@@ -108,6 +115,7 @@ public actor EmbeddingIndexer: CaptureSource {
         while !Task.isCancelled {
             if battery.shouldWait {
                 lastLine = "waiting: on battery below \(Int(BatteryCheck.threshold * 100))%"
+                countedAt = nil
                 await sleep(idleSleep)
                 continue
             }
@@ -118,12 +126,17 @@ public actor EmbeddingIndexer: CaptureSource {
                 )
                 watermark = mark
                 let round = try await indexRound(engine: engine, now: now(), after: mark)
-                lastLine = try statusText(engine: engine)
+                let time = now()
+                if Self.shouldCount(round: round, countedAt: countedAt, now: time) {
+                    lastLine = try statusText(engine: engine)
+                    countedAt = time
+                }
                 if round.isEmpty {
                     await sleep(idleSleep)
                 }
             } catch {
                 lastLine = "error: \(error)"
+                countedAt = nil
                 await sleep(faultWait)
                 faultWait = min(faultWait * 2, .seconds(30 * 60))
                 guard await loadModel(engine) else { return }
@@ -141,6 +154,7 @@ public actor EmbeddingIndexer: CaptureSource {
                 try await engine.prepare()
                 try database.embeddings.deleteVectors(notFrom: engine.modelID)
                 watermark = nil
+                countedAt = nil
                 return true
             } catch {
                 lastLine = "waiting for the model (\(error)), trying again in \(wait)"

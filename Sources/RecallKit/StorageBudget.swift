@@ -235,13 +235,14 @@ public struct StorageBudget: Sendable {
         )
         report.dryRun = true
         do {
-            var plan = try plan(now: now, leaving: gone)
+            let measured = try measure(now: now)
+            var plan = try plan(now: now, sizes: measured, leaving: gone)
             report.before = plan.sizes.total
             if plan.isOver, plan.sizes.backups > 0 {
                 report.backups = DatabaseUpgrade.backups(in: mediaFolder.dataDirectory).map(\.name)
-                var sizes = plan.sizes
+                var sizes = measured
                 sizes.backups = 0
-                plan = try self.plan(now: now, sizes: sizes)
+                plan = try self.plan(now: now, sizes: sizes, leaving: gone)
             }
             report.after = plan.sizes.total
             report.shortfall = plan.shortfall

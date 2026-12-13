@@ -227,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let timer = Timer(timeInterval: 5, repeats: true) { _ in
             MainActor.assumeIsolated { [weak self] in self?.doHousekeeping() }
         }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         housekeeping = timer
     }
