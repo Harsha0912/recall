@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public enum FindingPermission: Hashable, Sendable {
-    case read, contribute, evidence
+    case read, contribute, evidence, sources
 }
 
 public enum FindingSourceKind: String, Codable, Sendable {
@@ -84,6 +84,7 @@ public final class FindingBank: @unchecked Sendable {
         try db.inTransaction {
             try db.execute(FindingStore.schema)
             try FindingStore(db: db, now: now()).expire()
+            try db.execute(FindingStore.sourceSchema)
         }
     }
 
@@ -120,19 +121,23 @@ public final class FindingBank: @unchecked Sendable {
     }
 
     public func remove(sourceID: String) throws {
-        try afterExpiry { _ in
-            try FindingStore.validateID(sourceID)
-            let delete = try db.prepare("DELETE FROM sources WHERE id = ?")
-            try delete.bind(sourceID, at: 1)
-            _ = try delete.step()
-        }
+        try afterExpiry { try $0.remove(sourceID) }
     }
 
-    fileprivate func allows(_ token: UUID, _ permission: FindingPermission) -> Bool {
+    public func replace(sourceID: String, text: String, expires: Date) throws -> String {
+        try afterExpiry { try $0.replace(sourceID, text: text, expires: expires) }
+    }
+
+    fileprivate func allows(
+        _ token: UUID,
+        _ permission: FindingPermission,
+        requiring evidence: Bool = false
+    ) -> Bool {
         db.locked {
             guard let scope = grants[token], scope.permissions.contains(permission) else {
                 return false
             }
+            if evidence && !scope.permissions.contains(.evidence) { return false }
             return permission != .evidence || scope.permissions.contains(.read)
         }
     }
@@ -213,6 +218,23 @@ public struct FindingSession: Sendable {
     public func changes(cursor: String? = nil, limit: Int = 5) throws -> FindingPage {
         try bank.access(token, .read) { store, scope, key in
             try store.page(scope, key, nil, cursor, limit)
+        }
+    }
+
+    package var allowsSourceEvidence: Bool {
+        bank.allows(token, .sources, requiring: true)
+    }
+
+    public func sourceChanges(cursor: String? = nil, limit: Int = 2) throws -> FindingSourcePage {
+        try bank.access(token, .sources) { store, scope, key in
+            try store.sourcePage(scope, key, cursor, limit)
+        }
+    }
+
+    public func sourceEvidence(sourceID: String) throws -> FindingSourceEvidence {
+        try bank.access(token, .sources) { store, scope, _ in
+            guard scope.permissions.contains(.evidence) else { throw FindingError.denied }
+            return try store.sourceEvidence(scope, sourceID)
         }
     }
 
