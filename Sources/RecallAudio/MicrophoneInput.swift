@@ -26,7 +26,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             }
             if let unit = input.audioUnit {
                 var frames = Self.ioBufferFrames
-                _ = AudioUnitSetProperty(
+                let status = AudioUnitSetProperty(
                     unit,
                     kAudioDevicePropertyBufferFrameSize,
                     kAudioUnitScope_Global,
@@ -34,6 +34,9 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                     &frames,
                     UInt32(MemoryLayout<UInt32>.size)
                 )
+                if status != noErr {
+                    AudioLog.logger.error("mic IO buffer size not set: \(status, privacy: .public)")
+                }
             }
             let resampler = try AudioResampler(from: format)
             input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
