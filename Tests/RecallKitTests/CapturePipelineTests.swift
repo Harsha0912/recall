@@ -237,3 +237,46 @@ func pageInLessCommonBrowserWithNoReadableURLIsNotStored(bundleID: String) throw
     try pipeline.captureOnce()
     #expect(try pipeline.momentCount() == 2)
 }
+
+func savedText(_ outcome: CaptureOutcome) -> String? {
+    switch outcome {
+    case .saved(let moment), .updated(let moment):
+        return moment.text
+    default:
+        return nil
+    }
+}
+
+@Test func keyValueStaysMaskedAfterItsLabelScrollsOff() throws {
+    let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    let (pipeline, _) = try makePipeline([
+        makeSnapshot("Settings\napi_key:\n\(value)\nRegion", at: 1_800_000_000),
+        makeSnapshot("\(value)\nRegion\nSave", at: 1_800_000_005),
+        makeSnapshot("\(value)\nRegion\nSave\nCancel", at: 1_800_000_010),
+    ])
+
+    let first = try #require(savedText(try pipeline.captureOnce()))
+    let second = try #require(savedText(try pipeline.captureOnce()))
+    let third = try #require(savedText(try pipeline.captureOnce()))
+
+    #expect(!first.contains(value))
+    #expect(!second.contains(value))
+    #expect(second.contains("[REDACTED:api-key]"))
+    #expect(!third.contains(value))
+}
+
+@Test func wrappedKeyTailStaysMaskedAfterTheFirstHalfScrollsOff() throws {
+    let head = "s" + "k-proj4Tg7Wq2Lm9Xc5Rb8Nv"
+    let tail = "Hq4Lw8Zr2Tn6Vb"
+    let (pipeline, _) = try makePipeline([
+        makeSnapshot("Keys\n\(head)\n\(tail)\nDone", at: 1_800_000_000),
+        makeSnapshot("\(tail)\nDone\nMore", at: 1_800_000_005),
+    ])
+
+    let first = try #require(savedText(try pipeline.captureOnce()))
+    let second = try #require(savedText(try pipeline.captureOnce()))
+
+    #expect(!first.contains(tail))
+    #expect(!second.contains(tail))
+    #expect(second.contains("[REDACTED:api-key]"))
+}

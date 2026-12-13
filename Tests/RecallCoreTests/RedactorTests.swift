@@ -174,3 +174,9 @@ func leavesOrdinaryTextAlone(text: String) {
     #expect(!SecretChecks.isCardNumber("4111111111111112"))
     #expect(!SecretChecks.isCardNumber("411111111111"))
 }
+
+@Test func secretsListsTheRawTextEachRuleMasked() {
+    let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    let secrets = Redactor().secrets(in: "api_key:\n\(value)\nhello")
+    #expect(secrets == [Redactor.Secret(text: value, mask: "[REDACTED:api-key]")])
+}
