@@ -61,6 +61,7 @@ actor StreamRecorder {
         self.reportsStreamCounts = reportsStreamCounts
         self.isAway = isAway
         self.now = now
+        if reportsStreamCounts { self.chunker.enableGateCounts() }
     }
 
     func turnOn(sendingTo queue: ChunkQueue) async {
@@ -101,7 +102,9 @@ actor StreamRecorder {
         let counts =
             "\(stream.rawValue) totals: processed samples \(processedSamples), "
             + "skipped for no speech \(skippedWithoutSpeech), saved clips \(savedCount)"
-        return input.statusDetails() + [counts]
+        var details = input.statusDetails() + [counts]
+        if let gates = chunker.gates, gates.frames > 0 { details.append(gates.line) }
+        return details
     }
 
     func status() -> String {
@@ -245,8 +248,14 @@ actor StreamRecorder {
     private func save(_ chunk: AudioChunk) async {
         if let speechCheck {
             let before = (session, discards)
+            chunker.gates?.checks += 1
+            chunker.gates?.pending += 1
             let verdict = await speechCheck.verdict(on: chunk.samples)
-            guard before == (session, discards) else { return }
+            chunker.gates?.pending -= 1
+            guard before == (session, discards) else {
+                chunker.gates?.invalidated += 1
+                return
+            }
             if verdict == .noSpeech {
                 skippedWithoutSpeech += 1
                 return
@@ -260,6 +269,7 @@ actor StreamRecorder {
             saved.audioSegmentID = segment.id
             queue?.send(saved)
         } catch {
+            chunker.gates?.saveFailures += 1
             lastSaveError = "\(error)"
             AudioLog.logger.error(
                 "could not save audio: \(String(describing: error), privacy: .public)"

@@ -8,6 +8,13 @@ public struct AudioChunker: Sendable {
     private let sampleRate = Double(AudioChunk.transcriptionSampleRate)
     static let gapTolerance: TimeInterval = 1
 
+    var gates: AudioGateCounts?
+
+    mutating func enableGateCounts() {
+        guard stream == .mic, let energy = detector as? EnergyVoiceDetector else { return }
+        gates = AudioGateCounts(quietest: energy.quietest)
+    }
+
     private var leftover: [Float] = []
     private var leftoverStart = Date.distantPast
     private var open: OpenChunk?
@@ -64,19 +71,26 @@ public struct AudioChunker: Sendable {
     }
 
     public mutating func finish() -> AudioChunk? {
-        defer { discard() }
+        defer { clear() }
         if !leftover.isEmpty, var chunk = open {
             chunk.samples.append(contentsOf: leftover)
             chunk.loudestFrame = max(chunk.loudestFrame, leftover.decibels)
             open = chunk
         }
-        guard let open, open.samples.count >= sampleCount(for: rules.shortestFinalChunk) else {
+        guard let open else { return nil }
+        guard open.samples.count >= sampleCount(for: rules.shortestFinalChunk) else {
+            gates?.tooShort += 1
             return nil
         }
         return keepUnlessSilent(open)
     }
 
     public mutating func discard() {
+        if open != nil { gates?.discarded += 1 }
+        clear()
+    }
+
+    private mutating func clear() {
         open = nil
         leftover = []
         preRoll = []
@@ -85,12 +99,15 @@ public struct AudioChunker: Sendable {
     private mutating func take(_ frame: [Float], at date: Date) -> AudioChunk? {
         let speech = detector.isSpeech(frame)
         guard var chunk = open ?? opened(at: date, speech: speech) else {
+            gates?.frame(level: frame.decibels, speech: speech)
             holdForPreRoll(frame, at: date)
             return nil
         }
         open = nil
         chunk.samples.append(contentsOf: frame)
-        chunk.loudestFrame = max(chunk.loudestFrame, frame.decibels)
+        let level = frame.decibels
+        gates?.frame(level: level, speech: speech)
+        chunk.loudestFrame = max(chunk.loudestFrame, level)
         chunk.quietFramesAtEnd = speech ? 0 : chunk.quietFramesAtEnd + 1
         chunk.speechSamples += speech ? frame.count : 0
 
@@ -110,6 +127,7 @@ public struct AudioChunker: Sendable {
 
     private mutating func opened(at date: Date, speech: Bool) -> OpenChunk? {
         guard speech || !rules.gatesOnSpeech else { return nil }
+        gates?.opened += 1
         defer { preRoll = [] }
         guard !preRoll.isEmpty else { return OpenChunk(startedAt: date) }
         trimPreRoll(to: sampleCount(for: rules.preRoll))
@@ -138,13 +156,16 @@ public struct AudioChunker: Sendable {
         preRollStart = preRollStart.addingTimeInterval(Double(extra) / sampleRate)
     }
 
-    private func keepUnlessSilent(_ chunk: OpenChunk) -> AudioChunk? {
+    private mutating func keepUnlessSilent(_ chunk: OpenChunk) -> AudioChunk? {
         if let gate = rules.silenceGate, chunk.loudestFrame < gate {
+            gates?.silent += 1
             return nil
         }
         if rules.gatesOnSpeech, chunk.speechSamples < sampleCount(for: rules.leastSpeech) {
+            gates?.insufficientSpeech += 1
             return nil
         }
+        gates?.emitted += 1
         return AudioChunk(stream: stream, startedAt: chunk.startedAt, samples: chunk.samples)
     }
 
