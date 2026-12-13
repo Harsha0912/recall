@@ -308,3 +308,37 @@ private func header(_ minutes: Int) -> String {
     #expect(label.dropLast().utf8.count <= RecallQueries.readingLabelBytes)
     #expect(RecallQueries.shortLabel("swift actors") == "swift actors")
 }
+
+@Test func captureWarningSaysWhyRecentWorkMayBeMissing() {
+    var status = AppStatus(
+        pid: 1,
+        version: "1",
+        accessibilityTrusted: true,
+        state: .recording,
+        lastCaptureAt: at(9, 40),
+        writtenAt: at(9, 40)
+    )
+    func warning(stale: Bool = false, now: Date = at(10, 0)) -> String? {
+        RecallQueries.captureWarning(status, isStale: stale, now: now, timeZone: utc)
+    }
+
+    #expect(warning() == nil)
+    #expect(
+        warning(stale: true)
+            == "Note: Recall.app is not running, so nothing after 09:40 was recorded."
+    )
+    #expect(
+        warning(stale: true, now: at(33, 0))
+            == "Note: Recall.app is not running, so nothing after Fri Nov 28 09:40 "
+            + "was recorded."
+    )
+    status.state = .paused
+    status.pausedUntil = at(10, 15)
+    #expect(
+        warning() == "Note: recording is paused until 10:15, so recent work may be missing."
+    )
+    status.state = .needsPermission
+    #expect(warning()?.contains("missing a macOS permission") == true)
+    status.state = .error
+    #expect(warning()?.contains("capture error") == true)
+}
