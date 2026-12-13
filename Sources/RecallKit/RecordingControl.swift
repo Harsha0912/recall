@@ -77,10 +77,10 @@ public struct RecordingControl: Sendable {
     }
 
     func fileStamp() -> String {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
-        let changed = (attributes?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate
-        let file = attributes?[.systemFileNumber] as? Int
-        return "\(String(describing: changed)) \(String(describing: file))"
+        var info = stat()
+        guard stat(fileURL.path, &info) == 0 else { return "missing" }
+        let changed = info.st_mtimespec
+        return "\(changed.tv_sec).\(changed.tv_nsec) \(info.st_ino) \(info.st_size)"
     }
 }
 
