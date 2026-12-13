@@ -1,0 +1,11 @@
+# Read a node's children in the same call as its role
+
+The text walker asked each element for its role and subrole in one call, then for its list of children in a second call. `AXElementNode.readNode()` now asks for all three in one `AXUIElementCopyMultipleAttributeValues` call. A group or window costs one call into the app instead of two, and a text element two instead of three. Each call costs Recall about 10 us of CPU, as measured in "2026-12-05: First CPU pass, measured offline" in `DECISIONS.md`.
+
+This changes the order in "2026-11-28: Password fields are skipped by role and subrole, before any read". A password field's list of children now comes back in the same call as its role. The list holds references to elements and no text, and `readNode()` drops it when the role or subrole says `AXSecureTextField` or cannot be read. The walker still never asks a password field for its value and never visits its children.
+
+A children entry that comes back as an error counts as a failed read, as a single read does, so a browser walk marks the page uncertain. `kAXErrorNoValue`, `kAXErrorAttributeUnsupported` and a null entry mean no children. When the whole call fails, the node falls back to one read each for the role, the subrole and, unless it is a password field, the children.
+
+The cost: the app also builds the children list for nodes whose children the walker skips. These are password fields, nodes a browser walk gives up on, such as a field with no label, and each web area, whose children the walk reads again together with its address. That is work in the other app but no extra call. When the whole call fails, those nodes do take one extra read.
+
+See `AXElementNode.swift`, `TextWalker.swift`, `RoleReadTests.swift` and `readsEachRoleAndItsChildrenInOneCallIntoTheApp` in `TextWalkerTests.swift`.
