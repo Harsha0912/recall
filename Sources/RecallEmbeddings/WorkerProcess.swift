@@ -50,6 +50,7 @@ final class WorkerProcess: @unchecked Sendable {
         do {
             try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
         } catch {
+            killForTimeout()
             throw stoppedError(timeout: timeout)
         }
         while true {
