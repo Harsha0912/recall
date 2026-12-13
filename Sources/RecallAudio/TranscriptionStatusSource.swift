@@ -2,7 +2,7 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-public actor TranscriptionStatusSource: CaptureSource {
+public actor TranscriptionStatusSource: StatusSource {
     public nonisolated let name = "Transcription"
 
     static let pendingCountLimit = 1_000
@@ -34,10 +34,6 @@ public actor TranscriptionStatusSource: CaptureSource {
         self.database = database
         self.now = now
     }
-
-    public func start() async throws {}
-    public func stop() async {}
-    public func apply(_ state: RecordingState) async {}
 
     public func statusLine() async -> String {
         let work = await work()

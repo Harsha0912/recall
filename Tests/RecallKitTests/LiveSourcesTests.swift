@@ -85,9 +85,11 @@ private actor RecordingSource: CaptureSource {
         interval: 2
     )
 
-    let names = LiveSources.standard(context: context, screenText: screen).map(\.name)
+    let standard = LiveSources.standard(context: context, screenText: screen)
+    let started = LiveSources(sources: standard).sources.map(\.name)
 
-    #expect(names == ["Screen text", "Audio", "Visual record", "Transcription"])
+    #expect(standard.map(\.name) == ["Screen text", "Audio", "Visual record", "Transcription"])
+    #expect(started == ["Screen text", "Audio", "Visual record"])
 }
 
 @Test func screenTextSkipsCapturingWhilePaused() async throws {
