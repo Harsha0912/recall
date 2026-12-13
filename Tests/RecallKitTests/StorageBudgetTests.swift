@@ -539,6 +539,33 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     #expect(budget.videoSegments.map(\.startedAt) == [fixture.hoursAgo(80)])
 }
 
+@Test func aDryRunAfterUpgradeCopiesListsTheVideoTheRealRunDeletes() throws {
+    let fixture = try BudgetFixture()
+    for hours in [100.0, 80, 60] {
+        try fixture.addVideo(hoursAgo: hours)
+    }
+    let start = try fixture.total()
+    _ = try writeBackup(in: fixture, daysAgo: 2, bytes: fileBytes)
+    let job = RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(
+            videoDays: 4,
+            audioDays: 3_650,
+            budgetBytes: start - Int64(fileBytes) * 3 / 2
+        )
+    )
+
+    let dry = try job.run(now: fixture.now, dryRun: true)
+    let real = try job.run(now: fixture.now)
+
+    #expect(dry.videoSegments.map(\.startedAt) == real.videoSegments.map(\.startedAt))
+    let planned = try #require(dry.budget)
+    let deleted = try #require(real.budget)
+    #expect(!deleted.videoSegments.isEmpty)
+    #expect(planned.videoSegments.map(\.startedAt) == deleted.videoSegments.map(\.startedAt))
+}
+
 @Test func theRetentionRunFitsTheBudgetToFreeDiskSpace() throws {
     let fixture = try BudgetFixture()
     try fixture.addVideo(hoursAgo: 100)
