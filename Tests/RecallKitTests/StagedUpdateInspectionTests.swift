@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import RecallStorage
 import Testing
 
 @testable import RecallKit
@@ -111,10 +112,11 @@ private func inspectFixtureReview(
     old: UpdateBuild,
     new: UpdateBuild,
     now: Date,
-    temporaryRoot: URL
+    temporaryRoot: URL,
+    identity: UpdateIdentity = UpdateIdentity()
 ) throws -> ReviewInspection {
     let signer = Curve25519.Signing.PrivateKey()
-    let gate = UpdateAssessment(channel: "fixture", publicKey: signer.publicKey)
+    let gate = UpdateAssessment(channel: "fixture", publicKey: signer.publicKey, identity: identity)
     let yesterday = now.addingTimeInterval(-86_400)
     let due = UpdateCheck.Trigger.daily(lastCheck: yesterday)
     let benchmark = UpdateCheck.Benchmark.active(since: yesterday)
@@ -583,3 +585,142 @@ func inspectSignedUpdateFixtures() {
         #expect(throws: InspectionFailure.staging) { try stagingDirectory(token) }
     }
 }
+
+#if DEBUG
+    private func mark(_ app: StagedApp, revision: String) throws -> StagedApp {
+        var fixture = app
+        fixture.info["RecallRevision"] = nil
+        fixture.info["RecallSchemaVersion"] = nil
+        fixture.info["RecallVerificationOnly"] = true
+        fixture.info["RecallVerificationRevision"] = String(repeating: revision, count: 40)
+        try fixture.save()
+        return fixture
+    }
+
+    @Test func verificationPairRejectsMixedOrAmbiguousStamps() throws {
+        let identity = UpdateIdentity.verificationFixtures(check: signed)
+        let ordinary = UpdateIdentity(check: signed)
+        try staged { app in
+            let release = try ordinary.inspect(bundle: app.root)
+            #expect(throws: UpdateIdentity.Failure.invalidBundle) {
+                try identity.inspect(bundle: app.root)
+            }
+            try staged { other in
+                let fixture = try mark(other, revision: "b")
+                let build = try identity.inspect(bundle: fixture.root)
+                #expect(build.schema == Schema.latestVersion)
+                #expect(throws: UpdateIdentity.Failure.invalidBundle) {
+                    try ordinary.inspect(bundle: fixture.root)
+                }
+                #expect(throws: UpdateIdentity.Failure.invalidBundle) {
+                    try identity.verifyUpgrade(
+                        installed: app.root,
+                        candidate: fixture.root,
+                        approval: .init(installed: release, candidate: build)
+                    )
+                }
+                for (key, value) in [
+                    ("RecallRevision", release.revision),
+                    ("RecallSchemaVersion", Schema.latestVersion),
+                    ("RecallGoogleClientID", ""), ("RecallGoogleClientSecret", ""),
+                    ("RecallVerificationOnly", false), ("RecallVerificationOnly", 1),
+                    ("RecallVerificationOnly", "true"), ("RecallVerificationOnly", nil),
+                    ("RecallVerificationRevision", nil),
+                    ("RecallVerificationRevision", build.revision + "\n"),
+                    ("RecallVerificationRevision", build.revision.uppercased()),
+                ] as [(String, Any?)] {
+                    var invalid = fixture
+                    invalid.info[key] = value
+                    try invalid.save()
+                    #expect(throws: UpdateIdentity.Failure.invalidBundle) {
+                        try identity.inspect(bundle: invalid.root)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func verificationPairRetainsSignatureDigestAndReviewChecks() throws {
+        try staged { first in
+            try staged { second in
+                let installed = try mark(first, revision: "a")
+                let candidate = try mark(second, revision: "b")
+                let identity = UpdateIdentity.verificationFixtures(check: signed)
+                let old = try identity.inspect(bundle: installed.root)
+                let new = try identity.inspect(bundle: candidate.root)
+                let report = try inspectFixtureReview(
+                    installed: installed.root,
+                    candidate: candidate.root,
+                    old: old,
+                    new: new,
+                    now: Date(timeIntervalSince1970: 1_800_000_000),
+                    temporaryRoot: installed.root.deletingLastPathComponent(),
+                    identity: identity
+                )
+                #expect(report.reservedSequence == 2 && report.decisions["replay"] == "replay")
+                for leaf in ["Fixture.app", "recall", "SQLCipher.framework"] {
+                    let rejected = UpdateIdentity.verificationFixtures(check: { url in
+                        if url.lastPathComponent == leaf {
+                            throw UpdateIdentity.Failure.invalidSignature
+                        }
+                        return signed(url)
+                    })
+                    #expect(throws: UpdateIdentity.Failure.invalidSignature) {
+                        try rejected.inspect(bundle: candidate.root)
+                    }
+                }
+                #expect(throws: UpdateIdentity.Failure.identityMismatch) {
+                    try identity.verifyUpgrade(
+                        installed: installed.root,
+                        candidate: candidate.root,
+                        approval: .init(installed: old, candidate: new)
+                    ) {
+                        try candidate.write(Data([1]), "Resources/changed")
+                    }
+                }
+            }
+        }
+    }
+
+    private struct VerificationPairEvidence: Encodable {
+        let installedRevision: String
+        let candidateRevision: String
+        let testBinarySchema: Int
+        let syntheticReview: ReviewInspection
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_VERIFICATION_PAIR"] != nil))
+    func inspectSignedVerificationPair() {
+        do {
+            let token = ProcessInfo.processInfo.environment["RECALL_VERIFICATION_PAIR"] ?? ""
+            let directory = try stagingDirectory(token)
+            let installed = directory.appendingPathComponent("Installed.app", isDirectory: true)
+            let candidate = directory.appendingPathComponent("Candidate.app", isDirectory: true)
+            let identity = UpdateIdentity.verificationFixtures()
+            let old = try identity.inspect(bundle: installed)
+            let new = try identity.inspect(bundle: candidate)
+            guard old.revision != new.revision else { throw InspectionFailure.unchangedRevision }
+            let review = try inspectFixtureReview(
+                installed: installed,
+                candidate: candidate,
+                old: old,
+                new: new,
+                now: Date(timeIntervalSince1970: 1_800_000_000),
+                temporaryRoot: directory.deletingLastPathComponent(),
+                identity: identity
+            )
+            let evidence = VerificationPairEvidence(
+                installedRevision: old.revision,
+                candidateRevision: new.revision,
+                testBinarySchema: old.schema,
+                syntheticReview: review
+            )
+            let data = try JSONEncoder().encode(evidence)
+            print("VERIFICATION_PAIR_V1 " + String(decoding: data, as: UTF8.self))
+        } catch let failure as UpdateIdentity.Failure {
+            Issue.record("Verification pair rejected: \(failure)")
+        } catch {
+            Issue.record("Could not verify the disposable pair")
+        }
+    }
+#endif

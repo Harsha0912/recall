@@ -3,6 +3,9 @@ import Darwin
 import Foundation
 import MachO
 import Security
+#if DEBUG
+    import RecallStorage
+#endif
 
 struct UpdateIdentity {
     enum Failure: Error {
@@ -46,6 +49,18 @@ struct UpdateIdentity {
         self.check = check
     }
 
+    #if DEBUG
+        private var isVerificationFixture = false
+
+        static func verificationFixtures(
+            check: @escaping (URL) throws -> Signature = UpdateIdentity.signature(at:)
+        ) -> UpdateIdentity {
+            var identity = UpdateIdentity(check: check)
+            identity.isVerificationFixture = true
+            return identity
+        }
+    #endif
+
     func verify(bundle: URL, approved: UpdateBuild) throws -> UpdateBuild {
         let observed = try inspect(bundle: bundle)
         guard observed == approved else { throw Failure.identityMismatch }
@@ -77,6 +92,26 @@ struct UpdateIdentity {
         else { throw Failure.identityMismatch }
     }
 
+    private func stamp(_ info: [String: Any]) throws -> (String, Int) {
+        #if DEBUG
+            if isVerificationFixture {
+                guard let marker = info[VerificationLaunch.marker] as? NSNumber,
+                    CFGetTypeID(marker) == CFBooleanGetTypeID(), marker.boolValue,
+                    info["RecallRevision"] == nil, info["RecallSchemaVersion"] == nil,
+                    info["RecallGoogleClientID"] == nil, info["RecallGoogleClientSecret"] == nil,
+                    let revision = info["RecallVerificationRevision"] as? String
+                else { throw Failure.invalidBundle }
+                return (revision, Schema.latestVersion)
+            }
+        #endif
+        guard info[VerificationLaunch.marker] == nil, info["RecallVerificationRevision"] == nil,
+            let revision = info["RecallRevision"] as? String,
+            let schema = info["RecallSchemaVersion"] as? NSNumber,
+            CFGetTypeID(schema) != CFBooleanGetTypeID(), let number = Int(schema.stringValue)
+        else { throw Failure.invalidBundle }
+        return (revision, number)
+    }
+
     private func read(_ bundle: URL) throws -> Verified {
         let snapshot = try Self.snapshot(bundle)
         guard
@@ -85,16 +120,14 @@ struct UpdateIdentity {
                 options: [],
                 format: nil
             ) as? [String: Any],
-            info[VerificationLaunch.marker] == nil,
             info["CFBundleExecutable"] as? String == "RecallApp",
             info["CFBundlePackageType"] as? String == "APPL",
             let identifier = info["CFBundleIdentifier"] as? String,
             let version = info["CFBundleShortVersionString"] as? String,
-            info["CFBundleVersion"] as? String == version,
-            let revision = info["RecallRevision"] as? String,
-            revision.utf8.count == 40, revision.allSatisfy({ "0123456789abcdef".contains($0) }),
-            let schema = info["RecallSchemaVersion"] as? NSNumber,
-            CFGetTypeID(schema) != CFBooleanGetTypeID(), let number = Int(schema.stringValue)
+            info["CFBundleVersion"] as? String == version
+        else { throw Failure.invalidBundle }
+        let (revision, number) = try stamp(info)
+        guard revision.utf8.count == 40, revision.allSatisfy({ "0123456789abcdef".contains($0) })
         else { throw Failure.invalidBundle }
 
         var purposes: [String: String] = [:]
