@@ -72,7 +72,6 @@ function closeDetail() {
   openedFrom?.focus();
 }
 
-// `#ticket=X&at=<ISO 8601 or unix seconds>` opens the page on the hour around that moment.
 function applyAt(value) {
   const at = new Date(/^\d+$/.test(value) ? Number(value) * 1000 : value);
   if (Number.isNaN(at.getTime())) return;
