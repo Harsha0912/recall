@@ -6,6 +6,15 @@ import Testing
 @testable import RecallAudio
 
 @Test func pauseDropsTheChunksWaitingForTranscription() async throws {
+    try await checkBufferedClips(signInCancelled: nil)
+}
+
+@Test(arguments: [false, true])
+func driveSignInKeepsQueuedAndOpenAudio(cancelled: Bool) async throws {
+    try await checkBufferedClips(signInCancelled: cancelled)
+}
+
+private func checkBufferedClips(signInCancelled: Bool?) async throws {
     let context = try makeTestContext()
     let engine = GatedEngine()
     let pipeline = TranscriptionPipeline(
@@ -27,7 +36,7 @@ import Testing
     let audio = context.database.audioSegments
     try await recorder.start()
 
-    mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
+    mic.push(TestAudio.syllables(seconds: 65), startingAt: Date() - 65)
     #expect(await eventually { await engine.waitingCount == 1 })
     #expect(
         await eventually {
@@ -35,15 +44,32 @@ import Testing
         }
     )
 
-    await recorder.apply(RecordingState(paused: true))
+    let expected = signInCancelled == nil ? 1 : 3
+    if let signInCancelled {
+        var state = RecordingState()
+        state.holdForDriveSignIn()
+        await recorder.apply(state)
+        #expect(!mic.isRunning)
+        #expect(try audio.segments(from: .distantPast, to: .distantFuture).count == 3)
+        if signInCancelled {
+            let data = try JSONEncoder().encode(state)
+            await recorder.apply(try JSONDecoder().decode(RecordingState.self, from: data))
+        } else {
+            state.paused = false
+            await recorder.apply(state)
+        }
+        #expect(mic.isRunning == !signInCancelled)
+    } else {
+        await recorder.apply(RecordingState(paused: true))
+    }
     await engine.openGate()
     await recorder.stop()
     await recorder.waitForChunkHandler()
     await pipeline.waitUntilIdle()
 
     let kept = try audio.segments(from: .distantPast, to: .distantFuture)
-    #expect(kept.count == 1)
-    #expect(try context.database.transcripts.count() == 1)
+    #expect(kept.count == expected)
+    #expect(try context.database.transcripts.count() == expected)
     let pending = try context.database.transcripts.pendingAudioSegments(
         stream: .mic,
         excluding: [],
@@ -53,7 +79,7 @@ import Testing
     let clips = FileManager.default.enumerator(atPath: context.dataDirectory.path)?
         .compactMap { $0 as? String }
         .filter { $0.hasSuffix(".m4a.enc") }
-    #expect(clips?.count == 1)
+    #expect(clips?.count == expected)
 }
 
 private final class StuckStretchHandler: AudioChunkHandler, @unchecked Sendable {

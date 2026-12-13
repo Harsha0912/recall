@@ -32,6 +32,7 @@ enum MenuModel {
         if let line = state.claudeLine {
             entries.append(.info(line))
         }
+        if state.drivePauseRecovery { entries.append(.info(DrivePauseSaveError.message)) }
         entries.append(state.drive.entry(available: state.isDatabaseOpen && !state.isAway))
         entries.append(.separator)
         entries += switches(state)

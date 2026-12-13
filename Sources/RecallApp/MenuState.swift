@@ -40,6 +40,7 @@ struct MenuState: Equatable {
     var recordsPrivateWindows: Bool?
     var claudeLine: String?
     var drive = DriveMenu()
+    var drivePauseRecovery = false
 
     var systemAudioWarning: String? {
         guard control.recordsSystemAudio, phase == .recording || phase == .needsPermission,

@@ -173,10 +173,10 @@ public actor AudioRecorder: CaptureSource {
                 await recorder.turnOn(sendingTo: queue)
                 nowOn.insert(recorder.stream)
             } else {
-                await recorder.turnOff(keepingOpenChunk: !state.paused)
+                await recorder.turnOff(keepingOpenChunk: !state.discardsBufferedMedia)
             }
         }
-        if state.paused, let queue {
+        if state.discardsBufferedMedia, let queue {
             saver.delete(segmentIDs: await queue.dropWaiting())
         }
         if !streamsOn.subtracting(nowOn).isEmpty {

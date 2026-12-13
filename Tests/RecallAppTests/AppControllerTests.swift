@@ -147,3 +147,107 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(try !controller.control.read().paused)
     #expect(!controller.state.control.paused)
 }
+
+private actor SignInSource: CaptureSource {
+    nonisolated let name = "Sign in"
+    private(set) var state = RecordingState()
+    func start() async throws {}
+    func stop() async {}
+    func statusLine() async -> String { "" }
+    func apply(_ state: RecordingState) async { self.state = state }
+}
+
+@MainActor
+@Test(arguments: [false, true], [false, true])
+func driveHoldsCaptureBeforeOpeningTheBrowserAndOnCancellation(
+    cancelled: Bool,
+    attemptedResume: Bool
+) async throws {
+    let controller = makeController()
+    let control = controller.control
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let source = SignInSource()
+    let live = LiveSources(sources: [AwayAwareSource(wrapping: source, gate: AwayGate())])
+    try control.write(RecordingState(callMode: true))
+    await live.start(control: control)
+    var opened = false
+    do {
+        try await controller.withDriveSignIn(sources: live) {
+            opened = true
+            #expect(try control.read().paused)
+            #expect(await source.state.isStopped)
+            #expect(await !source.state.discardsBufferedMedia)
+            if attemptedResume {
+                try controller.perform(.resume)
+                await live.apply(try control.read())
+            }
+            #expect(await !source.state.recordsScreen)
+            #expect(await !source.state.recordsSystemAudio)
+            if cancelled { throw CancellationError() }
+        }
+        #expect(!cancelled)
+    } catch is CancellationError {
+        #expect(cancelled)
+    }
+    #expect(opened)
+    #expect(try control.read().paused == cancelled)
+    #expect(await source.state.isStopped == cancelled)
+    #expect(await !source.state.discardsBufferedMedia)
+    try controller.perform(.pause)
+    #expect(try control.read().discardsBufferedMedia)
+    await live.stop()
+}
+
+@MainActor
+@Test func explicitPauseDuringDriveSignInStillDiscardsAndStaysPaused() async throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    let source = SignInSource()
+    let live = LiveSources(sources: [source])
+    await live.start(control: controller.control)
+    try await controller.withDriveSignIn(sources: live) {
+        try controller.perform(.pause)
+    }
+    #expect(try controller.control.read().paused)
+    #expect(await source.state.discardsBufferedMedia)
+    await live.stop()
+}
+
+@MainActor
+@Test func failedDriveCancellationSaveNeedsASuccessfulExplicitResume() async throws {
+    let controller = makeController()
+    let control = controller.control
+    let manager = FileManager.default
+    defer { try? manager.removeItem(at: control.dataDirectory) }
+    let source = SignInSource()
+    let live = LiveSources(sources: [source])
+    do {
+        try await controller.withDriveSignIn(sources: live) {
+            try controller.perform(.resume)
+            try manager.removeItem(at: control.fileURL)
+            try manager.createDirectory(at: control.fileURL, withIntermediateDirectories: false)
+            throw CancellationError()
+        }
+        Issue.record("Expected a failed pause save")
+    } catch is DrivePauseSaveError {}
+    #expect(controller.state.control.paused)
+    #expect(MenuModel.entries(for: controller.state).contains(.info(DrivePauseSaveError.message)))
+    #expect(throws: RecordingControlError.self) { try controller.perform(.resume) }
+    try manager.removeItem(at: control.fileURL)
+    try control.write(RecordingState())
+    controller.controlChanged(try control.read())
+    try controller.perform(.toggleCallMode)
+    await live.apply(try control.read())
+    #expect(controller.state.control.paused)
+    #expect(await source.state.isStopped)
+    #expect(await !source.state.discardsBufferedMedia)
+    try controller.perform(.resume)
+    for _ in 0..<100 {
+        if await !source.state.isStopped { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await source.state.recordsScreen)
+    #expect(await source.state.recordsSystemAudio)
+    #expect(!controller.state.drivePauseRecovery)
+    #expect(!controller.state.control.paused)
+}

@@ -81,6 +81,35 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     #expect(try test.files().read(path).range(of: Data("ftyp".utf8)) != nil)
 }
 
+@Test(arguments: [false, true])
+func driveSignInFinishesTheOpenVideoBeforeAuthorization(cancelled: Bool) async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let frames = recorder(test, source: source)
+    try await frames.start()
+    await source.send(squareFrame(x: 0, at: 0))
+    try await waitUntil { await frames.frameCounts().kept == 1 }
+
+    var state = RecordingState()
+    state.holdForDriveSignIn()
+    await frames.apply(state)
+    #expect(await source.stopCount == 1)
+    #expect(try test.context.database.video.frameCount() == 1)
+    if cancelled {
+        let data = try JSONEncoder().encode(state)
+        await frames.apply(try JSONDecoder().decode(RecordingState.self, from: data))
+    } else {
+        state.paused = false
+        await frames.apply(state)
+    }
+    #expect(await source.startCount == (cancelled ? 1 : 2))
+    await frames.stop()
+    let segments = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(segments.count == 1)
+    let path = try #require(segments.first?.file)
+    #expect(try test.files().read(path).range(of: Data("ftyp".utf8)) != nil)
+}
+
 @Test func pauseThrowsTheOpenSegmentAway() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()

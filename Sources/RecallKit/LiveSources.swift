@@ -155,7 +155,7 @@ public actor LiveSources {
     private func captureState(_ requested: RecordingState) -> RecordingState {
         guard driveSignInPaused else { return requested }
         var state = requested
-        state.paused = true
+        state.holdForDriveSignIn()
         return state
     }
 

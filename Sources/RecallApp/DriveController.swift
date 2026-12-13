@@ -297,6 +297,8 @@ final class DriveController {
                 } else {
                     update("\(result.errors.count) files need attention. Retry sync.")
                 }
+            } catch is DrivePauseSaveError {
+                update()
             } catch {
                 nextRun = Date().addingTimeInterval(15 * 60)
                 let message = Task.isCancelled ? "Sync cancelled." : Self.message(error)
@@ -313,21 +315,11 @@ final class DriveController {
         async throws
     {
         guard let sources = app.sources else { throw DriveSessionError.setup }
-        let control = app.controller.control
-        await sources.setDriveSignInPaused(true, control: control)
-        do {
-            try Task.checkCancellation()
+        try await app.controller.withDriveSignIn(sources: sources) {
             guard !app.awayGate.isAway else { throw CancellationError() }
             let grant = try await oauth.authorize { url in NSWorkspace.shared.open(url) }
             try await finishSignIn(grant, session: session)
-        } catch {
-            do { try app.controller.perform(.pause) } catch {
-                throw DriveSessionError.setup
-            }
-            await sources.setDriveSignInPaused(false, control: control)
-            throw error
         }
-        await sources.setDriveSignInPaused(false, control: control)
     }
 
     private func finishSignIn(_ grant: DriveTokens, session: DriveSession) async throws {

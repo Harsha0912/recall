@@ -2,8 +2,12 @@ import Foundation
 
 public struct RecordingState: Equatable, Codable, Sendable {
     public var paused: Bool {
-        didSet { pausedUntil = nil }
+        didSet {
+            pausedUntil = nil
+            driveSignInHold = nil
+        }
     }
+    private var driveSignInHold: Bool?
     public var pausedUntil: Date?
     public var callMode: Bool
     public var visualRecordEnabled: Bool
@@ -39,6 +43,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
             Date.self,
             forKey: .discardBuffersRequestedAt
         )
+        driveSignInHold = try container.decodeIfPresent(Bool.self, forKey: .driveSignInHold)
         pausedUntil = try container.decodeIfPresent(Date.self, forKey: .pausedUntil)
         simulation = try container.decodeIfPresent(SimulationRequest.self, forKey: .simulation)
         request = try container.decodeIfPresent(AppRequest.self, forKey: .request)
@@ -51,6 +56,14 @@ public struct RecordingState: Equatable, Codable, Sendable {
         return now >= pausedUntil
     }
 
+    package mutating func holdForDriveSignIn() {
+        guard !paused else { return }
+        paused = true
+        driveSignInHold = true
+    }
+
+    package var discardsBufferedMedia: Bool { paused && driveSignInHold != true }
+
     public var isStopped: Bool { paused || isAway }
 
     public var recordsSystemAudio: Bool { !isStopped && callMode }
@@ -61,6 +74,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
-        case simulation, request
+        case simulation, request, driveSignInHold
     }
 }
