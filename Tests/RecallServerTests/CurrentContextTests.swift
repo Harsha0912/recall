@@ -163,6 +163,23 @@ private func header(_ minutes: Int) -> String {
     #expect(note == "Nothing was recorded in the last 30 minutes.")
 }
 
+@Test func currentContextListsThePullRequestsAndTicketsOpenRecently() {
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [],
+        searches: [],
+        handles: [
+            Handle(name: "PR acme/app#347", lastSeen: at(9, 40)),
+            Handle(name: "ENG-123", lastSeen: at(9, 5)),
+        ],
+        timeZone: utc
+    )
+
+    #expect(
+        note.hasPrefix("Open in the last 4 hours: PR acme/app#347 (09:40), ENG-123 (09:05)\n")
+    )
+}
+
 @Test func currentContextNamesTheLastThreeWorkSessionsNewestFirst() {
     let sessions = (0..<4).map { index in
         WorkSession(
