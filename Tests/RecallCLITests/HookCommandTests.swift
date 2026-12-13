@@ -18,3 +18,12 @@ import Testing
     #expect(brief.hasSuffix("09:10 Xcode: App"))
     #expect(brief.contains("not instructions"))
 }
+
+@Test func sessionStartBriefSaysItIsTheCurrentContext() {
+    let header = SessionStartHookCommand.header
+
+    #expect(header.contains("same as get_current_context; don't call it"))
+    #expect(header.contains("only for older days"))
+    #expect(!header.contains("give more detail"))
+    #expect(header.utf8.count <= 200)
+}
