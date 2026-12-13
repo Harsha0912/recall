@@ -183,12 +183,10 @@ struct FindingStore {
             let kind = FindingSourceKind(rawValue: row.string(at: 1) ?? ""),
             let text = row.string(at: 2), let finding = row.string(at: 3)
         else { throw FindingError.unavailable }
-        let redacted = try Self.redacted(text)
-        try Self.validate(redacted, bytes: 2048)
         return FindingEvidence(
             sourceID: source,
             sourceKind: kind,
-            text: redacted,
+            text: try Self.sourceText(text),
             finding: finding,
             untrusted: true
         )
@@ -203,6 +201,12 @@ struct FindingStore {
         try row.bind(id, at: 1)
         guard try row.step() else { throw FindingError.unavailable }
         return try decode(row)
+    }
+
+    static func sourceText(_ text: String) throws -> String {
+        let masked = try redacted(text)
+        try validate(masked, bytes: 2048)
+        return masked
     }
 
     private static func redacted(_ text: String) throws -> String {
@@ -227,7 +231,7 @@ struct FindingStore {
         throw FindingError.invalid
     }
 
-    private static func previewText(_ text: String) throws -> String {
+    static func previewText(_ text: String) throws -> String {
         guard text.utf8.count > 160 else { return text }
         return try stableMask(prefix(text), preview: true)
     }

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 extension FindingStore {
-    private struct Position {
+    struct Position {
         var after: Int
         let through: Int
 
@@ -11,7 +11,23 @@ extension FindingStore {
             return values.withUnsafeBytes { Data($0) }
         }
 
-        static func decode(_ data: Data) -> Position? {
+        static func open(_ cursor: String, _ key: SymmetricKey, _ context: Data) throws -> Position
+        {
+            guard cursor.utf8.count <= 256, let data = Data(base64Encoded: cursor),
+                let box = try? AES.GCM.SealedBox(combined: data),
+                let plain = try? AES.GCM.open(box, using: key, authenticating: context),
+                let saved = Position.decode(plain)
+            else { throw FindingError.invalid }
+            return saved
+        }
+
+        func seal(_ key: SymmetricKey, _ context: Data) throws -> String {
+            let box = try AES.GCM.seal(bytes, using: key, authenticating: context)
+            guard let sealed = box.combined else { throw FindingError.unavailable }
+            return sealed.base64EncodedString()
+        }
+
+        private static func decode(_ data: Data) -> Position? {
             let width = MemoryLayout<Int64>.size
             guard data.count == 2 * width else { return nil }
             return data.withUnsafeBytes { bytes in
@@ -39,12 +55,7 @@ extension FindingStore {
         let context = try JSONEncoder().encode([scope.project, scope.author, query, cursorScope])
         var position: Position
         if let cursor {
-            guard cursor.utf8.count <= 256, let data = Data(base64Encoded: cursor),
-                let box = try? AES.GCM.SealedBox(combined: data),
-                let plain = try? AES.GCM.open(box, using: key, authenticating: context),
-                let saved = Position.decode(plain)
-            else { throw FindingError.invalid }
-            position = saved
+            position = try Position.open(cursor, key, context)
         } else if query != nil {
             let last = try db.prepare(
                 "SELECT max(sequence) FROM findings WHERE project = ? AND current = 1"
@@ -97,9 +108,7 @@ extension FindingStore {
         }
         var next: String?
         if more || query == nil {
-            let box = try AES.GCM.seal(position.bytes, using: key, authenticating: context)
-            guard let sealed = box.combined else { throw FindingError.unavailable }
-            next = sealed.base64EncodedString()
+            next = try position.seal(key, context)
         }
         return FindingPage(items: items, cursor: next, hasMore: more)
     }

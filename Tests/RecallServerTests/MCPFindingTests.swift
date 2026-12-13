@@ -439,3 +439,95 @@ private func names(_ server: MCPServer) async throws -> [String] {
     #expect(changes.items.first?.id == item.id)
     #expect(changes.items.first?.deleted == true)
 }
+
+@Test func sourceToolsRequireExplicitGrantsAndKeepExistingToolSchemas() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let bank = try FindingBank(directory: folder, key: DatabaseKey.random())
+    func client(_ permissions: Set<FindingPermission>) throws -> MCPServer {
+        try MCPServer(findings: bank.grant(author: "A", project: "atlas", permissions: permissions))
+    }
+    let original = try client([.read, .evidence, .contribute])
+    let full = try client([.read, .evidence, .contribute, .sources])
+    let preview = try client([.sources])
+    let expansion = try client([.sources, .evidence])
+    let history = MCPServer(nothingRecordedIn: folder)
+    #expect(try await names(preview) == ["source_changes"])
+    #expect(try await names(expansion) == ["source_changes", "source_evidence"])
+    #expect(try await names(history) == MCPTools.names)
+    let legacy = try await request(original, "tools/list")
+    let extended = try await request(full, "tools/list")
+    guard case .array(let old) = legacy["result"]?.objectValue?["tools"],
+        case .array(let all) = extended["result"]?.objectValue?["tools"]
+    else { throw FindingError.unavailable }
+    #expect(old.count == 5 && Array(all.dropLast(2)) == old)
+    for tool in all.suffix(2) {
+        #expect(tool.objectValue?["annotations"]?.objectValue?["readOnlyHint"] == .bool(true))
+    }
+    let id = try bank.register(project: "atlas", text: "Observation", expires: .distantFuture)
+    let args: Fields = ["sourceID": .string(id)]
+    for denied in [original, try client([]), try client([.evidence])] {
+        #expect(try await call(denied, "source_changes")["error"] != nil)
+        #expect(try await call(denied, "source_evidence", args)["error"] != nil)
+    }
+    #expect(try await call(preview, "source_evidence", args)["error"] != nil)
+    #expect(try await call(expansion, "finding_changes")["error"] != nil)
+    #expect(try await call(expansion, "finding_evidence", ["id": .string(id)])["error"] != nil)
+    let invalid: [Fields] = [
+        ["project": "other"], ["author": "B"], ["requestID": "one"], ["limit": .integer(0)],
+        ["limit": .integer(11)], ["limit": "1"], ["cursor": "invalid"],
+        ["cursor": .string(String(repeating: "A", count: 257))],
+    ]
+    for arguments in invalid {
+        #expect(try await call(full, "source_changes", arguments)["error"] != nil)
+    }
+    let forged: Fields = ["project": "atlas", "sourceID": .string(id)]
+    #expect(try await call(full, "source_evidence", forged)["error"] != nil)
+}
+
+@Test func sourceChangesPageMaskedEvidenceAndContentFreeDeletions() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let bank = try FindingBank(directory: folder, key: DatabaseKey.random())
+    let session = try bank.grant(author: "A", project: "atlas", permissions: [.sources, .evidence])
+    let server = MCPServer(findings: session)
+    let prefix = String(repeating: "note ", count: 28)
+    let secret = "s\u{200B}k-" + String(repeating: "X", count: 25)
+    let first = try bank.register(
+        project: "atlas",
+        text: prefix + secret + " private tail",
+        expires: .distantFuture
+    )
+    let foreign = try bank.register(project: "elsewhere", text: "Hidden", expires: .distantFuture)
+    let second = try bank.register(project: "atlas", text: "Second", expires: .distantFuture)
+    let third = try bank.register(project: "atlas", text: "Third", expires: .distantFuture)
+    let page = try payload(await call(server, "source_changes"))
+    #expect(Set(page.keys) == ["items", "cursor", "hasMore"])
+    #expect(page["hasMore"] == .bool(true))
+    let rows = try items(page)
+    try #require(rows.map { $0["sourceID"] } == [.string(first), .string(second)])
+    let row = rows[0]
+    #expect(Set(row.keys) == ["sourceID", "sourceKind", "untrusted", "preview", "deleted"])
+    #expect(row["sourceKind"] == "observation" && row["untrusted"] == .bool(true))
+    let preview = try #require(row["preview"]?.stringValue)
+    #expect(preview.utf8.count <= 160 && preview.hasPrefix(prefix + "[REDACTED"))
+    #expect(!preview.contains("XXX") && !preview.contains("tail"))
+    let args: Fields = ["sourceID": .string(first)]
+    let evidence = try payload(await call(server, "source_evidence", args))
+    #expect(evidence["text"] == .string(prefix + "[REDACTED:api-key] private tail"))
+    #expect(evidence["untrusted"] == .bool(true) && evidence["sourceID"] == .string(first))
+    let cursor = try #require(page["cursor"])
+    try bank.remove(sourceID: first)
+    let tail = try payload(await call(server, "source_changes", ["cursor": cursor]))
+    let changes = try items(tail)
+    try #require(changes.count == 2)
+    #expect(changes[0]["sourceID"] == .string(third))
+    #expect(
+        changes[1] == [
+            "sourceID": .string(first), "deleted": .bool(true), "untrusted": .bool(true),
+        ]
+    )
+    let denied = try await call(server, "source_evidence", args)
+    let other = try await call(server, "source_evidence", ["sourceID": .string(foreign)])
+    #expect(denied == other && denied["result"]?.objectValue?["isError"] == .bool(true))
+}
