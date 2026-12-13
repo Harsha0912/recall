@@ -20,6 +20,8 @@ let package = Package(
             traits: ["Diarizer"]
         ),
         .package(url: "https://github.com/jkrukowski/swift-embeddings.git", exact: "0.1.1"),
+        .package(url: "https://github.com/jkrukowski/swift-safetensors.git", from: "0.1.1"),
+        .package(url: "https://github.com/huggingface/swift-transformers.git", from: "1.4.0"),
     ],
     targets: [
         .target(name: "RecallCore"),
@@ -52,6 +54,8 @@ let package = Package(
             dependencies: [
                 "RecallCore",
                 .product(name: "Embeddings", package: "swift-embeddings"),
+                .product(name: "Safetensors", package: "swift-safetensors"),
+                .product(name: "Tokenizers", package: "swift-transformers"),
             ]
         ),
 
@@ -128,7 +132,11 @@ let package = Package(
         ),
         .testTarget(
             name: "RecallEmbeddingsTests",
-            dependencies: ["RecallEmbeddings", "RecallTestSupport"]
+            dependencies: [
+                "RecallEmbeddings", "RecallTestSupport",
+                .product(name: "Embeddings", package: "swift-embeddings"),
+                .product(name: "Safetensors", package: "swift-safetensors"),
+            ]
         ),
         .testTarget(name: "RecallDriveTests", dependencies: ["RecallDrive"]),
         .testTarget(
