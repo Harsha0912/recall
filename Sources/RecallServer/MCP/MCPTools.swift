@@ -207,8 +207,8 @@ struct MCPTools: Sendable {
         tool(
             "get_current_context",
             "Call this first. A Recall session-start note in context is this result at the "
-                + "time it names: skip the call while that note is recent, and call again if "
-                + "time has passed or the user asks what they are doing now. "
+                + "time it names: use it instead of this call only for the user's first "
+                + "message, and call this for later questions. "
                 + "A short plain-text note, at most 1.3 KB: the last 3 work sessions "
                 + "of the past 4 hours (or of the last day with activity), the top 3 topics "
                 + "the user searched for in the last 3 days, then the apps, windows, "
