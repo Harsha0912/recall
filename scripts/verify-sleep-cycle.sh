@@ -67,6 +67,16 @@ now_utc() {
     date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
+printf '%s\n' '{"skipped":["accessibility","screenRecording","microphone"]}' \
+    >"$data_dir/onboarding.json"
+chmod 600 "$data_dir/onboarding.json"
+if resumed="$("$recall" resume 2>&1)"; then
+    report PASS "setup marked done and recording resumed in $data_dir"
+else
+    report FAIL "setup marked done and recording resumed in $data_dir" "$resumed"
+    exit 1
+fi
+
 "$app/Contents/MacOS/RecallApp" >"$data_dir/verify-app.log" 2>&1 &
 app_pid=$!
 
