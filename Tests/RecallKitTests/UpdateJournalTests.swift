@@ -119,6 +119,76 @@ private final class Fixture {
 
 @Suite
 struct UpdateJournalTests {
+    @Test func legacyCheckpointReopensAndContinuesWithoutMigration() throws {
+        struct LegacyCheckpoint: Codable {
+            let id: UUID
+            let transaction: Tx
+            let history: [Tx.Transition]
+        }
+
+        let fixture = try Fixture()
+        let previous = Tx.Segment(build: oldBuild, start: epoch)
+        let transaction = try #require(
+            Tx(
+                check: pair,
+                trigger: .manual,
+                segment: previous,
+                observation: snapshot(
+                    1,
+                    installed: oldBuild,
+                    alternate: newBuild,
+                    launch: fixture.launch
+                )
+            )
+        )
+        let boundary = Tx.Transition(
+            previous: .init(build: release("0"), start: epoch.addingTimeInterval(-10)),
+            candidate: oldBuild,
+            lastCapture: epoch.addingTimeInterval(-1),
+            next: previous
+        )
+        let legacy = LegacyCheckpoint(id: UUID(), transaction: transaction, history: [boundary])
+        let purpose = Data("recall-update-journal-v1".utf8)
+        let box = try AES.GCM.seal(
+            JSONEncoder().encode(legacy),
+            using: fixture.key,
+            authenticating: purpose
+        )
+        let bytes = try #require(box.combined)
+        let file = fixture.directory.appendingPathComponent("updates.sealed")
+        try #require(
+            FileManager.default.createFile(
+                atPath: file.path,
+                contents: bytes,
+                attributes: [.posixPermissions: 0o600]
+            )
+        )
+
+        let reopened = try #require(try fixture.journal.current())
+        #expect(reopened.id == legacy.id)
+        #expect(reopened.completed == [boundary])
+        #expect(try Data(contentsOf: file) == bytes)
+        let advanced = try fixture.resume(
+            .stop,
+            snapshot(2, installed: oldBuild, alternate: newBuild)
+        )
+        let plaintext = try AES.GCM.open(
+            AES.GCM.SealedBox(combined: Data(contentsOf: file)),
+            using: fixture.key,
+            authenticating: purpose
+        )
+        let fields = try #require(
+            try JSONSerialization.jsonObject(with: plaintext) as? [String: Any]
+        )
+        #expect(Set(fields.keys) == ["id", "transaction", "history"])
+        let decoded = try JSONDecoder().decode(LegacyCheckpoint.self, from: plaintext)
+        #expect(decoded.id == advanced.id)
+        #expect(decoded.id != legacy.id)
+        #expect(decoded.transaction.step == .exchange)
+        #expect(decoded.transaction.originalLaunch == fixture.launch)
+        #expect(decoded.history == [boundary])
+    }
+
     @Test(arguments: [true, false])
     func aSurvivingDescriptorDoesNotExtendTheLock(throwing: Bool) throws {
         let fixture = try Fixture()

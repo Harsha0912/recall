@@ -854,3 +854,167 @@ struct UpdateCadenceTests {
         }
     }
 }
+
+private struct DiskCadence {
+    let fixture: CadenceFixture
+    let directory: URL
+    let key = SymmetricKey(size: .bits256)
+
+    init(_ pair: Pair) throws {
+        fixture = try CadenceFixture(pair)
+        directory = pair.old.deletingLastPathComponent().appendingPathComponent("cadence")
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+    }
+
+    var file: URL { directory.appendingPathComponent("cadence.sealed") }
+
+    var history: UpdateCadenceHistory {
+        .init(directory: directory, key: key, assessment: fixture.coordinator.assessment)
+    }
+
+    var coordinator: UpdateCadence {
+        let base = fixture.coordinator
+        return .init(
+            assessment: base.assessment,
+            history: history,
+            now: base.now,
+            evidence: base.evidence
+        )
+    }
+}
+
+@Suite
+struct UpdateCadenceHistoryTests {
+    @Test func dailyCompletionAndManualClockSurviveReopen() throws {
+        try withPair { pair, _, _ in
+            let disk = try DiskCadence(pair)
+            #expect(throws: UpdateCadence.Failure.discontinuity) {
+                try disk.coordinator.check(.daily)
+            }
+            try disk.history.bootstrap(at: now)
+            #expect(throws: Journal.Failure.conflict) { try disk.history.bootstrap(at: now) }
+            let first = try disk.coordinator.check(.daily)
+            #expect(first.report?.decision == .eligible(sequence: 6))
+            disk.fixture.time = now.addingTimeInterval(10)
+            #expect(try disk.coordinator.check(.manual).nextDaily == first.nextDaily)
+            disk.fixture.time = now.addingTimeInterval(9)
+            #expect(throws: UpdateCadence.Failure.discontinuity) {
+                try disk.coordinator.check(.manual)
+            }
+            disk.fixture.time = first.nextDaily.addingTimeInterval(-1)
+            #expect(try disk.coordinator.check(.daily).report == nil)
+            disk.fixture.time = first.nextDaily
+            #expect(try disk.coordinator.check(.daily).report?.decision == .eligible(sequence: 6))
+            try FileManager.default.removeItem(at: disk.file)
+            #expect(throws: UpdateCadence.Failure.discontinuity) {
+                try disk.coordinator.check(.manual)
+            }
+        }
+    }
+
+    @Test func interruptionKeepsTheLastSyncedReservationAndReleasesTheLock() throws {
+        try withPair { pair, _, _ in
+            let disk = try DiskCadence(pair)
+            try disk.history.bootstrap(at: now)
+            let retry = now.addingTimeInterval(300)
+            #expect(throws: CocoaError.self) {
+                try disk.history.withExclusiveAccess { state, save in
+                    var pending = try #require(state)
+                    pending.delay = .retry(retry)
+                    try save(pending)
+                    #expect(throws: UpdateCadence.Failure.busy) {
+                        try disk.coordinator.check(.manual)
+                    }
+                    throw CocoaError(.fileReadUnknown)
+                }
+            }
+            let waiting = try disk.coordinator.check(.daily)
+            #expect(waiting.report == nil)
+            #expect(waiting.nextDaily == retry)
+            disk.fixture.time = retry
+            #expect(try disk.coordinator.check(.daily).report?.decision == .eligible(sequence: 6))
+        }
+    }
+
+    @Test func staleOrUnauthenticatedHistoryCannotBeOverwritten() throws {
+        try withPair { pair, _, _ in
+            let disk = try DiskCadence(pair)
+            try disk.history.bootstrap(at: now)
+            let initial = try Data(contentsOf: disk.file)
+            _ = try disk.coordinator.check(.daily)
+            let sealed = try Data(contentsOf: disk.file)
+            #expect(throws: Journal.Failure.conflict) {
+                try disk.history.withExclusiveAccess { state, save in
+                    let output = try FileHandle(forWritingTo: disk.file)
+                    defer { try? output.close() }
+                    try output.truncate(atOffset: 0)
+                    try output.write(contentsOf: initial)
+                    try save(try #require(state))
+                }
+            }
+            #expect(try Data(contentsOf: disk.file) == initial)
+            let foreign = UpdateCadenceHistory(
+                directory: disk.directory,
+                key: disk.key,
+                assessment: Gate(channel: "preview", publicKey: pair.key.publicKey)
+            )
+            #expect(throws: Journal.Failure.invalidRecord) { try foreign.bootstrap(at: now) }
+            let wrongKey = UpdateCadenceHistory(
+                directory: disk.directory,
+                key: .init(size: .bits256),
+                assessment: disk.fixture.coordinator.assessment
+            )
+            #expect(throws: Journal.Failure.invalidRecord) { try wrongKey.bootstrap(at: now) }
+            let journal = Journal(directory: disk.directory, key: disk.key)
+            try #require(
+                FileManager.default.createFile(
+                    atPath: disk.directory.appendingPathComponent("updates.sealed").path,
+                    contents: sealed,
+                    attributes: [.posixPermissions: 0o600]
+                )
+            )
+            #expect(throws: Journal.Failure.invalidRecord) { try journal.current() }
+            var damaged = sealed
+            damaged[0] ^= 1
+            for bytes in [damaged, Data(), Data(count: 4097)] {
+                try bytes.write(to: disk.file)
+                #expect(throws: Journal.Failure.invalidRecord) {
+                    try disk.coordinator.check(.daily)
+                }
+                #expect(throws: Journal.Failure.invalidRecord) {
+                    try disk.history.bootstrap(at: now)
+                }
+                #expect(try Data(contentsOf: disk.file) == bytes)
+            }
+        }
+    }
+
+    @Test func redirectedHistoryAndLockAreRejected() throws {
+        try withPair { pair, _, _ in
+            let disk = try DiskCadence(pair)
+            try disk.history.bootstrap(at: now)
+            let files = FileManager.default
+            for name in ["cadence.sealed", "cadence.lock"] {
+                let path = disk.directory.appendingPathComponent(name)
+                let outside = disk.directory.deletingLastPathComponent().appendingPathComponent(
+                    name
+                )
+                try files.moveItem(at: path, to: outside)
+                let original = try Data(contentsOf: outside)
+                try files.createSymbolicLink(at: path, withDestinationURL: outside)
+                #expect(throws: Journal.Failure.unavailable) { try disk.coordinator.check(.daily) }
+                #expect(try Data(contentsOf: outside) == original)
+                try files.removeItem(at: path)
+                try files.linkItem(at: outside, to: path)
+                #expect(throws: Journal.Failure.self) { try disk.coordinator.check(.daily) }
+                #expect(try Data(contentsOf: outside) == original)
+                try files.removeItem(at: path)
+                try files.moveItem(at: outside, to: path)
+            }
+        }
+    }
+}
