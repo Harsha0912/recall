@@ -131,6 +131,17 @@ enum MenuModel {
                 )
             )
         )
+        if let signedIn = state.isDriveSignedIn {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Back up old video and audio to Google Drive",
+                        action: .toggleDrive,
+                        isChecked: signedIn
+                    )
+                )
+            )
+        }
         return entries
     }
 

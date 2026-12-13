@@ -140,7 +140,7 @@ The `recall` command. Depends on RecallKit, RecallCore, RecallServer, RecallAudi
 
 ### RecallApp
 
-The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer and RecallEmbeddings.
+The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer, RecallEmbeddings and RecallDrive.
 
 At launch it reads `config.json`, opens the database once (off the main thread, because that reads the Keychain), builds a `LiveSources` list and starts it. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. `AppDelegate` owns the lifecycle, `StatusItemController` draws the menu, `AppStatusWriter` writes the `app-status.json` file and `PermissionRequester` runs the "Request permissions…" item. At quit the app stops every source before it exits. The app writes `app-status.json` in the data folder (pid, version, the three permissions, state, last capture, one line per source) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permissions. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
 
@@ -386,7 +386,7 @@ The app keeps its state in plain values, and AppKit only draws them:
 - `MenuModel.entries(for:)` turns a state into menu lines (`MenuEntry`), and `StatusIconModel(state:)` picks the SF Symbol and the tooltip. Both are plain Swift, so `RecallAppTests` checks them without a window.
 - `AppController` runs the switch changes (`ControlAction`) through `RecordingControl`. A timed pause is `pausedUntil` in `control.json`. Tests drive it with a temporary data folder and a made-up clock.
 - `StatusItemController` rebuilds the `NSMenu` from `MenuModel` each time the menu opens, so it never shows stale items.
-- `AppDelegate` connects them. Menu actions live in `AppDelegate+Actions.swift`, and sleep, wake and the lock screen in `AppDelegate+Session.swift`. `AppDelegate` opens the onboarding window at launch.
+- `AppDelegate` connects them. Menu actions live in `AppDelegate+Actions.swift`, sleep, wake and the lock screen in `AppDelegate+Session.swift`, and the Google Drive switch in `AppDelegate+Drive.swift`, which keeps one `DriveSession` (nil in a build without a Google client) and signs in through `SignInReceiver`. `AppDelegate` opens the onboarding window at launch.
 - `GlobalHotKeys` registers shortcuts with Carbon's `RegisterEventHotKey`. `HotKeyCombo` (RecallCore) reads `"ctrl+opt+cmd+R"` and knows the key codes, so `config.json` is checked in tests.
 - `SessionWatcher` listens for sleep and wake (`NSWorkspace`) and for lock, screensaver and user switching. `AwayGate` (RecallKit) remembers why nobody is at the Mac, and `AwayAwareSource` wraps each recorder so it gets `isAway` while away, which stops it and saves what it holds. `control.json` is never touched for this, so unlocking cannot undo a pause you chose.
 - Sleep stops every source and wake starts them again. Starts and stops queue behind each other (`queueLifecycle`), so a quick sleep and wake cannot run them out of order.

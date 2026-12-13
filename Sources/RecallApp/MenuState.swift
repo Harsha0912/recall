@@ -40,6 +40,7 @@ struct MenuState: Equatable {
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
     var claudeLine: String?
+    var isDriveSignedIn: Bool?
 
     var systemAudioWarning: String? {
         guard control.recordsSystemAudio, phase == .recording || phase == .needsPermission,

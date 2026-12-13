@@ -291,3 +291,24 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(search?.shortcut == nil)
     #expect(!state.isServerEnabled)
 }
+
+@Test func theDriveSwitchIsHiddenWithoutAGoogleClient() {
+    let drive = buttons(MenuModel.entries(for: MenuState())).first { $0.action == .toggleDrive }
+    #expect(drive == nil)
+}
+
+@Test func theDriveSwitchIsUncheckedWhenSignedOut() {
+    var state = MenuState()
+    state.isDriveSignedIn = false
+    let drive = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleDrive }
+    #expect(drive?.title == "Back up old video and audio to Google Drive")
+    #expect(drive?.isChecked == false)
+    #expect(drive?.isEnabled == true)
+}
+
+@Test func theDriveSwitchIsCheckedWhenSignedIn() {
+    var state = MenuState()
+    state.isDriveSignedIn = true
+    let drive = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleDrive }
+    #expect(drive?.isChecked == true)
+}

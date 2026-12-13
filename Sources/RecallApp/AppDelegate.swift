@@ -1,6 +1,7 @@
 import AppKit
 import OSLog
 import RecallCore
+import RecallDrive
 import RecallKit
 import RecallScreen
 import RecallServer
@@ -32,6 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isRetentionRunning = false
     var todayReadAt: Date?
     var awaySince: Date?
+    lazy var driveSession: DriveSession? = Self.makeDriveSession()
+    var isDriveBusy = false
+    var driveSignInPage: URL?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
     private var menuBarWatch = MenuBarItemWatch()
@@ -62,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchControlFile()
         attachLifecycle()
         startHousekeeping()
+        refreshDriveSwitch()
         start()
     }
 

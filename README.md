@@ -144,12 +144,13 @@ The menu has:
 - Call mode (record system audio), a checkmark. Off by default.
 - Visual record, a checkmark. Turning it off stops video and its OCR fallback. Audio settings stay the same.
 - Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
+- Back up old video and audio to Google Drive, a checkmark that shows only in a build with a Google client (see "Google Drive sign-in"). Turning it on opens Google's sign-in page in your browser. Turning it off signs out and asks whether to delete the copies already on Drive.
 - Delete recent, a submenu with the last 5, 15 or 60 minutes.
 - A line for today, such as "Today: 6 apps, 14 web searches", updated once a minute (the number of moments saved until it is first read), and one status line per recorder.
 - Settings, a submenu with Start at login, Request permissions…, Open Accessibility Settings… and Open data folder.
 - Quit Recall.
 
-Every switch except Local server goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
+Every switch except Local server and Google Drive goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
 
 When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
 

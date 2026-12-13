@@ -27,6 +27,8 @@ extension AppDelegate {
             copyContext()
         case .toggleLocalServer:
             toggleLocalServer()
+        case .toggleDrive:
+            toggleDrive()
         case .connectClaude:
             showClaudeSetup()
         case .retry:

@@ -18,6 +18,7 @@ enum MenuAction: Equatable {
     case openSearchPage
     case copyContext
     case toggleLocalServer
+    case toggleDrive
     case connectClaude
     case retry
     case quit
