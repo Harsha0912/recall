@@ -157,8 +157,17 @@ enum ServerSetup {
         return queries
     }
 
-    static func recordedQueries(dataDirectory: URL) throws -> RecallQueries? {
-        guard let database = try RecallDatabase.openExisting(in: dataDirectory) else {
+    static func recordedQueries(
+        dataDirectory: URL,
+        keyStore: KeychainKeyStore = KeychainKeyStore()
+    ) throws -> RecallQueries? {
+        guard
+            let database = try RecallDatabase.openExisting(
+                in: dataDirectory,
+                keyStore: keyStore,
+                upgrade: .printing
+            )
+        else {
             return nil
         }
         return RecallQueries(
@@ -166,7 +175,7 @@ enum ServerSetup {
             searcher: ServiceSearch.installed(database: database, dataDirectory: dataDirectory),
             control: RecordingControl(dataDirectory: dataDirectory),
             dataDirectory: dataDirectory,
-            mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: KeychainKeyStore())
+            mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: keyStore)
         )
     }
 }

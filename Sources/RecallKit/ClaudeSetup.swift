@@ -32,7 +32,7 @@ public struct ClaudeSetup: Equatable, Sendable {
         return parts.joined(separator: " ")
     }
 
-    private var customFolder: String? {
+    var customFolder: String? {
         let standard = RecallConfig.defaultDataDirectory.standardizedFileURL.path
         let folder = dataDirectory.standardizedFileURL.path
         return folder == standard ? nil : folder
