@@ -157,7 +157,8 @@ struct UpdateTransaction: Sendable, Codable {
         _ observation: Observation,
         stoppedAtLastCapture: Date? = nil,
         health: Health? = nil,
-        rollbackSafe: Bool = false
+        rollbackSafe: Bool = false,
+        forwardAuthorized: Bool = true
     ) {
         switch step {
         case .updated, .rolledBack, .needsAttention: return
@@ -182,14 +183,18 @@ struct UpdateTransaction: Sendable, Codable {
                 capture <= observation.time
             else { return }
             lastCapture = capture
-            step = .exchange
+            if forwardAuthorized { step = .exchange } else if rollbackSafe { step = .relaunch }
+        case (.exchange, .stopped) where !forwardAuthorized && original && rollbackSafe:
+            step = .relaunch
         case (.exchange, .stopped) where replaced:
-            step = .launch
+            if forwardAuthorized { step = .launch } else if rollbackSafe { step = .restore }
+        case (.launch, .stopped), (.verify, .stopped):
+            if !forwardAuthorized && replaced && rollbackSafe { step = .restore }
         case (.launch, .running(let build, let id)) where replaced && build == candidate:
             guard id != originalLaunch else { return }
             launchRequestedAt = before
             activeLaunch = id
-            step = .verify
+            if forwardAuthorized { step = .verify } else if rollbackSafe { step = .stopForRollback }
         case (.stopForRollback, .stopped) where replaced && rollbackSafe:
             step = .restore
         case (.restore, .stopped) where original:
@@ -205,6 +210,10 @@ struct UpdateTransaction: Sendable, Codable {
                 build == observation.verifiedInstalled, id == activeLaunch, let lastCapture,
                 let launchRequestedAt
             else { return }
+            if !recovering && !forwardAuthorized {
+                if rollbackSafe { step = .stopForRollback }
+                return
+            }
             guard let health, health.launchID == id else { return }
             if let capture = health.firstCapture {
                 guard capture >= launchRequestedAt, capture <= observation.time else { return }
