@@ -189,6 +189,26 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
 }
 
 @Suite(.serialized) struct LegacyFrameTests {
+    @Test func blockingFrameReadsLeaveTheCooperativePoolAvailable() async throws {
+        let worker = FrameSampleWorker()
+        let key = DispatchSpecificKey<Bool>()
+        worker.queue.setSpecific(key: key, value: true)
+        let release = DispatchSemaphore(value: 0)
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let read = Task {
+            defer { signal.finish() }
+            try await worker.read(()) { _ in
+                #expect(DispatchQueue.getSpecific(key: key) == true)
+                signal.yield()
+                #expect(release.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        for await _ in started { break }
+        read.cancel()
+        release.signal()
+        await #expect(throws: CancellationError.self) { try await read.value }
+    }
+
     @Test(.serialized, .timeLimit(.minutes(1)), arguments: [Int32(600), Int32(1000)])
     func exactImageUsesVerifiedSampleTime(scale: Int32) async throws {
         let test = try VisualTestFolder()

@@ -1,6 +1,24 @@
 import AVFoundation
 import RecallStorage
 
+actor FrameSampleWorker {
+    static let shared = FrameSampleWorker()
+    nonisolated let queue = DispatchSerialQueue(label: "recall.frame.verify")
+
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        queue.asUnownedSerialExecutor()
+    }
+
+    func read<Value>(_ input: sending Value, _ operation: @Sendable (Value) throws -> Void)
+        throws -> sending Value
+    {
+        try Task.checkCancellation()
+        try operation(input)
+        try Task.checkCancellation()
+        return input
+    }
+}
+
 package enum ExactFrameImage {
     package static func validate(
         _ frame: FrameRecord,
@@ -18,7 +36,7 @@ package enum ExactFrameImage {
     }
 
     package static func image(
-        in asset: AVURLAsset,
+        in asset: sending AVURLAsset,
         milliseconds: Int,
         elapsed: TimeInterval,
         preview: Bool = false
@@ -30,9 +48,11 @@ package enum ExactFrameImage {
         }
         let scale = try await track.load(.naturalTimeScale)
         let time = try position(milliseconds: milliseconds, elapsed: elapsed, scale: scale)
-        try verifySample(at: time, asset: asset, track: track)
+        let verified = try await FrameSampleWorker.shared.read((asset, track)) { source in
+            try verifySample(at: time, asset: source.0, track: source.1)
+        }
         try Task.checkCancellation()
-        let generator = AVAssetImageGenerator(asset: asset)
+        let generator = AVAssetImageGenerator(asset: verified.0)
         if preview {
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 1440, height: 900)
@@ -78,6 +98,7 @@ package enum ExactFrameImage {
         let lower = max(CMTime.zero, time - tick)
         let upper = time + tick
         reader.timeRange = CMTimeRange(start: lower, end: upper + tick)
+        try Task.checkCancellation()
         guard reader.startReading() else { throw FrameReaderError.unverifiedFrame }
         defer {
             if reader.status == .reading { reader.cancelReading() }
