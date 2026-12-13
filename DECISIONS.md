@@ -2509,3 +2509,13 @@ Costs:
 - `stop()` still returns only when queued saves finish, which can take as long as the database stays busy. Capture stops at once.
 - While the database stays busy, each closed segment waiting in the queue keeps its encoded video in memory until its save ends.
 - The audio saver (`AudioSegmentSaver`) still saves inside its actor and is unchanged.
+
+## 2026-12-13: Arm the embedding worker's timeout before writing the request
+
+`WorkerProcess.blockingExchange` used to write the request first and set the timeout alarm after. When the write failed because the worker had closed its standard input, `stoppedError` waited for the worker to exit with no alarm set, so a worker that closed its input but kept running (stuck in the model, say) blocked that thread, and every later embed call behind the turn lock, forever. The alarm is now set before the write, so that wait, and a write that blocks on a full pipe, end when the request timeout kills the worker, and the call fails with `timedOut`. The cost: the time spent writing a request now counts toward its timeout.
+
+## 2026-12-13: Comment check parsing rules for YAML quotes, shell arithmetic and block scalars
+
+- In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
+- In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
+- A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
