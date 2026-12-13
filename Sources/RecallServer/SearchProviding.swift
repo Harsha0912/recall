@@ -33,6 +33,7 @@ public struct SearchRequest: Equatable, Sendable {
     public var since: Date?
     public var until: Date?
     public var limit: Int
+    public var titleOrURLContains: String?
 
     public init(
         query: String,
@@ -42,7 +43,8 @@ public struct SearchRequest: Equatable, Sendable {
         speaker: String? = nil,
         since: Date? = nil,
         until: Date? = nil,
-        limit: Int = 20
+        limit: Int = 20,
+        titleOrURLContains: String? = nil
     ) {
         self.query = query
         self.mode = mode
@@ -52,6 +54,7 @@ public struct SearchRequest: Equatable, Sendable {
         self.since = since
         self.until = until
         self.limit = limit
+        self.titleOrURLContains = titleOrURLContains
     }
 }
 

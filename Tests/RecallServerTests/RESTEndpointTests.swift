@@ -308,6 +308,21 @@ func badControlBodiesAre400s(body: String) async throws {
     #expect(titleWindows.compactMap { $0["windowTitle"] as? String } == ["Groceries"])
 }
 
+@Test func searchForAFolderKeepsOnlyScreenTextFromWindowsNamingIt() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+
+    let (status, byURL) = try await test.get("/v1/search?q=budget&cwd=/Users/sam/Code/Example")
+    let (_, elsewhere) = try await test.get("/v1/search?q=budget&cwd=/Users/sam/groceries")
+
+    #expect(status == 200)
+    let urlResults = try #require(byURL?["results"] as? [[String: Any]])
+    let otherResults = try #require(elsewhere?["results"] as? [[String: Any]])
+    #expect(urlResults.compactMap { $0["kind"] as? String } == ["screen"])
+    #expect(urlResults.compactMap { $0["windowTitle"] as? String } == ["Budget sheet"])
+    #expect(otherResults.isEmpty)
+}
+
 @Test func recentActivityIncludesAWindowThatGrewIntoTheRange() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
