@@ -86,6 +86,7 @@ public actor LiveSources {
                 ),
                 watchesSleep: false,
                 speechCheck: SileroSpeechCheck(),
+                reportsStreamCounts: VerificationLaunch.marked,
                 isAway: audioAway
             ),
             FrameRecorder(context: context, isAway: isAway, recentFrames: frames),

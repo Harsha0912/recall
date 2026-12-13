@@ -23,6 +23,8 @@ actor StreamRecorder {
     private(set) var phase = Phase.off
     private(set) var savedCount = 0
     private(set) var skippedWithoutSpeech = 0
+    private let reportsStreamCounts: Bool
+    private var processedSamples = 0
     private var discards = 0
     private var lastSaveError: String?
     private var wanted = false
@@ -45,6 +47,7 @@ actor StreamRecorder {
         timing: RetryTiming,
         speechCheck: (any SpeechCheck)? = nil,
         previews: PreviewAudioGate = .shared,
+        reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
@@ -55,6 +58,7 @@ actor StreamRecorder {
         self.timing = timing
         self.speechCheck = chunker.rules.gatesOnSpeech ? speechCheck : nil
         self.previews = previews
+        self.reportsStreamCounts = reportsStreamCounts
         self.isAway = isAway
         self.now = now
     }
@@ -93,7 +97,11 @@ actor StreamRecorder {
 
     func statusDetails() -> [String] {
         guard case .recording = phase else { return [] }
-        return input.statusDetails()
+        guard reportsStreamCounts else { return input.statusDetails() }
+        let counts =
+            "\(stream.rawValue) totals: processed samples \(processedSamples), "
+            + "skipped for no speech \(skippedWithoutSpeech), saved clips \(savedCount)"
+        return input.statusDetails() + [counts]
     }
 
     func status() -> String {
@@ -226,6 +234,7 @@ actor StreamRecorder {
             if failuresInARow > 0, let runningSince, now() - runningSince > .seconds(30) {
                 failuresInARow = 0
             }
+            if reportsStreamCounts { processedSamples += piece.samples.count }
             for chunk in chunker.append(piece.samples, startingAt: piece.startedAt) {
                 guard drained == session, !discardOnStop else { break }
                 await save(chunk)
