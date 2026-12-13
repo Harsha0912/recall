@@ -2500,3 +2500,9 @@ Costs:
 - A wrapped key tail shorter than 8 characters is not carried, to avoid masking short common words; that small piece can still be stored.
 - Each saved capture runs the rules over its text a second time to list the secrets, and the list is taken from the text as shown, not from its percent-decoded form.
 - Any other text on the next screen that is exactly one of those strings is masked too.
+
+## 2026-12-13: Comment check parsing rules for YAML quotes, shell arithmetic and block scalars
+
+- In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
+- In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
+- A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
