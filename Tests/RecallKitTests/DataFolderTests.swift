@@ -16,10 +16,10 @@ private func newFolderURL() -> URL {
 
 @Test func databaseAndSideFilesAreReadableByTheOwnerOnly() throws {
     let folder = newFolderURL()
-    let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
     try store.insert(makeMoment("private"))
 
-    let databasePath = folder.appendingPathComponent(MomentStore.fileName).path
+    let databasePath = folder.appendingPathComponent(RecallDatabase.fileName).path
     #expect(try permissions(folder.path) == 0o700)
     for suffix in ["", "-wal", "-shm"] {
         #expect(try permissions(databasePath + suffix) == 0o600, "\(suffix)")
@@ -30,14 +30,14 @@ private func newFolderURL() -> URL {
     let folder = newFolderURL()
     let keyStore = InMemoryKeyStore()
     do {
-        let store = try MomentStore.open(in: folder, keyStore: keyStore)
+        let store = try RecallDatabase.open(in: folder, keyStore: keyStore).moments
         try store.insert(makeMoment("private"))
     }
-    let databasePath = folder.appendingPathComponent(MomentStore.fileName).path
+    let databasePath = folder.appendingPathComponent(RecallDatabase.fileName).path
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
     try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: databasePath)
 
-    _ = try MomentStore.open(in: folder, keyStore: keyStore)
+    _ = try RecallDatabase.open(in: folder, keyStore: keyStore).moments
 
     #expect(try permissions(folder.path) == 0o700)
     #expect(try permissions(databasePath) == 0o600)
@@ -47,7 +47,7 @@ private func newFolderURL() -> URL {
     let folder = newFolderURL()
     let keyStore = InMemoryKeyStore()
 
-    #expect(try MomentStore.openExisting(in: folder, keyStore: keyStore) == nil)
+    #expect(try RecallDatabase.openExisting(in: folder, keyStore: keyStore) == nil)
 
     #expect(!FileManager.default.fileExists(atPath: folder.path))
     #expect(try keyStore.readKey() == nil)

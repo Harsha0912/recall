@@ -97,6 +97,12 @@ let package = Package(
             path: "Tests/RecallTestHelper"
         ),
 
+        .target(
+            name: "RecallTestSupport",
+            dependencies: ["RecallServer", "RecallStorage", "RecallEmbeddings"],
+            path: "Tests/RecallTestSupport"
+        ),
+
         .executableTarget(
             name: "RecallBench",
             dependencies: ["RecallCore", "RecallStorage", "RecallScreen", "RecallAudio"],
@@ -120,20 +126,23 @@ let package = Package(
             name: "RecallAudioTests",
             dependencies: ["RecallAudio", "RecallCore", "RecallStorage"]
         ),
-        .testTarget(name: "RecallEmbeddingsTests", dependencies: ["RecallEmbeddings"]),
+        .testTarget(
+            name: "RecallEmbeddingsTests",
+            dependencies: ["RecallEmbeddings", "RecallTestSupport"]
+        ),
         .testTarget(name: "RecallDriveTests", dependencies: ["RecallDrive"]),
         .testTarget(
             name: "RecallKitTests",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio",
-                "RecallEmbeddings", "RecallDrive",
+                "RecallEmbeddings", "RecallDrive", "RecallTestSupport",
             ]
         ),
         .testTarget(
             name: "RecallServerTests",
             dependencies: [
                 "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallScreen",
-                "RecallEmbeddings",
+                "RecallEmbeddings", "RecallTestSupport",
             ]
         ),
         .testTarget(

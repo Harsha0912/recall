@@ -3,6 +3,7 @@ import RecallCore
 import RecallEmbeddings
 @testable import RecallKit
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 @Test func indexerEmbedsNewMomentsAndTranscripts() async throws {

@@ -3,6 +3,7 @@ import RecallCore
 import RecallEmbeddings
 import RecallKit
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 @Test func deletingTheLastMinutesRemovesRowsFilesVectorsAndSearch() async throws {

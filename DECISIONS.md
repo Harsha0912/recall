@@ -2536,3 +2536,7 @@ Costs:
 - A crash after `VACUUM` and before the row is written means one more `VACUUM` on the next launch.
 - If another program is reading the database during the checkpoint, the result says busy and the app logs `checkpointBusy: true`. The row is still written; the old pages stay in the WAL and in the file's old tail until a later checkpoint, which SQLite runs on its own as writes continue.
 - The app only tries once per launch, so a database reopened in the same launch (for example after Retry) waits for the next launch.
+
+## 2026-12-13: Test fakes move to RecallTestSupport and dead shims go
+
+Issue #80 listed code in the app's modules that only tests used, or nothing used. `HashingEmbeddingEngine` and `KeywordSearch` are test fakes, so they move unchanged to a new library target, `RecallTestSupport`, under `Tests/`, which only the test targets depend on; they no longer ship inside Recall.app. `FrameRecorder.purgeVideo(olderThan:)` had no caller, since `RetentionJob` and the tests call `VideoRetention` directly, so it is deleted. The `MomentStore.open(in:)`, `openExisting(in:)` and `fileName` shims over `RecallDatabase` are deleted: `CapturePipeline.live` opens a `RecallDatabase` with the Keychain key store and the default silent upgrade, as the shim did, and the tests open `RecallDatabase` directly. `chooseEngineTier` and `SearchResultFormatter` were already gone on main.

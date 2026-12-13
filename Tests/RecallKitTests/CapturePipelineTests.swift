@@ -38,7 +38,7 @@ func makeSnapshot(
 func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, MomentStore) {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")
-    let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
     let pipeline = CapturePipeline(
         provider: FakeSnapshotProvider(snapshots),
         store: store,

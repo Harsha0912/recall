@@ -3,6 +3,7 @@ import RecallCore
 import RecallEmbeddings
 import RecallKit
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 private let environment = ProcessInfo.processInfo.environment
