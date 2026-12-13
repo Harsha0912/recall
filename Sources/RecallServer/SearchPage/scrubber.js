@@ -3,13 +3,14 @@ import { getImageURL, getJSON } from "./api.js";
 
 const WINDOW_MS = 5 * 60_000;
 
-export async function showFrames(area, time) {
+export async function showFrames(area, time, isCurrent) {
   area.replaceChildren(message("Looking for the screen at this time…"));
   const list = await getJSON("/v1/frames", {
     since: new Date(time - WINDOW_MS).toISOString(),
     until: new Date(time.getTime() + WINDOW_MS).toISOString(),
     limit: 1000,
   });
+  if (!isCurrent()) return;
   if (list.frames.length === 0) {
     area.replaceChildren(message(
       "No picture of the screen was saved near this time. The visual record may be off, "
@@ -51,7 +52,10 @@ class Scrubber {
       this.text,
     );
     this.showSoon = debounce(() => this.show(), 150);
-    this.stop = () => this.release();
+    this.stop = () => {
+      this.stopped = true;
+      this.release();
+    };
     this.show();
   }
 
@@ -63,6 +67,7 @@ class Scrubber {
   }
 
   async show() {
+    if (this.stopped) return;
     const frame = this.frames[Number(this.slider.value)];
     const request = ++this.request;
     const capturedAt = new Date(frame.capturedAt);
@@ -73,7 +78,7 @@ class Scrubber {
         getImageURL("/v1/frame", { id: frame.id }),
         getJSON("/v1/context", { at: frame.capturedAt, span: 1 }),
       ]);
-      if (request !== this.request) {
+      if (this.stopped || request !== this.request) {
         URL.revokeObjectURL(url);
         return;
       }
@@ -82,7 +87,7 @@ class Scrubber {
       this.image.src = url;
       this.text.replaceChildren(momentView(context.moment));
     } catch (error) {
-      if (request === this.request) this.text.replaceChildren(message(error.message, "error"));
+      if (!this.stopped && request === this.request) this.text.replaceChildren(message(error.message, "error"));
     }
   }
 

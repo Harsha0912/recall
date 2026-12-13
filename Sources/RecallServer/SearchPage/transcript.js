@@ -1,9 +1,10 @@
 import { el, formatTime, message } from "./dom.js";
 import { getJSON } from "./api.js";
 
-export async function showTranscript(area, result) {
+export async function showTranscript(area, result, isCurrent) {
   area.replaceChildren(message("Loading what was said…"));
   const context = await getJSON("/v1/context", { at: result.startedAt, span: 60 });
+  if (!isCurrent()) return;
   const entries = context.transcript.entries;
   if (entries.length === 0) {
     area.replaceChildren(message("Nothing was transcribed within a minute of this time."));

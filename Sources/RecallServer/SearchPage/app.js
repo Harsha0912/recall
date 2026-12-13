@@ -11,6 +11,7 @@ const results = document.getElementById("results");
 const detail = document.getElementById("detail");
 
 let searchAbort = null;
+let detailGeneration = 0;
 let stopFrames = () => {};
 let openedFrom = null;
 let searched = false;
@@ -44,6 +45,8 @@ async function search() {
 }
 
 async function openResult(result, button) {
+  const generation = ++detailGeneration;
+  const isCurrent = () => generation === detailGeneration;
   openedFrom = button;
   stopFrames();
   const time = new Date(result.startedAt);
@@ -54,18 +57,20 @@ async function openResult(result, button) {
   heading.focus();
   const frameArea = document.getElementById("frame-area");
   const transcriptArea = document.getElementById("transcript-area");
-  const [frames, transcript] = await Promise.allSettled([
-    showFrames(frameArea, time),
-    showTranscript(transcriptArea, result),
+  const showError = (area, error) => {
+    if (isCurrent()) area.replaceChildren(message(error.message, "error"));
+  };
+  await Promise.all([
+    showFrames(frameArea, time, isCurrent).then(stop => {
+      if (isCurrent()) stopFrames = stop;
+      else stop?.();
+    }, error => showError(frameArea, error)),
+    showTranscript(transcriptArea, result, isCurrent).catch(error => showError(transcriptArea, error)),
   ]);
-  if (frames.status === "fulfilled") stopFrames = frames.value;
-  else frameArea.replaceChildren(message(frames.reason.message, "error"));
-  if (transcript.status === "rejected") {
-    transcriptArea.replaceChildren(message(transcript.reason.message, "error"));
-  }
 }
 
 function closeDetail() {
+  ++detailGeneration;
   stopFrames();
   stopFrames = () => {};
   detail.hidden = true;
