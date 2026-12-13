@@ -1,4 +1,5 @@
 import Foundation
+import RecallStorage
 
 extension FrameRecorder {
     func handle(_ checked: CheckedFrame) async {
@@ -64,6 +65,11 @@ extension FrameRecorder {
         for segment in segments {
             await save(segment, endingAt: end)
         }
+        await savesFinished()
+    }
+
+    func savesFinished() async {
+        await saving?.value
     }
 
     func discardOpenSegments() {
@@ -83,13 +89,35 @@ extension FrameRecorder {
         do {
             let closed = try await segment.finish(at: end)
             guard discardCount == discardsBefore else { return }
-            let saved = try saver.save(closed)
-            lastFailure = nil
-            counts.segmentsSaved += 1
-            counts.bytesWritten += saved.bytes
+            queueSave(closed)
         } catch is CancellationError {
             return
         } catch {
+            lastFailure = "could not save video: \(error)"
+        }
+    }
+
+    private func queueSave(_ closed: ClosedSegment) {
+        let previous = saving
+        let saver = saver
+        let queue = saveQueue
+        saving = Task {
+            await previous?.value
+            let result: Result<VideoSegment, any Error> = await withCheckedContinuation {
+                continuation in
+                queue.async { continuation.resume(returning: Result { try saver.save(closed) }) }
+            }
+            finishSave(result)
+        }
+    }
+
+    private func finishSave(_ result: Result<VideoSegment, any Error>) {
+        switch result {
+        case .success(let saved):
+            lastFailure = nil
+            counts.segmentsSaved += 1
+            counts.bytesWritten += saved.bytes
+        case .failure(let error):
             lastFailure = "could not save video: \(error)"
         }
     }
