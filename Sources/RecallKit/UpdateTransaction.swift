@@ -117,7 +117,7 @@ struct UpdateTransaction: Sendable, Codable {
     }
 
     enum Step: Equatable, Sendable, Codable {
-        case stop, exchange, launch, verify
+        case awaitingConfirmation, stop, exchange, launch, verify
         case stopForRollback, restore, relaunch, verifyRecovery
         case needsAttention
         case updated(Transition), rolledBack(Transition)
@@ -136,7 +136,8 @@ struct UpdateTransaction: Sendable, Codable {
         check: UpdateCheck,
         trigger: UpdateCheck.Trigger,
         segment: Segment,
-        observation: Observation
+        observation: Observation,
+        awaitingConfirmation: Bool = false
     ) {
         guard check.decision(at: observation.time, trigger: trigger) == .eligible,
             segment.build.complete, segment.build == check.installed,
@@ -147,10 +148,16 @@ struct UpdateTransaction: Sendable, Codable {
             observation.verifiedInstalled == build,
             observation.verifiedAlternate == check.candidate
         else { return nil }
+        if awaitingConfirmation { step = .awaitingConfirmation }
         previous = segment
         candidate = check.candidate
         originalLaunch = id
         lastObservation = observation.time
+    }
+
+    mutating func confirmStop(at time: Date) {
+        step = .stop
+        lastObservation = time
     }
 
     mutating func advance(
@@ -178,12 +185,17 @@ struct UpdateTransaction: Sendable, Codable {
             observation.verifiedInstalled == candidate
             && observation.verifiedAlternate == previous.build
         switch (pending, observation.runtime) {
-        case (.stop, .stopped) where original:
+        case (.stop, .stopped), (.awaitingConfirmation, .stopped):
+            guard original else { return }
             guard let capture = stoppedAtLastCapture, capture >= previous.start,
                 capture <= observation.time
             else { return }
             lastCapture = capture
-            if forwardAuthorized { step = .exchange } else if rollbackSafe { step = .relaunch }
+            if pending == .stop && forwardAuthorized {
+                step = .exchange
+            } else if rollbackSafe {
+                step = .relaunch
+            }
         case (.exchange, .stopped) where !forwardAuthorized && original && rollbackSafe:
             step = .relaunch
         case (.exchange, .stopped) where replaced:
