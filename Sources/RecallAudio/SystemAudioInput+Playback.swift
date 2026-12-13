@@ -1,13 +1,15 @@
 import Foundation
 
 extension SystemAudioInput {
-    func startWatchingOutput() {
+    func startWatchingOutput(session current: Int) {
         guard let outputWatch else {
             lock.withLock { history = OutputHistory() }
             return
         }
         lock.withLock { history = OutputHistory(watching: true) }
-        let watching = outputWatch.start { [weak self] in self?.outputChanged($0) }
+        let watching = outputWatch.start { [weak self] in
+            self?.outputChanged($0, session: current)
+        }
         guard watching else {
             lock.withLock { history = OutputHistory() }
             return
@@ -16,18 +18,21 @@ extension SystemAudioInput {
         let processes = outputWatch.processes()
         let finished = now()
         lock.withLock {
+            guard session == current else { return }
             history.record(processes, startedAt: started, finishedAt: finished, event: nil)
         }
     }
 
     func checkPlayback(
         of wanted: [PlaybackSilence],
-        surveyedAt: ContinuousClock.Instant
-    ) -> (unmapped: [String], loud: [PlaybackSilence]) {
+        surveyedAt: ContinuousClock.Instant,
+        session current: Int
+    ) throws -> (unmapped: [String], loud: [PlaybackSilence]) {
         let started = now()
         let processes = outputWatch?.processes()
         let finished = now()
-        return lock.withLock {
+        return try lock.withLock {
+            guard session == current, !Task.isCancelled else { throw CancellationError() }
             if outputWatch != nil {
                 history.record(processes, startedAt: started, finishedAt: finished, event: nil)
             }
@@ -68,22 +73,23 @@ extension SystemAudioInput {
         (guards + formerGuards.keys).flatMap { history.ranges(for: $0) }
     }
 
-    func outputChanged(_ event: AudioOutputEvent) {
+    func outputChanged(_ event: AudioOutputEvent, session current: Int) {
         guard let outputWatch else { return }
         let started = now()
         let processes = outputWatch.processes()
         let finished = now()
-        let silenced = lock.withLock { () -> Int? in
+        lock.withLock {
+            guard session == current else { return }
             history.record(processes, startedAt: started, finishedAt: finished, event: event)
-            guard filter != nil else { return nil }
-            return silenceIfUnsafe()
+            guard filter != nil else { return }
+            let wasSilent = filter == .hearingNothing
+            silenceIfUnsafe()
+            if !wasSilent, filter == .hearingNothing { _ = scheduleFilterUpdate() }
         }
-        guard let silenced else { return }
-        Task { [weak self] in await self?.applySilence(session: silenced) }
     }
 
-    func silenceIfUnsafe() -> Int? {
-        guard guardsUnsafe() else { return nil }
+    func silenceIfUnsafe() {
+        guard guardsUnsafe() else { return }
         let mapped = guards.allSatisfy { history.isMapped($0) }
         if mapped {
             ledger.dropped(held.drop(overlapping: playbackRanges()))
@@ -91,7 +97,7 @@ extension SystemAudioInput {
             ledger.dropped(.silenced, held.dropAll())
         }
         let wasSilent = filter == .hearingNothing
-        if wasSilent, mapped || !silencedForPlayback { return nil }
+        if wasSilent, mapped || !silencedForPlayback { return }
         filter = .hearingNothing
         silencedForPlayback = mapped
         let loud = guards.filter { history.isLoud($0) }
@@ -106,16 +112,5 @@ extension SystemAudioInput {
                 + Array(Set(guards.filter { !history.isMapped($0) }.map(unmappedLine))).sorted()
                 .joined(separator: "; ")
         markSilence()
-        return wasSilent ? nil : session
-    }
-
-    private func applySilence(session current: Int) async {
-        guard lock.withLock({ session == current && filter == .hearingNothing }) else { return }
-        do {
-            try await source.update(filter: .hearingNothing)
-            Self.log(.hearingNothing)
-        } catch {
-            Self.logFailure(error)
-        }
     }
 }

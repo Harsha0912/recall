@@ -2,13 +2,13 @@ import AppKit
 import Foundation
 
 extension SystemAudioInput {
-    func startRefreshing() {
+    func startRefreshing(session current: Int) {
         guard let refreshInterval else { return }
         let task = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: refreshInterval)
                 guard !Task.isCancelled else { return }
-                await self?.refreshFilter()
+                await self?.refreshFilter(session: current)
             }
         }
         let observer = NSWorkspace.shared.notificationCenter.addObserver(
@@ -16,28 +16,36 @@ extension SystemAudioInput {
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            Task { await self?.refreshFilter() }
+            Task { await self?.refreshFilter(session: current) }
         }
-        lock.withLock {
+        let installed = lock.withLock {
+            guard session == current else { return false }
             refreshTask = task
             launchObserver = observer
+            return true
+        }
+        if !installed {
+            task.cancel()
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
     }
 
-    func refreshFilter() async {
-        let first = lock.withLock {
+    func refreshFilter(session expected: Int? = nil) async {
+        let first = lock.withLock { () -> Int? in
+            guard filter != nil, expected == nil || expected == session else { return nil }
             guard !surveying else {
                 surveyAgain = true
-                return false
+                return nil
             }
             surveying = true
-            return true
+            return session
         }
-        guard first else { return }
+        guard let first else { return }
         var again = true
         while again {
-            await surveyOnce()
+            await surveyOnce(session: first)
             again = lock.withLock {
+                guard session == first else { return false }
                 let more = surveyAgain
                 surveyAgain = false
                 surveying = more
@@ -46,41 +54,51 @@ extension SystemAudioInput {
         }
     }
 
-    private func surveyOnce() async {
+    private func surveyOnce(session current: Int) async {
         let surveyedAt = now()
-        guard let current = lock.withLock({ filter == nil ? nil : session }) else { return }
+        guard lock.withLock({ session == current }) else { return }
         ledger.surveys.begin()
-        defer { ledger.surveys.finish() }
+        defer {
+            if lock.withLock({ session == current }) { ledger.surveys.finish() }
+        }
         let next: SystemAudioFilter
-        switch await surveyedFilter(surveyedAt: surveyedAt) {
-        case .success(let (filter, note)):
-            next = filter
-            let isCurrent = lock.withLock {
-                guard session == current else { return false }
-                self.note = note.text
-                noteDetails = note.details
-                replaceGuards(with: note.guards, at: now())
-                let stillSilent = self.filter == .hearingNothing && filter == .hearingNothing
-                if !stillSilent || silencedForPlayback != note.forPlayback {
-                    silencedBy = note.forPlayback ? .surveyLoud : .silenced
-                    if stillSilent { markSilence() }
-                }
-                silencedForPlayback = note.forPlayback
-                return true
-            }
-            if isCurrent { remember(note) }
+        let note: SurveyNote
+        switch await surveyedFilter(surveyedAt: surveyedAt, session: current) {
+        case .success(let found): (next, note) = found
         case .failure(let error):
             failClosed(because: error, session: current)
             return
         }
-        guard let previous = lock.withLock({ session == current ? filter : nil }) else { return }
+        guard lock.withLock({ session == current }) else { return }
         ledger.surveys.phase("filter update")
-        if next.leavesOutMore(than: previous) {
-            await tighten(to: next, session: current)
-            return
+        let change = lock.withLock { () -> (tightening: Bool, update: Task<Void, Never>?)? in
+            guard session == current, let previous = filter else { return nil }
+            self.note = note.text
+            noteDetails = note.details
+            replaceGuards(with: note.guards, at: now())
+            let stillSilent = previous == .hearingNothing && next == .hearingNothing
+            if !stillSilent || silencedForPlayback != note.forPlayback {
+                silencedBy = note.forPlayback ? .surveyLoud : .silenced
+            }
+            silencedForPlayback = note.forPlayback
+            filter = next
+            if next != .hearingNothing { silenceIfUnsafe() }
+            markSilence()
+            let underlying = note.playbackExclusions.map(SystemAudioFilter.leavingOut) ?? next
+            let newlyExcluded =
+                underlying != .hearingNothing && underlying.leavesOutMore(than: lastAudibleFilter)
+            let tightening = next.leavesOutMore(than: previous) || newlyExcluded
+            return (tightening, scheduleFilterUpdate())
         }
-        if next != previous {
-            await loosen(to: next, from: previous, session: current)
+        guard let change else { return }
+        remember(note, session: current)
+        await change.update?.value
+        if change.tightening {
+            let settled = now() + HeldSystemAudio.filterSettleTime
+            lock.withLock {
+                if session == current { ledger.dropped(.settling, held.drop(heardBefore: settled)) }
+            }
+            return
         }
         let (released, deliver) = lock.withLock {
             () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
@@ -105,56 +123,53 @@ extension SystemAudioInput {
         }
     }
 
-    private func loosen(
-        to next: SystemAudioFilter,
-        from previous: SystemAudioFilter,
-        session current: Int
-    ) async {
-        let applies = lock.withLock {
-            guard session == current, filter == previous else { return false }
-            guard next == .hearingNothing || !guardsUnsafe() else { return false }
-            filter = next
-            markSilence()
-            return true
-        }
-        guard applies else { return }
-        do {
-            try await source.update(filter: next)
-            Self.log(next)
-        } catch {
-            Self.logFailure(error)
-            lock.withLock {
-                if session == current, filter == next {
-                    filter = previous
-                    markSilence()
-                }
+    func scheduleFilterUpdate() -> Task<Void, Never>? {
+        if let filterTask { return filterTask }
+        guard sourceStarted, let filter, appliedFilter != filter else { return nil }
+        let current = session
+        let task = Task { await self.applyFilters(session: current) }
+        filterTask = task
+        return task
+    }
+
+    private func applyFilters(session current: Int) async {
+        while let target = lock.withLock({ session == current ? filter : nil }) {
+            let applied: SystemAudioFilter?
+            do {
+                try await source.update(session: current, filter: target)
+                applied = target
+                Self.log(target)
+            } catch {
+                applied = nil
+                Self.logFailure(error)
             }
+            let changed = lock.withLock {
+                guard session == current else { return false }
+                if let applied, applied != .hearingNothing {
+                    if appliedFilter == nil {
+                        let settled = now() + HeldSystemAudio.filterSettleTime
+                        ledger.dropped(.settling, held.drop(heardBefore: settled))
+                    }
+                    lastAudibleFilter = applied
+                } else if applied == nil {
+                    ledger.dropped(.settling, held.dropAll())
+                }
+                appliedFilter = applied
+                if filter != target { return true }
+                filterTask = nil
+                if applied == nil {
+                    note = "silenced: the system audio filter could not be updated"
+                }
+                return false
+            }
+            if !changed { return }
         }
     }
 
-    private func tighten(to next: SystemAudioFilter, session current: Int) async {
-        do {
-            try await source.update(filter: next)
-            Self.log(next)
-            lock.withLock {
-                if session == current {
-                    filter = next
-                    markSilence()
-                }
-            }
-        } catch {
-            Self.logFailure(error)
-        }
-        let settled = now() + HeldSystemAudio.filterSettleTime
-        lock.withLock {
-            if session == current { ledger.dropped(.settling, held.drop(heardBefore: settled)) }
-        }
-    }
-
-    func remember(_ note: SurveyNote) {
+    func remember(_ note: SurveyNote, session current: Int) {
         let line = note.logLine
         let changed = lock.withLock {
-            guard loggedSurvey != line else { return false }
+            guard session == current, loggedSurvey != line else { return false }
             loggedSurvey = line
             return true
         }
@@ -162,13 +177,18 @@ extension SystemAudioInput {
     }
 
     func surveyedFilter(
-        surveyedAt: ContinuousClock.Instant
+        surveyedAt: ContinuousClock.Instant,
+        session current: Int
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
         switch await deadline.run({ [self] in
+            try Task.checkCancellation()
+            guard lock.withLock({ session == current }) else { throw CancellationError() }
             ledger.surveys.phase("window list")
-            let apps = try await source.listedApps()
+            let apps = try await source.listedApps(session: current)
+            try Task.checkCancellation()
+            guard lock.withLock({ session == current }) else { throw CancellationError() }
             ledger.surveys.phase("privacy check")
-            return await filter(for: apps, surveyedAt: surveyedAt)
+            return try await filter(for: apps, surveyedAt: surveyedAt, session: current)
         }) {
         case .finished(let found): .success(found)
         case .failed(let error): .failure(error)
@@ -189,9 +209,12 @@ extension SystemAudioInput {
 
     func filter(
         for apps: [ListedApp],
-        surveyedAt: ContinuousClock.Instant
-    ) async -> (SystemAudioFilter, SurveyNote) {
+        surveyedAt: ContinuousClock.Instant,
+        session current: Int
+    ) async throws -> (SystemAudioFilter, SurveyNote) {
         let silence = await silencedApps()
+        try Task.checkCancellation()
+        guard lock.withLock({ session == current }) else { throw CancellationError() }
         if silence.everything {
             let text = "silenced: \(silence.reason ?? "privacy")"
             return (.hearingNothing, SurveyNote(text: text, details: silence.details))
@@ -213,7 +236,11 @@ extension SystemAudioInput {
             + running.filter { unlisted.contains($0.bundleID.lowercased()) }
             .map(PlaybackSilence.excludedWithNoWindow)
         ledger.surveys.phase("sound processes")
-        let (unmapped, loud) = checkPlayback(of: wanted, surveyedAt: surveyedAt)
+        let (unmapped, loud) = try checkPlayback(
+            of: wanted,
+            surveyedAt: surveyedAt,
+            session: current
+        )
         guard !wanted.isEmpty else {
             return (.leavingOut(excluded), SurveyNote(text: nil, details: silence.details))
         }
@@ -225,7 +252,12 @@ extension SystemAudioInput {
             let text = "silenced: " + loud.map(\.playingLine).joined(separator: "; ")
             return (
                 .hearingNothing,
-                SurveyNote(text: text, details: silence.details, guards: wanted, forPlayback: true)
+                SurveyNote(
+                    text: text,
+                    details: silence.details,
+                    guards: wanted,
+                    playbackExclusions: excluded
+                )
             )
         }
         let text = wanted.map(\.waitingLine).joined(separator: "; ")
@@ -259,7 +291,9 @@ struct SurveyNote: Equatable, Sendable {
     var text: String?
     var details: [String] = []
     var guards: [PlaybackSilence] = []
-    var forPlayback = false
+    var playbackExclusions: Set<Int32>?
+
+    var forPlayback: Bool { playbackExclusions != nil }
 
     var logLine: String {
         (["system audio survey: \(text ?? "nothing silenced")"] + details).joined(separator: "; ")

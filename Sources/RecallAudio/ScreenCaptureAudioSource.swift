@@ -5,33 +5,34 @@ import ScreenCaptureKit
 final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.system-audio")
-    private var stream: SCStream?
-    private var content: SCShareableContent?
-    private var resampler: AudioResampler?
-    private var onSamples: (@Sendable (AudioSamples) -> Void)?
-    private var onStop: (@Sendable (String) -> Void)?
+    private var callbacks = AudioStreamCallbacks<SCStream>()
+    private var listings = AudioSourceListings<SCShareableContent>()
 
     func permission() -> AudioPermission {
         CGPreflightScreenCaptureAccess() ? .granted : .missing("Screen Recording")
     }
 
-    func listedApps() async throws -> [ListedApp] {
+    func listedApps(session: Int) async throws -> [ListedApp] {
+        let request = try lock.withLock { try listings.register(session: session) }
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
             onScreenWindowsOnly: false
         )
-        lock.withLock { self.content = content }
+        try lock.withLock {
+            try listings.publish(content, request: request, session: session)
+        }
         return content.applications.map {
             ListedApp(processID: $0.processID, bundleID: $0.bundleIdentifier)
         }
     }
 
     func start(
+        session: Int,
         filter: SystemAudioFilter,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        let contentFilter = try contentFilter(for: filter)
+        let contentFilter = try contentFilter(for: filter, session: session)
         let stream = SCStream(
             filter: contentFilter,
             configuration: Self.configuration,
@@ -39,36 +40,45 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
         )
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        lock.withLock {
-            self.onSamples = onSamples
-            self.onStop = onStop
-            self.resampler = nil
-            self.stream = stream
+        try lock.withLock {
+            try listings.check(session: session)
+            callbacks = AudioStreamCallbacks(stream: stream, onSamples: onSamples, onStop: onStop)
         }
         try await stream.startCapture()
+        guard lock.withLock({ callbacks.stream === stream }) else {
+            try? await stream.stopCapture()
+            throw CancellationError()
+        }
     }
 
-    func update(filter: SystemAudioFilter) async throws {
-        let contentFilter = try contentFilter(for: filter)
-        guard let stream = lock.withLock({ self.stream }) else { return }
+    func update(session: Int, filter: SystemAudioFilter) async throws {
+        let contentFilter = try contentFilter(for: filter, session: session)
+        let stream = try lock.withLock { () throws -> SCStream in
+            try listings.check(session: session)
+            guard let stream = callbacks.stream else { throw CancellationError() }
+            return stream
+        }
         try await stream.updateContentFilter(contentFilter)
     }
 
-    func stop() async {
-        let running = lock.withLock {
-            defer {
-                stream = nil
-                onSamples = nil
-                onStop = nil
-            }
-            return stream
+    func stop(session: Int) async {
+        let running = lock.withLock { () -> SCStream? in
+            guard listings.reset(to: session) else { return nil }
+            defer { callbacks = AudioStreamCallbacks() }
+            return callbacks.stream
         }
         try? await running?.stopCapture()
     }
 
-    private func contentFilter(for filter: SystemAudioFilter) throws -> SCContentFilter {
-        guard let content = lock.withLock({ self.content }), let display = content.displays.first
-        else {
+    private func contentFilter(
+        for filter: SystemAudioFilter,
+        session: Int
+    ) throws -> SCContentFilter {
+        let latest = try lock.withLock {
+            try listings.check(session: session)
+            return listings.content
+        }
+        guard let content = latest, let display = content.displays.first else {
             throw AudioInputError.noDevice("display")
         }
         switch filter {
@@ -98,6 +108,59 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
     }
 }
 
+struct AudioSourceListings<Content> {
+    private var current = 0
+    private var latest = 0
+    private(set) var content: Content?
+
+    mutating func reset(to session: Int) -> Bool {
+        guard session > current else { return false }
+        current = session
+        content = nil
+        return true
+    }
+
+    func check(session: Int) throws {
+        guard current == session, !Task.isCancelled else { throw CancellationError() }
+    }
+
+    mutating func register(session: Int) throws -> Int {
+        try check(session: session)
+        latest += 1
+        return latest
+    }
+
+    mutating func publish(_ value: Content, request: Int, session: Int) throws {
+        try check(session: session)
+        guard request == latest else { throw CancellationError() }
+        content = value
+    }
+}
+
+struct AudioStreamCallbacks<Stream: AnyObject> {
+    var stream: Stream?
+    var onSamples: (@Sendable (AudioSamples) -> Void)?
+    var onStop: (@Sendable (String) -> Void)?
+    var resampler: AudioResampler?
+
+    mutating func output(for stream: Stream, format: AVAudioFormat)
+        -> (AudioResampler, @Sendable (AudioSamples) -> Void)?
+    {
+        guard self.stream === stream, let onSamples else { return nil }
+        if resampler?.inputFormat != format {
+            resampler = try? AudioResampler(from: format)
+        }
+        guard let resampler else { return nil }
+        return (resampler, onSamples)
+    }
+
+    mutating func stopped(_ stream: Stream) -> (@Sendable (String) -> Void)? {
+        guard self.stream === stream else { return nil }
+        defer { self = Self() }
+        return onStop
+    }
+}
+
 extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
     func stream(
         _ stream: SCStream,
@@ -105,13 +168,11 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
         of type: SCStreamOutputType
     ) {
         guard type == .audio, let buffer = sampleBuffer.pcmBuffer() else { return }
-        let (resampler, onSamples) = lock.withLock {
-            if self.resampler?.inputFormat != buffer.format {
-                self.resampler = try? AudioResampler(from: buffer.format)
-            }
-            return (self.resampler, self.onSamples)
-        }
-        guard let resampler, let onSamples else { return }
+        guard
+            let (resampler, onSamples) = lock.withLock({
+                callbacks.output(for: stream, format: buffer.format)
+            })
+        else { return }
         let duration = Double(buffer.frameLength) / buffer.format.sampleRate
         let samples = resampler.convert(buffer)
         if !samples.isEmpty {
@@ -126,10 +187,7 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        let onStop = lock.withLock {
-            defer { self.stream = nil }
-            return self.onStop
-        }
+        let onStop = lock.withLock { callbacks.stopped(stream) }
         onStop?("system audio stopped: \(error.localizedDescription)")
     }
 }
