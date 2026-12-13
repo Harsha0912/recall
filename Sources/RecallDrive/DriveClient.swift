@@ -78,6 +78,7 @@ public struct DriveClient: Sendable {
     public func download(_ file: DriveFile, to destination: URL) async throws {
         let call = try await request("GET", Self.filesPath + "/" + file.id, ["alt": "media"])
         let (downloaded, response) = try await transport.download(for: call)
+        defer { try? FileManager.default.removeItem(at: downloaded) }
         let partial = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(UUID().uuidString).partial")
         defer { try? FileManager.default.removeItem(at: partial) }
