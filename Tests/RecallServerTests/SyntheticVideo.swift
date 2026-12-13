@@ -65,7 +65,7 @@ enum SyntheticVideo {
     }
 }
 
-private final class SilentFrameSource: FrameSource {
+final class SilentFrameSource: FrameSource {
     func start(
         settings: FrameSourceSettings,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
