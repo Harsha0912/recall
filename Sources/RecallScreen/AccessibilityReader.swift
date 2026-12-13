@@ -13,17 +13,20 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     public var walker: TextWalker
     public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
+    public let textReuse: IdleTextReuse
 
     public init(
         exclusions: ExclusionList = .defaults,
         walker: TextWalker = TextWalker(),
         urlReader: BrowserURLReader = BrowserURLReader(),
-        detection: BrowserDetection = .shared
+        detection: BrowserDetection = .shared,
+        textReuse: IdleTextReuse = IdleTextReuse()
     ) {
         self.exclusions = exclusions
         self.walker = walker
         self.urlReader = urlReader
         self.detection = detection
+        self.textReuse = textReuse
     }
 
     public static var isTrusted: Bool {
@@ -101,8 +104,18 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
                 return snapshot
             }
         }
-        snapshot.text = walker.collectText(from: window)
+        let reused = IdleTextReuse.Window(
+            bundleID: bundleID,
+            title: windowTitle,
+            place: snapshot.window,
+            url: snapshot.url
+        )
+        snapshot.text = textReuse.text(in: reused) { walker.walkText(from: window) }
         return snapshot
+    }
+
+    public func forgetLastRead() {
+        textReuse.forget()
     }
 
     static func windowTitle(from read: AttributeRead) -> String? {

@@ -7,6 +7,7 @@ import Testing
 
 final class FakeSnapshotProvider: ScreenSnapshotProvider {
     private var snapshots: [ScreenSnapshot]
+    var forgetCount = 0
 
     init(_ snapshots: [ScreenSnapshot]) {
         self.snapshots = snapshots
@@ -14,6 +15,10 @@ final class FakeSnapshotProvider: ScreenSnapshotProvider {
 
     func snapshot() throws -> ScreenSnapshot? {
         snapshots.isEmpty ? nil : snapshots.removeFirst()
+    }
+
+    func forgetLastRead() {
+        forgetCount += 1
     }
 }
 
@@ -279,4 +284,16 @@ func savedText(_ outcome: CaptureOutcome) -> String? {
     #expect(!first.contains(tail))
     #expect(!second.contains(tail))
     #expect(second.contains("[REDACTED:api-key]"))
+}
+
+@Test func forgettingTheLastSavedAlsoForgetsTheLastRead() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")
+    let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
+    let provider = FakeSnapshotProvider([])
+    let pipeline = CapturePipeline(provider: provider, store: store, exclusions: .defaults)
+
+    pipeline.forgetLastSaved()
+
+    #expect(provider.forgetCount == 1)
 }

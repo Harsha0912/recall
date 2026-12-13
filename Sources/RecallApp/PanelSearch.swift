@@ -6,10 +6,12 @@ import RecallStorage
 
 struct PanelSearch: Sendable {
     let context: CaptureContext
+    let offloaded: OffloadedMedia?
     private let search: ServiceSearch
 
-    init(context: CaptureContext, search: ServiceSearch) {
+    init(context: CaptureContext, search: ServiceSearch, offloaded: OffloadedMedia? = nil) {
         self.context = context
+        self.offloaded = offloaded
         self.search = search
     }
 
