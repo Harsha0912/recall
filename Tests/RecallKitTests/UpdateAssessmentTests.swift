@@ -1018,3 +1018,230 @@ struct UpdateCadenceHistoryTests {
         }
     }
 }
+
+private final class Preparation {
+    let trial: SequenceTrial
+    let gate: Gate
+    var time = now
+    var benchmark = UpdateCheck.Benchmark.active(since: now.addingTimeInterval(-day))
+    var paused = false
+    var safety = Transaction.Safety.safe
+    var schema: Int? = 7
+    var launch: UUID
+    var observations = 0
+    var onObservation: ((Int) throws -> Void)?
+
+    init(_ pair: Pair) throws {
+        trial = try SequenceTrial(pair)
+        launch = trial.original
+        gate = Gate(channel: "stable", publicKey: pair.key.publicKey, identity: pair.identity)
+        try history.bootstrap(at: now)
+    }
+
+    var history: UpdateCadenceHistory {
+        .init(directory: trial.directory, key: trial.key, assessment: gate)
+    }
+
+    func prepare(
+        _ trigger: UpdateCadence.Trigger,
+        from origin: Journal.Origin? = nil,
+        segment: Transaction.Segment? = nil,
+        review: Gate.SignedReview? = nil
+    ) throws -> UpdateCoordinator.Result {
+        let coordinator = UpdateCoordinator(
+            directory: trial.directory,
+            key: trial.key,
+            assessment: gate,
+            now: { self.time },
+            observe: {
+                self.observations += 1
+                try self.onObservation?(self.observations)
+                return .init(
+                    benchmark: self.benchmark,
+                    paused: self.paused,
+                    safety: self.safety,
+                    schema: self.schema,
+                    runtime: .running(build: self.trial.check.installed, launchID: self.launch)
+                )
+            }
+        )
+        return try coordinator.prepare(
+            trigger,
+            from: origin ?? trial.bootstrap,
+            installed: trial.pair.old,
+            candidate: trial.pair.new,
+            review: review ?? trial.review,
+            segment: segment
+                ?? .init(build: trial.check.installed, start: now.addingTimeInterval(-day))
+        )
+    }
+}
+
+@Suite
+struct UpdateCoordinatorTests {
+    @Test(arguments: [true, false])
+    func onlyOneTriggerReservesAndRestartReturnsTheSamePendingID(manualFirst: Bool) throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            let second = manualFirst ? UpdateCadence.Trigger.daily : .manual
+            run.onObservation = { [unowned run] count in
+                if count == 2 {
+                    #expect(throws: UpdateCadence.Failure.busy) { try run.prepare(second) }
+                }
+                if count == 3 {
+                    #expect(throws: Journal.Failure.busy) { try run.trial.journal.current() }
+                }
+            }
+            guard
+                case .reserved(let id, let outcome) = try run.prepare(
+                    manualFirst ? .manual : .daily
+                ),
+                case .pending(let existing) = try run.prepare(second)
+            else { Issue.record("Expected one reservation"); return }
+            #expect(id == existing)
+            #expect(try run.trial.journal.current()?.id == id)
+            #expect(outcome.nextDaily == (manualFirst ? now : now.addingTimeInterval(day)))
+            #expect(run.observations >= 3)
+        }
+    }
+
+    @Test func neitherTriggerCanReserveDuringTheFirstDay() throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            run.benchmark = .active(since: now.addingTimeInterval(1 - day))
+            for trigger in [UpdateCadence.Trigger.manual, .daily] {
+                guard case .checked(let outcome) = try run.prepare(trigger)
+                else { Issue.record("Expected protected benchmark"); return }
+                #expect(outcome.report?.decision == .baseline)
+                #expect(outcome.nextDaily == now.addingTimeInterval(1))
+            }
+            #expect(try run.trial.journal.current() == nil)
+            run.time = now.addingTimeInterval(1)
+            guard case .reserved = try run.prepare(.daily)
+            else { Issue.record("Expected eligibility at the daily boundary"); return }
+        }
+    }
+
+    @Test func changedSafetyIdentityOrExpiryCannotReserve() throws {
+        for change in [
+            "pause", "call", "unsafe", "schema", "launch", "baseline", "expiry", "bundle",
+        ] {
+            try withPair { pair, _, candidate in
+                let run = try Preparation(pair)
+                run.onObservation = { [unowned run] count in
+                    if change == "bundle", count == 2 {
+                        try candidate.write(Data([1]), "Resources/change")
+                    }
+                    guard count == 3 else { return }
+                    switch change {
+                    case "pause": run.paused = true
+                    case "call": run.safety = .call
+                    case "unsafe": run.safety = .unsafeCapture
+                    case "schema": run.schema = nil
+                    case "launch": run.launch = UUID()
+                    case "baseline": run.benchmark = .active(since: now)
+                    case "expiry": run.time = now.addingTimeInterval(60)
+                    default: break
+                    }
+                }
+                #expect(throws: Journal.Failure.ineligible) { try run.prepare(.daily) }
+                #expect(try run.trial.journal.current() == nil)
+                let state = try run.history.withExclusiveAccess { stored, _ in stored }
+                #expect(state?.daily == .first)
+                #expect(state?.delay == .retry(run.time.addingTimeInterval(300)))
+            }
+        }
+    }
+
+    @Test func reconciliationDuringFinalObservationInvalidatesTheReservation() throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            run.onObservation = { [unowned run] count in
+                guard count == 4 else { return }
+                let trial = run.trial
+                let stop = try #require(try trial.journal.current())
+                try #require(stop.transaction.step == .stop)
+                let blocked = try trial.journal.reconcile(
+                    expected: stop.id,
+                    check: trial.check,
+                    observation: trial.observe(now, safety: .uncertain),
+                    paused: false
+                )
+                #expect(blocked.id != stop.id)
+                #expect(blocked.transaction.step == .needsAttention)
+            }
+            #expect(throws: Journal.Failure.conflict) { try run.prepare(.manual) }
+            #expect(run.observations == 4)
+            #expect(try run.trial.journal.current()?.transaction.step == .needsAttention)
+        }
+    }
+
+    @Test func expiryAfterCommitOnlyReturnsPending() throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            run.onObservation = { [unowned run] count in
+                if count == 4 { run.time = now.addingTimeInterval(60) }
+            }
+            guard case .pending(let id) = try run.prepare(.manual)
+            else { Issue.record("Expired reservation must require recovery"); return }
+            #expect(try run.trial.journal.current()?.id == id)
+        }
+    }
+
+    @Test func reservationSurvivesAnInterruptedCadenceCommit() throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            let file = run.trial.directory.appendingPathComponent("cadence.sealed")
+            let saved = try Data(contentsOf: file)
+            run.onObservation = { count in
+                guard count == 3 else { return }
+                let output = try FileHandle(forWritingTo: file)
+                defer { try? output.close() }
+                try output.truncate(atOffset: 0)
+                try output.write(contentsOf: saved)
+            }
+            #expect(throws: Journal.Failure.conflict) { try run.prepare(.daily) }
+            let stop = try #require(try run.trial.journal.current())
+            guard case .pending(let id) = try run.prepare(.manual)
+            else { Issue.record("Expected recovery of pending reservation"); return }
+            #expect(id == stop.id)
+            #expect(stop.sequence?.highWater == 6)
+            #expect(run.observations == 3)
+        }
+    }
+
+    @Test func rollbackRequiresTheRecoveredLaunchAndANewerReview() throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            _ = try run.prepare(.daily)
+            let stop = try #require(try run.trial.journal.current())
+            let recovered = try run.trial.finish(stop, rollback: true)
+            let segment = try #require(recovered.completed.first?.next)
+            run.time = now.addingTimeInterval(2)
+            run.launch = try #require(recovered.transaction.activeLaunch)
+            let origin = Journal.Origin.continuing(expected: recovered.id)
+            #expect(throws: Journal.Failure.conflict) {
+                try run.prepare(.manual, from: .continuing(expected: stop.id), segment: segment)
+            }
+            guard
+                case .checked(let replay) = try run.prepare(.manual, from: origin, segment: segment)
+            else { Issue.record("Expected replay rejection"); return }
+            #expect(replay.report?.decision == .replay)
+            let next = try run.prepare(
+                .manual,
+                from: origin,
+                segment: segment,
+                review: pair.review(target: 7)
+            )
+            guard case .reserved(let id, let outcome) = next else {
+                Issue.record("Expected new reservation"); return
+            }
+            let record = try #require(try run.trial.journal.current())
+            #expect(record.id == id)
+            #expect(record.completed == recovered.completed)
+            #expect(record.sequence?.installed == 4)
+            #expect(record.sequence?.highWater == 7)
+            #expect(outcome.nextDaily == now.addingTimeInterval(day))
+        }
+    }
+}

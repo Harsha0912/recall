@@ -22,7 +22,7 @@ struct UpdateCheck: Sendable {
         case daily(lastCheck: Date?)
     }
 
-    enum Benchmark: Sendable {
+    enum Benchmark: Equatable, Sendable {
         case inactive
         case active(since: Date)
         case unknown
@@ -76,7 +76,7 @@ struct UpdateTransaction: Sendable, Codable {
         case safe, call, unsafeCapture, uncertain
     }
 
-    enum Runtime: Sendable {
+    enum Runtime: Equatable, Sendable {
         case stopped
         case running(build: UpdateBuild, launchID: UUID)
         case unknown

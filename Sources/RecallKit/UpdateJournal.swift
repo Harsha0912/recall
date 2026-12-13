@@ -10,6 +10,22 @@ struct UpdateJournal {
     enum Origin {
         case bootstrap(history: UpdateAssessment.History, launchID: UUID)
         case continuing(expected: UUID)
+
+        func history(after prior: Checkpoint?) throws -> UpdateAssessment.History {
+            switch self {
+            case .bootstrap(let trusted, _):
+                guard prior == nil else { throw Failure.conflict }
+                return trusted
+            case .continuing(let expected):
+                guard let prior, prior.id == expected, let sequence = prior.sequence
+                else { throw Failure.conflict }
+                return .init(
+                    installedSequence: sequence.installed,
+                    highWater: sequence.highWater,
+                    lastObserved: prior.transaction.lastObservation
+                )
+            }
+        }
     }
 
     struct SequenceState: Codable, Equatable {
@@ -86,6 +102,13 @@ struct UpdateJournal {
         try locked { prior, _ in prior }
     }
 
+    func validateStop(expected: UUID) throws {
+        try locked { prior, _ in
+            guard let prior, prior.id == expected, prior.transaction.step == .stop
+            else { throw Failure.conflict }
+        }
+    }
+
     func begin(
         check: UpdateCheck,
         trigger: UpdateCheck.Trigger,
@@ -107,25 +130,15 @@ struct UpdateJournal {
         benchmark: UpdateCheck.Benchmark,
         paused: Bool,
         segment: UpdateTransaction.Segment,
-        observation: UpdateTransaction.Observation
+        observation: UpdateTransaction.Observation,
+        confirm: () throws -> Void = {}
     ) throws -> Checkpoint {
         guard let assessment else { throw Failure.ineligible }
         return try start(trigger: trigger, segment: segment, observation: observation) { prior in
-            let history: UpdateAssessment.History
-            switch origin {
-            case .bootstrap(let trusted, let launchID):
-                guard prior == nil, case .running(_, let observed) = observation.runtime,
-                    observed == launchID
+            let history = try origin.history(after: prior)
+            if case .bootstrap(_, let launchID) = origin {
+                guard case .running(_, let observed) = observation.runtime, observed == launchID
                 else { throw Failure.conflict }
-                history = trusted
-            case .continuing(let expected):
-                guard let prior, prior.id == expected, let sequence = prior.sequence
-                else { throw Failure.conflict }
-                history = .init(
-                    installedSequence: sequence.installed,
-                    highWater: sequence.highWater,
-                    lastObserved: prior.transaction.lastObservation
-                )
             }
             let report = try assessment.assess(
                 installed: installed,
@@ -152,6 +165,7 @@ struct UpdateJournal {
                 issuedAt: review.payload.issuedAt,
                 expiresAt: review.payload.expiresAt
             )
+            try confirm()
             return (check, reservation)
         }
     }
