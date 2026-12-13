@@ -95,6 +95,14 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         return total
     }
 
+    public func skippedSegments() async -> Set<Int64> {
+        var skipped: Set<Int64> = []
+        for stream in AudioStream.allCases {
+            skipped.formUnion(await worker(for: stream).skippedSegments)
+        }
+        return skipped
+    }
+
     public func queuedCount() async -> Int {
         var waiting = 0
         for stream in AudioStream.allCases {

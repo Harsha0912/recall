@@ -5,13 +5,11 @@ import RecallStorage
 
 extension AppDelegate {
     static let googleSignInTimeout: Duration = .seconds(300)
-    static let googleDriveKey = "keepsOldMediaOnGoogleDrive"
     static let signInAgainNote =
         "Sign in to Google Drive again. Old recordings stay on this Mac until you do."
 
     var keepsOldMediaOnGoogleDrive: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.googleDriveKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.googleDriveKey) }
+        GoogleDriveSwitch.isOn(in: dataDirectory)
     }
 
     func setUpGoogleDrive() {
@@ -48,25 +46,25 @@ extension AppDelegate {
     }
 
     func runRetention(_ job: RetentionJob, drive: DriveSession?, media: MediaFolder) async throws
-        -> RetentionReport?
+        -> RetentionReport
     {
-        guard let drive, keepsOldMediaOnGoogleDrive else {
+        guard keepsOldMediaOnGoogleDrive else {
             return try await Task.detached { try job.run() }.value
         }
-        guard (try? await drive.isSignedIn()) == true else {
+        guard let drive, (try? await drive.isSignedIn()) == true else {
             await showGoogleDrive(note: nil)
-            return nil
+            return try await Task.detached { try job.run(keepsMedia: true) }.value
         }
         let archiver = MediaArchiver(
             drive: DriveClient(accessToken: { try await drive.accessToken() }),
             mediaFolder: media
         )
-        let result = try await Task.detached { try await archiver.runRetention(job) }.value
+        let result = try await Task.detached { try await archiver.offload(job) }.value
         logger.log("google drive: \(result.archive.summary, privacy: .public)")
         let note =
-            result.retention == nil
-            ? "Google Drive did not take the old recordings, so they stay on this Mac for now."
-            : nil
+            result.archive.errors.isEmpty
+            ? nil
+            : "Some old recordings could not be checked on Google Drive, so they stay on this Mac."
         await showGoogleDrive(note: note)
         return result.retention
     }
@@ -86,7 +84,7 @@ extension AppDelegate {
                 let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
                 _ = NSWorkspace.shared.open(try signIn.authorizationURL())
                 try await session.finishSignIn(signIn, callback: try await receiver.callback())
-                keepsOldMediaOnGoogleDrive = true
+                try GoogleDriveSwitch.set(true, in: dataDirectory)
                 logger.log("google drive: signed in")
             } catch is CancellationError {
                 note = "Google sign-in was not finished in time. Try again."
@@ -105,7 +103,8 @@ extension AppDelegate {
         alert.informativeText =
             "Recall signs out of Google. From now on, old recordings are deleted from this "
             + "Mac without a copy. The copies already on Drive stay there unless you delete "
-            + "them, and deleting them cannot be undone."
+            + "them. Recordings that are only on Drive can no longer be played once their "
+            + "copies are deleted, and deleting them cannot be undone."
         alert.addButton(withTitle: "Turn Off, Keep Copies")
         alert.addButton(withTitle: "Turn Off, Delete Copies").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -121,7 +120,7 @@ extension AppDelegate {
                         try await drive.delete(id: file.id)
                     }
                 }
-                keepsOldMediaOnGoogleDrive = false
+                try GoogleDriveSwitch.set(false, in: dataDirectory)
                 try await session.signOut()
                 logger.log("google drive: signed out, deleted copies \(deleteCopies)")
             } catch {
