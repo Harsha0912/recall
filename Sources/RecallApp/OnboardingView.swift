@@ -19,7 +19,7 @@ struct OnboardingView: View {
                 "Recall needs up to three macOS permissions. Each one turns on one part of it. "
                     + "If System Settings opens, switch Recall on in the list."
             )
-                .foregroundStyle(.secondary)
+            .foregroundStyle(.secondary)
 
             ForEach(model.steps) { step in
                 OnboardingStepRow(step: step) {
