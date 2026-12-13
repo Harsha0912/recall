@@ -28,7 +28,7 @@ What Recall never records:
 
 Before saving text, Recall masks card numbers, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
-Nothing is sent anywhere unless you connect Claude Code or Claude Desktop, which then send Recall's answers to Claude. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
+If you connect Claude Code, Claude Desktop or Codex, the assistant can send Recall's answers to its model provider. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
 
 ## Install
 
@@ -140,7 +140,7 @@ recall quit                    # Quit Recall
 The menu has:
 
 - **Open search…** opens the native search panel. Press Control-Option-Command-F from any app to bring the same panel to the front. Search works with the local server off and leaves its setting alone.
-- Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
+- Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code, Claude Desktop or Codex") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
 - Pause for, a submenu with 15 minutes and 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
@@ -476,11 +476,19 @@ Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, or `30m`,
 
 Requests from web pages are refused, except from the search page this server serves itself, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
 
-### Use Recall from Claude Code or Claude Desktop
+### Use Recall from Claude Code, Claude Desktop or Codex
 
 The MCP server has eight tools: `get_current_context`, `search`, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once at the time it was first made, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. Claude Code can pass its working directory as `cwd` to `get_recent_activity` to list only the windows whose title or web address contains that folder's name, and to `search` to find only screen text from those windows, without speech. `get_recent_errors` lists error lines you saw on screen, such as compiler errors, exceptions, `npm ERR!` lines and 404 or 500 page titles, one line each, newest first, with home-folder paths shortened to `~`. Under each error it shows up to 2 web searches you made within 10 minutes after first seeing it, such as `then searched "swift cannot find in scope" on www.google.com`. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
 
 It also offers one prompt, `standup`, which hands the assistant the recap of one day (yesterday by default, or a `date` like 2026-11-28) and asks it to draft a standup update: what you did, what is next, and what is blocking you. In Claude Code it shows up as the slash command `/mcp__recall__standup`.
+
+**Codex** is opt-in. With the Codex CLI on your PATH, run the signed copy of Recall from the app.
+
+```sh
+~/Applications/Recall.app/Contents/MacOS/recall connect --client codex
+```
+
+Start a new Codex session. This registers a local MCP server for your Codex user across projects. Codex can search the selected history, including screen text and transcripts, and send results to its model provider. Use `--data-dir "/path/to/history"` to select a specific folder. Running setup again leaves a matching entry alone and refuses to replace a different or disabled one. To disconnect, run `codex mcp remove recall` and restart Codex.
 
 Claude Code:
 
