@@ -27,7 +27,9 @@ private func commands(_ group: [String: Any]) -> [String] {
     let settings: [String: Any] = [
         "model": "opus",
         "hooks": [
-            "PreToolUse": [["matcher": "Bash", "hooks": [["type": "command", "command": "lint"]]]],
+            "PreToolUse": [
+                ["matcher": "Bash", "hooks": [["type": "command", "command": "lint"]]],
+            ],
             "SessionStart": [
                 ["hooks": [["type": "command", "command": "/old/recall hook session-start"]]],
                 [
