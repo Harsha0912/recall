@@ -2460,6 +2460,10 @@ On the user's Mac, `get_digest` listed 81 minutes under "Windows, most time on s
 
 `RecordingControl.observe` takes the file's stamp first and the state second. In the other order, a write landing between the two reads, such as `recall pause` as the app starts, left the old state remembered under the new stamp, and every later tick skipped the file because its stamp had not changed, so the app kept recording until the next write. Now such a write leaves an old stamp under the new state, and the next tick reads the file again and finds nothing new. The cost: one extra read in that case.
 
+## 2026-12-13: Menu and toolbar lines are found by how often they repeat
+
+Embeddings, snippets and digests spend bytes on menus, toolbars and tab bars that repeat on every screen of an app. `ChromeLines.detect` takes the screen text of one app's recent moments, oldest first, and looks at the last 200. With fewer than 5 it finds nothing. A line, with spaces trimmed, is chrome when it is shorter than 40 characters, not empty, and appears in at least 60% of those texts; a line repeated inside one text counts once for that text. `ChromeLines.strip` drops lines whose trimmed form is chrome and keeps the rest in order. Nothing uses it yet: wiring it into embeddings, snippets and the digest comes later. The cost: a short line truly repeated on 60% of an app's screens, such as a project name in a sidebar, counts as chrome and would be dropped.
+
 ## 2026-12-13: Deleting a time range keeps the time away outside it
 
 Deleting moments used to delete every stretch of time away that touched the range, including the part outside it. Deleting the last hour after a long absence then made the earlier, kept moments of that absence count as time on a window again. Now a stretch that crosses an edge of the range is cut at that edge, a stretch that covers the whole range is split in two, and only the part inside the range is deleted. Retention cuts the same way at its cutoff.
