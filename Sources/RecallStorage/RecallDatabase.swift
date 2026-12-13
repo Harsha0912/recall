@@ -8,6 +8,7 @@ public final class RecallDatabase: @unchecked Sendable {
     public let embeddings: EmbeddingStore
 
     let database: Database
+    let fileURL: URL
     let purgeMarker: URL
     let purgeRunning = NSLock()
 
@@ -20,6 +21,7 @@ public final class RecallDatabase: @unchecked Sendable {
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws {
         database = try Self.connect(databaseURL: databaseURL, keyStore: keyStore, upgrade: upgrade)
+        fileURL = databaseURL
         purgeMarker = URL(fileURLWithPath: databaseURL.path + "-purge-pending")
         moments = MomentStore(database: database)
         audioSegments = AudioSegmentStore(database: database)
@@ -56,7 +58,9 @@ public final class RecallDatabase: @unchecked Sendable {
             try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
             try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
             try Schema.migrate(database)
-            Schema.scrubFreePagesOnce(database)
+            if found == 0 {
+                try Schema.markFreePagesScrubbed(database)
+            }
             return database
         }
     }
