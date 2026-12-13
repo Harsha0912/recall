@@ -135,6 +135,7 @@ private func checkIndex(_ database: RecallDatabase) throws {
     #expect(try database.embeddings.storedChunkKeys([key]) == [key])
     #expect(try store.save([ChunkVector(key: key, vector: nil)], for: pending[1], model: model))
     #expect(try scalar(database, "SELECT count(*) FROM embedding_vectors") == 1)
+    #expect(try database.tableLines().contains("screen vectors, links  1  2"))
 
     _ = try database.moments.delete(
         from: second.timestamp,
@@ -147,9 +148,11 @@ private func checkIndex(_ database: RecallDatabase) throws {
     }
     #expect(found.count == 1)
     #expect(try scalar(database, "SELECT count(*) FROM embedding_vectors") == 1)
+    #expect(try database.tableLines().contains("screen vectors, links  1  1"))
 
     _ = try database.embeddings.deleteVectors(notFrom: "another-model")
     #expect(try scalar(database, "SELECT count(*) FROM embedding_vectors") == 0)
+    #expect(try database.tableLines().contains("screen vectors, links  0  0"))
 }
 
 @Test func savingAReferenceToAVectorThatIsGoneFailsWithoutWriting() throws {

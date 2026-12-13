@@ -438,3 +438,17 @@ Everything the picks use allows commercial use. CC-BY-4.0 needs attribution, so 
 - `prepare_data.py` sorts reference words by start time with a stable sort, so words that start together keep speaker order. Downloads retry on every curl error, resume with `--continue-at -`, and are renamed into place only when complete.
 - `score_der.py` scores from the clip start to the last turn in either file and says so, so pyannote does not guess the region or warn.
 - `run_all.sh` keeps going if one half fails, so the other table is still written. Smoke mode runs every diarizer, since all are small. parakeet-mlx is in its own uv group so the scoring tools stay small, but `run_asr.sh` installs it by default.
+
+## Synthetic speech for recording checks
+
+This optional developer tool sends fixed synthetic phrases to ElevenLabs. Generation consumes account credits. It reads no recordings or transcripts. Recall itself does not use the SDK.
+
+From `bench`, set `ELEVENLABS_API_KEY` in your environment and replace `VOICE_ID` with a voice available to your account. Omit `--generate` to print the cache directory without contacting the service.
+
+~~~sh
+uv run --frozen --only-group voice-fixtures python voice_fixtures.py --voice-id VOICE_ID --generate
+~~~
+
+The tool caches five short clips and a meeting passage under `data/voice-fixtures` by voice, model and script. Reruns request only missing clips. It loops the passage into a ten-minute, 16 kHz track for measuring recording gaps. Use the original datasets for recognition accuracy.
+
+Run the offline tests with `python3 -m unittest test_voice_fixtures`. They use a mock client and require no API key or SDK.
