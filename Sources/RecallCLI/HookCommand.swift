@@ -33,7 +33,7 @@ struct SessionStartHookCommand: ParsableCommand {
         else {
             return
         }
-        print(Self.brief(try queries.currentContext(minutes: RecallQueries.currentMinutes)))
+        print(Self.brief(try queries.currentContext(QueryParameters([:]))))
     }
 
     static func brief(_ context: String) -> String {

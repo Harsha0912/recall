@@ -4,7 +4,7 @@ import RecallKit
 import RecallStorage
 
 extension RecallQueries {
-    public static let currentMinutes = 30
+    static let currentMinutes = 30
     static let currentByteLimit = 1_300
     static let sessionHours = 4
     static let sessionLimit = 3
@@ -15,7 +15,48 @@ extension RecallQueries {
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
-        return try currentContext(minutes: Self.currentMinutes, until: parameters.now)
+        let note = try currentContext(minutes: Self.currentMinutes, until: parameters.now)
+        let status = try? AppStatusFile.read(in: dataDirectory)
+        let warning = status.flatMap { status in
+            let isStale = status.isStale(now: parameters.now)
+            return Self.captureWarning(
+                status,
+                isStale: isStale,
+                now: parameters.now,
+                timeZone: .current
+            )
+        }
+        return ([warning].compactMap { $0 } + [note]).joined(separator: "\n")
+    }
+
+    static func captureWarning(
+        _ status: AppStatus,
+        isStale: Bool,
+        now: Date,
+        timeZone: TimeZone
+    ) -> String? {
+        let clock = DayRecap.clockFormatter(timeZone)
+        if isStale {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let since = status.lastCaptureAt.map { last in
+                let day = calendar.isDate(last, inSameDayAs: now)
+                    ? "" : dayFormatter(timeZone).string(from: last) + " "
+                return " after \(day)\(clock.string(from: last))"
+            } ?? ""
+            return "Note: Recall.app is not running, so nothing\(since) was recorded."
+        }
+        switch status.state {
+        case .starting, .recording:
+            return nil
+        case .paused:
+            let until = status.pausedUntil.map { " until \(clock.string(from: $0))" } ?? ""
+            return "Note: recording is paused\(until), so recent work may be missing."
+        case .needsPermission:
+            return "Note: Recall is missing a macOS permission, so recent work may be missing."
+        case .error:
+            return "Note: Recall reported a capture error, so recent work may be missing."
+        }
     }
 
     public func currentContext(minutes: Int, until: Date = Date()) throws -> String {
