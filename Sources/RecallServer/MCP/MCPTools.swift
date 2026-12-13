@@ -143,7 +143,8 @@ struct MCPTools: Sendable {
         tool(
             "get_web_searches",
             "What the user typed into web searches (Google, YouTube, GitHub and others), "
-                + "newest first, each search once. Defaults to the last 24 hours. "
+                + "newest first, each search once at the time it was first made. "
+                + "Defaults to the last 24 hours. "
                 + "Call it to learn what the user has been looking into.",
             properties: [
                 "since": time("Start time. Defaults to 24 hours before until."),
