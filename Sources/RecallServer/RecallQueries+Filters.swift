@@ -62,7 +62,7 @@ extension RecallQueries {
             from: range.since,
             to: range.until,
             limit: limit,
-            mentioning: try parameters.folderName("cwd")
+            mentioning: try parameters.projectNames("cwd")
         )
         return ActivityList(windows: windows)
     }

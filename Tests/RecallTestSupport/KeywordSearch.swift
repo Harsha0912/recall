@@ -15,7 +15,7 @@ public struct KeywordSearch: SearchProviding {
     public func search(_ request: SearchRequest) throws -> SearchReply {
         let wantsScreen = request.kind != .audio && request.speaker == nil
         let wantsAudio =
-            request.kind != .screen && request.app == nil && request.titleOrURLContains == nil
+            request.kind != .screen && request.app == nil && request.titleOrURLContains.isEmpty
         let screen = wantsScreen ? try screenResults(request) : []
         let audio = wantsAudio ? try audioResults(request) : []
         return SearchReply(

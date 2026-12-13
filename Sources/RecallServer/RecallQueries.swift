@@ -57,7 +57,7 @@ public struct RecallQueries: Sendable {
             since: since,
             until: until,
             limit: try parameters.limit(default: 20, max: 100),
-            titleOrURLContains: try parameters.folderName("cwd")
+            titleOrURLContains: try parameters.projectNames("cwd")
         )
         request.answerLines = answerLines
         return try await searcher.search(request)

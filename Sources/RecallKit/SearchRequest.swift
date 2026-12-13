@@ -25,7 +25,7 @@ public struct SearchRequest: Equatable, Sendable {
     public var since: Date?
     public var until: Date?
     public var limit: Int
-    public var titleOrURLContains: String?
+    public var titleOrURLContains: [String]
 
     public init(
         query: String,
@@ -36,7 +36,7 @@ public struct SearchRequest: Equatable, Sendable {
         since: Date? = nil,
         until: Date? = nil,
         limit: Int = 20,
-        titleOrURLContains: String? = nil
+        titleOrURLContains: [String] = []
     ) {
         self.query = query
         self.mode = mode
@@ -51,14 +51,16 @@ public struct SearchRequest: Equatable, Sendable {
 
     var searchesScreen: Bool { kind == .screen || (kind == .all && (speaker == nil || app != nil)) }
     var searchesAudio: Bool {
-        titleOrURLContains == nil
+        titleOrURLContains.isEmpty
             && (kind == .audio || (kind == .all && (app == nil || speaker != nil)))
     }
 
     func keeps(_ moment: Moment) -> Bool {
-        guard let word = titleOrURLContains else { return true }
-        return [moment.windowTitle, moment.url ?? ""].contains {
-            $0.range(of: word, options: .caseInsensitive) != nil
+        guard !titleOrURLContains.isEmpty else { return true }
+        return titleOrURLContains.contains { word in
+            [moment.windowTitle, moment.url ?? ""].contains {
+                $0.range(of: word, options: .caseInsensitive) != nil
+            }
         }
     }
 

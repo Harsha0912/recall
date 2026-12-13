@@ -31,10 +31,9 @@ public struct QueryParameters: Sendable {
         return value
     }
 
-    func folderName(_ name: String) throws -> String? {
-        guard let path = try string(name, maxLength: 1_000) else { return nil }
-        let folder = URL(fileURLWithPath: path).lastPathComponent
-        return ["/", ".", ".."].contains(folder) ? nil : folder
+    func projectNames(_ name: String) throws -> [String] {
+        guard let path = try string(name, maxLength: 1_000) else { return [] }
+        return ProjectNames.names(for: path)
     }
 
     func limit(default fallback: Int, max: Int) throws -> Int {
