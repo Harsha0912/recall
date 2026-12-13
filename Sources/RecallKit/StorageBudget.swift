@@ -144,8 +144,12 @@ public struct StorageBudget: Sendable {
         leaving gone: (video: [VideoSegment], audio: [AudioSegment]) = ([], [])
     ) throws -> BudgetPlan {
         var sizes = try measured ?? measure(now: now)
-        sizes.video = max(0, sizes.video - gone.video.reduce(0) { $0 + Int64($1.bytes) })
-        sizes.audio = max(0, sizes.audio - gone.audio.reduce(0) { $0 + Int64($1.bytes) })
+        let goneHere = (
+            video: gone.video.filter { isOnThisMac($0.file) },
+            audio: gone.audio.filter { isOnThisMac($0.file) }
+        )
+        sizes.video = max(0, sizes.video - goneHere.video.reduce(0) { $0 + Int64($1.bytes) })
+        sizes.audio = max(0, sizes.audio - goneHere.audio.reduce(0) { $0 + Int64($1.bytes) })
         let keepAfter = now.addingTimeInterval(-Self.newestKept)
         var plan = BudgetPlan(
             budget: budget,
@@ -158,9 +162,10 @@ public struct StorageBudget: Sendable {
         let goneAudio = Set(gone.audio.compactMap(\.id))
         let video = try database.video.segments(from: .distantPast, to: keepAfter)
             .filter { $0.endedAt <= keepAfter && !goneVideo.contains($0.id ?? -1) }
+            .filter { isOnThisMac($0.file) }
             .sorted { $0.endedAt < $1.endedAt }
         let audio = try database.audioSegments.transcribedSegments(endedBy: keepAfter)
-            .filter { !goneAudio.contains($0.id ?? -1) }
+            .filter { !goneAudio.contains($0.id ?? -1) && isOnThisMac($0.file) }
         let excess = sizes.total - budget
         let mediaBytes = Self.bytes(video) + Self.bytes(audio)
         if mediaBytes >= excess {
@@ -186,7 +191,7 @@ public struct StorageBudget: Sendable {
         return plan
     }
 
-    func enforce(now: Date, onlyMedia: Set<String>? = nil) -> BudgetReport {
+    func enforce(now: Date, keepsMedia: Bool = false) -> BudgetReport {
         var report = BudgetReport(
             budget: budget,
             before: 0,
@@ -205,15 +210,11 @@ public struct StorageBudget: Sendable {
             report.after = plan.sizes.total
             report.shortfall = plan.shortfall
             guard plan.isOver, plan.shortfall == nil else { return report }
-            if let onlyMedia {
-                let video = plan.videoSegments.filter { onlyMedia.contains($0.file) }
-                let audio = plan.audioSegments.filter { onlyMedia.contains($0.file) }
-                let held =
-                    video.count < plan.videoSegments.count
-                    || audio.count < plan.audioSegments.count
+            if keepsMedia {
+                let held = !plan.videoSegments.isEmpty || !plan.audioSegments.isEmpty
                 if held { plan.needsText = false }
-                plan.videoSegments = video
-                plan.audioSegments = audio
+                plan.videoSegments = []
+                plan.audioSegments = []
             }
             try deleteVideo(plan.videoSegments, into: &report)
             try deleteAudio(plan.audioSegments, into: &report)
@@ -268,6 +269,11 @@ public struct StorageBudget: Sendable {
     private func settled(now: Date) throws -> StoreSizes {
         _ = try? database.purgeDeletedContent(textDeleted: false)
         return try measure(now: now)
+    }
+
+    private func isOnThisMac(_ file: String) -> Bool {
+        guard let url = try? mediaFolder.url(for: file) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
     }
 
     private func measure(now: Date) throws -> StoreSizes {
