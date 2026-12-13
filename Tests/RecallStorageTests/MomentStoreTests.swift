@@ -257,3 +257,35 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
 
     #expect(newest.map(\.appName) == ["Safari", "Notes"])
 }
+
+@Test func prefixSearchFiltersAndRanksBeforeLimitingHighlights() throws {
+    let folder = try makeTemporaryFolder("prefix-order")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
+    let first = makeMoment("project plan", at: 2_000)
+    let tied = makeMoment("project plan", at: 2_000)
+    let strongest = makeMoment("project project", at: 1_000)
+    let mail = makeMoment("project project", app: "Mail", at: 2_500)
+    let latest = makeMoment("project project", at: 3_000)
+    for moment in [
+        makeMoment("project plan", at: 1_500), first, tied, strongest,
+        mail, latest,
+    ] {
+        try store.insert(moment)
+    }
+
+    let unfiltered = try store.search("proj*", limit: 5)
+    #expect(unfiltered.map(\.moment) == [latest, mail, strongest, first, tied])
+    #expect(unfiltered.first?.snippet == "**project** **project**")
+
+    let hits = try store.search(
+        "proj*",
+        limit: 3,
+        app: "notes",
+        since: Date(timeIntervalSince1970: 1_000),
+        until: Date(timeIntervalSince1970: 3_000)
+    )
+
+    #expect(hits.map(\.moment) == [strongest, first, tied])
+    #expect(hits.map(\.snippet) == unfiltered.suffix(3).map(\.snippet))
+}
