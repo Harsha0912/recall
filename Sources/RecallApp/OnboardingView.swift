@@ -75,7 +75,7 @@ struct OnboardingView: View {
                     Text(claudeCommand)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
-                    Text("Then ask Claude Code: \"What have I been working on?\"")
+                    Text("Then ask in a new Claude Code session: \"What have I been working on?\"")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -94,7 +94,7 @@ struct OnboardingView: View {
             Text("Your privacy").font(.headline)
             Text(
                 "Everything stays on this Mac, encrypted with a key in your Keychain. "
-                    + "Nothing is sent anywhere unless you connect Claude Code."
+                    + "Nothing is sent anywhere unless you connect Claude."
             )
             Text("Pause any time: choose Pause recording in the Recall menu.")
             Text("Delete recent history: choose Delete recent in the Recall menu.")

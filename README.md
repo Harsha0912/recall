@@ -28,7 +28,7 @@ What Recall never records:
 
 Before saving text, Recall masks card numbers, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
-Nothing is sent anywhere. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
+Nothing is sent anywhere unless you connect Claude Code or Claude Desktop, which then send Recall's answers to Claude. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
 
 ## Install
 
