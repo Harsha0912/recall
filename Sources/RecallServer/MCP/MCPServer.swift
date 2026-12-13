@@ -71,8 +71,10 @@ public struct MCPServer: Sendable {
         saw, read, searched for or talked about earlier, or asks what they were working on, \
         instead of asking them to paste it. Call get_current_context first to see what the \
         user is doing now; it usually answers "what was I working on" or "what was I \
-        researching" on its own. Then start with a narrow search or a short time range and widen \
-        only if needed. Times in answers are ISO 8601 in UTC; the user's time \
+        researching" on its own. To see only what the user had open about the project you are \
+        working in, pass your working directory as cwd to get_recent_activity. Then start \
+        with a narrow search or a short time range and widen only if needed. \
+        Times in answers are ISO 8601 in UTC; the user's time \
         zone is \(timeZone.identifier). A date like 2026-11-28, today or yesterday starts \
         at midnight in \(timeZone.identifier). Snippets mark matching words with **.
         """

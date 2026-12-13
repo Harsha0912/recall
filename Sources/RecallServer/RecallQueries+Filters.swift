@@ -54,13 +54,15 @@ extension RecallQueries {
     }
 
     public func recentActivity(_ parameters: QueryParameters) throws -> ActivityList {
-        try parameters.requireOnly(["since", "until", "limit"])
+        try parameters.requireOnly(["since", "until", "limit", "cwd"])
         let range = try parameters.timeRange(defaultSpan: 7_200)
         let limit = try parameters.limit(default: 20, max: 100)
+        let folder = try parameters.string("cwd", maxLength: 1_000)
         let windows = try database.moments.windowVisits(
             from: range.since,
             to: range.until,
-            limit: limit
+            limit: limit,
+            mentioning: folder.map { URL(fileURLWithPath: $0).lastPathComponent }
         )
         return ActivityList(windows: windows)
     }
