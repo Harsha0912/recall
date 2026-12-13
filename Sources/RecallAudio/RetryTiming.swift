@@ -5,6 +5,7 @@ struct RetryTiming: Sendable {
     var afterFailure: TimeInterval = 5
     var longest: TimeInterval = 60
     var permissionCheck: TimeInterval = 30
+    var wait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     static let standard = RetryTiming()
 

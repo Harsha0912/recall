@@ -115,7 +115,13 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
         let duration = Double(buffer.frameLength) / buffer.format.sampleRate
         let samples = resampler.convert(buffer)
         if !samples.isEmpty {
-            onSamples(AudioSamples(samples: samples, startedAt: Date() - duration))
+            onSamples(
+                AudioSamples(
+                    samples: samples,
+                    startedAt: Date() - duration,
+                    heardAt: .now - .seconds(duration)
+                )
+            )
         }
     }
 

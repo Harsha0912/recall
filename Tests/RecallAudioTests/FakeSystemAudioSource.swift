@@ -5,17 +5,46 @@ import RecallCore
 
 final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
-    private var current: Date
+    private let start: Date
+    private let origin: ContinuousClock.Instant
+    private var elapsed: TimeInterval = 0
+    private var wallShift: TimeInterval = 0
 
-    init(_ start: Date) {
-        current = start
+    init(_ start: Date, origin: ContinuousClock.Instant = .now) {
+        self.start = start
+        self.origin = origin
     }
 
-    var now: Date { lock.withLock { current } }
+    var now: Date { lock.withLock { start.addingTimeInterval(elapsed + wallShift) } }
+
+    var instant: ContinuousClock.Instant { lock.withLock { Self.steady(origin, elapsed) } }
 
     func set(_ date: Date) {
-        lock.withLock { current = date }
+        lock.withLock { elapsed = date.timeIntervalSince(start) - wallShift }
     }
+
+    func moveWallClock(by seconds: TimeInterval) {
+        lock.withLock { wallShift += seconds }
+    }
+
+    func wall(at seconds: Double) -> Date {
+        lock.withLock { start.addingTimeInterval(seconds + wallShift) }
+    }
+
+    func heard(at date: Date) -> ContinuousClock.Instant {
+        lock.withLock { Self.steady(origin, date.timeIntervalSince(start) - wallShift) }
+    }
+
+    private static func steady(
+        _ origin: ContinuousClock.Instant,
+        _ seconds: TimeInterval
+    ) -> ContinuousClock.Instant {
+        origin + .nanoseconds(Int64((seconds * 1_000_000_000).rounded()))
+    }
+}
+
+func heardMatchingWallClock(_ date: Date) -> ContinuousClock.Instant {
+    .now + .nanoseconds(Int64((date.timeIntervalSinceNow * 1_000_000_000).rounded()))
 }
 
 final class FakeSurvey: @unchecked Sendable {
@@ -112,13 +141,18 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     private(set) var startCount = 0
     private(set) var filters: [SystemAudioFilter] = []
     private var listingFails = false
+    private let instant: @Sendable (Date) -> ContinuousClock.Instant
 
     func setListingFails(_ value: Bool) {
         lock.withLock { listingFails = value }
     }
 
-    init(apps: [ListedApp]) {
+    init(
+        apps: [ListedApp],
+        heard: @escaping @Sendable (Date) -> ContinuousClock.Instant = heardMatchingWallClock
+    ) {
         self.apps = apps
+        self.instant = heard
     }
 
     var isRunning: Bool { lock.withLock { onSamples != nil } }
@@ -189,7 +223,13 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         for index in 0..<pieces {
             let date = start.addingTimeInterval(Double(index) / 10)
             let value = level == 0 ? 0 : level + step(index)
-            onSamples(AudioSamples(samples: Array(repeating: value, count: piece), startedAt: date))
+            onSamples(
+                AudioSamples(
+                    samples: Array(repeating: value, count: piece),
+                    startedAt: date,
+                    heardAt: instant(date)
+                )
+            )
         }
     }
 
@@ -201,7 +241,13 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         for offset in stride(from: 0, to: samples.count, by: piece) {
             let end = min(offset + piece, samples.count)
             let date = start.addingTimeInterval(Double(offset) / TestAudio.rate)
-            onSamples(AudioSamples(samples: Array(samples[offset..<end]), startedAt: date))
+            onSamples(
+                AudioSamples(
+                    samples: Array(samples[offset..<end]),
+                    startedAt: date,
+                    heardAt: instant(date)
+                )
+            )
         }
     }
 

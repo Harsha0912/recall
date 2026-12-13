@@ -4,10 +4,12 @@ import RecallCore
 public struct AudioSamples: Sendable {
     public var samples: [Float]
     public var startedAt: Date
+    public var heardAt: ContinuousClock.Instant
 
-    public init(samples: [Float], startedAt: Date) {
+    public init(samples: [Float], startedAt: Date, heardAt: ContinuousClock.Instant) {
         self.samples = samples
         self.startedAt = startedAt
+        self.heardAt = heardAt
     }
 }
 

@@ -11,16 +11,20 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var stopsLeft: Int
     private let stopDelay: Duration
     private let startDelay: Duration
+    private let heard: @Sendable (Date) -> ContinuousClock.Instant
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
+    private var startWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
     init(
         permission: AudioPermission = .granted,
         failingStarts: Int = 0,
         stoppingStarts: Int = 0,
         stopDelay: Duration = .zero,
-        startDelay: Duration = .milliseconds(100)
+        startDelay: Duration = .milliseconds(100),
+        heard: @escaping @Sendable (Date) -> ContinuousClock.Instant = heardMatchingWallClock
     ) {
+        self.heard = heard
         granted = permission
         failuresLeft = failingStarts
         stopsLeft = stoppingStarts
@@ -53,9 +57,26 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
             stopsLeft -= 1
             return true
         }
+        let ready = lock.withLock {
+            let count = startCount
+            defer { startWatchers.removeAll { $0.count <= count } }
+            return startWatchers.filter { $0.count <= count }.map(\.continuation)
+        }
+        ready.forEach { $0.resume() }
         if stopsNow {
             onStop("the audio device changed")
             try? await Task.sleep(for: startDelay)
+        }
+    }
+
+    func started(times count: Int) async {
+        await withCheckedContinuation { continuation in
+            let done = lock.withLock {
+                if startCount >= count, onSamples != nil { return true }
+                startWatchers.append((count, continuation))
+                return false
+            }
+            if done { continuation.resume() }
         }
     }
 
@@ -67,19 +88,34 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
-    func push(_ samples: [Float], startingAt start: Date) {
+    func push(
+        _ samples: [Float],
+        startingAt start: Date,
+        heardAt: ContinuousClock.Instant? = nil
+    ) {
         guard let onSamples = lock.withLock({ self.onSamples }) else { return }
+        let first = heardAt ?? heard(start)
         let piece = AudioChunk.transcriptionSampleRate / 10
         for offset in stride(from: 0, to: samples.count, by: piece) {
             let end = min(offset + piece, samples.count)
             let date = start.addingTimeInterval(Double(offset) / TestAudio.rate)
-            onSamples(AudioSamples(samples: Array(samples[offset..<end]), startedAt: date))
+            let instant =
+                first + .nanoseconds(Int64(offset) * 1_000_000_000 / Int64(TestAudio.rate))
+            onSamples(
+                AudioSamples(
+                    samples: Array(samples[offset..<end]),
+                    startedAt: date,
+                    heardAt: instant
+                )
+            )
         }
     }
 
     func pushInOnePiece(_ samples: [Float], startingAt start: Date) {
         guard let onSamples = lock.withLock({ self.onSamples }) else { return }
-        onSamples(AudioSamples(samples: samples, startedAt: start))
+        onSamples(
+            AudioSamples(samples: samples, startedAt: start, heardAt: heard(start))
+        )
     }
 
     func interrupt() {

@@ -7,7 +7,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let source: any SystemAudioSource
     let silencedApps: SilencedApps
     let runningApps: @Sendable () -> [ListedApp]
-    let clock: @Sendable () -> Date
+    let now: @Sendable () -> ContinuousClock.Instant
     let refreshInterval: Duration?
     let windowEvents: (any WindowEventWatch)?
     let deadline: SurveyDeadline
@@ -16,12 +16,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var silencedBy = AudioDrop.silenced
     var history = OutputHistory()
     var guards: [PlaybackSilence] = []
-    var formerGuards: [PlaybackSilence: Date] = [:]
+    var formerGuards: [PlaybackSilence: ContinuousClock.Instant] = [:]
     var silencedForPlayback = false
-    var windowEventTimes: [Date] = []
+    var windowEventTimes: [ContinuousClock.Instant] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var filter: SystemAudioFilter?
-    var held = HeldSystemAudio(keptFrom: .distantFuture)
+    var held = HeldSystemAudio()
     var session = 0
     var surveying = false
     var surveyAgain = false
@@ -43,7 +43,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 }
             }
         },
-        clock: @escaping @Sendable () -> Date = { Date() },
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         refreshInterval: Duration? = .seconds(2),
         deadline: SurveyDeadline = SurveyDeadline(),
         outputWatch: (any AudioOutputWatch)? = nil,
@@ -56,7 +56,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.silencedApps = silencedApps
         self.source = source
         self.runningApps = runningApps
-        self.clock = clock
+        self.now = now
         self.refreshInterval = refreshInterval
         self.windowEvents = windowEvents
         self.deadline = deadline
@@ -94,7 +94,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     ) async throws {
         await stop()
         startWatchingOutput()
-        let surveyedAt = clock()
+        let surveyedAt = now()
         let filter: SystemAudioFilter
         let note: SurveyNote
         switch await surveyedFilter(surveyedAt: surveyedAt) {
@@ -177,7 +177,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     private func windowChanged(session current: Int) {
         let surveys = lock.withLock {
             guard current == session else { return false }
-            windowEventTimes.append(clock())
+            windowEventTimes.append(now())
             return refreshInterval != nil
         }
         if surveys {

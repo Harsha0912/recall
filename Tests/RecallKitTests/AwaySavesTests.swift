@@ -87,7 +87,8 @@ private final class HandMicrophone: AudioInput, @unchecked Sendable {
             index < 16_000 ? 0 : Float(sin(Double(index) * 0.2) * 0.3)
         }
         let deliver = lock.withLock { onSamples }
-        deliver?(AudioSamples(samples: samples, startedAt: start))
+        let heard = ContinuousClock.now + .seconds(start.timeIntervalSinceNow)
+        deliver?(AudioSamples(samples: samples, startedAt: start, heardAt: heard))
     }
 }
 

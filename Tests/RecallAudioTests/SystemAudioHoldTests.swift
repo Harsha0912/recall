@@ -28,12 +28,13 @@ struct SystemAudioRig {
         alsoRunning: [ListedApp] = [],
         ledger: AudioHoldLedger = AudioHoldLedger(write: { _ in }),
         keepsSilence: Bool = true,
+        speechCheck: (any SpeechCheck)? = nil,
         isAway: @escaping @Sendable () -> Bool = { false }
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let clock = TestClock(start)
         let survey = FakeSurvey(silence)
-        let source = FakeSystemAudioSource(apps: [callApp])
+        let source = FakeSystemAudioSource(apps: [callApp], heard: { clock.heard(at: $0) })
         let windowEvents = FakeWindowEvents()
         self.windowEvents = windowEvents
         let timer = TestTimer()
@@ -43,7 +44,7 @@ struct SystemAudioRig {
             source: source,
             windowEvents: windowEvents,
             runningApps: { source.listed + alsoRunning },
-            clock: { clock.now },
+            now: { clock.instant },
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
             outputWatch: outputWatch,
@@ -57,7 +58,7 @@ struct SystemAudioRig {
         var inputs: [AudioStream: any AudioInput] = [.system: input]
         var streams: Set<AudioStream> = [.system]
         if withMic {
-            let mic = FakeAudioInput()
+            let mic = FakeAudioInput(heard: { clock.heard(at: $0) })
             inputs[.mic] = mic
             streams.insert(.mic)
             self.mic = mic
@@ -72,12 +73,14 @@ struct SystemAudioRig {
             timing: .fast,
             workFolder: context.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
-            isAway: isAway
+            speechCheck: speechCheck,
+            isAway: isAway,
+            now: { clock.instant }
         )
     }
 
     func at(_ seconds: Double) -> Date {
-        start.addingTimeInterval(seconds)
+        clock.wall(at: seconds)
     }
 
     func survey(at seconds: Double) async {
@@ -214,20 +217,22 @@ private let perSecond = AudioChunk.transcriptionSampleRate
 
 @Test func heldSystemAudioIsBoundedWhenNoSurveyComes() {
     let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
-    var held = HeldSystemAudio(keptFrom: start)
+    let heard = ContinuousClock.now
+    var held = HeldSystemAudio(keptFrom: heard)
     var trimmed: TimeInterval = 0
     for index in 0..<150 {
         trimmed +=
             held.hold(
                 AudioSamples(
                     samples: Array(repeating: 0.2, count: perSecond / 10),
-                    startedAt: start.addingTimeInterval(Double(index) / 10)
+                    startedAt: start.addingTimeInterval(Double(index) / 10),
+                    heardAt: heard + .milliseconds(100 * index)
                 )
             )[.holdFull] ?? 0
     }
-    #expect(held.heldSeconds <= HeldSystemAudio.longestHold)
+    #expect(held.heldSeconds <= HeldSystemAudio.longestHold / .seconds(1))
     #expect(abs(trimmed - 5) < 0.001)
-    let released = held.release(surveyedAt: start.addingTimeInterval(15)).released
+    let released = held.release(surveyedAt: heard + .seconds(15)).released
     #expect(released.first?.startedAt == start.addingTimeInterval(5))
 }
 
