@@ -40,6 +40,7 @@ struct MenuState: Equatable {
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
     var claudeLine: String?
+    var googleDrive: GoogleDriveStatus?
 
     var systemAudioWarning: String? {
         guard control.recordsSystemAudio, phase == .recording || phase == .needsPermission,
@@ -116,4 +117,10 @@ struct MenuState: Equatable {
     static func time(_ date: Date) -> String {
         date.formatted(date: .omitted, time: .shortened)
     }
+}
+
+struct GoogleDriveStatus: Equatable {
+    var isOn: Bool
+    var needsSignIn = false
+    var note: String?
 }

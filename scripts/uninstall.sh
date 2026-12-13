@@ -144,7 +144,7 @@ if [[ "$data_choice" == "delete" ]]; then
         echo "    Keeping the Keychain keys: RECALL_DATA_DIR is set, and the keys"
         echo "    also unlock ~/Recall. Set RECALL_KEYCHAIN_SERVICE to delete them."
     else
-        for account in database-key media-key; do
+        for account in database-key media-key google-refresh-token; do
             echo "==> Deleting Keychain item $service / $account"
             if [[ "$dry_run" == true ]]; then
                 echo "    would run: security delete-generic-password -s $service -a $account"

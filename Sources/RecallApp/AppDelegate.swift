@@ -1,6 +1,7 @@
 import AppKit
 import OSLog
 import RecallCore
+import RecallDrive
 import RecallKit
 import RecallScreen
 import RecallServer
@@ -30,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = RetentionSchedule()
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
+    var googleDrive: (client: GoogleClient, session: DriveSession)?
+    var googleSignIn: Task<Void, Never>?
     var todayReadAt: Date?
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
@@ -62,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchControlFile()
         attachLifecycle()
         startHousekeeping()
+        setUpGoogleDrive()
         start()
     }
 

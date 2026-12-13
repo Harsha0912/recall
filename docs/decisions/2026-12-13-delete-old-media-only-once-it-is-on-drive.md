@@ -6,6 +6,6 @@ The real run gets the list of uploaded files (`onlyMedia`), so a storage-budget 
 
 The person turned Drive on to keep their old recordings, so losing one because Wi-Fi was down would break that promise. The cost is that the Mac can go over its storage budget while Drive is failing; the menu will show the Drive problem so the person can fix it or turn Drive off.
 
-One exception keeps the disk from filling forever: when Google says the sign-in is no longer valid, `DriveSession` forgets it, Drive counts as off, and later runs delete as they did before Drive. A sign-in in Google's Testing mode lasts seven days, so this case is real until the consent screen is published.
+This holds when Google drops the sign-in too (a sign-in in Google's Testing mode lasts seven days). The setting is stored apart from the sign-in, so a lost sign-in does not turn Drive off: runs delete nothing and the menu offers "Sign in to Google Drive again…". Deleting without a copy needs the person to turn Drive off, and the dialog says so. `recall retention run` in the CLI does not upload and deletes as before.
 
 Tests: `oldMediaIsDeletedOnlyAfterItIsOnDrive` and `oldMediaStaysWhenDriveCannotTakeIt` in `Tests/RecallKitTests/MediaArchiverTests.swift`, and `aRealRunDeletesOnlyTheMediaItIsAllowedTo` in `Tests/RecallKitTests/StorageBudgetTests.swift`.

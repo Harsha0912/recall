@@ -42,18 +42,34 @@ enum MenuModel {
         }
         entries.append(.separator)
         entries += [
-            .submenu(
-                "Settings",
-                [
-                    .loginItem,
-                    button("Request permissions…", .requestPermissions),
-                    button("Open Accessibility Settings…", .openAccessibilitySettings),
-                    button("Open data folder", .openDataFolder),
-                ]
-            ),
+            .submenu("Settings", settings(state)),
             .separator,
             button("Quit Recall", .quit),
         ]
+        return entries
+    }
+
+    private static func settings(_ state: MenuState) -> [MenuEntry] {
+        var entries: [MenuEntry] = [
+            .loginItem,
+            button("Request permissions…", .requestPermissions),
+            button("Open Accessibility Settings…", .openAccessibilitySettings),
+            button("Open data folder", .openDataFolder),
+        ]
+        guard let drive = state.googleDrive else { return entries }
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Keep old video and audio on Google Drive",
+                    action: .toggleGoogleDrive,
+                    isChecked: drive.isOn
+                )
+            )
+        )
+        if drive.needsSignIn {
+            entries.append(button("Sign in to Google Drive again…", .signInToGoogleDrive))
+        }
+        if let note = drive.note { entries.append(.info(note)) }
         return entries
     }
 

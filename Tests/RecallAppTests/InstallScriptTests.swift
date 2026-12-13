@@ -104,6 +104,7 @@ func scriptsPassShellcheck() async throws {
         securityCalls == [
             "security delete-generic-password -s \(service) -a database-key",
             "security delete-generic-password -s \(service) -a media-key",
+            "security delete-generic-password -s \(service) -a google-refresh-token",
         ]
     )
 }

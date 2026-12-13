@@ -1,5 +1,6 @@
 import AppKit
 import RecallCore
+import RecallDrive
 import RecallKit
 import RecallStorage
 
@@ -27,6 +28,10 @@ extension AppDelegate {
             copyContext()
         case .toggleLocalServer:
             toggleLocalServer()
+        case .toggleGoogleDrive:
+            toggleGoogleDrive()
+        case .signInToGoogleDrive:
+            signInToGoogleDriveAgain()
         case .connectClaude:
             showClaudeSetup()
         case .retry:
@@ -127,16 +132,22 @@ extension AppDelegate {
         guard let context, !isRetentionRunning, retention.isDue(now: now) else { return }
         retention.markRun(at: now)
         isRetentionRunning = true
+        let media = MediaFolder(dataDirectory: context.dataDirectory)
         let job = RetentionJob(
             database: context.database,
-            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory),
+            mediaFolder: media,
             policy: context.retention,
             mediaFiles: context.mediaFiles
         )
+        let drive = googleDrive?.session
         Task {
             defer { isRetentionRunning = false }
             do {
-                let report = try await Task.detached { try job.run() }.value
+                guard let report = try await runRetention(job, drive: drive, media: media) else {
+                    statusWriter.retention = "waiting for Google Drive"
+                    statusWriter.write(controller.state)
+                    return
+                }
                 await localServer?.clearFrameCache()
                 logger.log("retention: \(report.summary, privacy: .public)")
                 for failure in report.fileErrors {
