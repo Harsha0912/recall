@@ -144,7 +144,7 @@ private func toolText(_ reply: [String: Any]) -> String {
         server,
         #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete_everything"}}"#
     )
-    let method = try await call(server, #"{"jsonrpc":"2.0","id":5,"method":"resources/list"}"#)
+    let method = try await call(server, #"{"jsonrpc":"2.0","id":5,"method":"sampling/x"}"#)
     let broken = try await call(server, "{not json")
 
     #expect((tool["error"] as? [String: Any])?["code"] as? Int == -32_602)
@@ -313,6 +313,36 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(notes.lowerBound < budget.lowerBound)
     #expect(!text.contains("quarterly budget"))
     #expect(text.utf8.count <= RecallQueries.currentByteLimit)
+}
+
+@Test func theCurrentContextIsAResourceToAttach() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let list = try await call(server, #"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#)
+    let read = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":2,"method":"resources/read","#
+            + #""params":{"uri":"recall://context/current"}}"#
+    )
+    let missing = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"recall://x"}}"#
+    )
+    let tool = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":4,"method":"tools/call","#
+            + #""params":{"name":"get_current_context","arguments":{}}}"#
+    )
+
+    let resources = (list["result"] as? [String: Any])?["resources"] as? [[String: Any]]
+    #expect(resources?.map { $0["uri"] as? String } == ["recall://context/current"])
+    let contents = (read["result"] as? [String: Any])?["contents"] as? [[String: Any]]
+    #expect(contents?.first?["uri"] as? String == "recall://context/current")
+    #expect(contents?.first?["text"] as? String == toolText(tool))
+    #expect(toolText(tool).contains("Last 30 minutes"))
+    #expect((missing["error"] as? [String: Any])?["code"] as? Int == -32_002)
 }
 
 @Test func aSearchPageOpenedAgainIsNotListedAsANewSearch() async throws {

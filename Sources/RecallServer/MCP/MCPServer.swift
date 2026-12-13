@@ -70,6 +70,11 @@ public struct MCPServer: Sendable {
             return .success(id: id, result: .object(["prompts": .array(MCPTools.prompts)]))
         case "prompts/get":
             return getPrompt(id: id, params: params)
+        case "resources/list":
+            let resources = JSONValue.array([Self.contextResource])
+            return .success(id: id, result: .object(["resources": resources]))
+        case "resources/read":
+            return await readResource(id: id, params: params)
         default:
             return .failure(id: id, code: -32_601, message: "Unknown method \(method).")
         }
@@ -80,7 +85,9 @@ public struct MCPServer: Sendable {
         let version = Self.protocolVersions.contains(asked) ? asked : Self.protocolVersions[0]
         return .object([
             "protocolVersion": .string(version),
-            "capabilities": .object(["tools": .object([:]), "prompts": .object([:])]),
+            "capabilities": .object([
+                "tools": .object([:]), "prompts": .object([:]), "resources": .object([:]),
+            ]),
             "serverInfo": .object(["name": .string("recall"), "version": .string(serverVersion)]),
             "instructions": .string(Self.instructions(timeZone: .current)),
         ])
@@ -109,12 +116,44 @@ public struct MCPServer: Sendable {
             return .failure(id: id, code: -32_602, message: "Unknown tool.")
         }
         let arguments = params["arguments"]?.objectValue ?? [:]
+        return .success(id: id, result: await run(name, arguments: arguments))
+    }
+
+    private func run(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
         let result = await tools.call(name, arguments: arguments)
         if let activity {
             let bytes = (try? ServerJSON.encoder.encode(result).count) ?? 0
             activity.calledTool(name, bytes: bytes)
         }
-        return .success(id: id, result: result)
+        return result
+    }
+
+    static let contextURI = "recall://context/current"
+
+    static let contextResource: JSONValue = .object([
+        "uri": .string(contextURI),
+        "name": "current-context",
+        "description": "What the user is doing now: recent sessions, searches and windows.",
+        "mimeType": "text/plain",
+    ])
+
+    private func readResource(id: JSONValue, params: [String: JSONValue]) async
+        -> JSONRPCReply
+    {
+        guard params["uri"]?.stringValue == Self.contextURI else {
+            return .failure(id: id, code: -32_002, message: "Resource not found.")
+        }
+        let result = await run("get_current_context", arguments: [:])
+        guard case .array(let content)? = result.objectValue?["content"],
+            let text = content.first?.objectValue?["text"]?.stringValue
+        else { return .failure(id: id, code: -32_603, message: "No context.") }
+        if result.objectValue?["isError"] == .bool(true) {
+            return .failure(id: id, code: -32_603, message: text)
+        }
+        let contents = JSONValue.object([
+            "uri": .string(Self.contextURI), "mimeType": "text/plain", "text": .string(text),
+        ])
+        return .success(id: id, result: .object(["contents": .array([contents])]))
     }
 
     private func getPrompt(id: JSONValue, params: [String: JSONValue]) -> JSONRPCReply {
