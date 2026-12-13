@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Testing
 
@@ -1160,7 +1161,7 @@ struct UpdateCoordinatorTests {
                 guard count == 4 else { return }
                 let trial = run.trial
                 let stop = try #require(try trial.journal.current())
-                try #require(stop.transaction.step == .stop)
+                try #require(stop.transaction.step == .awaitingConfirmation)
                 let blocked = try trial.journal.reconcile(
                     expected: stop.id,
                     check: trial.check,
@@ -1176,15 +1177,110 @@ struct UpdateCoordinatorTests {
         }
     }
 
-    @Test func expiryAfterCommitOnlyReturnsPending() throws {
+    @Test(arguments: [UpdateCadence.Trigger.manual, .daily])
+    func expiryAfterCommitSurvivesClockReversalAndAllowsRecovery(
+        _ trigger: UpdateCadence.Trigger
+    ) throws {
         try withPair { pair, _, _ in
             let run = try Preparation(pair)
+            let trial = run.trial
+            var original: UUID?
             run.onObservation = { [unowned run] count in
-                if count == 4 { run.time = now.addingTimeInterval(60) }
+                guard count == 4 else { return }
+                original = try trial.journal.current()?.id
+                run.time = now.addingTimeInterval(60)
             }
-            guard case .pending(let id) = try run.prepare(.manual)
+            guard case .pending(let id) = try run.prepare(trigger)
             else { Issue.record("Expired reservation must require recovery"); return }
-            #expect(try run.trial.journal.current()?.id == id)
+
+            run.time = now.addingTimeInterval(59)
+            func reconcile(_ token: UUID) throws -> Journal.Checkpoint {
+                try trial.journal.reconcile(
+                    expected: token,
+                    check: trial.check,
+                    observation: trial.observe(run.time),
+                    paused: false,
+                    stoppedAtLastCapture: now,
+                    rollbackSafe: true
+                )
+            }
+            #expect(throws: Journal.Failure.ineligible) { try reconcile(id) }
+            let stale = try #require(original)
+            #expect(throws: Journal.Failure.conflict) { try reconcile(stale) }
+            guard case .pending(let retry) = try run.prepare(trigger)
+            else { Issue.record("Expected pending recovery after restart"); return }
+            #expect(retry == id)
+            let stop = try #require(try trial.journal.current())
+            try #require(stop.id == id && stop.transaction.step == .stop)
+            #expect(stop.transaction.lastObservation == now.addingTimeInterval(60))
+            #expect(stop.sequence?.highWater == 6)
+            let recovered = try trial.finish(stop, rollback: true, expireAt: .stop)
+            let change = try #require(recovered.completed.first)
+            #expect(recovered.transaction.step == .rolledBack(change))
+            #expect(change.next.build == trial.check.installed)
+            #expect(recovered.sequence == stop.sequence)
+        }
+    }
+
+    @Test(arguments: [UpdateCadence.Trigger.manual, .daily], [true, false])
+    func interruptedFinalConfirmationCannotAuthorizeExchange(
+        _ trigger: UpdateCadence.Trigger,
+        busy: Bool
+    ) throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            let trial = run.trial
+            let lock = open(
+                trial.directory.appendingPathComponent("updates.lock").path,
+                O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
+                0o600
+            )
+            try #require(lock >= 0)
+            defer { close(lock) }
+            var original: UUID?
+            run.onObservation = { [unowned run] count in
+                guard count == 4 else { return }
+                let pending = try #require(try trial.journal.current())
+                original = pending.id
+                run.time = now.addingTimeInterval(60)
+                if busy {
+                    try #require(flock(lock, LOCK_EX | LOCK_NB) == 0)
+                } else {
+                    let bounded = Journal(
+                        directory: trial.directory,
+                        key: trial.key,
+                        assessment: run.gate,
+                        maximumBytes: 64 * 1024
+                    )
+                    _ = try bounded.validateStop(
+                        expected: pending.id,
+                        at: run.time,
+                        eligible: false
+                    )
+                    Issue.record("Expected insufficient journal capacity")
+                }
+            }
+            if busy {
+                #expect(throws: UpdateCadence.Failure.busy) { try run.prepare(trigger) }
+                try #require(flock(lock, LOCK_UN) == 0)
+            } else {
+                #expect(throws: Journal.Failure.unavailable) { try run.prepare(trigger) }
+            }
+            run.time = now.addingTimeInterval(59)
+            guard case .pending(let id) = try run.prepare(trigger)
+            else { Issue.record("Expected interrupted reservation"); return }
+            #expect(id == original)
+            let result = try trial.journal.reconcile(
+                expected: id,
+                check: trial.check,
+                observation: trial.observe(run.time),
+                paused: false,
+                stoppedAtLastCapture: now,
+                rollbackSafe: busy
+            )
+            #expect(result.transaction.step == (busy ? .relaunch : .needsAttention))
+            #expect(result.sequence?.highWater == 6)
+            #expect(result.completed.isEmpty)
         }
     }
 
@@ -1205,6 +1301,7 @@ struct UpdateCoordinatorTests {
             guard case .pending(let id) = try run.prepare(.manual)
             else { Issue.record("Expected recovery of pending reservation"); return }
             #expect(id == stop.id)
+            #expect(stop.transaction.step == .awaitingConfirmation)
             #expect(stop.sequence?.highWater == 6)
             #expect(run.observations == 3)
         }

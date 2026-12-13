@@ -91,7 +91,8 @@ struct UpdateCoordinator {
                     benchmark: initial.benchmark,
                     paused: initial.paused,
                     segment: segment,
-                    observation: observation
+                    observation: observation,
+                    awaitingConfirmation: true
                 ) {
                     guard try observe() == initial else { throw UpdateJournal.Failure.ineligible }
                     confirmed = now()
@@ -105,14 +106,25 @@ struct UpdateCoordinator {
                 return confirmed
             }
             guard let stop else { return .checked(outcome) }
+            guard let report = outcome.report, case .eligible = report.decision else {
+                let pending = try journal.validateStop(
+                    expected: stop.id,
+                    at: lastObserved,
+                    eligible: false
+                )
+                return .pending(pending.id)
+            }
             let status = try observe()
             let completion = now()
-            try journal.validateStop(expected: stop.id)
-            guard status == initial, let report = outcome.report, case .eligible = report.decision,
-                completion >= lastObserved,
-                stop.sequence?.authorizesForwardProgress(at: completion) == true
-            else { return .pending(stop.id) }
-            return .reserved(stop.id, outcome)
+            let validated = try journal.validateStop(
+                expected: stop.id,
+                at: completion,
+                eligible: status == initial && completion >= lastObserved
+            )
+            guard validated.transaction.step == .stop,
+                validated.sequence?.authorizesForwardProgress(at: completion) == true
+            else { return .pending(validated.id) }
+            return .reserved(validated.id, outcome)
         }
     }
 }

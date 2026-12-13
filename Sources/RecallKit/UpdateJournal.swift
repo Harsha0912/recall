@@ -102,10 +102,26 @@ struct UpdateJournal {
         try locked { prior, _ in prior }
     }
 
-    func validateStop(expected: UUID) throws {
-        try locked { prior, _ in
-            guard let prior, prior.id == expected, prior.transaction.step == .stop
+    func validateStop(expected: UUID, at time: Date, eligible: Bool) throws -> Checkpoint {
+        try locked { prior, save in
+            guard let prior, prior.id == expected, prior.transaction.step == .awaitingConfirmation,
+                let sequence = prior.sequence
             else { throw Failure.conflict }
+            guard time >= prior.transaction.lastObservation,
+                let seconds = Int64(exactly: time.timeIntervalSince1970.rounded(.down)),
+                seconds >= sequence.expiresAt
+                    || (eligible && sequence.authorizesForwardProgress(at: time))
+            else { return prior }
+            var transaction = prior.transaction
+            transaction.confirmStop(at: time)
+            let validated = Checkpoint(
+                sequence: sequence,
+                id: UUID(),
+                transaction: transaction,
+                history: prior.history
+            )
+            try save(validated, 64 * 1024)
+            return validated
         }
     }
 
@@ -131,10 +147,16 @@ struct UpdateJournal {
         paused: Bool,
         segment: UpdateTransaction.Segment,
         observation: UpdateTransaction.Observation,
+        awaitingConfirmation: Bool = false,
         confirm: () throws -> Void = {}
     ) throws -> Checkpoint {
         guard let assessment else { throw Failure.ineligible }
-        return try start(trigger: trigger, segment: segment, observation: observation) { prior in
+        return try start(
+            trigger: trigger,
+            segment: segment,
+            observation: observation,
+            awaitingConfirmation: awaitingConfirmation
+        ) { prior in
             let history = try origin.history(after: prior)
             if case .bootstrap(_, let launchID) = origin {
                 guard case .running(_, let observed) = observation.runtime, observed == launchID
@@ -174,6 +196,7 @@ struct UpdateJournal {
         trigger: UpdateCheck.Trigger,
         segment: UpdateTransaction.Segment,
         observation: UpdateTransaction.Observation,
+        awaitingConfirmation: Bool = false,
         authorize: (Checkpoint?) throws -> (UpdateCheck, SequenceState?)
     ) throws -> Checkpoint {
         try locked { prior, save in
@@ -194,7 +217,8 @@ struct UpdateJournal {
                     check: check,
                     trigger: trigger,
                     segment: segment,
-                    observation: observation
+                    observation: observation,
+                    awaitingConfirmation: awaitingConfirmation
                 )
             else { throw Failure.ineligible }
             let checkpoint = Checkpoint(
@@ -229,6 +253,12 @@ struct UpdateJournal {
                 check.candidate == transaction.candidate,
                 check.decision(at: observation.time, trigger: .manual) == .eligible
             else { throw Failure.ineligible }
+            if transaction.step == .stop, let sequence = prior.sequence,
+                observation.time < transaction.lastObservation,
+                !sequence.authorizesForwardProgress(at: transaction.lastObservation)
+            {
+                throw Failure.ineligible
+            }
             transaction.advance(
                 observation,
                 stoppedAtLastCapture: stoppedAtLastCapture,
