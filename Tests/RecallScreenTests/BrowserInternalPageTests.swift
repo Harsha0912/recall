@@ -284,3 +284,13 @@ private func videoPlan(
     #expect(hidden.exceptedWindowIDs == [1])
     #expect(hidden.leftOutNote == "leaving out of the video a private window in Google Chrome")
 }
+
+@Test func aPathOnlyAddressBarLeavesTheWindowOutOfVideoAndSilencesIt() {
+    let page = barWindow("/tmp/preview.html")
+    let result = survey([("Sample", page)])
+    #expect(result.privacy.doubt == .unreadWindow(app: "Google Chrome"))
+    #expect(result.reads.addresses.isEmpty)
+    let plan = videoPlan(page)
+    #expect(plan.exceptedWindowIDs == [1])
+    #expect(plan.leftOutNote?.contains("no verified web address") == true)
+}
