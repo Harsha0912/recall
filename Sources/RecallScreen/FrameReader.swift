@@ -26,6 +26,9 @@ public struct FrameReader: Sendable {
         guard let segment = try database.video.segment(id: frame.videoSegmentID) else {
             throw FrameReaderError.segmentMissing(frame.videoSegmentID)
         }
+        guard segment.displayID == frame.displayID else {
+            throw FrameReaderError.displayMismatch
+        }
         guard let cache else {
             let plainURL = try files.decryptToTemporaryFile(segment.file)
             defer { try? FileManager.default.removeItem(at: plainURL) }
@@ -72,11 +75,13 @@ public struct FrameReader: Sendable {
 
 public enum FrameReaderError: Error, Equatable, CustomStringConvertible {
     case segmentMissing(Int64)
+    case displayMismatch
     case couldNotWrite(String)
 
     public var description: String {
         switch self {
         case .segmentMissing(let id): "video segment \(id) is missing"
+        case .displayMismatch: "frame and video segment belong to different displays"
         case .couldNotWrite(let path): "could not write \(path)"
         }
     }

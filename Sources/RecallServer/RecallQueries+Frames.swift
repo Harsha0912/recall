@@ -37,6 +37,8 @@ extension RecallQueries {
         let image: CGImage
         do {
             image = try await reader.image(of: frame)
+        } catch FrameReaderError.displayMismatch {
+            throw APIError.notFound("No frame for that display.")
         } catch {
             throw APIError(
                 status: 500,
@@ -51,21 +53,24 @@ extension RecallQueries {
     }
 
     private func findFrame(_ parameters: QueryParameters) throws -> FrameRecord {
+        let display = try displayID(parameters, strict: true)
         switch (try parameters.string("id"), try parameters.time("at")) {
         case (let idText?, nil):
-            return try frame(idText: idText)
+            return try frame(idText: idText, displayID: display)
         case (nil, let at?):
-            return try frame(near: at, displayID: try displayID(parameters))
+            return try frame(near: at, displayID: display)
         default:
             throw APIError.badRequest("Pass either id (a frame id) or at (a time).")
         }
     }
 
-    private func frame(idText: String) throws -> FrameRecord {
+    private func frame(idText: String, displayID: UInt32?) throws -> FrameRecord {
         guard let id = Int64(idText), id >= 1 else {
             throw APIError.badRequest("id must be a whole number of 1 or more.")
         }
-        guard let frame = try database.video.frame(id: id) else {
+        guard let frame = try database.video.frame(id: id),
+            displayID == nil || frame.displayID == displayID
+        else {
             throw APIError.notFound("No frame with id \(id).")
         }
         return frame
@@ -83,9 +88,10 @@ extension RecallQueries {
         return frame
     }
 
-    private func displayID(_ parameters: QueryParameters) throws -> UInt32? {
-        guard let text = try parameters.string("display") else { return nil }
-        guard let display = UInt32(text) else {
+    private func displayID(_ parameters: QueryParameters, strict: Bool = false) throws -> UInt32? {
+        let text = try parameters.string("display")
+        guard text != nil || (strict && parameters.values["display"] != nil) else { return nil }
+        guard let text, let display = UInt32(text) else {
             throw APIError.badRequest("display must be a display ID, a whole number.")
         }
         return display
