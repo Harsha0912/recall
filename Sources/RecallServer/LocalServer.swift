@@ -14,7 +14,7 @@ public actor LocalServer: CaptureSource {
     private let server: HTTPServer
     private let retryWait: @Sendable (TimeInterval) async throws -> Void
     private let beforeListening: @Sendable () async -> Void
-    private static let offStatus = "off. Turn it on in the Recall menu"
+    private static let offStatus = "off. Choose Local server (search page) to turn it on"
     private var status = LocalServer.offStatus
     private var wanted = false
     private var failures = 0
