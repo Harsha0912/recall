@@ -9,3 +9,22 @@ public enum SpeechVerdict: Equatable, Sendable {
 public protocol SpeechCheck: Sendable {
     func verdict(on samples: [Float]) async -> SpeechVerdict
 }
+
+enum SpeechOutcome: Sendable, Equatable {
+    case speech
+    case noSpeech
+    case unavailable
+    case failed
+
+    var verdict: SpeechVerdict {
+        switch self {
+        case .speech: .speech
+        case .noSpeech: .noSpeech
+        case .unavailable, .failed: .unknown
+        }
+    }
+}
+
+protocol DetailedSpeechCheck: SpeechCheck {
+    func outcome(on samples: [Float]) async -> SpeechOutcome
+}

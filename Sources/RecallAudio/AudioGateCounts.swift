@@ -13,6 +13,18 @@ struct AudioGateCounts: Sendable {
     var pending = 0
     var invalidated = 0
     var saveFailures = 0
+    private(set) var savedSpeech = 0
+    private(set) var savedUnavailable = 0
+    private(set) var savedAfterFailure = 0
+
+    mutating func saved(_ outcome: SpeechOutcome) {
+        switch outcome {
+        case .speech: savedSpeech += 1
+        case .unavailable: savedUnavailable += 1
+        case .failed: savedAfterFailure += 1
+        case .noSpeech: break
+        }
+    }
 
     mutating func frame(level: Float, speech: Bool) {
         frames += 1
@@ -23,7 +35,9 @@ struct AudioGateCounts: Sendable {
     var line: String {
         "mic gates: frames \(frames), above quiet threshold \(aboveQuietest), detected \(detected), "
             + "opened \(opened), too short \(tooShort), silent \(silent), "
-            + "insufficient speech \(insufficientSpeech), discarded \(discarded), emitted \(emitted), "
+            + "insufficient speech \(insufficientSpeech), discarded \(discarded), "
+            + "saved speech \(savedSpeech), saved unavailable \(savedUnavailable), "
+            + "saved after check failure \(savedAfterFailure), emitted \(emitted), "
             + "checks \(checks), pending \(pending), invalidated \(invalidated), save failures \(saveFailures)"
     }
 }
