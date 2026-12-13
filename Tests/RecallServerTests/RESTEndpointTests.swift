@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 import Testing
 
 @testable import RecallServer
@@ -192,6 +193,47 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(markdown.hasPrefix("# Recap for \(day)"))
     #expect(markdown.contains("- Notes: Groceries, "))
     #expect(!markdown.contains("milk eggs bread"))
+}
+
+@Test func theRecapLeavesTimeAwayOutOfAWindowsMinutes() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let noon = try #require(
+        Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 12))
+    )
+    try test.database.moments.insert(
+        Moment(
+            timestamp: noon,
+            appName: "Xcode",
+            bundleID: "com.apple.dt.Xcode",
+            windowTitle: "Recall.xcodeproj",
+            text: "func main",
+            source: .accessibility,
+            updatedAt: noon.addingTimeInterval(1_800)
+        )
+    )
+    try test.database.moments.insert(
+        Moment(
+            timestamp: noon.addingTimeInterval(3_600),
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Groceries",
+            text: "milk",
+            source: .accessibility
+        )
+    )
+
+    let (_, before) = try await test.get("/v1/digest?date=2026-11-20")
+    try test.database.moments.recordAway(
+        from: noon.addingTimeInterval(600),
+        to: noon.addingTimeInterval(2_400)
+    )
+    let (_, after) = try await test.get("/v1/digest?date=2026-11-20")
+
+    let full = try #require(before?["markdown"] as? String)
+    let trimmed = try #require(after?["markdown"] as? String)
+    #expect(full.contains("- Xcode: Recall.xcodeproj, about 35 min"))
+    #expect(trimmed.contains("- Xcode: Recall.xcodeproj, about 10 min"))
 }
 
 @Test func recordingShowsWhetherRecallIsPaused() async throws {
