@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import Testing
@@ -98,6 +99,149 @@ private struct Inspection: Encodable {
     let rejectedMissingSealAndTamperedCLI: Bool
 }
 
+private struct ReviewInspection: Encodable {
+    let decisions: [String: String]
+    let installedSequence: UInt64
+    let reservedSequence: UInt64
+}
+
+private func inspectFixtureReview(
+    installed: URL,
+    candidate: URL,
+    old: UpdateBuild,
+    new: UpdateBuild,
+    now: Date,
+    temporaryRoot: URL
+) throws -> ReviewInspection {
+    let signer = Curve25519.Signing.PrivateKey()
+    let gate = UpdateAssessment(channel: "fixture", publicKey: signer.publicKey)
+    let yesterday = now.addingTimeInterval(-86_400)
+    let due = UpdateCheck.Trigger.daily(lastCheck: yesterday)
+    let benchmark = UpdateCheck.Benchmark.active(since: yesterday)
+    var history = UpdateAssessment.History(
+        installedSequence: 1,
+        highWater: 1,
+        lastObserved: yesterday
+    )
+    func payload(_ target: UInt64) -> UpdateAssessment.Review {
+        .init(
+            channel: gate.channel,
+            installed: old,
+            candidate: new,
+            installedSequence: 1,
+            candidateSequence: target,
+            issuedAt: Int64(yesterday.timeIntervalSince1970),
+            expiresAt: Int64(now.timeIntervalSince1970) + 60
+        )
+    }
+    let review = payload(2)
+    let bytes = try review.signingBytes()
+    let signed = try UpdateAssessment.SignedReview(
+        payload: review,
+        signature: signer.signature(for: bytes)
+    )
+    let foreign = try UpdateAssessment.SignedReview(
+        payload: review,
+        signature: Curve25519.Signing.PrivateKey().signature(for: bytes)
+    )
+    let modified = UpdateAssessment.SignedReview(payload: payload(3), signature: signed.signature)
+    var decisions: [String: String] = [:]
+    func verify(
+        _ name: String,
+        _ approval: UpdateAssessment.SignedReview?,
+        _ expected: UpdateAssessment.Decision,
+        trigger: UpdateCheck.Trigger = .manual,
+        paused: Bool = false,
+        safety: UpdateTransaction.Safety = .safe,
+        offset: TimeInterval = 0
+    ) throws {
+        let report = try gate.assess(
+            installed: installed,
+            candidate: candidate,
+            review: approval,
+            history: history,
+            trigger: trigger,
+            benchmark: benchmark,
+            now: now.addingTimeInterval(offset),
+            schema: old.schema,
+            paused: paused,
+            safety: safety
+        )
+        guard report.installed == old, report.candidate == new, report.decision == expected
+        else { throw InspectionFailure.unexpectedDecision }
+        decisions[name] = String(describing: report.decision)
+    }
+
+    try verify("firstDay", signed, .baseline, offset: -1)
+    let early = UpdateCheck.Trigger.daily(lastCheck: yesterday.addingTimeInterval(1))
+    try verify("earlyDaily", signed, .notDue, trigger: early)
+    try verify("dueDaily", signed, .eligible(sequence: 2), trigger: due)
+    try verify("paused", signed, .paused, paused: true)
+    try verify("unknownSafety", signed, .uncertain, safety: .uncertain)
+    try verify("activeCall", signed, .call, safety: .call)
+    try verify("unsafeCapture", signed, .unsafeCapture, trigger: due, safety: .unsafeCapture)
+    try verify("unsigned", nil, .unreviewed)
+    try verify("untrusted", foreign, .unreviewed)
+    try verify("modified", modified, .unreviewed)
+
+    let folder = temporaryRoot.appendingPathComponent(
+        "review-" + UUID().uuidString,
+        isDirectory: true
+    )
+    try FileManager.default.createDirectory(
+        at: folder,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700]
+    )
+    let report: ReviewInspection
+    do {
+        let key = SymmetricKey(size: .bits256)
+        let launch = UUID()
+        let journal = UpdateJournal(directory: folder, key: key, assessment: gate)
+        let stop = try journal.reserve(
+            from: .bootstrap(history: history, launchID: launch),
+            installed: installed,
+            candidate: candidate,
+            review: signed,
+            trigger: .manual,
+            benchmark: benchmark,
+            paused: false,
+            segment: .init(build: old, start: yesterday),
+            observation: .init(
+                time: now,
+                safety: .safe,
+                verifiedInstalled: old,
+                verifiedAlternate: new,
+                schema: old.schema,
+                runtime: .running(build: old, launchID: launch)
+            )
+        )
+        let reopened = UpdateJournal(directory: folder, key: key, assessment: gate)
+        guard let saved = try reopened.current(), saved.id == stop.id,
+            saved.transaction.step == .stop, saved.transaction.previous.build == old,
+            saved.transaction.candidate == new, let sequence = saved.sequence,
+            sequence.installed == 1, sequence.highWater == 2
+        else { throw InspectionFailure.unexpectedDecision }
+        decisions["manualReservation"] = String(describing: saved.transaction.step)
+        history = .init(
+            installedSequence: sequence.installed,
+            highWater: sequence.highWater,
+            lastObserved: saved.transaction.lastObservation
+        )
+        try verify("replay", signed, .replay, trigger: due)
+        report = ReviewInspection(
+            decisions: decisions,
+            installedSequence: sequence.installed,
+            reservedSequence: sequence.highWater
+        )
+    } catch {
+        try FileManager.default.removeItem(at: folder)
+        throw error
+    }
+    try FileManager.default.removeItem(at: folder)
+    return report
+}
+
 private func inspectStagedPair(_ directory: URL) throws {
     let installed = directory.appendingPathComponent("Installed.app", isDirectory: true)
     let candidate = directory.appendingPathComponent("Candidate.app", isDirectory: true)
@@ -135,7 +279,17 @@ private func inspectStagedPair(_ directory: URL) throws {
     )
     let data = try JSONEncoder().encode(report)
     print("STAGED_UPDATE_V1 " + String(decoding: data, as: UTF8.self))
-    #expect(compatible)
+    guard compatible else { throw InspectionFailure.unexpectedDecision }
+    let review = try inspectFixtureReview(
+        installed: installed,
+        candidate: candidate,
+        old: old,
+        new: new,
+        now: now,
+        temporaryRoot: directory.deletingLastPathComponent()
+    )
+    let evidence = try JSONEncoder().encode(review)
+    print("STAGED_UPDATE_V2 " + String(decoding: evidence, as: UTF8.self))
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_UPDATE_INSPECTION"] != nil))
