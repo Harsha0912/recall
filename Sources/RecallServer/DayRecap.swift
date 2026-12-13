@@ -12,6 +12,7 @@ enum DayRecap {
         day: String,
         visits: [WindowVisit],
         moments: [Moment],
+        away: [DateInterval] = [],
         searches: [WebSearchList.Search],
         timeZone: TimeZone
     ) -> String {
@@ -24,7 +25,7 @@ enum DayRecap {
             return (lines + ["", "Nothing was recorded on this day."]).joined(separator: "\n")
         }
         let clock = clockFormatter(timeZone)
-        let dwell = dwellByWindow(moments)
+        let dwell = dwellByWindow(moments, away: away)
         func seen(_ visit: WindowVisit) -> TimeInterval {
             dwell[WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url)] ?? 0
         }
@@ -73,9 +74,13 @@ enum DayRecap {
         var url: String?
     }
 
-    private static func dwellByWindow(_ moments: [Moment]) -> [WindowKey: TimeInterval] {
+    private static func dwellByWindow(
+        _ moments: [Moment],
+        away: [DateInterval]
+    ) -> [WindowKey: TimeInterval] {
         var totals: [WindowKey: TimeInterval] = [:]
-        for (moment, seconds) in zip(moments, DwellEstimator.seconds(for: moments)) {
+        let estimates = DwellEstimator.seconds(for: moments, away: away)
+        for (moment, seconds) in zip(moments, estimates) {
             let key = WindowKey(app: moment.appName, title: moment.windowTitle, url: moment.url)
             totals[key, default: 0] += seconds
         }

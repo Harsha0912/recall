@@ -79,7 +79,11 @@ extension MomentStore {
             let statement = try database.prepare("DELETE FROM moments WHERE \(Self.overlapsSQL)")
             try TimeRange.bind(start, end, to: statement)
             _ = try statement.step()
-            return database.changes
+            let deleted = database.changes
+            let away = try database.prepare("DELETE FROM away WHERE \(TimeRange.overlapsSQL)")
+            try TimeRange.bind(start, end, to: away)
+            _ = try away.step()
+            return deleted
         }
     }
 
