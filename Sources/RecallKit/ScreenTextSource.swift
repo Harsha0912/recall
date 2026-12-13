@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 import RecallCore
 import RecallScreen
@@ -12,7 +11,7 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public nonisolated let name = "Screen text"
-    public static let restAfter: TimeInterval = 30
+    public static let restAfter = UserInput.restAfter
     public static let restingInterval: TimeInterval = 10
 
     private let pipeline: CapturePipeline
@@ -111,8 +110,7 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public static func secondsSinceLastInput() -> TimeInterval {
-        guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        UserInput.secondsSinceLast()
     }
 
     private static func line(for report: Report) -> String {

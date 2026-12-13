@@ -5,6 +5,8 @@ import ScreenCaptureKit
 final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     let displayID: UInt32
     private let stream: SCStream
+    private let streamConfiguration: SCStreamConfiguration
+    private let maxFramesPerSecond: Double
     private let stopWatcher: StreamStopWatcher
     private let onFrame: @Sendable (ScreenFrame) -> Void
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.frames")
@@ -18,9 +20,18 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     ) throws {
         displayID = display.displayID
         self.onFrame = onFrame
-        let configuration = Self.configuration(for: display, filter: filter, settings: settings)
+        streamConfiguration = Self.configuration(
+            for: display,
+            filter: filter,
+            settings: settings
+        )
+        maxFramesPerSecond = settings.maxFramesPerSecond
         stopWatcher = StreamStopWatcher(displayID: display.displayID, onStop: onStop)
-        stream = SCStream(filter: filter, configuration: configuration, delegate: stopWatcher)
+        stream = SCStream(
+            filter: filter,
+            configuration: streamConfiguration,
+            delegate: stopWatcher
+        )
         super.init()
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
     }
@@ -31,6 +42,21 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
 
     func stop() async {
         try? await stream.stopCapture()
+    }
+
+    func rest(_ resting: Bool) async {
+        streamConfiguration.minimumFrameInterval = CMTime(
+            seconds: Self.frameInterval(maxFramesPerSecond: maxFramesPerSecond, resting: resting),
+            preferredTimescale: 600
+        )
+        try? await stream.updateConfiguration(streamConfiguration)
+    }
+
+    static let restingFrameInterval: Double = 5
+
+    static func frameInterval(maxFramesPerSecond: Double, resting: Bool) -> Double {
+        let normal = 1 / maxFramesPerSecond
+        return resting ? max(normal, restingFrameInterval) : normal
     }
 
     func update(_ filter: SCContentFilter) async -> Bool {
@@ -80,7 +106,7 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         configuration.height = max(2, Int(Double(display.height) * scale) / 2 * 2)
         configuration.pixelFormat = PixelFormat.screen
         configuration.minimumFrameInterval = CMTime(
-            seconds: 1 / settings.maxFramesPerSecond,
+            seconds: frameInterval(maxFramesPerSecond: settings.maxFramesPerSecond, resting: false),
             preferredTimescale: 600
         )
         configuration.showsCursor = false

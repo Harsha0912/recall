@@ -17,6 +17,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var refresher: CoalescingRefresh?
     private var flow: FrameFlow?
     private var receivedAtLastSurvey = 0
+    private var streamsResting = false
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
 
@@ -85,6 +86,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await stream.stop()
         }
         streams = []
+        streamsResting = false
         windowEvents.stop()
         await flow?.stopped()
         records.forget()
@@ -94,6 +96,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     func refresh() async {
         await refresher?.request()
+    }
+
+    private func restStreams(_ resting: Bool) async {
+        guard resting != streamsResting else { return }
+        streamsResting = resting
+        for stream in streams {
+            await stream.rest(resting)
+        }
     }
 
     private func gated(flow: FrameFlow, displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
@@ -194,6 +204,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.refreshInterval)
                 await self?.refresh()
+                await self?.restStreams(UserInput.isResting())
             }
         }
     }
