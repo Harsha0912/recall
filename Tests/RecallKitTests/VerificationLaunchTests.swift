@@ -111,6 +111,7 @@ import Testing
         }
         let allowed = try #require(launch(request, info))
         #expect(allowed.omitsMicrophone)
+        #expect(allowed.browserVerification() != nil)
         #expect(allowed.audio.streams == [.system])
         #expect(!allowed.audio.keepsSilence)
         #expect(launch(request, [:]) == nil)
@@ -135,5 +136,6 @@ import Testing
         var normal = request
         normal[key] = nil
         #expect(launch(normal, info)?.audio.streams == [.mic, .system])
+        #expect(launch(normal, info)?.browserVerification() == nil)
     }
 }

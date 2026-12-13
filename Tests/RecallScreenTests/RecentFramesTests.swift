@@ -280,3 +280,19 @@ private final class OCRAwayFlag: @unchecked Sendable {
     #expect(await source.startCount == 0)
     #expect(frames.keptCount == 0)
 }
+
+@Test func browserVerificationSeparatesFrameRejections() {
+    #expect(RecentFrames().verification == nil)
+    let counts = BrowserReadCounts()
+    let frames = RecentFrames(verification: counts)
+    frames.keep(released(at: 1, leftOut: [9]))
+    #expect(frames.browserPictureTime(for: ask()) == nil)
+    frames.keep(released(at: 2))
+    #expect(frames.browserPictureTime(for: ask(after: 2)) == nil)
+    let other = WindowPlace(processID: 42, frame: boardFrame, title: "Different page")
+    #expect(frames.browserPictureTime(for: ask(other)) == nil)
+    #expect(frames.browserPictureTime(for: ask(after: 1)) == moment(2))
+    #expect(
+        counts.summary == "Verification browser noFrame=1 windowMismatch=1 stale=1 allFiltered=1"
+    )
+}

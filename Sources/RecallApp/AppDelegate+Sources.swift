@@ -7,7 +7,9 @@ import RecallStorage
 
 extension AppDelegate {
     func makeSources(context: CaptureContext) throws -> LiveSources {
-        let frames = context.visualRecord.enabled ? RecentFrames() : nil
+        let verification =
+            VerificationLaunch.marked ? VerificationLaunch.current?.browserVerification() : nil
+        let frames = context.visualRecord.enabled ? RecentFrames(verification: verification) : nil
         let pipeline = try CapturePipeline.live(
             config: context.config,
             store: context.database.moments,
