@@ -10,6 +10,7 @@ extension AppDelegate {
     }
 
     private func lifecycleChanged(_ status: LifecycleStatus) {
+        if status.asleep || awayGate.isAway { searchPanel.dismiss() }
         let previous = statusWriter.lifecycle
         statusWriter.lifecycle = status
         if status.at != previous?.at, let line = status.transitionLine {
@@ -25,8 +26,11 @@ extension AppDelegate {
             logger.log("\(note, privacy: .public)")
         }
         let away = awayGate.stopsAudio
-        if controller.state.isAway != away {
-            controller.update { $0.isAway = away }
+        if controller.state.isAway != away || controller.state.isAsleep != status.asleep {
+            controller.update {
+                $0.isAway = away
+                $0.isAsleep = status.asleep
+            }
         } else {
             statusWriter.write(controller.state)
         }
@@ -99,6 +103,8 @@ extension AppDelegate {
             await $0.stop()
         }
         lifecycleCoordinator.forgetSources()
+        searchPanel.dismiss()
+        panelSearch = nil
         context = nil
         todayReadAt = nil
         controller.update {

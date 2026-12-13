@@ -32,14 +32,9 @@ public struct ServiceSearch: SearchProviding {
     }
 
     public func search(_ request: SearchRequest) async throws -> SearchResponse {
-        let service = SearchService(
-            database: database,
-            engine: readyEngine,
-            unavailableReason: unavailableReason()
-        )
         let answer: RecallKit.SearchResponse
         do {
-            answer = try await service.search(Self.serviceRequest(request))
+            answer = try await localSearch(Self.serviceRequest(request))
         } catch let error as SearchError {
             throw APIError.badRequest(error.description)
         }
@@ -48,6 +43,20 @@ public struct ServiceSearch: SearchProviding {
             results: answer.items.map(Self.result),
             note: answer.note
         )
+    }
+
+    public func localSearch(_ request: RecallKit.SearchRequest) async throws
+        -> RecallKit.SearchResponse
+    {
+        try Task.checkCancellation()
+        let service = SearchService(
+            database: database,
+            engine: readyEngine,
+            unavailableReason: unavailableReason()
+        )
+        let answer = try await service.search(request)
+        try Task.checkCancellation()
+        return answer
     }
 
     static func serviceRequest(_ request: SearchRequest) -> RecallKit.SearchRequest {

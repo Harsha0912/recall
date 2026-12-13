@@ -50,7 +50,7 @@ struct SearchPageRoutes: Sendable {
                 status: 403,
                 code: "bad_ticket",
                 message: "This link was already used or is more than two minutes old. "
-                    + "Choose Open search… in the Recall menu, or run `recall ui`."
+                    + "Run `recall ui` in Terminal to open a new link."
             )
         }
         return SessionResponse(token: token)

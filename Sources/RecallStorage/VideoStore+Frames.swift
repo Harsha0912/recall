@@ -51,6 +51,19 @@ extension VideoStore {
         try frames(where: "id = ?1", binding: { try $0.bind(id, at: 1) }).first
     }
 
+    public func frames(forMomentRowID rowID: Int64, from start: Date, to end: Date) throws
+        -> [FrameRecord]
+    {
+        try frames(
+            where:
+                "captured_at >= ?1 AND captured_at < ?2 AND moment_rowid = ?3 ORDER BY captured_at",
+            binding: {
+                try TimeRange.bind(start, end, to: $0)
+                try $0.bind(rowID, at: 3)
+            }
+        )
+    }
+
     public func frames(forMomentRowID rowID: Int64) throws -> [FrameRecord] {
         try frames(
             where: "moment_rowid = ?1 ORDER BY captured_at",

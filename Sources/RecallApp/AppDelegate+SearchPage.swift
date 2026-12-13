@@ -1,6 +1,7 @@
 import AppKit
 import RecallKit
 import RecallServer
+import RecallStorage
 
 extension AppDelegate {
     var localServer: LocalServer? {
@@ -8,28 +9,16 @@ extension AppDelegate {
     }
 
     func openSearchPage() {
-        guard controller.state.isDatabaseOpen else { return }
-        if !controller.state.isServerEnabled {
-            toggleLocalServer()
-        }
-        queueLifecycle { [weak self] _ in
-            await self?.openSearchPageInBrowser()
+        guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else { return }
+        searchPanel.show(search: panelSearch, state: controller.state) { [weak self] context in
+            self?.canAccess(context) == true
         }
     }
 
-    private func openSearchPageInBrowser() async {
-        guard let server = localServer else { return }
-        do {
-            guard let url = try await server.searchPageURL() else {
-                if await server.isEnabled {
-                    Task { Self.showServerNotRunning() }
-                }
-                return
-            }
-            NSWorkspace.shared.open(url)
-        } catch {
-            logger.error("search page: \(String(describing: error), privacy: .public)")
-        }
+    private func canAccess(_ context: CaptureContext) -> Bool {
+        !awayGate.isAway && !controller.state.isAway && !controller.state.isAsleep
+            && controller.state.isDatabaseOpen && self.context?.database === context.database
+            && self.context?.mediaFiles === context.mediaFiles
     }
 
     func toggleLocalServer() {
@@ -72,18 +61,6 @@ extension AppDelegate {
         alert.alertStyle = .critical
         alert.messageText = "Recall could not change the local server"
         alert.informativeText = text
-        alert.addButton(withTitle: "OK")
-        NSApp.activate()
-        alert.runModal()
-    }
-
-    private static func showServerNotRunning() {
-        let alert = NSAlert()
-        alert.messageText = "The search page needs the local server"
-        alert.informativeText =
-            "The server is turned on but is not running, and the Recall menu says why. "
-            + "If its port is in use, set \"server\": {\"port\": ...} in config.json, "
-            + "then quit and reopen Recall."
         alert.addButton(withTitle: "OK")
         NSApp.activate()
         alert.runModal()

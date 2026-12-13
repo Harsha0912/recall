@@ -37,6 +37,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return true
     }
 
+    func bringForwardIfVisible() -> Bool {
+        guard let window, window.isVisible else { return false }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
     func show() {
         if let window {
             window.makeKeyAndOrderFront(nil)
@@ -89,8 +96,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             shortcut: searchShortcut()?.symbols,
             latestSeen: latestSeen,
             onSearch: { [weak self, weak window] in
-                self?.onOpenSearch()
                 window?.performClose(nil)
+                DispatchQueue.main.async { [weak self] in self?.onOpenSearch() }
             },
             onDone: { [weak window] in window?.performClose(nil) }
         )

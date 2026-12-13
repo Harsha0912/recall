@@ -49,9 +49,10 @@ public struct SearchService: Sendable {
 
     private func addKeywordResults(for request: SearchRequest, to lists: inout ResultLists) throws {
         let candidates = request.limit * Self.candidateFactor
+        let keywords = request.matchLastWordPrefix ? request.query + "*" : request.query
         if request.searchesScreen {
             let hits = try database.moments.search(
-                request.query,
+                keywords,
                 limit: candidates,
                 app: request.app,
                 since: request.since,
@@ -59,9 +60,10 @@ public struct SearchService: Sendable {
             )
             lists.add(hits.map { (.screen($0.moment), $0.snippet) }, foundBy: .keyword)
         }
+        try Task.checkCancellation()
         if request.searchesAudio {
             let hits = try database.transcripts.search(
-                request.query,
+                keywords,
                 limit: candidates,
                 since: request.since,
                 until: request.until,

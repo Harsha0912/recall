@@ -12,11 +12,12 @@ enum MenuModel {
                 MenuButton(
                     title: "Open search…",
                     action: .openSearchPage,
-                    isEnabled: state.isDatabaseOpen,
+                    isEnabled: !state.isAway && !state.isAsleep && state.openFailure == nil,
                     shortcut: state.searchHotKey
                 )
             )
         )
+        if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
         entries.append(
             .button(
                 MenuButton(
