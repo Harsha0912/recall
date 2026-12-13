@@ -180,6 +180,7 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
     #expect(throws: StorageError.wrongKey) {
         try MomentStore(databaseURL: database.url, keyStore: wrongKeys)
     }
+    #expect(try database.open().search("milk").count == 1)
 }
 
 @Test func missingKeyForExistingDatabaseIsAnErrorAndMakesNoNewKey() throws {

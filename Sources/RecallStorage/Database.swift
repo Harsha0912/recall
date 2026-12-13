@@ -28,15 +28,10 @@ final class Database {
         handle = connection
         sqlite3_busy_timeout(handle, busyMilliseconds)
 
-        do {
-            try requireSQLCipher()
-            try unlock(with: key, exclusive: exclusive)
-            try execute("PRAGMA foreign_keys = ON")
-            try execute("PRAGMA secure_delete = ON")
-        } catch {
-            sqlite3_close(handle)
-            throw error
-        }
+        try requireSQLCipher()
+        try unlock(with: key, exclusive: exclusive)
+        try execute("PRAGMA foreign_keys = ON")
+        try execute("PRAGMA secure_delete = ON")
     }
 
     deinit {
