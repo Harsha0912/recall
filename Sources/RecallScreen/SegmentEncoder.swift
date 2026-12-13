@@ -11,6 +11,14 @@ final class SegmentEncoder {
     private let collector = PieceCollector()
     private var lastOffset: CMTime?
 
+    private static let timeScale: CMTimeScale = 1_000
+
+    static func presentationTime(_ offset: TimeInterval) -> CMTime {
+        let ticks = (offset * Double(timeScale)).rounded()
+        guard let value = CMTimeValue(exactly: ticks) else { return .invalid }
+        return CMTime(value: value, timescale: timeScale)
+    }
+
     static let quality = 0.6
     static let keyFrameInterval = 30.0
 
@@ -19,7 +27,7 @@ final class SegmentEncoder {
         self.height = height
         writer = AVAssetWriter(contentType: UTType.mpeg4Movie)
         writer.outputFileTypeProfile = .mpeg4AppleHLS
-        writer.preferredOutputSegmentInterval = CMTime(seconds: 60, preferredTimescale: 1_000)
+        writer.preferredOutputSegmentInterval = Self.presentationTime(60)
         writer.initialSegmentStartTime = .zero
         writer.delegate = collector
 
@@ -36,6 +44,7 @@ final class SegmentEncoder {
                 ],
             ]
         )
+        input.mediaTimeScale = Self.timeScale
         input.expectsMediaDataInRealTime = true
         adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
@@ -50,7 +59,8 @@ final class SegmentEncoder {
 
     @discardableResult
     func append(_ pixelBuffer: CVPixelBuffer, at offset: TimeInterval) async throws -> Bool {
-        let time = CMTime(seconds: offset, preferredTimescale: 1_000)
+        let time = Self.presentationTime(offset)
+        guard time.isValid else { return false }
         if let lastOffset, time <= lastOffset {
             return false
         }
@@ -66,8 +76,9 @@ final class SegmentEncoder {
     }
 
     func finish(at offset: TimeInterval) async throws -> Data {
+        let end = Self.presentationTime(offset)
+        guard end.isValid else { throw SegmentEncoderError.finishFailed }
         input.markAsFinished()
-        let end = CMTime(seconds: offset, preferredTimescale: 1_000)
         writer.endSession(atSourceTime: max(end, lastOffset ?? .zero))
         await writer.finishWriting()
         guard writer.status == .completed else {

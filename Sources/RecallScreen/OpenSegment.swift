@@ -35,7 +35,10 @@ final class OpenSegment: @unchecked Sendable {
         return lock.withLock {
             guard !cancelRequested else { return false }
             keptFrames.append(
-                KeptFrame(capturedAt: frame.capturedAt, offsetMilliseconds: Int(offset * 1_000))
+                KeptFrame(
+                    capturedAt: frame.capturedAt,
+                    offsetMilliseconds: Int(SegmentEncoder.presentationTime(offset).value)
+                )
             )
             return true
         }
