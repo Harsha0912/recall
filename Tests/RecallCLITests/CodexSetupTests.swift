@@ -88,3 +88,15 @@ func codexSetupNeverAddsOnConflictOrUnreadableList(_ script: String) throws {
         #expect(throws: (any Error).self) { try setup.connect(path: folder.path) }
     }
 }
+
+@Test func codexSetupRecognizesAIAppsRegistration() throws {
+    let server = matchingServer.replacingOccurrences(
+        of: #"$data"]"#,
+        with: #"$data","--registration","\#(UUID().uuidString)"]"#
+    )
+    try withCodex("cat <<'END'\n" + server + "\nEND") { folder in
+        try setup.connect(path: folder.path)
+        let calls = try String(contentsOf: folder.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(calls == "mcp\nlist\n--json\n")
+    }
+}
