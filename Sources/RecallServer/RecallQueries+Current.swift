@@ -39,12 +39,14 @@ extension RecallQueries {
         if isStale {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = timeZone
-            let since = status.lastCaptureAt.map { last in
-                let day = calendar.isDate(last, inSameDayAs: now)
-                    ? "" : dayFormatter(timeZone).string(from: last) + " "
-                return " after \(day)\(clock.string(from: last))"
-            } ?? ""
-            return "Note: Recall.app is not running, so nothing\(since) was recorded."
+            guard let last = status.lastCaptureAt else {
+                return "Note: Recall.app is not running, so nothing new was recorded."
+            }
+            var time = clock.string(from: last)
+            if !calendar.isDate(last, inSameDayAs: now) {
+                time = dayFormatter(timeZone).string(from: last) + " " + time
+            }
+            return "Note: Recall.app is not running, so nothing after \(time) was recorded."
         }
         switch status.state {
         case .starting, .recording:
