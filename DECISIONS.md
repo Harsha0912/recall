@@ -2387,3 +2387,5 @@ The Mac test found the text of Keychain and admin password prompts saved as mome
 ## 2026-12-12: A timeline or transcript page holds about 4,000 characters
 
 In the 20-question benchmark one `get_transcript` call returned 32,840 bytes, about 14,800 tokens, for "what was said in the last conversation?". The page text budget was 32,000 characters. It is now 4,000, which with the JSON around each entry is about 2,500 tokens for short speech segments. A page still holds at least one entry, and `hasMore` with `nextSince` or `nextUntil` reads the rest. The tool description says how to page and suggests a short `since` for the latest talk, since the transcript reads oldest first.
+
+A smaller budget made one old edge reachable: the timeline's `nextUntil` is rounded down to the second plus one, so a page that stopped inside a second sent the next request back to the same entries forever. A page now never ends inside a second when it is cut by the text budget; it takes the rest of that second's entries, a few at most at one capture every 2 seconds.
