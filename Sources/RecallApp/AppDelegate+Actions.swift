@@ -143,11 +143,7 @@ extension AppDelegate {
         Task {
             defer { isRetentionRunning = false }
             do {
-                guard let report = try await runRetention(job, drive: drive, media: media) else {
-                    statusWriter.retention = "waiting for Google Drive"
-                    statusWriter.write(controller.state)
-                    return
-                }
+                let report = try await runRetention(job, drive: drive, media: media)
                 await localServer?.clearFrameCache()
                 logger.log("retention: \(report.summary, privacy: .public)")
                 for failure in report.fileErrors {

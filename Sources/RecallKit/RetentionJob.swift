@@ -28,7 +28,7 @@ public struct RetentionJob: Sendable {
     public func run(
         now: Date = Date(),
         dryRun: Bool = false,
-        onlyMedia: Set<String>? = nil
+        keepsMedia: Bool = false
     ) throws -> RetentionReport {
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
@@ -51,15 +51,16 @@ public struct RetentionJob: Sendable {
                 }
                 return report
             }
-            let framesBefore = try database.video.frameCount()
-            let deletedVideo = try database.video.deleteSegments(endedBefore: videoCutoff)
-            var report = RetentionReport(
-                policy: policy,
-                dryRun: false,
-                audioSegments: try database.audioSegments.delete(from: .distantPast, to: audioEnd),
-                videoSegments: deletedVideo,
-                frames: framesBefore - (try database.video.frameCount())
-            )
+            var report = RetentionReport(policy: policy, dryRun: false)
+            if !keepsMedia {
+                let framesBefore = try database.video.frameCount()
+                report.videoSegments = try database.video.deleteSegments(endedBefore: videoCutoff)
+                report.audioSegments = try database.audioSegments.delete(
+                    from: .distantPast,
+                    to: audioEnd
+                )
+                report.frames = framesBefore - (try database.video.frameCount())
+            }
             if let textCutoff {
                 report.textRecords =
                     try database.moments.delete(from: .distantPast, to: textCutoff)
@@ -89,7 +90,7 @@ public struct RetentionJob: Sendable {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
-        report.budget = storageBudget(now: now)?.enforce(now: now, onlyMedia: onlyMedia)
+        report.budget = storageBudget(now: now)?.enforce(now: now, keepsMedia: keepsMedia)
         return report
     }
 
