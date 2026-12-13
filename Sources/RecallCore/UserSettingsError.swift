@@ -17,7 +17,9 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
             return "Unknown keys: \(keys.joined(separator: ", ")). "
                 + "Allowed: \(allowed.joined(separator: ", "))."
         case .wrongType:
-            return "excludedBundleIDs and excludedHosts must be lists of strings, "
+            return
+                "excludedBundleIDs, excludedHosts, alwaysBrowserBundleIDs and neverBrowserBundleIDs "
+                + "must be lists of strings, "
                 + "captureIntervalSeconds a number, transcriptionTier one of auto, light "
                 + "or heavy, visualRecord and audio objects of numbers and true or false, "
                 + "server an object with enabled (true or false), port (a number) and "

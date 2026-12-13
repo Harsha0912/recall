@@ -22,6 +22,14 @@ private func lines(
     candidates: [FakeCandidate] = [],
     inTime: @escaping () -> Bool = { true }
 ) -> [String] {
+    survey(windows, candidates: candidates, inTime: inTime).unreadWindows.map(\.line)
+}
+
+private func survey(
+    _ windows: [ScreenWindow],
+    candidates: [FakeCandidate],
+    inTime: () -> Bool = { true }
+) -> AudioPrivacy {
     let reads = BrowserWindowAddresses.reads(
         windows: windows,
         inTime: inTime,
@@ -32,7 +40,7 @@ private func lines(
         windows: windows,
         reads: reads,
         exclusions: .defaults
-    ).unreadWindows.map(\.line)
+    )
 }
 
 @Test func aWindowAccessibilityNeverListedSaysSo() {
@@ -139,8 +147,9 @@ private func lines(
     #expect(
         lines([minimized, popup], candidates: candidates) == [
             "Google Chrome: 2 windows in doubt (not on screen, minimized, layer 0, normal size, "
-                + "Accessibility listed it but no single match was walked; on screen, "
-                + "not minimized, layer 3, small, address field found, its value was read)"
+                + "Accessibility listed it but no single match was walked, "
+                + "missing Accessibility frame; on screen, not minimized, layer 3, small, "
+                + "address field found, its value was read)"
         ]
     )
 }
@@ -171,7 +180,7 @@ private func lines(
     let described = lines(windows, candidates: [candidate])
 
     #expect(described.count == 1)
-    #expect(described[0].hasSuffix("same frame as another window)"))
+    #expect(described[0].hasSuffix("ambiguous window match, same frame as another window)"))
 }
 
 @Test func onlyUnreadWindowsAreDescribed() {
@@ -183,4 +192,33 @@ private func lines(
     )
 
     #expect(lines([incognito]).isEmpty)
+}
+
+@Test func aListedMismatchExplainsTheDoubtWithoutRevealingTheWindow() {
+    let moved = normalFrame.offsetBy(dx: 80, dy: 0)
+    let cases: [(String, String?, CGRect?, String)] = [
+        ("", "Docs", normalFrame, "empty screen capture title"),
+        ("Docs", nil, normalFrame, "missing Accessibility title"),
+        ("Docs", "", normalFrame, "missing Accessibility title"),
+        ("Docs", "Mail", normalFrame, "titles differ"),
+        ("Docs", "Docs", nil, "missing Accessibility frame"),
+        ("Docs", "Docs", moved, "window frames differ"),
+    ]
+    for (title, candidateTitle, frame, reason) in cases {
+        let window = ScreenWindow(windowID: 17, processID: 12, title: title, frame: normalFrame)
+        let candidate = FakeCandidate(
+            frame: frame,
+            title: candidateTitle,
+            result: PageWalk(page: .address("https://docs.example.com"))
+        )
+        let result = survey([window], candidates: [candidate])
+        #expect(result.doubts == [.unreadWindow(app: "Google Chrome")])
+        #expect(
+            result.unreadWindows.map(\.line) == [
+                "Google Chrome: 1 window in doubt (on screen, minimized unknown, layer 0, "
+                    + "normal size, Accessibility listed it but no single match was walked, "
+                    + "\(reason))"
+            ]
+        )
+    }
 }

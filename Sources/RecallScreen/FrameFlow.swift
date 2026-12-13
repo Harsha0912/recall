@@ -64,7 +64,15 @@ actor FrameFlow {
         case .allowed(let filter):
             var stamped = frame
             stamped.filter = filter
-            stamped.arrivedFront = gate.frontWindow()
+            let front = gate.frontWindow()
+            stamped.arrivedFront = FrontWindowStamp(front)
+            stamped.front = front.map {
+                FrameFront(
+                    windowID: $0.windowID,
+                    place: WindowPlace(processID: $0.processID, frame: $0.frame, title: $0.title),
+                    display: displayFrame
+                )
+            }
             held.add(stamped)
             return false
         case .filterChanging:

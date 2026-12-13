@@ -13,6 +13,9 @@ dependencies = [
 [dependency-groups]
 diarization = ["sherpa-onnx==2.0.1"]
 parakeet = ["parakeet-mlx==0.8.0"]
+voice-fixtures = [
+    "elevenlabs>=2.82.0",
+]
 
 [tool.uv]
 package = false

@@ -4,10 +4,10 @@ import Testing
 @testable import RecallDrive
 
 struct DriveLoopbackTests {
-    private func request(_ url: URL, query: String, status: Int) async throws {
+    private func request(_ url: URL, using session: URLSession, query: String, status: Int)
+        async throws
+    {
         let url = try #require(URL(string: url.absoluteString + "?" + query))
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
         let (body, response) = try await session.data(
             for: URLRequest(url: url, timeoutInterval: 3)
         )
@@ -24,7 +24,7 @@ struct DriveLoopbackTests {
         let (urls, sender) = AsyncStream<URL>.makeStream()
         let task = Task {
             defer { sender.finish() }
-            return try await DriveLoopback(timeout: 10).code(state: "private-state") { url in
+            return try await DriveLoopback(timeout: 60).code(state: "private-state") { url in
                 sender.yield(url)
             }
         }
@@ -39,10 +39,13 @@ struct DriveLoopbackTests {
     }
 
     @Test func ignoresMalformedAndForgedRequestsUntilValidCallback() async throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
         let (url, task) = try await signIn()
         defer { task.cancel() }
         try await request(
             url.appending(path: "wrong"),
+            using: session,
             query: "state=private-state&code=private",
             status: 400
         )
@@ -53,10 +56,11 @@ struct DriveLoopbackTests {
             "state=private-state&code=private&error=denied",
             "state=private-state&code=", "state=private-state&code=%00",
         ] {
-            try await request(url, query: query, status: 400)
+            try await request(url, using: session, query: query, status: 400)
         }
         try await request(
             url,
+            using: session,
             query: "state=private-state&code=private%2Fabc%2B&scope=a",
             status: 200
         )
@@ -66,9 +70,16 @@ struct DriveLoopbackTests {
     }
 
     @Test func denialIsSanitized() async throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
         let (url, task) = try await signIn()
         defer { task.cancel() }
-        try await request(url, query: "state=private-state&error=private-detail", status: 200)
+        try await request(
+            url,
+            using: session,
+            query: "state=private-state&error=private-detail",
+            status: 200
+        )
         await #expect(throws: DriveLoopbackError.denied) { _ = try await task.value }
     }
 

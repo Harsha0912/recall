@@ -122,6 +122,14 @@ struct BrowserWindowAddresses: Sendable {
             Self.titleMatches(accessibility: $0.title, windowList: window.title)
         }
         guard !matching.isEmpty else {
+            if facts.listed, window.title.isEmpty {
+                facts.mismatch = .emptyWindowTitle
+            } else if samePlace.count == 1, sameTitle.isEmpty {
+                facts.mismatch =
+                    samePlace[0].title?.isEmpty == false ? .differentTitles : .missingTitle
+            } else if samePlace.isEmpty, sameTitle.count == 1 {
+                facts.mismatch = sameTitle[0].frame == nil ? .missingFrame : .differentFrames
+            }
             guard isAlone else { return (nil, facts) }
             facts.accessibilityTitles = samePlace.map { $0.title ?? "" }
             return (.unreadable, facts)
@@ -218,7 +226,17 @@ enum TitlePrivacy: Equatable, Sendable {
     case unknown
 }
 
+enum WindowMismatch: String, Sendable {
+    case emptyWindowTitle = "empty screen capture title"
+    case missingTitle = "missing Accessibility title"
+    case differentTitles = "titles differ"
+    case missingFrame = "missing Accessibility frame"
+    case differentFrames = "window frames differ"
+    case ambiguous = "ambiguous window match"
+}
+
 struct WindowReadFacts: Equatable, Sendable {
+    var mismatch: WindowMismatch?
     var listed = false
     var minimized: Bool?
     var walk: PageWalk?

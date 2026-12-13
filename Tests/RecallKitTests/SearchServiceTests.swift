@@ -163,6 +163,12 @@ import Testing
 
     #expect(response.items.count == 2)
     #expect(response.items.map(\.similar).reduce(0, +) == 1)
+    #expect(SearchItemFormatter.text(response).contains("+ 1 similar screen match"))
+    let json = try SearchItemFormatter.json(response)
+    let rows = try #require(
+        try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]
+    )
+    #expect(rows.compactMap { $0["similar"] as? Int }.sorted() == [0, 1])
 }
 
 @Test func formatterShowsKindTimeAndSource() async throws {

@@ -8,14 +8,14 @@ extension SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
     }
 
-    func screenApps() -> [ScreenApp] {
+    func screenApps(detection: BrowserDetection = .shared) -> [ScreenApp] {
         applications.map {
             ScreenApp(
                 processID: $0.processID,
                 bundleID: $0.bundleIdentifier,
                 name: $0.applicationName,
                 parentProcessID: ParentProcess.of($0.processID),
-                kind: BrowserDetection.shared.kind(
+                kind: detection.kind(
                     processID: $0.processID,
                     bundleID: $0.bundleIdentifier
                 )
