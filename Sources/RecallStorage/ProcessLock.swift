@@ -106,3 +106,42 @@ public struct ProcessLock: Sendable {
         return Held(descriptor: descriptor)
     }
 }
+
+extension ProcessLock {
+    package static func withConfigurationLock<Result>(
+        in directory: URL,
+        timeout: TimeInterval = 0,
+        _ body: () throws -> Result
+    ) throws -> Result {
+        let config = ProcessLock(fileName: "config.json.lock")
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let path = directory.appendingPathComponent(config.fileName, isDirectory: false).path
+        var entry = stat()
+        if lstat(path, &entry) == 0 {
+            guard entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1 else {
+                throw StorageError.keyLockFailed(path: path, errno: EINVAL)
+            }
+        } else if errno != ENOENT {
+            throw StorageError.keyLockFailed(path: path, errno: errno)
+        }
+        let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw StorageError.keyLockFailed(path: path, errno: errno) }
+        defer { close(fd) }
+        do {
+            try config.lock(fd, path: path, timeout: timeout, whileWaiting: {})
+        } catch StorageError.lockWaitTimedOut {
+            throw StorageError.keyLockFailed(path: path, errno: EWOULDBLOCK)
+        }
+        defer { flock(fd, LOCK_UN) }
+        var opened = stat()
+        guard fstat(fd, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG,
+            opened.st_nlink == 1, opened.st_uid == geteuid(), lstat(path, &entry) == 0,
+            entry.st_dev == opened.st_dev, entry.st_ino == opened.st_ino
+        else { throw StorageError.keyLockFailed(path: path, errno: EINVAL) }
+        return try body()
+    }
+}

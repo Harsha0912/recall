@@ -34,6 +34,18 @@ PR #394 added 20 tokens to each of 12 time fields. PR #393 added 19 to the recen
 
 An offline simulation removed the identical suffix starting at ` ISO 8601,` from each time description and appended it once to server instructions after ` Accepted input times:`. On `d511f1b`, this reduced the list to 1,460 tokens and raised instructions to 323, saving 569 total. Clients that omit instructions could lose format guidance. No tool definitions changed, and this simulation does not test argument accuracy.
 
+## Shorter time guidance
+
+The follow-up built on `a08e67e` keeps a working relative time example in each range field. The full list of formats appears once in the server instructions. Clients that omit those instructions can still use `2h` and `30m`, but may miss local clock or calendar options.
+
+The measured history tool list fell from 2,084 tokens on `d511f1b` to 1,472 in this run. Instructions rose from 268 to 314. The two runs also differ in session note wording from #414. Using the same tokenizer and fixtures, all five tasks passed at every size with zero duplicate snippets. JSON output and the eight tool names stayed the same. This comparison does not test whether a model will pick the right time range in conversation.
+
+| Events | Briefing | Result p95 | Incremental p95 | Full session p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 44 | 104 | 2,310 | 2,355 |
+| 128 | 48 | 222 | 2,437 | 2,482 |
+| 2,048 | 49 | 222 | 2,438 | 2,483 |
+
 ## Reproduce
 
 The [original history baseline](mcp-context.md) used `814c7e8`. The initial 185-sample findings run used an unmerged development snapshot with oldest-first ordering. Keep that run for comparison. PR #407 supports the ranked 195-sample run with the fixture files in this change. Use a checkout containing both, with Swift dependencies and the o200k_base vocabulary cached for tiktoken 0.12.0. Run these optional commands from the repository root.

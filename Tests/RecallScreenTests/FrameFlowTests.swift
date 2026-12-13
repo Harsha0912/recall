@@ -288,3 +288,114 @@ private final class Counter: @unchecked Sendable {
             + "one running for 6.0 s (filter update)"
     )
 }
+
+private enum SurveyError: Error {
+    case privateDetail
+}
+
+@Test func aFailedWindowSurveyWarnsUntilRecoveryWithoutReleasingFrames() async {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    let steady = plan(apps: [10])
+    await source.beginFlow(flow, plan: steady, displays: [1])
+    _ = await source.repeatSurvey(for: flow) { _ in steady }
+    #expect(await source.leftOutNote() == nil)
+    _ = flow.arrived(frame(at: 0.1), onDisplayAt: display)
+
+    let failed: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+        throw SurveyError.privateDetail
+    }
+    #expect(failed == nil)
+    #expect(await source.leftOutNote() == "window survey failed, exclusions may be out of date")
+    #expect(flow.held.count == 1)
+    #expect(flow.ledger.snapshot.released == 0)
+
+    let recovered = await source.repeatSurvey(for: flow) { _ in steady }
+    #expect(recovered == steady)
+    #expect(await source.leftOutNote() == nil)
+    await source.stop()
+}
+
+@Test func aSurveyWarningKeepsTheFilterAndWindowNotes() async throws {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    var initial = plan(apps: [10])
+    initial.videoDoubts = [.noAccessibility]
+    await source.beginFlow(flow, plan: initial, displays: [1])
+    let tighter = plan(apps: [10], leavingOut: [7, 8])
+    _ = await flow.surveyed(startedAt: at(0), plan: tighter, displays: [1]) { _ in false }
+    let existing = try #require(await source.leftOutNote())
+    #expect(existing.contains(FilterSync.failureNote))
+    #expect(existing.contains("Accessibility is not granted"))
+
+    let _: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+        throw SurveyError.privateDetail
+    }
+    let warning = try #require(await source.leftOutNote())
+    #expect(warning.contains("window survey failed"))
+    #expect(warning.contains(existing))
+    _ = await source.repeatSurvey(for: flow) { _ in tighter }
+    #expect(await source.leftOutNote() == existing)
+    await source.stop()
+}
+
+@Test(arguments: [true, false])
+func lateWindowSurveyResultsCannotChangeReplacementStatus(oldSucceeded: Bool) async {
+    let source = ScreenCaptureFrameSource()
+    let old = makeFlow()
+    let replacement = makeFlow()
+    let steady = plan(apps: [10])
+    await source.beginFlow(old, plan: steady, displays: [1])
+    let stale = await source.repeatSurvey(for: old) { source in
+        await source.stop()
+        await source.beginFlow(replacement, plan: steady, displays: [2])
+        if oldSucceeded {
+            let _: CaptureFilterPlan? = await source.repeatSurvey(for: replacement) { _ in
+                throw SurveyError.privateDetail
+            }
+            return steady
+        }
+        throw SurveyError.privateDetail
+    }
+    #expect(stale == nil)
+    let note = await source.leftOutNote()
+    #expect((note != nil) == oldSucceeded)
+    await source.stop()
+    #expect(await source.leftOutNote() == nil)
+}
+
+@Test func cancelledWindowSurveyFailureDoesNotRaiseAWarning() async {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    await source.beginFlow(flow, plan: plan(apps: [10]), displays: [1])
+    let result = await Task {
+        await source.repeatSurvey(for: flow) { _ -> CaptureFilterPlan in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try Task.checkCancellation()
+            return plan(apps: [10])
+        }
+    }.value
+    #expect(result == nil)
+    #expect(await source.leftOutNote() == nil)
+    await source.stop()
+}
+
+@Test func cancelledWindowSurveySuccessKeepsTheWarningAndReturnsThePlan() async throws {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    let steady = plan(apps: [10])
+    await source.beginFlow(flow, plan: steady, displays: [1])
+    let _: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+        throw SurveyError.privateDetail
+    }
+    let warning = try #require(await source.leftOutNote())
+    let result = await Task {
+        await source.repeatSurvey(for: flow) { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return steady
+        }
+    }.value
+    #expect(result == steady)
+    #expect(await source.leftOutNote() == warning)
+    await source.stop()
+}

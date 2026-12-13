@@ -3,7 +3,7 @@ import RecallKit
 
 extension AppDelegate {
     func showClaudeSetup() {
-        let setup = ClaudeSetup.forThisApp(dataDirectory: dataDirectory)
+        guard let setup = ClaudeSetup.forThisApp(dataDirectory: dataDirectory) else { return }
         let alert = NSAlert()
         alert.messageText = "Connect Recall to Claude Code"
         alert.informativeText =

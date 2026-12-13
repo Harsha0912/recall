@@ -60,12 +60,12 @@ extension SystemAudioInput {
                 self.note = note.text
                 noteDetails = note.details
                 replaceGuards(with: note.guards, at: now())
-                silencedForPlayback = note.forPlayback
-                if filter != .hearingNothing {
+                let stillSilent = self.filter == .hearingNothing && filter == .hearingNothing
+                if !stillSilent || silencedForPlayback != note.forPlayback {
                     silencedBy = note.forPlayback ? .surveyLoud : .silenced
-                } else if self.filter != .hearingNothing {
-                    silencedBy = note.forPlayback ? .surveyLoud : .silenced
+                    if stillSilent { markSilence() }
                 }
+                silencedForPlayback = note.forPlayback
                 return true
             }
             if isCurrent { remember(note) }

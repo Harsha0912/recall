@@ -13,6 +13,8 @@ extension AppDelegate {
             deleteLast(minutes: minutes)
         case .openAIApps:
             aiApps.show()
+        case .browserAudioSettings:
+            showBrowserAudioSettings()
         case .requestPermissions:
             Task {
                 let stillMissing = await PermissionRequester.requestMissing()

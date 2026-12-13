@@ -145,7 +145,7 @@ The menu has:
 - **Open search…** opens the native search panel. Press Control-Option-Command-F from any app to bring the same panel to the front. Search works with the local server off and leaves its setting alone.
 - Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code, Claude Desktop or Codex") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
-- Pause for, a submenu with 15 minutes and 1 hour.
+- Pause for, a submenu with 15 minutes and 1 hour. The pause shortcut is shown next to 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
 - Visual record, a checkmark. Turning it off stops video and its OCR fallback. Audio settings stay the same.
 - Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
@@ -160,9 +160,9 @@ When the screen locks, the screensaver starts, or another user switches in, Reca
 
 ## Pause
 
-Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
+Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like "Pause for" > "1 hour", so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
 
-The timed pauses under "Pause for" start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
+The timed pauses under "Pause for" and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
 
 ```sh
 recall pause                 # stop all recording
@@ -454,7 +454,9 @@ By default Recall tries to exclude private browser windows from captured screen 
 
 **An unreadable window can hide a blocked site. Recall can record its sound.** Pause recording or exclude the entire browser before sensitive playback.
 
-To keep system audio in this case, set both `"recordPrivateWindows": true` and `"recordUnverifiedBrowserAudio": true` in `config.json`. Quit and reopen Recall. Both settings default to false.
+To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. In the Recall menu, choose **Settings → Unverified browser audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
+
+Quit and reopen Recall to apply a change. To stop recording system audio immediately, turn off Call mode.
 
 The second setting affects only system audio. Recall still checks for blocked addresses and excluded apps. Without Accessibility permission, Recall still silences system audio when it cannot read a browser window that may contain a page. Recall also silences system audio if it cannot get the window list.
 

@@ -102,11 +102,16 @@ struct MenuState: Equatable {
         }
     }
 
+    var isSetupPending: Bool {
+        !isDatabaseOpen && openFailure == nil && lastTick == nil
+    }
+
     var appStatus: (state: AppStatus.State, message: String?) {
-        switch phase {
-        case .starting: (.starting, nil)
+        let setup = isSetupPending ? "Setup pending" : nil
+        return switch phase {
+        case .starting: (.starting, setup)
         case .recording: (.recording, nil)
-        case .paused: (.paused, nil)
+        case .paused: (.paused, setup)
         case .asleep: (.paused, "Mac asleep")
         case .away: (.paused, "screen locked")
         case .needsPermission: (.needsPermission, nil)
