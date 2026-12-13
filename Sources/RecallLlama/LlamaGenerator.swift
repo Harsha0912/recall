@@ -132,7 +132,7 @@ public final class LlamaGenerator {
             promptSeconds: promptSeconds,
             generateSeconds: Date().timeIntervalSince(generateStart),
             stoppedAtLimit: stoppedAtLimit,
-            trimmedCharacters: max(0, user.count - content.count)
+            trimmedCharacters: tries == 0 ? 0 : max(1, user.count - content.count)
         )
     }
 

@@ -24,7 +24,7 @@ actor TimedGenerator: DigestGenerating {
     }
 }
 
-enum Fixture {
+enum OriginalDay {
     static let day = "2026-12-11"
 
     static let windows: [(hour: Int, minute: Int, app: String, title: String)] = [
@@ -56,13 +56,19 @@ enum Fixture {
         (15, 4, "Me", "Right, I saw that in the tests this morning, I will fix it tomorrow."),
         (15, 8, "Priya", "Then we can ship version 1.3 on Wednesday."),
     ]
+}
 
-    static func date(hour: Int, minute: Int) -> Date {
+struct Fixture: Sendable {
+    let day: String
+    let windows: [(hour: Int, minute: Int, app: String, title: String)]
+    let speech: [(hour: Int, minute: Int, speaker: String, text: String)]
+
+    func date(hour: Int, minute: Int) -> Date {
         let start = DigestDay.interval(of: day)?.start ?? Date()
         return start.addingTimeInterval(Double(hour * 3_600 + minute * 60))
     }
 
-    static func fill(_ database: RecallDatabase) throws {
+    func fill(_ database: RecallDatabase) throws {
         for window in windows {
             try database.moments.insert(
                 Moment(
@@ -98,8 +104,19 @@ func option(_ name: String) -> String? {
     return arguments[index + 1]
 }
 
+let caseArgument = CommandLine.arguments.contains("--case") ? option("--case") : "1"
+guard let caseArgument, let number = Int(caseArgument), (1...Fixture.cases.count).contains(number)
+else {
+    print("--case requires a number from 1 to \(Fixture.cases.count)")
+    exit(2)
+}
+let fixture = Fixture.cases[number - 1]
+
 guard let output = option("--out") else {
-    print("usage: RecallDigestBench --out DIR [--models DIR --worker FILE | --print-request]")
+    print(
+        "usage: RecallDigestBench --out DIR [--case 1-10] "
+            + "[--models DIR --worker FILE | --print-request]"
+    )
     exit(2)
 }
 let directory = URL(fileURLWithPath: output, isDirectory: true)
@@ -117,21 +134,21 @@ do {
 }
 let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore())
 let mediaKey = DatabaseKey.random()
-try Fixture.fill(database)
+try fixture.fill(database)
 
 if CommandLine.arguments.contains("--print-request") {
-    let moments = try database.moments.moments(
-        from: Fixture.date(hour: 0, minute: 0),
-        to: Fixture.date(hour: 24, minute: 0)
-    )
+    guard let interval = DigestDay.interval(of: fixture.day) else { exit(2) }
     let speech = try database.transcripts.segments(
-        from: Fixture.date(hour: 0, minute: 0),
-        to: Fixture.date(hour: 24, minute: 0),
+        from: interval.start,
+        to: interval.end,
         withTextOnly: true
     )
-    .map { DigestInput.Speech(time: $0.startedAt, speaker: $0.speaker, text: $0.text) }
-    let input = DigestInput.text(for: moments, speech: speech)
-    print(try DigestWorkerLine.encode(DigestRequest.prompt(day: Fixture.day, input: input)))
+    if let prompt = DigestEvidence(transcripts: speech, calendar: .current).prompt(day: fixture.day)
+    {
+        print(try DigestWorkerLine.encode(prompt))
+    } else {
+        print(#"{"generation":false,"reason":"No eligible speech"}"#)
+    }
     exit(0)
 }
 
@@ -162,12 +179,12 @@ let writer = DigestWriter(
 )
 let started = Date()
 do {
-    let outcome = try await writer.write(day: Fixture.day, force: true)
+    let outcome = try await writer.write(day: fixture.day, force: true)
     let seconds = Date().timeIntervalSince(started)
     await generator.stop()
     if case .written = outcome {
         let files = LazyMediaFiles { try EncryptedFileStore(dataDirectory: data, key: mediaKey) }
-        print(try DigestFolder(dataDirectory: data, files: files).read(day: Fixture.day) ?? "")
+        print(try DigestFolder(dataDirectory: data, files: files).read(day: fixture.day) ?? "")
     }
     for generation in await generator.generations {
         print(

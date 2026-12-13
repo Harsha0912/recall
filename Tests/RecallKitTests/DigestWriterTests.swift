@@ -11,7 +11,8 @@ import Testing
     try fixture.addMoment("2026-12-11", hour: 9, app: "Notes", title: "Fair plan")
     try fixture.addSpeech("2026-12-11", hour: 10, text: "the stall goes by the gate")
     try fixture.addMoment("2026-12-12", hour: 9, app: "Mail", title: "Next day")
-    let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
+    let answer = #"{"projects":[{"name":"Speech","notes":["1|report"]}]}"#
+    let generator = FakeDigestGenerator(answers: [answer])
     let writer = DigestWriter(
         database: fixture.database,
         folder: fixture.digests,
@@ -22,16 +23,24 @@ import Testing
 
     let file = fixture.digests.fileURL(day: "2026-12-11")
     #expect(outcome == .written(file))
-    let expected =
-        DigestMarkdown.render(try DigestParser.sections(from: goodDigestAnswer, day: "2026-12-11"))
-        + "\n" + DigestWriter.note + "\n"
-    #expect(try fixture.text(of: "2026-12-11") == expected)
+    let expected = DigestSections(
+        day: "2026-12-11",
+        summary: "Recorded speech from Sam. 1 screen moment across 1 app.",
+        projects: [
+            .init(name: "Conversation at 10:05", notes: ["Heard from Sam"]),
+            .init(name: "On screen", notes: ["09:00 hour · 1 screen moment"]),
+        ],
+        conversations: ["Sam (report) — the stall goes by the gate"]
+    )
+    let markdown = DigestMarkdown.render(expected) + "\n" + DigestWriter.note + "\n"
+    #expect(try fixture.text(of: "2026-12-11") == markdown)
     let sealed = try Data(contentsOf: file)
     #expect(sealed.prefix(4) == Data("RCLM".utf8))
-    #expect(sealed.range(of: Data("garden fair".utf8)) == nil)
+    #expect(sealed.range(of: Data("the stall goes by the gate".utf8)) == nil)
     let prompt = try #require(await generator.prompts.first)
-    #expect(prompt.user.contains("09:00\n- Notes: Fair plan"))
-    #expect(prompt.user.contains("- Said by Sam: the stall goes by the gate"))
+    #expect(!prompt.user.contains("Fair plan"))
+    #expect(!prompt.user.contains("Notes"))
+    #expect(prompt.user.contains("1 | 10:05 | Sam | the stall goes by the gate"))
     #expect(!prompt.user.contains("Next day"))
     #expect(!prompt.user.contains("made up text"))
     #expect(prompt.grammar != nil)
@@ -105,6 +114,7 @@ import Testing
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 9)
+    try fixture.addSpeech("2026-12-11", hour: 9, text: "Review the plan.")
     try fixture.digests.write("# Old digest", day: "2026-12-11")
     let writer = DigestWriter(
         database: fixture.database,
@@ -122,6 +132,7 @@ import Testing
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 9)
+    try fixture.addSpeech("2026-12-11", hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [#"{"summary": "Planned the"#])
     await generator.setStoppedAtLimit()
     let writer = DigestWriter(
@@ -182,6 +193,7 @@ extension FakeDigestGenerator {
         let fixture = try DigestFixture()
         defer { fixture.remove() }
         try fixture.addMoment("2026-12-11", hour: 9)
+        try fixture.addSpeech("2026-12-11", hour: 9, text: "Review the plan.")
         let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
         await generator.setBlocks()
         let job = fixture.job(generator)
@@ -212,6 +224,7 @@ func aForcedDigestCannotUndoANewerDeletion(alreadyDeleted: Bool) async throws {
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     if alreadyDeleted {
         try DigestStateFile.update(in: fixture.folder) { $0.deleted(days: [day]) }
     }
@@ -271,6 +284,7 @@ func aForcedDigestCannotUndoANewerDeletion(alreadyDeleted: Bool) async throws {
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 9)
+    try fixture.addSpeech("2026-12-11", hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     let writer = DigestWriter(
         database: fixture.database,
@@ -288,6 +302,7 @@ func aForcedDigestCannotUndoANewerDeletion(alreadyDeleted: Bool) async throws {
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 9)
+    try fixture.addSpeech("2026-12-11", hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
     let writer = DigestWriter(
         database: fixture.database,
@@ -316,6 +331,7 @@ func aForcedDigestCannotUndoANewerDeletion(alreadyDeleted: Bool) async throws {
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let control = RecordingControl(dataDirectory: fixture.folder)
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     let watch = try #require(DatabaseFileWatch(dataDirectory: fixture.folder))
@@ -360,6 +376,7 @@ func changingConsentDuringGenerationPreventsPublication(change: String) async th
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     await generator.setBlocks()
     let watch = try #require(DatabaseFileWatch(dataDirectory: fixture.folder))
@@ -434,6 +451,11 @@ func changingConsentDuringGenerationPreventsPublication(change: String) async th
         DigestDay.name(of: midday, in: digestCalendar),
         hour: digestCalendar.component(.hour, from: midday)
     )
+    try fixture.addSpeech(
+        DigestDay.name(of: midday, in: digestCalendar),
+        hour: digestCalendar.component(.hour, from: midday),
+        text: "Review the plan."
+    )
     let file = ConfigFile.url(in: fixture.folder)
     try Data(#"{"digest":{"enabled":true}}"#.utf8).write(to: file)
     let setup = DigestSetup(
@@ -462,6 +484,7 @@ func changingConsentDuringGenerationPreventsPublication(change: String) async th
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     let watch = try #require(DatabaseFileWatch(dataDirectory: fixture.folder))
     let writer = DigestWriter(
@@ -518,6 +541,7 @@ func aManualDigestStopsIfItsDatabaseDisappearsOrIsReplaced(replace: Bool) async 
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     await generator.setBlocks()
     let writer = DigestWriter(
@@ -546,6 +570,7 @@ func aManualDigestStopsIfItsDatabaseDisappearsOrIsReplaced(replace: Bool) async 
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
     let writer = DigestWriter(
         database: fixture.database,
@@ -570,6 +595,7 @@ func scheduledGenerationPreservesTheCurrentDigest(change: String) async throws {
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     let writer = DigestWriter(
         database: fixture.database,
@@ -627,6 +653,7 @@ func unsafeDigestFilesFailReadingAndScheduledVerification(kind: String) async th
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
     let writer = DigestWriter(
         database: fixture.database,
@@ -732,6 +759,7 @@ func aMissingEarlyDigestIsNeverReportedAsKept(duringGeneration: Bool) async thro
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
     let writer = DigestWriter(
         database: fixture.database,
@@ -770,6 +798,7 @@ func aMissingEarlyDigestIsNeverReportedAsKept(duringGeneration: Bool) async thro
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     let plain = try #require(fixture.digests.plainURL(day: day))
     await generator.setOnGenerate {

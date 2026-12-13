@@ -167,7 +167,7 @@ func catchUpOnlyReplacesAnEarlyDigestWhenItsSourcesRemain(source: String) async 
     try fixture.addMoment(day, hour: 9)
     try fixture.addSpeech(day, hour: source == "speech" ? 1 : 8, text: "Check the map.")
     try fixture.addSpeech(day, hour: 9, text: "Send the map.")
-    let updated = goodDigestAnswer.replacingOccurrences(of: "garden fair", with: "winter market")
+    let updated = #"{"projects":[{"name":"Call","notes":["3|report"]}]}"#
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer, updated])
     let writer = DigestWriter(
         database: fixture.database,
@@ -199,7 +199,8 @@ func catchUpOnlyReplacesAnEarlyDigestWhenItsSourcesRemain(source: String) async 
     #expect(try String(contentsOf: plain, encoding: .utf8) == text)
     if source == "intact" {
         #expect(report.written == [day])
-        #expect(text.contains("winter market"))
+        #expect(text.contains("Sam (report) — Later call"))
+        #expect(!exported.contains("Later call"))
     } else {
         #expect(report.kept == [day])
         #expect(try Data(contentsOf: sealed) == original)
@@ -246,6 +247,7 @@ func catchUpOnlyReplacesAnEarlyDigestWhenItsSourcesRemain(source: String) async 
     let result = try await writer.write(day: day, force: true, byHand: true, now: now)
     #expect(result == .written(sealed))
     let text = try #require(try fixture.text(of: day))
-    #expect(text.contains("garden fair"))
+    #expect(text.contains("09:00 hour · 1 screen moment"))
+    #expect(!text.contains("01:00 hour"))
     #expect(try String(contentsOf: plain, encoding: .utf8) == text)
 }

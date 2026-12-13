@@ -419,6 +419,7 @@ func deletionDuringGenerationAfterTravelOnlyDropsAnOverlappingDay(hour: Int) asy
     defer { fixture.remove() }
     let day = "2026-12-10"
     try fixture.addMoment(day, hour: 23)
+    try fixture.addSpeech(day, hour: 23, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     await generator.setBlocks()
     let writer = DigestWriter(
@@ -463,6 +464,7 @@ func deletionDuringGenerationAfterTravelOnlyDropsAnOverlappingDay(hour: Int) asy
     defer { fixture.remove() }
     let day = "2026-12-10"
     try fixture.addMoment(day, hour: 12)
+    try fixture.addSpeech(day, hour: 12, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     await generator.setBlocks()
     let writer = DigestWriter(
@@ -490,6 +492,7 @@ func aLocalDeletionSurvivesANonoverlappingUTCWriterWithTheSameDayLabel(stopped: 
     let day = "2026-12-10"
     let next = "2026-12-11"
     try fixture.addMoment(day, hour: 12)
+    try fixture.addSpeech(day, hour: 12, text: "Review the plan.")
     try fixture.addMoment(next, hour: 1)
     var west = digestCalendar
     west.timeZone = try #require(TimeZone(secondsFromGMT: -6 * 3600))
@@ -534,6 +537,7 @@ func aLocalDeletionSurvivesANonoverlappingUTCWriterWithTheSameDayLabel(stopped: 
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     await generator.setBlocks()
     let writer = DigestWriter(
@@ -632,6 +636,7 @@ func aBrokenUnusedDigestStatusDoesNotBlockDeletion(malformed: Bool) throws {
     defer { fixture.remove() }
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
     await generator.setBlocks()
     let writer = DigestWriter(
@@ -678,7 +683,7 @@ func aBrokenUnusedDigestStatusDoesNotBlockDeletion(malformed: Bool) throws {
     let outcome = try await writer.writeFromCommand(day: day, force: true, databaseWatch: watch)
     #expect(outcome == .written(sealed))
     let fresh = try #require(try fixture.digests.read(day: day))
-    #expect(fresh.contains("Planned the garden fair"))
+    #expect(fresh.contains("11:00 hour · 1 screen moment"))
     #expect(!fresh.contains("previous"))
     try manager.removeItem(at: DigestStateFile.url(in: fixture.folder))
     #expect(try fixture.digests.read(day: day) == fresh)

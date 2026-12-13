@@ -36,8 +36,8 @@ public struct DigestWriter: Sendable {
     }
 
     public static let note =
-        "Written on this Mac by a local model from the day's window titles and transcripts. "
-        + "A model can state things that are wrong: check the moments before you rely on it."
+        "Prepared on this Mac. Digests may include short transcript excerpts selected by a "
+        + "local model. Verify details against the original moments."
 
     private let database: RecallDatabase
     private let folder: DigestFolder
@@ -176,21 +176,30 @@ public struct DigestWriter: Sendable {
                 }
             }
         }
-        let speech = transcripts.map {
-            DigestInput.Speech(time: $0.startedAt, speaker: $0.speaker, text: $0.text)
-        }
-        guard !moments.isEmpty || !speech.isEmpty else {
+        guard !moments.isEmpty || !transcripts.isEmpty else {
             return .nothingRecorded
         }
-        let input = DigestInput.text(for: moments, speech: speech, calendar: folder.calendar)
+        let screen = DigestScreenActivity(moments, calendar: folder.calendar)
+        let evidence = DigestEvidence(transcripts: transcripts, calendar: folder.calendar)
         guard !shouldStop() else { throw DigestFailure.stopped }
-        let generation = try await generator.generate(DigestRequest.prompt(day: day, input: input))
-        guard !shouldStop() else { throw DigestFailure.stopped }
-        let sections: DigestSections
-        do {
-            sections = try DigestParser.sections(from: generation.text, day: day)
-        } catch  where generation.stoppedAtLimit {
-            throw DigestFailure.answerCutOff
+        var sections = DigestSections(day: day, summary: "")
+        if let prompt = evidence.prompt(day: day) {
+            let generation = try await generator.generate(prompt)
+            guard !shouldStop() else { throw DigestFailure.stopped }
+            do {
+                let answer = try DigestParser.sections(from: generation.text, day: day)
+                sections = evidence.recap(answer, trimmedCharacters: generation.trimmedCharacters)
+            } catch  where generation.stoppedAtLimit {
+                throw DigestFailure.answerCutOff
+            }
+        }
+        if sections.summary.isEmpty && !transcripts.isEmpty {
+            sections.summary = "Speech was recorded. See the transcripts for context."
+        }
+        if !moments.isEmpty {
+            sections.summary = [sections.summary, screen.summary].filter { !$0.isEmpty }
+                .joined(separator: " ")
+            sections.projects.append(.init(name: "On screen", notes: screen.highlights))
         }
         let markdown = DigestMarkdown.render(sections) + "\n" + Self.note + "\n"
         let directory = dataDirectory

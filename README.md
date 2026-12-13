@@ -338,7 +338,7 @@ Pause and delete throw away the 5-minute file in progress. Quitting, or switchin
 
 Recall can write one encrypted Markdown recap per day in `digests/YYYY-MM-DD.md.enc`. Qwen3 8B runs locally through llama.cpp. Recall sends the prompt to a worker on this Mac. A connected client can read the result with the `get_digest` MCP tool and may pass it to its model provider. If no digest exists, the tool returns a short recap built from the day’s apps and windows.
 
-Each digest includes a summary, project notes, conversations and possible follow-ups. Its last line identifies the local model as the author.
+A digest can include screen activity, a summary of speakers and times, and possible follow-ups. Conversations and follow-ups can contain short excerpts from saved transcripts.
 
 Digests are off by default. On the heavy tier, you can enable them in `config.json`.
 
@@ -367,11 +367,11 @@ Use `--force` to write today’s digest or a future date. After the day ends, Re
 
 ### Inputs and copies
 
-- The model uses stored app names, window titles and transcripts. It skips screen text, video and audio files. An exclusion added later may leave previously saved information in older recordings.
-- At most 12,000 characters of a day go to the model, by hour, and fewer when they do not fit the model's 8,192 tokens, as with Chinese or Japanese text. The cut part is left out of the digest.
-- Recall treats titles and transcripts as data. A model may still follow misleading text or invent details. Verify consequential information against the original moments.
+- The local model selects numbered speech records. Recall summarizes screen activity separately using counts, times and fixed labels for recognized apps. Screen-only days skip inference. An exclusion added later may leave previously saved information in older recordings.
+- At most 12,000 characters of a day go to the model, by hour, and fewer when they do not fit the model's 8,192 tokens, as with Chinese or Japanese text. Recall omits incomplete conversations when evidence is cut.
+- A transcript can misidentify a speaker or contain sensitive words missed by masking. Check consequential details against the original moments.
 
-For a readable Markdown copy, add `"plainTextFolder": "~/Digests"` inside the enabled `digest` object. Other apps, sync services and backups with access to that folder can read these files. Recall verifies ownership before replacing or deleting an export. If you switch folders or turn exports off, a later deletion can warn that an old copy remains. Restore the original folder and setting, then retry that deletion. Check any moved or edited copies yourself.
+For a readable Markdown copy, add `"plainTextFolder": "~/Digests"` inside the enabled `digest` object. This copy includes the same short transcript excerpts without encryption. Other apps, sync services and backups with access to that folder can read these files. Recall verifies ownership before replacing or deleting an export. If you switch folders or turn exports off, a later deletion can warn that an old copy remains. Restore the original folder and setting, then retry that deletion. Check any moved or edited copies yourself.
 
 The model is in `~/Library/Application Support/Recall/models/Qwen/Qwen3-8B-GGUF` (`RECALL_MODELS_DIR` moves it). To remove it, turn the digest off, quit Recall and delete that folder. `scripts/uninstall.sh --delete-data` removes it only when it is inside the data folder, which is the default.
 

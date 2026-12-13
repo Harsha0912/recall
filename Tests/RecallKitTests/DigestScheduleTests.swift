@@ -41,6 +41,7 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     defer { fixture.remove() }
     for day in ["2026-12-08", "2026-12-09", "2026-12-11"] {
         try fixture.addMoment(day, hour: 14)
+        try fixture.addSpeech(day, hour: 14, text: "Review the plan.")
     }
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer, goodDigestAnswer])
     let job = fixture.job(generator)
@@ -64,6 +65,7 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 14)
+    try fixture.addSpeech("2026-12-11", hour: 14, text: "Review the plan.")
     let generator = FakeDigestGenerator(answers: ["crash", "junk", goodDigestAnswer])
     let job = fixture.job(generator)
     let now = DigestFixture.date("2026-12-12", hour: 4)
@@ -84,6 +86,7 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 14)
+    try fixture.addSpeech("2026-12-11", hour: 14, text: "Review the plan.")
     try fixture.addMoment("2026-12-10", hour: 14)
     let stop = StopFlag()
     let generator = FakeDigestGenerator(answers: ["stopped", goodDigestAnswer])
@@ -106,6 +109,7 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 14)
+    try fixture.addSpeech("2026-12-11", hour: 14, text: "Review the plan.")
     try Data("{not json".utf8).write(to: DigestStateFile.url(in: fixture.folder))
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
 
@@ -124,6 +128,7 @@ private let schedule = DigestSchedule(hour: 3, calendar: digestCalendar)
     let fixture = try DigestFixture()
     defer { fixture.remove() }
     try fixture.addMoment("2026-12-11", hour: 14)
+    try fixture.addSpeech("2026-12-11", hour: 14, text: "Review the plan.")
     let held = try #require(try ProcessLock.digestWorker.tryAcquire(in: fixture.folder))
     defer { held.release() }
     try FileManager.default.createDirectory(
@@ -296,6 +301,7 @@ func aSuccessfulDownloadClearsOnlyDownloadFailures(day: String?) {
     let now = DigestFixture.date("2026-12-12", hour: 4)
     let day = "2026-12-11"
     try fixture.addMoment(day, hour: 9)
+    try fixture.addSpeech(day, hour: 9, text: "Review the plan.")
     try fixture.addMoment("2026-12-10", hour: 9)
     try DigestStateFile.update(in: fixture.folder) { $0.attempts[day] = 1 }
     let generator = FakeDigestGenerator(answers: [goodDigestAnswer])
