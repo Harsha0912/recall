@@ -1,5 +1,30 @@
 import Foundation
 
+private struct ReportedRevision: Codable, Equatable, Sendable {
+    let value: String?
+
+    init(_ value: String) {
+        self.value = value
+    }
+
+    init(from decoder: Decoder) throws {
+        value = try? decoder.singleValueContainer().decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: ReportedRevision.Type, forKey key: Key) throws -> ReportedRevision?
+    {
+        guard contains(key) else { return nil }
+        return try decode(type, forKey: key)
+    }
+}
+
 public struct AppStatus: Codable, Equatable, Sendable {
     public enum State: String, Codable, Sendable {
         case starting
@@ -11,6 +36,24 @@ public struct AppStatus: Codable, Equatable, Sendable {
 
     public var pid: Int32
     public var version: String
+    private var revision: ReportedRevision?
+    private var verificationRevision: ReportedRevision?
+
+    package var buildStamp: AppBuildStamp? {
+        get {
+            guard revision == nil || verificationRevision == nil else { return nil }
+            return AppBuildStamp(
+                revision: revision?.value,
+                verificationRevision: verificationRevision?.value
+            )
+        }
+        set {
+            let field = newValue.map { ReportedRevision($0.revision) }
+            revision = newValue?.verificationOnly == false ? field : nil
+            verificationRevision = newValue?.verificationOnly == true ? field : nil
+        }
+    }
+
     public var accessibilityTrusted: Bool
     public var state: State
     public var message: String?

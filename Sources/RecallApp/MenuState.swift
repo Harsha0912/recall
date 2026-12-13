@@ -4,6 +4,9 @@ import RecallKit
 import RecallStorage
 
 struct MenuState: Equatable {
+    static let runningBuild = AppBuildStamp(info: Bundle.main.infoDictionary ?? [:])
+    var buildStamp = MenuState.runningBuild
+
     enum TickResult: Equatable {
         case recording
         case needsPermission

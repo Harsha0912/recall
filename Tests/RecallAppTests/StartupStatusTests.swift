@@ -1,6 +1,8 @@
 import Foundation
 import OSLog
+import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -127,4 +129,44 @@ import Testing
     state.sourceLines = ["Screen paused"]
     writer.write(state)
     #expect(try AppStatusFile.read(in: folder)?.sources == ["Screen paused", evidence])
+}
+
+@MainActor
+@Test(arguments: [true, false])
+func menuAndStatusShareTheLaunchStamp(verification: Bool) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let writer = AppStatusWriter(
+        dataDirectory: folder,
+        logger: Logger(),
+        omitsMicrophone: false,
+        readPermissions: {
+            PermissionReport(accessibility: .denied, screenRecording: .denied, microphone: .denied)
+        },
+        readLoginItem: { .disabled }
+    )
+    let revision = String(repeating: "abcd1234", count: 5)
+    var fields: [String: Any] = [
+        "CFBundleShortVersionString": RecallVersion.current,
+        "CFBundleVersion": RecallVersion.current,
+    ]
+    if verification {
+        fields["RecallVerificationOnly"] = true
+        fields["RecallVerificationRevision"] = revision
+    } else {
+        fields["RecallSchemaVersion"] = Schema.latestVersion
+        fields["RecallRevision"] = revision
+    }
+    var state = MenuState()
+    state.buildStamp = nil
+    let title = "Recall \(RecallVersion.current)"
+    #expect(MenuModel.entries(for: state).first == .info(title))
+    state.buildStamp = try #require(AppBuildStamp(info: fields))
+    let suffix = verification ? " (verification only, abcd1234)" : " (abcd1234)"
+    #expect(MenuModel.entries(for: state).first == .info(title + suffix))
+    writer.write(state)
+    let status = try #require(try AppStatusFile.read(in: folder))
+    #expect(status.version == RecallVersion.current)
+    #expect(status.buildStamp == state.buildStamp)
+    #expect(status.buildStamp?.revision == revision)
 }
