@@ -15,18 +15,16 @@ struct Router: Sendable {
 
     private func route(_ request: HTTPRequest) async -> HTTPResponse {
         let isPublic = request.path == "/v1/health" || SearchPageRoutes.isPublic(request)
-        if let rejection = requestGuard.rejection(
-            for: request,
-            needsToken: !isPublic && request.method != "OPTIONS"
-        ) {
-            return .error(rejection)
-        }
-        if request.method == "OPTIONS" {
-            return HTTPResponse(status: 204)
-        }
-        let parameters = QueryParameters(request.query, now: now())
         do {
-            if let page = try searchPage.respond(to: request) {
+            let authorized = try requestGuard.authorize(
+                request,
+                needsToken: !isPublic && request.method != "OPTIONS"
+            )
+            if request.method == "OPTIONS" {
+                return HTTPResponse(status: 204)
+            }
+            let parameters = QueryParameters(request.query, now: now())
+            if let page = try searchPage.respond(to: request, authorizedToken: authorized) {
                 return page
             }
             switch (request.method, request.path) {

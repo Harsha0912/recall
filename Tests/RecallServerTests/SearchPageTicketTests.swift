@@ -5,31 +5,31 @@ import Testing
 
 @Test func aTicketWorksOnceThenNeverAgain() throws {
     let tickets = SearchPageTickets()
-    let ticket = try tickets.issue()
+    let ticket = try tickets.issue(for: "current")
 
     #expect(ticket.count == 64)
-    #expect(tickets.redeem(ticket))
-    #expect(!tickets.redeem(ticket))
-    #expect(!tickets.redeem(String(repeating: "0", count: 64)))
+    #expect(tickets.redeem(ticket, for: "current"))
+    #expect(!tickets.redeem(ticket, for: "current"))
+    #expect(!tickets.redeem(String(repeating: "0", count: 64), for: "current"))
 }
 
 @Test func aTicketStopsWorkingAfterTwoMinutes() throws {
     let tickets = SearchPageTickets()
     let start = Date()
-    let ticket = try tickets.issue(now: start)
+    let ticket = try tickets.issue(for: "current", now: start)
 
-    #expect(!tickets.redeem(ticket, now: start.addingTimeInterval(121)))
+    #expect(!tickets.redeem(ticket, for: "current", now: start.addingTimeInterval(121)))
 }
 
 @Test func onlyTheNewestTwentyTicketsAreKept() throws {
     let tickets = SearchPageTickets()
     let start = Date()
-    let first = try tickets.issue(now: start)
+    let first = try tickets.issue(for: "current", now: start)
     for offset in 1...SearchPageTickets.maxWaiting {
-        _ = try tickets.issue(now: start.addingTimeInterval(Double(offset)))
+        _ = try tickets.issue(for: "current", now: start.addingTimeInterval(Double(offset)))
     }
 
-    #expect(!tickets.redeem(first, now: start.addingTimeInterval(30)))
+    #expect(!tickets.redeem(first, for: "current", now: start.addingTimeInterval(30)))
 }
 
 @Test func theFullTradeGivesThePageAReadOnlyToken() async throws {
@@ -123,6 +123,91 @@ import Testing
     #expect(errorCode(oldJSON) == "unauthorized")
     #expect(newPageToken != pageToken)
     #expect(newStatus == 200)
+}
+
+@Test(arguments: [false, true])
+func unusedTicketsExpireOnRotationOrRestart(restart: Bool) async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let link = try await SearchPageLink.request(port: Int(test.port), token: test.token)
+    let direct = try #require(try test.server.searchPageURL())
+    let current: TestServer
+    if restart {
+        test.server.stop()
+        let port = try await test.server.start(port: 0)
+        current = TestServer(
+            folder: test.folder,
+            database: test.database,
+            queries: test.queries,
+            server: test.server,
+            port: port,
+            token: test.token,
+            mediaKey: test.mediaKey
+        )
+    } else {
+        try ServerToken(dataDirectory: test.folder).rotate()
+        current = test
+    }
+
+    for url in [link, direct] {
+        let fragment = try #require(url.fragment)
+        let ticket = String(fragment.dropFirst("ticket=".count))
+        let body = try JSONSerialization.data(withJSONObject: ["ticket": ticket])
+        let (status, json) = try await current.send("/v1/ui/session", method: "POST", body: body)
+        #expect(status == 403)
+        #expect(errorCode(json) == "bad_ticket")
+    }
+    let fresh = try await tradeTicket(current)
+    let (status, _) = try await current.send("/v1/apps", token: fresh)
+    #expect(status == 200)
+}
+
+@Test func aRotationBetweenAuthorizationAndIssueCannotUpgradeATicket() throws {
+    let page = SearchPageRoutes(readToken: { "current" }, pageToken: { "page-" + $0 })
+    let issue = HTTPRequest(method: "POST", path: "/v1/ui/ticket")
+    let response = try #require(try page.respond(to: issue, authorizedToken: "previous"))
+    let session = HTTPRequest(method: "POST", path: "/v1/ui/session", body: response.body)
+    do {
+        _ = try page.respond(to: session, authorizedToken: nil)
+        Issue.record("An old authorization issued a new session")
+    } catch let error as APIError {
+        #expect(error.status == 403)
+        #expect(error.code == "bad_ticket")
+    }
+}
+
+@Test func aFailedReplacementKeepsTheActiveTicketValid() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let link = try await SearchPageLink.request(port: Int(test.port), token: test.token)
+    await #expect(throws: ServerStartError.self) {
+        _ = try await test.server.start(port: test.port)
+    }
+    let fragment = try #require(link.fragment)
+    let ticket = String(fragment.dropFirst("ticket=".count))
+    let body = try JSONSerialization.data(withJSONObject: ["ticket": ticket])
+    let (status, _) = try await test.send("/v1/ui/session", method: "POST", body: body)
+    #expect(status == 200)
+}
+
+@Test func supersededStartsCannotPublishOrRestoreAListener() {
+    let state = LockedListener()
+    let page = SearchPageRoutes(readToken: { nil }, pageToken: { $0 })
+    func install(_ attempt: UUID) -> Bool {
+        let http = HTTPListener { _ in HTTPResponse(status: 204) }
+        return state.install(http, port: 1, page: page, attempt: attempt)
+    }
+    let older = state.begin()
+    let newer = state.begin()
+    #expect(install(newer))
+    #expect(!install(older))
+    #expect(state.port(for: newer) == 1)
+    #expect(state.port(for: older) == nil)
+    let pending = state.begin()
+    state.stop()
+    #expect(!install(pending))
+    #expect(state.port(for: newer) == nil)
+    #expect(state.current == nil)
 }
 
 @Test func aWrongTokenIsUnauthorizedNotReadOnly() async throws {
