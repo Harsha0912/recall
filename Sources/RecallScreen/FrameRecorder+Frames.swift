@@ -13,12 +13,13 @@ extension FrameRecorder {
             ledger.dropped(.away)
             return
         }
-        if checked.blockedBy != nil {
+        if let reason = checked.blockedBy {
             keeper.forgetThumbnail(displayID: frame.displayID)
             recentFrames?.forget(displayID: frame.displayID)
             counts.droppedForPrivacy += 1
-            ledger.dropped(.frontWindow)
-            privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt)
+            let drop = FrameDrop.front(reason)
+            ledger.dropped(drop)
+            privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt, drop: drop)
             return
         }
         privacySkip.allowed()

@@ -195,7 +195,7 @@ public actor FrameRecorder: CaptureSource {
         await savesFinished()
     }
 
-    public func statusDetails() -> [String] {
+    public func statusDetails() async -> [String] {
         guard capturing || ledger.snapshot.received > 0 else { return [] }
         return ledger.snapshot.lines
     }
