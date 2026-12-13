@@ -59,7 +59,8 @@ public struct MediaArchiver: Sendable {
     func matches(_ copy: DriveFile, _ file: String) throws -> Bool {
         let url = try mediaFolder.url(for: file)
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map { Int64($0) }
-        return copy.size == size && copy.md5Checksum == (try DriveClient.md5(of: url))
+        let md5 = try DriveClient.md5(of: url)
+        return copy.size == size && copy.md5Checksum == md5
     }
 
     public func archive(_ files: [String]) async -> ArchiveReport {
