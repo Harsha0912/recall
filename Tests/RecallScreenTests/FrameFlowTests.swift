@@ -31,12 +31,20 @@ private final class Lines: @unchecked Sendable {
     var now: ContinuousClock.Instant { lock.withLock { time } }
 }
 
-private func makeFlow(lines: Lines = Lines(), fps: Double = 1) -> FrameFlow {
+private func makeFlow(
+    lines: Lines = Lines(),
+    fps: Double = 1,
+    reportsSurveyCounts: Bool = false
+) -> FrameFlow {
     FrameFlow(
         maxFramesPerSecond: fps,
         displays: 1,
         exclusions: .defaults,
-        ledger: FrameLedger(now: { lines.now }, write: { lines.write($0) }),
+        ledger: FrameLedger(
+            reportsSurveyCounts: reportsSurveyCounts,
+            now: { lines.now },
+            write: { lines.write($0) }
+        ),
         listWindows: { [] },
         now: { lines.now }
     )
@@ -131,9 +139,38 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(flow.ledger.snapshot.drops == [.filterChanging: 1])
 }
 
+@Test func screenSurveyTotalsAreOptInAndLocalToTheRecorder() async {
+    let source = ScreenCaptureFrameSource()
+    let ordinary = makeFlow()
+    let marked = makeFlow(reportsSurveyCounts: true)
+    let steady = plan(apps: [10])
+    for flow in [ordinary, marked] {
+        await source.beginFlow(flow, plan: steady, displays: [1])
+        let before = flow.ledger.snapshot
+        let failed: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+            throw SurveyError.privateDetail
+        }
+        #expect(failed == nil)
+        _ = await source.repeatSurvey(for: flow) { _ in steady }
+        let after = flow.ledger.snapshot
+        if flow === ordinary {
+            #expect(after == before)
+            #expect(after.lines == ["frames: 0 received, 0 held, 0 released, none dropped"])
+        } else {
+            let expected =
+                "screen totals: window list attempts 2, startup filters 0, "
+                + "display checks 0, refresh filters 0, updates attempted 0, succeeded 0"
+            #expect(after.lines.last == expected)
+        }
+    }
+    let next = makeFlow(reportsSurveyCounts: true)
+    #expect(next.ledger.snapshot.surveyCounts == ScreenSurveyCounts())
+    await source.stop()
+}
+
 @Test func surveyBuildsFiltersOnlyForDisplaysThatNeedAnUpdate() async {
     let lines = Lines()
-    let flow = makeFlow(lines: lines)
+    let flow = makeFlow(lines: lines, reportsSurveyCounts: true)
     let steady = plan(apps: [10])
     let tighter = plan(apps: [10], leavingOut: [7, 8])
     let displays: [UInt32] = [1, 2]
@@ -162,6 +199,7 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     }
     #expect(first.value == 0)
     #expect(second.value == 0)
+    #expect(flow.ledger.snapshot.surveyCounts == ScreenSurveyCounts(displayChecks: 20))
 
     let failed = await survey(tighter, failing: 1)
     #expect(failed.retryIn == .milliseconds(500))
@@ -174,6 +212,15 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(retry.filterChanged)
     #expect(first.value == 2)
     #expect(second.value == 1)
+    #expect(
+        flow.ledger.snapshot.surveyCounts
+            == ScreenSurveyCounts(
+                displayChecks: 24,
+                filtersBuilt: 3,
+                updatesAttempted: 3,
+                updatesSucceeded: 2
+            )
+    )
     #expect(flow.gate.allowsFrame(onDisplayAt: display))
 }
 

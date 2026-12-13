@@ -52,6 +52,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         exclusions = settings.exclusions
         deliver = onFrame
         let startedAt = ContinuousClock.now
+        settings.ledger.countSurvey { $0.enumerations += 1 }
         let (content, plan) = try await survey()
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
         let flow = FrameFlow(
@@ -65,9 +66,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
         Self.log(plan)
         do {
             for display in content.displays {
+                let filter = content.filter(for: display, plan: plan)
+                settings.ledger.countSurvey { $0.startupFilters += 1 }
                 let stream = try DisplayStream(
                     display: display,
-                    filter: content.filter(for: display, plan: plan),
+                    filter: filter,
                     settings: settings,
                     onFrame: gated(flow: flow, displayFrame: display.frame),
                     onStop: onStop
@@ -162,6 +165,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         take: @Sendable (isolated ScreenCaptureFrameSource) async throws -> Snapshot
     ) async -> Snapshot? {
         do {
+            flow.ledger.countSurvey { $0.enumerations += 1 }
             let snapshot = try await take(self)
             guard self.flow === flow else { return nil }
             if !Task.isCancelled { surveyFailed = false }
@@ -234,9 +238,16 @@ public actor ScreenCaptureFrameSource: FrameSource {
         makeFilter: @Sendable (UInt32) -> SCContentFilter?,
         update: @Sendable (UInt32, SCContentFilter) async -> Bool
     ) async -> FrameFlow.Surveyed {
-        await flow.surveyed(startedAt: startedAt, plan: plan, displays: displays) { id in
+        flow.ledger.countSurvey { $0.displayChecks += displays.count }
+        return await flow.surveyed(startedAt: startedAt, plan: plan, displays: displays) { id in
             guard let filter = makeFilter(id) else { return false }
-            return await update(id, filter)
+            flow.ledger.countSurvey {
+                $0.filtersBuilt += 1
+                $0.updatesAttempted += 1
+            }
+            let succeeded = await update(id, filter)
+            if succeeded { flow.ledger.countSurvey { $0.updatesSucceeded += 1 } }
+            return succeeded
         }
     }
 
