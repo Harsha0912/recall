@@ -85,3 +85,70 @@ private func seedOtherHistory(_ database: RecallDatabase, around start: Date) th
         )
     }
 }
+
+private let oldMarker = "vexquorbalintide"
+private let laterMarker = "drumplestavikon"
+
+@Test func scrubVacuumsAnOldDatabaseOnceSoTextDeletedBeforeTheScrubIsGone() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try leaveDeletedText(oldMarker, in: database, forgetScrub: true)
+    let scanner = PageScanner(key: try #require(try temp.keyStore.readKey()))
+    let before = try scanner.pagesContaining(oldMarker, databaseURL: temp.url)
+    #expect(before.database + before.wal > 0, "the old database must still hold the words")
+
+    #expect(try database.scrubFreePagesOnceIfDue() == .done(checkpointBusy: false))
+
+    let after = try scanner.pagesContaining(oldMarker, databaseURL: temp.url)
+    #expect(after.database == 0, "\(oldMarker) still in recall.db")
+    #expect(after.wal == 0, "\(oldMarker) still in recall.db-wal")
+    #expect(try database.moments.search("kept").count == 1)
+
+    try leaveDeletedText(laterMarker, in: database, forgetScrub: false)
+    #expect(try database.scrubFreePagesOnceIfDue() == .alreadyDone)
+    let later = try scanner.pagesContaining(laterMarker, databaseURL: temp.url)
+    #expect(later.database + later.wal > 0, "a second call must not VACUUM again")
+}
+
+@Test func aNewDatabaseIsMarkedScrubbedWithoutAVacuum() throws {
+    let database = try TempDatabase().openDatabase()
+    #expect(try database.scrubFreePagesOnceIfDue() == .alreadyDone)
+}
+
+@Test func scrubWaitsWhenTheDiskHasLessThanTwiceTheDatabaseFree() throws {
+    let database = try TempDatabase().openDatabase()
+    try database.database.execute("DROP TABLE free_pages_scrubbed")
+
+    let skipped = try database.scrubFreePagesOnceIfDue(availableBytes: { _ in 0 })
+
+    guard case .notEnoughSpace(let needed, 0) = skipped else {
+        Issue.record("expected a skip, got \(skipped)")
+        return
+    }
+    #expect(needed > 0)
+    #expect(try database.scrubFreePagesOnceIfDue() == .done(checkpointBusy: false))
+}
+
+private func leaveDeletedText(
+    _ marker: String,
+    in database: RecallDatabase,
+    forgetScrub: Bool
+) throws {
+    try database.database.execute("PRAGMA secure_delete = OFF")
+    defer { try? database.database.execute("PRAGMA secure_delete = ON") }
+    let filler = String(repeating: "filler words ", count: 80)
+    for index in 0..<40 {
+        try database.moments.insert(
+            makeMoment("\(marker) note \(index) \(filler)", at: 1_800_000_000 + Double(index))
+        )
+    }
+    if forgetScrub {
+        try database.moments.insert(makeMoment("kept note", at: 1_700_000_000))
+        try database.database.execute("DROP TABLE free_pages_scrubbed")
+    }
+    try database.moments.delete(
+        from: Date(timeIntervalSince1970: 1_800_000_000),
+        to: .distantFuture
+    )
+    try database.purgeDeletedContent()
+}

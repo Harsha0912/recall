@@ -11,6 +11,7 @@ public enum StorageError: Error, Equatable {
     case keyMissingForExistingDatabase(path: String)
     case keyNotSaved(name: String)
     case keyLockFailed(path: String, errno: Int32)
+    case lockWaitTimedOut(path: String, seconds: Double)
     case databaseInUseDuringUpgrade(path: String)
     case upgradeBackupFailed(path: String, reason: String)
 }
@@ -42,6 +43,12 @@ extension StorageError: CustomStringConvertible {
             return "Recall saved a new \(name) in the Keychain but could not read it back."
         case .keyLockFailed(let path, let code):
             return "Could not lock \(path): \(String(cString: strerror(code)))."
+        case .lockWaitTimedOut(let path, let seconds):
+            return """
+                Waited \(Int(seconds)) seconds for \(path), which another Recall process still \
+                holds. It may be waiting on a Keychain password prompt. Answer the prompt or \
+                quit the other Recall process, then try again.
+                """
         case .databaseInUseDuringUpgrade(let path):
             return """
                 This Recall needs to upgrade \(path), and another process still has it open, \
