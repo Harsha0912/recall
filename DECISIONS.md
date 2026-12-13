@@ -2543,4 +2543,4 @@ Issue #89 saw one test fail with SQLCipher's "PRAGMA key requires a key of one o
 
 Two small changes make the next failure easier to read:
 - `Database.init` checks the key length before `sqlite3_open_v2`, so an empty or short key never reaches SQLCipher at all and no file is created. `StorageError.badKeyLength(0)` now says the key is empty.
-- A failure of `PRAGMA key` itself is thrown as `StorageError.keyNotAccepted(code:)`, whose message says the key had the right length and the failure is inside SQLCipher, instead of SQLCipher's misleading text. The cost: the SQLite message text is dropped; the code is kept.
+- A failure of `PRAGMA key` itself is thrown as `StorageError.keyNotAccepted(code:message:)`, which adds that the key had the right length and the failure is inside SQLCipher, and keeps SQLCipher's own text. The code is always 1 (SQLCipher reports any `sqlite3_key_v2` failure as a parse error), so it does not tell the causes apart; calling `sqlite3_key_v2` directly would, but it is hidden behind `SQLITE_HAS_CODEC`.

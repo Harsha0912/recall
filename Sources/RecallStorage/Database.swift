@@ -127,8 +127,8 @@ final class Database {
         let hex = key.map { String(format: "%02x", $0) }.joined()
         do {
             try execute("PRAGMA key = \"x'\(hex)'\"")
-        } catch StorageError.sqlite(let code, _) {
-            throw StorageError.keyNotAccepted(code: code)
+        } catch StorageError.sqlite(let code, let message) {
+            throw StorageError.keyNotAccepted(code: code, message: message)
         }
         if exclusive {
             try execute("PRAGMA locking_mode = EXCLUSIVE")

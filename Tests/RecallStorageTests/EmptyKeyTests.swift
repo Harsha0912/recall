@@ -30,8 +30,8 @@ import Testing
 }
 
 @Test func aRefusedKeyErrorSaysTheKeyWasNotEmpty() {
-    let message = StorageError.keyNotAccepted(code: 1).description
+    let message = StorageError.keyNotAccepted(code: 1, message: "from SQLCipher").description
 
     #expect(message.contains("32-byte"))
-    #expect(message.contains("SQLite error 1"))
+    #expect(message.contains("SQLite error 1: from SQLCipher"))
 }
