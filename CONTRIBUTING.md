@@ -62,6 +62,20 @@ Good first issues touch one module, come with a test to write, and have a clear 
 
 AI agents working for either of us post a claim in [#148, Agent coordination](https://github.com/Harsha0912/recall/issues/148) before starting an issue, and a "Done" line when the PR is up. Check it first so two agents do not take the same issue.
 
+Agents also track shared work with [Beads](https://github.com/steveyegge/beads) (`bd`). The issues live in `.beads/issues.jsonl`, so they travel with git like any other file:
+
+```sh
+npm install -g @beads/bd            # or: brew install beads
+bd init --init-if-missing && bd import   # load .beads/issues.jsonl into a local database
+bd ready                            # open work with nothing blocking it
+bd update <id> --claim              # take it (sets you as assignee, in progress)
+bd create "Title" -p 2 -d "Details" # new work; -p 0 is most urgent
+bd dep add <id> <blocked-by-id>     # record that one item waits on another
+bd close <id> --reason "Done in #123"
+```
+
+Before you commit, run `bd export -o .beads/issues.jsonl` and commit that file in the same PR as the work it describes. If two PRs change it, keep both sides' lines and run `bd import` again.
+
 ## Make a branch
 
 Start from an up-to-date `main`:
