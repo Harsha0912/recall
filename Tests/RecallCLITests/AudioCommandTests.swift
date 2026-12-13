@@ -22,3 +22,12 @@ import Testing
         try AudioRecordCommand.parse(["--seconds", "0"])
     }
 }
+
+@Test func audioCommandsHaveNoKeychainServiceOption() {
+    #expect(throws: (any Error).self) {
+        try AudioRecordCommand.parse(["--seconds", "5", "--keychain-service", "throwaway"])
+    }
+    #expect(throws: (any Error).self) {
+        try AudioExportCommand.parse(["3", "--out", "clip.m4a", "--keychain-service", "throwaway"])
+    }
+}

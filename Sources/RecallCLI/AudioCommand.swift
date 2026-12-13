@@ -1,7 +1,5 @@
 import ArgumentParser
 import Foundation
-import RecallKeychain
-import RecallStorage
 
 struct AudioCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -9,20 +7,6 @@ struct AudioCommand: ParsableCommand {
         abstract: "Record a short audio test, or export a saved clip to listen to.",
         subcommands: [AudioRecordCommand.self, AudioExportCommand.self]
     )
-}
-
-struct KeychainOptions: ParsableArguments {
-    @Option(
-        help: ArgumentHelp(
-            "Keychain service that holds the keys. Change it only to test with throwaway keys.",
-            valueName: "name"
-        )
-    )
-    var keychainService = KeychainKeyStore.defaultService
-
-    var keyStore: KeychainKeyStore {
-        KeychainKeyStore(service: keychainService)
-    }
 }
 
 enum Blocking {

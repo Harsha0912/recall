@@ -84,7 +84,7 @@ RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 
 The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
-In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive first, and are deleted from the Mac only once the upload is checked. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
+In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
 
 ## Grant permissions
 
@@ -281,7 +281,7 @@ recall audio record --seconds 10 --stream mic        # mic, system or both
 recall audio export 3 --out clip.m4a                 # the id comes from the record output
 ```
 
-`record` prints one line per saved clip. It keeps only chunks with sound in them; add `--keep-silence` to test a microphone in a quiet room. The exported file is not encrypted, so delete it when you are done. Both commands take `--data-dir`, and `--keychain-service <name>` keeps the keys of a throwaway test apart from your real ones. Run them from the `recall` inside Recall.app or from a terminal that has the Microphone permission.
+`record` prints one line per saved clip. It keeps only chunks with sound in them; add `--keep-silence` to test a microphone in a quiet room. The exported file is not encrypted, so delete it when you are done. Both commands take `--data-dir`. To keep a throwaway test's keys apart from your real ones, set `RECALL_KEYCHAIN_SERVICE` (see [Testing safely](#testing-safely)). Run them from the `recall` inside Recall.app or from a terminal that has the Microphone permission.
 
 To run the real speech model locally: `RECALL_LIVE_ASR=1 swift test --filter "LiveTranscription|LiveDiarizerMemory"`.
 
@@ -389,6 +389,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time.
 - `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
+- `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
 - `recall.db-purge-pending` is an empty file that appears when a delete removed text from search but could not finish scrubbing the database file. The app retries every 5 seconds, and the next delete or retention run tries too. The file goes away when the scrub finishes.
 
 Outside that folder:
@@ -404,6 +405,21 @@ If the database or the media files exist but their key is gone, Recall stops wit
 Recall removes leftover files on its own: media files no recording points at (for example when deleting a file failed), half-written files from a crash, and decrypted playback copies in the temp folder. It does this at launch and with each retention run, and it never touches a file changed in the last 15 minutes.
 
 ARCHITECTURE.md shows the order in which the privacy steps run.
+
+## Testing safely
+
+These environment variables keep a test run away from your real history, keys and models. Recall.app and `recall` read them.
+
+- `RECALL_DATA_DIR`: the data folder, instead of `~/Library/Application Support/Recall`. `--data-dir` overrides it for one command.
+- `RECALL_KEYCHAIN_SERVICE`: the Keychain service that holds the keys, instead of `io.github.harsha0912.recall`. Set it whenever you set `RECALL_DATA_DIR`, or the test makes and reads keys in your real Keychain items.
+- `RECALL_MODELS_DIR`: the meaning search models folder, instead of `~/Library/Application Support/Recall/models`.
+- `RECALL_VIDEO_SEGMENT_SECONDS`: the length of each visual record segment, 10 to 300 seconds instead of 300, so a test saves a segment sooner.
+
+```sh
+RECALL_DATA_DIR=$(mktemp -d) RECALL_KEYCHAIN_SERVICE=io.github.harsha0912.recall.dev swift run RecallApp
+```
+
+Afterwards, delete the throwaway Keychain items in Keychain Access: search for the service name you used.
 
 ## Server and MCP
 
