@@ -5,6 +5,7 @@ import RecallTestSupport
 struct FakeWorkerScript {
     static let crashMarker = "CRASH-THE-WORKER"
     static let failMarker = "FAIL-THIS-TEXT"
+    static let closeOutputMarker = "CLOSE-WORKER-OUTPUT"
     static let hangMarker = "HANG-THE-WORKER"
 
     let folder: URL
@@ -28,7 +29,8 @@ struct FakeWorkerScript {
         while IFS= read -r line; do
           case "$line" in
             *\(crashMarker)*) kill -KILL $$ ;;
-            *\(hangMarker)*) exec sleep 30 ;;
+            *\(closeOutputMarker)*) exec 1>&- ;;
+            *\(hangMarker)*) continue ;;
             *\(failMarker)*) echo '{"error":"the model refused"}' ;;
             *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
             *) echo '{"ready":true}' ;;
