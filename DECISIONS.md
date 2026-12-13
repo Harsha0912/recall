@@ -2405,3 +2405,7 @@ The menu said "Connect to Claude…" and the welcome window said "Connect to Cla
 ## 2026-12-13: The welcome window says what Skip for now does and marks Start recording
 
 On a real Mac, "Skip for now" closed the window with no hint that Recall stays paused. The footnote next to the buttons now says that on the first launch Skip for now leaves Recall paused until Resume recording is chosen in the menu (on later opens, when a permission went missing, Recall is already recording and skipping leaves it so), in place of the old "change it any time" line. "Start recording" uses the prominent button style so it reads as the main choice. It still has no Return shortcut, so pressing Return in the window does not start recording by accident.
+
+## 2026-12-13: The video plan checks only the title of an included app's window
+
+`CaptureFilterPlan.make` asked `exclusionReason` about every window of every included app other than a browser. The app check inside it builds a set and lowercases every excluded bundle ID on each call, and a screen-only idle profile on the M2 Air put `ExclusionList.excludesApp < CaptureFilterPlan.make` at 6.1% of Recall's busy samples. Those windows can never be excluded by app: `leftOut` has already removed every app whose bundle ID equals an excluded ID or starts with one followed by a dot, which covers every case `excludesApp` matches. With no address, the host check finds nothing either. So the plan now asks only `isPrivateWindow(title:)`, which gives the same answer.

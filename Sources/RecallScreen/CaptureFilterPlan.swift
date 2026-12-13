@@ -91,9 +91,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         exclusions: ExclusionList,
         titleReads: WindowTitleReads
     ) -> BrowserVideoRead {
-        if exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: window.title, url: nil)
-            != nil
-        {
+        if exclusions.isPrivateWindow(title: window.title) {
             return .leftOut(nil)
         }
         guard !exclusions.recordsPrivateWindows else { return .cleared }
