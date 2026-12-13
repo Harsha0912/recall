@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import RecallCore
 @testable import RecallKit
-import RecallScreen
+@testable import RecallScreen
 import RecallStorage
 import Testing
 
@@ -718,4 +718,438 @@ private final class Flag: @unchecked Sendable {
     let (pipeline, store) = try pipeline([snapshot()], rig: rig)
     try pipeline.captureOnce()
     #expect(try allMoments(store).first?.text == text)
+}
+
+private struct BrowserControlNode: AccessibilityNode {
+    let role: String?
+    var subrole: String?
+    var value: String?
+    var title: String?
+    var label: String?
+    var url: String?
+    var document: String?
+    var placeholder: String?
+    var children: [BrowserControlNode] = []
+    var failsChildren = false
+    var childrenRead: [Self]? { failsChildren ? nil : children }
+    var urlRead: AttributeRead { url.map(AttributeRead.value) ?? .missing }
+    var documentRead: AttributeRead { document.map(AttributeRead.value) ?? .missing }
+}
+
+private func browserDocument(
+    _ content: [BrowserControlNode],
+    address: String = "https://garden.example/board/overview",
+    bundleID: String = "com.google.Chrome",
+    limits: TextWalkLimits = .standard,
+    place: WindowPlace? = place,
+    edit: (inout BrowserControlNode) -> Void = { _ in }
+) -> ScreenSnapshot {
+    let bar = BrowserControlNode(
+        role: "AXTextField",
+        value: address,
+        label: "Address and search bar"
+    )
+    var window = BrowserControlNode(
+        role: "AXWindow",
+        document: address,
+        children: [
+            BrowserControlNode(role: "AXToolbar", children: [bar]),
+            BrowserControlNode(role: "AXWebArea", url: address, children: content),
+        ]
+    )
+    edit(&window)
+    let page = snapshot(bundleID: bundleID, isBrowser: true, window: place)
+    let reader = AccessibilityReader(walker: TextWalker(limits: limits))
+    return reader.readContent(in: window, snapshot: page)
+}
+
+@Test func browserToolbarAloneDoesNotSuppressDocumentOCR() throws {
+    let rig = Rig(reply: "Orchard inventory from the released picture")
+    rig.pixels.show(shade(0.5), at: 50)
+    let page = browserDocument([])
+    try #require(page.url == "https://garden.example/board/overview")
+    let (pipeline, store) = try pipeline([page, page], rig: rig)
+    try pipeline.captureOnce()
+    #expect(rig.recognizer.calls == 0)
+    rig.pixels.show(shade(0.8), at: 101)
+    rig.clock.set(102)
+    try pipeline.captureOnce()
+    let saved = try #require(try allMoments(store).first { $0.source == .ocr })
+    #expect(saved.windowTitle == "Board")
+    #expect(saved.source == .ocr)
+    #expect(saved.text.contains("Orchard inventory"))
+    #expect(rig.recognizer.calls == 1)
+}
+
+@Test func browserDocumentTextAvoidsUnnecessaryOCR() throws {
+    let rig = Rig(reply: "Unexpected pixel text")
+    rig.pixels.show(shade(0.5), at: 50)
+    let body = "Orchard inventory from accessible document content"
+    let page = browserDocument([BrowserControlNode(role: "AXStaticText", value: body)])
+    let (pipeline, store) = try pipeline([page], rig: rig)
+    try pipeline.captureOnce()
+    let saved = try #require(try allMoments(store).first)
+    #expect(saved.source == .accessibility)
+    #expect(saved.text.contains(body))
+    #expect(rig.pixels.requests.isEmpty)
+    #expect(rig.recognizer.calls == 0)
+}
+
+@Test(arguments: [true, false])
+func browserSecureFieldPreventsAdditionalDocumentOCR(byRole: Bool) throws {
+    let rig = Rig(reply: "Forbidden synthetic pixel token")
+    rig.pixels.show(shade(0.5), at: 50)
+    let secure = BrowserControlNode(
+        role: byRole ? "AXSecureTextField" : "AXTextField",
+        subrole: byRole ? nil : "AXSecureTextField",
+        value: "Forbidden synthetic field token",
+        children: [BrowserControlNode(role: "AXStaticText", value: "Forbidden child")]
+    )
+    let page = browserDocument([secure])
+    let (pipeline, store) = try pipeline([page], rig: rig)
+    try pipeline.captureOnce()
+    #expect(rig.pixels.requests.isEmpty)
+    #expect(rig.recognizer.calls == 0)
+    let saved = try allMoments(store)
+    #expect(saved.allSatisfy { !$0.text.contains("Forbidden") && $0.source != .ocr })
+}
+
+@Test func unreadableOrExcludedBrowserNeverUsesDocumentFallback() throws {
+    let rig = Rig(reply: "Forbidden synthetic pixel token")
+    rig.pixels.show(shade(0.5), at: 50)
+    var unreadable = browserDocument([])
+    unreadable.url = nil
+    var hidden = browserDocument([])
+    hidden.windowTitle = "Board — Private Browsing"
+    let excluded = browserDocument([], address: "https://bank.example/accounts")
+    let pages = [unreadable, hidden, excluded]
+    let (pipeline, store) = try pipeline(pages, rig: rig, exclusions: blocked)
+    for _ in pages {
+        guard case .excluded = try pipeline.captureOnce() else {
+            Issue.record("Expected the browser privacy gate to refuse the window")
+            return
+        }
+    }
+    #expect(rig.recognizer.calls == 0)
+    #expect(rig.pixels.requests.isEmpty)
+    #expect(try allMoments(store).isEmpty)
+}
+
+@Test func browserDocumentRequiresCompleteUnambiguousRead() {
+    var depth = TextWalkLimits.standard
+    depth.maxDepth = 1
+    var nodes = TextWalkLimits.standard
+    nodes.maxNodes = 4
+    var characters = TextWalkLimits.standard
+    characters.maxCharacters = 8
+    var expired = TextWalkLimits.standard
+    expired.maxDuration = .zero
+    var zero = place
+    zero.frame = .zero
+    var mismatched = place
+    mismatched.title = "Different window"
+    let group = BrowserControlNode(role: "AXGroup")
+    let pages = [
+        browserDocument([group], limits: nodes),
+        browserDocument([group], limits: depth),
+        browserDocument([], limits: characters),
+        browserDocument([], limits: expired),
+        browserDocument([], place: nil),
+        browserDocument([], place: zero),
+        browserDocument([], place: mismatched),
+        browserDocument([], bundleID: "com.example.unknown"),
+        browserDocument([BrowserControlNode(role: nil)]),
+        browserDocument([BrowserControlNode(role: "AXStaticText")]),
+        browserDocument([BrowserControlNode(role: "AXGroup", failsChildren: true)]),
+        browserDocument([]) { $0.children[1].failsChildren = true },
+        browserDocument([]) { $0.children[1].url = nil },
+        browserDocument([]) { $0.children[1].url = "https://other.example/" },
+        browserDocument([]) { $0.children[0].children[0].value = "https://other.example/" },
+        browserDocument([]) { $0.children.removeLast() },
+        browserDocument([]) { window in
+            let second = window.children[1]
+            window.children.append(second)
+        },
+        browserDocument([]) { $0.children.append(BrowserControlNode(role: "AXSecureTextField")) },
+        browserDocument([]) { window in
+            window.document = nil
+            window.children[1].url = nil
+        },
+    ]
+    for page in pages {
+        let rig = Rig()
+        rig.pixels.show(shade(0.5), at: 50)
+        #expect(rig.ocr.text(for: page) == nil)
+        #expect(rig.pixels.requests.isEmpty)
+        #expect(rig.recognizer.calls == 0)
+    }
+}
+
+@Test func browserEmptyDocumentStillRequiresAllowedFrontPixels() throws {
+    let page = browserDocument([])
+    let rig = Rig()
+    rig.pixels.show(shade(0.5), at: 50)
+    rig.pixels.switchFront(to: nil)
+    #expect(rig.ocr.text(for: page) == nil)
+    rig.pixels.switchFront(to: 9)
+    let (pipeline, _) = try pipeline([page], rig: rig)
+    pipeline.readsPixels = false
+    try pipeline.captureOnce()
+    #expect(rig.pixels.requests.isEmpty)
+    #expect(rig.recognizer.calls == 0)
+}
+
+@Test func nativeToolbarKeepsItsAccessibilityText() {
+    let text = "A long document name in a native toolbar"
+    let node = BrowserControlNode(
+        role: "AXWindow",
+        children: [
+            BrowserControlNode(
+                role: "AXToolbar",
+                children: [BrowserControlNode(role: "AXTextField", value: text)]
+            )
+        ]
+    )
+    let result = AccessibilityReader().readContent(in: node, snapshot: snapshot(isBrowser: false))
+    let rig = Rig()
+    rig.pixels.show(shade(0.5), at: 50)
+    #expect(result.text == text)
+    #expect(rig.ocr.text(for: result) == nil)
+    #expect(rig.pixels.requests.isEmpty)
+}
+
+@Test func browserSecureFieldCancelsQueuedDocumentOCR() {
+    let rig = Rig(holdsJobs: true)
+    rig.pixels.show(shade(0.5), at: 50)
+    #expect(rig.ocr.text(for: browserDocument([])) == nil)
+    #expect(rig.jobs.count == 0)
+    rig.pixels.show(shade(0.8), at: 101)
+    rig.clock.set(102)
+    #expect(rig.ocr.text(for: browserDocument([])) == nil)
+    #expect(rig.jobs.count == 1)
+    let secure = browserDocument([BrowserControlNode(role: "AXSecureTextField")])
+    #expect(rig.ocr.text(for: secure) == nil)
+    rig.jobs.runAll()
+    #expect(rig.recognizer.calls == 0)
+}
+
+@Test(arguments: [true, false])
+func browserExcludesConflictingWebAreaBody(second: Bool) throws {
+    let rig = Rig()
+    let marker = "Forbidden orchard account detail"
+    let area = BrowserControlNode(
+        role: "AXWebArea",
+        url: "https://bank.example/accounts",
+        children: [BrowserControlNode(role: "AXStaticText", value: marker)]
+    )
+    let page = browserDocument([BrowserControlNode(role: "AXStaticText", value: "Allowed board")]) {
+        if second {
+            $0.children.append(area)
+        } else {
+            $0.children[1] = area
+        }
+    }
+    #expect(!page.text.contains(marker))
+    if second { #expect(page.text.contains("Allowed board")) }
+    let (pipeline, store) = try pipeline([page], rig: rig, exclusions: blocked)
+    try pipeline.captureOnce()
+    let saved = try #require(try allMoments(store).first)
+    #expect(!saved.text.contains(marker))
+    #expect(rig.pixels.requests.isEmpty)
+}
+
+@Test(arguments: [true, false])
+func browserDocumentRequiresNewPixelsAfterNavigationOrSecureField(secure: Bool) {
+    let rig = Rig(reply: "Stale board")
+    let page = browserDocument([])
+    let previous =
+        secure
+        ? browserDocument([BrowserControlNode(role: "AXSecureTextField")])
+        : browserDocument([], address: "https://garden.example/board/previous")
+    #expect(previous.window == page.window)
+    #expect(rig.ocr.text(for: previous) == nil)
+    rig.pixels.show(shade(0.2), at: 105)
+    rig.clock.set(110)
+    #expect(rig.ocr.text(for: page) == nil)
+    #expect(rig.recognizer.calls == 0)
+    rig.pixels.show(shade(0.3), at: 110)
+    rig.clock.set(111)
+    #expect(rig.ocr.text(for: page) == nil)
+    #expect(rig.recognizer.calls == 0)
+    rig.recognizer.respond(with: "Fresh board")
+    rig.pixels.show(shade(0.8), at: 112)
+    rig.clock.set(113)
+    #expect(rig.ocr.text(for: page) == "Fresh board")
+    #expect(rig.recognizer.calls == 1)
+}
+
+@Test(arguments: [true, false])
+func browserLoopbackDocumentMatchesExactAddress(withScheme: Bool) {
+    let rig = Rig()
+    let bare = "127.0.0.1:8123/board?day=2"
+    let address = "http://" + bare
+    let page = browserDocument([], address: address) {
+        $0.children[0].children[0].value = withScheme ? address : bare
+    }
+    #expect(rig.ocr.text(for: page) == nil)
+    rig.pixels.show(shade(0.8), at: 101)
+    rig.clock.set(102)
+    #expect(rig.ocr.text(for: page) != nil)
+    #expect(rig.recognizer.calls == 1)
+    for other in ["127.0.0.1:8124/board?day=2", "127.0.0.1:8123/board?day=3", "https://" + bare] {
+        let mismatch = browserDocument([], address: address) {
+            $0.children[0].children[0].value = other
+        }
+        let requests = rig.pixels.requests.count
+        #expect(rig.ocr.text(for: mismatch) == nil)
+        #expect(rig.pixels.requests.count == requests)
+    }
+}
+
+@Test func browserConflictingToolbarAddressNeverReachesStorage() throws {
+    let marker = "https://bank.example/forbidden-account"
+    let page = browserDocument([BrowserControlNode(role: "AXStaticText", value: "Allowed board")]) {
+        $0.children[0].children[0].value = marker
+        $0.children[0].children[0].children = [
+            BrowserControlNode(role: "AXStaticText", value: marker)
+        ]
+    }
+    #expect(page.text == "Allowed board")
+    let rig = Rig()
+    let (pipeline, store) = try pipeline([page], rig: rig, exclusions: blocked)
+    try pipeline.captureOnce()
+    let saved = try #require(try allMoments(store).first)
+    #expect(saved.text == "Allowed board")
+    #expect(saved.url == page.url)
+    #expect(rig.pixels.requests.isEmpty)
+}
+
+@Test func browserQueuedOCRRejectsReplacedPicture() {
+    let rig = Rig(reply: "Fresh board", holdsJobs: true)
+    let page = browserDocument([])
+    #expect(rig.ocr.text(for: page) == nil)
+    rig.pixels.show(shade(0.2), at: 101)
+    rig.clock.set(102)
+    #expect(rig.ocr.text(for: page) == nil)
+    #expect(rig.jobs.count == 1)
+    rig.pixels.show(shade(0.8), at: 103)
+    rig.clock.set(104)
+    rig.jobs.runAll()
+    #expect(rig.recognizer.calls == 0)
+    #expect(rig.ocr.text(for: page) == nil)
+    #expect(rig.jobs.count == 0)
+    rig.clock.set(108)
+    #expect(rig.ocr.text(for: page) == nil)
+    #expect(rig.jobs.count == 1)
+    rig.jobs.runAll()
+    #expect(rig.ocr.text(for: page) == "Fresh board")
+    #expect(rig.recognizer.calls == 1)
+}
+
+@Test func browserWaitsForVisibleChangeAfterEligibility() {
+    var keeper = FrameKeeper(maxFramesPerSecond: 1)
+    let rig = Rig(reply: "Changed board")
+    let page = browserDocument([])
+    func release(_ brightness: UInt8, at seconds: TimeInterval) {
+        let date = Date(timeIntervalSince1970: seconds)
+        let pixels = [UInt8](
+            repeating: brightness,
+            count: LumaThumbnail.width * LumaThumbnail.height
+        )
+        let thumbnail = LumaThumbnail(pixels: pixels)
+        guard keeper.shouldKeep(thumbnail, displayID: 1, at: date) else { return }
+        keeper.markKept(thumbnail, displayID: 1, at: date)
+        rig.pixels.show(shade(CGFloat(brightness) / 255), at: seconds)
+    }
+    release(40, at: 90)
+    #expect(rig.ocr.text(for: page) == nil)
+    release(40, at: 110)
+    rig.clock.set(111)
+    #expect(rig.ocr.text(for: page) == nil)
+    #expect(rig.recognizer.calls == 0)
+    release(210, at: 120)
+    rig.clock.set(121)
+    #expect(rig.ocr.text(for: page) == "Changed board")
+    #expect(rig.recognizer.calls == 1)
+}
+
+private func directAddressPage(
+    _ value: String?,
+    label: String? = "Address and search bar",
+    content: [BrowserControlNode] = []
+) -> ScreenSnapshot {
+    browserDocument(content) { root in
+        let bar = BrowserControlNode(role: "AXTextField", value: value, label: label)
+        let group = BrowserControlNode(role: "AXGroup", children: [root.children[1]])
+        root.document = nil
+        root.children = [bar, group]
+    }
+}
+
+@Test func browserDirectAddressConflictNeverReachesStorage() throws {
+    let marker = "https://bank.example/forbidden-account"
+    let pages = [
+        directAddressPage(marker),
+        directAddressPage(marker, label: nil),
+        directAddressPage(nil),
+    ]
+    for page in pages {
+        let rig = Rig()
+        #expect(page.url == "https://garden.example/board/overview")
+        #expect(page.text.isEmpty)
+        let (pipeline, store) = try pipeline([page], rig: rig, exclusions: blocked)
+        try pipeline.captureOnce()
+        let saved = try #require(try allMoments(store).first)
+        #expect(saved.text.isEmpty)
+        #expect(saved.url == page.url)
+        #expect(rig.pixels.requests.isEmpty)
+    }
+}
+
+@Test(arguments: ["Address and search bar", "Smart Search Field", "Search or enter address"])
+func browserDirectMatchingAddressKeepsDocumentEligibility(label: String) {
+    let address = "https://garden.example/board/overview"
+    let page = directAddressPage(address, label: label)
+    #expect(page.url == address)
+    #expect(page.text == address)
+    let rig = Rig(reply: "Visible board")
+    #expect(rig.ocr.text(for: page) == nil)
+    rig.pixels.show(shade(0.7), at: 101)
+    rig.clock.set(102)
+    #expect(rig.ocr.text(for: page) == "Visible board")
+}
+
+@Test func browserAddressLabelInsideDocumentPreservesFormText() {
+    let form = BrowserControlNode(
+        role: "AXTextField",
+        value: "Orchard form entry",
+        label: "Address and search bar"
+    )
+    let page = directAddressPage("garden.example/board/overview", content: [form])
+    #expect(page.url == "https://garden.example/board/overview")
+    #expect(page.text.contains("Orchard form entry"))
+    let rig = Rig()
+    #expect(rig.ocr.text(for: page) == nil)
+    #expect(rig.pixels.requests.isEmpty)
+}
+
+@Test func browserMissingDirectAddressEvidenceLeavesURLUnavailable() throws {
+    let pages = [
+        BrowserControlNode(role: "AXTextField", label: "Address and search bar"),
+        BrowserControlNode(role: "AXTextField", value: "https://bank.example/account"),
+    ].map { field in
+        browserDocument([]) { root in
+            root.document = nil
+            root.children = [field]
+        }
+    }
+    let rig = Rig()
+    let (pipeline, store) = try pipeline(pages, rig: rig)
+    for page in pages {
+        #expect(page.url == nil)
+        #expect(page.text.isEmpty)
+        try pipeline.captureOnce()
+    }
+    #expect(try allMoments(store).isEmpty)
+    #expect(rig.pixels.requests.isEmpty)
 }

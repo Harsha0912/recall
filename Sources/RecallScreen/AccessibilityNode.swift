@@ -11,10 +11,20 @@ public protocol AccessibilityNode {
     var urlRead: AttributeRead { get }
     var documentRead: AttributeRead { get }
     var childrenRead: [Self]? { get }
+    func readInterfaceField() -> (label: String?, value: String?)
+    func readWebArea() -> (url: AttributeRead, children: [Self]?)
     func readRole() -> (role: String?, isSecure: Bool)
 }
 
 extension AccessibilityNode {
+    public func readInterfaceField() -> (label: String?, value: String?) {
+        (label, value)
+    }
+
+    public func readWebArea() -> (url: AttributeRead, children: [Self]?) {
+        (urlRead, childrenRead)
+    }
+
     public func readRole() -> (role: String?, isSecure: Bool) {
         let role = self.role
         let isSecure =

@@ -87,20 +87,33 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             detection.kind(processID: app.processIdentifier, bundleID: bundleID)
             == .browser
         snapshot.isBrowser = isBrowser
+        return readContent(in: window, snapshot: snapshot)
+    }
+
+    func readContent<Node: AccessibilityNode>(
+        in window: Node,
+        snapshot initial: ScreenSnapshot
+    ) -> ScreenSnapshot {
+        var snapshot = initial
+        let bundleID = snapshot.bundleID
+        let windowTitle = snapshot.windowTitle
+        if snapshot.isBrowser == true { snapshot.pixelText = .blocked }
         if exclusions.exclusionReason(bundleID: bundleID, windowTitle: windowTitle, url: nil)
             != nil
         {
             return snapshot
         }
-
-        if isBrowser {
-            snapshot.url = urlReader.url(in: window)
-            let reason = exclusions.exclusionReason(
+        var page: PageWalk?
+        if snapshot.isBrowser == true {
+            page = urlReader.walk(in: window)
+            snapshot.url = page?.page.address
+            if ScreenPrivacy.reason(
                 bundleID: bundleID,
                 windowTitle: windowTitle,
-                url: snapshot.url
-            )
-            if snapshot.url == nil || reason != nil {
+                url: snapshot.url,
+                exclusions: exclusions,
+                isBrowser: true
+            ) != nil {
                 return snapshot
             }
         }
@@ -110,7 +123,25 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             place: snapshot.window,
             url: snapshot.url
         )
-        snapshot.text = textReuse.text(in: reused) { walker.walkText(from: window) }
+        let text = textReuse.text(in: reused) {
+            guard let page, let address = snapshot.url else { return walker.walkText(from: window) }
+            let result = walker.browserText(from: window, address: address)
+            guard !page.readAddressField, !page.hitLimit, !page.uncertainAddress else {
+                return (result.walk.text, true)
+            }
+            if result.canReadEmptyDocument, BrowserURLReader.isBrowser(bundleID: bundleID),
+                let url = URL(string: address), url.host()?.isEmpty == false,
+                url.user == nil, url.password == nil,
+                let place = snapshot.window, place.processID > 0, !windowTitle.isEmpty,
+                place.title == windowTitle, !place.frame.isEmpty, !place.frame.isInfinite,
+                place.frame.origin.x.isFinite, place.frame.origin.y.isFinite,
+                place.frame.size.width.isFinite, place.frame.size.height.isFinite
+            {
+                snapshot.pixelText = .emptyDocument
+            }
+            return result.walk
+        }
+        snapshot.text = text
         return snapshot
     }
 

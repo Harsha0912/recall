@@ -59,6 +59,34 @@ struct AXElementNode: AccessibilityNode {
 
     var children: [AXElementNode] { nodes(kAXChildrenAttribute) }
 
+    func readInterfaceField() -> (label: String?, value: String?) {
+        var values: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(
+            element,
+            [kAXDescriptionAttribute, kAXValueAttribute] as CFArray,
+            AXCopyMultipleAttributeOptions(),
+            &values
+        )
+        guard result == .success, let items = values as? [AnyObject], items.count == 2 else {
+            return (nil, nil)
+        }
+        return (Self.attributeRead(items[0]).text, Self.attributeRead(items[1]).text)
+    }
+
+    func readWebArea() -> (url: AttributeRead, children: [Self]?) {
+        var values: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(
+            element,
+            [kAXURLAttribute, kAXChildrenAttribute] as CFArray,
+            AXCopyMultipleAttributeOptions(),
+            &values
+        )
+        guard result == .success, let items = values as? [AnyObject], items.count == 2,
+            let elements = items[1] as? [AXUIElement]
+        else { return (.failed, nil) }
+        return (Self.attributeRead(items[0]), elements.map(Self.bounded))
+    }
+
     var childrenRead: [AXElementNode]? {
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(
