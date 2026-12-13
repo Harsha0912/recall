@@ -2392,4 +2392,4 @@ A smaller budget made one old edge reachable: the timeline's `nextUntil` is roun
 
 ## 2026-12-13: The local server's off line names the menu item
 
-When the server was off, the menu showed "Local server: off. Turn it on in the Recall menu", which pointed at the menu it was already in. It now says "off. Choose Local server (search page) to turn it on", the exact title of the item that turns it on.
+When the server was off, the menu showed "Local server: off. Turn it on in the Recall menu", which pointed at the menu it was already in without naming the item. The same line also shows in `recall status`. It now says "off. Choose Local server (search page) in the Recall menu, or run `recall server on`", so it names the exact item and works in both places.
