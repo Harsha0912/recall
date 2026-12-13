@@ -59,11 +59,6 @@ final class FakeNode: AccessibilityNode {
         return storedValue
     }
 
-    var children: [FakeNode] {
-        childrenReads += 1
-        return childrenFail ? [] : storedChildren
-    }
-
     var childrenRead: [FakeNode]? {
         childrenReads += 1
         return childrenFail ? nil : storedChildren

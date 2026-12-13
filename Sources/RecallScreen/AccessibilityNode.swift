@@ -7,7 +7,6 @@ public protocol AccessibilityNode {
     var url: String? { get }
     var document: String? { get }
     var placeholder: String? { get }
-    var children: [Self] { get }
     var urlRead: AttributeRead { get }
     var documentRead: AttributeRead { get }
     var childrenRead: [Self]? { get }

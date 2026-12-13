@@ -55,11 +55,6 @@ struct FakeNode: AccessibilityNode {
         counter.reads += 1
         return nil
     }
-    var children: [FakeNode] {
-        counter.reads += 1
-        counter.lists += 1
-        return kids
-    }
     var urlRead: AttributeRead {
         counter.reads += 1
         return address.map { AttributeRead.value($0) } ?? .missing

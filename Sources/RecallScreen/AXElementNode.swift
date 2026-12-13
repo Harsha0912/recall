@@ -83,8 +83,6 @@ struct AXElementNode: AccessibilityNode {
         return AttributeRead(error: error)
     }
 
-    var children: [AXElementNode] { nodes(kAXChildrenAttribute) }
-
     func readInterfaceField() -> (label: String?, value: String?) {
         var values: CFArray?
         let result = AXUIElementCopyMultipleAttributeValues(
