@@ -57,13 +57,11 @@ extension RecallQueries {
         try parameters.requireOnly(["since", "until", "limit", "cwd"])
         let range = try parameters.timeRange(defaultSpan: 7_200)
         let limit = try parameters.limit(default: 20, max: 100)
-        let folder = try parameters.string("cwd", maxLength: 1_000)
-            .map { URL(fileURLWithPath: $0).lastPathComponent }
         let windows = try database.moments.windowVisits(
             from: range.since,
             to: range.until,
             limit: limit,
-            mentioning: folder.flatMap { ["/", ".", ".."].contains($0) ? nil : $0 }
+            mentioning: try parameters.folderName("cwd")
         )
         return ActivityList(windows: windows)
     }
