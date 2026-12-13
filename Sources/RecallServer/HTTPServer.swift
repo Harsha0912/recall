@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RecallKit
 import RecallStorage
@@ -18,23 +19,34 @@ public final class HTTPServer: Sendable {
 
     public func start(port: UInt16) async throws -> UInt16 {
         _ = try token.loadOrCreate()
+        let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let boundPort = boundPort
         let readToken: @Sendable () -> String? = { [token] in try? token.read() }
+        let readOnlyToken: @Sendable () -> String? = {
+            readToken().map { HTTPServer.pageToken(for: $0, secret: secret) }
+        }
         let router = Router(
             queries: queries,
             mcp: MCPServer(queries: queries),
             requestGuard: RequestGuard(
                 port: { boundPort.value },
                 allowedOrigins: allowedOrigins,
-                token: readToken
+                token: readToken,
+                readOnlyToken: readOnlyToken
             ),
-            searchPage: SearchPageRoutes(tickets: tickets, token: readToken)
+            searchPage: SearchPageRoutes(tickets: tickets, readOnlyToken: readOnlyToken)
         )
         let http = HTTPListener { request in await router.respond(to: request) }
         let actual = try await http.start(port: port)
         boundPort.value = actual
         listener.set(http)
         return actual
+    }
+
+    static func pageToken(for serverToken: String, secret: Data) -> String {
+        let key = SymmetricKey(data: secret)
+        let code = HMAC<SHA256>.authenticationCode(for: Data(serverToken.utf8), using: key)
+        return code.map { String(format: "%02x", $0) }.joined()
     }
 
     public func stop() {

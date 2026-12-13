@@ -32,7 +32,7 @@ import Testing
     #expect(!tickets.redeem(first, now: start.addingTimeInterval(30)))
 }
 
-@Test func theFullTradeGivesThePageTheToken() async throws {
+@Test func theFullTradeGivesThePageAReadOnlyToken() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
@@ -57,9 +57,122 @@ import Testing
 
     #expect(session.status == 200)
     let json = try JSONSerialization.jsonObject(with: session.body) as? [String: Any]
-    #expect(json?["token"] as? String == test.token)
+    let pageToken = try #require(json?["token"] as? String)
+    #expect(pageToken.count == 64)
+    #expect(pageToken != test.token)
     #expect(again.status == 403)
     #expect(!String(decoding: again.body, as: UTF8.self).contains(test.token))
+}
+
+@Test func thePageTokenReadsButCannotChangeAnything() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let pageToken = try await tradeTicket(test)
+
+    let (appsStatus, _) = try await test.send("/v1/apps", token: pageToken)
+    let (recordingStatus, _) = try await test.send("/v1/recording", token: pageToken)
+    let (controlStatus, controlJSON) = try await test.send(
+        "/v1/control",
+        method: "POST",
+        token: pageToken,
+        body: Data(#"{"paused": true}"#.utf8)
+    )
+    let (ticketStatus, ticketJSON) = try await test.send(
+        "/v1/ui/ticket",
+        method: "POST",
+        token: pageToken
+    )
+
+    #expect(appsStatus == 200)
+    #expect(recordingStatus == 200)
+    #expect(controlStatus == 403)
+    #expect(errorCode(controlJSON) == "read_only_token")
+    #expect(ticketStatus == 403)
+    #expect(errorCode(ticketJSON) == "read_only_token")
+    #expect(try test.queries.recordingControl.read().paused == false)
+}
+
+@Test func theServerTokenStillControlsAfterAPageOpens() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    _ = try await tradeTicket(test)
+
+    let (status, json) = try await test.send(
+        "/v1/control",
+        method: "POST",
+        token: test.token,
+        body: Data(#"{"paused": true}"#.utf8)
+    )
+
+    #expect(status == 200)
+    #expect(json?["paused"] as? Bool == true)
+    #expect(try test.queries.recordingControl.read().paused)
+}
+
+@Test func rotatingTheServerTokenLocksOutAnOpenPage() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let pageToken = try await tradeTicket(test)
+
+    try ServerToken(dataDirectory: test.folder).rotate()
+    let (oldStatus, oldJSON) = try await test.send("/v1/apps", token: pageToken)
+    let newPageToken = try await tradeTicket(test)
+    let (newStatus, _) = try await test.send("/v1/apps", token: newPageToken)
+
+    #expect(oldStatus == 401)
+    #expect(errorCode(oldJSON) == "unauthorized")
+    #expect(newPageToken != pageToken)
+    #expect(newStatus == 200)
+}
+
+@Test func aWrongTokenIsUnauthorizedNotReadOnly() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    _ = try await tradeTicket(test)
+    let wrong = String(repeating: "0", count: 64)
+
+    let (getStatus, getJSON) = try await test.send("/v1/apps", token: wrong)
+    let (postStatus, postJSON) = try await test.send(
+        "/v1/control",
+        method: "POST",
+        token: wrong,
+        body: Data(#"{"paused": true}"#.utf8)
+    )
+
+    #expect(getStatus == 401)
+    #expect(errorCode(getJSON) == "unauthorized")
+    #expect(postStatus == 401)
+    #expect(errorCode(postJSON) == "unauthorized")
+}
+
+@Test func thePageTokenCannotUseMCP() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let pageToken = try await tradeTicket(test)
+    let message = Data(#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#.utf8)
+
+    let (status, json) = try await test.send(
+        "/mcp",
+        method: "POST",
+        token: pageToken,
+        body: message
+    )
+
+    #expect(status == 403)
+    #expect(errorCode(json) == "read_only_token")
+}
+
+private func errorCode(_ json: [String: Any]?) -> String? {
+    (json?["error"] as? [String: Any])?["code"] as? String
+}
+
+private func tradeTicket(_ test: TestServer) async throws -> String {
+    let fragment = try #require(try test.server.searchPageURL()?.fragment)
+    let ticket = String(fragment.dropFirst("ticket=".count))
+    let body = try JSONSerialization.data(withJSONObject: ["ticket": ticket])
+    let (status, json) = try await test.send("/v1/ui/session", method: "POST", body: body)
+    #expect(status == 200)
+    return try #require(json?["token"] as? String)
 }
 
 @Test func aTicketNeedsTheToken() async throws {
