@@ -53,6 +53,9 @@ extension AppDelegate {
         } catch {
             logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
         }
+        if context == nil {
+            statusWriter.refreshStartupIfDue(controller.state)
+        }
         runRetentionIfDue()
         backUpToGoogleDriveIfDue()
         scrubFreePagesIfDue()

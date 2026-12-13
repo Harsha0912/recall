@@ -1,0 +1,99 @@
+import Foundation
+import OSLog
+import RecallKit
+import Testing
+
+@testable import RecallApp
+
+@MainActor
+@Test func startupHeartbeatRefreshesPausedPermissionsOnlyWhenDue() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    var reads = 0
+    let writer = AppStatusWriter(
+        dataDirectory: folder,
+        logger: Logger(),
+        readPermissions: {
+            reads += 1
+            let grant: PermissionState = reads == 1 ? .denied : .granted
+            return PermissionReport(accessibility: grant, screenRecording: grant, microphone: grant)
+        },
+        readLoginItem: { .disabled }
+    )
+    var state = MenuState()
+    state.control.paused = true
+    state.control.pausedUntil = start.addingTimeInterval(900)
+    state.recordsPrivateWindows = false
+    writer.write(state, now: start)
+    let initial = try #require(try AppStatusFile.read(in: folder))
+    #expect(initial.state == .paused)
+    #expect(initial.message == "Setup pending")
+    #expect(!initial.accessibilityTrusted)
+    #expect(initial.lastCaptureAt == nil)
+
+    for beat in 1...5 {
+        let due = start.addingTimeInterval(Double(beat) * AppStatus.heartbeat)
+        writer.refreshStartupIfDue(state, now: due.addingTimeInterval(-1))
+        #expect(reads == beat)
+        writer.refreshStartupIfDue(state, now: due)
+        #expect(reads == beat + 1)
+        var expected = initial
+        expected.writtenAt = due
+        expected.accessibilityTrusted = true
+        expected.screenRecording = .granted
+        expected.microphone = .granted
+        #expect(try AppStatusFile.read(in: folder) == expected)
+    }
+}
+
+@MainActor
+@Test func startupHeartbeatStopsOnFailureOrOpenAndCannotHideStalledCapture() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let later = start.addingTimeInterval(5 * AppStatus.heartbeat)
+    var reads = 0
+    let writer = AppStatusWriter(
+        dataDirectory: folder,
+        logger: Logger(),
+        readPermissions: {
+            reads += 1
+            return PermissionReport(
+                accessibility: .granted,
+                screenRecording: .granted,
+                microphone: .granted
+            )
+        },
+        readLoginItem: { .disabled }
+    )
+    var state = MenuState()
+    state.openFailure = "Open failed"
+    writer.write(state, now: start)
+    writer.refreshStartupIfDue(state, now: later)
+    #expect(reads == 1)
+    #expect(try AppStatusFile.read(in: folder)?.message == "Open failed")
+
+    state.openFailure = nil
+    writer.refreshStartupIfDue(state, now: later)
+    #expect(reads == 2)
+    #expect(try AppStatusFile.read(in: folder)?.state == .starting)
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    writer.write(state, now: later)
+    let stale = later.addingTimeInterval(5 * AppStatus.heartbeat)
+    writer.refreshStartupIfDue(state, now: stale)
+    #expect(reads == 3)
+    #expect(try AppStatusFile.read(in: folder)?.message == nil)
+
+    state.control.paused = false
+    state.lastTick = .recording
+    writer.captured(at: later)
+    writer.write(state, now: later)
+    writer.refreshStartupIfDue(state, now: stale)
+    #expect(reads == 4)
+    let status = try #require(try AppStatusFile.read(in: folder))
+    #expect(status.state == .recording)
+    #expect(status.lastCaptureAt == later)
+    #expect(status.isStale(now: stale, isRunning: { _ in true }))
+}
