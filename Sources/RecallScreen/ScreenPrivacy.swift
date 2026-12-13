@@ -160,10 +160,8 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             processID: processID,
             bundleID: bundleID,
             name: running.localizedName,
-            isBrowser: BrowserDetection.shared.isBrowser(
-                bundleID: bundleID,
-                bundleURL: running.bundleURL
-            )
+            isBrowser: BrowserDetection.shared.kind(processID: processID, bundleID: bundleID)
+                == .browser
         )
     }
 
