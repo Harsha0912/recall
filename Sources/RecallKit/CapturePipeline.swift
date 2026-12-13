@@ -103,7 +103,7 @@ public final class CapturePipeline {
         changeDetector.markSaved(snapshot)
         lastSaved = (moment, snapshot)
         let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
-        lastSecrets = (Self.window(of: snapshot), found + carried)
+        lastSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
     }
 
     private func carriedSecrets(in snapshot: ScreenSnapshot) -> [Redactor.Secret] {
