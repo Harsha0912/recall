@@ -2504,3 +2504,9 @@ Costs:
 ## 2026-12-13: The key lock wait gives up after 30 seconds
 
 `ProcessLock.held` used to wait on `flock(LOCK_EX)` with no limit. `RecallDatabase` and `EncryptedFileStore` read the Keychain while they hold `ProcessLock.keyCreation`, so a Keychain read stuck on a password prompt nobody answers made every other Recall program opening a new data folder wait with it, silently. The wait is now a `LOCK_NB` loop that tries every 50 ms until a deadline, 30 seconds by default, and then throws `StorageError.lockWaitTimedOut`, whose message names the lock file and points at a Keychain prompt. The schema lock passes no limit (`.infinity`), because it is held for a whole database upgrade, which can take minutes on a large history, and its waiters already report the upgrade's progress. The cost: a waiter notices a freed lock up to 50 ms later than before, and a key creation that truly takes over 30 seconds, such as a prompt the user answers slowly, fails in the other program instead of finishing there.
+
+## 2026-12-13: Comment check parsing rules for YAML quotes, shell arithmetic and block scalars
+
+- In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
+- In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
+- A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
