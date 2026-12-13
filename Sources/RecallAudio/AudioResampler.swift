@@ -24,12 +24,16 @@ final class AudioResampler: @unchecked Sendable {
     }
 
     func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
+        convertedSamples(buffer) ?? []
+    }
+
+    func convertedSamples(_ buffer: AVAudioPCMBuffer) -> [Float]? {
         let ratio = outputFormat.sampleRate / inputFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
         guard buffer.frameLength > 0,
             let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity)
         else {
-            return []
+            return nil
         }
         let feeder = OneBufferFeeder(buffer)
         var error: NSError?
@@ -37,7 +41,7 @@ final class AudioResampler: @unchecked Sendable {
             feeder.next(inputStatus)
         }
         guard status != .error, let channel = output.floatChannelData?[0] else {
-            return []
+            return nil
         }
         return Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
     }

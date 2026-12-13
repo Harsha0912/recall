@@ -8,6 +8,20 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
     private var callbacks = AudioStreamCallbacks<SCStream>()
     private var listings = AudioSourceListings<SCShareableContent>()
 
+    private let reportsDelivery: Bool
+    private var tally: AudioDelivery?
+
+    init(reportsDelivery: Bool = false) {
+        self.reportsDelivery = reportsDelivery
+        if reportsDelivery { tally = AudioDelivery() }
+        super.init()
+    }
+
+    var delivery: AudioDelivery? {
+        guard reportsDelivery else { return nil }
+        return lock.withLock { tally }
+    }
+
     func permission() -> AudioPermission {
         CGPreflightScreenCaptureAccess() ? .granted : .missing("Screen Recording")
     }
@@ -43,6 +57,7 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
         try lock.withLock {
             try listings.check(session: session)
             callbacks = AudioStreamCallbacks(stream: stream, onSamples: onSamples, onStop: onStop)
+            tally?.begin(session: session, at: .now)
         }
         try await stream.startCapture()
         guard lock.withLock({ callbacks.stream === stream }) else {
@@ -167,14 +182,29 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
         didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
         of type: SCStreamOutputType
     ) {
-        guard type == .audio, let buffer = sampleBuffer.pcmBuffer() else { return }
+        guard type == .audio else { return }
+        let arrival: ContinuousClock.Instant? = reportsDelivery ? .now : nil
+        var input: Double?
+        var output: Int?
+        defer {
+            if let arrival {
+                let pts = sampleBuffer.presentationTimeStamp.seconds
+                lock.withLock {
+                    guard callbacks.stream === stream else { return }
+                    tally?.record(at: arrival, pts: pts, input: input, output: output)
+                }
+            }
+        }
+        guard let buffer = sampleBuffer.pcmBuffer() else { return }
+        let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+        input = duration
         guard
             let (resampler, onSamples) = lock.withLock({
                 callbacks.output(for: stream, format: buffer.format)
             })
         else { return }
-        let duration = Double(buffer.frameLength) / buffer.format.sampleRate
-        let samples = resampler.convert(buffer)
+        guard let samples = resampler.convertedSamples(buffer) else { return }
+        output = samples.count
         if !samples.isEmpty {
             onSamples(
                 AudioSamples(

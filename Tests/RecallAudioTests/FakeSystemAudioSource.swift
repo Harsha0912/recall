@@ -134,6 +134,7 @@ final class TestTimer: @unchecked Sendable {
 
 final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     private let lock = NSLock()
+    let delivery: AudioDelivery?
     private var apps: [ListedApp]
     private var filter: SystemAudioFilter?
     private var onSamples: (@Sendable (AudioSamples) -> Void)?
@@ -150,9 +151,11 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
 
     init(
         apps: [ListedApp],
+        delivery: AudioDelivery? = nil,
         heard: @escaping @Sendable (Date) -> ContinuousClock.Instant = heardMatchingWallClock
     ) {
         self.apps = apps
+        self.delivery = delivery
         self.instant = heard
     }
 

@@ -38,6 +38,7 @@ public actor AudioRecorder: CaptureSource {
                 .mic: MicrophoneInput(),
                 .system: SystemAudioInput(
                     silencedApps: silenced,
+                    source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
                     windowEvents: windowEvents,
                     outputWatch: CoreAudioOutputWatch()
                 ),

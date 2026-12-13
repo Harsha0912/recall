@@ -25,6 +25,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var lastAudibleFilter = SystemAudioFilter.hearingNothing
     var filterTask: Task<Void, Never>?
     var sourceStarted = false
+    private var requestedAt: ContinuousClock.Instant?
     var held = HeldSystemAudio()
     var session = 0
     var surveying = false
@@ -86,7 +87,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                     "Recent window privacy check. Some system audio may still be omitted."
                 )
             }
-            return details + ["system audio hold: " + hold] + (surveys ?? [])
+            details += ["system audio hold: " + hold] + (surveys ?? [])
+            if let requestedAt, let delivery = source.delivery, delivery.session == session {
+                details.append(delivery.line(requestedAt: requestedAt, now: now()))
+            }
+            return details
         }
     }
 
@@ -102,6 +107,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
+        let requested = source.delivery.map { _ in now() }
         let current = await resetSession()
         guard lock.withLock({ session == current }) else { throw CancellationError() }
         startWatchingOutput(session: current)
@@ -123,6 +129,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             silencedForPlayback = note.forPlayback
             silencedBy = note.forPlayback ? .surveyLoud : .silenced
             ledger.restart()
+            requestedAt = requested
             self.onSamples = onSamples
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
