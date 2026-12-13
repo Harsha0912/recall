@@ -4,7 +4,6 @@ import RecallStorage
 
 extension RecallQueries {
     static let errorLimit = 5
-    static let errorLineLength = 120
 
     public func recentErrors(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly(["since", "until", "limit"])
@@ -26,7 +25,7 @@ extension RecallQueries {
             let errors = ErrorLineDetector.errors(in: moment.text, title: moment.windowTitle)
             for error in errors {
                 guard lines.count < limit, seen.insert(error).inserted else { continue }
-                let shown = DayRecap.oneLine(String(error.prefix(errorLineLength)))
+                let shown = DayRecap.oneLine(error)
                 lines.append(
                     "\(clock.string(from: moment.timestamp)) \(DayRecap.oneLine(moment.appName)): "
                         + shown
