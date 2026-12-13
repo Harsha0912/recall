@@ -94,3 +94,24 @@ private func bytes(_ entries: [RecordEntry]) throws -> Int {
     #expect(try bytes(page.entries) <= RecordEntry.pageByteBudget)
     #expect(page.hasMore)
 }
+
+@Test func aTranscriptPageCutByTheLimitLeavesAWholeSecondForTheNextPage() throws {
+    let lines = [99.5, 100.1, 100.4, 100.9].map { seconds in
+        RecordEntry(
+            transcript: TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: seconds),
+                endedAt: Date(timeIntervalSince1970: seconds + 0.2),
+                speaker: "me",
+                text: "ok"
+            )
+        )
+    }
+    let page = RecordPage(sorted: lines, limit: 3)
+    let nextSince = try #require(page.nextSince)
+    let nextSecond = nextSince.timeIntervalSince1970.rounded(.down)
+
+    #expect(page.entries.count == 1)
+    #expect(page.hasMore)
+    #expect(page.entries.allSatisfy { $0.startedAt.timeIntervalSince1970 < nextSecond })
+}
