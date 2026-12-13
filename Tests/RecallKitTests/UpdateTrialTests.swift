@@ -5,6 +5,24 @@ import Testing
 
 @testable import RecallKit
 
+private struct TrialEvidence: Encodable {
+    let trigger: String
+    let installedVersion: String
+    let installedRevision: String
+    let candidateVersion: String
+    let candidateRevision: String
+    let previousStart: Date
+    let protectedAt: Date
+    let eligibleAt: Date
+    let lastCapture: Date
+    let gapSeconds: TimeInterval
+    let nextStart: Date
+    let nextVersion: String
+    let nextRevision: String
+    let searchPassed: Bool
+    let rolledBack: Bool
+}
+
 @Test(arguments: [true, false], [true, false])
 func updateTrialReopensAfterEachAction(manual: Bool, searchPassed: Bool) throws {
     typealias Tx = UpdateTransaction
@@ -111,9 +129,13 @@ func updateTrialReopensAfterEachAction(manual: Bool, searchPassed: Bool) throws 
             )
         }
 
+        let trigger: UpdateCheck.Trigger = manual ? .manual : .daily(lastCheck: start)
+        let protectedAt = now.addingTimeInterval(-1)
+        try #require(check.decision(at: protectedAt, trigger: trigger) == .baseline)
+        try #require(check.decision(at: now, trigger: trigger) == .eligible)
         _ = try journal.begin(
             check: check,
-            trigger: manual ? .manual : .daily(lastCheck: start),
+            trigger: trigger,
             segment: previous,
             observation: observe(0, launch: UUID())
         )
@@ -147,5 +169,30 @@ func updateTrialReopensAfterEachAction(manual: Bool, searchPassed: Bool) throws 
         )
         #expect(try verifier.inspect(bundle: installed.root) == expected.next.build)
         #expect(try Data(contentsOf: sentinel) == history)
+
+        if ProcessInfo.processInfo.environment["RECALL_UPDATE_TRIAL"] == "generated-v1" {
+            let change = try #require(saved.completed.first)
+            let row = TrialEvidence(
+                trigger: manual ? "manual" : "daily",
+                installedVersion: change.previous.build.version,
+                installedRevision: change.previous.build.revision,
+                candidateVersion: change.candidate.version,
+                candidateRevision: change.candidate.revision,
+                previousStart: change.previous.start,
+                protectedAt: protectedAt,
+                eligibleAt: now,
+                lastCapture: change.lastCapture,
+                gapSeconds: change.captureGap,
+                nextStart: change.next.start,
+                nextVersion: change.next.build.version,
+                nextRevision: change.next.build.revision,
+                searchPassed: searchPassed,
+                rolledBack: saved.transaction.step == .rolledBack(change)
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(row)
+            print("UPDATE_TRIAL_V1 " + String(decoding: data, as: UTF8.self))
+        }
     }
 }

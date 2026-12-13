@@ -84,6 +84,21 @@ identities, their distinct resource payloads and an unchanged history marker.
 Synthetic capture times define the expected gap for each outcome. The trial
 simulates signatures, launches and health checks. It never runs an app.
 
+### Run the offline trial
+
+From a macOS checkout with dependencies cached, run
+`python3 -I -B scripts/verify-update-trial.py`. Swift builds the current
+checkout with dependency updates and automatic resolution disabled, then
+runs only the trial.
+The runner requests JSON with `RECALL_UPDATE_TRIAL=generated-v1` and exits
+nonzero if the test fails or the four scenarios do not agree with the fixtures.
+
+For each trigger, `protectedAt` falls one second before the first day ends.
+At `eligibleAt` the check allows the update. The gap runs from `lastCapture`
+to `nextStart` on a synthetic UTC clock. Expect four seconds for version 3
+and nine for rollback. Rollback starts a new segment on version 2 even though
+its revision matches the original.
+
 ## Proof still needed
 
 On a dedicated Mac, test both entry points with signed fixtures and disposable
