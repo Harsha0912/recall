@@ -64,6 +64,8 @@ public final class SignInReceiver: @unchecked Sendable {
         "<!doctype html><meta charset=\"utf-8\"><title>Recall</title>"
         + "<p>Recall got Google's answer. You can close this tab and go back to Recall.</p>"
 
+    static let limit = 16_384
+
     static func callback(in request: Data) -> URL? {
         let text = String(decoding: request, as: UTF8.self)
         guard text.contains("\r\n\r\n"),
@@ -79,14 +81,13 @@ public final class SignInReceiver: @unchecked Sendable {
         _ buffer: Data,
         into callbacks: OneShot<URL>
     ) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) {
-            data, _, isComplete, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: limit) { data, _, end, fail in
             let request = buffer + (data ?? Data())
             let headEnded = String(decoding: request, as: UTF8.self).contains("\r\n\r\n")
             if let url = callback(in: request) {
                 reply(connection, status: "200 OK", body: donePage)
                 callbacks.deliver(.success(url))
-            } else if headEnded || request.count > 16_384 || isComplete || error != nil {
+            } else if headEnded || request.count > limit || end || fail != nil {
                 reply(connection, status: "404 Not Found", body: "Not found.")
             } else {
                 read(connection, request, into: callbacks)
