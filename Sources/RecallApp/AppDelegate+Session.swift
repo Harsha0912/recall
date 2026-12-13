@@ -56,6 +56,29 @@ extension AppDelegate {
         runRetentionIfDue()
         finishPendingPurge()
         readTodayIfDue()
+        noteTimeAway()
+    }
+
+    static let awayAfter: TimeInterval = 300
+
+    private func noteTimeAway(now: Date = Date()) {
+        let idle = ScreenTextSource.secondsSinceLastInput()
+        let lastInput = now.addingTimeInterval(-idle)
+        if idle >= Self.awayAfter {
+            if awaySince == nil { awaySince = lastInput }
+            return
+        }
+        guard let since = awaySince else { return }
+        awaySince = nil
+        guard let moments = context?.database.moments else { return }
+        let logger = logger
+        Task.detached(priority: .utility) {
+            do {
+                try moments.recordAway(from: since, to: lastInput)
+            } catch {
+                logger.error("time away: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     private func readTodayIfDue(now: Date = Date()) {

@@ -48,6 +48,7 @@ enum Schema {
         embeddingQueue,
         sharedText,
         secureDelete,
+        "CREATE TABLE away (started_at REAL NOT NULL, ended_at REAL NOT NULL);",
     ]
 
     static var latestVersion: Int { migrations.count }
