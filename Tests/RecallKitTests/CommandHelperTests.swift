@@ -66,6 +66,19 @@ func sinceParserReadsDatesAsGregorianOnAnyCalendar(identifier: Calendar.Identifi
     #expect(SinceParser.date(from: "2026-02-31", calendar: calendar) == nil)
 }
 
+@Test func sinceParserReadsAClockTimeAsItsLatestOccurrence() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+    let now = Date(timeIntervalSince1970: 864_000 + 10 * 3_600)
+
+    #expect(SinceParser.date(from: "09:15", now: now, calendar: calendar) == now - 2_700)
+    #expect(SinceParser.date(from: "9:15", now: now, calendar: calendar) == now - 2_700)
+    #expect(SinceParser.date(from: "23:00", now: now, calendar: calendar) == now - 39_600)
+    #expect(SinceParser.date(from: "24:00", now: now, calendar: calendar) == nil)
+    #expect(SinceParser.date(from: "9:60", now: now, calendar: calendar) == nil)
+    #expect(SinceParser.date(from: "915", now: now, calendar: calendar) == nil)
+}
+
 @Test func sinceParserRejectsNonsense() {
     #expect(SinceParser.date(from: "soon") == nil)
     #expect(SinceParser.date(from: "5x") == nil)

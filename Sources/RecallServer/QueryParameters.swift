@@ -60,7 +60,8 @@ public struct QueryParameters: Sendable {
             return date
         }
         throw APIError.badRequest(
-            "Cannot read \(name)=\(text). Use 2026-11-28T14:30:00Z, 2026-11-28, today, or 2h."
+            "Cannot read \(name)=\(text). "
+                + "Use 2026-11-28T14:30:00Z, 2026-11-28, today, 2h, or 14:05."
         )
     }
 
