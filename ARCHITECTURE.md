@@ -119,7 +119,7 @@ Depends on nothing. The few types the digest worker and its client share: `Diges
 
 ### RecallLlama
 
-Depends on `llama`, the llama.cpp xcframework from a pinned GitHub release (a SwiftPM binary target). `LlamaGenerator` loads a GGUF model with every layer on the GPU, builds the Qwen chat prompt and samples an answer, optionally held to a GBNF grammar. Only `recall-digest-worker` imports it.
+Depends on `llama`, the llama.cpp xcframework from a pinned GitHub release (a SwiftPM binary target). `LlamaGenerator` loads a GGUF model and requests GPU offload, builds the Qwen chat prompt and samples an answer, optionally held to a GBNF grammar. Only `recall-digest-worker` imports it.
 
 ### RecallDigestWorker
 
@@ -132,7 +132,7 @@ Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio,
 - `CapturePipeline` runs the screen path above. `CapturePipeline.live(config:)` builds the real one: `AccessibilityReader`, the database in the data folder, and the key from the Keychain.
 - `CaptureContext.live(config:)` builds the context the app runs with. Code that only needs moments opens a `RecallDatabase` and uses its `moments`.
 - `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
-- `RecentDeleter` deletes the last N minutes, and the sealed digests and plain copies of the days they touch. `RetentionJob` deletes old audio and video.
+- `RecentDeleter` removes recent history and checks overlapping digests and verified exports. It reports unresolved copies. Automatic retention can expire source records while keeping summaries.
 - `DigestWriter`, `DigestJob`, `DigestSchedule` and `DigestSetup` write the nightly digest. "Nightly digest" below describes them.
 - `MediaArchiver` uploads to Google Drive the media files a retention run would delete. A file already on Drive counts only if Drive's size and MD5 match the file on the Mac. `offload` does a dry run, uploads what it lists, removes from the Mac only the files whose Drive copy is checked, and then runs retention with `keepsMedia`, which deletes no recording rows and no media, so offloaded recordings stay searchable. Files already gone from the Mac are skipped, and the storage budget plans only with files still on the Mac. The app calls it while Google Drive is on. `backUp` uploads every finished recording still on the Mac and keeps it there; a copy already on Drive is trusted by size here, because `offload` checks the MD5 again before anything leaves the Mac.
 - `MediaRestorer` brings one media file back from Google Drive when it is missing on the Mac, using the single copy on Drive with the same relative path.
@@ -391,34 +391,24 @@ Meaning search turns text into vectors, lists of numbers whose direction says wh
 
 ### Nightly digest
 
-The digest is a Markdown file per day, encrypted with the media key, written by a local model in its own process. docs/decisions/2026-12-12-nightly-digest-from-a-local-model.md says why it is built this way.
+Nightly digests are off by default and available on the heavy tier. `DigestWriter` assembles a daily Markdown recap locally. The [decision record](docs/decisions/2026-12-12-nightly-digest-from-a-local-model.md) explains the privacy and storage tradeoffs.
 
-```
-  app housekeeping, once a minute           recall digest --day D
-           |                                        |
-   DigestSetup + DigestPolicy  (tier, config, call mode, battery, upkeep)
-           |  run                                   |
-   DigestJob + DigestSchedule (due days)            |
-           |                                        |
-           v                                        v
-   DigestWriter: moments + transcripts of the day -> DigestInput -> DigestRequest
-           |
-           v  one JSON line                  recall-digest-worker (own process)
-   WorkerDigestGenerator  <-------------->   DigestWorkerLoop -> LlamaGenerator
-           |  one JSON line back                    (llama.cpp, Metal)
-           v
-   DigestParser -> DigestSections -> DigestMarkdown -> DigestFolder (digests/D.md.enc)
-```
+1. App housekeeping checks the schedule once a minute. The app and the manual `recall digest` command both use `DigestWriter`, which reads overlapping moments and transcripts and records the pending run and source coverage under the state lock.
+2. `DigestScreenActivity` builds screen highlights from counts, times and fixed app labels. Screen-only days skip inference. An open window does not prove a decision or a completed action.
+3. `DigestEvidence` numbers speech rows and can join a condition to a recent turn by the same speaker. If any conversation is eligible, `DigestRequest` sends the dated speech input to the local worker through `WorkerDigestGenerator`. The worker exchanges one JSON line each way and runs `LlamaGenerator` through `DigestWorkerLoop`.
+4. The model selects row IDs and classifies speech. `DigestParser` parses the reply and `DigestEvidence.recap` checks the selections against the supplied rows. Recall supplies speaker labels, times and short edited transcript excerpts. Limits on rows, text and context can exclude whole conversations. Conditions and follow-ups may be missed. When speech yields no summary, Recall points to the transcripts.
+5. `DigestMarkdown` renders the combined sections. `DigestWriter` adds a verification reminder and rechecks the pending run before publication.
 
 - `DigestSetup` holds the settings, the tier, the model and where the worker is, and `DigestPolicy.decide` turns those plus call mode, battery and upkeep into off, wait, download or run. `recall status` prints `DigestSetup.statusLine`.
 - `DigestModel.standard` is the pinned GGUF file. `ModelFolder.download(repository:revision:files:)` fetches it into a hidden folder, checks its SHA-256 and renames the folder into place, the same way as the embedding models. `ProgressFetch` reports how far the download is, which the app saves in `digest-status.json`.
-- `DigestSchedule.dueDays` lists the days before today with no file, at most 3, once the configured hour has passed. `DigestState` remembers attempts (at most 2 a day), days with nothing recorded, days the user deleted from, the last day written and the last failure.
+- After the configured hour, `DigestSchedule.dueDays` checks the previous three days for missing or early digests. `DigestState` tracks up to two scheduled attempts per day, skipped and deleted days, the last write and failures. Automatic completion requires proof that the original inputs and sealed digest still match.
 - `DigestJob.run` processes due days and waits for the worker to exit. The app checks the database file identity and current call mode at generation and publication. Each job has its own stop flag.
 - `WorkerDigestGenerator` starts the worker at background quality of service and turns a crash, an exit or a timeout (20 minutes) into a plain sentence. Once stopped it starts no worker again; the app makes a new one per job.
-- `DigestFolder` seals each digest with `EncryptedFileStore.sealed` (the media key, the media file format, in memory) and is the only reader (`read(day:)` decrypts), for `recall digest --show` and `get_digest`. With `digest.plainTextFolder` set it also writes a plain copy. It writes through a hidden `.partial` file and a rename, and removes leftover `.partial` files.
-- `DigestChat` splits the chat prompt into template and content pieces, so `LlamaGenerator` can tokenize window titles and transcripts without special tokens. The worker cuts whole lines off the day when the prompt does not fit its context.
+- `DigestFolder` seals Markdown in memory with the media key and publishes it under `digests/YYYY-MM-DD.md.enc`. An early replacement verifies the displaced file after atomic exchange and preserves uncertain copies for recovery. `recall digest --show`, MCP and REST can read the encrypted recap. A client using `get_digest` may forward it to a model provider.
+- `digest.plainTextFolder` opts into an unencrypted Markdown copy readable by other apps and sync services. Automatic source expiry preserves both summaries. Explicit deletion checks original coverage and export ownership. `digest-cleanup.json` tracks destination fingerprints and pending cleanup when a folder changes or becomes unavailable.
+- `DigestChat` separates template tokens from content. The worker may trim the 12,000-character speech input to fit its 8,192-token context and reports the cut to the caller.
 - Digest reads, publication and recent deletion share `digest-status.json.lock`. A separate owner-only `digest-deletions.json` records random IDs per deleted day. A writer checks the pending run, deletion ID, consent and stop state before publication. The app and CLI use `digest-worker.lock` to limit workers to one per data folder.
-- Every test uses `FakeDigestGenerator` or a shell script in place of the worker. No test downloads or runs the real model. `Tests/RecallDigestBench` is a program, not a test, for a real run on a made-up day in a throwaway folder; the README lists its numbers.
+- Synthetic tests use fake generators and worker substitutes. `Tests/RecallDigestBench` can exercise the real worker on made-up days in a throwaway folder.
 
 ### Menu bar controls
 
