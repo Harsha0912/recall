@@ -141,8 +141,6 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     private(set) var startCount = 0
     private var appliedFilters: [SystemAudioFilter] = []
     var filters: [SystemAudioFilter] { lock.withLock { appliedFilters } }
-    private var listingCount = 0
-    var listings: Int { lock.withLock { listingCount } }
     private var listingFails = false
     private let instant: @Sendable (Date) -> ContinuousClock.Instant
 
@@ -172,7 +170,6 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
 
     func listedApps() async throws -> [ListedApp] {
         try lock.withLock {
-            listingCount += 1
             if listingFails { throw CocoaError(.featureUnsupported) }
             return apps
         }

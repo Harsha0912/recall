@@ -28,7 +28,10 @@ private func context(server: ServerSettings) throws -> CaptureContext {
     try await server.start()
 
     #expect(await !server.isEnabled)
-    #expect(await server.statusLine().hasPrefix("off"))
+    let status = await server.statusLine()
+    #expect(status.hasPrefix("off"))
+    #expect(status.contains("recall server on"))
+    #expect(status.contains("Recall menu"))
     let tokenFile = ServerToken(dataDirectory: context.dataDirectory).fileURL
     #expect(!FileManager.default.fileExists(atPath: tokenFile.path))
 }
