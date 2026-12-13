@@ -83,3 +83,66 @@ private func screen(_ text: String) -> Moment {
 
     #expect(chrome == ["com.example.notes": ["File", "Edit"], "com.example.mail": ["Inbox"]])
 }
+
+@Test func chromeByAppTakesMomentsKeyedLikePendingRows() throws {
+    let fixture = try MeaningFixture()
+    var shown: [Moment] = []
+    for index in 0..<6 {
+        let text = "File\nEdit\nnote number \(index)"
+        shown.append(try fixture.addMoment(text, minutes: Double(index)))
+    }
+
+    let chrome = try EmbeddingIndexer.chromeByApp(for: shown, moments: fixture.database.moments)
+
+    #expect(chrome == ["com.example.notes": ["File", "Edit"]])
+}
+
+@Test func snippetFallsBackToTheFirstChunk() {
+    let chunks = ["Notes | Untitled\nfirst piece", "Notes | Untitled\nsecond piece"]
+
+    #expect(SearchService.snippet(chunks, 1) == "second piece")
+    #expect(SearchService.snippet(chunks, 5) == "first piece")
+    #expect(SearchService.snippet(chunks, -1) == "first piece")
+    #expect(SearchService.snippet([], 0) == "")
+}
+
+@Test func meaningSnippetsLeaveOutTheAppsChrome() async throws {
+    let fixture = try MeaningFixture()
+    for index in 0..<6 {
+        try fixture.addMoment("File\nEdit\nnote number \(index)", minutes: Double(index))
+    }
+    try await fixture.indexEverything()
+
+    let response = try await fixture.service().search(
+        SearchRequest(query: "note number 3", mode: .meaning)
+    )
+
+    #expect(!response.items.isEmpty)
+    #expect(response.items.allSatisfy { $0.snippet.hasPrefix("note number") })
+}
+
+@Test func indexerReusesAnAppsChromeForTenMinutes() async throws {
+    let fixture = try MeaningFixture()
+    for index in 0..<6 {
+        try fixture.addMoment("File\nEdit\nnote number \(index)", minutes: Double(index))
+    }
+    let indexer = fixture.indexer()
+    let model = fixture.engine.modelID
+    let pending = try fixture.database.embeddings.pendingMoments(
+        model: model,
+        settledBefore: .distantFuture,
+        limit: 20
+    )
+    let start = MeaningFixture.start
+
+    let first = try await indexer.cachedChrome(for: pending, now: start)
+    for index in 6..<30 {
+        try fixture.addMoment("View\nnote number \(index)", minutes: Double(index))
+    }
+    let cached = try await indexer.cachedChrome(for: pending, now: start.addingTimeInterval(599))
+    let fresh = try await indexer.cachedChrome(for: pending, now: start.addingTimeInterval(600))
+
+    #expect(first == ["com.example.notes": ["File", "Edit"]])
+    #expect(cached == first)
+    #expect(fresh == ["com.example.notes": ["View"]])
+}

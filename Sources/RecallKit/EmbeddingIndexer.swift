@@ -26,6 +26,7 @@ public actor EmbeddingIndexer: CaptureSource {
     private var faultWait: Duration
     private var watermark: PendingWatermark?
     private var countedAt: Date?
+    private var chromeCache: [String: ChromeEntry] = [:]
     private let sleep: @Sendable (Duration) async -> Void
     private let now: @Sendable () -> Date
 
@@ -179,7 +180,7 @@ public actor EmbeddingIndexer: CaptureSource {
             limit: batchSize,
             after: mark?.momentRowID ?? 0
         )
-        let chrome = try Self.chromeByApp(for: pending, moments: database.moments)
+        let chrome = try cachedChrome(for: pending, now: now)
         let moments = try await index(
             pending,
             engine: engine,
@@ -220,12 +221,41 @@ public actor EmbeddingIndexer: CaptureSource {
         moment.bundleID.isEmpty ? moment.appName : moment.bundleID
     }
 
+    static let chromeLifetime: TimeInterval = 600
+
+    func cachedChrome(for pending: [PendingMoment], now: Date) throws -> [String: Set<String>] {
+        var result: [String: Set<String>] = [:]
+        var stale: [Moment] = []
+        for row in pending {
+            let key = Self.appKey(row.moment)
+            if let entry = chromeCache[key],
+                (0..<Self.chromeLifetime).contains(now.timeIntervalSince(entry.at))
+            {
+                result[key] = entry.chrome
+            } else {
+                stale.append(row.moment)
+            }
+        }
+        for (key, lines) in try Self.chromeByApp(for: stale, moments: database.moments) {
+            chromeCache[key] = ChromeEntry(chrome: lines, at: now)
+            result[key] = lines
+        }
+        return result
+    }
+
     static func chromeByApp(
         for pending: [PendingMoment],
         moments: MomentStore
     ) throws -> [String: Set<String>] {
+        try chromeByApp(for: pending.map(\.moment), moments: moments)
+    }
+
+    static func chromeByApp(
+        for shown: [Moment],
+        moments: MomentStore
+    ) throws -> [String: Set<String>] {
         var chrome: [String: Set<String>] = [:]
-        for key in Set(pending.map { appKey($0.moment) }) where !key.isEmpty {
+        for key in Set(shown.map { appKey($0) }) where !key.isEmpty {
             let recent = try moments.recentMoments(
                 from: .distantPast,
                 to: .distantFuture,
@@ -383,6 +413,11 @@ public actor EmbeddingIndexer: CaptureSource {
         let indexed = counts.indexedMoments + counts.indexedTranscripts
         return "\(indexed) indexed, \(counts.pendingTotal) waiting, \(counts.failedTotal) failed"
     }
+}
+
+struct ChromeEntry {
+    var chrome: Set<String>
+    var at: Date
 }
 
 struct EmbedPlan {
