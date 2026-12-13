@@ -23,6 +23,25 @@ struct ScriptSandbox {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-script-tests-\(UUID().uuidString)")
         try makeFakeApp()
+        try addFakeTool("bash-env", "kill() { return 1; }\n")
+        try addFakeTool("pgrep", "#!/bin/sh\nexit 1\n")
+        for name in ["open", "osascript"] {
+            try addFakeTool(name, "#!/bin/sh\necho \(name) >> \"$FAKE_CALL_LOG\"\nexit 1\n")
+        }
+        try addFakeTool(
+            "codesign",
+            """
+            #!/bin/sh
+            if [ "$1" = "--verify" ]; then
+                [ "$2" = "--deep" ] && [ "$3" = "--strict" ] && [ -f "$4/signature" ] && [ ! -f "$4/invalid" ]
+            elif [ -f "$2/signature" ]; then
+                cat "$2/signature" >&2
+            else
+                echo "$2: code object is not signed at all" >&2
+                exit 1
+            fi
+            """
+        )
         try writeExecutable(
             fakeTools.appendingPathComponent("security"),
             "#!/bin/sh\necho \"security $*\" >> \"$FAKE_CALL_LOG\"\n"
@@ -43,6 +62,7 @@ struct ScriptSandbox {
     ) async throws -> (status: Int32, output: String) {
         var environment = [
             "HOME": home.path,
+            "BASH_ENV": fakeTools.appendingPathComponent("bash-env").path,
             "PATH": "\(fakeTools.path):/usr/bin:/bin:/usr/sbin:/sbin",
             "RECALL_DATA_DIR": dataDirectory ?? dataDir.path,
             "FAKE_CALL_LOG": callLog.path,
