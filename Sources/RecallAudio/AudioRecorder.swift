@@ -35,7 +35,7 @@ public actor AudioRecorder: CaptureSource {
             context: context,
             chunkHandler: chunkHandler,
             inputs: [
-                .mic: MicrophoneInput(),
+                .mic: MicrophoneInput(isAway: isAway),
                 .system: SystemAudioInput(
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),

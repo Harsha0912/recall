@@ -9,6 +9,7 @@ public struct AudioChunk: Equatable, Sendable {
     public var samples: [Float]
     public var sampleRate: Int
     public var audioSegmentID: Int64?
+    var startsNewStretch = false
 
     public init(
         stream: AudioStream,

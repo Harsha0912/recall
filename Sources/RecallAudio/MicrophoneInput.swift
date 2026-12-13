@@ -9,6 +9,12 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
     private var observer: NSObjectProtocol?
     private var batcher: AudioSampleBatcher?
 
+    private let isAway: @Sendable () -> Bool
+
+    init(isAway: @escaping @Sendable () -> Bool) {
+        self.isAway = isAway
+    }
+
     func permission() -> AudioPermission {
         AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
             ? .granted : .missing("Microphone")
@@ -41,7 +47,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 }
             }
             let resampler = try AudioResampler(from: format)
-            let batcher = AudioSampleBatcher(deliver: onSamples)
+            let batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
             let firstBuffer = OSAllocatedUnfairLock(initialState: true)
             input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
                 let duration = Double(buffer.frameLength) / format.sampleRate

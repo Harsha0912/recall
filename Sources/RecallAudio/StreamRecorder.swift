@@ -31,12 +31,13 @@ actor StreamRecorder {
     private var running = false
     private var stopDuringStart: String?
     private var discardOnStop = false
+    private var startsNewStretch = false
     private var busy = false
     private var session = 0
     private var runningSince: ContinuousClock.Instant?
     private var discardedUntil: ContinuousClock.Instant?
     private var failuresInARow = 0
-    private var samplesIn: AsyncStream<AudioSamples>.Continuation?
+    private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
 
@@ -140,14 +141,42 @@ actor StreamRecorder {
         session += 1
         stopDuringStart = nil
         let current = session
-        let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
+        let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
         let previews = self.previews
         let isAway = self.isAway
         do {
             try await input.start(
-                onSamples: { piece in
-                    guard !isAway(), !previews.excludes(piece) else { return }
-                    continuation.yield(piece)
+                onSamples: { batch in
+                    guard !isAway() else {
+                        continuation.yield(nil)
+                        return
+                    }
+                    if batch.startsAfterGap { continuation.yield(nil) }
+                    guard let excluded = previews.excludedParts(of: batch) else {
+                        continuation.yield(batch)
+                        return
+                    }
+                    if excluded.count == batch.partCount {
+                        continuation.yield(nil)
+                        return
+                    }
+                    var inGap = false
+                    for index in 0..<batch.partCount {
+                        let part = batch.part(index)
+                        if excluded.contains(index) {
+                            if !inGap { continuation.yield(nil) }
+                            inGap = true
+                        } else {
+                            inGap = false
+                            continuation.yield(
+                                AudioSamples(
+                                    samples: Array(batch.samples[part.range]),
+                                    startedAt: part.startedAt,
+                                    heardAt: part.heardAt
+                                )
+                            )
+                        }
+                    }
                 },
                 onStop: { [weak self] reason in
                     Task { await self?.inputStopped(reason, session: current) }
@@ -226,21 +255,42 @@ actor StreamRecorder {
         }
     }
 
-    private func drain(_ pieces: AsyncStream<AudioSamples>, session drained: Int) async {
-        for await piece in pieces {
-            guard drained == session else { return }
-            guard discardedUntil.map({ piece.heardAt >= $0 }) ?? true else { continue }
-            guard !discardOnStop else {
-                chunker.discard()
+    private func drain(_ pieces: AsyncStream<AudioSamples?>, session drained: Int) async {
+        var interrupted = false
+        for await batch in pieces {
+            guard let batch else {
+                interrupted = true
                 continue
             }
-            if failuresInARow > 0, let runningSince, now() - runningSince > .seconds(30) {
-                failuresInARow = 0
-            }
-            if reportsStreamCounts { processedSamples += piece.samples.count }
-            for chunk in chunker.append(piece.samples, startingAt: piece.startedAt) {
-                guard drained == session, !discardOnStop else { break }
-                await save(chunk)
+            for index in 0..<batch.partCount {
+                guard drained == session else { return }
+                let piece = batch.part(index)
+                guard discardedUntil.map({ piece.heardAt >= $0 }) ?? true else { continue }
+                guard !discardOnStop else {
+                    chunker.discard()
+                    continue
+                }
+                if failuresInARow > 0, let runningSince, now() - runningSince > .seconds(30) {
+                    failuresInARow = 0
+                }
+                if interrupted {
+                    interrupted = false
+                    if let chunk = chunker.finish() {
+                        await save(chunk)
+                        guard drained == session, !discardOnStop,
+                            discardedUntil.map({ piece.heardAt >= $0 }) ?? true
+                        else { continue }
+                    }
+                    startsNewStretch = true
+                }
+                if reportsStreamCounts { processedSamples += piece.range.count }
+                for chunk in chunker.appendSlice(
+                    batch.samples[piece.range],
+                    startingAt: piece.startedAt
+                ) {
+                    guard drained == session, !discardOnStop else { break }
+                    await save(chunk)
+                }
             }
         }
     }
@@ -276,7 +326,8 @@ actor StreamRecorder {
             lastSaveError = nil
             var saved = chunk
             saved.audioSegmentID = segment.id
-            queue?.send(saved)
+            saved.startsNewStretch = startsNewStretch
+            if queue?.send(saved) == true { startsNewStretch = false }
         } catch {
             chunker.gates?.saveFailures += 1
             lastSaveError = "\(error)"
