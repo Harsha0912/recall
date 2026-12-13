@@ -46,7 +46,10 @@ extension RecallQueries {
                 searches.append(search)
             }
         }
-        searches.sort { $0.searchedAt > $1.searchedAt }
+        searches.sort { first, second in
+            first.searchedAt != second.searchedAt
+                ? first.searchedAt > second.searchedAt : first.query < second.query
+        }
         return Array(searches.prefix(limit))
     }
 
