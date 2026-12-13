@@ -5,6 +5,11 @@ import RecallStorage
 package enum UpdateProbeFixture {
     package enum Failure: Error { case unsafePath }
 
+    package static func timestamp(base: Int) -> Date {
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+        return Date(timeIntervalSince1970: Double(base) + elapsed)
+    }
+
     package static func root(id: UUID) throws -> URL {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         let count = confstr(Int32(_CS_DARWIN_USER_TEMP_DIR), &buffer, Int(PATH_MAX))
