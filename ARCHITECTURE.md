@@ -192,7 +192,7 @@ SwiftPM also builds two resource bundles, one for swift-crypto and one for swift
 
 ## How the recorders run together
 
-The menu bar app runs four recorders and two helpers. Each one is a `CaptureSource` in the `LiveSources` list, and all of them follow the same switches in `control.json`.
+The menu bar app runs three recorders, two helpers and a transcription status line. Each one is in the `LiveSources` list; the recorders and helpers are `CaptureSource`s and follow the same switches in `control.json`, and the status line is only a `StatusSource`.
 
 ```
  control.json  <-- recall pause / resume / call-mode / delete, the menu, POST /v1/control
