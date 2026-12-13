@@ -1,6 +1,7 @@
 import CoreML
 import Embeddings
 import Foundation
+import Tokenizers
 
 @available(macOS 15.0, *)
 public actor HuggingFaceEmbeddingEngine: EmbeddingEngine {
@@ -39,12 +40,20 @@ public actor HuggingFaceEmbeddingEngine: EmbeddingEngine {
     private func embedOneAtATime(_ texts: [String], as purpose: EmbeddingPurpose) async throws
         -> [[Float]]
     {
-        let network = try await loadedModel()
+        var network = try await loadedModel()
         var vectors: [[Float]] = []
         for text in texts {
             let input = purpose == .query ? model.queryPrefix + text : text
-            let tensor = try network.encode(input)
-            let numbers = await tensor.cast(to: Float.self).shapedArray(of: Float.self).scalars
+            let numbers: [Float]
+            do {
+                numbers = try await network.encode(input)
+            } catch {
+                guard case .compiledBGE = network else { throw error }
+                let bundle = try await Bert.loadModelBundle(from: folder.url(for: model))
+                network = .bert(bundle, maxTokens: 512)
+                loaded = network
+                numbers = try await network.encode(input)
+            }
             vectors.append(VectorMath.normalized(numbers))
         }
         return vectors
@@ -55,7 +64,7 @@ public actor HuggingFaceEmbeddingEngine: EmbeddingEngine {
             return loaded
         }
         let modelURL = try await folder.download(model)
-        let fresh = try await LoadedModel.load(model.kind, from: modelURL)
+        let fresh = try await LoadedModel.load(model, from: modelURL)
         loaded = fresh
         return fresh
     }
@@ -65,15 +74,22 @@ public actor HuggingFaceEmbeddingEngine: EmbeddingEngine {
 private enum LoadedModel: Sendable {
     case model2Vec(Model2Vec.ModelBundle)
     case bert(Bert.ModelBundle, maxTokens: Int)
+    case compiledBGE(any TextTokenizer, @Sendable ([Int32]) async throws -> [Float])
 
     static let cpuOnly = MLComputePolicy(.cpuOnly)
 
-    static func load(_ kind: EmbeddingModel.Kind, from folder: URL) async throws -> LoadedModel {
-        switch kind {
+    static func load(_ model: EmbeddingModel, from folder: URL) async throws -> LoadedModel {
+        switch model.kind {
         case .model2Vec:
             return .model2Vec(try await Model2Vec.loadModelBundle(from: folder))
         case .bert:
             let config = try Bert.loadConfig(at: folder.appendingPathComponent("config.json"))
+            if #available(macOS 26, *), model == .bgeSmallEnglish,
+                BGEGraph.supports(config), let graph = try? BGEGraph(folder: folder)
+            {
+                let tokenizer = try await AutoTokenizer.from(modelFolder: folder)
+                return .compiledBGE(TokenizerWrapper(tokenizer)) { try await graph.encode($0) }
+            }
             let bundle = try await Bert.loadModelBundle(from: folder)
             return .bert(bundle, maxTokens: config.maxPositionEmbeddings)
         }
@@ -83,21 +99,26 @@ private enum LoadedModel: Sendable {
         switch self {
         case .model2Vec: nil
         case .bert(_, let maxTokens): maxTokens
+        case .compiledBGE: 512
         }
     }
 
-    func encode(_ text: String) throws -> MLTensor {
+    func encode(_ text: String) async throws -> [Float] {
+        let tensor: MLTensor
         switch self {
         case .model2Vec(let bundle):
-            return try bundle.encode(text, normalize: true, computePolicy: Self.cpuOnly)
+            tensor = try bundle.encode(text, normalize: true, computePolicy: Self.cpuOnly)
         case .bert(let bundle, let maxTokens):
             let options = EncodeOptions(
                 maxLength: maxTokens,
                 postProcess: .clsTokenPool(normalize: false),
                 computePolicy: Self.cpuOnly
             )
-            return try bundle.encode(text, options: options)
+            tensor = try bundle.encode(text, options: options)
+        case .compiledBGE(let tokenizer, let encode):
+            return try await encode(tokenizer.tokenizeText(text, maxLength: maxTokens))
         }
+        return await tensor.cast(to: Float.self).shapedArray(of: Float.self).scalars
     }
 
     func tokenCount(of text: String) throws -> Int {
@@ -106,6 +127,8 @@ private enum LoadedModel: Sendable {
             try bundle.tokenizer.tokenizeText(text, maxLength: nil, addSpecialTokens: false).count
         case .bert(let bundle, _):
             try bundle.tokenizer.tokenizeText(text, maxLength: nil).count
+        case .compiledBGE(let tokenizer, _):
+            try tokenizer.tokenizeText(text, maxLength: nil).count
         }
     }
 }

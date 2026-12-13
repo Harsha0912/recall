@@ -64,3 +64,32 @@ func bothSettingsKeepAudioAcrossUnreadWindowsAndStillExcludeApps(browser: String
     #expect(silence.everything)
     #expect(silence.reason == "Accessibility is not granted")
 }
+
+@Test(arguments: [
+    ("{}", true),
+    (#"{"recordUnverifiedBrowserAudio":true}"#, true),
+    (#"{"recordPrivateWindows":true}"#, false),
+    (bothSettings, false),
+])
+func anAllowedChromeCallWithAnUnreadWindowOnAnotherSpace(json: String, guarded: Bool) throws {
+    let settings = try UserSettings.decode(from: Data(json.utf8))
+    let config = RecallConfig(dataDirectory: FileManager.default.temporaryDirectory)
+    let privacy = AudioPrivacySurvey.privacy(
+        apps: [
+            ScreenApp(processID: 30, bundleID: "com.google.Chrome", name: "Chrome", kind: .browser)
+        ],
+        windows: [
+            ScreenWindow(windowID: 1, processID: 30, title: "Call"),
+            ScreenWindow(windowID: 2, processID: 30, title: "Docs", isOnScreen: false),
+        ],
+        reads: BrowserWindowReads(
+            addresses: [1: "https://call.example"],
+            unreadable: [2],
+            accessibilityTitles: [1: ["Call"]]
+        ),
+        exclusions: try settings.applied(to: config).exclusions
+    )
+    let silence = SystemAudioPrivacy.silence(from: privacy)
+    #expect(!silence.everything)
+    #expect(silence.whilePlaying.map(\.processID) == (guarded ? [30] : []))
+}
