@@ -18,6 +18,8 @@ enum MenuAction: Equatable {
     case openSearchPage
     case copyContext
     case toggleLocalServer
+    case toggleGoogleDrive
+    case signInToGoogleDrive
     case connectClaude
     case retry
     case quit

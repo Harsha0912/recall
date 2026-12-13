@@ -120,7 +120,7 @@ Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio,
 - `CaptureContext.live(config:)` builds the context the app runs with. `MomentStore.open(in:)` and `openExisting(in:)` are shortcuts to the `RecallDatabase` openers for code that only needs moments.
 - `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
 - `RecentDeleter` deletes the last N minutes, and `RetentionJob` deletes old audio and video.
-- `MediaArchiver` uploads the media files a retention run is about to delete to Google Drive, skipping files already there. `runRetention` does a dry run, uploads what it lists, and runs the real deletion only when every upload worked; otherwise nothing is deleted and the next run tries again. Nothing in the app calls it yet.
+- `MediaArchiver` uploads the media files a retention run is about to delete to Google Drive, skipping files already there. `runRetention` does a dry run, uploads what it lists, and runs the real deletion only when every upload worked; otherwise nothing is deleted and the next run tries again. The app calls it while Google Drive is on.
 - `SearchService` runs keyword and meaning search together, and `EmbeddingIndexer` fills in the vectors.
 - `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
 - `MomentMerge` decides when a growing window updates the last moment instead of adding one. It never merges an `ocr` moment into an `accessibility` one or the other way round.
@@ -140,9 +140,11 @@ The `recall` command. Depends on RecallKit, RecallCore, RecallServer, RecallAudi
 
 ### RecallApp
 
-The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer and RecallEmbeddings.
+The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer, RecallEmbeddings, RecallAudio and RecallDrive.
 
 At launch it reads `config.json`, opens the database once (off the main thread, because that reads the Keychain), builds a `LiveSources` list and starts it. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. `AppDelegate` owns the lifecycle, `StatusItemController` draws the menu, `AppStatusWriter` writes the `app-status.json` file and `PermissionRequester` runs the "Request permissions…" item. At quit the app stops every source before it exits. The app writes `app-status.json` in the data folder (pid, version, the three permissions, state, last capture, one line per source) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permissions. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
+
+Google Drive (`AppDelegate+GoogleDrive.swift`) shows up only in a build that has a Google client in Info.plist. "Keep old video and audio on Google Drive" in Settings is off until the person signs in: Recall opens Google's page in the browser and waits up to five minutes on a `SignInReceiver`. The setting is a `UserDefaults` flag, set only after a sign-in works and cleared only by turning it off, so it is not the same as being signed in. While it is on, each retention run goes through `MediaArchiver.runRetention`; if Google has dropped the sign-in, the run deletes nothing and the menu offers "Sign in to Google Drive again…". Turning it off asks first, then signs out; files on Drive stay. `recall retention run` in the CLI does not upload and deletes as before.
 
 ### RecallTestHelper
 

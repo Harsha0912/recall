@@ -291,3 +291,26 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(search?.shortcut == nil)
     #expect(!state.isServerEnabled)
 }
+
+@Test func googleDriveShowsOnlyInBuildsThatCanSignIn() throws {
+    let plain = try #require(submenu("Settings", in: MenuModel.entries(for: MenuState())))
+    #expect(!buttons(plain).contains { $0.action == .toggleGoogleDrive })
+
+    var state = MenuState()
+    state.googleDrive = GoogleDriveStatus(isOn: true, note: "Drive is full.")
+    let settings = try #require(submenu("Settings", in: MenuModel.entries(for: state)))
+    let drive = try #require(buttons(settings).first { $0.action == .toggleGoogleDrive })
+
+    #expect(drive.title == "Keep old video and audio on Google Drive")
+    #expect(drive.isChecked)
+    #expect(infoLines(settings) == ["Drive is full."])
+    #expect(!buttons(settings).contains { $0.action == .signInToGoogleDrive })
+}
+
+@Test func anExpiredGoogleSignInOffersToSignInAgain() throws {
+    var state = MenuState()
+    state.googleDrive = GoogleDriveStatus(isOn: true, needsSignIn: true)
+    let settings = try #require(submenu("Settings", in: MenuModel.entries(for: state)))
+
+    #expect(buttons(settings).contains { $0.action == .signInToGoogleDrive })
+}

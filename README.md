@@ -1,6 +1,6 @@
 # Recall
 
-Recall records what is on your Mac's screen and what you hear, so you can search it later. It is free and open source, runs on Apple Silicon, and keeps everything on your Mac. There are no accounts, no cloud, no telemetry and nothing to pay for.
+Recall records what is on your Mac's screen and what you hear, so you can search it later. It is free and open source, runs on Apple Silicon, and keeps everything on your Mac unless you turn on the optional Google Drive archive for old video and audio. There are no accounts, no telemetry and nothing to pay for.
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
 
@@ -83,6 +83,8 @@ RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 ```
 
 The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
+
+In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive first, and are deleted from the Mac only once the upload is checked. Text, the database and the search index never leave the Mac.
 
 ## Grant permissions
 
@@ -391,7 +393,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 
 Outside that folder:
 
-- Two items in your login Keychain, service `io.github.harsha0912.recall`: "Recall database key" (account `database-key`) and "Recall media key" (account `media-key`). If `RECALL_KEYCHAIN_SERVICE` is set, every Recall program uses that service name instead.
+- Two items in your login Keychain, service `io.github.harsha0912.recall`: "Recall database key" (account `database-key`) and "Recall media key" (account `media-key`). If you turned on Google Drive, a third item holds the Google sign-in (account `google-refresh-token`). If `RECALL_KEYCHAIN_SERVICE` is set, every Recall program uses that service name instead.
 - The meaning search models in `~/Library/Application Support/Recall/models` (`RECALL_MODELS_DIR` moves them).
 - The speech and speaker models in `~/Library/Application Support/FluidAudio/Models`.
 
@@ -551,7 +553,7 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 scripts/uninstall.sh
 ```
 
-It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (the data folder) and Recall's two Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
+It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (the data folder) and Recall's Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
 
 Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can never be opened again.
 
