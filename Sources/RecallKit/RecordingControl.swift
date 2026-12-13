@@ -59,8 +59,8 @@ public struct RecordingControl: Sendable {
         let timer = DispatchSource.makeTimerSource(
             queue: DispatchQueue(label: "io.github.harsha0912.recall.control")
         )
-        var last = currentOrPaused()
         var lastStamp = fileStamp()
+        var last = currentOrPaused()
         timer.schedule(
             deadline: .now() + interval,
             repeating: interval,
