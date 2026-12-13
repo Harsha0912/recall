@@ -389,6 +389,13 @@ private final class FakeClock {
     #expect(TextWalker(limits: roomyLimits).collectText(from: window) == "Inbox\nLunch on Friday?")
     #expect([window, heading, text].map(\.nodeReads) == [1, 1, 1])
     #expect([window, heading, text].map(\.childrenReads) == [0, 0, 0])
+
+    let address = "https://garden.example/board"
+    let area = FakeNode(role: "AXWebArea", url: address, children: [.text("Synthetic body")])
+    let browser = FakeNode(role: "AXWindow", children: [area])
+    let page = TextWalker(limits: roomyLimits).browserText(from: browser, address: address)
+    #expect(page.walk.text == "Synthetic body")
+    #expect([browser, area].map(\.childrenReads) == [0, 1])
 }
 
 @Test func aDepthCutMarksTheWalkStoppedEarly() {

@@ -35,6 +35,7 @@ private func errorValue(_ error: AXError) -> AnyObject {
     #expect(AXElementNode.children(from: errorValue(.cannotComplete)) == nil)
     #expect(AXElementNode.children(from: errorValue(.noValue))?.isEmpty == true)
     #expect(AXElementNode.children(from: errorValue(.attributeUnsupported))?.isEmpty == true)
+    #expect(AXElementNode.children(from: NSNull())?.isEmpty == true)
     #expect(AXElementNode.children(from: [] as NSArray)?.isEmpty == true)
     let one = [AXUIElementCreateApplication(getpid())] as NSArray
     #expect(AXElementNode.children(from: one)?.count == 1)
