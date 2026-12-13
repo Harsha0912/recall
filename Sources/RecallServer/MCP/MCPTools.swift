@@ -133,9 +133,9 @@ struct MCPTools: Sendable {
                 "kind": choice("screen, audio, or all (the default).", ["screen", "audio", "all"]),
                 "app": text("Only screen text from this app, by name or bundle ID."),
                 "speaker": text("Only speech with this speaker label."),
-                "since": time("Only results from this time on."),
-                "until": time("Only results before this time."),
-                "limit": count("At most this many results (default 20, at most 100)."),
+                "since": text("From this time onward, e.g. 2h."),
+                "until": text("Before this time, e.g. 30m."),
+                "limit": count("Default 20 results, max 100."),
                 "cwd": text(
                     "Your working directory. Only screen text from windows whose title or web "
                         + "address names its project (the git repo's folder or remote name), "
@@ -149,9 +149,9 @@ struct MCPTools: Sendable {
             "Screen text and speech, newest first. Defaults to the last hour. "
                 + "When hasMore is true, pass nextUntil as until to read further back.",
             properties: [
-                "since": time("Start time. Defaults to one hour before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many entries (default 30, at most 1000)."),
+                "since": text("Start time (like 2h). Defaults to one hour before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 30 entries, max 1000."),
             ]
         ),
         tool(
@@ -161,10 +161,10 @@ struct MCPTools: Sendable {
                 + "pass nextSince as since to read on. For the latest talk, use a short since "
                 + "such as 15m.",
             properties: [
-                "since": time("Start time. Defaults to one hour before until."),
-                "until": time("End time. Defaults to now."),
+                "since": text("Start time (like 2h). Defaults to one hour before until."),
+                "until": text("End time (like 30m). Defaults to now."),
                 "speaker": text("Only this speaker label."),
-                "limit": count("At most this many segments (default 500, at most 2000)."),
+                "limit": count("Default 500 segments, max 2000."),
             ]
         ),
         tool(
@@ -181,9 +181,9 @@ struct MCPTools: Sendable {
                 + "Defaults to the last 24 hours. "
                 + "Call it to learn what the user has been looking into.",
             properties: [
-                "since": time("Start time. Defaults to 24 hours before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many searches (default 20, at most 100)."),
+                "since": text("Start time (like 2h). Defaults to 24 hours before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 20 searches, max 100."),
             ]
         ),
         tool(
@@ -194,9 +194,9 @@ struct MCPTools: Sendable {
                 + "Defaults to the last 2 hours. Use it to look further back than "
                 + "get_current_context, then search or read the timeline for detail.",
             properties: [
-                "since": time("Start time. Defaults to 2 hours before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many windows (default 20, at most 100)."),
+                "since": text("Start time (like 2h). Defaults to 2 hours before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 20 windows, max 100."),
                 "cwd": text(
                     "Your working directory. Only windows whose title or web address "
                         + "names its project (the git repo's folder or remote name), such as "
@@ -225,9 +225,9 @@ struct MCPTools: Sendable {
                 + "10 minutes, which often holds the fix. "
                 + "Defaults to the last 2 hours. Call it when the user is debugging.",
             properties: [
-                "since": time("Start time. Defaults to 2 hours before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many lines (default 5, at most 20)."),
+                "since": text("Start time (like 2h). Defaults to 2 hours before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 5 lines, max 20."),
             ]
         ),
     ]
@@ -255,14 +255,6 @@ struct MCPTools: Sendable {
 
     private static func text(_ description: String) -> JSONValue {
         .object(["type": "string", "description": .string(description)])
-    }
-
-    private static func time(_ description: String) -> JSONValue {
-        text(
-            description
-                + " ISO 8601, a date like 2026-11-28, today, 30m, 2h, 3d ago, or a clock time "
-                + "like 14:05 (the latest one, in the user's time zone)."
-        )
     }
 
     private static func count(_ description: String) -> JSONValue {
