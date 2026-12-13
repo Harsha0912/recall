@@ -206,7 +206,7 @@ recall status --tables                                       # table sizes, sear
 - `--mode` is `hybrid`, `keyword` or `meaning`. Hybrid is the default once the meaning model is downloaded. Before that, search runs keyword only and prints one line saying why. `--mode meaning` without a model is an error. In keyword mode every word must match.
 - `--kind` is `screen`, `audio` or `all`. `--app` only applies to screen text and `--speaker` only to audio, so either one alone leaves the other kind out. With both, screen text is searched by app and audio by speaker, and the results are merged.
 - `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday` or a date like `2026-11-28`. An impossible date such as `2026-02-31` is an error.
-- Each result shows its kind, its time, and the app, window and URL (screen) or the speaker (audio).
+- Each result shows its kind, its time, and the app, window and URL (screen) or the speaker (audio). Search shows how many similar screen matches it grouped under each result. In JSON, the `similar` field gives this count.
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
 
@@ -282,7 +282,7 @@ To see the screen at the time of a search hit, copy the hit's time into `recall 
 recall search invoice                               # 2026-11-28 14:03:05  Safari | ...
 recall frame --at "2026-11-28 14:03:05" --out frame.png
 recall frame --at 10m --out frame.png               # ten minutes ago
-recall frame --moment 4211 --out frame.png          # the first frame linked to a moment id
+recall frame --moment 4211 --out frame.png          # accepts a numeric row ID or a screen result UUID from search --json
 ```
 
 The PNG is written readable by you only.
