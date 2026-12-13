@@ -22,7 +22,8 @@ final class AppController {
         case .resume:
             try save { $0.paused = false }
         case .togglePause:
-            try perform(state.control.paused ? .resume : .pause, now: now)
+            let hourPause = ControlAction.pauseFor(minutes: MenuModel.hotKeyPauseMinutes)
+            try perform(state.control.paused ? .resume : hourPause, now: now)
         case .pauseFor(let minutes):
             try save {
                 $0.paused = true

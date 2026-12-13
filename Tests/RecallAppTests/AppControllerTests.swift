@@ -59,9 +59,9 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     var changes = 0
     controller.onChange = { _ in changes += 1 }
 
-    try controller.perform(.togglePause)
+    try controller.perform(.togglePause, now: start)
     #expect(try controller.control.read().paused)
-    try controller.perform(.togglePause)
+    try controller.perform(.togglePause, now: start)
     #expect(try !controller.control.read().paused)
     try controller.perform(.toggleCallMode)
     try controller.perform(.toggleVisualRecord)
@@ -71,6 +71,32 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(!saved.visualRecordEnabled)
     #expect(controller.state.control == saved)
     #expect(changes == 4)
+}
+
+@MainActor
+@Test func theHotKeyPausesForAnHourThenRecordingResumesOnItsOwn() throws {
+    let controller = makeController()
+
+    try controller.perform(.togglePause, now: start)
+    #expect(try controller.control.read().paused)
+    #expect(controller.state.pausedUntil == start.addingTimeInterval(3_600))
+
+    try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(3_599))
+    #expect(try controller.control.read().paused)
+
+    try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(3_600))
+    #expect(try !controller.control.read().paused)
+}
+
+@MainActor
+@Test func theHotKeyResumesATimedPauseAndDropsItsTimer() throws {
+    let controller = makeController()
+
+    try controller.perform(.togglePause, now: start)
+    try controller.perform(.togglePause, now: start.addingTimeInterval(60))
+
+    #expect(try !controller.control.read().paused)
+    #expect(controller.state.pausedUntil == nil)
 }
 
 @MainActor
