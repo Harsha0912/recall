@@ -6,7 +6,7 @@ It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/sc
 
 ## Status
 
-Milestones 1 and 2 are merged. A menu bar app records screen text, audio and a video of the screen, turns speech into text with speaker names, and indexes everything for search by words and by meaning. You search from a terminal, on the search page in your browser (`recall ui`), or from other programs through a local REST and MCP server.
+Milestones 1 and 2 are merged. A menu bar app records screen text, audio and a video of the screen, turns speech into text with speaker names, and indexes everything for search by words and by meaning. You can search in the native search panel, from a terminal, on the search page in your browser (`recall ui`), or from other programs through a local REST and MCP server.
 
 ## What Recall records
 
@@ -81,7 +81,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Connect" in the Connect to Claude Code row runs the `claude mcp add` command for you, as `recall connect` does. It looks for `claude` on the app's PATH, in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. If it cannot find or run it, it copies the command and shows it in the window, ready to paste into Terminal. The first time Claude Code wants a Recall tool, it asks; choose Allow. The command first removes an older `recall` entry, so connecting again after a reinstall points Claude Code at the new app. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Connect" in the Connect to Claude Code row runs the `claude mcp add` command for you, as `recall connect` does. It looks for `claude` on the app's PATH, in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. If it cannot find or run it, it copies the command and shows it in the window, ready to paste into Terminal. The first time Claude Code wants a Recall tool, it asks; choose Allow. The command first removes an older `recall` entry, so connecting again after a reinstall points Claude Code at the new app. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers **Open search**. That button opens the same search panel as the menu and shortcut. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -126,7 +126,7 @@ recall quit                    # Quit Recall
 
 The menu has:
 
-- Open search… (Control-Option-Command-F from any app), which opens the search page in your browser. It turns the local server on first if it is off (see "Server and MCP"), and is greyed out while the database is not open.
+- **Open search…** opens the native search panel. Press Control-Option-Command-F from any app to bring the same panel to the front. Search works with the local server off and leaves its setting alone.
 - Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
 - Pause for, a submenu with 15 minutes and 1 hour.
@@ -155,7 +155,7 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # microphone only (the default)
 ```
 
-Control-Option-Command-C turns call mode on or off, Control-Option-Command-F opens the search page, and Control-Option-Command-K copies context for Claude, from any app. The shortcuts need no permission. "Settings" shows how to change them.
+Control-Option-Command-C turns call mode on or off, Control-Option-Command-F opens the search panel, and Control-Option-Command-K copies context for Claude, from any app. The shortcuts need no permission. "Settings" shows how to change them.
 
 ## Delete recent history
 
@@ -325,7 +325,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier (this Mac) and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
-- `hotKeys` changes the four shortcuts: pause, Call mode, opening the search page, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
+- `hotKeys` changes the four shortcuts: pause, Call mode, opening the search panel, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 
@@ -387,7 +387,7 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. Open search… turns it on the same way when it is off. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
+The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
@@ -476,9 +476,17 @@ claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/m
   --header "Authorization: Bearer $(cat ~/Library/Application\ Support/Recall/server-token)"
 ```
 
+## Search in Recall
+
+Press Control-Option-Command-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. Escape takes you back to the list. Press Escape there to close the panel.
+
+Open a result to browse nearby frames or play the matching audio. Recent frames can take a few minutes to appear. Recall checks again while the result stays open. Some results have text only.
+
+To avoid recording its own playback, Recall drops microphone and system audio buffers that overlap playback and the next half second. Anything you say during that gap is also lost.
+
 ## Search page
 
-Recall has a search page that opens in your browser. The local server serves it, so the server has to be on (see "Server and MCP"), or you start one in a terminal:
+If you prefer a browser, run `recall ui` with the local server on (see "Server and MCP"). You can also start a temporary server in Terminal.
 
 ```sh
 recall ui              # open the page from the server in Recall.app
@@ -505,7 +513,7 @@ An open result shows:
 
 Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.
 
-How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for the server token, keeps the token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link says to choose Open search… in the Recall menu or run `recall ui`, and so does an open page after `recall server rotate-token`.
+How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for the server token, keeps the token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link says to run `recall ui`, and so does an open page after `recall server rotate-token`.
 
 How frames are shown: the server decrypts that 5-minute video file into a private temporary file, reads one frame, deletes the file and sends the picture. Nothing is cached, on disk or in the browser.
 

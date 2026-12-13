@@ -54,6 +54,9 @@ extension AppDelegate {
             try hotKeys.install()
         } catch {
             logger.error("hot keys unavailable: \(String(describing: error), privacy: .public)")
+            controller.update {
+                $0.searchShortcutIssue = "Shortcuts unavailable. Use Open search above."
+            }
             statusWriter.hotKeys = ["unavailable: \(error)"]
             return
         }
@@ -78,6 +81,12 @@ extension AppDelegate {
                 default: break
                 }
             } catch {
+                if case .openSearchPage = action {
+                    controller.update {
+                        $0.searchShortcutIssue =
+                            "\(combo.symbols) unavailable. Change hotKeys.search in config.json and reopen Recall."
+                    }
+                }
                 lines.append("\(name) \(combo.text) not registered (\(error))")
             }
         }
@@ -88,6 +97,7 @@ extension AppDelegate {
 
     func deleteLast(minutes: Int) {
         guard let context, DeleteDialogs.confirm(minutes: minutes) else { return }
+        searchPanel.dismiss()
         let deleter = RecentDeleter(
             database: context.database,
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
@@ -99,6 +109,7 @@ extension AppDelegate {
                 let report = try await Task.detached { try deleter.deleteLast(minutes: minutes) }
                     .value
                 await localServer?.clearFrameCache()
+                searchPanel.dismiss()
                 logger.log("delete last \(minutes) min: \(report.summary, privacy: .public)")
                 let failures = report.fileErrors.joined(separator: "\n")
                 DeleteDialogs.showResult(

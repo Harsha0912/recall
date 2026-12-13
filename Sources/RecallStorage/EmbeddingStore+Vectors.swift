@@ -67,6 +67,7 @@ extension EmbeddingStore {
     ) throws {
         var after: Int64 = 0
         while true {
+            try Task.checkCancellation()
             let page: [(rowID: Int64, vector: StoredVector)] = try database.locked {
                 let statement = try database.prepare(sql)
                 try bind(statement)

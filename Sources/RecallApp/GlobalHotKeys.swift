@@ -48,8 +48,12 @@ final class GlobalHotKeys {
         actions[id] = action
     }
 
-    fileprivate static func pressed(id: UInt32) {
-        current?.actions[id]?()
+    fileprivate static func pressed(_ key: EventHotKeyID) -> OSStatus {
+        guard key.signature == signature, let action = current?.actions[key.id] else {
+            return OSStatus(eventNotHandledErr)
+        }
+        action()
+        return noErr
     }
 
     private static let signature: OSType = 0x5243_4C4C
@@ -81,7 +85,6 @@ private func globalHotKeyHandler(
         &hotKeyID
     )
     guard status == noErr else { return status }
-    let id = hotKeyID.id
-    MainActor.assumeIsolated { GlobalHotKeys.pressed(id: id) }
-    return noErr
+    let key = hotKeyID
+    return MainActor.assumeIsolated { GlobalHotKeys.pressed(key) }
 }
