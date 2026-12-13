@@ -11,11 +11,15 @@ public protocol AccessibilityNode {
     var urlRead: AttributeRead { get }
     var documentRead: AttributeRead { get }
     var childrenRead: [Self]? { get }
-    func isSecureTextField(role: String?) -> Bool
+    func readRole() -> (role: String?, isSecure: Bool)
 }
 
 extension AccessibilityNode {
-    public func isSecureTextField(role: String?) -> Bool {
-        role == AccessibilityRole.secureTextField || subrole == AccessibilityRole.secureTextField
+    public func readRole() -> (role: String?, isSecure: Bool) {
+        let role = self.role
+        let isSecure =
+            role == AccessibilityRole.secureTextField
+            || subrole == AccessibilityRole.secureTextField
+        return (role, isSecure)
     }
 }

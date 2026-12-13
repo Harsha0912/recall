@@ -89,8 +89,8 @@ public struct BrowserURLReader: Sendable {
         var walker = PageWalker<Node>(root: window, deadline: now() + maxDuration)
         walker.isUnsure = document == .failed
         while let (node, inToolbar) = walker.next(within: maxNodes, now: now) {
-            let role = node.role
-            if node.isSecureTextField(role: role) || role == nil {
+            let (role, isSecure) = node.readRole()
+            if isSecure || role == nil {
                 walker.isUnsure = true
                 continue
             }
