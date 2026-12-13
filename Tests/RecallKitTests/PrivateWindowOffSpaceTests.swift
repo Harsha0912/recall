@@ -13,7 +13,7 @@ private final class Source: SystemAudioSource, @unchecked Sendable {
 
     func permission() -> AudioPermission { .granted }
 
-    func listedApps() async throws -> [ListedApp] {
+    func listedApps(session: Int) async throws -> [ListedApp] {
         [
             ListedApp(processID: 10, bundleID: "us.zoom.xos"),
             ListedApp(processID: 30, bundleID: "com.google.Chrome"),
@@ -21,6 +21,7 @@ private final class Source: SystemAudioSource, @unchecked Sendable {
     }
 
     func start(
+        session: Int,
         filter: SystemAudioFilter,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
@@ -28,9 +29,9 @@ private final class Source: SystemAudioSource, @unchecked Sendable {
         lock.withLock { self.onSamples = onSamples }
     }
 
-    func update(filter: SystemAudioFilter) async throws {}
+    func update(session: Int, filter: SystemAudioFilter) async throws {}
 
-    func stop() async {
+    func stop(session: Int) async {
         lock.withLock { onSamples = nil }
     }
 
