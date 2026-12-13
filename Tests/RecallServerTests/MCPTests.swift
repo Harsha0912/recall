@@ -395,3 +395,31 @@ private func toolText(_ reply: [String: Any]) -> String {
     let yesterday = MCPTools.yesterday(now: Date())
     #expect(result["description"] as? String == "Standup for \(yesterday)")
 }
+
+@Test func recentErrorsLeaveOutErrorsOlderThanTwoHours() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for (age, text) in [(60.0, "TypeError: x is undefined"), (10_800, "KeyError: 'old'")] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: test.now.addingTimeInterval(-age),
+                appName: "Terminal",
+                bundleID: "com.apple.Terminal",
+                windowTitle: "zsh",
+                text: text,
+                source: .accessibility
+            )
+        )
+    }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+            + #""params":{"name":"get_recent_errors","arguments":{}}}"#
+    )
+
+    let text = toolText(reply)
+    #expect(text.contains("Terminal: TypeError: x is undefined"))
+    #expect(!text.contains("KeyError"))
+}
