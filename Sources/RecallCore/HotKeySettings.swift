@@ -2,15 +2,23 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     public static let defaultPause = "ctrl+opt+cmd+R"
     public static let defaultCallMode = "ctrl+opt+cmd+C"
     public static let defaultSearch = "ctrl+opt+cmd+F"
+    public static let defaultContext = "ctrl+opt+cmd+K"
 
     public var pause: String?
     public var callMode: String?
     public var search: String?
+    public var context: String?
 
-    public init(pause: String? = nil, callMode: String? = nil, search: String? = nil) {
+    public init(
+        pause: String? = nil,
+        callMode: String? = nil,
+        search: String? = nil,
+        context: String? = nil
+    ) {
         self.pause = pause
         self.callMode = callMode
         self.search = search
+        self.context = context
     }
 
     public var pauseCombo: HotKeyCombo? {
@@ -25,11 +33,16 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
         Self.combo(search, default: Self.defaultSearch)
     }
 
+    public var contextCombo: HotKeyCombo? {
+        Self.combo(context, default: Self.defaultContext)
+    }
+
     public func check() throws {
         let named = [
             ("hotKeys.pause", pause, pauseCombo),
             ("hotKeys.callMode", callMode, callModeCombo),
             ("hotKeys.search", search, searchCombo),
+            ("hotKeys.context", context, contextCombo),
         ]
         var taken: Set<HotKeyCombo> = []
         for (key, value, combo) in named {
@@ -48,6 +61,6 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case pause, callMode, search
+        case pause, callMode, search, context
     }
 }

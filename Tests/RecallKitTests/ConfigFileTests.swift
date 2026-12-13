@@ -101,7 +101,8 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     #expect(lines.contains("Server:        on at 127.0.0.1:4040, browser origins allowed: none"))
     #expect(
         lines.contains(
-            "Hot keys:      pause ctrl+opt+cmd+R, call mode off, search ctrl+opt+cmd+F"
+            "Hot keys:      pause ctrl+opt+cmd+R, call mode off, search ctrl+opt+cmd+F, "
+                + "context ctrl+opt+cmd+K"
         )
     )
     #expect(lines.contains { $0.hasPrefix("Visual record: on, scale 0.5") })

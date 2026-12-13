@@ -43,6 +43,7 @@ public enum ConfigSummary {
         let pause = keys.pauseCombo?.text ?? "off"
         let callMode = keys.callModeCombo?.text ?? "off"
         let search = keys.searchCombo?.text ?? "off"
-        return "pause \(pause), call mode \(callMode), search \(search)"
+        let context = keys.contextCombo?.text ?? "off"
+        return "pause \(pause), call mode \(callMode), search \(search), context \(context)"
     }
 }

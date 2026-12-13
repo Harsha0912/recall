@@ -62,6 +62,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         button.setAccessibilityLabel(icon.tooltip)
     }
 
+    func flash() {
+        item.button?.highlight(true)
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            self?.item.button?.highlight(false)
+        }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         actions = []
