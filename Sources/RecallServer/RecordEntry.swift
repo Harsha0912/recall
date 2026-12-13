@@ -13,10 +13,20 @@ public struct RecordEntry: Codable, Equatable, Sendable {
         for (index, entry) in all.prefix(end).enumerated() {
             used += (try? encoder.encode(entry).count) ?? entry.text.utf8.count
             if used > pageByteBudget, index > 0 {
-                return endOfSecond(all, from: index, before: end)
+                return startOfSecond(all, at: endOfSecond(all, from: index, before: end))
             }
         }
-        return end
+        return startOfSecond(all, at: end)
+    }
+
+    private static func startOfSecond(_ all: [RecordEntry], at end: Int) -> Int {
+        guard end > 0, end < all.count else { return end }
+        let second = all[end].startedAt.timeIntervalSince1970.rounded(.down)
+        var cut = end
+        while cut > 0, all[cut - 1].startedAt.timeIntervalSince1970.rounded(.down) == second {
+            cut -= 1
+        }
+        return cut > 0 ? cut : end
     }
 
     private static func endOfSecond(_ all: [RecordEntry], from index: Int, before end: Int) -> Int {

@@ -515,6 +515,30 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     #expect(!left.contains { $0.hasPrefix("recall.db-backup-") })
 }
 
+@Test func aDryRunAfterUpgradeCopiesSkipsVideoTheAgeLimitAlreadyDeletes() throws {
+    let fixture = try BudgetFixture()
+    for hours in [100.0, 80, 60] {
+        try fixture.addVideo(hoursAgo: hours)
+    }
+    let start = try fixture.total()
+    _ = try writeBackup(in: fixture, daysAgo: 2, bytes: fileBytes)
+
+    let dry = try RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(
+            videoDays: 4,
+            audioDays: 3_650,
+            budgetBytes: start - Int64(fileBytes) * 3 / 2
+        )
+    ).run(now: fixture.now, dryRun: true)
+
+    #expect(dry.videoSegments.map(\.startedAt) == [fixture.hoursAgo(100)])
+    let budget = try #require(dry.budget)
+    #expect(budget.backups.count == 1)
+    #expect(budget.videoSegments.map(\.startedAt) == [fixture.hoursAgo(80)])
+}
+
 @Test func theRetentionRunFitsTheBudgetToFreeDiskSpace() throws {
     let fixture = try BudgetFixture()
     try fixture.addVideo(hoursAgo: 100)
