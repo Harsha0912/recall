@@ -2459,3 +2459,7 @@ On the user's Mac, `get_digest` listed 81 minutes under "Windows, most time on s
 ## 2026-12-13: The control-file watcher reads the stamp before the state
 
 `RecordingControl.observe` takes the file's stamp first and the state second. In the other order, a write landing between the two reads, such as `recall pause` as the app starts, left the old state remembered under the new stamp, and every later tick skipped the file because its stamp had not changed, so the app kept recording until the next write. Now such a write leaves an old stamp under the new state, and the next tick reads the file again and finds nothing new. The cost: one extra read in that case.
+
+## 2026-12-13: Error lines get their own tool instead of joining the first note
+
+The ideas list planned to add the last few errors to `get_current_context`. That note is described to Claude as having no screen text, it is the first call in every session, and the "what have I been working on" answer is held to about 600 tokens. Error lines are screen text. So they come from a separate tool, `get_recent_errors`, which Claude calls when the user is debugging. It runs `ErrorLineDetector` over the moments of the last 2 hours, newest first. It keeps each error line once, cut to 80 characters like window titles, and at most 5 lines by default. The text was already redacted when it was saved. The cost: Claude has to decide to call it, so an error is not offered unless the conversation is about debugging. The searches made right after an error are not attached yet.
