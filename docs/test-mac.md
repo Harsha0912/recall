@@ -23,6 +23,12 @@ The [synthetic workday](synthetic-workday.md) is the first check. It runs on a l
 
 Stop on an unexpected permission prompt, wrong identity, missing positive control, exclusion leak, unplanned capture or insufficient space. A stopped or skipped check cannot pass. Close only the test process and retain the counts and failure reason. Start with a new fixture after a failure.
 
+## Check simulated lock and wake
+
+Run `python3 -B scripts/test_sleep_cycle.py` to check the directory, row counts and shutdown logic with fakes. This check never launches the app.
+
+The separate `scripts/verify-sleep-cycle.sh` launches a real test bundle and simulates lifecycle events. Use only in a supervised desktop trial. Supply the test bundle, a fresh path of the form `/private/tmp/recall-cycle-<unique-id>` and a unique disposable Keychain service suffix. The script creates the private folder and refuses to reuse it. It disables all four global shortcuts and turns off the server with port 3949 reserved in the test settings. Show changing synthetic text during both 20-second control windows. Screen moments must appear before and after lock. Every locked count must be zero. A skipped frame or audio check gives no evidence for that source. If shutdown fails, confirm the test process has stopped before leaving the session.
+
 ## Proposed private job transport
 
 This is a design for a later trial. The runner installs no service and opens no port.
