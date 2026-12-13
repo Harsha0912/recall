@@ -6,7 +6,7 @@ import Testing
 @testable import RecallKit
 
 private enum InspectionFailure: Error {
-    case staging, unchangedRevision, unexpectedDecision, signatureControl
+    case staging, unchangedRevision, unexpectedDecision, signatureControl, exchangeTrial
 }
 
 private func stagingDirectory(_ token: String) throws -> URL {
@@ -242,6 +242,225 @@ private func inspectFixtureReview(
     return report
 }
 
+private struct ExchangeEvidence: Encodable {
+    let syntheticHealth: Bool
+    let firstDayDeferred: Bool
+    let dailyDeadlinePreserved: Bool
+    let dailyRollbackRevision: String
+    let manualUpdateRevision: String
+    let atomicExchanges: Int
+    let retainedTransitions: Int
+    let syntheticGapSeconds: [TimeInterval]
+    let dailyIntervalSeconds: TimeInterval
+    let benchmarkMarkerPreserved: Bool
+}
+
+private func trialOnCopies(
+    folder: URL,
+    old: UpdateBuild,
+    new: UpdateBuild,
+    now: Date
+) throws -> ExchangeEvidence {
+    typealias Tx = UpdateTransaction
+    let installed = folder.appendingPathComponent("Current.app", isDirectory: true)
+    let alternate = folder.appendingPathComponent("Alternate.app", isDirectory: true)
+    let fd = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+    guard fd >= 0 else { throw InspectionFailure.staging }
+    defer { close(fd) }
+    let marker = folder.appendingPathComponent("benchmark")
+    let history = Data("synthetic benchmark history".utf8)
+    try history.write(to: marker, options: .withoutOverwriting)
+    let key = SymmetricKey(size: .bits256)
+    let signer = Curve25519.Signing.PrivateKey()
+    let gate = UpdateAssessment(channel: "trial", publicKey: signer.publicKey)
+    var journal: UpdateJournal { UpdateJournal(directory: folder, key: key, assessment: gate) }
+    var cadence: UpdateCadenceHistory {
+        UpdateCadenceHistory(directory: folder, key: key, assessment: gate)
+    }
+    let start = now.addingTimeInterval(-86_400)
+    try cadence.bootstrap(at: start)
+    let check = UpdateCheck(
+        installed: old,
+        candidate: new,
+        approval: .init(installed: old, candidate: new),
+        benchmark: .active(since: start)
+    )
+    var expected: [Tx.Transition] = []
+    var segment = Tx.Segment(build: old, start: start)
+    var launch = UUID()
+    var releases = UpdateAssessment.History(installedSequence: 1, highWater: 1, lastObserved: start)
+    var origin = UpdateJournal.Origin.bootstrap(history: releases, launchID: launch)
+    var verifiedSwaps: [Tx.Step] = []
+    let tomorrow = now.addingTimeInterval(86_400)
+
+    for rollback in [true, false] {
+        let target: UInt64 = rollback ? 2 : 3
+        let time = now.addingTimeInterval(rollback ? 0 : 12)
+        let payload = UpdateAssessment.Review(
+            channel: gate.channel,
+            installed: old,
+            candidate: new,
+            installedSequence: releases.installedSequence,
+            candidateSequence: target,
+            issuedAt: Int64(start.timeIntervalSince1970),
+            expiresAt: Int64(tomorrow.timeIntervalSince1970)
+        )
+        let review = try UpdateAssessment.SignedReview(
+            payload: payload,
+            signature: signer.signature(for: payload.signingBytes())
+        )
+        func assess(_ trigger: UpdateCadence.Trigger, at date: Date) throws -> UpdateCadence.Outcome
+        {
+            try UpdateCadence(
+                assessment: gate,
+                history: cadence,
+                now: { date },
+                evidence: {
+                    .init(
+                        installed: installed,
+                        candidate: alternate,
+                        review: review,
+                        releases: releases,
+                        benchmark: check.benchmark,
+                        schema: old.schema,
+                        paused: false,
+                        safety: .safe
+                    )
+                }
+            ).check(trigger)
+        }
+        if rollback {
+            let early = try assess(.daily, at: now.addingTimeInterval(-1))
+            guard early.report?.decision == .baseline, early.nextDaily == now
+            else { throw InspectionFailure.unexpectedDecision }
+        }
+        let result = try assess(rollback ? .daily : .manual, at: time)
+        guard result.report?.decision == .eligible(sequence: target), result.nextDaily == tomorrow
+        else { throw InspectionFailure.unexpectedDecision }
+        let waiting = try assess(.daily, at: time)
+        guard waiting.report == nil, waiting.nextDaily == tomorrow
+        else { throw InspectionFailure.unexpectedDecision }
+
+        func observation(_ seconds: TimeInterval, _ running: UUID?) throws -> Tx.Observation {
+            let build = try gate.identity.inspect(bundle: installed)
+            return Tx.Observation(
+                time: time.addingTimeInterval(seconds),
+                safety: .safe,
+                verifiedInstalled: build,
+                verifiedAlternate: try gate.identity.inspect(bundle: alternate),
+                schema: old.schema,
+                runtime: running.map { .running(build: build, launchID: $0) } ?? .stopped
+            )
+        }
+        let stop = try journal.reserve(
+            from: origin,
+            installed: installed,
+            candidate: alternate,
+            review: review,
+            trigger: rollback ? .daily(lastCheck: nil) : .manual,
+            benchmark: check.benchmark,
+            paused: false,
+            segment: segment,
+            observation: observation(0, launch)
+        )
+        var id = stop.id
+        func advance(
+            _ step: Tx.Step,
+            _ seconds: TimeInterval,
+            running: UUID? = nil,
+            healthy: Bool? = nil
+        ) throws {
+            guard let saved = try journal.current(), saved.id == id, saved.transaction.step == step,
+                saved.completed == expected, saved.sequence?.highWater == target
+            else { throw InspectionFailure.exchangeTrial }
+            if step == .exchange || step == .restore {
+                let upgrading = step == .exchange
+                _ = try gate.identity.verify(bundle: installed, approved: upgrading ? old : new)
+                _ = try gate.identity.verify(bundle: alternate, approved: upgrading ? new : old)
+                let date = time.addingTimeInterval(seconds)
+                guard !upgrading || saved.sequence?.authorizesForwardProgress(at: date) == true,
+                    renameatx_np(fd, "Current.app", fd, "Alternate.app", UInt32(RENAME_SWAP)) == 0
+                else { throw InspectionFailure.exchangeTrial }
+            }
+            let observed = try observation(seconds, running)
+            var health: Tx.Health?
+            if let running, let healthy {
+                health = .init(
+                    launchID: running,
+                    firstCapture: observed.time.addingTimeInterval(-1),
+                    searchPassed: healthy,
+                    mcpPassed: true
+                )
+            }
+            let next = try journal.reconcile(
+                expected: id,
+                check: check,
+                observation: observed,
+                paused: false,
+                stoppedAtLastCapture: step == .stop ? time : nil,
+                health: health,
+                rollbackSafe: rollback
+            )
+            guard next.transaction.step != .needsAttention, try Data(contentsOf: marker) == history
+            else { throw InspectionFailure.exchangeTrial }
+            if step == .exchange || step == .restore { verifiedSwaps.append(step) }
+            id = next.id
+        }
+        try advance(.stop, 1)
+        try advance(.exchange, 2)
+        launch = UUID()
+        try advance(.launch, 3, running: launch)
+        try advance(.verify, 5, running: launch, healthy: !rollback)
+        if rollback {
+            try advance(.stopForRollback, 6)
+            try advance(.restore, 7)
+            launch = UUID()
+            try advance(.relaunch, 8, running: launch)
+            try advance(.verifyRecovery, 10, running: launch, healthy: true)
+        }
+        let change = Tx.Transition(
+            previous: segment,
+            candidate: new,
+            lastCapture: time,
+            next: .init(
+                build: rollback ? old : new,
+                start: time.addingTimeInterval(rollback ? 9 : 4)
+            )
+        )
+        expected.append(change)
+        guard let final = try journal.current(), final.id == id, final.completed == expected,
+            final.transaction.step == (rollback ? Tx.Step.rolledBack(change) : .updated(change)),
+            let sequence = final.sequence, sequence.installed == (rollback ? 1 : 3),
+            sequence.highWater == target
+        else { throw InspectionFailure.exchangeTrial }
+        segment = change.next
+        origin = .continuing(expected: final.id)
+        releases = .init(
+            installedSequence: sequence.installed,
+            highWater: sequence.highWater,
+            lastObserved: final.transaction.lastObservation
+        )
+    }
+    let daily = try cadence.withExclusiveAccess { state, _ in state?.daily }
+    guard daily == .checked(now), verifiedSwaps == [.exchange, .restore, .exchange],
+        let saved = try journal.current(), saved.completed == expected,
+        let first = saved.completed.first, let last = saved.completed.last,
+        try Data(contentsOf: marker) == history
+    else { throw InspectionFailure.exchangeTrial }
+    return ExchangeEvidence(
+        syntheticHealth: true,
+        firstDayDeferred: true,
+        dailyDeadlinePreserved: true,
+        dailyRollbackRevision: first.next.build.revision,
+        manualUpdateRevision: last.next.build.revision,
+        atomicExchanges: verifiedSwaps.count,
+        retainedTransitions: saved.completed.count,
+        syntheticGapSeconds: saved.completed.map(\.captureGap),
+        dailyIntervalSeconds: tomorrow.timeIntervalSince(now),
+        benchmarkMarkerPreserved: true
+    )
+}
+
 private func inspectStagedPair(_ directory: URL) throws {
     let installed = directory.appendingPathComponent("Installed.app", isDirectory: true)
     let candidate = directory.appendingPathComponent("Candidate.app", isDirectory: true)
@@ -290,6 +509,32 @@ private func inspectStagedPair(_ directory: URL) throws {
     )
     let evidence = try JSONEncoder().encode(review)
     print("STAGED_UPDATE_V2 " + String(decoding: evidence, as: UTF8.self))
+
+    let folder = directory.deletingLastPathComponent().appendingPathComponent(
+        "exchange-" + UUID().uuidString,
+        isDirectory: true
+    )
+    guard mkdir(folder.path, 0o700) == 0 else { throw InspectionFailure.staging }
+    let trial: ExchangeEvidence
+    do {
+        try FileManager.default.copyItem(
+            at: installed,
+            to: folder.appendingPathComponent("Current.app")
+        )
+        try FileManager.default.copyItem(
+            at: candidate,
+            to: folder.appendingPathComponent("Alternate.app")
+        )
+        trial = try trialOnCopies(folder: folder, old: old, new: new, now: now)
+        _ = try verifier.verify(bundle: installed, approved: old)
+        _ = try verifier.verify(bundle: candidate, approved: new)
+    } catch {
+        try FileManager.default.removeItem(at: folder)
+        throw error
+    }
+    try FileManager.default.removeItem(at: folder)
+    let exchanged = try JSONEncoder().encode(trial)
+    print("STAGED_UPDATE_V3 " + String(decoding: exchanged, as: UTF8.self))
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_UPDATE_INSPECTION"] != nil))

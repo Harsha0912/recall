@@ -30,7 +30,7 @@ RECALL_UPDATE_INSPECTION="$token" taskpolicy -b nice -n 10 swift test -j 6 \
 ```
 
 Require both named tests to pass and exactly one record each for
-`STAGED_UPDATE_V1` and `STAGED_UPDATE_V2`. A skip, zero selected tests,
+`STAGED_UPDATE_V1`, `STAGED_UPDATE_V2` and `STAGED_UPDATE_V3`. A skip, zero selected tests,
 missing record or failed test provides no proof. Without the token the
 fixture test stays disabled.
 
@@ -50,8 +50,22 @@ unknown safety returns `uncertain`. Active calls and unsafe capture also
 block eligibility. Missing, foreign-key and modified reviews must all return
 `unreviewed`.
 
-The test attempts to remove its temporary journal even on error. Cleanup
-failure fails the test and prevents V2 output. The fixture owner handles
-the staged bundles. The clock, launch observation, review key and release
-order are synthetic. Production trust and release approval require
-independent review.
+V3 needs space for two extra bundle copies on a volume supporting atomic
+directory exchange. It creates a separate private temporary directory and
+reopens encrypted cadence and transaction records between steps. The first
+day defers the daily check. At 24 hours a synthetic search failure after
+exchange causes rollback. A new fixture review with a higher sequence then
+permits a manual update of the same pair. The daily deadline stays fixed.
+
+Expect three atomic exchanges, two retained transitions, an unchanged
+synthetic benchmark marker and synthetic gaps of nine and four seconds,
+in that order. The rollback revision must match the V1 installed revision
+and the manual update revision must match the V1 candidate. The verifier
+checks both signed copies before and after exchanges and rechecks the
+original pair. No app runs. The clock, launch observations, health checks,
+review keys and release order are synthetic. This does not prove live
+recovery, production trust or release approval.
+
+The test attempts cleanup on success and failure. Each temporary directory
+must be removed before its corresponding evidence record is printed.
+The fixture owner handles the original four bundles.
