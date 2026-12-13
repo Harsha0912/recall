@@ -73,7 +73,11 @@ body {
 header,
 main,
 footer {
-  padding: 1rem 1.25rem;
+  padding: 1rem max(1.25rem, (100% - 46rem) / 2);
+}
+
+main:has(#detail:not([hidden])) {
+  padding-inline: max(1.25rem, (100% - 80rem) / 2);
 }
 
 header {
@@ -108,6 +112,8 @@ button {
 
 #query {
   width: 100%;
+  font-size: 1.15rem;
+  padding: 0.55rem 0.8rem;
 }
 
 button {
@@ -160,11 +166,11 @@ button:disabled {
 main {
   display: grid;
   gap: 1.5rem;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (min-width: 960px) {
-  main {
+  main:has(#detail:not([hidden])) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
   }
 }
@@ -173,6 +179,22 @@ main {
   font-size: 0.95rem;
   color: var(--muted);
   margin: 1.25rem 0 0.5rem;
+}
+
+.app-group h4 {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 0.75rem 0 0.35rem;
+}
+
+.app-group .who {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .recent h3 {
@@ -202,6 +224,23 @@ main {
 
 .result-list li {
   margin-bottom: 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.result-list li:hover,
+.result-list li:focus-within {
+  border-color: var(--accent);
+}
+
+.result-list li:has(.result:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.result:focus-visible {
+  outline: none;
 }
 
 .result {
@@ -209,6 +248,9 @@ main {
   width: 100%;
   text-align: left;
   padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
 }
 
 .result-meta {
@@ -255,9 +297,18 @@ mark {
 }
 
 .url {
-  margin: 0.2rem 0.75rem 0;
+  margin: 0;
+  padding: 0 0.75rem 0.6rem;
   font-size: 0.85rem;
-  overflow-wrap: anywhere;
+}
+
+.url a {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 a {

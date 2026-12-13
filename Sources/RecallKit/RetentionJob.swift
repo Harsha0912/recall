@@ -7,17 +7,22 @@ public struct RetentionJob: Sendable {
     private let mediaFolder: MediaFolder
     private let policy: RetentionPolicy
     private let mediaFiles: LazyMediaFiles?
+    private let freeSpace: @Sendable (URL) -> Int64?
 
     public init(
         database: RecallDatabase,
         mediaFolder: MediaFolder,
         policy: RetentionPolicy,
-        mediaFiles: LazyMediaFiles? = nil
+        mediaFiles: LazyMediaFiles? = nil,
+        freeSpace: @escaping @Sendable (URL) -> Int64? = {
+            DatabaseUpgrade.availableBytes(in: $0)
+        }
     ) {
         self.database = database
         self.mediaFolder = mediaFolder
         self.policy = policy
         self.mediaFiles = mediaFiles
+        self.freeSpace = freeSpace
     }
 
     public func run(now: Date = Date(), dryRun: Bool = false) throws -> RetentionReport {
@@ -61,7 +66,7 @@ public struct RetentionJob: Sendable {
         let directory = mediaFolder.dataDirectory
         report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
         if dryRun {
-            report.budget = storageBudget?.dryRun(
+            report.budget = storageBudget(now: now)?.dryRun(
                 now: now,
                 leaving: (report.videoSegments, report.audioSegments)
             )
@@ -80,12 +85,12 @@ public struct RetentionJob: Sendable {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
-        report.budget = storageBudget?.enforce(now: now)
+        report.budget = storageBudget(now: now)?.enforce(now: now)
         return report
     }
 
-    private var storageBudget: StorageBudget? {
-        policy.budgetBytes.map { budget in
+    private func storageBudget(now: Date) -> StorageBudget? {
+        budgetBytes(now: now).map { budget in
             StorageBudget(
                 database: database,
                 mediaFolder: mediaFolder,
@@ -93,6 +98,18 @@ public struct RetentionJob: Sendable {
                 deletesOldText: policy.deletesOldTextWhenFull
             )
         }
+    }
+
+    private func budgetBytes(now: Date) -> Int64? {
+        guard policy.fitsFreeSpace,
+            let used = try? StorageUsage.measure(
+                dataDirectory: mediaFolder.dataDirectory,
+                database: database,
+                now: now,
+                growth: false
+            ).sizes.total
+        else { return policy.budgetBytes }
+        return policy.budget(used: used, free: freeSpace(mediaFolder.dataDirectory))
     }
 
     static func deletionEnd(cutoff: Date, spans: [(start: Date, end: Date)]) -> Date {

@@ -12,6 +12,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var watchedWindow: NSWindow?
     private var occlusionWatch: NSObjectProtocol?
     var onShownChange: (Bool) -> Void = { _ in }
+    var claudeLine: () -> String? = { nil }
 
     init(onAction: @escaping (MenuAction) -> Void) {
         self.onAction = onAction
@@ -72,7 +73,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         actions = []
-        for entry in MenuModel.entries(for: state) {
+        var shown = state
+        shown.claudeLine = claudeLine()
+        for entry in MenuModel.entries(for: shown) {
             menu.addItem(makeItem(entry))
         }
     }

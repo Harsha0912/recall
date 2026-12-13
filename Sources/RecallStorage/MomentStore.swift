@@ -36,7 +36,7 @@ public final class MomentStore: @unchecked Sendable {
             try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 8)
             _ = try statement.step()
             let rowID = database.lastInsertRowID
-            try writeBlocks(of: moment.text, rowID: rowID, staged: false)
+            try writeBlocks(of: moment.text, rowID: rowID)
             try index(rowID: rowID, moment: moment, command: nil)
         }
     }
@@ -45,8 +45,7 @@ public final class MomentStore: @unchecked Sendable {
         try database.inWriteScope {
             guard let old = try storedRow(id: moment.id) else { return }
             try index(rowID: old.rowID, moment: old.moment, command: "delete")
-            try writeBlocks(of: moment.text, rowID: old.rowID, staged: true)
-            try replaceBlocksWithStaged(rowID: old.rowID)
+            try rewriteBlocks(of: moment.text, rowID: old.rowID)
             let statement = try database.prepare(
                 """
                 UPDATE moments SET window_title = ?, url = ?, text = '', updated_at = ?
