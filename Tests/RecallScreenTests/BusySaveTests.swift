@@ -66,7 +66,10 @@ private final class SaveGate: @unchecked Sendable {
 
     await source.send(squareFrame(x: 0, at: 1))
     await source.send(squareFrame(x: 100, at: 400))
-    try await waitUntil { gate.retrying }
+    try await waitUntil {
+        let kept = await frames.frameCounts().kept
+        return gate.retrying && kept == 2
+    }
     #expect(gate.retrying)
     #expect(await frames.statusLine().contains("2 frames kept, 0 segments saved"))
 

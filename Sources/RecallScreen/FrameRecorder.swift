@@ -47,6 +47,7 @@ public actor FrameRecorder: CaptureSource {
     var failuresInARow = 0
     var restartTask: Task<Void, Never>?
     var saving: Task<Void, Never>?
+    let saveQueue = DispatchQueue(label: "recall.frame-recorder.save")
     let restartTiming: RestartTiming
     let displaysAwake: @Sendable () -> Bool
 

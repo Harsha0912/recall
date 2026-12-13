@@ -100,11 +100,14 @@ extension FrameRecorder {
     private func queueSave(_ closed: ClosedSegment) {
         let previous = saving
         let saver = saver
-        saving = Task.detached {
+        let queue = saveQueue
+        saving = Task {
             await previous?.value
-            guard await closed.startedAt > self.discardedUntil else { return }
-            let result = Result { try saver.save(closed) }
-            await self.finishSave(result)
+            let result: Result<VideoSegment, any Error> = await withCheckedContinuation {
+                continuation in
+                queue.async { continuation.resume(returning: Result { try saver.save(closed) }) }
+            }
+            finishSave(result)
         }
     }
 
