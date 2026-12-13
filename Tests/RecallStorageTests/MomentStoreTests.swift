@@ -238,6 +238,19 @@ func searchFindsWordsWithPunctuationInside(query: String) throws {
     #expect(try store.search("begins").count == 1)
 }
 
+@Test func updateWithSameTextOnlyMovesTheEndTimeAndKeepsSearch() throws {
+    let store = try TempDatabase().open()
+    var moment = makeMoment("same pineapple text", at: 1_000)
+    try store.insert(moment)
+
+    moment.updatedAt = Date(timeIntervalSince1970: 1_004)
+    try store.update(moment)
+
+    let hit = try #require(try store.search("pineapple").first)
+    #expect(hit.moment == moment)
+    #expect(try store.search("pineapple").count == 1)
+}
+
 @Test func textAfterANulCharacterIsSavedAndSearchable() throws {
     let store = try TempDatabase().open()
     let moment = makeMoment("visible head\u{0}hidden tail pineapple", title: "a\u{0}b")
