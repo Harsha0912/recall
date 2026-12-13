@@ -54,12 +54,12 @@ private final class Probe {
     private let exited = DispatchGroup()
     let evidence: Evidence
 
-    init(app: StagedApp, products: URL, timestamp: Date) throws {
+    init(app: StagedApp, products: URL, base: Int) throws {
         let root = app.root.deletingLastPathComponent()
         let output = Pipe()
         process.currentDirectoryURL = root
         process.executableURL = app.url("MacOS/RecallApp")
-        process.arguments = [String(Int(timestamp.timeIntervalSince1970))]
+        process.arguments = [String(base)]
         process.environment = [
             "HOME": root.path, "TMPDIR": root.path, "DYLD_FRAMEWORK_PATH": products.path,
         ]
@@ -116,13 +116,13 @@ private final class Probe {
         Issue.record("Probe termination was not confirmed")
     }
 
-    func stop(lastCapture: Date? = nil) throws {
+    func stop(finalBase: Int? = nil) throws {
         do {
             defer { Self.reap(process, input, exited) }
-            if let lastCapture {
+            if let finalBase {
                 let writer = input.fileHandleForWriting
                 try #require(fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0)
-                let line = String(Int(lastCapture.timeIntervalSince1970)) + "\n"
+                let line = String(finalBase) + "\n"
                 try writer.write(contentsOf: Data(line.utf8))
             }
         }
@@ -147,9 +147,19 @@ private final class Probe {
         let database = try UpdateProbeFixture.open(in: root, create: true)
         let schema = try database.schemaVersion()
         let key = SymmetricKey(size: .bits256)
-        var journal: UpdateJournal { UpdateJournal(directory: history, key: key) }
         let verifier = UpdateIdentity(check: signed)
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let signer = Curve25519.Signing.PrivateKey()
+        let gate = UpdateAssessment(
+            channel: "probe",
+            publicKey: signer.publicKey,
+            identity: verifier
+        )
+        var journal: UpdateJournal { UpdateJournal(directory: history, key: key, assessment: gate) }
+        let base = 1_800_000_000 - Int(DispatchTime.now().uptimeNanoseconds / 1_000_000_000)
+        let start = UpdateProbeFixture.timestamp(base: base)
+        try UpdateCadenceHistory(directory: history, key: key, assessment: gate).bootstrap(
+            at: start
+        )
         let seed = Moment(
             timestamp: start.addingTimeInterval(-1),
             appName: "Notebook",
@@ -189,30 +199,40 @@ private final class Probe {
         }
 
         var launches = [UUID]()
-        func launch(_ build: UpdateBuild, at timestamp: Date) throws -> Probe {
+        func launch(_ build: UpdateBuild, base: Int) throws -> Probe {
+            let before = UpdateProbeFixture.timestamp(base: base)
             let child = try Probe(
                 app: installed,
                 products: executable.deletingLastPathComponent(),
-                timestamp: timestamp
+                base: base
             )
             let evidence = child.evidence
             try #require(evidence.revision == build.revision && evidence.schema == build.schema)
             try #require(executables[build.revision] == evidence.inode)
             try #require(evidence.direct == 1 && evidence.mcp == 1)
             try #require(!launches.contains(evidence.launch))
-            try #require(try latest(evidence.launch).timestamp == timestamp)
+            let capture = try latest(evidence.launch).timestamp
+            try #require(capture >= before && capture <= UpdateProbeFixture.timestamp(base: base))
             launches.append(evidence.launch)
             return child
         }
 
         let original = try stage(installed, version: "2", revision: "a", mode: "keyword")
-        var previous = Tx.Segment(build: original, start: start)
-        var active: Probe? = try launch(original, at: start)
+        var active: Probe? = try launch(original, base: base)
         defer { active = nil }
         try #require(active?.evidence.required == 1)
+        let first = try #require(active?.evidence.launch)
+        let baseline = try latest(first).timestamp
+        var previous = Tx.Segment(build: original, start: baseline)
+        var origin = UpdateJournal.Origin.bootstrap(
+            history: .init(installedSequence: 2, highWater: 2, lastObserved: start),
+            launchID: first
+        )
         var completed = [Tx.Transition]()
 
-        for rollback in [false, true] {
+        let triggers: [UpdateCadence.Trigger] = [.manual, .daily]
+        for trigger in triggers {
+            let rollback = trigger == .daily
             let version = rollback ? "4" : "3"
             let alternate = StagedApp(
                 root: root.appendingPathComponent("Build" + version + ".app", isDirectory: true)
@@ -224,21 +244,32 @@ private final class Probe {
                 revision: rollback ? "c" : "b",
                 mode: rollback ? "meaning" : "keyword"
             )
-            let approval = UpdateCheck.Approval(installed: previous.build, candidate: candidate)
-            try verifier.verifyUpgrade(
-                installed: installed.root,
-                candidate: alternate.root,
-                approval: approval
+            let day = 86_400
+            let shift = rollback ? 2 * day : day
+            let due = baseline.addingTimeInterval(Double(shift))
+            let legBase = base + shift
+            let sequence: UInt64 = rollback ? 4 : 3
+            let payload = UpdateAssessment.Review(
+                channel: gate.channel,
+                installed: previous.build,
+                candidate: candidate,
+                installedSequence: sequence - 1,
+                candidateSequence: sequence,
+                issuedAt: Int64(start.timeIntervalSince1970),
+                expiresAt: Int64(due.timeIntervalSince1970) + Int64(day)
+            )
+            let review = try UpdateAssessment.SignedReview(
+                payload: payload,
+                signature: signer.signature(for: payload.signingBytes())
             )
             let check = UpdateCheck(
                 installed: previous.build,
                 candidate: candidate,
-                approval: approval,
-                benchmark: .active(since: start)
+                approval: .init(installed: payload.installed, candidate: payload.candidate),
+                benchmark: .active(since: baseline)
             )
-            let now = start.addingTimeInterval(rollback ? 172_800 : 86_400)
 
-            func observe(_ offset: TimeInterval) throws -> Tx.Observation {
+            func observe() throws -> Tx.Observation {
                 let build = try verifier.inspect(bundle: installed.root)
                 let other = try verifier.inspect(bundle: alternate.root)
                 var runtime = Tx.Runtime.stopped
@@ -249,7 +280,7 @@ private final class Probe {
                     runtime = .running(build: build, launchID: active.evidence.launch)
                 }
                 return Tx.Observation(
-                    time: now.addingTimeInterval(offset),
+                    time: UpdateProbeFixture.timestamp(base: legBase),
                     safety: .safe,
                     verifiedInstalled: build,
                     verifiedAlternate: other,
@@ -258,16 +289,53 @@ private final class Probe {
                 )
             }
 
-            let trigger: UpdateCheck.Trigger =
-                rollback ? .daily(lastCheck: start.addingTimeInterval(86_400)) : .manual
-            _ = try journal.begin(
-                check: check,
-                trigger: trigger,
-                segment: previous,
-                observation: observe(0)
-            )
+            func prepare(_ trigger: UpdateCadence.Trigger, at time: Date, current: Bool = false)
+                throws -> UpdateCoordinator.Result
+            {
+                let coordinator = UpdateCoordinator(
+                    directory: history,
+                    key: key,
+                    assessment: gate,
+                    now: { time },
+                    observe: {
+                        let state = try observe()
+                        return .init(
+                            benchmark: check.benchmark,
+                            paused: false,
+                            safety: state.safety,
+                            schema: state.schema,
+                            runtime: state.runtime
+                        )
+                    }
+                )
+                return try coordinator.prepare(
+                    trigger,
+                    from: origin,
+                    installed: installed.root,
+                    candidate: current ? installed.root : alternate.root,
+                    review: current ? nil : review,
+                    segment: previous
+                )
+            }
+            guard case .checked(let early) = try prepare(.daily, at: due.addingTimeInterval(-1)),
+                early.report?.decision == (rollback ? nil : .baseline), early.nextDaily == due
+            else { Issue.record("Expected a protected or not-yet-due check"); return }
+            if !rollback {
+                guard case .checked(let current) = try prepare(.daily, at: due, current: true),
+                    current.report?.decision == .current,
+                    current.nextDaily == due.addingTimeInterval(Double(day))
+                else { Issue.record("Expected the first completed daily check"); return }
+            }
+            guard
+                case .reserved(let token, let result) = try prepare(trigger, at: due),
+                result.report?.decision == .eligible(sequence: sequence),
+                result.nextDaily == due.addingTimeInterval(Double(day)),
+                let stop = try journal.current(), stop.id == token, stop.transaction.step == .stop,
+                stop.transaction.originalLaunch == active?.evidence.launch
+            else { Issue.record("Expected a confirmed reservation for the running probe"); return }
 
-            func step(_ action: Tx.Step, _ offset: TimeInterval) throws {
+            var finalCapture: Date?
+            func step(_ action: Tx.Step) throws {
                 let saved = try #require(try journal.current())
                 try #require(saved.transaction.step == action)
                 try #require(saved.completed == completed)
@@ -276,11 +344,17 @@ private final class Probe {
                 switch action {
                 case .stop, .stopForRollback:
                     let child = try #require(active)
-                    try child.stop(lastCapture: action == .stop ? now : nil)
+                    let before = UpdateProbeFixture.timestamp(base: legBase)
+                    try child.stop(finalBase: action == .stop ? legBase : nil)
                     active = nil
                     if action == .stop {
-                        lastCapture = try latest(child.evidence.launch).updatedAt
-                        try #require(lastCapture == now)
+                        let record = try latest(child.evidence.launch)
+                        let end = try #require(record.updatedAt)
+                        try #require(
+                            end >= before && end <= UpdateProbeFixture.timestamp(base: legBase)
+                        )
+                        lastCapture = end
+                        finalCapture = end
                     }
                 case .exchange, .restore:
                     try #require(
@@ -290,7 +364,7 @@ private final class Probe {
                 case .launch, .relaunch:
                     active = try launch(
                         action == .launch ? candidate : previous.build,
-                        at: now.addingTimeInterval(offset)
+                        base: legBase
                     )
                 case .verify, .verifyRecovery:
                     let evidence = try #require(active?.evidence)
@@ -308,36 +382,41 @@ private final class Probe {
                 _ = try journal.reconcile(
                     expected: saved.id,
                     check: check,
-                    observation: observe(offset),
+                    observation: observe(),
+                    paused: false,
                     stoppedAtLastCapture: lastCapture,
                     health: health,
                     rollbackSafe: schema == previous.build.schema
                 )
             }
 
-            try step(.stop, 1)
-            try step(.exchange, 2)
-            try step(.launch, 3)
-            try step(.verify, 4)
+            try step(.stop)
+            try step(.exchange)
+            try step(.launch)
+            try step(.verify)
             if rollback {
-                try step(.stopForRollback, 5)
-                try step(.restore, 6)
-                try step(.relaunch, 7)
-                try step(.verifyRecovery, 8)
+                try step(.stopForRollback)
+                try step(.restore)
+                try step(.relaunch)
+                try step(.verifyRecovery)
             }
 
+            let launchID = try #require(active?.evidence.launch)
             let change = Tx.Transition(
                 previous: previous,
                 candidate: candidate,
-                lastCapture: now,
+                lastCapture: try #require(finalCapture),
                 next: .init(
                     build: rollback ? previous.build : candidate,
-                    start: now.addingTimeInterval(rollback ? 7 : 3)
+                    start: try latest(launchID).timestamp
                 )
             )
             let saved = try #require(try journal.current())
             let expected: Tx.Step = rollback ? .rolledBack(change) : .updated(change)
             try #require(saved.transaction.step == expected)
+            try #require(change.captureGap > 0 && saved.transaction.activeLaunch == launchID)
+            try #require(saved.sequence?.installed == 3 && saved.sequence?.highWater == sequence)
+            origin = .continuing(expected: saved.id)
             completed.append(change)
             try #require(saved.completed == completed)
             previous = change.next
@@ -350,10 +429,19 @@ private final class Probe {
             from: seed.timestamp,
             to: previous.start.addingTimeInterval(1)
         )
-        #expect(rows.first == seed)
-        #expect(rows.dropFirst().map(\.id) == launches)
-        #expect(rows.compactMap(\.updatedAt) == completed.map(\.lastCapture))
-        #expect(try journal.current()?.completed == completed)
+        try #require(rows.first == seed)
+        try #require(rows.dropFirst().map(\.id) == launches)
+        try #require(rows.compactMap(\.updatedAt) == completed.map(\.lastCapture))
+        let durable = try #require(try journal.current())
+        try #require(durable.completed == completed && completed.count == triggers.count)
+        for (trigger, change) in zip(triggers, durable.completed) {
+            let restored = change.next.build == change.previous.build
+            print(
+                "UPDATE_PROBE_V1 trigger=\(trigger) rollback=\(restored) "
+                    + "from=\(change.previous.build.version) candidate=\(change.candidate.version) "
+                    + "resumed=\(change.next.build.version) monotonicGapSeconds=\(change.captureGap)"
+            )
+        }
     }
 }
 
