@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Testing
 
@@ -118,6 +119,29 @@ private final class Fixture {
 
 @Suite
 struct UpdateJournalTests {
+    @Test(arguments: [true, false])
+    func aSurvivingDescriptorDoesNotExtendTheLock(throwing: Bool) throws {
+        let fixture = try Fixture()
+        let path = fixture.directory.appendingPathComponent("updates.lock").path
+        var duplicate: Int32 = -1
+        defer { if duplicate >= 0 { close(duplicate) } }
+        do {
+            let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+            try #require(fd >= 0)
+            defer { close(fd) }
+            try UpdateJournal.withExclusiveLock(on: fd) {
+                duplicate = dup(fd)
+                try #require(duplicate >= 0)
+                #expect(throws: UpdateJournal.Failure.busy) { try fixture.journal.current() }
+                if throwing { throw UpdateJournal.Failure.conflict }
+            }
+            #expect(!throwing)
+        } catch UpdateJournal.Failure.conflict {
+            #expect(throwing)
+        }
+        #expect(try fixture.journal.current() == nil)
+    }
+
     @Test func aRestartKeepsOneBoundaryAndRequiresContinuityForTheNextVersion() throws {
         let fixture = try Fixture()
         let verified = try fixture.verify(search: true)

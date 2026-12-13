@@ -117,8 +117,13 @@ struct UpdateJournal {
         let fd = openat(folder, "updates.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw Failure.unavailable }
         defer { close(fd) }
+        return try Self.withExclusiveLock(on: fd) { try body(folder) }
+    }
+
+    static func withExclusiveLock<T>(on fd: Int32, _ body: () throws -> T) throws -> T {
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure.busy }
-        return try body(folder)
+        defer { _ = flock(fd, LOCK_UN) }
+        return try body()
     }
 
     private func read(_ folder: Int32) throws -> Checkpoint? {
