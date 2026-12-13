@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import RecallCore
 import RecallScreen
@@ -11,11 +12,14 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public nonisolated let name = "Screen text"
+    public static let restAfter: TimeInterval = 30
+    public static let restingInterval: TimeInterval = 10
 
     private let pipeline: CapturePipeline
     private let interval: TimeInterval
     private let isTrusted: @Sendable () -> Bool
     private let isAway: @Sendable () -> Bool
+    private let secondsSinceInput: @Sendable () -> TimeInterval
     private let onReport: @Sendable (Report) -> Void
     private var task: Task<Void, Never>?
     private var paused = false
@@ -27,12 +31,14 @@ public actor ScreenTextSource: CaptureSource {
         interval: TimeInterval,
         isTrusted: @escaping @Sendable () -> Bool = { AccessibilityReader.isTrusted },
         isAway: @escaping @Sendable () -> Bool = { false },
+        secondsSinceInput: @escaping @Sendable () -> TimeInterval = { 0 },
         onReport: @escaping @Sendable (Report) -> Void = { _ in }
     ) {
         self.pipeline = pipeline
         self.interval = interval
         self.isTrusted = isTrusted
         self.isAway = isAway
+        self.secondsSinceInput = secondsSinceInput
         self.onReport = onReport
     }
 
@@ -91,9 +97,22 @@ public actor ScreenTextSource: CaptureSource {
 
     private func runLoop() async {
         while !Task.isCancelled {
-            tick()
-            try? await Task.sleep(for: .seconds(interval))
+            let report = tick()
+            let wait = Self.wait(after: report, interval: interval, idleFor: secondsSinceInput())
+            try? await Task.sleep(for: .seconds(wait))
         }
+    }
+
+    public static func wait(after report: Report, interval: TimeInterval, idleFor: TimeInterval)
+        -> TimeInterval
+    {
+        guard case .captured(.unchanged, _) = report, idleFor >= restAfter else { return interval }
+        return max(interval, restingInterval)
+    }
+
+    public static func secondsSinceLastInput() -> TimeInterval {
+        guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
     }
 
     private static func line(for report: Report) -> String {

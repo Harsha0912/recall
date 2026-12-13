@@ -16,6 +16,7 @@ extension AppDelegate {
             pipeline: pipeline,
             interval: context.config.captureInterval,
             isAway: isAway,
+            secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
             onReport: { [weak self] report in
                 Task { @MainActor in self?.handle(report) }
             }

@@ -318,7 +318,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 
 - `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
 - `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and the Recall menu say which mode is on. Quit and reopen Recall after changing it.
-- `captureIntervalSeconds` is how often screen text is read. The default is 2, the smallest allowed is 0.5.
+- `captureIntervalSeconds` is how often screen text is read. The default is 2, the smallest allowed is 0.5. When nobody has touched the keyboard, mouse or trackpad for 30 seconds and the front window's text did not change, Recall reads it every 10 seconds instead, until the text changes or you touch the Mac.
 - `transcriptionTier` is `auto`, `light` or `heavy`. It picks the defaults in the table below. `auto` means light under 16 GB of memory and heavy otherwise.
 - `visualRecord.enabled` turns the visual record off (text only) when false. `resolutionScale` is 0.1 to 1, `maxFramesPerSecond` 0.1 to 5, `retentionDays` 1 to 3,650.
 - `audio.retentionDays` is how long audio files are kept, 1 to 3,650 days. Their transcripts stay. `audio.multilingual` set to true runs Parakeet v3 instead of v2 in the app.

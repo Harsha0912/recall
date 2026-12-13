@@ -2425,3 +2425,7 @@ The 4,000-character page cap counted only each entry's text. On the Mac, a three
 ## 2026-12-13: The Claude Code setup command replaces an older entry
 
 The onboarding re-walk found that `claude mcp add` stops with "already exists" when a `recall` entry is there, and keeps the old entry's path, which after a reinstall can point at a build that is gone. The copied command now starts with `claude mcp remove --scope user recall 2>/dev/null;`, and `recall connect` runs the same remove, ignoring its result, before it adds. The entry is always Recall's own, so replacing it loses nothing.
+
+## 2026-12-13: Screen text rests when the Mac is untouched and nothing changes
+
+An idle profile on the M2 Air (d5da9e1, Chrome in front, nobody at the Mac) spent 23 to 30% of Recall's busy samples walking the front window's Accessibility tree every 2 seconds, only to find the same text. Now, when the last read was unchanged and there has been no keyboard, mouse or trackpad input for 30 seconds (`CGEventSource.secondsSinceLastEventType` for any input), the next read waits 10 seconds instead of 2. Any change or any input goes back to the normal interval on the next read. The cost: text that changes on its own while nobody touches the Mac, such as a chat message arriving, is saved up to 10 seconds later, with that later time. A setting above 10 seconds is never shortened.

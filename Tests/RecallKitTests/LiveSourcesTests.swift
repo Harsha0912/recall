@@ -126,3 +126,14 @@ private func tempFolder() -> URL {
     }
     #expect(try store.count() == 0)
 }
+
+@Test func screenTextRestsOnlyWhenNothingChangesAndNobodyTouchesTheMac() {
+    let unchanged = ScreenTextSource.Report.captured(.unchanged, momentCount: 3)
+    let wait = ScreenTextSource.wait(after:interval:idleFor:)
+
+    #expect(wait(unchanged, 2, 31) == ScreenTextSource.restingInterval)
+    #expect(wait(unchanged, 2, 5) == 2)
+    #expect(wait(.captured(.nothingOnScreen, momentCount: 3), 2, 600) == 2)
+    #expect(wait(.paused, 2, 600) == 2)
+    #expect(wait(unchanged, 20, 600) == 20)
+}
