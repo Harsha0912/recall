@@ -6,7 +6,7 @@ import ScreenCaptureKit
 
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
-    public static let restingSurveyGap: Duration = .seconds(8)
+    public static let restingSurveyGap: Duration = .seconds(60)
 
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
