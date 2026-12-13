@@ -326,6 +326,22 @@ struct UpdateJournalTests {
         }
     }
 
+    @Test func unsignedJournalCannotAuthorizeRecoveryFromARejectedSpawn() throws {
+        let fixture = try Fixture()
+        try fixture.reachLaunch()
+        let launch = try #require(try fixture.journal.current())
+        #expect(throws: UpdateJournal.Failure.ineligible) {
+            try fixture.journal.reconcile(
+                expected: launch.id,
+                check: pair,
+                observation: snapshot(4),
+                launchFailure: .notStarted,
+                rollbackSafe: true
+            )
+        }
+        #expect(try fixture.journal.current()?.id == launch.id)
+    }
+
     @Test func aDifferentApprovalCannotResumeAnExchange() throws {
         let fixture = try Fixture()
         _ = try fixture.begin()

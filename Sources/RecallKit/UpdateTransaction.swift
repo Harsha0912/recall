@@ -76,6 +76,10 @@ struct UpdateTransaction: Sendable, Codable {
         case safe, call, unsafeCapture, uncertain
     }
 
+    enum LaunchFailure: Error {
+        case notStarted
+    }
+
     enum Runtime: Equatable, Sendable {
         case stopped
         case running(build: UpdateBuild, launchID: UUID)
@@ -175,6 +179,7 @@ struct UpdateTransaction: Sendable, Codable {
         _ observation: Observation,
         stoppedAtLastCapture: Date? = nil,
         health: Health? = nil,
+        launchFailure: LaunchFailure? = nil,
         rollbackSafe: Bool = false,
         forwardAuthorized: Bool = true
     ) {
@@ -195,6 +200,13 @@ struct UpdateTransaction: Sendable, Codable {
         let replaced =
             observation.verifiedInstalled == candidate
             && observation.verifiedAlternate == previous.build
+        if launchFailure == .notStarted {
+            guard pending == .launch, observation.runtime == .stopped, health == nil,
+                replaced, rollbackSafe
+            else { return }
+            step = .restore
+            return
+        }
         switch (pending, observation.runtime) {
         case (.stop, .stopped), (.awaitingConfirmation, .stopped):
             guard original else { return }
