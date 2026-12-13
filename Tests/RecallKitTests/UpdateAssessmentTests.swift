@@ -571,3 +571,286 @@ struct UpdateSequenceTests {
         }
     }
 }
+
+private final class CadenceFixture {
+    let pair: Pair
+    let review: Gate.SignedReview
+    var time = now
+    var timeDuringInspection: Date?
+    var state: UpdateCadence.State? = .init(daily: .first, lastObserved: now)
+    var benchmark = UpdateCheck.Benchmark.inactive
+    var paused = false
+    var safety = Transaction.Safety.safe
+    var schema: Int? = 7
+    var reads = 0
+    var onRead: (() throws -> Void)?
+    var rejectSave = false
+    let lock = NSLock()
+
+    struct Adapter: UpdateCadence.History {
+        let store: CadenceFixture
+
+        func withExclusiveAccess<T>(
+            _ body: (UpdateCadence.State?, (UpdateCadence.State) throws -> Void) throws -> T
+        ) throws -> T {
+            guard store.lock.try() else { throw UpdateCadence.Failure.busy }
+            defer { store.lock.unlock() }
+            return try body(store.state) { next in
+                if store.rejectSave { throw CocoaError(.fileWriteUnknown) }
+                store.state = next
+            }
+        }
+    }
+
+    init(_ pair: Pair) throws {
+        self.pair = pair
+        review = try pair.review(expires: epoch + 86_401)
+    }
+
+    var coordinator: UpdateCadence {
+        UpdateCadence(
+            assessment: Gate(
+                channel: "stable",
+                publicKey: pair.key.publicKey,
+                identity: UpdateIdentity(check: { url in
+                    if let time = self.timeDuringInspection { self.time = time }
+                    return signed(url)
+                })
+            ),
+            history: Adapter(store: self),
+            now: { self.time },
+            evidence: {
+                self.reads += 1
+                try self.onRead?()
+                return .init(
+                    installed: self.pair.old,
+                    candidate: self.pair.new,
+                    review: self.review,
+                    releases: .init(installedSequence: 4, highWater: 5, lastObserved: now),
+                    benchmark: self.benchmark,
+                    schema: self.schema,
+                    paused: self.paused,
+                    safety: self.safety
+                )
+            }
+        )
+    }
+}
+
+@Suite
+struct UpdateCadenceTests {
+    @Test func authorizationExpiresDuringBundleInspection() throws {
+        try withPair { pair, _, _ in
+            for trigger in [UpdateCadence.Trigger.manual, .daily] {
+                let fixture = try CadenceFixture(pair)
+                let expiry = Date(timeIntervalSince1970: Double(fixture.review.payload.expiresAt))
+                fixture.time = expiry.addingTimeInterval(-1)
+                fixture.timeDuringInspection = expiry
+                let result = try fixture.coordinator.check(trigger)
+                #expect(result.report?.decision == .expired)
+                #expect(fixture.state?.lastObserved == expiry)
+            }
+        }
+    }
+
+    @Test func regressedCompletionClockCannotLowerTheRestartBoundary() throws {
+        try withPair { pair, _, _ in
+            for trigger in [UpdateCadence.Trigger.manual, .daily] {
+                let fixture = try CadenceFixture(pair)
+                let high = now.addingTimeInterval(600)
+                fixture.onRead = { [unowned fixture] in fixture.time = high }
+                fixture.timeDuringInspection = now.addingTimeInterval(300)
+                #expect(throws: UpdateCadence.Failure.discontinuity) {
+                    try fixture.coordinator.check(trigger)
+                }
+                #expect(fixture.state?.lastObserved == high)
+                let restarted = try CadenceFixture(pair)
+                restarted.state = fixture.state
+                restarted.time = now.addingTimeInterval(301)
+                #expect(throws: UpdateCadence.Failure.discontinuity) {
+                    try restarted.coordinator.check(.manual)
+                }
+                #expect(restarted.reads == 0)
+            }
+        }
+    }
+
+    @Test func manualAndRestartPreserveTheExactDailyBoundary() throws {
+        try withPair { pair, _, _ in
+            let fixture = try CadenceFixture(pair)
+            fixture.benchmark = .active(since: now.addingTimeInterval(1 - day))
+            let first = now.addingTimeInterval(1)
+            for trigger in [UpdateCadence.Trigger.manual, .daily] {
+                let early = try fixture.coordinator.check(trigger)
+                #expect(early.report?.decision == .baseline)
+                #expect(early.nextDaily == first)
+            }
+            fixture.time = first
+            let checked = try fixture.coordinator.check(.daily)
+            let report = try #require(checked.report)
+            #expect(report.installed == fixture.review.payload.installed)
+            #expect(report.candidate == fixture.review.payload.candidate)
+            #expect(report.decision == .eligible(sequence: 6))
+            let due = first.addingTimeInterval(day)
+            #expect(checked.nextDaily == due)
+
+            let restarted = try CadenceFixture(pair)
+            restarted.state = try JSONDecoder().decode(
+                UpdateCadence.State.self,
+                from: JSONEncoder().encode(fixture.state)
+            )
+            restarted.time = due.addingTimeInterval(-1)
+            let manual = try restarted.coordinator.check(.manual)
+            #expect(manual.report?.decision == .eligible(sequence: 6))
+            #expect(manual.nextDaily == due)
+            let waiting = try restarted.coordinator.check(.daily)
+            #expect(waiting.report == nil)
+            #expect(waiting.nextDaily == due)
+            #expect(restarted.reads == 1)
+            restarted.time = due
+            let next = try restarted.coordinator.check(.daily)
+            #expect(next.report?.decision == .expired)
+            #expect(next.nextDaily == due.addingTimeInterval(day))
+            #expect(try restarted.coordinator.check(.manual).report?.decision == .expired)
+        }
+    }
+
+    @Test func manualUsesFreshSafetyWithoutConsumingADailyCheck() throws {
+        try withPair { pair, _, _ in
+            let fixture = try CadenceFixture(pair)
+            let shared = fixture.coordinator
+            fixture.paused = true
+            #expect(try shared.check(.manual).report?.decision == .paused)
+            fixture.paused = false
+            fixture.safety = .call
+            #expect(try shared.check(.manual).report?.decision == .call)
+            fixture.safety = .unsafeCapture
+            #expect(try shared.check(.manual).report?.decision == .unsafeCapture)
+            fixture.safety = .safe
+            fixture.schema = nil
+            #expect(try shared.check(.manual).report?.decision == .incompatible)
+            #expect(fixture.state?.daily == .first)
+        }
+    }
+
+    @Test func temporarySafetyHoldsRetryAfterRestartWithoutConsumingTheDay() throws {
+        try withPair { pair, _, _ in
+            for hold in [Gate.Decision.call, .paused, .unsafeCapture] {
+                let fixture = try CadenceFixture(pair)
+                let previous = UpdateCadence.State.Daily.checked(now.addingTimeInterval(-day))
+                fixture.state?.daily = previous
+                fixture.paused = hold == .paused
+                if hold == .call { fixture.safety = .call }
+                if hold == .unsafeCapture { fixture.safety = .unsafeCapture }
+                let deferred = try fixture.coordinator.check(.daily)
+                #expect(deferred.report?.decision == hold)
+                #expect(deferred.report?.nextCheck == deferred.nextDaily)
+                #expect(deferred.nextDaily == now.addingTimeInterval(300))
+                #expect(fixture.state?.daily == previous)
+
+                let restarted = try CadenceFixture(pair)
+                restarted.state = try JSONDecoder().decode(
+                    UpdateCadence.State.self,
+                    from: JSONEncoder().encode(fixture.state)
+                )
+                restarted.time = now.addingTimeInterval(299)
+                #expect(try restarted.coordinator.check(.daily).report == nil)
+                restarted.time = deferred.nextDaily
+                let result = try restarted.coordinator.check(.daily)
+                #expect(result.report?.decision == .eligible(sequence: 6))
+                #expect(result.nextDaily == restarted.time.addingTimeInterval(day))
+            }
+        }
+    }
+
+    @Test func skippedChecksRememberTimeAndManualChecksCanCrossTheDeadline() throws {
+        try withPair { pair, _, _ in
+            let fixture = try CadenceFixture(pair)
+            let due = try fixture.coordinator.check(.daily).nextDaily
+            fixture.time = due.addingTimeInterval(-2)
+            #expect(try fixture.coordinator.check(.daily).report == nil)
+            fixture.time = due.addingTimeInterval(-3)
+            #expect(throws: UpdateCadence.Failure.discontinuity) {
+                try fixture.coordinator.check(.manual)
+            }
+            fixture.time = due.addingTimeInterval(-1)
+            let second = fixture.coordinator
+            fixture.onRead = { [unowned fixture] in
+                fixture.onRead = nil
+                fixture.time = due.addingTimeInterval(1)
+                #expect(throws: UpdateCadence.Failure.busy) { try second.check(.daily) }
+            }
+            let manual = try fixture.coordinator.check(.manual)
+            #expect(manual.nextDaily == fixture.time)
+            #expect(fixture.state?.daily == .checked(now))
+            #expect(fixture.reads == 2)
+            let completed = try second.check(.daily)
+            #expect(completed.nextDaily == fixture.time.addingTimeInterval(day))
+        }
+    }
+
+    @Test func overlappingChecksAndFailedAttemptsCannotSpin() throws {
+        try withPair { pair, _, _ in
+            let fixture = try CadenceFixture(pair)
+            fixture.onRead = {
+                fixture.onRead = nil
+                #expect(throws: UpdateCadence.Failure.busy) {
+                    try fixture.coordinator.check(.manual)
+                }
+                fixture.time = now.addingTimeInterval(360)
+                throw CocoaError(.fileReadUnknown)
+            }
+            #expect(throws: CocoaError.self) { try fixture.coordinator.check(.daily) }
+            let waiting = try fixture.coordinator.check(.daily)
+            #expect(waiting.report == nil)
+            #expect(waiting.nextDaily == fixture.time.addingTimeInterval(300))
+            #expect(fixture.reads == 1)
+            fixture.time = waiting.nextDaily
+            fixture.benchmark = .unknown
+            let uncertain = try fixture.coordinator.check(.daily)
+            #expect(uncertain.report?.decision == .uncertain)
+            #expect(uncertain.nextDaily > fixture.time)
+            #expect(try fixture.coordinator.check(.daily).report == nil)
+            #expect(fixture.state?.daily == .first)
+            #expect(fixture.reads == 2)
+        }
+    }
+
+    @Test func aFailedCompletionWriteWithholdsEligibilityAndKeepsTheRetryDelay() throws {
+        try withPair { pair, _, _ in
+            let fixture = try CadenceFixture(pair)
+            fixture.onRead = { [unowned fixture] in fixture.rejectSave = true }
+            #expect(throws: CocoaError.self) { try fixture.coordinator.check(.daily) }
+            #expect(fixture.state?.daily == .first)
+            let waiting = try fixture.coordinator.check(.daily)
+            #expect(waiting.report == nil)
+            #expect(waiting.nextDaily == now.addingTimeInterval(300))
+            #expect(fixture.reads == 1)
+        }
+    }
+
+    @Test func missingHistoryAndInvalidTimeFailBeforeInspection() throws {
+        try withPair { pair, _, _ in
+            let fixture = try CadenceFixture(pair)
+            for state: UpdateCadence.State? in [
+                nil,
+                .init(daily: .first, lastObserved: now, delay: .retry(now.addingTimeInterval(301))),
+                .init(daily: .first, lastObserved: now.addingTimeInterval(1)),
+                .init(daily: .checked(now), lastObserved: now.addingTimeInterval(-1)),
+                .init(
+                    daily: .first,
+                    lastObserved: now,
+                    delay: .retry(.init(timeIntervalSince1970: .nan))
+                ),
+            ] {
+                fixture.state = state
+                for trigger in [UpdateCadence.Trigger.manual, .daily] {
+                    #expect(throws: UpdateCadence.Failure.discontinuity) {
+                        try fixture.coordinator.check(trigger)
+                    }
+                }
+            }
+            #expect(fixture.reads == 0)
+        }
+    }
+}
