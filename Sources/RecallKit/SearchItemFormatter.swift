@@ -30,6 +30,10 @@ public enum SearchItemFormatter {
                 lines = ["\(time)  audio   \(speaker) (\(record.stream.rawValue))"]
             }
             lines.append("  \(TerminalText.clean(oneLine(item.snippet)))")
+            if item.similar > 0 {
+                let noun = item.similar == 1 ? "match" : "matches"
+                lines.append("  + \(item.similar) similar screen \(noun)")
+            }
             blocks.append(lines.joined(separator: "\n"))
         }
         return blocks.joined(separator: "\n\n")
@@ -52,6 +56,7 @@ public enum SearchItemFormatter {
         let kind: String
         let time: Date
         let snippet: String
+        let similar: Int
         let score: Double
         let foundBy: [String]
         var id: String
@@ -66,6 +71,7 @@ public enum SearchItemFormatter {
         init(_ item: SearchItem) {
             time = item.time
             snippet = item.snippet
+            similar = item.similar
             score = item.score
             foundBy = item.foundBy.map(\.rawValue).sorted()
             switch item.source {
