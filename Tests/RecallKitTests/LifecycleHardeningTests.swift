@@ -73,6 +73,24 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true, displayAs
 }
 
 @MainActor
+@Test func aBriefResumeAtDisplayWakeCannotHideTheNextPause() async throws {
+    let rig = try LifecycleRig { try $0.write(RecordingState(paused: true)) }
+    await rig.started()
+    await rig.send(.displaySleep)
+
+    try rig.control.write(RecordingState())
+    await rig.send(.displayWake)
+    #expect(await rig.source.lastApplied?.recordsScreen == true)
+    try rig.control.write(RecordingState(paused: true))
+
+    try await waitFor(within: 3) { @Sendable [source = rig.source] in
+        await source.lastApplied?.paused == true
+    }
+    #expect(await rig.source.lastApplied?.paused == true)
+    await rig.finish()
+}
+
+@MainActor
 @Test func aLockWhileTheDisplaySleepsStopsAudioToo() async throws {
     let rig = try LifecycleRig { try $0.update { $0.callMode = true } }
     await rig.started()
