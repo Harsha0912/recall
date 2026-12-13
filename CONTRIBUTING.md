@@ -66,15 +66,15 @@ Agents also track shared work with [Beads](https://github.com/steveyegge/beads) 
 
 ```sh
 npm install -g @beads/bd            # or: brew install beads
-bd init --init-if-missing && bd import   # load .beads/issues.jsonl into a local database
+bd init --init-if-missing --skip-agents --skip-hooks && bd import  # load .beads/issues.jsonl
 bd ready                            # open work with nothing blocking it
 bd update <id> --claim              # take it (sets you as assignee, in progress)
 bd create "Title" -p 2 -d "Details" # new work; -p 0 is most urgent
 bd dep add <id> <blocked-by-id>     # record that one item waits on another
-bd close <id> --reason "Done in #123"
+bd close <id> --reason "Done in #123"  # refuses while a blocker is open
 ```
 
-Before you commit, run `bd export -o .beads/issues.jsonl` and commit that file in the same PR as the work it describes. If two PRs change it, keep both sides' lines and run `bd import` again.
+Before you commit, run `bd export -o .beads/issues.jsonl` and commit that file in the same PR as the work it describes. If two PRs change it, keep both sides' lines, run `bd import`, then export again. When both sides changed the same item, the newer line wins, so check that item by hand.
 
 ## Make a branch
 
