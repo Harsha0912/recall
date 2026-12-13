@@ -18,6 +18,7 @@ public struct ProcessLock: Sendable {
 
     public func held<Result>(
         in directory: URL,
+        timeout: TimeInterval = 30,
         whileWaiting: () -> Void = {},
         _ body: () throws -> Result
     ) throws -> Result {
@@ -32,15 +33,32 @@ public struct ProcessLock: Sendable {
             throw StorageError.keyLockFailed(path: path, errno: errno)
         }
         defer { close(descriptor) }
-        if flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
-            whileWaiting()
-        }
-        while flock(descriptor, LOCK_EX) != 0 {
-            guard errno == EINTR else {
-                throw StorageError.keyLockFailed(path: path, errno: errno)
-            }
-        }
+        try lock(descriptor, path: path, timeout: timeout, whileWaiting: whileWaiting)
         defer { flock(descriptor, LOCK_UN) }
         return try body()
+    }
+
+    private func lock(
+        _ descriptor: Int32,
+        path: String,
+        timeout: TimeInterval,
+        whileWaiting: () -> Void
+    ) throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var reported = false
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            guard code == EWOULDBLOCK || code == EINTR else {
+                throw StorageError.keyLockFailed(path: path, errno: code)
+            }
+            if !reported {
+                whileWaiting()
+                reported = true
+            }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw StorageError.lockWaitTimedOut(path: path, seconds: timeout)
+            }
+            usleep(50_000)
+        }
     }
 }
