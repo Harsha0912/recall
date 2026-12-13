@@ -32,7 +32,9 @@ private final class Lines: @unchecked Sendable {
 }
 
 private func makeFlow(
-    lines: Lines = Lines(), fps: Double = 1, reportsSurveyCounts: Bool = false
+    lines: Lines = Lines(),
+    fps: Double = 1,
+    reportsSurveyCounts: Bool = false
 ) -> FrameFlow {
     FrameFlow(
         maxFramesPerSecond: fps,
@@ -213,7 +215,10 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(
         flow.ledger.snapshot.surveyCounts
             == ScreenSurveyCounts(
-                displayChecks: 24, filtersBuilt: 3, updatesAttempted: 3, updatesSucceeded: 2
+                displayChecks: 24,
+                filtersBuilt: 3,
+                updatesAttempted: 3,
+                updatesSucceeded: 2
             )
     )
     #expect(flow.gate.allowsFrame(onDisplayAt: display))
