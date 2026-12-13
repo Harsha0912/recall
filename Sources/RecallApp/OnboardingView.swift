@@ -129,6 +129,7 @@ struct OnboardingDoneView: View {
                 "Work as usual. In a minute, search for something you just saw or said, "
                     + "and Recall finds the moment."
             )
+            .fixedSize(horizontal: false, vertical: true)
             Label(
                 seen.map { "Recall just saw \($0)" }
                     ?? "Switch to another app for a moment, then come back here.",
