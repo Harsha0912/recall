@@ -1,6 +1,8 @@
 import AVFoundation
+import CoreAudio
 
 final class MicrophoneInput: AudioInput, @unchecked Sendable {
+    static let ioBufferFrames: UInt32 = 4096
     private let lock = NSRecursiveLock()
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
@@ -21,6 +23,17 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 throw AudioInputError.noDevice("microphone")
+            }
+            if let unit = input.audioUnit {
+                var frames = Self.ioBufferFrames
+                _ = AudioUnitSetProperty(
+                    unit,
+                    kAudioDevicePropertyBufferFrameSize,
+                    kAudioUnitScope_Global,
+                    0,
+                    &frames,
+                    UInt32(MemoryLayout<UInt32>.size)
+                )
             }
             let resampler = try AudioResampler(from: format)
             input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
