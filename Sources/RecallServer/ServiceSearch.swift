@@ -68,7 +68,8 @@ public struct ServiceSearch: SearchProviding {
             speaker: request.speaker,
             since: request.since,
             until: request.until,
-            limit: request.limit
+            limit: request.limit,
+            titleOrURLContains: request.titleOrURLContains
         )
     }
 

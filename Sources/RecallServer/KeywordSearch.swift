@@ -12,7 +12,8 @@ public struct KeywordSearch: SearchProviding {
 
     public func search(_ request: SearchRequest) throws -> SearchResponse {
         let wantsScreen = request.kind != .audio && request.speaker == nil
-        let wantsAudio = request.kind != .screen && request.app == nil
+        let wantsAudio =
+            request.kind != .screen && request.app == nil && request.titleOrURLContains == nil
         let screen = wantsScreen ? try screenResults(request) : []
         let audio = wantsAudio ? try audioResults(request) : []
         return SearchResponse(
@@ -27,7 +28,8 @@ public struct KeywordSearch: SearchProviding {
             limit: request.limit,
             app: request.app,
             since: request.since,
-            until: request.until
+            until: request.until,
+            mentioning: request.titleOrURLContains
         )
         return hits.map { hit in
             SearchResult(
