@@ -12,6 +12,7 @@ public final class CapturePipeline {
     public var readsPixels = true
     private var changeDetector = ChangeDetector()
     private var lastSaved: (moment: Moment, snapshot: ScreenSnapshot)?
+    private var lastSecrets: (window: [String?], secrets: [Redactor.Secret])?
 
     public init(
         provider: any ScreenSnapshotProvider,
@@ -57,19 +58,24 @@ public final class CapturePipeline {
             return .unchanged
         }
 
-        if let grown = merged(with: snapshot, source: source) {
+        let carried = carriedSecrets(in: snapshot)
+        if let grown = merged(with: snapshot, source: source, carrying: carried) {
             try store.update(grown)
-            remember(grown, from: snapshot)
+            remember(grown, from: snapshot, carrying: carried)
             return .updated(grown)
         }
 
-        let moment = redactedMoment(from: snapshot, source: source)
+        let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
         try store.insert(moment)
-        remember(moment, from: snapshot)
+        remember(moment, from: snapshot, carrying: carried)
         return .saved(moment)
     }
 
-    private func merged(with snapshot: ScreenSnapshot, source: Moment.Source) -> Moment? {
+    private func merged(
+        with snapshot: ScreenSnapshot,
+        source: Moment.Source,
+        carrying carried: [Redactor.Secret]
+    ) -> Moment? {
         guard let last = lastSaved, last.moment.source == source,
             let kind = MomentMerge.kind(
                 lastSaved: last.snapshot,
@@ -77,7 +83,7 @@ public final class CapturePipeline {
                 next: snapshot
             )
         else { return nil }
-        var grown = redactedMoment(from: snapshot, source: source)
+        var grown = redactedMoment(from: snapshot, source: source, carrying: carried)
         if kind == .scrolled {
             grown.text = MomentMerge.carry(last.moment.text, into: grown.text)
         }
@@ -89,13 +95,37 @@ public final class CapturePipeline {
         return grown
     }
 
-    private func remember(_ moment: Moment, from snapshot: ScreenSnapshot) {
+    private func remember(
+        _ moment: Moment,
+        from snapshot: ScreenSnapshot,
+        carrying carried: [Redactor.Secret]
+    ) {
         changeDetector.markSaved(snapshot)
         lastSaved = (moment, snapshot)
+        let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
+        lastSecrets = (Self.window(of: snapshot), found + carried)
     }
+
+    private func carriedSecrets(in snapshot: ScreenSnapshot) -> [Redactor.Secret] {
+        guard let last = lastSecrets, last.window == Self.window(of: snapshot) else { return [] }
+        return last.secrets.filter { snapshot.text.contains($0.text) }
+    }
+
+    private static func window(of snapshot: ScreenSnapshot) -> [String?] {
+        [snapshot.bundleID, snapshot.windowTitle, snapshot.url]
+    }
+
+    private static func lines(of secret: Redactor.Secret) -> [Redactor.Secret] {
+        secret.text.split(whereSeparator: \.isNewline)
+            .filter { $0.count >= minimumCarriedLength }
+            .map { Redactor.Secret(text: String($0), mask: secret.mask) }
+    }
+
+    private static let minimumCarriedLength = 8
 
     public func forgetLastSaved() {
         lastSaved = nil
+        lastSecrets = nil
         changeDetector = ChangeDetector()
         ocr?.reset()
     }
@@ -104,14 +134,22 @@ public final class CapturePipeline {
         try store.count()
     }
 
-    private func redactedMoment(from snapshot: ScreenSnapshot, source: Moment.Source) -> Moment {
-        Moment(
+    private func redactedMoment(
+        from snapshot: ScreenSnapshot,
+        source: Moment.Source,
+        carrying carried: [Redactor.Secret]
+    ) -> Moment {
+        let longestFirst = carried.sorted { $0.text.count > $1.text.count }
+        let text = longestFirst.reduce(redactor.redactURL(snapshot.text)) { masked, secret in
+            masked.replacingOccurrences(of: secret.text, with: secret.mask)
+        }
+        return Moment(
             timestamp: snapshot.capturedAt,
             appName: snapshot.appName,
             bundleID: snapshot.bundleID,
             windowTitle: redactor.redactURL(snapshot.windowTitle),
             url: snapshot.url.map(redactor.redactURL),
-            text: redactor.redactURL(snapshot.text),
+            text: text,
             source: source
         )
     }

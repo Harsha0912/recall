@@ -7,12 +7,33 @@ public struct Redactor: Sendable {
         self.rules = rules
     }
 
-    public func redact(_ text: String) -> String {
-        var result = text
-        for rule in rules {
-            result = apply(rule, to: result)
+    public struct Secret: Equatable, Sendable {
+        public let text: String
+        public let mask: String
+
+        public init(text: String, mask: String) {
+            self.text = text
+            self.mask = mask
         }
-        return result
+    }
+
+    public func redact(_ text: String) -> String {
+        redactCollectingSecrets(text).text
+    }
+
+    public func secrets(in text: String) -> [Secret] {
+        redactCollectingSecrets(text).secrets
+    }
+
+    private func redactCollectingSecrets(_ text: String) -> (text: String, secrets: [Secret]) {
+        var result = text
+        var secrets: [Secret] = []
+        for rule in rules {
+            let (redacted, found) = apply(rule, to: result)
+            result = redacted
+            secrets += found.map { Secret(text: $0, mask: rule.mask) }
+        }
+        return (result, secrets)
     }
 
     public func redactURL(_ url: String) -> String {
@@ -52,7 +73,7 @@ public struct Redactor: Sendable {
         UInt8(String(UnicodeScalar(byte)), radix: 16)
     }
 
-    private func apply(_ rule: RedactionRule, to text: String) -> String {
+    private func apply(_ rule: RedactionRule, to text: String) -> (String, [String]) {
         let original = text as NSString
         let bridged = original as String
         var secrets: [NSRange] = []
@@ -83,11 +104,12 @@ public struct Redactor: Sendable {
                 )
             }
         }
+        let ranges = Self.merged(secrets)
         let output = NSMutableString(string: text)
-        for secret in Self.merged(secrets).reversed() {
+        for secret in ranges.reversed() {
             output.replaceCharacters(in: secret, with: rule.mask)
         }
-        return output as String
+        return (output as String, ranges.map { original.substring(with: $0) })
     }
 
     private static let overlapWindow = 1_024
