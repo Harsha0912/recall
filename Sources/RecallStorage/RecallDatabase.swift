@@ -45,6 +45,7 @@ public final class RecallDatabase: @unchecked Sendable {
         let directory = databaseURL.deletingLastPathComponent()
         return try ProcessLock.schema.held(
             in: directory,
+            timeout: .infinity,
             whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
         ) {
             let found = try storedVersion(databaseURL: databaseURL, key: key)
