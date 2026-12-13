@@ -6,7 +6,7 @@ import Testing
 @testable import RecallDrive
 @testable import RecallKit
 
-private final class ScriptedDrive: DriveTransport, @unchecked Sendable {
+final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [(status: Int, location: String?, body: String)]
     private var methods: [String] = []
@@ -25,6 +25,14 @@ private final class ScriptedDrive: DriveTransport, @unchecked Sendable {
         -> (Data, URLResponse)
     {
         answer(request)
+    }
+
+    func download(for request: URLRequest) async throws -> (URL, URLResponse) {
+        let (body, response) = answer(request)
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-download-\(UUID().uuidString)")
+        try body.write(to: file)
+        return (file, response)
     }
 
     private func answer(_ request: URLRequest) -> (Data, URLResponse) {

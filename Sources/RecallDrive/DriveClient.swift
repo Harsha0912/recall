@@ -75,6 +75,22 @@ public struct DriveClient: Sendable {
         return files
     }
 
+    public func download(_ file: DriveFile, to destination: URL) async throws {
+        let call = try await request("GET", Self.filesPath + "/" + file.id, ["alt": "media"])
+        let (downloaded, response) = try await transport.download(for: call)
+        defer { try? FileManager.default.removeItem(at: downloaded) }
+        let partial = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(UUID().uuidString).partial")
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try FileManager.default.moveItem(at: downloaded, to: partial)
+        try Self.check(Data(), response)
+        let size = try partial.resourceValues(forKeys: [.fileSizeKey]).fileSize.map { Int64($0) }
+        guard size == file.size, try Self.md5(of: partial) == file.md5Checksum else {
+            throw DriveError.downloadMismatch(name: file.name)
+        }
+        try FileManager.default.moveItem(at: partial, to: destination)
+    }
+
     public func delete(id: String) async throws {
         let call = try await request("DELETE", Self.filesPath + "/" + id, [:])
         let (body, response) = try await transport.data(for: call)
