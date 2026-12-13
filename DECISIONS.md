@@ -2417,3 +2417,7 @@ The app and `LiveSources` each watch `control.json` every half second, and each 
 ## 2026-12-13: Remember each running app's browser kind by process
 
 Every window survey asked `BrowserDetection` for each running app's kind, and each answer read the app's `Info.plist` date so an updated bundle would be inspected again. A screen-only idle profile on the M2 Air put that file read and the Launch Services work under it at about 11% of Recall's busy samples. A running process keeps the code it launched with, so its kind cannot change while it runs. `kind(processID:bundleID:)` now remembers the answer per process and bundle ID, and only a new process reads the bundle again. The front-app checks in `AccessibilityReader` and `ScreenPrivacy` ask by process too, so they share that answer. A process whose bundle cannot be found yet is not remembered, so it is retried on the next survey.
+
+## 2026-12-13: A timeline or transcript page is capped by its JSON size
+
+The 4,000-character page cap counted only each entry's text. On the Mac, a three-day `get_transcript` of 154 short entries was 24,151 bytes, about 12,900 tokens, because times, kinds, speakers and streams add about 130 bytes an entry. The cap now counts each entry as `ServerJSON` writes it, up to 6,000 bytes a page, about 2,600 tokens. A page still holds at least one entry and never ends inside a second. Writing each entry as one compact line would cut the size further, but it changes what every client reads, so it is left for its own change.
