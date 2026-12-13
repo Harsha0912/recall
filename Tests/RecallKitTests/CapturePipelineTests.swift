@@ -62,6 +62,20 @@ func makePipeline(_ snapshots: [ScreenSnapshot]) throws -> (CapturePipeline, Mom
     #expect(stored.text.contains("[REDACTED:password]"))
 }
 
+@Test func percentEncodedSecretOnScreenIsStoredRedacted() throws {
+    let link = "https://app.example.com/login?next=%2Fcb%3Ftoken%3Ds3cr3tValue9"
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("Sign in at \(link)", title: "Open \(link)")
+    ])
+
+    try pipeline.captureOnce()
+
+    let stored = try #require(try store.search("sign").first?.moment)
+    #expect(!stored.text.contains("s3cr3tValue9"))
+    #expect(!stored.windowTitle.contains("s3cr3tValue9"))
+    #expect(stored.text.contains("[REDACTED:token]"))
+}
+
 @Test func secretsInTitleAndURLAreRedactedToo() throws {
     let snapshot = makeSnapshot(
         "release notes",
