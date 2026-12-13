@@ -1,16 +1,16 @@
-enum MeaningSearchSamples {
-    struct Passage {
-        let app: String
-        let title: String
-        let text: String
+public enum MeaningSearchSamples {
+    public struct Passage: Sendable {
+        public let app: String
+        public let title: String
+        public let text: String
     }
 
-    struct Question {
-        let query: String
-        let expected: Int
+    public struct Question: Sendable {
+        public let query: String
+        public let expected: Int
     }
 
-    static let passages: [Passage] = [
+    public static let passages: [Passage] = [
         Passage(
             app: "Safari",
             title: "Flight confirmation - United",
@@ -252,7 +252,7 @@ enum MeaningSearchSamples {
         ),
     ]
 
-    static let questions: [Question] = [
+    public static let questions: [Question] = [
         Question(query: "when does my plane leave for New York", expected: 0),
         Question(query: "we spent too much on advertising", expected: 1),
         Question(query: "type mismatch compile error in the database code", expected: 2),

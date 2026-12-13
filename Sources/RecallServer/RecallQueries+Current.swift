@@ -214,7 +214,7 @@ extension RecallQueries {
         return String(short)
     }
 
-    private static func dayFormatter(_ timeZone: TimeZone) -> DateFormatter {
+    static func dayFormatter(_ timeZone: TimeZone) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone

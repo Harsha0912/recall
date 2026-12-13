@@ -32,12 +32,21 @@ struct MCPTools: Sendable {
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
         guard let queries else { return Self.errorResult(Self.nothingRecorded(in: dataFolder)) }
+        var arguments = arguments
+        let format = name == "search" ? arguments.removeValue(forKey: "format") : nil
         do {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
             case "search":
                 let reply = try await queries.search(parameters, answerLines: true)
-                return try Self.result(reply, previewSearch: arguments["limit"] == nil)
+                let preview = arguments["limit"] == nil
+                switch format {
+                case nil, .some(.string("json")):
+                    return try Self.result(reply, previewSearch: preview)
+                case .some(.string("lines")):
+                    return Self.content(MCPSearchLines.text(reply, preview: preview))
+                default: throw APIError.badRequest("format must be json or lines.")
+                }
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
@@ -141,6 +150,11 @@ struct MCPTools: Sendable {
                 "since": text("From this time onward, e.g. 2h."),
                 "until": text("Before this time, e.g. 30m."),
                 "limit": count("Omit for a preview. Set 20 for full results, max 100."),
+                "format": choice(
+                    "json (the default) or lines: one line per match with time, app, title "
+                        + "and snippet, in the same order.",
+                    ["json", "lines"]
+                ),
                 "cwd": text(
                     "Your working directory. Only screen text from windows whose title or web "
                         + "address names its project (the git repo's folder or remote name), "
