@@ -100,3 +100,34 @@ private func search(
 
     #expect(note.split(separator: "\n").count == 2)
 }
+
+@Test func recentErrorsNameThePageReadLongestAfterTheError() {
+    func page(_ minute: Double, _ title: String, _ url: String) -> Moment {
+        var page = moment(minute, "Safari", "", title: title)
+        page.url = url
+        return page
+    }
+    let moments = [
+        moment(6, "Terminal", "Build succeeded"),
+        page(2, "Actor reentrancy - Stack Overflow", "https://stackoverflow.com/q/1"),
+        page(1, "swift actors - Google Search", "https://www.google.com/search?q=swift+actors"),
+        moment(0, "Xcode", "/Users/sam/App.swift:3:1: error: actor-isolated property"),
+    ]
+
+    let lines = RecallQueries.errorNote(moments, limit: 5, timeZone: utc)
+        .split(separator: "\n").dropFirst().map(String.init)
+
+    #expect(
+        lines == [
+            "10:00 Xcode: ~/App.swift:3:1: error: actor-isolated property",
+            "  then read \"Actor reentrancy - Stack Overflow\" (stackoverflow.com) "
+                + "for about 4 min",
+        ]
+    )
+    #expect(
+        !RecallQueries.errorNote(Array(moments.dropFirst(2)), limit: 5, timeZone: utc)
+            .contains("then read")
+    )
+    let missing = [moment(3, "Notes", "x"), page(0, "404 Not Found", "https://a.example/x")]
+    #expect(!RecallQueries.errorNote(missing, limit: 5, timeZone: utc).contains("then read"))
+}

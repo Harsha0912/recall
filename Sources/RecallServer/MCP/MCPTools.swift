@@ -218,7 +218,8 @@ struct MCPTools: Sendable {
             "Error lines the user saw on screen, newest first, one line each: compiler and "
                 + "crash errors, exceptions, npm errors, and 4xx or 5xx page titles. "
                 + "Under each error, up to 2 web searches the user made within 10 minutes "
-                + "after first seeing it. "
+                + "after first seeing it, and the web page they read longest in those "
+                + "10 minutes, which often holds the fix. "
                 + "Defaults to the last 2 hours. Call it when the user is debugging.",
             properties: [
                 "since": time("Start time. Defaults to 2 hours before until."),
