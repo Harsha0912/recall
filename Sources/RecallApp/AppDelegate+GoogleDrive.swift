@@ -135,6 +135,11 @@ extension AppDelegate {
     }
 
     private func turnOffGoogleDrive(_ session: DriveSession) {
+        guard !isGoogleBackUpRunning else {
+            let note = "Recall is copying recordings to Google Drive. Try again soon."
+            Task { await showGoogleDrive(note: note) }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Stop keeping old video and audio on Google Drive?"
         alert.informativeText =
@@ -156,6 +161,10 @@ extension AppDelegate {
                     for file in try await drive.list() {
                         try await drive.delete(id: file.id)
                     }
+                    try DriveForgetList.remove(
+                        DriveForgetList.pending(in: dataDirectory),
+                        in: dataDirectory
+                    )
                 }
                 try GoogleDriveSwitch.set(false, in: dataDirectory)
                 try await session.signOut()
