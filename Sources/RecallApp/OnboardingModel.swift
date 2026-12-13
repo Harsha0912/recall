@@ -10,6 +10,7 @@ final class OnboardingModel {
     private(set) var loginItemMessage: String?
     private(set) var menuBarIconHidden = false
 
+    @ObservationIgnored private let permissions: [Permission]
     @ObservationIgnored private let check: () -> PermissionReport
     @ObservationIgnored private let ask: (Permission) async -> Void
     @ObservationIgnored private let openSettings: (URL) -> Void
@@ -19,6 +20,7 @@ final class OnboardingModel {
 
     init(
         loginItem: LoginItem = .system,
+        permissions: [Permission] = Permission.requestable,
         check: @escaping () -> PermissionReport = { Permissions.current() },
         ask: @escaping (Permission) async -> Void = { await Permissions.request($0) },
         openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
@@ -26,11 +28,12 @@ final class OnboardingModel {
     ) {
         self.menuBarItemShown = menuBarItemShown
         self.menuBarIconHidden = menuBarItemShown() == false
+        self.permissions = permissions
         self.check = check
         self.ask = ask
         self.openSettings = openSettings
         self.loginItem = loginItem
-        self.steps = OnboardingStep.steps(for: check())
+        self.steps = OnboardingStep.steps(for: check(), permissions: permissions)
         self.startsAtLogin = loginItem.isOn
     }
 
@@ -39,7 +42,7 @@ final class OnboardingModel {
     }
 
     func refresh() {
-        steps = OnboardingStep.steps(for: check())
+        steps = OnboardingStep.steps(for: check(), permissions: permissions)
         let hidden = menuBarItemShown() == false
         if hidden != menuBarIconHidden {
             menuBarIconHidden = hidden
@@ -62,6 +65,7 @@ final class OnboardingModel {
     }
 
     func allow(_ permission: Permission) async {
+        guard permissions.contains(permission) else { return }
         let before = check().state(of: permission)
         await ask(permission)
         refresh()

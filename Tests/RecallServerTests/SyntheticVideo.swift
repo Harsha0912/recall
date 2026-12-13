@@ -12,6 +12,7 @@ enum SyntheticVideo {
         mediaFiles: LazyMediaFiles,
         dataDirectory: URL,
         start: Date,
+        displayID: UInt32 = 1,
         count: Int = 4,
         spacing: TimeInterval = 2,
         width: Int = 320,
@@ -36,6 +37,7 @@ enum SyntheticVideo {
                 x: step / 4 + (index % 5) * step,
                 side: height / 2,
                 at: time,
+                displayID: displayID,
                 width: width,
                 height: height
             )
@@ -51,6 +53,7 @@ enum SyntheticVideo {
         x: Int,
         side: Int,
         at time: Date,
+        displayID: UInt32,
         width: Int,
         height: Int
     ) -> ScreenFrame? {
@@ -58,11 +61,11 @@ enum SyntheticVideo {
             context.setFillColor(gray: 0, alpha: 1)
             context.fill(CGRect(x: x, y: height / 4, width: side, height: side))
         }
-        return buffer.map { ScreenFrame(pixelBuffer: $0, capturedAt: time, displayID: 1) }
+        return buffer.map { ScreenFrame(pixelBuffer: $0, capturedAt: time, displayID: displayID) }
     }
 }
 
-private final class SilentFrameSource: FrameSource {
+final class SilentFrameSource: FrameSource {
     func start(
         settings: FrameSourceSettings,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,

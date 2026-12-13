@@ -101,16 +101,32 @@ public struct RecordingControl: Sendable {
         return true
     }
 
-    func fileStamp() -> String? {
+    func fileStamp() -> FileStamp? {
         var info = stat()
         guard stat(fileURL.path, &info) == 0 else {
-            return errno == ENOENT && controlIsMissing() ? "missing" : nil
+            return errno == ENOENT && controlIsMissing() ? .missing : nil
         }
-        let modified = info.st_mtimespec
-        let changed = info.st_ctimespec
-        return "\(modified.tv_sec).\(modified.tv_nsec) \(changed.tv_sec).\(changed.tv_nsec) "
-            + "\(info.st_ino) \(info.st_size)"
+        return .present(
+            modified: info.st_mtimespec.tv_sec,
+            modifiedNanos: info.st_mtimespec.tv_nsec,
+            changed: info.st_ctimespec.tv_sec,
+            changedNanos: info.st_ctimespec.tv_nsec,
+            inode: info.st_ino,
+            size: info.st_size
+        )
     }
+}
+
+enum FileStamp: Equatable {
+    case missing
+    case present(
+        modified: Int,
+        modifiedNanos: Int,
+        changed: Int,
+        changedNanos: Int,
+        inode: UInt64,
+        size: Int64
+    )
 }
 
 public final class RecordingObservation: Sendable {

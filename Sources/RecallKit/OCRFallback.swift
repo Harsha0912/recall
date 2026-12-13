@@ -34,11 +34,13 @@ public final class OCRFallback: @unchecked Sendable {
         var url: String?
         var windowID: UInt32
         var place: WindowPlace
+        var emptyDocument: Bool
 
         func hash(into hasher: inout Hasher) {
             hasher.combine(bundleID)
             hasher.combine(url)
             hasher.combine(windowID)
+            hasher.combine(emptyDocument)
             hasher.combine(place.processID)
             hasher.combine(place.title)
             hasher.combine(place.frame.minX)
@@ -75,11 +77,13 @@ public final class OCRFallback: @unchecked Sendable {
     final class Job: Sendable {
         let key: WindowKey
         let request: WindowRequest
+        let pictureTime: Date
         let cancel = RecognitionCancel()
 
-        init(key: WindowKey, request: WindowRequest) {
+        init(key: WindowKey, request: WindowRequest, pictureTime: Date) {
             self.key = key
             self.request = request
+            self.pictureTime = pictureTime
         }
     }
 
@@ -117,11 +121,16 @@ public final class OCRFallback: @unchecked Sendable {
         self.run = run
     }
 
+    var browserCounts: BrowserReadCounts? { (pixels as? RecentFrames)?.verification }
+
     public func text(for snapshot: ScreenSnapshot) -> String? {
         let at = now()
-        guard let place = snapshot.window, policy.accessibilityTextIsTooShort(snapshot.text),
+        guard let place = snapshot.window, snapshot.pixelText != .blocked,
+            snapshot.pixelText == .emptyDocument
+                || policy.accessibilityTextIsTooShort(snapshot.text),
             let windowID = pixels.frontWindowID(for: place)
         else {
+            if snapshot.pixelText == .emptyDocument { browserCounts?.record(.frontMismatch) }
             leaveWindow(at: at)
             return nil
         }
@@ -129,7 +138,8 @@ public final class OCRFallback: @unchecked Sendable {
             bundleID: snapshot.bundleID,
             url: snapshot.url,
             windowID: windowID,
-            place: place
+            place: place,
+            emptyDocument: snapshot.pixelText == .emptyDocument
         )
         let accessibilityHash = snapshot.text.hashValue
         let started = lock.withLock {
@@ -212,11 +222,12 @@ public final class OCRFallback: @unchecked Sendable {
             let previousHash =
                 current?.key == key ? current?.accessibilityHash : memory[key]?.accessibilityHash
             let changed = previousHash != nil && previousHash != accessibilityHash
-            if changed { memory[key]?.text = nil }
+            if changed || key.emptyDocument { memory[key]?.text = nil }
+            if key.emptyDocument { memory[key]?.fingerprint = nil }
             current = Current(
                 key: key,
                 accessibilityHash: accessibilityHash,
-                notBefore: changed ? at : (lastTickAt ?? .distantPast)
+                notBefore: changed || key.emptyDocument ? at : (lastTickAt ?? .distantPast)
             )
         }
         lastTickAt = at
@@ -227,7 +238,13 @@ public final class OCRFallback: @unchecked Sendable {
             return nil
         }
         let request = WindowRequest(windowID: key.windowID, place: key.place, notBefore: notBefore)
-        guard let pictureTime = pixels.latestPictureTime(for: request) else {
+        let selected: Date?
+        if key.emptyDocument, let frames = pixels as? RecentFrames, frames.verification != nil {
+            selected = frames.browserPictureTime(for: request)
+        } else {
+            selected = pixels.latestPictureTime(for: request)
+        }
+        guard let pictureTime = selected else {
             counts.noFrame += 1
             return nil
         }
@@ -236,14 +253,16 @@ public final class OCRFallback: @unchecked Sendable {
         next.lastStart = at
         next.accessibilityHash = accessibilityHash
         remember(next, for: key)
-        let job = Job(key: key, request: request)
+        let job = Job(key: key, request: request, pictureTime: pictureTime)
         self.job = job
+        if key.emptyDocument { browserCounts?.record(.scheduled) }
         counts.started += 1
         return job
     }
 
     private func perform(_ job: Job) {
         guard !job.cancel.isCancelled, let picture = pixels.picture(for: job.request),
+            picture.capturedAt == job.pictureTime,
             pixels.frontWindowID(for: job.key.place) == job.key.windowID
         else {
             finish(job, job.cancel.isCancelled ? .cancelled : .noPicture)

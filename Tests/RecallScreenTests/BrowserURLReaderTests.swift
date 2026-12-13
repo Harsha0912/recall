@@ -273,3 +273,34 @@ private final class SteppingClock: @unchecked Sendable {
     let window = FakeNode(role: "AXWindow", children: [addressBar, FakeNode(role: nil)])
     #expect(reader.url(in: window) == nil)
 }
+
+@Test(arguments: [
+    "/tmp/example.html", "//tmp/example.html", "~/example.html", "./example.html",
+    "../example.html", "?page=example", "#section", "https:///example.html", "http://",
+])
+func aLocalPathOrMissingHostCannotBecomeAWebAddress(text: String) {
+    let bar = FakeNode(role: "AXTextField", value: text, label: "Address and search bar")
+    let walk = reader.walk(in: FakeNode(role: "AXWindow", children: [bar]))
+    #expect(walk.page == .unread)
+}
+
+@Test func fileEvidencePreventsAnAddressBarFromGrantingWebAccess() {
+    let file = "file:///tmp/example.html"
+    let stale = FakeNode(role: "AXTextField", value: "example.org", label: "Address and search bar")
+    for node in [
+        FakeNode(role: "AXWindow", document: file, children: [stale]),
+        FakeNode(role: "AXWindow", children: [stale, FakeNode(role: "AXWebArea", url: file)]),
+    ] {
+        let walk = reader.walk(in: node)
+        #expect(walk.page == .unread)
+        #expect(walk.sawFileURL)
+    }
+}
+
+@Test func embeddedWebContentCannotReclassifyALocalFile() {
+    let child = FakeNode(role: "AXWebArea", url: "https://example.com/")
+    let parent = FakeNode(role: "AXWebArea", url: "file:///tmp/notes.html", children: [child])
+    let walk = reader.walk(in: FakeNode(role: "AXWindow", children: [parent]))
+    #expect(walk.page == .unread)
+    #expect(walk.sawFileURL)
+}

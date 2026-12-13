@@ -51,7 +51,10 @@ struct ConnectCommand: ParsableCommand {
             throw ExitCode(status)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let settings = ClaudeSetup.settingsFile(home: home)
+        let settings = ClaudeSetup.settingsFile(
+            home: home,
+            environment: ProcessInfo.processInfo.environment
+        )
         do {
             try setup.installHook(in: settings)
             print("Added a SessionStart hook to \(settings.path), so each new session starts")

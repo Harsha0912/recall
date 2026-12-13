@@ -48,14 +48,25 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
 
       - name: Build and test
-        run: swift test -Xswiftc -enable-incremental-file-hashing
-
-      - name: Save the build folder
-        if: github.event_name == 'push'
-        uses: actions/cache/save@v6
-        with:
-          path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          probes='updateProcessHealth'
+          legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks'
+          log="$RUNNER_TEMP/swift-tests.log"
+          swift test -Xswiftc -enable-incremental-file-hashing --skip "$probes|$legacy" 2>&1 | tee "$log"
+          grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
+          log="$RUNNER_TEMP/update-process-tests.log"
+          swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
+          grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
+          grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
+          log="$RUNNER_TEMP/legacy-frame-tests.log"
+          swift test --skip-build --no-parallel --filter "$legacy" 2>&1 | tee "$log"
+          grep -F 'Test exactFrameRejectsInconsistentClocks() passed' "$log"
+          grep -F 'Test exactImageUsesVerifiedSampleTime(scale:) with 2 test cases passed' "$log"
+          grep -F 'Test legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() passed' "$log"
+          grep -F 'Test originalWriterRecoversEachFractionalFrameByOrdinal() passed' "$log"
+          grep -F 'Suite LegacyFrameTests passed' "$log"
 
       - name: Test MCP over stdio
         run: /usr/bin/python3 scripts/test_mcp_stdio.py "$(swift build --show-bin-path)/recall"
@@ -67,3 +78,10 @@ jobs:
       - name: Test packaged MCP over stdio
         if: github.event_name == 'push'
         run: /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
+
+      - name: Save the build folder
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}

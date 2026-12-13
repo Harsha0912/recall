@@ -10,6 +10,12 @@ public struct ScreenSnapshot: Equatable, Sendable {
     public var isBrowser: Bool?
     public var window: WindowPlace?
 
+    package enum PixelText: Equatable, Sendable {
+        case standard, emptyDocument, blocked
+    }
+
+    package var pixelText: PixelText = .standard
+
     public init(
         appName: String,
         bundleID: String,

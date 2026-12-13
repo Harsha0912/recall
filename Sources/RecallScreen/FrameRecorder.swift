@@ -54,7 +54,8 @@ public actor FrameRecorder: CaptureSource {
     public init(
         context: CaptureContext,
         isAway: @escaping @Sendable () -> Bool = { false },
-        recentFrames: RecentFrames? = nil
+        recentFrames: RecentFrames? = nil,
+        reportsSurveyCounts: Bool = false
     ) {
         let detection = BrowserDetection(config: context.config)
         self.init(
@@ -67,6 +68,7 @@ public actor FrameRecorder: CaptureSource {
             segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
             now: { Date() },
             makeEncoder: makeHEVCEncoder,
+            ledger: FrameLedger(reportsSurveyCounts: reportsSurveyCounts),
             isAway: isAway,
             recentFrames: recentFrames
         )
@@ -195,9 +197,13 @@ public actor FrameRecorder: CaptureSource {
         await savesFinished()
     }
 
-    public func statusDetails() -> [String] {
-        guard capturing || ledger.snapshot.received > 0 else { return [] }
-        return ledger.snapshot.lines
+    public func statusDetails() async -> [String] {
+        let snapshot = ledger.snapshot
+        guard capturing || snapshot.received > 0 else {
+            guard let counts = snapshot.surveyCounts, counts.enumerations > 0 else { return [] }
+            return [counts.line]
+        }
+        return snapshot.lines
     }
 
     func problemLine() -> String? {

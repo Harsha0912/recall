@@ -380,3 +380,34 @@ private final class FakeClock {
 
     #expect([window, heading, text, field].map(\.roleReads) == [1, 1, 1, 1])
 }
+
+@Test func aDepthCutMarksTheWalkStoppedEarly() {
+    var limits = roomyLimits
+    limits.maxDepth = 2
+    let window = FakeNode.group([
+        .text("level 1"),
+        .group([.text("level 2"), .group([.text("level 3")])]),
+    ])
+    let walk = TextWalker(limits: limits).walkText(from: window)
+    #expect(walk.text == "level 1\nlevel 2")
+    #expect(walk.stoppedEarly)
+}
+
+@Test func aCharacterCutMarksTheWalkStoppedEarly() {
+    var limits = roomyLimits
+    limits.maxCharacters = 8
+    let window = FakeNode.group([.text("abcde"), .text("fghij"), .text("klmno")])
+    let walk = TextWalker(limits: limits).walkText(from: window)
+    #expect(walk.text == "abcde")
+    #expect(walk.stoppedEarly)
+}
+
+@Test func aWalkWithinEveryLimitIsNotStoppedEarly() {
+    let window = FakeNode.group([
+        .text("level 1"),
+        .group([.text("level 2"), .group([.text("level 3")])]),
+    ])
+    let walk = TextWalker(limits: roomyLimits).walkText(from: window)
+    #expect(walk.text == "level 1\nlevel 2\nlevel 3")
+    #expect(!walk.stoppedEarly)
+}

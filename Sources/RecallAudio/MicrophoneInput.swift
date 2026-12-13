@@ -1,11 +1,19 @@
 import AVFoundation
 import CoreAudio
+import os
 
 final class MicrophoneInput: AudioInput, @unchecked Sendable {
     static let ioBufferFrames: UInt32 = 4096
     private let lock = NSRecursiveLock()
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
+    private var batcher: AudioSampleBatcher?
+
+    private let isAway: @Sendable () -> Bool
+
+    init(isAway: @escaping @Sendable () -> Bool) {
+        self.isAway = isAway
+    }
 
     func permission() -> AudioPermission {
         AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -39,19 +47,31 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 }
             }
             let resampler = try AudioResampler(from: format)
+            let batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
+            let firstBuffer = OSAllocatedUnfairLock(initialState: true)
             input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
                 let duration = Double(buffer.frameLength) / format.sampleRate
-                let samples = resampler.convert(buffer)
-                if !samples.isEmpty {
-                    onSamples(
-                        AudioSamples(
-                            samples: samples,
-                            startedAt: Date() - duration,
-                            heardAt: .now - .seconds(duration)
-                        )
+                let isFirst = firstBuffer.withLock { first in
+                    defer { first = false }
+                    return first
+                }
+                if isFirst {
+                    let frames = buffer.frameLength
+                    let rate = format.sampleRate
+                    AudioLog.logger.info(
+                        "mic tap \(frames, privacy: .public) frames, \(rate, privacy: .public) Hz"
                     )
                 }
+                let samples = resampler.convert(buffer)
+                batcher.add(
+                    AudioSamples(
+                        samples: samples,
+                        startedAt: Date() - duration,
+                        heardAt: .now - .seconds(duration)
+                    )
+                )
             }
+            self.batcher = batcher
             observer = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
                 object: engine,
@@ -66,6 +86,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             } catch {
                 input.removeTap(onBus: 0)
                 removeObserver()
+                self.batcher = nil
                 throw error
             }
             self.engine = engine
@@ -76,12 +97,19 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         lock.withLock { stopLocked() }
     }
 
+    func discardHeld() {
+        lock.withLock { batcher?.discard() }
+    }
+
     private func stopLocked() {
         removeObserver()
-        guard let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        self.engine = nil
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            self.engine = nil
+        }
+        batcher?.close()
+        batcher = nil
     }
 
     private func removeObserver() {

@@ -42,7 +42,23 @@ struct AudioRecordCommand: ParsableCommand {
         }
     }
 
+    func checkRecording(
+        environment: [String: String],
+        allowed: ([String: String]) -> Bool = VerificationLaunch.allowed(environment:)
+    ) throws {
+        guard let request = environment[VerificationLaunch.noMic] else { return }
+        guard request == "1", stream == .system,
+            data.dataDir == nil || data.dataDir == environment[DataDirectory.environmentKey],
+            allowed(environment)
+        else {
+            throw ValidationError(
+                "Microphone omission requires a verified isolated launch and --stream system."
+            )
+        }
+    }
+
     func run() throws {
+        try checkRecording(environment: ProcessInfo.processInfo.environment)
         let directory = data.directory
         let keyStore = KeychainKeyStore()
         let context = CaptureContext(

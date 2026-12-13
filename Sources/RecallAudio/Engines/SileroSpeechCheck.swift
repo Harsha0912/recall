@@ -1,7 +1,7 @@
 import FluidAudio
 import Foundation
 
-public actor SileroSpeechCheck: SpeechCheck {
+public actor SileroSpeechCheck: SpeechCheck, DetailedSpeechCheck {
     public static let threshold: Float = 0.5
     public static let retryDelay: TimeInterval = 300
 
@@ -11,7 +11,11 @@ public actor SileroSpeechCheck: SpeechCheck {
     public init() {}
 
     public func verdict(on samples: [Float]) async -> SpeechVerdict {
-        guard let manager = await loadedManager() else { return .unknown }
+        await outcome(on: samples).verdict
+    }
+
+    func outcome(on samples: [Float]) async -> SpeechOutcome {
+        guard let manager = await loadedManager() else { return .unavailable }
         do {
             let windows = try await manager.process(samples)
             return windows.contains { $0.probability >= Self.threshold } ? .speech : .noSpeech
@@ -19,7 +23,7 @@ public actor SileroSpeechCheck: SpeechCheck {
             AudioLog.logger.error(
                 "speech check failed: \(String(describing: error), privacy: .public)"
             )
-            return .unknown
+            return .failed
         }
     }
 

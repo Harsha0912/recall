@@ -1,15 +1,21 @@
 import Foundation
 
 protocol SystemAudioSource: AnyObject, Sendable {
+    var delivery: AudioDelivery? { get }
     func permission() -> AudioPermission
-    func listedApps() async throws -> [ListedApp]
+    func listedApps(session: Int) async throws -> [ListedApp]
     func start(
+        session: Int,
         filter: SystemAudioFilter,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws
-    func update(filter: SystemAudioFilter) async throws
-    func stop() async
+    func update(session: Int, filter: SystemAudioFilter) async throws
+    func stop(session: Int) async
+}
+
+extension SystemAudioSource {
+    var delivery: AudioDelivery? { nil }
 }
 
 struct ListedApp: Equatable, Sendable {

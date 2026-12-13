@@ -26,6 +26,7 @@ public actor AudioRecorder: CaptureSource {
         windowEvents: (any WindowEventWatch)? = nil,
         watchesSleep: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
+        reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool = { false }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
@@ -34,16 +35,19 @@ public actor AudioRecorder: CaptureSource {
             context: context,
             chunkHandler: chunkHandler,
             inputs: [
-                .mic: MicrophoneInput(),
+                .mic: MicrophoneInput(isAway: isAway),
                 .system: SystemAudioInput(
                     silencedApps: silenced,
+                    source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
                     windowEvents: windowEvents,
-                    outputWatch: CoreAudioOutputWatch()
+                    outputWatch: CoreAudioOutputWatch(),
+                    reportsSurveyCounts: reportsStreamCounts
                 ),
             ],
             options: options,
             watchesSleep: watchesSleep,
             speechCheck: speechCheck,
+            reportsStreamCounts: reportsStreamCounts,
             isAway: isAway
         )
     }
@@ -57,6 +61,7 @@ public actor AudioRecorder: CaptureSource {
         workFolder: URL? = nil,
         watchesSleep: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
+        reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool = { false },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
@@ -77,6 +82,7 @@ public actor AudioRecorder: CaptureSource {
                 chunker: AudioChunker(stream: stream, rules: options.rules),
                 timing: timing,
                 speechCheck: speechCheck,
+                reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
                 now: now
             )

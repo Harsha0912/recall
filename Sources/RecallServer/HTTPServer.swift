@@ -8,8 +8,6 @@ public final class HTTPServer: Sendable {
     private let token: ServerToken
     private let allowedOrigins: [String]
     private let listener = LockedListener()
-    private let tickets = SearchPageTickets()
-    private let boundPort = PortBox()
 
     public init(queries: RecallQueries, dataDirectory: URL, allowedOrigins: [String] = []) {
         self.queries = queries
@@ -18,28 +16,30 @@ public final class HTTPServer: Sendable {
     }
 
     public func start(port: UInt16) async throws -> UInt16 {
+        let attempt = listener.begin()
         _ = try token.loadOrCreate()
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        let boundPort = boundPort
-        let readToken: @Sendable () -> String? = { [token] in try? token.read() }
-        let readOnlyToken: @Sendable () -> String? = {
-            readToken().map { HTTPServer.pageToken(for: $0, secret: secret) }
-        }
+        let page = SearchPageRoutes(
+            readToken: { [token] in try? token.read() },
+            pageToken: { HTTPServer.pageToken(for: $0, secret: secret) }
+        )
         let router = Router(
             queries: queries,
             mcp: MCPServer(queries: queries),
             requestGuard: RequestGuard(
-                port: { boundPort.value },
+                port: { [weak listener] in listener?.port(for: attempt) },
                 allowedOrigins: allowedOrigins,
-                token: readToken,
-                readOnlyToken: readOnlyToken
+                token: page.readToken,
+                readOnlyToken: page.pageToken
             ),
-            searchPage: SearchPageRoutes(tickets: tickets, readOnlyToken: readOnlyToken)
+            searchPage: page
         )
         let http = HTTPListener { request in await router.respond(to: request) }
         let actual = try await http.start(port: port)
-        boundPort.value = actual
-        listener.set(http)
+        guard listener.install(http, port: actual, page: page, attempt: attempt) else {
+            http.stop()
+            throw CancellationError()
+        }
         return actual
     }
 
@@ -50,8 +50,7 @@ public final class HTTPServer: Sendable {
     }
 
     public func stop() {
-        listener.set(nil)
-        boundPort.value = 0
+        listener.stop()
         let frameCache = queries.frameCache
         Task { await frameCache.clear() }
     }
@@ -65,32 +64,62 @@ public final class HTTPServer: Sendable {
     }
 
     public func searchPageURL() throws -> URL? {
-        let port = boundPort.value
-        guard port != 0 else { return nil }
-        let ticket = try tickets.issue()
-        return URL(string: "http://\(RecallServer.bindAddress):\(port)/ui/#ticket=\(ticket)")
+        guard let active = listener.current else { return nil }
+        let ticket = try active.page.issueTicket()
+        guard listener.port(for: active.attempt) != nil else { return nil }
+        return URL(string: "http://\(RecallServer.bindAddress):\(active.port)/ui/#ticket=\(ticket)")
     }
 }
 
-private final class LockedListener: @unchecked Sendable {
-    private var listener: HTTPListener?
-    private let lock = NSLock()
+final class LockedListener: @unchecked Sendable {
+    struct Active {
+        let http: HTTPListener
+        let port: UInt16
+        let page: SearchPageRoutes
+        let attempt: UUID
+    }
 
-    func set(_ new: HTTPListener?) {
+    private let lock = NSLock()
+    private var latest = UUID()
+    private var active: Active?
+
+    var current: Active? { lock.withLock { active } }
+
+    func port(for attempt: UUID) -> UInt16? {
+        lock.withLock { active?.attempt == attempt ? active?.port : nil }
+    }
+
+    func begin() -> UUID {
+        lock.withLock {
+            latest = UUID()
+            return latest
+        }
+    }
+
+    func install(
+        _ http: HTTPListener,
+        port: UInt16,
+        page: SearchPageRoutes,
+        attempt: UUID
+    ) -> Bool {
         lock.lock()
-        let old = listener
-        listener = new
+        guard latest == attempt else {
+            lock.unlock()
+            return false
+        }
+        let old = active
+        active = Active(http: http, port: port, page: page, attempt: attempt)
         lock.unlock()
-        old?.stop()
+        old?.http.stop()
+        return true
     }
-}
 
-private final class PortBox: @unchecked Sendable {
-    private var stored: UInt16 = 0
-    private let lock = NSLock()
-
-    var value: UInt16 {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
+    func stop() {
+        let old = lock.withLock {
+            latest = UUID()
+            defer { active = nil }
+            return active
+        }
+        old?.http.stop()
     }
 }

@@ -6,6 +6,7 @@ final class WorkerProcess: @unchecked Sendable {
     private let output = Pipe()
     private let queue = DispatchQueue(label: "recall.embedding-worker")
     private let alarms = DispatchQueue(label: "recall.embedding-worker-alarm")
+    private let exited = DispatchSemaphore(value: 0)
     private let timeoutLock = NSLock()
     private var buffer = Data()
     private var timedOut = false
@@ -18,6 +19,7 @@ final class WorkerProcess: @unchecked Sendable {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        process.terminationHandler = { [exited] _ in exited.signal() }
         try process.run()
     }
 
@@ -51,7 +53,7 @@ final class WorkerProcess: @unchecked Sendable {
         do {
             try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
         } catch {
-            if process.isRunning {
+            if process.isRunning, exited.wait(timeout: .now() + .milliseconds(50)) == .timedOut {
                 killForTimeout()
             }
             throw stoppedError(timeout: timeout)
@@ -84,20 +86,25 @@ final class WorkerProcess: @unchecked Sendable {
     }
 
     private func killForTimeout() {
+        guard process.isRunning else { return }
         timeoutLock.withLock { timedOut = true }
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-        }
+        kill(process.processIdentifier, SIGKILL)
     }
 
     private func stoppedError(timeout: Duration) -> EmbeddingWorkerError {
-        process.waitUntilExit()
-        if timeoutLock.withLock({ timedOut }) {
-            return .timedOut(seconds: Int(timeout.timeInterval))
+        if process.isRunning {
+            _ = exited.wait(timeout: .now() + 1)
+        }
+        let killed = timeoutLock.withLock { timedOut }
+        let timeoutError = EmbeddingWorkerError.timedOut(seconds: Int(timeout.timeInterval))
+        guard !process.isRunning else {
+            return killed ? timeoutError : .failed("Worker output closed without an exit status")
         }
         let status = process.terminationStatus
-        return process.terminationReason == .uncaughtSignal
-            ? .crashed(signal: status) : .exited(status: status)
+        if process.terminationReason == .exit {
+            return .exited(status: status)
+        }
+        return killed && status == SIGKILL ? timeoutError : .crashed(signal: status)
     }
 }
 

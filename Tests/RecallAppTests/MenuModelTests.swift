@@ -52,7 +52,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(!titles.contains("Resume recording"))
     #expect(!titles.contains("Retry"))
     let pause = buttons(entries).first { $0.action == .control(.pause) }
-    #expect(pause?.shortcut?.symbols == "⌃⌥⌘R")
+    #expect(pause?.shortcut == nil)
+    #expect(timed.map(\.shortcut?.symbols) == [nil, "⌃⌥⌘R"])
     let deletes = buttons(submenu("Delete recent", in: entries) ?? [])
     #expect(
         deletes.map(\.title) == [
@@ -200,7 +201,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = try #require(submenu("Settings", in: MenuModel.entries(for: MenuState())))
     #expect(
         buttons(entries).map(\.action) == [
-            .openAIApps, .requestPermissions, .openAccessibilitySettings, .openDataFolder,
+            .openAIApps, .browserAudioSettings, .requestPermissions, .openAccessibilitySettings,
+            .openDataFolder,
         ]
     )
     let aiApps = try #require(buttons(entries).first { $0.action == .openAIApps })
@@ -316,4 +318,15 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let settings = try #require(submenu("Settings", in: MenuModel.entries(for: state)))
 
     #expect(buttons(settings).contains { $0.action == .signInToGoogleDrive })
+}
+
+@Test func verificationLaunchSkipsAssistantSetupBeforeCommandResolution() {
+    let setup = ClaudeSetup.forThisApp(
+        dataDirectory: URL(fileURLWithPath: "/fixture", isDirectory: true),
+        marked: true
+    ) {
+        Issue.record("Verification must skip assistant setup")
+        return URL(fileURLWithPath: "/unused", isDirectory: false)
+    }
+    #expect(setup == nil)
 }

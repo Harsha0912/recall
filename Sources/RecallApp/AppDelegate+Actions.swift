@@ -13,6 +13,8 @@ extension AppDelegate {
             deleteLast(minutes: minutes)
         case .openAIApps:
             aiApps.show()
+        case .browserAudioSettings:
+            showBrowserAudioSettings()
         case .requestPermissions:
             Task {
                 let stillMissing = await PermissionRequester.requestMissing()
@@ -36,6 +38,8 @@ extension AppDelegate {
             signInToGoogleDriveAgain()
         case .connectClaude:
             showClaudeSetup()
+        case .updateNow(let id):
+            checkForUpdate(manual: id)
         case .retry:
             controller.update { $0.openFailure = nil }
             start()

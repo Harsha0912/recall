@@ -12,10 +12,41 @@ public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
     case copyFailed = "copy failed"
     case savingBehind = "saving fell behind"
     case frontWindow = "private window in front"
+    case browserAddressUnavailable = "browser address unavailable"
+    case frontChanged = "front window changed"
+    case unknownApp = "front app unidentified"
+    case blockedApp = "blocked app in front"
+    case blockedSite = "blocked site in front"
     case away = "screen locked or asleep"
+
+    static func front(_ reason: ExclusionReason) -> FrameDrop {
+        switch reason {
+        case .browserURLUnavailable: .browserAddressUnavailable
+        case .frontWindowChanged: .frontChanged
+        case .unidentifiedApp: .unknownApp
+        case .blockedApp: .blockedApp
+        case .blockedHost: .blockedSite
+        case .privateWindow: .frontWindow
+        }
+    }
 
     public static func < (lhs: FrameDrop, rhs: FrameDrop) -> Bool {
         allCases.firstIndex(of: lhs) ?? 0 < allCases.firstIndex(of: rhs) ?? 0
+    }
+}
+
+struct ScreenSurveyCounts: Equatable, Sendable {
+    var enumerations = 0
+    var startupFilters = 0
+    var displayChecks = 0
+    var filtersBuilt = 0
+    var updatesAttempted = 0
+    var updatesSucceeded = 0
+
+    var line: String {
+        "screen totals: window list attempts \(enumerations), startup filters \(startupFilters), "
+            + "display checks \(displayChecks), refresh filters \(filtersBuilt), "
+            + "updates attempted \(updatesAttempted), succeeded \(updatesSucceeded)"
     }
 }
 
@@ -27,6 +58,7 @@ public struct FrameTally: Equatable, Sendable {
     public var lastSurvey: Duration?
     public var longestSurvey: Duration?
     public var surveys = SurveyTimes()
+    var surveyCounts: ScreenSurveyCounts?
 
     public init() {}
 
@@ -40,6 +72,11 @@ public struct FrameTally: Equatable, Sendable {
     }
 
     public var lines: [String] {
+        guard let surveyCounts else { return frameLines }
+        return frameLines + [surveyCounts.line]
+    }
+
+    private var frameLines: [String] {
         var frames = "frames: \(received) received, \(held) held, \(released) released"
         let dropped = Self.dropList(drops)
         frames += dropped.isEmpty ? ", none dropped" : ", dropped \(dropped)"
@@ -70,6 +107,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
 
     private let lock = NSLock()
     private var tally = FrameTally()
+    private let reportsSurveyCounts: Bool
     private var pendingReleased = 0
     private var pendingDrops: [FrameDrop: Int] = [:]
     private var lastLog: ContinuousClock.Instant?
@@ -80,12 +118,15 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     private let write: @Sendable (String) -> Void
 
     public init(
+        reportsSurveyCounts: Bool = false,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         write: @escaping @Sendable (String) -> Void = FrameLedger.log
     ) {
+        self.reportsSurveyCounts = reportsSurveyCounts
         self.now = now
         self.write = write
         surveys = SurveyWatch(name: "visual filter", now: now, write: write)
+        if reportsSurveyCounts { tally.surveyCounts = ScreenSurveyCounts() }
     }
 
     public static func == (lhs: FrameLedger, rhs: FrameLedger) -> Bool {
@@ -152,6 +193,16 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     func dropped(_ drops: [FrameDrop: Int]) {
         for (reason, count) in drops {
             dropped(reason, count: count)
+        }
+    }
+
+    func countSurvey(_ record: (inout ScreenSurveyCounts) -> Void) {
+        guard reportsSurveyCounts else { return }
+        lock.withLock {
+            if var counts = tally.surveyCounts {
+                record(&counts)
+                tally.surveyCounts = counts
+            }
         }
     }
 

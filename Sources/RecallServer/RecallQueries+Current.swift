@@ -29,6 +29,10 @@ extension RecallQueries {
         return ([warning].compactMap { $0 } + [note]).joined(separator: "\n")
     }
 
+    public static func clockTime(_ date: Date, timeZone: TimeZone) -> String {
+        DayRecap.clockFormatter(timeZone).string(from: date)
+    }
+
     static func captureWarning(
         _ status: AppStatus,
         isStale: Bool,
@@ -155,8 +159,8 @@ extension RecallQueries {
         }
         let header =
             (sessionNote + [
-                "Last \(minutes) minutes, newest first, times in \(timeZone.identifier), "
-                    + "no screen text:"
+                "Last \(minutes) minutes of windows and pages opened and searches made, "
+                    + "newest first, times in \(timeZone.identifier), no screen text:"
             ]).joined(separator: "\n")
         let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
         var shown = all

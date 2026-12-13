@@ -15,7 +15,12 @@ enum AppStatusLines {
         if status.isStale() {
             return ["Recall app:    not running (last seen \(ago(status.writtenAt)))"]
         }
-        var parts = ["\(status.state.rawValue)", "pid \(status.pid)", "version \(status.version)"]
+        var parts = [status.state.rawValue, "pid \(status.pid)"]
+        if status.version.utf8.count <= 64,
+            status.version.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil
+        {
+            parts.append("version \(status.version)\(status.buildStamp?.suffix ?? "")")
+        }
         parts.append("reported \(ago(status.writtenAt))")
         if let last = status.lastCaptureAt,
             status.writtenAt.timeIntervalSince(last) > AppStatus.heartbeat

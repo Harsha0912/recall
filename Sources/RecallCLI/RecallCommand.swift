@@ -1,5 +1,6 @@
 import ArgumentParser
 import RecallCore
+import RecallStorage
 
 @main
 struct RecallCommand: AsyncParsableCommand {
@@ -44,7 +45,9 @@ struct VersionCommand: ParsableCommand {
         abstract: "Print the Recall version."
     )
 
+    @Flag(help: .hidden) var schema = false
+
     func run() {
-        print(RecallVersion.current)
+        print(schema ? String(Schema.latestVersion) : RecallVersion.current)
     }
 }

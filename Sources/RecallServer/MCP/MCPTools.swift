@@ -36,7 +36,8 @@ struct MCPTools: Sendable {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
             case "search":
-                return try Self.result(await queries.search(parameters, answerLines: true))
+                let reply = try await queries.search(parameters, answerLines: true)
+                return try Self.result(reply, previewSearch: arguments["limit"] == nil)
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
@@ -69,17 +70,21 @@ struct MCPTools: Sendable {
 
     private static let redactor = Redactor()
 
-    private static func result(_ value: some Encodable) throws -> JSONValue {
+    private static func result(_ value: some Encodable, previewSearch: Bool = false) throws
+        -> JSONValue
+    {
         let data = try ServerJSON.encoder.encode(value)
         let answer = masked(try JSONDecoder().decode(JSONValue.self, from: data))
-        return content(String(decoding: try ServerJSON.encoder.encode(answer), as: UTF8.self))
+        let encoded =
+            try previewSearch ? MCPSearchPreview.encode(answer) : ServerJSON.encoder.encode(answer)
+        return content(String(decoding: encoded, as: UTF8.self))
     }
 
     private static func textResult(_ text: String) -> JSONValue {
         content(outgoing(text))
     }
 
-    private static func content(_ text: String) -> JSONValue {
+    static func content(_ text: String) -> JSONValue {
         .object(["content": .array([.object(["type": "text", "text": .string(text)])])])
     }
 
@@ -110,7 +115,7 @@ struct MCPTools: Sendable {
             || [0x00AD, 0x034F, 0x180E, 0x200B, 0x3164, 0xFEFF].contains(value)
     }
 
-    private static func errorResult(_ message: String) -> JSONValue {
+    static func errorResult(_ message: String) -> JSONValue {
         .object([
             "content": .array([.object(["type": "text", "text": .string(message)])]),
             "isError": .bool(true),
@@ -133,9 +138,9 @@ struct MCPTools: Sendable {
                 "kind": choice("screen, audio, or all (the default).", ["screen", "audio", "all"]),
                 "app": text("Only screen text from this app, by name or bundle ID."),
                 "speaker": text("Only speech with this speaker label."),
-                "since": time("Only results from this time on."),
-                "until": time("Only results before this time."),
-                "limit": count("At most this many results (default 20, at most 100)."),
+                "since": text("From this time onward, e.g. 2h."),
+                "until": text("Before this time, e.g. 30m."),
+                "limit": count("Omit for a preview. Set 20 for full results, max 100."),
                 "cwd": text(
                     "Your working directory. Only screen text from windows whose title or web "
                         + "address names its project (the git repo's folder or remote name), "
@@ -149,9 +154,9 @@ struct MCPTools: Sendable {
             "Screen text and speech, newest first. Defaults to the last hour. "
                 + "When hasMore is true, pass nextUntil as until to read further back.",
             properties: [
-                "since": time("Start time. Defaults to one hour before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many entries (default 30, at most 1000)."),
+                "since": text("Start time (like 2h). Defaults to one hour before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 30 entries, max 1000."),
             ]
         ),
         tool(
@@ -161,10 +166,10 @@ struct MCPTools: Sendable {
                 + "pass nextSince as since to read on. For the latest talk, use a short since "
                 + "such as 15m.",
             properties: [
-                "since": time("Start time. Defaults to one hour before until."),
-                "until": time("End time. Defaults to now."),
+                "since": text("Start time (like 2h). Defaults to one hour before until."),
+                "until": text("End time (like 30m). Defaults to now."),
                 "speaker": text("Only this speaker label."),
-                "limit": count("At most this many segments (default 500, at most 2000)."),
+                "limit": count("Default 500 segments, max 2000."),
             ]
         ),
         tool(
@@ -181,9 +186,9 @@ struct MCPTools: Sendable {
                 + "Defaults to the last 24 hours. "
                 + "Call it to learn what the user has been looking into.",
             properties: [
-                "since": time("Start time. Defaults to 24 hours before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many searches (default 20, at most 100)."),
+                "since": text("Start time (like 2h). Defaults to 24 hours before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 20 searches, max 100."),
             ]
         ),
         tool(
@@ -194,9 +199,9 @@ struct MCPTools: Sendable {
                 + "Defaults to the last 2 hours. Use it to look further back than "
                 + "get_current_context, then search or read the timeline for detail.",
             properties: [
-                "since": time("Start time. Defaults to 2 hours before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many windows (default 20, at most 100)."),
+                "since": text("Start time (like 2h). Defaults to 2 hours before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 20 windows, max 100."),
                 "cwd": text(
                     "Your working directory. Only windows whose title or web address "
                         + "names its project (the git repo's folder or remote name), such as "
@@ -206,7 +211,10 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_current_context",
-            "Call this first. A short plain-text note, at most 1.3 KB: the last 3 work sessions "
+            "Call this first. A Recall session-start note in context is this result at the "
+                + "time it names: use it instead of this call only for the user's first "
+                + "message, and call this for later questions. "
+                + "A short plain-text note, at most 1.3 KB: the last 3 work sessions "
                 + "of the past 4 hours (or of the last day with activity), the top 3 topics "
                 + "the user searched for in the last 3 days, then the apps, windows, "
                 + "web pages and web searches of the last 30 minutes, newest first, "
@@ -222,18 +230,19 @@ struct MCPTools: Sendable {
                 + "10 minutes, which often holds the fix. "
                 + "Defaults to the last 2 hours. Call it when the user is debugging.",
             properties: [
-                "since": time("Start time. Defaults to 2 hours before until."),
-                "until": time("End time. Defaults to now."),
-                "limit": count("At most this many lines (default 5, at most 20)."),
+                "since": text("Start time (like 2h). Defaults to 2 hours before until."),
+                "until": text("End time (like 30m). Defaults to now."),
+                "limit": count("Default 5 lines, max 20."),
             ]
         ),
     ]
 
-    private static func tool(
+    static func tool(
         _ name: String,
         _ description: String,
         properties: [String: JSONValue],
-        required: [String] = []
+        required: [String] = [],
+        readOnly: Bool = true
     ) -> JSONValue {
         .object([
             "name": .string(name),
@@ -244,20 +253,13 @@ struct MCPTools: Sendable {
                 "required": .array(required.map(JSONValue.string)),
                 "additionalProperties": .bool(false),
             ]),
-            "annotations": .object(["readOnlyHint": .bool(true), "openWorldHint": .bool(false)]),
+            "annotations": .object(["readOnlyHint": .bool(readOnly), "openWorldHint": .bool(false)]
+            ),
         ])
     }
 
     private static func text(_ description: String) -> JSONValue {
         .object(["type": "string", "description": .string(description)])
-    }
-
-    private static func time(_ description: String) -> JSONValue {
-        text(
-            description
-                + " ISO 8601, a date like 2026-11-28, today, 30m, 2h, 3d ago, or a clock time "
-                + "like 14:05 (the latest one, in the user's time zone)."
-        )
     }
 
     private static func count(_ description: String) -> JSONValue {

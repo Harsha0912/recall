@@ -320,21 +320,46 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
     #expect(try Data(contentsOf: f.codex) == bad)
 }
 
-@Test func codexTimeoutAndCancellationLeaveTheProfileUntouched() async throws {
+@Test func codexTimeoutLeavesTheProfileUntouched() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    try f.writeCLI(
+        """
+        : > started
+        echo '[{"name":"recall","enabled":false,"transport":{"type":"stdio"}}]'
+        exec /bin/sleep 30
+        """
+    )
+    await #expect(throws: AISetupError.unsafe) { try await f.setup.connect(.codex) }
+    #expect(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("started").path))
+    #expect(!FileManager.default.fileExists(atPath: f.codex.path))
+}
+
+@Test func codexCancellationLeavesTheProfileUntouched() async throws {
     let f = try AIProfiles()
     defer { f.cleanup() }
     let marker = f.root.appendingPathComponent("started")
-    try f.writeCLI("touch started\nexec /usr/bin/tail -f started")
-    let profile = CodexProfile(executable: f.fake, home: f.root, timeout: .milliseconds(500))
-    let registration = AIRegistration(command: "test", directory: "empty", id: UUID())
-    #expect(throws: AISetupError.self) { try profile.read(nil, server: registration) }
-    try FileManager.default.removeItem(at: marker)
-    let task = Task { try await f.setup.connect(.codex) }
-    let deadline = ContinuousClock.now + .seconds(2)
-    while !FileManager.default.fileExists(atPath: marker.path) && ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
+    try f.writeCLI(": > started\nexec /bin/sleep 30")
+    let directory = open(f.root.path, O_EVTONLY)
+    try #require(directory >= 0)
+    let watcher = DispatchSource.makeFileSystemObjectSource(
+        fileDescriptor: directory,
+        eventMask: .write,
+        queue: .global(qos: .userInitiated)
+    )
+    let (ready, signal) = AsyncStream.makeStream(of: Void.self)
+    let task = Task {
+        var events = ready.makeAsyncIterator()
+        _ = await events.next()
+        return try await f.setup.connect(.codex)
     }
-    task.cancel()
+    watcher.setRegistrationHandler { signal.finish() }
+    watcher.setEventHandler {
+        if FileManager.default.fileExists(atPath: marker.path) { task.cancel() }
+    }
+    watcher.setCancelHandler { close(directory) }
+    watcher.activate()
+    defer { watcher.cancel() }
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(FileManager.default.fileExists(atPath: marker.path))
     #expect(!FileManager.default.fileExists(atPath: f.codex.path))

@@ -2,11 +2,15 @@ import Foundation
 import RecallKit
 
 extension ClaudeSetup {
-    static func forThisApp(dataDirectory: URL) -> ClaudeSetup {
-        ClaudeSetup(
-            recall: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall"),
-            dataDirectory: dataDirectory
-        )
+    static func forThisApp(
+        dataDirectory: URL,
+        marked: Bool = VerificationLaunch.marked,
+        executable: () -> URL = {
+            Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall")
+        }
+    ) -> ClaudeSetup? {
+        guard !marked else { return nil }
+        return ClaudeSetup(recall: executable(), dataDirectory: dataDirectory)
     }
 
     func connectFromApp() -> Bool {

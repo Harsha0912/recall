@@ -38,7 +38,10 @@ struct OnboardingStep: Identifiable, Equatable {
         }
     }
 
-    static func steps(for report: PermissionReport) -> [OnboardingStep] {
-        Permission.allCases.map { OnboardingStep(permission: $0, state: report.state(of: $0)) }
+    static func steps(
+        for report: PermissionReport,
+        permissions: [Permission] = Permission.requestable
+    ) -> [OnboardingStep] {
+        permissions.map { OnboardingStep(permission: $0, state: report.state(of: $0)) }
     }
 }

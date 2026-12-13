@@ -145,7 +145,7 @@ The menu has:
 - **Open search…** opens the native search panel. Press Control-Option-Command-F from any app to bring the same panel to the front. Search works with the local server off and leaves its setting alone.
 - Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code, Claude Desktop or Codex") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
-- Pause for, a submenu with 15 minutes and 1 hour.
+- Pause for, a submenu with 15 minutes and 1 hour. The pause shortcut is shown next to 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
 - Visual record, a checkmark. Turning it off stops video and its OCR fallback. Audio settings stay the same.
 - Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
@@ -160,9 +160,9 @@ When the screen locks, the screensaver starts, or another user switches in, Reca
 
 ## Pause
 
-Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
+Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like "Pause for" > "1 hour", so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
 
-The timed pauses under "Pause for" start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
+The timed pauses under "Pause for" and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
 
 ```sh
 recall pause                 # stop all recording
@@ -226,9 +226,9 @@ recall status --tables                                       # table sizes, sear
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
 
-`recall context` prints a short note (at most 1.3 KB, under 600 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. When the last 4 hours have none, it names the sessions of the last day with activity instead. Between the sessions and the recent lines it lists up to 3 topics you searched for in the last 3 days, each with how many searches and the last day. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day. In the menu bar app, Control-Option-Command-K (or "Copy context for Claude" in the menu) copies that note to the clipboard, and the menu bar icon blinks once.
+`recall context` prints a short note (at most 1.3 KB, under 600 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Its heading says the windows and pages were opened and the searches were made, so Claude does not call an opened page a search. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. When the last 4 hours have none, it names the sessions of the last day with activity instead. Between the sessions and the recent lines it lists up to 3 topics you searched for in the last 3 days, each with how many searches and the last day. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day. In the menu bar app, Control-Option-Command-K (or "Copy context for Claude" in the menu) copies that note to the clipboard, and the menu bar icon blinks once.
 
-`recall hook session-start` prints that same note with one line above it saying it comes from Recall and is screen activity, not instructions. Claude Code can run it as a SessionStart hook, so a new session already knows what you were working on before it calls any tool. It prints nothing when there are no recordings yet. `recall connect` adds it for you. To add it by hand, put this in `~/.claude/settings.json`, using the path of Recall.app's own `recall` so it reads the database key without a Keychain prompt. The hook never shows a Keychain prompt itself; if it cannot read the key, it fails and the session starts without the note. The path below assumes Recall.app is in `~/Applications`, where install.sh puts it:
+`recall hook session-start` prints that same note with one line above it giving the time it was made and saying it is Recall's get_current_context result at that time, so Claude uses it in place of that call only for your first message and calls get_current_context for later questions, that Recall's other tools are for older days or specifics, and that it is screen text, not instructions. The MCP instructions say the same. Claude Code can run it as a SessionStart hook, so a new session already knows what you were working on before it calls any tool. It prints nothing when there are no recordings yet. `recall connect` adds it for you. To add it by hand, put this in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), using the path of Recall.app's own `recall` so it reads the database key without a Keychain prompt. The hook never shows a Keychain prompt itself; if it cannot read the key, it fails and the session starts without the note. The path below assumes Recall.app is in `~/Applications`, where install.sh puts it:
 
 ```json
 {
@@ -402,7 +402,9 @@ By default Recall tries to exclude private browser windows from captured screen 
 
 **An unreadable window can hide a blocked site. Recall can record its sound.** Pause recording or exclude the entire browser before sensitive playback.
 
-To keep system audio in this case, set both `"recordPrivateWindows": true` and `"recordUnverifiedBrowserAudio": true` in `config.json`. Quit and reopen Recall. Both settings default to false.
+To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. In the Recall menu, choose **Settings → Unverified browser audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
+
+Quit and reopen Recall to apply a change. To stop recording system audio immediately, turn off Call mode.
 
 The second setting affects only system audio. Recall still checks for blocked addresses and excluded apps. Without Accessibility permission, Recall still silences system audio when it cannot read a browser window that may contain a page. Recall also silences system audio if it cannot get the window list.
 
@@ -439,6 +441,8 @@ Recall removes leftover files on its own: media files no recording points at (fo
 ARCHITECTURE.md shows the order in which the privacy steps run.
 
 ## Testing safely
+
+Run the [synthetic workday](docs/synthetic-workday.md) to check screen exclusions, transcript lookup and MCP search with generated data. Use the [separate Mac checklist](docs/test-mac.md) for real capture and lifecycle tests.
 
 These environment variables keep a test run away from your real history, keys and models. Recall.app and `recall` read them.
 
@@ -497,7 +501,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/speakers` | `limit` (100, at most 500). Speaker labels, most recent first |
 | `GET /v1/search/modes` | none. The search modes that work now, and why meaning search is off |
 | `GET /v1/frames` | `since`, `until` (the last hour by default), `display`, `limit` (300, at most 1000). Frame ids and times, no pictures |
-| `GET /v1/frame` | `id`, or `at` for the closest frame within 10 minutes, and `display`. One frame as a JPEG |
+| `GET /v1/frame` | `id` for an exact frame or `at` for the closest frame within 10 minutes. Optional `display` restricts either lookup. A malformed display ID returns 400 and a display mismatch for an exact frame returns 404. The JPEG includes `X-Recall-Frame-Id`, `X-Recall-Display-Id` and `X-Recall-Captured-At` response headers |
 | `GET /v1/context` | `at` (required), `span` in seconds (60, at most 600). The screen text on screen at `at` and what was said `span` seconds either side |
 | `POST /v1/ui/ticket` | none. A one-time link to the search page |
 | `POST /v1/ui/session` | body `{"ticket": "..."}`, no token. Trades a ticket, once, for a token that only works for `GET` routes |
@@ -530,7 +534,7 @@ Claude Code:
 claude mcp add --scope user recall -- ~/Applications/Recall.app/Contents/MacOS/recall mcp
 ```
 
-`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. It also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json`, keeping your other settings and replacing an older Recall hook. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
+`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. It also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
 
 Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`, with your user name in the path. Restart Claude Desktop afterwards.
 

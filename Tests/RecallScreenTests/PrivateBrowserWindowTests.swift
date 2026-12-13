@@ -314,11 +314,17 @@ func eachBrowsersPrivateTitleKeepsItsWindowOutOfTheVideo(_ item: BrowserCase) {
 @Test func theVisualRecordStatusLineCarriesTheSourcesNote() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()
+    let clock = Clock()
+    let ledger = FrameLedger(now: { clock.now }, write: { _ in })
     let frames = FrameRecorder(
         context: test.context,
         source: source,
         frontWindow: FakeFrontWindow(),
-        now: { moment(100) }
+        segmentDuration: 300,
+        now: { moment(100) },
+        makeEncoder: makeHEVCEncoder,
+        ledger: ledger,
+        displaysAwake: { clock.isAwake }
     )
     try await frames.start()
     #expect(await frames.statusLine() == "recording, 0 frames kept, 0 segments saved")
@@ -326,6 +332,12 @@ func eachBrowsersPrivateTitleKeepsItsWindowOutOfTheVideo(_ item: BrowserCase) {
     #expect(
         await frames.statusLine()
             == "recording, 0 frames kept, 0 segments saved,"
+            + " leaving out of the video a private window in Google Chrome"
+    )
+    clock.advance(20)
+    #expect(
+        await frames.statusLine()
+            == "no frames from macOS for 20 s, 0 frames kept, 0 segments saved,"
             + " leaving out of the video a private window in Google Chrome"
     )
     await frames.stop()

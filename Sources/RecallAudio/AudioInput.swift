@@ -2,6 +2,8 @@ import Foundation
 import RecallCore
 
 public struct AudioSamples: Sendable {
+    private var parts: [Part] = []
+    var startsAfterGap = false
     public var samples: [Float]
     public var startedAt: Date
     public var heardAt: ContinuousClock.Instant
@@ -16,6 +18,36 @@ public struct AudioSamples: Sendable {
 public enum AudioPermission: Equatable, Sendable {
     case granted
     case missing(String)
+}
+
+extension AudioSamples {
+    struct Part: Sendable {
+        let range: Range<Int>
+        let startedAt: Date
+        let heardAt: ContinuousClock.Instant
+        let heardUntil: ContinuousClock.Instant
+    }
+
+    private func part(at offset: Int) -> Part {
+        Part(
+            range: offset..<(offset + samples.count),
+            startedAt: startedAt,
+            heardAt: heardAt,
+            heardUntil: heardUntil
+        )
+    }
+
+    mutating func append(_ piece: AudioSamples) {
+        if parts.isEmpty { parts = [part(at: 0)] }
+        parts.append(piece.part(at: samples.count))
+        samples.append(contentsOf: piece.samples)
+    }
+
+    var partCount: Int { max(1, parts.count) }
+
+    func part(_ index: Int) -> Part {
+        parts.isEmpty ? part(at: 0) : parts[index]
+    }
 }
 
 protocol AudioInput: AnyObject, Sendable {

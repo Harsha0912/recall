@@ -42,7 +42,7 @@ private struct SpeechRig {
     let handler = CollectingHandler()
     let recorder: AudioRecorder
 
-    init(check: FakeSpeechCheck) throws {
+    init(check: FakeSpeechCheck, reportsStreamCounts: Bool = false) throws {
         context = try makeTestContext()
         recorder = AudioRecorder(
             context: context,
@@ -52,7 +52,8 @@ private struct SpeechRig {
             timing: .fast,
             workFolder: context.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
-            speechCheck: check
+            speechCheck: check,
+            reportsStreamCounts: reportsStreamCounts
         )
     }
 
@@ -98,15 +99,21 @@ private struct SpeechRig {
 
 @Test func audioDiscardedWhileTheSpeechCheckRunsIsNotSaved() async throws {
     let check = FakeSpeechCheck(.speech, holds: true)
-    let rig = try SpeechRig(check: check)
+    let rig = try SpeechRig(check: check, reportsStreamCounts: true)
     try await rig.recorder.start()
     rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date().addingTimeInterval(-32))
     #expect(await eventually { await check.isWaiting })
 
+    #expect(await rig.recorder.statusDetails().contains { $0.contains("checks 1, pending 1") })
     await rig.recorder.discardBuffered()
     await check.release()
 
     #expect(await eventually { await check.answered == 1 })
+    #expect(
+        await eventually {
+            await rig.recorder.statusDetails().contains { $0.contains("pending 0, invalidated 1") }
+        }
+    )
     await rig.recorder.stop()
     #expect(rig.segments.isEmpty)
     #expect(rig.mediaFiles.isEmpty)

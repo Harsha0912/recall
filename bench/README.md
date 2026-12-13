@@ -452,3 +452,54 @@ uv run --frozen --only-group voice-fixtures python voice_fixtures.py --voice-id 
 The tool caches five short clips and a meeting passage under `data/voice-fixtures` by voice, model and script. Reruns request only missing clips. It loops the passage into a ten-minute, 16 kHz track for measuring recording gaps. Use the original datasets for recognition accuracy.
 
 Run the offline tests with `python3 -m unittest test_voice_fixtures`. They use a mock client and require no API key or SDK.
+
+## Replay the microphone gate offline
+
+From the repository root, run `swift test --filter micGateBoundariesWithSyntheticNoise` for deterministic silence, quiet, spike, steady energy, sudden onset and four versus five speech frames. The same steady noise can trigger the gate after silence while staying below the adaptive threshold when present from startup.
+
+For the optional speech sweep, use the existing synthetic cache described above. The generator without `--generate` prints its directory relative to `bench`. Generating missing audio separately requires service access and may incur charges. Keep generated speech out of version control.
+
+Set `VOICES` to the cache directory and `RUN` to a private, writable directory outside the checkout. Use canonical paths without symlinks. The replay accepts only the generator's mono 16 kHz PCM16 WAV layout, from 0.5 to 20 seconds per clip.
+
+~~~sh
+(
+    set -eu
+    umask 077
+    clips=$(mktemp -d "${RUN:?}/mic.XXXXXXXX")
+    trap 'rm -f "$clips/control.wav" "$clips/included.wav" "$clips/allowed.wav"; rmdir "$clips"' EXIT
+    for name in control included allowed; do
+        cp "${VOICES:?}/$name.wav" "$clips/$name.wav"
+    done
+    RECALL_MIC_FIXTURE_DIR="$clips" swift test --filter micThresholdFixtureReplay
+)
+~~~
+
+Indices 0, 1 and 2 correspond to control, included and allowed. For repeat comparisons, privately compare SHA-256 checksums of the same three cached files in that order. Silence and all full-level clips must pass before interpreting attenuation. Preserved duration measures the portion of each input clip retained with identical sample values, including pauses and excluding added padding. The test measures chunking only, without playback, microphone access or transcription.
+
+## Compare music and speech offline
+
+Use Python 3.11 or later with NumPy and SciPy from the locked bench environment. Set `VOICES` to an existing synthetic fixture directory with `control.wav`, `included.wav`, and `meeting.wav` from `voice_fixtures.py`. Set `RUN` to a new private directory outside the checkout. Use a prebuilt FluidAudio 0.18.3 CLI and a complete local v2 model directory. Run from the repository root. Keep network access disabled. These commands never start Recall, record, play sound, or call the speech generation service.
+
+```sh
+umask 077
+python -I -B bench/test_audio_mixtures.py
+python -I -B bench/audio_mixtures.py generate "$VOICES" "$RUN"
+python -I -B bench/audio_mixtures.py transcribe "$RUN" "$CLI" "$MODEL" v2 --limit 1
+python -I -B bench/audio_mixtures.py transcribe "$RUN" "$CLI" "$MODEL" v2
+python -I -B bench/audio_mixtures.py score "$RUN" > "$RUN/report.json"
+```
+
+To reproduce the first three variants with their original timings and append the multipath rows, add `--extend-from "$PREVIOUS_RUN"` to generation. This checks the previous matrix against fresh PCM digests and keeps the old rows in their original order. It does not copy transcripts.
+
+Run one command at a time per directory. Each transcription call resumes with the next distinct PCM digest. Use a fresh directory after changing the model, fixture text, or CLI. Scoring requires every transcript. The report omits transcript text. Keep the entire directory private.
+
+The clean microphone control and ambient cases have no playback reference. Speaker cases add delayed playback and a weaker reflection to the microphone. The direct track contains just the playback. The echo candidate estimates a single delay and gain from the two signals. The multipath candidate picks up to six correlated delays, refits their gains together, and stops when the remaining signal has weak correlation with playback. It leaves residual audio intact to protect quiet local speech. Both echo candidates pass direct and missing-reference audio through. The enhancement candidate reduces persistent spectral energy on each track independently. All candidates use the full clip. None sees the case labels or expected words.
+
+The lyrics proxy uses synthetic spoken words over an instrumental. It cannot establish performance on singing. The podcast uses a synthetic monologue. Overlap uses two different phrases from one synthetic voice. These cases do not model real room acoustics, distinct speakers, or capture policy.
+
+- For each channel, divide `retained_words` by `wanted_words` when the denominator is positive. The scorer counts the longest ordered match of normalized words, including repeats. Only local speech is wanted on the microphone. Direct audio targets remote speech in calls, overlap and podcasts.
+- `false_words` counts every remaining output word, including substitutions. Background music and the spoken lyrics proxy have no target words. Local speech over either still counts as wanted on the microphone.
+- `duplicate_hits` counts distinct adjacent word pairs present in both transcripts of the same case and variant. It appears on paired microphone rows. Common phrases can coincide by chance. This estimates search overlap before indexing.
+- `filter_wall_ms` and `filter_cpu_ms` cover signal processing. `asr_wall_ms` and `asr_cpu_ms` cover a separate CLI process including startup and model loading. CPU measures process time, excluding accelerator work. Identical clips share one ASR measurement. Treat single runs as diagnostic. They cannot establish live latency, power use, or a production default.
+
+See the [synthetic comparison](audio-mixtures.md) for measured results and limits.

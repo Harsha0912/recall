@@ -88,6 +88,7 @@ public struct BrowserURLReader: Sendable {
         }
         var walker = PageWalker<Node>(root: window, deadline: now() + maxDuration)
         walker.isUnsure = document == .failed
+        let fileDocument = Self.isFile(document.text)
         while let (node, inToolbar) = walker.next(within: maxNodes, now: now) {
             let (role, isSecure) = node.readRole()
             if isSecure || role == nil {
@@ -100,7 +101,19 @@ public struct BrowserURLReader: Sendable {
                     return PageWalk(page: .unread, foundAddressField: walker.bar != nil)
                 }
                 if let address = webAddress(url.text) {
-                    return PageWalk(page: .address(address), foundAddressField: walker.bar != nil)
+                    return PageWalk(
+                        page: .address(address),
+                        foundAddressField: walker.bar != nil,
+                        uncertainAddress: walker.isUnsure || walker.sawAnyPage
+                            || document != .missing
+                    )
+                }
+                if Self.isFile(url.text) {
+                    return PageWalk(
+                        page: .unread,
+                        foundAddressField: walker.bar != nil,
+                        sawFileURL: true
+                    )
                 }
                 walker.sawPage(isInternal: isInternal(url.text), source: isSource(url.text))
             }
@@ -117,7 +130,19 @@ public struct BrowserURLReader: Sendable {
             }
             walker.enqueue(children: children, role: role, inToolbar: inToolbar)
         }
+        if fileDocument {
+            return PageWalk(
+                page: .unread,
+                foundAddressField: walker.bar != nil,
+                hitLimit: !walker.isComplete,
+                sawFileURL: true
+            )
+        }
         return finish(walker)
+    }
+
+    private static func isFile(_ text: String?) -> Bool {
+        text?.prefix(7).lowercased() == "file://"
     }
 
     private func finish<Node: AccessibilityNode>(_ walker: PageWalker<Node>) -> PageWalk {
@@ -139,6 +164,7 @@ public struct BrowserURLReader: Sendable {
             walk.page = .address(address)
             return walk
         }
+        walk.sawFileURL = Self.isFile(text)
         guard complete, walker.everyPageIsInternal else {
             return walk
         }
@@ -197,7 +223,7 @@ public struct BrowserURLReader: Sendable {
                 return nil
             }
         }
-        return "https://" + text
+        return webAddress("https://" + text)
     }
 
     private func webAddress(_ candidate: String?) -> String? {
@@ -205,7 +231,11 @@ public struct BrowserURLReader: Sendable {
             return nil
         }
         let isWeb = candidate.hasPrefix("https://") || candidate.hasPrefix("http://")
-        return isWeb ? candidate : nil
+        guard isWeb, let host = URL(string: candidate)?.host(), !host.isEmpty,
+            host != ".", host != "..", !host.hasPrefix("~"),
+            !host.contains(where: { "/\\?#".contains($0) || $0.isWhitespace })
+        else { return nil }
+        return candidate
     }
 }
 
@@ -228,6 +258,8 @@ public struct PageWalk: Equatable, Sendable {
     public var foundAddressField = false
     public var readAddressField = false
     public var hitLimit = false
+    var sawFileURL = false
+    var uncertainAddress = false
 }
 
 struct PageWalker<Node: AccessibilityNode> {

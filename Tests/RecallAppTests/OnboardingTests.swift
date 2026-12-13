@@ -122,3 +122,42 @@ private func report(
     #expect(!model.menuBarIconHidden)
     #expect(MenuBarHint.welcomeLine.contains("behind « in the menu bar"))
 }
+
+@MainActor
+@Test func verificationNoMicSkipsRequestsSettingsAndOnboarding() async {
+    let permissions = Permission.requestable(omittingMicrophone: true)
+    #expect(permissions == [.accessibility, .screenRecording])
+    #expect(Permission.requestable(omittingMicrophone: false) == Permission.allCases)
+    var asked: [Permission] = []
+    var opened: [URL] = []
+    var current = report(.granted, .notAsked, .denied)
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        permissions: permissions,
+        check: { current },
+        ask: { asked.append($0) },
+        openSettings: { opened.append($0) }
+    )
+    #expect(model.steps.map(\.permission) == permissions)
+    await model.allow(.microphone)
+    #expect(asked.isEmpty)
+    #expect(opened.isEmpty)
+    let missing = await PermissionRequester.requestMissing(
+        permissions: permissions,
+        check: { current },
+        ask: { permission in
+            asked.append(permission)
+            current.screenRecording = .granted
+        },
+        openSettings: { opened.append($0) }
+    )
+    #expect(asked == [.screenRecording])
+    #expect(opened.isEmpty)
+    #expect(missing.isEmpty)
+    #expect(current.missing == [.microphone])
+    model.refresh()
+    #expect(model.steps.map(\.permission) == permissions)
+    #expect(model.missing.isEmpty)
+    let record = OnboardingRecord(skipped: [])
+    #expect(!OnboardingRecord.shouldShow(record: record, report: current, permissions: permissions))
+}

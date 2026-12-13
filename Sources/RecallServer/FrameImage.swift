@@ -16,6 +16,7 @@ public struct FrameImage: Sendable {
             headers: [
                 "Content-Type": "image/jpeg",
                 "X-Recall-Frame-Id": "\(frame.id ?? 0)",
+                "X-Recall-Display-Id": "\(frame.displayID)",
                 "X-Recall-Captured-At": ISO8601DateFormatter().string(from: frame.capturedAt),
             ],
             body: jpeg

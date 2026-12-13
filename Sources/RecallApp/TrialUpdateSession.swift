@@ -1,0 +1,116 @@
+import CryptoKit
+import Darwin
+import Foundation
+import RecallKit
+
+struct TrialUpdateSession: Sendable {
+    let bridge: UpdateActivation
+
+    static func open(in directory: URL) -> TrialUpdateSession? {
+        guard VerificationLaunch.marked, VerificationLaunch.current?.omitsMicrophone == true,
+            let stamp = MenuState.runningBuild, stamp.verificationOnly,
+            TestHooks.refusal(dataDirectory: directory) == nil
+        else { return nil }
+        return connect(in: directory, stamp: stamp)
+    }
+
+    static func connect(in directory: URL, stamp: AppBuildStamp) -> TrialUpdateSession? {
+        guard stamp.verificationOnly else { return nil }
+        let session = directory.appendingPathComponent("update-session", isDirectory: true)
+        let folder = Darwin.open(session.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard folder >= 0 else { return nil }
+        defer { close(folder) }
+        var info = stat()
+        guard fstat(folder, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0 else {
+            return nil
+        }
+        let name = "trial-key"
+        let fd = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var path = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
+            info.st_nlink == 1, info.st_mode & 0o077 == 0, info.st_size == 32,
+            let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(
+                upToCount: 33
+            ),
+            data.count == 32,
+            fstatat(folder, name, &path, AT_SYMLINK_NOFOLLOW) == 0,
+            info.st_ino == path.st_ino, info.st_dev == path.st_dev,
+            renameatx_np(folder, name, folder, "trial-key.claimed", UInt32(RENAME_EXCL)) == 0
+        else { return nil }
+        return TrialUpdateSession(
+            bridge: UpdateActivation(
+                directory: directory,
+                key: SymmetricKey(data: data),
+                installed: stamp.revision
+            )
+        )
+    }
+
+    func check(
+        at now: Date,
+        manual: UUID?,
+        state: MenuState,
+        idle: Bool,
+        available: Bool,
+        authorize: (UpdateActivation.Trigger) -> Bool = { _ in true }
+    ) throws -> UpdateMenuState? {
+        guard let offer = try bridge.current(at: now) else { return nil }
+        var display = UpdateMenuState(
+            id: offer.id,
+            candidateRevision: offer.candidate,
+            nextCheck: offer.nextDaily,
+            isChecking: offer.requested,
+            status: available ? .ready : .unsafeCapture
+        )
+        guard !offer.requested, display.availability(in: state) == .ready else { return display }
+        let trigger: UpdateActivation.Trigger
+        if let manual {
+            guard manual == offer.id, let shown = state.updates, shown.id == manual,
+                shown.candidateRevision == offer.candidate, shown.availability(in: state) == .ready,
+                !shown.isChecking
+            else { return display }
+            trigger = .manual
+        } else {
+            guard idle, offer.nextDaily <= now else { return display }
+            trigger = .daily
+        }
+        display.isChecking = try bridge.request(trigger, expected: offer.id, at: now) {
+            authorize(trigger)
+        }.requested
+        return display
+    }
+}
+
+extension AppDelegate {
+    func checkForUpdate(manual: UUID? = nil) {
+        guard let updateSession else { return }
+        let state = controller.state
+        func idle() -> Bool { ScreenTextSource.secondsSinceLastInput() >= Self.awayAfter }
+        func ready() -> Bool {
+            context != nil && !awayGate.isAway && !isRetentionRunning
+                && !isGoogleBackUpRunning && googleSignIn == nil && !isFreePageScrubDue
+                && controller.control.currentOrPaused() == state.control
+        }
+        var display: UpdateMenuState?
+        do {
+            display = try updateSession.check(
+                at: Date(),
+                manual: manual,
+                state: state,
+                idle: idle(),
+                available: ready()
+            ) { trigger in
+                ready() && self.controller.state == state && (trigger == .manual || idle())
+            }
+        } catch {
+            display = state.updates
+            display?.isChecking = false
+            display?.status = UpdateActivation.busy(error) ? .busy : .uncertain
+        }
+        if controller.state.updates != display {
+            controller.update { $0.updates = display }
+        }
+    }
+}

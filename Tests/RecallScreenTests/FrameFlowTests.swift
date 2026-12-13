@@ -31,12 +31,20 @@ private final class Lines: @unchecked Sendable {
     var now: ContinuousClock.Instant { lock.withLock { time } }
 }
 
-private func makeFlow(lines: Lines = Lines(), fps: Double = 1) -> FrameFlow {
+private func makeFlow(
+    lines: Lines = Lines(),
+    fps: Double = 1,
+    reportsSurveyCounts: Bool = false
+) -> FrameFlow {
     FrameFlow(
         maxFramesPerSecond: fps,
         displays: 1,
         exclusions: .defaults,
-        ledger: FrameLedger(now: { lines.now }, write: { lines.write($0) }),
+        ledger: FrameLedger(
+            reportsSurveyCounts: reportsSurveyCounts,
+            now: { lines.now },
+            write: { lines.write($0) }
+        ),
         listWindows: { [] },
         now: { lines.now }
     )
@@ -131,9 +139,38 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(flow.ledger.snapshot.drops == [.filterChanging: 1])
 }
 
+@Test func screenSurveyTotalsAreOptInAndLocalToTheRecorder() async {
+    let source = ScreenCaptureFrameSource()
+    let ordinary = makeFlow()
+    let marked = makeFlow(reportsSurveyCounts: true)
+    let steady = plan(apps: [10])
+    for flow in [ordinary, marked] {
+        await source.beginFlow(flow, plan: steady, displays: [1])
+        let before = flow.ledger.snapshot
+        let failed: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+            throw SurveyError.privateDetail
+        }
+        #expect(failed == nil)
+        _ = await source.repeatSurvey(for: flow) { _ in steady }
+        let after = flow.ledger.snapshot
+        if flow === ordinary {
+            #expect(after == before)
+            #expect(after.lines == ["frames: 0 received, 0 held, 0 released, none dropped"])
+        } else {
+            let expected =
+                "screen totals: window list attempts 2, startup filters 0, "
+                + "display checks 0, refresh filters 0, updates attempted 0, succeeded 0"
+            #expect(after.lines.last == expected)
+        }
+    }
+    let next = makeFlow(reportsSurveyCounts: true)
+    #expect(next.ledger.snapshot.surveyCounts == ScreenSurveyCounts())
+    await source.stop()
+}
+
 @Test func surveyBuildsFiltersOnlyForDisplaysThatNeedAnUpdate() async {
     let lines = Lines()
-    let flow = makeFlow(lines: lines)
+    let flow = makeFlow(lines: lines, reportsSurveyCounts: true)
     let steady = plan(apps: [10])
     let tighter = plan(apps: [10], leavingOut: [7, 8])
     let displays: [UInt32] = [1, 2]
@@ -162,6 +199,7 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     }
     #expect(first.value == 0)
     #expect(second.value == 0)
+    #expect(flow.ledger.snapshot.surveyCounts == ScreenSurveyCounts(displayChecks: 20))
 
     let failed = await survey(tighter, failing: 1)
     #expect(failed.retryIn == .milliseconds(500))
@@ -174,6 +212,15 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(retry.filterChanged)
     #expect(first.value == 2)
     #expect(second.value == 1)
+    #expect(
+        flow.ledger.snapshot.surveyCounts
+            == ScreenSurveyCounts(
+                displayChecks: 24,
+                filtersBuilt: 3,
+                updatesAttempted: 3,
+                updatesSucceeded: 2
+            )
+    )
     #expect(flow.gate.allowsFrame(onDisplayAt: display))
 }
 
@@ -287,4 +334,115 @@ private final class Counter: @unchecked Sendable {
             == "filter surveys: last took 0.1 s, longest 0.1 s, longest wait for one 9.7 s, "
             + "one running for 6.0 s (filter update)"
     )
+}
+
+private enum SurveyError: Error {
+    case privateDetail
+}
+
+@Test func aFailedWindowSurveyWarnsUntilRecoveryWithoutReleasingFrames() async {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    let steady = plan(apps: [10])
+    await source.beginFlow(flow, plan: steady, displays: [1])
+    _ = await source.repeatSurvey(for: flow) { _ in steady }
+    #expect(await source.leftOutNote() == nil)
+    _ = flow.arrived(frame(at: 0.1), onDisplayAt: display)
+
+    let failed: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+        throw SurveyError.privateDetail
+    }
+    #expect(failed == nil)
+    #expect(await source.leftOutNote() == "window survey failed, exclusions may be out of date")
+    #expect(flow.held.count == 1)
+    #expect(flow.ledger.snapshot.released == 0)
+
+    let recovered = await source.repeatSurvey(for: flow) { _ in steady }
+    #expect(recovered == steady)
+    #expect(await source.leftOutNote() == nil)
+    await source.stop()
+}
+
+@Test func aSurveyWarningKeepsTheFilterAndWindowNotes() async throws {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    var initial = plan(apps: [10])
+    initial.videoDoubts = [.noAccessibility]
+    await source.beginFlow(flow, plan: initial, displays: [1])
+    let tighter = plan(apps: [10], leavingOut: [7, 8])
+    _ = await flow.surveyed(startedAt: at(0), plan: tighter, displays: [1]) { _ in false }
+    let existing = try #require(await source.leftOutNote())
+    #expect(existing.contains(FilterSync.failureNote))
+    #expect(existing.contains("Accessibility is not granted"))
+
+    let _: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+        throw SurveyError.privateDetail
+    }
+    let warning = try #require(await source.leftOutNote())
+    #expect(warning.contains("window survey failed"))
+    #expect(warning.contains(existing))
+    _ = await source.repeatSurvey(for: flow) { _ in tighter }
+    #expect(await source.leftOutNote() == existing)
+    await source.stop()
+}
+
+@Test(arguments: [true, false])
+func lateWindowSurveyResultsCannotChangeReplacementStatus(oldSucceeded: Bool) async {
+    let source = ScreenCaptureFrameSource()
+    let old = makeFlow()
+    let replacement = makeFlow()
+    let steady = plan(apps: [10])
+    await source.beginFlow(old, plan: steady, displays: [1])
+    let stale = await source.repeatSurvey(for: old) { source in
+        await source.stop()
+        await source.beginFlow(replacement, plan: steady, displays: [2])
+        if oldSucceeded {
+            let _: CaptureFilterPlan? = await source.repeatSurvey(for: replacement) { _ in
+                throw SurveyError.privateDetail
+            }
+            return steady
+        }
+        throw SurveyError.privateDetail
+    }
+    #expect(stale == nil)
+    let note = await source.leftOutNote()
+    #expect((note != nil) == oldSucceeded)
+    await source.stop()
+    #expect(await source.leftOutNote() == nil)
+}
+
+@Test func cancelledWindowSurveyFailureDoesNotRaiseAWarning() async {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    await source.beginFlow(flow, plan: plan(apps: [10]), displays: [1])
+    let result = await Task {
+        await source.repeatSurvey(for: flow) { _ -> CaptureFilterPlan in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try Task.checkCancellation()
+            return plan(apps: [10])
+        }
+    }.value
+    #expect(result == nil)
+    #expect(await source.leftOutNote() == nil)
+    await source.stop()
+}
+
+@Test func cancelledWindowSurveySuccessKeepsTheWarningAndReturnsThePlan() async throws {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    let steady = plan(apps: [10])
+    await source.beginFlow(flow, plan: steady, displays: [1])
+    let _: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+        throw SurveyError.privateDetail
+    }
+    let warning = try #require(await source.leftOutNote())
+    let result = await Task {
+        await source.repeatSurvey(for: flow) { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return steady
+        }
+    }.value
+    #expect(result == steady)
+    #expect(await source.leftOutNote() == warning)
+    await source.stop()
 }

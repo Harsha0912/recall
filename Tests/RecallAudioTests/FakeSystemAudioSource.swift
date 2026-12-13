@@ -134,6 +134,7 @@ final class TestTimer: @unchecked Sendable {
 
 final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     private let lock = NSLock()
+    let delivery: AudioDelivery?
     private var apps: [ListedApp]
     private var filter: SystemAudioFilter?
     private var onSamples: (@Sendable (AudioSamples) -> Void)?
@@ -150,9 +151,11 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
 
     init(
         apps: [ListedApp],
+        delivery: AudioDelivery? = nil,
         heard: @escaping @Sendable (Date) -> ContinuousClock.Instant = heardMatchingWallClock
     ) {
         self.apps = apps
+        self.delivery = delivery
         self.instant = heard
     }
 
@@ -168,7 +171,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
 
     func permission() -> AudioPermission { .granted }
 
-    func listedApps() async throws -> [ListedApp] {
+    func listedApps(session: Int) async throws -> [ListedApp] {
         try lock.withLock {
             if listingFails { throw CocoaError(.featureUnsupported) }
             return apps
@@ -176,6 +179,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     }
 
     func start(
+        session: Int,
         filter: SystemAudioFilter,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
@@ -189,14 +193,14 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         }
     }
 
-    func update(filter: SystemAudioFilter) async throws {
+    func update(session: Int, filter: SystemAudioFilter) async throws {
         lock.withLock {
             self.filter = filter
             appliedFilters.append(filter)
         }
     }
 
-    func stop() async {
+    func stop(session: Int) async {
         lock.withLock {
             onSamples = nil
             onStop = nil

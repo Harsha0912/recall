@@ -6,9 +6,13 @@ struct OnboardingRecord: Codable, Equatable {
 
     var skipped: [Permission]
 
-    static func shouldShow(record: OnboardingRecord?, report: PermissionReport) -> Bool {
+    static func shouldShow(
+        record: OnboardingRecord?,
+        report: PermissionReport,
+        permissions: [Permission] = Permission.requestable
+    ) -> Bool {
         guard let record else { return true }
-        return report.missing.contains { !record.skipped.contains($0) }
+        return report.missing.contains { permissions.contains($0) && !record.skipped.contains($0) }
     }
 
     static func url(in dataDirectory: URL) -> URL {

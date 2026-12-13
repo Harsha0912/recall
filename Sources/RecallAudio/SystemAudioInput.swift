@@ -13,6 +13,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let deadline: SurveyDeadline
     let outputWatch: (any AudioOutputWatch)?
     let ledger: AudioHoldLedger
+    let reportsSurveyCounts: Bool
+    private var surveyCounts: AudioSurveyCounts?
     var silencedBy = AudioDrop.silenced
     var history = OutputHistory()
     var guards: [PlaybackSilence] = []
@@ -21,6 +23,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var windowEventTimes: [ContinuousClock.Instant] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var filter: SystemAudioFilter?
+    var appliedFilter: SystemAudioFilter?
+    var lastAudibleFilter = SystemAudioFilter.hearingNothing
+    var filterTask: Task<Void, Never>?
+    var sourceStarted = false
+    private var requestedAt: ContinuousClock.Instant?
     var held = HeldSystemAudio()
     var session = 0
     var surveying = false
@@ -48,6 +55,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         deadline: SurveyDeadline = SurveyDeadline(),
         outputWatch: (any AudioOutputWatch)? = nil,
         ledger: AudioHoldLedger = AudioHoldLedger(),
+        reportsSurveyCounts: Bool = false,
         logSurvey: @escaping @Sendable (String) -> Void = {
             AudioLog.logger.log("\($0, privacy: .public)")
         }
@@ -62,6 +70,16 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.deadline = deadline
         self.outputWatch = outputWatch
         self.ledger = ledger
+        self.reportsSurveyCounts = reportsSurveyCounts
+    }
+
+    func countSurvey(session current: Int, _ update: (inout AudioSurveyCounts) -> Void) {
+        guard reportsSurveyCounts else { return }
+        lock.withLock {
+            guard session == current, var counts = surveyCounts else { return }
+            update(&counts)
+            surveyCounts = counts
+        }
     }
 
     func statusNote() -> String? {
@@ -70,11 +88,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     func statusDetails() -> [String] {
         lock.withLock {
-            guard filter != nil || ledger.snapshot.received > 0 else { return noteDetails }
-            let hold = ledger.snapshot.summary(
-                held: held.heldSeconds,
-                silenced: ledger.silencedSeconds
-            )
+            let tally = ledger.snapshot
+            guard filter != nil || tally.received > 0 else { return noteDetails }
+            let waiting = held.heldSeconds
+            let hold = tally.summary(held: waiting, silenced: ledger.silencedSeconds)
             let surveys = ledger.surveys.snapshot.summary.map { ["system audio surveys: " + $0] }
             var details = noteDetails
             if !formerGuards.isEmpty {
@@ -82,7 +99,15 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                     "Recent window privacy check. Some system audio may still be omitted."
                 )
             }
-            return details + ["system audio hold: " + hold] + (surveys ?? [])
+            details += ["system audio hold: " + hold] + (surveys ?? [])
+            if filter != nil, let surveyCounts { details.append(surveyCounts.line) }
+            if reportsSurveyCounts, filter != nil {
+                details.append(tally.sampleBalance(held: waiting))
+            }
+            if let requestedAt, let delivery = source.delivery, delivery.session == session {
+                details.append(delivery.line(requestedAt: requestedAt, now: now()))
+            }
+            return details
         }
     }
 
@@ -98,19 +123,21 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        await stop()
-        startWatchingOutput()
+        let requested = source.delivery.map { _ in now() }
+        let current = await resetSession()
+        guard lock.withLock({ session == current }) else { throw CancellationError() }
+        startWatchingOutput(session: current)
         let surveyedAt = now()
         let filter: SystemAudioFilter
         let note: SurveyNote
-        switch await surveyedFilter(surveyedAt: surveyedAt) {
+        switch await surveyedFilter(surveyedAt: surveyedAt, session: current) {
         case .success(let found): (filter, note) = found
         case .failure(let error):
-            outputWatch?.stop()
+            if lock.withLock({ session == current }) { outputWatch?.stop() }
             throw error
         }
-        let (current, effective) = lock.withLock {
-            session += 1
+        let effective = try lock.withLock {
+            guard current == session else { throw CancellationError() }
             self.note = note.text
             noteDetails = note.details
             formerGuards = [:]
@@ -118,41 +145,71 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             silencedForPlayback = note.forPlayback
             silencedBy = note.forPlayback ? .surveyLoud : .silenced
             ledger.restart()
+            requestedAt = requested
             self.onSamples = onSamples
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
             windowEventTimes = []
-            _ = silenceIfUnsafe()
+            silenceIfUnsafe()
             markSilence()
-            return (session, self.filter ?? filter)
+            return self.filter ?? filter
         }
-        remember(note)
+        remember(note, session: current)
         do {
             try await source.start(
+                session: current,
                 filter: effective,
                 onSamples: { [weak self] in self?.received($0, session: current) },
-                onStop: onStop
+                onStop: { [weak self] reason in
+                    guard let self else { return }
+                    let stillRunning = self.lock.withLock {
+                        self.session == current && self.filter != nil
+                    }
+                    guard stillRunning else { return }
+                    onStop(reason)
+                }
             )
         } catch {
-            lock.withLock {
+            let active = lock.withLock {
+                guard session == current else { return false }
                 self.onSamples = nil
                 self.filter = nil
                 markSilence()
+                return true
             }
-            outputWatch?.stop()
+            if active { outputWatch?.stop() }
             throw error
         }
+        let active = lock.withLock {
+            guard session == current else { return false }
+            sourceStarted = true
+            appliedFilter = effective
+            lastAudibleFilter = effective
+            _ = scheduleFilterUpdate()
+            return true
+        }
+        guard active else { return }
         Self.log(effective)
         windowEvents?.start { [weak self] in self?.windowChanged(session: current) }
-        startRefreshing()
+        startRefreshing(session: current)
     }
 
     func stop() async {
-        let (refresh, observer) = lock.withLock {
+        _ = await resetSession()
+    }
+
+    private func resetSession() async -> Int {
+        let (current, refresh, observer, update) = lock.withLock {
+            session += 1
+            if reportsSurveyCounts { surveyCounts = AudioSurveyCounts() }
             defer {
-                session += 1
                 onSamples = nil
                 filter = nil
+                appliedFilter = nil
+                sourceStarted = false
+                filterTask = nil
+                surveying = false
+                surveyAgain = false
                 markSilence()
                 ledger.dropped(.stopped, held.dropAll())
                 refreshTask = nil
@@ -161,15 +218,17 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 formerGuards = [:]
                 silencedForPlayback = false
             }
-            return (refreshTask, launchObserver)
+            return (session, refreshTask, launchObserver, filterTask)
         }
+        update?.cancel()
         refresh?.cancel()
         windowEvents?.stop()
         outputWatch?.stop()
         if let observer {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
-        await source.stop()
+        await source.stop(session: current)
+        return current
     }
 
     func discardHeld() {
@@ -187,7 +246,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             return refreshInterval != nil
         }
         if surveys {
-            Task { await refreshFilter() }
+            Task { await refreshFilter(session: current) }
         }
     }
 
@@ -197,6 +256,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             ledger.received(piece.seconds)
             guard filter != .hearingNothing else {
                 ledger.dropped(silencedBy, piece.seconds)
+                return
+            }
+            guard filterTask == nil, appliedFilter == filter else {
+                ledger.dropped(.settling, piece.seconds)
                 return
             }
             ledger.dropped(held.hold(piece))

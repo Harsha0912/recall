@@ -14,7 +14,8 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
 }
 
 private func header(_ minutes: Int) -> String {
-    "Last \(minutes) minutes, newest first, times in \(utc.identifier), no screen text:"
+    "Last \(minutes) minutes of windows and pages opened and searches made, newest first, "
+        + "times in \(utc.identifier), no screen text:"
 }
 
 @Test func currentContextMixesWindowsAndSearchesNewestFirst() {

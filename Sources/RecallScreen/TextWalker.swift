@@ -25,7 +25,45 @@ public struct TextWalker {
         return (state.lines.joined(separator: "\n"), state.stoppedEarly)
     }
 
+    func browserText<Node: AccessibilityNode>(
+        from root: Node,
+        address: String,
+        verification: BrowserReadCounts? = nil
+    ) -> (
+        walk: Walk, canReadEmptyDocument: Bool, interfaceOnly: Bool
+    ) {
+        var state = WalkState(address: address, deadline: now() + limits.maxDuration)
+        if verification != nil { state.events = [] }
+        visit(root, depth: 0, state: &state)
+        let complete = !state.isFull && !state.uncertain && now() < state.deadline
+        let empty = !state.hasDocumentText
+        if let verification, let events = state.events {
+            verification.record(.walk)
+            if (state.isFull || (!complete && !state.uncertain)) && !events.contains(.limit) {
+                verification.record(.limit)
+            }
+            if !state.sawWebArea {
+                verification.record(.interfaceOnly)
+            } else if !empty {
+                verification.record(.document)
+            } else if complete {
+                verification.record(.empty)
+            }
+            for event in events { verification.record(event) }
+        }
+        return (
+            (state.lines.joined(separator: "\n"), !complete || !state.sawWebArea || empty),
+            complete && state.sawWebArea && empty,
+            complete && !state.sawWebArea
+        )
+    }
+
     private struct WalkState {
+        var address: String?
+        var events: Set<BrowserReadCounts.Event>?
+        var uncertain = false
+        var sawWebArea = false
+        var hasDocumentText = false
         let deadline: ContinuousClock.Instant
         var lines: [String] = []
         var seen: Set<String> = []
@@ -35,8 +73,18 @@ public struct TextWalker {
         var stoppedEarly = false
     }
 
-    private func visit<Node: AccessibilityNode>(_ node: Node, depth: Int, state: inout WalkState) {
-        if state.isFull || depth > limits.maxDepth {
+    private func visit<Node: AccessibilityNode>(
+        _ node: Node,
+        depth: Int,
+        inDocument: Bool = false,
+        inToolbar: Bool = false,
+        state: inout WalkState
+    ) {
+        if state.isFull { return }
+        if depth > limits.maxDepth {
+            state.events?.insert(.limit)
+            state.uncertain = true
+            state.stoppedEarly = true
             return
         }
         if state.nodeCount >= limits.maxNodes || now() >= state.deadline {
@@ -48,28 +96,123 @@ public struct TextWalker {
 
         let (role, isSecure) = node.readRole()
         if isSecure {
+            state.events?.insert(.protectedOrFailedRole)
+            state.uncertain = true
             return
         }
-        if let text = visibleText(of: node, role: role) {
+        let text: String?
+        var addressField = false
+        if state.address != nil, !inDocument, role == AccessibilityRole.textField {
+            if inToolbar {
+                addressField = true
+                text = node.value
+            } else {
+                let field = node.readInterfaceField()
+                guard let label = field.label, !label.isEmpty, let value = field.value else {
+                    state.events?.insert(.field)
+                    state.uncertain = true
+                    return
+                }
+                addressField = BrowserURLReader.addressBarLabels.contains(label)
+                text = value
+            }
+        } else {
+            var missing = false
+            text = visibleText(of: node, role: role, uncertain: &missing)
+            if missing {
+                state.uncertain = true
+                state.events?.insert(.missingValue)
+            }
+        }
+        if let address = state.address, addressField, text != address {
+            let secure = address.hasPrefix("https://") && text == String(address.dropFirst(8))
+            let loopback =
+                address.hasPrefix("http://127.0.0.1:")
+                && URL(string: address)?.host() == "127.0.0.1"
+                && text == String(address.dropFirst(7))
+            guard secure || loopback else {
+                state.events?.insert(.addressConflict)
+                state.uncertain = true
+                return
+            }
+        }
+        if let text {
             add(text, to: &state)
         }
-        for child in node.children {
-            visit(child, depth: depth + 1, state: &state)
+        guard let address = state.address else {
+            for child in node.children {
+                visit(child, depth: depth + 1, state: &state)
+            }
+            return
+        }
+        if role == nil || (depth == 0 && role != "AXWindow") {
+            state.events?.insert(.missingRole)
+            state.uncertain = true
+            return
+        }
+        if inDocument, let text, text.contains(where: { !$0.isWhitespace }) {
+            state.hasDocumentText = true
+            if role == AccessibilityRole.staticText { state.events?.insert(.staticText) }
+        }
+        let web = role == AccessibilityRole.webArea
+        let children: [Node]?
+        if web {
+            let area = node.readWebArea()
+            let first = !state.sawWebArea
+            state.sawWebArea = true
+            guard first, !inToolbar, area.url == .value(address) else {
+                if !first {
+                    state.events?.insert(.multipleAreas)
+                } else if area.url == .failed {
+                    state.events?.insert(.areaReadFailed)
+                } else if area.url == .missing {
+                    state.events?.insert(.areaMissingAddress)
+                } else {
+                    state.events?.insert(.areaConflict)
+                }
+                state.uncertain = true
+                return
+            }
+            children = area.children
+        } else {
+            children = node.childrenRead
+        }
+        guard let children else {
+            state.events?.insert(.childrenFailed)
+            state.uncertain = true
+            return
+        }
+        for child in children {
+            if state.isFull { break }
+            visit(
+                child,
+                depth: depth + 1,
+                inDocument: inDocument || web,
+                inToolbar: inToolbar || role == AccessibilityRole.toolbar,
+                state: &state
+            )
         }
     }
 
-    private func visibleText<Node: AccessibilityNode>(of node: Node, role: String?) -> String? {
+    private func visibleText<Node: AccessibilityNode>(
+        of node: Node,
+        role: String?,
+        uncertain: inout Bool
+    ) -> String? {
+        let text: String?
         switch role {
         case AccessibilityRole.staticText, AccessibilityRole.textField,
             AccessibilityRole.textArea, AccessibilityRole.comboBox:
-            return node.value
+            text = node.value
         case AccessibilityRole.heading, AccessibilityRole.link:
-            return node.title
+            text = node.title
         case AccessibilityRole.image:
-            return node.label
+            text = node.label
         default:
             return nil
         }
+        if text == nil { uncertain = true }
+        return text
     }
 
     private func add(_ rawText: String, to state: inout WalkState) {
@@ -93,6 +236,7 @@ public struct TextWalker {
             Self.dropTrailingDigits(from: &state.lines)
             Self.dropUnfinishedKeyTail(from: &state.lines)
             state.isFull = true
+            state.stoppedEarly = true
         }
     }
 

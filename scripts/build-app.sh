@@ -9,6 +9,9 @@ cd "$(dirname "$0")/.."
 APP="build/Recall.app"
 CONTENTS="$APP/Contents"
 
+source scripts/lib/build-identity.sh
+SOURCE_REVISION="$(clean_source_revision || true)"
+
 echo "==> Building release binaries"
 swift build -c release --product RecallApp
 swift build -c release --product recall
@@ -88,17 +91,27 @@ cat >"$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
-    eval "$(tr -d '\r' <google-oauth.env)"
-fi
-if [[ -n "${RECALL_GOOGLE_CLIENT_ID:-}" && -n "${RECALL_GOOGLE_CLIENT_SECRET:-}" ]]; then
-    echo "==> Adding the Google Drive sign-in client"
-    /usr/libexec/PlistBuddy \
-        -c "Add :RecallGoogleClientID string $RECALL_GOOGLE_CLIENT_ID" \
-        -c "Add :RecallGoogleClientSecret string $RECALL_GOOGLE_CLIENT_SECRET" \
-        "$CONTENTS/Info.plist"
+case "${RECALL_VERIFICATION_ONLY-0}" in
+    0) stamp_build_identity "$SOURCE_REVISION" "$BIN/recall" "$CONTENTS/Info.plist" ;;
+    1) stamp_verification_identity "$SOURCE_REVISION" "$CONTENTS/Info.plist" ;;
+    *) echo "error: RECALL_VERIFICATION_ONLY must be 0 or 1" >&2; exit 1 ;;
+esac
+
+if [[ "${RECALL_VERIFICATION_ONLY-0}" == 1 ]]; then
+    echo "==> Skipping Drive configuration in the verification build"
 else
-    echo "==> No Google client set: this build cannot sign in to Google Drive"
+    if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
+        eval "$(tr -d '\r' <google-oauth.env)"
+    fi
+    if [[ -n "${RECALL_GOOGLE_CLIENT_ID:-}" && -n "${RECALL_GOOGLE_CLIENT_SECRET:-}" ]]; then
+        echo "==> Adding the Google Drive sign-in client"
+        /usr/libexec/PlistBuddy \
+            -c "Add :RecallGoogleClientID string $RECALL_GOOGLE_CLIENT_ID" \
+            -c "Add :RecallGoogleClientSecret string $RECALL_GOOGLE_CLIENT_SECRET" \
+            "$CONTENTS/Info.plist"
+    else
+        echo "==> No Google client set: this build cannot sign in to Google Drive"
+    fi
 fi
 
 echo "==> Choosing a signing identity"
@@ -141,5 +154,9 @@ codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "device.audio-input" |
     { echo "error: the app is missing the microphone entitlement"; exit 1; }
 echo ""
 echo "Built $APP"
+if [[ "${RECALL_VERIFICATION_ONLY-0}" == 1 ]]; then
+    echo "Verification only. Preflight the signed bundle before isolated launch."
+    exit 0
+fi
 echo "Start it with: open $APP"
 echo "CLI:           $CONTENTS/MacOS/recall status"

@@ -6,6 +6,7 @@ import RecallKit
 @MainActor
 final class AppStatusWriter {
     private let dataDirectory: URL
+    private let omitsMicrophone: Bool
     private let logger: Logger
     private var lastStatus: AppStatus?
     private var lastCaptureAt: Date?
@@ -15,16 +16,21 @@ final class AppStatusWriter {
     var lifecycle: LifecycleStatus?
     var loginItem: LoginItemStatus?
     private var loginItemReadAt = Date.distantPast
+    private let readPermissions: () -> PermissionReport
     private let readLoginItem: () -> LoginItemStatus
     private let appPath = LoginItemReport.appBundlePath()
 
     init(
         dataDirectory: URL,
         logger: Logger,
+        omitsMicrophone: Bool = VerificationLaunch.current?.omitsMicrophone == true,
+        readPermissions: @escaping () -> PermissionReport = Permissions.current,
         readLoginItem: @escaping () -> LoginItemStatus = { LoginItem.system.status }
     ) {
         self.dataDirectory = dataDirectory
         self.logger = logger
+        self.omitsMicrophone = omitsMicrophone
+        self.readPermissions = readPermissions
         self.readLoginItem = readLoginItem
     }
 
@@ -32,15 +38,28 @@ final class AppStatusWriter {
         lastCaptureAt = date
     }
 
-    func write(_ state: MenuState) {
-        let now = Date()
-        let permissions = Permissions.current()
+    private func heartbeatDue(at now: Date) -> Bool {
+        guard let lastStatus else { return true }
+        return now.timeIntervalSince(lastStatus.writtenAt) >= AppStatus.heartbeat
+    }
+
+    func refreshStartupIfDue(_ state: MenuState, now: Date = Date()) {
+        guard state.isSetupPending, heartbeatDue(at: now) else { return }
+        write(state, now: now)
+    }
+
+    func write(_ state: MenuState, now: Date = Date()) {
+        let permissions = readPermissions()
         let (appState, message) = state.appStatus
         if loginItem == nil || now.timeIntervalSince(loginItemReadAt) > 60 {
             loginItem = readLoginItem()
             loginItemReadAt = now
         }
-        let status = AppStatus(
+        var sources = state.sourceLines
+        if omitsMicrophone {
+            sources.append("Verification only: microphone omitted, system audio requires Call mode")
+        }
+        var status = AppStatus(
             pid: ProcessInfo.processInfo.processIdentifier,
             version: RecallVersion.current,
             accessibilityTrusted: permissions.accessibility == .granted,
@@ -50,7 +69,7 @@ final class AppStatusWriter {
             writtenAt: now,
             screenRecording: permissions.screenRecording,
             microphone: permissions.microphone,
-            sources: state.sourceLines.isEmpty ? nil : state.sourceLines,
+            sources: sources.isEmpty ? nil : sources,
             pausedUntil: state.control.pausedUntil,
             retention: retention,
             hotKeys: hotKeys,
@@ -61,9 +80,8 @@ final class AppStatusWriter {
             menuBarItemShown: state.menuBarItemShown,
             recordsPrivateWindows: state.recordsPrivateWindows
         )
-        if let last = lastStatus, Self.sameExceptTimes(last, status),
-            now.timeIntervalSince(last.writtenAt) < AppStatus.heartbeat
-        {
+        status.buildStamp = state.buildStamp
+        if let last = lastStatus, !heartbeatDue(at: now), Self.sameExceptTimes(last, status) {
             return
         }
         do {
