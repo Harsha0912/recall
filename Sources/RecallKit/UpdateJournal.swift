@@ -47,6 +47,10 @@ struct UpdateJournal {
         let transaction: UpdateTransaction
         fileprivate let history: [UpdateTransaction.Transition]
 
+        fileprivate func replacing(_ transaction: UpdateTransaction) -> Checkpoint {
+            Checkpoint(sequence: sequence, id: UUID(), transaction: transaction, history: history)
+        }
+
         var completed: [UpdateTransaction.Transition] {
             switch transaction.step {
             case .updated(let change), .rolledBack(let change): return history + [change]
@@ -102,6 +106,21 @@ struct UpdateJournal {
         try locked { prior, _ in prior }
     }
 
+    func recheckStop(expected: UUID) throws -> Checkpoint {
+        try locked { prior, save in
+            guard let prior, prior.id == expected, prior.transaction.step == .stop,
+                let sequence = prior.sequence
+            else { throw Failure.conflict }
+            guard sequence.authorizesForwardProgress(at: prior.transaction.lastObservation)
+            else { throw Failure.ineligible }
+            var transaction = prior.transaction
+            transaction.requireStopConfirmation()
+            let pending = prior.replacing(transaction)
+            try save(pending, 64 * 1024)
+            return pending
+        }
+    }
+
     func validateStop(expected: UUID, at time: Date, eligible: Bool) throws -> Checkpoint {
         try locked { prior, save in
             guard let prior, prior.id == expected, prior.transaction.step == .awaitingConfirmation,
@@ -114,12 +133,7 @@ struct UpdateJournal {
             else { return prior }
             var transaction = prior.transaction
             transaction.confirmStop(at: time)
-            let validated = Checkpoint(
-                sequence: sequence,
-                id: UUID(),
-                transaction: transaction,
-                history: prior.history
-            )
+            let validated = prior.replacing(transaction)
             try save(validated, 64 * 1024)
             return validated
         }
