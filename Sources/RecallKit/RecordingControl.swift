@@ -61,7 +61,11 @@ public struct RecordingControl: Sendable {
         )
         var last = currentOrPaused()
         var lastStamp = fileStamp()
-        timer.schedule(deadline: .now() + interval, repeating: interval)
+        timer.schedule(
+            deadline: .now() + interval,
+            repeating: interval,
+            leeway: .milliseconds(Int(interval * 500))
+        )
         timer.setEventHandler {
             let stamp = fileStamp()
             guard stamp != lastStamp else { return }
