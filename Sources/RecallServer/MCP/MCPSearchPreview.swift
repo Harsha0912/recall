@@ -1,8 +1,8 @@
 import Foundation
 
 enum MCPSearchPreview {
-    private static let budget = 480
-    private static let hint = "Preview. Set limit=20 for full results."
+    static let budget = 480
+    static let hint = "Preview. Set limit=20 for full results."
 
     static func encode(_ masked: JSONValue) throws -> Data {
         let encoder = ServerJSON.encoder
