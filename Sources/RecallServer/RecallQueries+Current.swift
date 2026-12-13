@@ -29,6 +29,10 @@ extension RecallQueries {
         return ([warning].compactMap { $0 } + [note]).joined(separator: "\n")
     }
 
+    public static func clockTime(_ date: Date, timeZone: TimeZone) -> String {
+        DayRecap.clockFormatter(timeZone).string(from: date)
+    }
+
     static func captureWarning(
         _ status: AppStatus,
         isStale: Bool,
