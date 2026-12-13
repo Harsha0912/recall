@@ -63,6 +63,27 @@ private final class Seen: @unchecked Sendable {
     #expect(seen.all == [RecordingState(paused: true)])
 }
 
+@Test func anObserverSeesEachChangeWhetherTheFileIsReplacedOrRewritten() async throws {
+    let control = RecordingControl(dataDirectory: tempFolder())
+    let seen = Seen()
+    let observation = control.observe(every: 0.1) { seen.add($0) }
+    defer { observation.cancel() }
+
+    try control.update { $0.paused = true }
+    try await waitFor { seen.all.count == 1 }
+    try Data(#"{"paused": false}"#.utf8).write(to: control.fileURL)
+    try await waitFor { seen.all.count == 2 }
+    try FileManager.default.removeItem(at: control.fileURL)
+    try control.update { $0.paused = true }
+    try await waitFor { seen.all.count == 3 }
+
+    #expect(
+        seen.all == [
+            RecordingState(paused: true), RecordingState(), RecordingState(paused: true),
+        ]
+    )
+}
+
 @Test func switchesSayWhatEachRecorderShouldDo() {
     #expect(!RecordingState().recordsSystemAudio)
     #expect(RecordingState(callMode: true).recordsSystemAudio)
