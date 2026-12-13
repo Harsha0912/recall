@@ -45,7 +45,7 @@ struct AXElementNode: AccessibilityNode {
         }
         let reads = items.prefix(2).map(Self.attributeRead)
         let (role, isSecure) = Self.judgeRole(reads[0]) { reads[1] }
-        return (role, isSecure, Self.children(from: items[2]))
+        return (role, isSecure, isSecure ? nil : Self.children(from: items[2]))
     }
 
     static func children(from item: AnyObject) -> [AXElementNode]? {
