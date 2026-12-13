@@ -71,11 +71,19 @@ public final class MomentStore: @unchecked Sendable {
         limit: Int = 20,
         app: String? = nil,
         since: Date? = nil,
-        until: Date? = nil
+        until: Date? = nil,
+        mentioning word: String? = nil
     ) throws -> [SearchHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query) else { return [] }
         return try database.locked {
-            try search(ftsQuery: ftsQuery, limit: limit, app: app, since: since, until: until)
+            try search(
+                ftsQuery: ftsQuery,
+                limit: limit,
+                app: app,
+                since: since,
+                until: until,
+                word: word
+            )
         }
     }
 
@@ -84,7 +92,8 @@ public final class MomentStore: @unchecked Sendable {
         limit: Int,
         app: String?,
         since: Date?,
-        until: Date?
+        until: Date?,
+        word: String?
     ) throws -> [SearchHit] {
         let matches = """
             FROM moments_fts
@@ -93,9 +102,11 @@ public final class MomentStore: @unchecked Sendable {
               AND (?4 IS NULL OR m.app_name = ?4 COLLATE NOCASE OR m.bundle_id = ?4)
               AND (?5 IS NULL OR m.timestamp >= ?5)
               AND (?6 IS NULL OR m.timestamp < ?6)
+              AND (?8 IS NULL OR instr(lower(m.window_title), lower(?8)) > 0
+                   OR instr(lower(coalesce(m.url, '')), lower(?8)) > 0)
             """
         let sql: String
-        if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil {
+        if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil, word == nil {
             sql = """
                 WITH ranked AS MATERIALIZED (
                     SELECT m.rowid AS hit, bm25(moments_fts) AS score
@@ -130,6 +141,7 @@ public final class MomentStore: @unchecked Sendable {
         try statement.bind(since?.timeIntervalSince1970, at: 5)
         try statement.bind(until?.timeIntervalSince1970, at: 6)
         try statement.bind(limit, at: 7)
+        try statement.bind(word, at: 8)
 
         var hits: [SearchHit] = []
         while try statement.step() {
