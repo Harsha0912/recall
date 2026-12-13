@@ -84,6 +84,7 @@ public struct TextWalker {
         if depth > limits.maxDepth {
             state.events?.insert(.limit)
             state.uncertain = true
+            state.stoppedEarly = true
             return
         }
         if state.nodeCount >= limits.maxNodes || now() >= state.deadline {
@@ -235,6 +236,7 @@ public struct TextWalker {
             Self.dropTrailingDigits(from: &state.lines)
             Self.dropUnfinishedKeyTail(from: &state.lines)
             state.isFull = true
+            state.stoppedEarly = true
         }
     }
 

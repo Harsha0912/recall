@@ -15,7 +15,7 @@ public final class IdleTextReuse {
         }
     }
 
-    public static let longestReuse: TimeInterval = 60
+    public static let longestReuse: TimeInterval = 10
 
     private let secondsSinceInput: () -> TimeInterval
     private let now: () -> Date

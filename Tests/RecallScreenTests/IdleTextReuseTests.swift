@@ -39,15 +39,15 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     IdleTextReuse(secondsSinceInput: { clock.secondsSinceInput }, now: { clock.time })
 }
 
-@Test func anUntouchedMacWithTheSameWindowWalksOncePerMinute() {
+@Test func anUntouchedMacWithTheSameWindowWalksEveryTenSeconds() {
     let clock = FakeInputClock()
     let reuse = makeReuse(clock)
     let walker = CountingWalker()
     for _ in 0..<60 {
         #expect(reuse.text(in: window(), walk: walker.walk) == "Inbox")
-        clock.time += 10
+        clock.time += 5
     }
-    #expect(walker.walks == 10)
+    #expect(walker.walks == 30)
 }
 
 @Test func inputSinceTheLastWalkWalksAgain() {
@@ -59,7 +59,7 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     walker.text = "Inbox\nNew message"
     clock.time += 40
     #expect(reuse.text(in: window(), walk: walker.walk) == "Inbox\nNew message")
-    clock.time += 10
+    clock.time += 5
     #expect(reuse.text(in: window(), walk: walker.walk) == "Inbox\nNew message")
     #expect(walker.walks == 2)
 }
@@ -81,9 +81,9 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     let reuse = makeReuse(clock)
     let walker = CountingWalker()
     _ = reuse.text(in: window(), walk: walker.walk)
-    clock.time += 10
+    clock.time += 5
     _ = reuse.text(in: window("Sent"), walk: walker.walk)
-    clock.time += 10
+    clock.time += 5
     _ = reuse.text(in: window("Sent", x: 100), walk: walker.walk)
     #expect(walker.walks == 3)
 }
@@ -94,7 +94,7 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     let walker = CountingWalker()
     _ = reuse.text(in: window(), walk: walker.walk)
     reuse.forget()
-    clock.time += 10
+    clock.time += 5
     _ = reuse.text(in: window(), walk: walker.walk)
     #expect(walker.walks == 2)
 }
@@ -107,7 +107,7 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     unplaced.place = nil
     for _ in 0..<3 {
         _ = reuse.text(in: unplaced, walk: walker.walk)
-        clock.time += 10
+        clock.time += 5
     }
     #expect(walker.walks == 3)
 }
@@ -119,7 +119,7 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     walker.text = ""
     _ = reuse.text(in: window(), walk: walker.walk)
     walker.text = "Inbox"
-    clock.time += 10
+    clock.time += 5
     #expect(reuse.text(in: window(), walk: walker.walk) == "Inbox")
     #expect(walker.walks == 2)
 }
@@ -130,7 +130,7 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     let walker = CountingWalker()
     walker.stoppedEarly = true
     _ = reuse.text(in: window(), walk: walker.walk)
-    clock.time += 10
+    clock.time += 5
     _ = reuse.text(in: window(), walk: walker.walk)
     #expect(walker.walks == 2)
 }
@@ -190,12 +190,12 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     #expect(body.valueWasRead)
     #expect(body.roleReads == 1)
     #expect(second.contains("Orchard inventory"))
-    for _ in 1...5 {
-        clock.time += 10
+    for _ in 1...3 {
+        clock.time += 3
         #expect(read(loaded) == second)
     }
     #expect(body.roleReads == 1)
-    clock.time += 10
+    clock.time += 1
     let fresh = read(loaded)
     #expect(body.roleReads == 2)
     #expect(fresh.contains("Orchard inventory"))
@@ -220,7 +220,7 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     let mixed = FakeNode(role: "AXWindow", document: url, children: [first, conflict])
     #expect(reader.readContent(in: mixed, snapshot: page).text == "Original board")
     #expect(!forbidden.valueWasRead)
-    clock.time += 10
+    clock.time += 5
     let next = FakeNode(role: "AXWebArea", url: url, children: [.text("New board")])
     let clean = FakeNode(role: "AXWindow", document: url, children: [next])
     #expect(reader.readContent(in: clean, snapshot: page).text == "New board")
@@ -261,7 +261,7 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     let body = FakeNode.text("Synthetic page contents")
     let loaded = FakeNode(role: "AXWebArea", url: url, children: [body])
     #expect(read([loaded]).text == "Synthetic page contents")
-    clock.time += 10
+    clock.time += 5
     #expect(read([loaded]).text == "Synthetic page contents")
     #expect(body.roleReads == 1)
     #expect(
@@ -302,4 +302,96 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
         counts.summary
             == "Verification browser walk=4 interfaceOnly=1 limit=1 areaReadFailed=1 areaMissingAddress=1 areaConflict=1"
     )
+}
+
+@Test func idleReuseLastsUnderTenSeconds() {
+    #expect(IdleTextReuse.longestReuse == 10)
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let walker = CountingWalker()
+    _ = reuse.text(in: window(), walk: walker.walk)
+    clock.time += 9
+    _ = reuse.text(in: window(), walk: walker.walk)
+    #expect(walker.walks == 1)
+    clock.time += 1
+    _ = reuse.text(in: window(), walk: walker.walk)
+    #expect(walker.walks == 2)
+    clock.time += 25
+    _ = reuse.text(in: window(), walk: walker.walk)
+    #expect(walker.walks == 3)
+}
+
+@Test func aStablePageIsReusedWithinTheWindow() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let walker = CountingWalker()
+    var page = window("Board")
+    page.url = "https://garden.example/board"
+    for _ in 0..<10 {
+        #expect(reuse.text(in: page, walk: walker.walk) == "Inbox")
+        clock.time += 1
+    }
+    #expect(walker.walks == 1)
+}
+
+@Test func aSameAddressEditIsSeenAfterTenIdleSeconds() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let walker = CountingWalker()
+    var page = window("Board")
+    page.url = "https://garden.example/board"
+    walker.text = "Draft one"
+    #expect(reuse.text(in: page, walk: walker.walk) == "Draft one")
+    clock.time += 4
+    walker.text = "Draft one\nEdited line"
+    clock.time += 5
+    #expect(reuse.text(in: page, walk: walker.walk) == "Draft one")
+    clock.time += 1
+    #expect(reuse.text(in: page, walk: walker.walk) == "Draft one\nEdited line")
+    #expect(walker.walks == 2)
+}
+
+@Test func aWalkCutByTheCharacterLimitIsNotReused() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let limits = TextWalkLimits(
+        maxDepth: 50,
+        maxNodes: 1000,
+        maxCharacters: 8,
+        maxDuration: .seconds(60)
+    )
+    let tree = FakeNode.group([.text("abcde"), .text("fghij"), .text("klmno")])
+    var walks = 0
+    let walk: () -> TextWalker.Walk = {
+        walks += 1
+        return TextWalker(limits: limits).walkText(from: tree)
+    }
+    #expect(reuse.text(in: window(), walk: walk) == "abcde")
+    clock.time += 5
+    #expect(reuse.text(in: window(), walk: walk) == "abcde")
+    #expect(walks == 2)
+}
+
+@Test func aWalkCutByTheDepthLimitIsNotReused() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let limits = TextWalkLimits(
+        maxDepth: 2,
+        maxNodes: 1000,
+        maxCharacters: 10_000,
+        maxDuration: .seconds(60)
+    )
+    let tree = FakeNode.group([
+        .text("level 1"),
+        .group([.text("level 2"), .group([.text("level 3")])]),
+    ])
+    var walks = 0
+    let walk: () -> TextWalker.Walk = {
+        walks += 1
+        return TextWalker(limits: limits).walkText(from: tree)
+    }
+    #expect(reuse.text(in: window(), walk: walk) == "level 1\nlevel 2")
+    clock.time += 5
+    #expect(reuse.text(in: window(), walk: walk) == "level 1\nlevel 2")
+    #expect(walks == 2)
 }
