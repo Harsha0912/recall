@@ -127,7 +127,7 @@ public struct DriveClient: Sendable {
         }
     }
 
-    static func md5(of file: URL) throws -> String {
+    public static func md5(of file: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var hash = Insecure.MD5()

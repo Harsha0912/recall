@@ -46,25 +46,25 @@ extension AppDelegate {
     }
 
     func runRetention(_ job: RetentionJob, drive: DriveSession?, media: MediaFolder) async throws
-        -> RetentionReport?
+        -> RetentionReport
     {
         guard let drive, keepsOldMediaOnGoogleDrive else {
             return try await Task.detached { try job.run() }.value
         }
         guard (try? await drive.isSignedIn()) == true else {
             await showGoogleDrive(note: nil)
-            return nil
+            return try await Task.detached { try job.run(keepsMedia: true) }.value
         }
         let archiver = MediaArchiver(
             drive: DriveClient(accessToken: { try await drive.accessToken() }),
             mediaFolder: media
         )
-        let result = try await Task.detached { try await archiver.runRetention(job) }.value
+        let result = try await Task.detached { try await archiver.offload(job) }.value
         logger.log("google drive: \(result.archive.summary, privacy: .public)")
         let note =
-            result.retention == nil
-            ? "Google Drive did not take the old recordings, so they stay on this Mac for now."
-            : nil
+            result.archive.errors.isEmpty
+            ? nil
+            : "Some old recordings could not be checked on Google Drive, so they stay on this Mac."
         await showGoogleDrive(note: note)
         return result.retention
     }
