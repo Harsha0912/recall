@@ -2459,3 +2459,7 @@ On the user's Mac, `get_digest` listed 81 minutes under "Windows, most time on s
 ## 2026-12-13: Deleting a time range keeps the time away outside it
 
 Deleting moments used to delete every stretch of time away that touched the range, including the part outside it. Deleting the last hour after a long absence then made the earlier, kept moments of that absence count as time on a window again. Now a stretch that crosses an edge of the range is cut at that edge, a stretch that covers the whole range is split in two, and only the part inside the range is deleted. Retention cuts the same way at its cutoff.
+
+## 2026-12-13: Error lines get their own tool instead of joining the first note
+
+The ideas list planned to add the last few errors to `get_current_context`. That note is described to Claude as having no screen text, it is the first call in every session, and the "what have I been working on" answer is held to about 600 tokens. Error lines are screen text. So they come from a separate tool, `get_recent_errors`, which Claude calls when the user is debugging. It runs `ErrorLineDetector` over the moments of the last 2 hours, newest first. It keeps each error line once, cut to 80 characters like window titles, and at most 5 lines by default. The text was already redacted when it was saved. The cost: Claude has to decide to call it, so an error is not offered unless the conversation is about debugging. The searches made right after an error are not attached yet.
