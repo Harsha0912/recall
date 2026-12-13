@@ -40,19 +40,27 @@ extension MomentStore {
         }
     }
 
-    public func windowVisits(from start: Date, to end: Date, limit: Int) throws -> [WindowVisit] {
+    public func windowVisits(
+        from start: Date,
+        to end: Date,
+        limit: Int,
+        mentioning word: String? = nil
+    ) throws -> [WindowVisit] {
         try database.locked {
             let statement = try database.prepare(
                 """
                 SELECT app_name, window_title, url,
                        min(timestamp), max(coalesce(updated_at, timestamp)) AS last_seen
                 FROM moments WHERE \(Self.overlapsSQL)
+                AND (?4 IS NULL OR instr(lower(window_title), lower(?4)) > 0
+                     OR instr(lower(coalesce(url, '')), lower(?4)) > 0)
                 GROUP BY app_name, window_title, url ORDER BY last_seen DESC LIMIT ?3
                 """
             )
             try statement.bind(start, at: 1)
             try statement.bind(end, at: 2)
             try statement.bind(limit, at: 3)
+            try statement.bind(word, at: 4)
             var visits: [WindowVisit] = []
             while try statement.step() {
                 visits.append(
