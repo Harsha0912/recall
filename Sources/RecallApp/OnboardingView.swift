@@ -15,8 +15,11 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Welcome to Recall").font(.title2).bold()
-            Text("Recall needs up to three macOS permissions. Each one turns on one part of it.")
-                .foregroundStyle(.secondary)
+            Text(
+                "Recall needs up to three macOS permissions. Each one turns on one part of it. "
+                    + "If System Settings opens, switch Recall on in the list."
+            )
+            .foregroundStyle(.secondary)
 
             ForEach(model.steps) { step in
                 OnboardingStepRow(step: step) {
