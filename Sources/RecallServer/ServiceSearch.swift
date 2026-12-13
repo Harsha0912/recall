@@ -40,7 +40,15 @@ public struct ServiceSearch: SearchProviding {
         }
         return SearchReply(
             mode: answer.mode,
-            results: answer.items.map(Self.result),
+            results: answer.items.map { item in
+                var result = Self.result(item)
+                if request.answerLines, case .screen(let moment) = item.source,
+                    let lines = AnswerLines.excerpt(of: moment.text, for: request.query)
+                {
+                    result.snippet = lines
+                }
+                return result
+            },
             note: answer.note
         )
     }

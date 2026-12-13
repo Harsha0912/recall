@@ -28,7 +28,10 @@ public struct RecallQueries: Sendable {
 
     static let defaultSpan: TimeInterval = 3_600
 
-    public func search(_ parameters: QueryParameters) async throws -> SearchReply {
+    public func search(
+        _ parameters: QueryParameters,
+        answerLines: Bool = false
+    ) async throws -> SearchReply {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
         )
@@ -45,7 +48,7 @@ public struct RecallQueries: Sendable {
         if let since, let until, since >= until {
             throw APIError.badRequest("since must be before until.")
         }
-        let request = SearchRequest(
+        var request = SearchRequest(
             query: query,
             mode: mode,
             kind: try parameters.choice("kind") ?? .all,
@@ -56,6 +59,7 @@ public struct RecallQueries: Sendable {
             limit: try parameters.limit(default: 20, max: 100),
             titleOrURLContains: try parameters.folderName("cwd")
         )
+        request.answerLines = answerLines
         return try await searcher.search(request)
     }
 
