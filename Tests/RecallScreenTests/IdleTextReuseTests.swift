@@ -14,10 +14,11 @@ private final class FakeInputClock {
 private final class CountingWalker {
     var walks = 0
     var text = "Inbox"
+    var stoppedEarly = false
 
-    func walk() -> String {
+    func walk() -> TextWalker.Walk {
         walks += 1
-        return text
+        return (text, stoppedEarly)
     }
 }
 
@@ -94,6 +95,52 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     _ = reuse.text(in: window(), walk: walker.walk)
     reuse.forget()
     clock.time += 10
+    _ = reuse.text(in: window(), walk: walker.walk)
+    #expect(walker.walks == 2)
+}
+
+@Test func anUnknownWindowPlaceWalksEveryTime() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let walker = CountingWalker()
+    var unplaced = window()
+    unplaced.place = nil
+    for _ in 0..<3 {
+        _ = reuse.text(in: unplaced, walk: walker.walk)
+        clock.time += 10
+    }
+    #expect(walker.walks == 3)
+}
+
+@Test func emptyTextIsNotReused() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let walker = CountingWalker()
+    walker.text = ""
+    _ = reuse.text(in: window(), walk: walker.walk)
+    walker.text = "Inbox"
+    clock.time += 10
+    #expect(reuse.text(in: window(), walk: walker.walk) == "Inbox")
+    #expect(walker.walks == 2)
+}
+
+@Test func aWalkThatStoppedEarlyIsNotReused() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let walker = CountingWalker()
+    walker.stoppedEarly = true
+    _ = reuse.text(in: window(), walk: walker.walk)
+    clock.time += 10
+    _ = reuse.text(in: window(), walk: walker.walk)
+    #expect(walker.walks == 2)
+}
+
+@Test func aClockGoingBackwardsWalksAgain() {
+    let clock = FakeInputClock()
+    let reuse = makeReuse(clock)
+    let walker = CountingWalker()
+    _ = reuse.text(in: window(), walk: walker.walk)
+    clock.time -= 10
     _ = reuse.text(in: window(), walk: walker.walk)
     #expect(walker.walks == 2)
 }

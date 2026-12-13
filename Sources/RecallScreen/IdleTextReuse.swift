@@ -29,9 +29,9 @@ public final class IdleTextReuse {
         self.now = now
     }
 
-    public func text(in window: Window, walk: () -> String) -> String {
+    public func text(in window: Window, walk: () -> TextWalker.Walk) -> String {
         let time = now()
-        if let last, last.window == window {
+        if let last, last.window == window, window.place != nil {
             let sinceWalk = time.timeIntervalSince(last.walkedAt)
             let idle = secondsSinceInput()
             if sinceWalk >= 0, sinceWalk < Self.longestReuse, idle >= UserInput.restAfter,
@@ -40,9 +40,12 @@ public final class IdleTextReuse {
                 return last.text
             }
         }
-        let text = walk()
-        last = (window, text, time)
-        return text
+        let walked = walk()
+        last = nil
+        if window.place != nil, !walked.text.isEmpty, !walked.stoppedEarly {
+            last = (window, walked.text, time)
+        }
+        return walked.text
     }
 
     public func forget() {

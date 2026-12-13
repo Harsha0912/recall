@@ -13,7 +13,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     public var walker: TextWalker
     public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
-    public var textReuse: IdleTextReuse
+    public let textReuse: IdleTextReuse
 
     public init(
         exclusions: ExclusionList = .defaults,
@@ -110,7 +110,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             place: snapshot.window,
             url: snapshot.url
         )
-        snapshot.text = textReuse.text(in: reused) { walker.collectText(from: window) }
+        snapshot.text = textReuse.text(in: reused) { walker.walkText(from: window) }
         return snapshot
     }
 
