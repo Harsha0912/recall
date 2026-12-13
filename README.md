@@ -630,15 +630,15 @@ Measured on the M2 Air. CPU is a 3-minute `sample` per row on build 60dd935, as 
 
 ### Compared with Screenpipe
 
-Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, with the build named in each row. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
+Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, with the build named where we have it. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
 
 | | Recall | Screenpipe |
 | --- | --- | --- |
 | Answer "what have I been working on?" | 1 MCP call and 579 tokens on a scripted test day (build 60dd935) | Search tools over the raw capture history |
-| 20-question benchmark of everyday questions | 18 of 20 right on 60dd935. The two misses were fixed and passed on a re-run (e83ec2d) | Not published |
+| 20-question benchmark of everyday questions | 18 of 20 right on 60dd935, one of them borderline. Both misses passed on a re-run (e83ec2d) after a fix and a test setup correction | Not published |
 | Disk per 8-hour workday | About 110 MB with text, vectors, video and audio, projected from about 7 recorded hours on one test-heavy day. Text and vectors were about 1.2 MB an hour of that | Not published |
-| CPU while idle | About 1.3% of one core with screen recording only, after PR 300 (4ec0299, 3-minute runs, Mac untouched). With the microphone on it is still higher and still being cut; a new number is pending | About 5 to 20% while capturing |
-| Memory while idle | 27 to 45 MB, no growth (e83ec2d) | About 0.5 to 3 GB for capture |
+| CPU while idle | About 1.3% of one core after PR 300 (4ec0299, down from about 2.3%). Still being cut toward 1%, and a run with the microphone on is pending | About 5 to 20% while capturing |
+| Memory while idle | 27 to 45 MB, no growth; up to 295 MB right after speech (e83ec2d) | About 0.5 to 3 GB for capture |
 | Telemetry | None. Your history never leaves the Mac | PostHog and Sentry on by default, can be turned off |
 | Encryption at rest | Always: SQLCipher database and encrypted media files, keys in the Keychain | Optional |
 | Password prompts and password managers | Never recorded: the macOS password prompt and 23 password-manager and 2FA bundle IDs (about 15 apps) are left out of text and video | Password filters and a PII model |
