@@ -87,7 +87,7 @@ struct OnboardingView: View {
                 if let connected {
                     Text(
                         connected
-                            ? "Connected. Ask in a new Claude Code session: "
+                            ? "Added to Claude Code. Ask in a new session: "
                                 + "\"What have I been working on?\""
                             : "Then ask in a new Claude Code session: "
                                 + "\"What have I been working on?\""
@@ -99,7 +99,7 @@ struct OnboardingView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button(connected == true ? "Connected" : "Connect") {
+            Button(connected == true ? "Added" : "Connect") {
                 connecting = true
                 Task {
                     let worked = await runConnect()
