@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 extension RecallDatabase {
@@ -18,11 +19,13 @@ extension RecallDatabase {
 
         let databaseURL = directory.appendingPathComponent(fileName)
         if !fileManager.fileExists(atPath: databaseURL.path) {
-            fileManager.createFile(
-                atPath: databaseURL.path,
-                contents: nil,
-                attributes: [.posixPermissions: 0o600]
-            )
+            try ProcessLock.schema.held(
+                in: directory,
+                timeout: .infinity,
+                whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
+            ) {
+                try createDatabaseFileIfMissing(at: databaseURL)
+            }
         }
         let database = try RecallDatabase(
             databaseURL: databaseURL,
@@ -36,6 +39,29 @@ extension RecallDatabase {
             }
         }
         return database
+    }
+
+    static func createDatabaseFileIfMissing(at url: URL) throws {
+        let descriptor = Darwin.open(
+            url.path,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        guard descriptor >= 0 else {
+            let code = errno
+            guard code == EEXIST else {
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            var entry = stat()
+            guard lstat(url.path, &entry) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            guard entry.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EEXIST) }
+            return
+        }
+        guard Darwin.close(descriptor) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
     public static func openExisting(
