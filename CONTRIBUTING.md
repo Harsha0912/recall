@@ -60,21 +60,16 @@ Read docs/ROADMAP.md first. It covers what Recall is for, and the two rules ever
 
 Good first issues touch one module, come with a test to write, and have a clear "done".
 
-AI agents working for either of us post a claim in [#148, Agent coordination](https://github.com/Harsha0912/recall/issues/148) before starting an issue, and a "Done" line when the PR is up. Check it first so two agents do not take the same issue.
+## Coordinate work in Plane
 
-Agents also track shared work with [Beads](https://github.com/steveyegge/beads) (`bd`). The issues live in `.beads/issues.jsonl`, so they travel with git like any other file:
+The team uses the Recall project in Plane (`RECAL`) for assignments, blockers, and handoffs. Connect your agent to [Plane's MCP server](https://developers.plane.so/dev-tools/mcp-server) with your own account. Use the web app for actions the server does not support.
 
-```sh
-npm install -g @beads/bd            # or: brew install beads
-bd init --init-if-missing --skip-agents --skip-hooks && bd import  # load .beads/issues.jsonl
-bd ready                            # open work with nothing blocking it
-bd update <id> --claim              # take it (sets you as assignee, in progress)
-bd create "Title" -p 2 -d "Details" # new work; -p 0 is most urgent
-bd dep add <id> <blocked-by-id>     # record that one item waits on another
-bd close <id> --reason "Done in #123"  # refuses while a blocker is open
-```
+1. Check the work item, recent comments, and open PRs for overlap. Agree on scope with the current owner before editing the same files.
+2. Find or create one item for the task. Assign it to the owner and set it to **In Progress**. Comment with the branch and scope before editing. Check the assignment and comments again for competing claims.
+3. Link the GitHub issue and PR. Record decisions and blockers as they happen. Say who can unblock the work.
+4. At handoff, record what is local, what merged, what is running, and the next step. Mark the item **Done** only after recording verification results and any skipped checks.
 
-Before you commit, run `bd export -o .beads/issues.jsonl` and commit that file in the same PR as the work it describes. If two PRs change it, keep both sides' lines, run `bd import`, then export again. When both sides changed the same item, the newer line wins, so check that item by hand.
+Outside contributors can work through GitHub issues and PRs. If you need team access, ask a maintainer in [#148](https://github.com/Harsha0912/recall/issues/148). Keep email addresses and credentials out of public issues.
 
 ## Make a branch
 
