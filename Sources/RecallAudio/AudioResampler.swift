@@ -18,6 +18,7 @@ final class AudioResampler: @unchecked Sendable {
             throw AudioInputError.unsupportedFormat("\(inputFormat)")
         }
         converter.downmix = true
+        converter.sampleRateConverterQuality = AVAudioQuality.medium.rawValue
         self.inputFormat = inputFormat
         self.outputFormat = outputFormat
         self.converter = converter

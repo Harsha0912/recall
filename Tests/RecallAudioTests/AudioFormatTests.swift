@@ -40,6 +40,34 @@ private func stereoBuffer(_ left: [Float], rate: Double) throws -> AVAudioPCMBuf
     #expect((0.2...0.45).contains(output.map(abs).max() ?? 0))
 }
 
+private func resampledFrom96k(frequency: Double) throws -> [Float] {
+    let tone = TestAudio.tone(seconds: 1, frequency: frequency, rate: 96_000)
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 96_000, channels: 2))
+    let resampler = try AudioResampler(from: format)
+    var output: [Float] = []
+    let piece = 4_096
+    for offset in stride(from: 0, to: tone.count - piece, by: piece) {
+        let part = try stereoBuffer(Array(tone[offset..<offset + piece]), rate: 96_000)
+        output += resampler.convert(part)
+    }
+    return output
+}
+
+@Test func resamplerKeepsSpeechBandFrom96kMic() throws {
+    let output = try resampledFrom96k(frequency: 3_000)
+
+    let seconds = Double(output.count) / 16_000
+    #expect(abs(seconds - 94_208.0 / 96_000) < 0.02)
+    #expect(abs(Double(upwardCrossings(output)) / seconds - 3_000) < 60)
+    #expect((0.2...0.45).contains(output.map(abs).max() ?? 0))
+}
+
+@Test func resamplerFiltersToneAbove8kFrom96kMic() throws {
+    let output = try resampledFrom96k(frequency: 12_000)
+
+    #expect((output.dropFirst(160).map(abs).max() ?? 1) < 0.03)
+}
+
 @Test func aacFileIsSmallMonoAnd16k() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-aac-test-\(UUID().uuidString)")
