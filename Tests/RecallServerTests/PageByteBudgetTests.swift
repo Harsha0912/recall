@@ -64,6 +64,19 @@ private func bytes(_ entries: [RecordEntry]) throws -> Int {
     #expect(page.nextUntil == Date(timeIntervalSince1970: 9_001))
 }
 
+@Test func aPageCutByTheLimitLeavesAWholeSecondForTheNextPage() {
+    var all = fullScreens(4)
+    for (index, seconds) in [10_001.5, 10_000.9, 10_000.4, 10_000.1].enumerated() {
+        all[index].startedAt = Date(timeIntervalSince1970: seconds)
+        all[index].text = "short"
+    }
+    let page = TimelinePage(newestFirst: all, limit: 2, since: .distantPast)
+
+    #expect(page.entries.count == 1)
+    #expect(page.hasMore)
+    #expect(page.nextUntil == Date(timeIntervalSince1970: 10_001))
+}
+
 @Test func labelsAndTimesCountTowardThePage() throws {
     let lines = (0..<400).map { index in
         RecordEntry(
