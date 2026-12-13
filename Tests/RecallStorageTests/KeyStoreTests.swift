@@ -50,9 +50,9 @@ import Testing
     defer { try? FileManager.default.removeItem(at: folder) }
     let path = folder.appendingPathComponent(ProcessLock.keyCreation.fileName).path
     let holder = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-    #expect(holder >= 0)
+    try #require(holder >= 0)
     defer { close(holder) }
-    #expect(flock(holder, LOCK_EX | LOCK_NB) == 0)
+    try #require(flock(holder, LOCK_EX | LOCK_NB) == 0)
     var waited = false
     var ran = false
     let start = Date()
