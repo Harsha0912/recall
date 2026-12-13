@@ -2506,3 +2506,12 @@ Costs:
 - In YAML and TOML, a quote only opens a string at the start of a value: at the start of a line or after a space, tab, `[`, `{` or `,`. An apostrophe inside plain text, such as `Don't`, is just a character.
 - In shell, `$(( ... ))` and `(( ... ))` are skipped as arithmetic up to the matching close, so `<<` there is a shift, not a heredoc.
 - A YAML block scalar (`key: |` or `key: >`) is checked as shell only when its key is `run`. Any other block, such as Markdown in an issue form, is text, and a `#` in it is not a comment.
+
+## 2026-12-13: One-time VACUUM for databases made before secure delete
+
+Databases created before `PRAGMA secure_delete` still hold text deleted back then in free pages and in the free space of live pages. `RecallDatabase.connect` now calls `Schema.scrubFreePagesOnce` right after the migrations, still under the schema process lock, so it runs at startup while no other Recall process is in the middle of opening the file. It creates a `free_pages_scrubbed` table if missing and, when that table has no row, runs `VACUUM`, writes a row with the time, and tries a `PRAGMA wal_checkpoint(TRUNCATE)` so the rewritten pages reach the main file and the old tail is cut off. `VACUUM` cannot run inside a transaction, so this is not a migration step (migrations each run in `BEGIN IMMEDIATE`), and the flag is a table rather than a `user_version` bump so the upgrade path does not make one more full backup copy, which would hold the same deleted text for 7 days. A new database gets the table and an instant `VACUUM` on its first open. SQLCipher runs `VACUUM` in place with the same key.
+
+Costs:
+- Any error, such as another process holding the write lock past the 5 second busy timeout, is ignored and the open carries on; no row is written, so the next open tries again.
+- A crash after `VACUUM` and before the row is written means one more `VACUUM` on the next open.
+- On a large database the first open waits for a full rewrite and needs free disk space about the size of the database.

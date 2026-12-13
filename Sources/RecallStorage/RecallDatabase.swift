@@ -56,6 +56,7 @@ public final class RecallDatabase: @unchecked Sendable {
             try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
             try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
             try Schema.migrate(database)
+            Schema.scrubFreePagesOnce(database)
             return database
         }
     }
