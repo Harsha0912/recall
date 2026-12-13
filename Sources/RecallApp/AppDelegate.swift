@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = RetentionSchedule()
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
+    var isFreePageScrubDue = true
     var googleDrive: (client: GoogleClient, session: DriveSession)?
     var googleSignIn: Task<Void, Never>?
     var todayReadAt: Date?

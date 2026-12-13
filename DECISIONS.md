@@ -2501,6 +2501,10 @@ Costs:
 - Each saved capture runs the rules over its text a second time to list the secrets, and the list is taken from the text as shown, not from its percent-decoded form.
 - Any other text on the next screen that is exactly one of those strings is masked too.
 
+## 2026-12-13: The key lock wait gives up after 30 seconds
+
+`ProcessLock.held` used to wait on `flock(LOCK_EX)` with no limit. `RecallDatabase` and `EncryptedFileStore` read the Keychain while they hold `ProcessLock.keyCreation`, so a Keychain read stuck on a password prompt nobody answers made every other Recall program opening a new data folder wait with it, silently. The wait is now a `LOCK_NB` loop that tries every 50 ms until a deadline, 30 seconds by default, and then throws `StorageError.lockWaitTimedOut`, whose message names the lock file and points at a Keychain prompt. The schema lock passes no limit (`.infinity`), because it is held for a whole database upgrade, which can take minutes on a large history, and its waiters already report the upgrade's progress. The cost: a waiter notices a freed lock up to 50 ms later than before, and a key creation that truly takes over 30 seconds, such as a prompt the user answers slowly, fails in the other program instead of finishing there.
+
 ## 2026-12-13: Arm the embedding worker's timeout before writing the request
 
 `WorkerProcess.blockingExchange` used to write the request first and set the timeout alarm after. When the write failed because the worker had closed its standard input, `stoppedError` waited for the worker to exit with no alarm set, so a worker that closed its input but kept running (stuck in the model, say) blocked that thread, and every later embed call behind the turn lock, forever. The alarm is now set before the write, so that wait, and a write that blocks on a full pipe, end when the request timeout kills the worker, and the call fails with `timedOut`. The cost: the time spent writing a request now counts toward its timeout.
@@ -2514,3 +2518,16 @@ Costs:
 ## 2026-12-13: The server uses RecallKit's search types
 
 RecallServer had its own `SearchMode`, `SearchKind` and `SearchRequest`, copies of RecallKit's, and `ServiceSearch` converted between the two through raw values, falling back to `.keyword` or `.hybrid` when a case was missing. The server now uses RecallKit's types directly and the converter is gone, so a new mode or filter is added once and a missing case fails to build. The cases, raw values and `Codable` encoding were the same in both, so REST and MCP output does not change. The one difference was the default mode of `SearchRequest(query:)`: `.keyword` in the server and `.hybrid` in RecallKit. Every server call site passes a mode, so nothing relied on it. The server keeps its own JSON shape for an answer, `{mode, results, note}` with `SearchResult` entries, renamed from `SearchResponse` to `SearchReply` so it no longer shares a name with RecallKit's `SearchResponse`, which holds `SearchItem` values.
+
+## 2026-12-13: One-time VACUUM for databases made before secure delete
+
+Databases created before `PRAGMA secure_delete` still hold text deleted back then in free pages and in the free space of live pages. `RecallDatabase.scrubFreePagesOnceIfDue()` fixes that once. It creates a `free_pages_scrubbed` table if missing and, when that table has no row, runs `VACUUM`, writes a row with the time, and runs `PRAGMA wal_checkpoint(TRUNCATE)` so the rewritten pages reach the main file and the old tail is cut off. Only the menu bar app calls it, from housekeeping next to retention, once per launch and off the main thread, so `recall` CLI and MCP opens never pay for it or wait on it. It throws, and the app logs the error like the other housekeeping steps. `VACUUM` cannot run inside a transaction, so this is not a migration step (migrations each run in `BEGIN IMMEDIATE`), and the flag is a table rather than a `user_version` bump so the upgrade path does not make one more full backup copy, which would hold the same deleted text for 7 days. A brand-new database (stored version 0) was written with secure delete from the start, so `connect` writes the row right after the migrations and it never runs `VACUUM`. SQLCipher runs `VACUUM` in place with the same key.
+
+`VACUUM` can need free disk space up to twice the size of the database (a temporary copy plus the WAL), so the function first checks that the disk has at least twice `page_count × page_size` free. If not, it writes no row, returns `notEnoughSpace` and the app logs it; the next launch tries again.
+
+Costs:
+- If another process holds the write lock past the 5 second busy timeout, the error is logged, no row is written, and the next launch tries again.
+- While `VACUUM` runs it holds the database lock, so on a large database recording writes wait for the full rewrite once.
+- A crash after `VACUUM` and before the row is written means one more `VACUUM` on the next launch.
+- If another program is reading the database during the checkpoint, the result says busy and the app logs `checkpointBusy: true`. The row is still written; the old pages stay in the WAL and in the file's old tail until a later checkpoint, which SQLite runs on its own as writes continue.
+- The app only tries once per launch, so a database reopened in the same launch (for example after Retry) waits for the next launch.

@@ -54,6 +54,7 @@ extension AppDelegate {
             logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
         }
         runRetentionIfDue()
+        scrubFreePagesIfDue()
         finishPendingPurge()
         readTodayIfDue()
         noteTimeAway()
@@ -114,6 +115,21 @@ extension AppDelegate {
         guard let database = context?.database, database.hasPendingPurge else { return }
         Task.detached(priority: .utility) {
             _ = try? database.finishPendingPurge()
+        }
+    }
+
+    private func scrubFreePagesIfDue() {
+        guard isFreePageScrubDue, let database = context?.database else { return }
+        isFreePageScrubDue = false
+        let log = logger
+        Task.detached(priority: .utility) {
+            do {
+                let result = try database.scrubFreePagesOnceIfDue()
+                log.log("free page scrub: \(String(describing: result), privacy: .public)")
+            } catch {
+                let reason = String(describing: error)
+                log.error("free page scrub failed: \(reason, privacy: .public)")
+            }
         }
     }
 
