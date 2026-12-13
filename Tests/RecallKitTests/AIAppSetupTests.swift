@@ -1,0 +1,341 @@
+import Foundation
+import Testing
+
+@testable import RecallKit
+
+private struct AIProfiles {
+    let root: URL
+    let desktop: URL
+    let codex: URL
+    let fake: URL
+    let setup: AIAppSetup
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+
+    init(installed: Bool = true) throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        self.root = root
+        desktop = root.appendingPathComponent("desktop.json")
+        codex = root.appendingPathComponent("config.toml")
+        let fake = root.appendingPathComponent("fake")
+        self.fake = fake
+        let time = date
+        setup = AIAppSetup(
+            recall: URL(fileURLWithPath: "/Applications/Test Recall/recall"),
+            dataDirectory: root,
+            claudeConfig: desktop,
+            codexConfig: codex,
+            installed: { _ in installed ? fake : nil },
+            now: { time }
+        )
+        try writeCLI()
+    }
+
+    func cleanup() { try? FileManager.default.removeItem(at: root) }
+
+    func writeCLI(
+        _ script: String = """
+        set -eu
+        test "$1" = mcp
+        test . -ef "$CODEX_HOME"
+        if [ "$2" = add ]; then
+            test "$HOME" = "$CODEX_HOME"
+            test ! -e config.toml
+            test "$3" = recall
+            test "$4" = --
+            test "$6" = mcp
+            test "$7" = --data-dir
+            test "$9" = --registration
+            printf '[mcp_servers.recall]\\ncommand = "%s"\\nargs = ["mcp","--data-dir","%s","--registration","%s"]\\n' "$5" "$8" "${10}" >config.toml
+        elif [ "$2" = list ] && [ "$3" = --json ]; then
+            if [ -e override ]; then
+                cat override
+            elif grep -q 'mcp_servers.recall' config.toml; then
+                if [ -e reject ]; then exit 3; fi
+                args=$(sed -n 's/^args = //p' config.toml)
+                printf '[{"name":"recall","enabled":true,"transport":{"type":"stdio","command":"/Applications/Test Recall/recall","args":%s}}]' "$args"
+            else
+                echo '[]'
+            fi
+        else
+            exit 4
+        fi
+        """
+    ) throws {
+        try ("#!/bin/sh\n" + script).write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+    }
+}
+
+@Test(arguments: AIApp.allCases)
+func aiSetupRequiresInstallation(_ app: AIApp) async throws {
+    let f = try AIProfiles(installed: false)
+    defer { f.cleanup() }
+    #expect(try await f.setup.connect(app) == .notInstalled)
+    #expect(!FileManager.default.fileExists(atPath: f.desktop.path))
+    #expect(!FileManager.default.fileExists(atPath: f.codex.path))
+}
+
+@Test(arguments: AIApp.allCases)
+func aiSetupVerifiesOnlyCurrentClientAndRegistration(_ app: AIApp) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let url = app == .claudeDesktop ? f.desktop : f.codex
+    let client = app == .codex ? "codex-mcp-client" : "claude-ai"
+    let other = app == .codex ? "claude-ai" : "codex-mcp-client"
+    #expect(await f.setup.status(app) == .available)
+    #expect(try await f.setup.connect(app) == .registered)
+    let bytes = try Data(contentsOf: url)
+    #expect(try await f.setup.connect(app) == .registered)
+    #expect(try Data(contentsOf: url) == bytes)
+    let owner = f.root.appendingPathComponent("mcp-\(app.rawValue).json")
+    let id = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
+    #expect(String(decoding: bytes, as: UTF8.self).contains(id.uuidString))
+    try AIApp.recordInitialization(registration: id, client: other, in: f.root, at: f.date)
+    try AIApp.recordInitialization(registration: id, client: "claude-code", in: f.root, at: f.date)
+    #expect(await f.setup.status(app) == .registered)
+    try AIApp.recordInitialization(
+        registration: id,
+        client: client,
+        in: f.root,
+        at: f.date.addingTimeInterval(-301)
+    )
+    #expect(await f.setup.status(app) == .registered)
+    try AIApp.recordInitialization(registration: id, client: client, in: f.root, at: f.date)
+    #expect(await f.setup.status(app) == .connected)
+    #expect(try await f.setup.disconnect(app) == .available)
+    #expect(try await f.setup.disconnect(app) == .available)
+    #expect(try await f.setup.connect(app) == .registered)
+    try AIApp.recordInitialization(registration: id, client: client, in: f.root, at: f.date)
+    #expect(await f.setup.status(app) == .registered)
+}
+
+@Test func desktopSetupPreservesPreferencesAndEditedServers() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let initial =
+        #"{"prefs":{"emoji":"☕","arr":[true,null,2]},"mcpServers":{"custom":{"command":"other"}}}"#
+    try Data(initial.utf8).write(to: f.desktop)
+    #expect(try await f.setup.connect(.claudeDesktop) == .registered)
+    #expect(try await f.setup.disconnect(.claudeDesktop) == .available)
+    let restored =
+        try JSONSerialization.jsonObject(with: Data(contentsOf: f.desktop)) as? NSDictionary
+    #expect(
+        restored == (try JSONSerialization.jsonObject(with: Data(initial.utf8)) as? NSDictionary)
+    )
+    #expect(try await f.setup.connect(.claudeDesktop) == .registered)
+    let edited = try String(contentsOf: f.desktop, encoding: .utf8)
+        .replacingOccurrences(of: #""args""#, with: #""disabled":true,"args""#)
+    try Data(edited.utf8).write(to: f.desktop)
+    #expect(try await f.setup.disconnect(.claudeDesktop) == .conflict)
+    #expect(try Data(contentsOf: f.desktop) == Data(edited.utf8))
+}
+
+@Test(arguments: [
+    "bad", "[]", #"{"mcpServers":[]}"#, #"{"mcpServers":{},"mcpServers":{}}"#, #"{"a":1,}"#,
+])
+func desktopSetupRejectsMalformedProfiles(_ raw: String) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    try Data(raw.utf8).write(to: f.desktop)
+    #expect(await f.setup.status(.claudeDesktop) == .unavailable)
+    await #expect(throws: AISetupError.self) { try await f.setup.connect(.claudeDesktop) }
+    #expect(try Data(contentsOf: f.desktop) == Data(raw.utf8))
+}
+
+@Test(arguments: AIApp.allCases)
+func aiSetupPreservesPreexistingEntries(_ app: AIApp) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let entry =
+        #"{"command":"/Applications/Test Recall/recall","args":["mcp","--data-dir","\#(f.root.path)"]}"#
+    let desktop = #"{"mcpServers":{"recall":\#(entry)}}"#
+    try Data(desktop.utf8).write(to: f.desktop)
+    let override = f.root.appendingPathComponent("override")
+    let list =
+        #"[{"name":"recall","enabled":true,"transport":{"type":"stdio",\#(entry.dropFirst())}]"#
+    try Data(list.utf8).write(to: override)
+    let original = Data("model = \"local\"\n".utf8)
+    try original.write(to: f.codex)
+    #expect(try await f.setup.connect(app) == .unmanaged)
+    #expect(try await f.setup.disconnect(app) == .unmanaged)
+    #expect(try Data(contentsOf: f.desktop) == Data(desktop.utf8))
+    #expect(try Data(contentsOf: f.codex) == original)
+}
+
+@Test(arguments: AIApp.allCases)
+func aiSetupRejectsLinkedFiles(_ app: AIApp) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let url = app == .codex ? f.codex : f.desktop
+    let other = f.root.appendingPathComponent("other")
+    try Data("{}".utf8).write(to: other)
+    try FileManager.default.createSymbolicLink(at: url, withDestinationURL: other)
+    #expect(await f.setup.status(app) == .unavailable)
+    try FileManager.default.removeItem(at: url)
+    try FileManager.default.linkItem(at: other, to: url)
+    #expect(await f.setup.status(app) == .unavailable)
+    #expect(try Data(contentsOf: other) == Data("{}".utf8))
+}
+
+@Test func codexRetainsUnrelatedTOMLAndRollsBackFailedVerification() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let original = Data("model = \"local\"\n[mcp_servers.custom]\ncommand = \"other\"".utf8)
+    try original.write(to: f.codex)
+    let reject = f.root.appendingPathComponent("reject")
+    try Data().write(to: reject)
+    await #expect(throws: AISetupError.self) { try await f.setup.connect(.codex) }
+    #expect(try Data(contentsOf: f.codex) == original)
+    try FileManager.default.removeItem(at: reject)
+    #expect(try await f.setup.connect(.codex) == .registered)
+    #expect(try await f.setup.disconnect(.codex) == .available)
+    #expect(try Data(contentsOf: f.codex) == original)
+    #expect(try await f.setup.connect(.codex) == .registered)
+    let edited = try Data(contentsOf: f.codex) + Data("enabled = false\n".utf8)
+    try edited.write(to: f.codex)
+    #expect(try await f.setup.disconnect(.codex) == .conflict)
+    #expect(try Data(contentsOf: f.codex) == edited)
+}
+
+@Test(arguments: [
+    "invalid",
+    #"[{"name":"recall","enabled":false,"transport":{"type":"stdio"}}]"#,
+    #"[{"name":"recall","enabled":true,"transport":{"type":"streamable_http"}}]"#,
+])
+func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let original = Data("[mcp_servers.recall]\nenabled = false\n".utf8)
+    try original.write(to: f.codex)
+    try Data(listing.utf8).write(to: f.root.appendingPathComponent("override"))
+    let state = await f.setup.status(.codex)
+    #expect(state == (listing == "invalid" ? .unavailable : .conflict))
+    _ = try? await f.setup.connect(.codex)
+    _ = try? await f.setup.disconnect(.codex)
+    #expect(try Data(contentsOf: f.codex) == original)
+}
+
+@Test func aiSetupCancelsBeforeMutatingProfiles() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await f.setup.connect(.claudeDesktop)
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(!FileManager.default.fileExists(atPath: f.desktop.path))
+}
+
+@Test func aiSetupRetainsAConcurrentEdit() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    try Data("original".utf8).write(to: f.codex)
+    try f.writeCLI(
+        """
+        if [ "$2" = list ]; then
+            printf edited >config.toml
+            echo '[]'
+        else
+            printf '[mcp_servers.recall]\\n' >config.toml
+        fi
+        """
+    )
+    await #expect(throws: AISetupError.self) { try await f.setup.connect(.codex) }
+    #expect(try Data(contentsOf: f.codex) == Data("edited".utf8))
+}
+
+@Test func disconnectKeepsAppendedCodexTableAfterUnterminatedComment() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let prefix = Data("# no final newline".utf8)
+    let suffix = Data("[mcp_servers.other]\ncommand = \"other\"\n".utf8)
+    try prefix.write(to: f.codex)
+    #expect(try await f.setup.connect(.codex) == .registered)
+    try (Data(contentsOf: f.codex) + suffix).write(to: f.codex)
+    #expect(try await f.setup.disconnect(.codex) == .available)
+    #expect(try Data(contentsOf: f.codex) == prefix + Data([10]) + suffix)
+}
+
+@Test func detectionDoesNotLaunchTheCodexCLI() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let marker = f.root.appendingPathComponent("invoked")
+    try f.writeCLI(
+        """
+        touch invoked
+        test "$PATH" = /usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin || exit 1
+        test -z "$RECALL_DATA_DIR" || exit 1
+        echo '[]'
+        """
+    )
+    #expect(await f.setup.detect(.codex) == .detected)
+    #expect(await f.setup.status(.claudeDesktop) == .available)
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+    #expect(await f.setup.status(.codex) == .available)
+    #expect(FileManager.default.fileExists(atPath: marker.path))
+}
+
+@Test func rollbackRefusesToDeleteADirectoryOrItsContents() throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let file = ProfileFile(url: f.desktop)
+    let original = Data("{}".utf8)
+    try file.replace(nil, with: original)
+    try file.replace(original, with: nil)
+    #expect(!FileManager.default.fileExists(atPath: f.desktop.path))
+    try FileManager.default.createDirectory(at: f.desktop, withIntermediateDirectories: false)
+    let child = f.desktop.appendingPathComponent("preserve")
+    try original.write(to: child)
+    #expect(throws: AISetupError.self) { try file.replace(original, with: nil) }
+    #expect(try Data(contentsOf: child) == original)
+}
+
+@Test func codexDetectionRequiresAnExecutableWithinTheTrustedRoot() throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let trusted = f.root.appendingPathComponent("trusted")
+    let bin = trusted.appendingPathComponent("bin")
+    let candidate = bin.appendingPathComponent("codex")
+    let files = FileManager.default
+    try files.createDirectory(at: bin, withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: candidate, withDestinationURL: f.fake)
+    #expect(CodexProfile.executable(in: [trusted]) == nil)
+    try files.removeItem(at: candidate)
+    let target = trusted.appendingPathComponent("tool")
+    try files.copyItem(at: f.fake, to: target)
+    try files.createSymbolicLink(at: candidate, withDestinationURL: target)
+    #expect(CodexProfile.executable(in: [trusted])?.path == target.path)
+    try files.setAttributes([.posixPermissions: 0o777], ofItemAtPath: target.path)
+    #expect(CodexProfile.executable(in: [trusted]) == nil)
+}
+
+@Test func codexRejectsInvalidUTF8BeforeEditing() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let bad = Data([0x23, 0xFF])
+    try bad.write(to: f.codex)
+    await #expect(throws: AISetupError.self) { try await f.setup.connect(.codex) }
+    #expect(try Data(contentsOf: f.codex) == bad)
+}
+
+@Test func codexTimeoutAndCancellationLeaveTheProfileUntouched() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let marker = f.root.appendingPathComponent("started")
+    try f.writeCLI("touch started\nexec /usr/bin/tail -f started")
+    let profile = CodexProfile(executable: f.fake, home: f.root, timeout: .milliseconds(500))
+    let registration = AIRegistration(command: "test", directory: "empty", id: UUID())
+    #expect(throws: AISetupError.self) { try profile.read(nil, server: registration) }
+    try FileManager.default.removeItem(at: marker)
+    let task = Task { try await f.setup.connect(.codex) }
+    let deadline = ContinuousClock.now + .seconds(2)
+    while !FileManager.default.fileExists(atPath: marker.path) && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(FileManager.default.fileExists(atPath: marker.path))
+    #expect(!FileManager.default.fileExists(atPath: f.codex.path))
+}

@@ -11,6 +11,8 @@ extension AppDelegate {
             perform(change)
         case .deleteLast(let minutes):
             deleteLast(minutes: minutes)
+        case .openAIApps:
+            aiApps.show()
         case .requestPermissions:
             Task {
                 let stillMissing = await PermissionRequester.requestMissing()

@@ -37,7 +37,11 @@ struct CodexSetup {
         let existing = servers.filter { $0.name == "recall" }
         if let server = existing.first {
             guard existing.count == 1, server.enabled, server.transport.type == "stdio",
-                server.transport.command == recall.path, server.transport.args == args
+                server.transport.command == recall.path, let configured = server.transport.args,
+                configured == args
+                    || (configured.count == args.count + 2
+                        && configured.starts(with: args + ["--registration"])
+                        && UUID(uuidString: configured.last ?? "") != nil)
             else {
                 throw ValidationError(
                     "Codex already has a different or disabled recall server. Review it with "

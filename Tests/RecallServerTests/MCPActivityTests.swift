@@ -93,3 +93,51 @@ private final class TestClock: @unchecked Sendable {
         self.now = now
     }
 }
+
+@Test func aiAppsReceiptNeedsMatchingInitializationAndNoToolCall() async throws {
+    let folder = temporaryFolder().resolvingSymlinksInPath()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let registration = UUID()
+    let owner = folder.appendingPathComponent("mcp-claudeDesktop.json")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try JSONEncoder().encode(registration).write(to: owner)
+    let receipt = folder.appendingPathComponent("mcp-claudeDesktop-initialized.json")
+    let activity = MCPActivity(dataDirectory: folder, registration: registration)
+    let server = MCPServer(nothingRecordedIn: folder, activity: activity)
+    let initialized = #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+    let desktop = initialize.replacingOccurrences(of: "claude-code", with: "claude-ai")
+    await send(server, initialized)
+    await send(server, initialize)
+    await send(server, initialized)
+    #expect(!FileManager.default.fileExists(atPath: receipt.path))
+
+    let abandoned = MCPServer(nothingRecordedIn: folder, activity: activity)
+    await send(abandoned, desktop)
+    await send(server, initialized)
+    #expect(!FileManager.default.fileExists(atPath: receipt.path))
+    let legacy = try #require(try ClaudeStatusFile.read(in: folder))
+    #expect(legacy.client == "claude-ai")
+
+    await send(server, desktop)
+    await send(server, #"{"jsonrpc":"2.0","id":1,"method":"notifications/initialized"}"#)
+    await send(server, #"{"method":"notifications/initialized"}"#)
+    #expect(!FileManager.default.fileExists(atPath: receipt.path))
+    try JSONEncoder().encode(UUID()).write(to: owner)
+    await send(server, initialized)
+    #expect(!FileManager.default.fileExists(atPath: receipt.path))
+
+    try JSONEncoder().encode(registration).write(to: owner)
+    await send(server, initialized)
+    #expect(!FileManager.default.fileExists(atPath: receipt.path))
+    let reply = await server.handle(Data(desktop.utf8))
+    #expect(reply != nil)
+    #expect(!FileManager.default.fileExists(atPath: receipt.path))
+    let notificationResponse = await server.handle(Data(initialized.utf8))
+    #expect(notificationResponse == nil)
+    let bytes = try Data(contentsOf: receipt)
+    await send(server, initialized)
+    #expect(try Data(contentsOf: receipt) == bytes)
+    let status = try #require(try ClaudeStatusFile.read(in: folder))
+    #expect(status.lastCallAt == nil)
+    #expect(status.receipt == nil)
+}

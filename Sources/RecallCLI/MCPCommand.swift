@@ -10,6 +10,8 @@ struct MCPCommand: AsyncParsableCommand {
 
     @OptionGroup var data: DataOptions
 
+    @Option(help: .hidden) var registration: String?
+
     func run() async throws {
         let queries: RecallQueries?
         do {
@@ -20,7 +22,10 @@ struct MCPCommand: AsyncParsableCommand {
         }
         let state = queries == nil ? "no recordings yet" : "ready"
         FileHandle.standardError.write(Data("recall mcp: \(state), \(data.directory.path)\n".utf8))
-        let activity = MCPActivity(dataDirectory: data.directory)
+        let activity = MCPActivity(
+            dataDirectory: data.directory,
+            registration: registration.flatMap(UUID.init(uuidString:))
+        )
         guard let queries else {
             await MCPStdio.run(MCPServer(nothingRecordedIn: data.directory, activity: activity))
             return
