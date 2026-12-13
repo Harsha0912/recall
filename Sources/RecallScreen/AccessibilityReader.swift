@@ -11,16 +11,19 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
 
     public var exclusions: ExclusionList
     public var walker: TextWalker
+    public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
 
     public init(
         exclusions: ExclusionList = .defaults,
         walker: TextWalker = TextWalker(),
-        urlReader: BrowserURLReader = BrowserURLReader()
+        urlReader: BrowserURLReader = BrowserURLReader(),
+        detection: BrowserDetection = .shared
     ) {
         self.exclusions = exclusions
         self.walker = walker
         self.urlReader = urlReader
+        self.detection = detection
     }
 
     public static var isTrusted: Bool {
@@ -73,7 +76,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         )
 
         let isBrowser =
-            BrowserDetection.shared.kind(processID: app.processIdentifier, bundleID: bundleID)
+            detection.kind(processID: app.processIdentifier, bundleID: bundleID)
             == .browser
         snapshot.isBrowser = isBrowser
         if exclusions.exclusionReason(bundleID: bundleID, windowTitle: windowTitle, url: nil)

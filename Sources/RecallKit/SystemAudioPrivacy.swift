@@ -5,19 +5,30 @@ import RecallScreen
 public enum SystemAudioPrivacy {
     public static func silence(
         exclusions: ExclusionList,
-        memory: WindowRecords? = nil
+        memory: WindowRecords? = nil,
+        detection: BrowserDetection = .shared
     ) async -> AudioSilence {
-        silence(from: await AudioPrivacySurvey.current(exclusions: exclusions, memory: memory))
+        silence(
+            from: await AudioPrivacySurvey.current(
+                exclusions: exclusions,
+                memory: memory,
+                detection: detection
+            )
+        )
     }
 
     static func silence(from privacy: AudioPrivacy) -> AudioSilence {
         var whilePlaying: [PlaybackSilence] = []
         var covered = Set<AudioDoubt>()
+        var unhandled = Set<AudioDoubt>()
         for browser in privacy.browsers {
             let mappable =
                 PlaybackMapping.isMappable(browserBundleID: browser.bundleID)
                 && browser.doubts.allSatisfy { $0.situation != nil }
-            guard mappable else { continue }
+            guard mappable else {
+                unhandled.formUnion(browser.doubts)
+                continue
+            }
             covered.formUnion(browser.doubts)
             whilePlaying.append(
                 PlaybackSilence(
@@ -30,7 +41,7 @@ public enum SystemAudioPrivacy {
                 )
             )
         }
-        let kept = privacy.doubts.filter { !covered.contains($0) }
+        let kept = Set(privacy.doubts).subtracting(covered).union(unhandled).sorted()
         return AudioSilence(
             bundleIDs: privacy.excludedBundleIDs,
             everything: !kept.isEmpty,

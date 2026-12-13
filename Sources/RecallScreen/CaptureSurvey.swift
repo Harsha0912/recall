@@ -4,6 +4,7 @@ import ScreenCaptureKit
 
 struct CaptureSurvey: Sendable {
     var exclusions: ExclusionList
+    var detection: BrowserDetection = .shared
     var addresses = BrowserWindowAddresses()
     var records = WindowRecords()
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
@@ -19,7 +20,7 @@ struct CaptureSurvey: Sendable {
     }
 
     func plan(of content: SCShareableContent) -> CaptureFilterPlan {
-        let apps = content.screenApps()
+        let apps = content.screenApps(detection: detection)
         let windows = content.screenWindows()
         let deadline = ContinuousClock.now + addresses.budget
         let titleReads = WindowTitleReads.recorded(

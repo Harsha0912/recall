@@ -378,3 +378,263 @@ private func plan(
     #expect(reads.unread == [9])
     #expect(asked.count == 1)
 }
+
+@Test func browserOverridesWinOverBundleDetectionAndListedBrowsers() throws {
+    let gecko = try FakeBundle(name: "NotABrowser", files: ["MacOS/XUL"])
+    let electron = try FakeBundle(name: "Browser", files: electronFiles)
+    defer {
+        gecko.remove()
+        electron.remove()
+    }
+    let detection = BrowserDetection(
+        alwaysBrowserBundleIDs: ["COM.EXAMPLE.ELECTRON", "org.mozilla.thunderbird"],
+        neverBrowserBundleIDs: ["com.example.gecko", "COM.GOOGLE.CHROME"]
+    )
+    #expect(detection.kind(bundleID: "com.example.gecko", bundleURL: gecko.url) == .other)
+    #expect(detection.kind(bundleID: "com.google.Chrome", bundleURL: nil) == .other)
+    #expect(detection.kind(bundleID: "com.example.electron", bundleURL: electron.url) == .browser)
+    #expect(detection.kind(processID: 40, bundleID: "org.mozilla.thunderbird") == .browser)
+    #expect(
+        BrowserDetection().kind(bundleID: "com.example.gecko", bundleURL: gecko.url) == .browser
+    )
+    #expect(
+        BrowserDetection().kind(bundleID: "com.example.electron", bundleURL: electron.url)
+            == .embedsChromium
+    )
+}
+
+@Test func conflictingOverridesAndAlwaysPrivateBrowsersStayBrowsers() {
+    let ids = ["com.example.conflict", "org.torproject.torbrowser", "net.mullvad.mullvadbrowser"]
+    let detection = BrowserDetection(alwaysBrowserBundleIDs: [ids[0]], neverBrowserBundleIDs: ids)
+    let watcher = LiveBrowserWatchHost(detection: detection)
+    for id in ids {
+        #expect(detection.kind(bundleID: id, bundleURL: nil) == .browser)
+        #expect(detection.kind(processID: 40, bundleID: id) == .browser)
+        #expect(watcher.watches(bundleID: id, bundleURL: nil))
+    }
+    for id in ids.dropFirst() {
+        let app = ScreenApp(
+            processID: 40,
+            bundleID: id,
+            name: "Private browser",
+            kind: detection.kind(processID: 40, bundleID: id)
+        )
+        let windows = [ScreenWindow(windowID: 1, processID: 40, title: "Page", frame: front)]
+        let reads = BrowserWindowAddresses.reads(
+            windows: windows,
+            inTime: { true },
+            candidates: { _ in
+                [AXWindow(frame: front, title: "Page", url: "https://example.com")]
+            }
+        )
+        let audio = AudioPrivacySurvey.privacy(
+            apps: [app],
+            windows: windows,
+            reads: reads,
+            exclusions: .defaults
+        )
+        #expect(audio.doubts == [.privateWindow(app: "Private browser")])
+        #expect(plan(apps: [app], windows: windows).exceptedWindowIDs == [1])
+        #expect(
+            ScreenPrivacy.reason(
+                bundleID: id,
+                windowTitle: "Page",
+                url: "https://example.com",
+                exclusions: .defaults,
+                isBrowser: true
+            ) == .privateWindow
+        )
+    }
+}
+
+@Test func statusNamesOnlyBrowsersClassifiedByBundleDetection() throws {
+    let gecko = try FakeBundle(name: "Reader", files: ["MacOS/XUL"])
+    defer { gecko.remove() }
+    let detection = BrowserDetection(
+        alwaysBrowserBundleIDs: ["com.example.forced"],
+        neverBrowserBundleIDs: ["com.example.picker"]
+    )
+    let lines = detection.statusLines(applications: [
+        ("com.example.reader", "Reader", gecko.url),
+        ("com.example.reader", "Reader", gecko.url),
+        ("com.example.forced", "Forced", gecko.url),
+        ("com.example.picker", "Picker", gecko.url),
+        ("com.google.Chrome", "Chrome", gecko.url),
+        ("org.torproject.torbrowser", "Tor", gecko.url),
+    ])
+    #expect(lines.count == 1)
+    #expect(lines.first?.contains("Reader (com.example.reader)") == true)
+    #expect(lines.first?.contains("neverBrowserBundleIDs") == true)
+}
+
+@Test func aForcedElectronBrowserUsesTheVideoAndAudioPrivacyRules() throws {
+    let bundle = try FakeBundle(name: "Browser", files: electronFiles)
+    defer { bundle.remove() }
+    let detection = BrowserDetection(alwaysBrowserBundleIDs: ["com.example.electron"])
+    let app = ScreenApp(
+        processID: 30,
+        bundleID: "com.example.electron",
+        name: "Browser",
+        kind: detection.kind(bundleID: "com.example.electron", bundleURL: bundle.url)
+    )
+    let windows = [ScreenWindow(windowID: 1, processID: 30, title: "Page", frame: front)]
+    let blocked = plan(
+        apps: [app],
+        windows: windows,
+        browserCandidates: [
+            AXWindow(frame: front, title: "Page", url: "https://1password.com")
+        ]
+    )
+    #expect(blocked.exceptedWindowIDs == [1])
+    let reads = BrowserWindowAddresses.reads(
+        windows: windows,
+        inTime: { true },
+        candidates: { _ in
+            [AXWindow(frame: front, title: "Page - Incognito", url: "https://example.com")]
+        }
+    )
+    let audio = AudioPrivacySurvey.privacy(
+        apps: [app],
+        windows: windows,
+        reads: reads,
+        exclusions: .defaults
+    )
+    #expect(audio.doubts == [.privateWindow(app: "Browser")])
+    let unread = AudioPrivacySurvey.privacy(
+        apps: [app],
+        windows: windows,
+        reads: BrowserWindowReads(),
+        exclusions: .defaults
+    )
+    #expect(unread.browserInDoubt)
+    #expect(
+        LiveBrowserWatchHost(detection: detection).watches(
+            bundleID: app.bundleID,
+            bundleURL: bundle.url
+        )
+    )
+}
+
+@Test func aNeverBrowserStillHonorsAppExclusionsAndPrivateTitles() {
+    let detection = BrowserDetection(neverBrowserBundleIDs: ["com.example.reader"])
+    let app = ScreenApp(
+        processID: 30,
+        bundleID: "com.example.reader",
+        name: "Reader",
+        kind: detection.kind(bundleID: "com.example.reader", bundleURL: nil)
+    )
+    let windows = [ScreenWindow(windowID: 1, processID: 30, title: "Page", frame: front)]
+    let privatePlan = plan(
+        apps: [app],
+        windows: windows,
+        titles: [
+            30: [WindowTitle(frame: front, title: "Page - Incognito")]
+        ]
+    )
+    #expect(privatePlan.exceptedWindowIDs == [1])
+    var exclusions = ExclusionList.defaults
+    exclusions.bundleIDs.insert(app.bundleID)
+    let excluded = CaptureFilterPlan.make(
+        apps: [app],
+        windows: windows,
+        exclusions: exclusions,
+        ownProcessID: 1
+    )
+    #expect(excluded.leftOutProcessIDs == [30])
+    let audio = AudioPrivacySurvey.privacy(
+        apps: [app],
+        windows: windows,
+        reads: BrowserWindowReads(),
+        exclusions: exclusions
+    )
+    #expect(audio.excludedBundleIDs.contains(app.bundleID))
+    let watcher = LiveBrowserWatchHost(detection: detection)
+    #expect(watcher.watches(bundleID: app.bundleID, bundleURL: nil))
+    let excludedWatcher = LiveBrowserWatchHost(detection: detection, exclusions: exclusions)
+    #expect(!excludedWatcher.watches(bundleID: app.bundleID, bundleURL: nil))
+    var allowed = ExclusionList.defaults
+    allowed.recordsPrivateWindows = true
+    let optedIn = LiveBrowserWatchHost(detection: detection, exclusions: allowed)
+    #expect(!optedIn.watches(bundleID: app.bundleID, bundleURL: nil))
+    #expect(!watcher.watches(bundleID: "com.example.ordinary", bundleURL: nil))
+}
+
+@Test func configuredClassificationKeepsTextAndFrontWindowPrivacyChecks() {
+    let detection = BrowserDetection(
+        alwaysBrowserBundleIDs: ["com.example.browser"],
+        neverBrowserBundleIDs: ["com.google.Chrome"]
+    )
+    let reader = AccessibilityReader(detection: detection)
+    let frontCheck = AccessibilityFrontWindowCheck(exclusions: .defaults, detection: detection)
+    let forced = reader.detection.isBrowser(bundleID: "com.example.browser", bundleURL: nil)
+    #expect(
+        ScreenPrivacy.reason(
+            bundleID: "com.example.browser",
+            windowTitle: "Page",
+            url: nil,
+            exclusions: .defaults,
+            isBrowser: forced
+        ) == .browserURLUnavailable
+    )
+    #expect(
+        ScreenPrivacy.reason(
+            bundleID: "com.example.browser",
+            windowTitle: "Page",
+            url: "https://1password.com",
+            exclusions: .defaults,
+            isBrowser: forced
+        ) == .blockedHost("1password.com")
+    )
+    let ordinary = frontCheck.detection.isBrowser(bundleID: "com.google.Chrome", bundleURL: nil)
+    #expect(!ordinary)
+    #expect(
+        ScreenPrivacy.reason(
+            bundleID: "com.google.Chrome",
+            windowTitle: "Page - Incognito",
+            url: nil,
+            exclusions: .defaults,
+            isBrowser: ordinary
+        ) == .privateWindow
+    )
+}
+
+@Test func aNeverBrowserStillSilencesSystemAudioForPrivateWindowTitles() {
+    let detection = BrowserDetection(neverBrowserBundleIDs: ["com.google.Chrome"])
+    let app = ScreenApp(
+        processID: 30,
+        bundleID: "com.google.Chrome",
+        name: "Chrome",
+        kind: detection.kind(bundleID: "com.google.Chrome", bundleURL: nil)
+    )
+    for fromAccessibility in [false, true] {
+        let window = ScreenWindow(
+            windowID: 1,
+            processID: 30,
+            title: fromAccessibility ? "" : "Page - Incognito",
+            frame: front
+        )
+        let titles = WindowTitleReads(
+            titles: fromAccessibility ? [1: ["Page - Incognito"]] : [:]
+        )
+        let privacy = AudioPrivacySurvey.privacy(
+            apps: [app],
+            windows: [window],
+            reads: BrowserWindowReads(),
+            exclusions: .defaults,
+            titleReads: titles,
+            detection: detection
+        )
+        #expect(privacy.doubts == [.privateWindow(app: "Chrome")])
+        var recordingPrivate = ExclusionList.defaults
+        recordingPrivate.recordsPrivateWindows = true
+        let allowed = AudioPrivacySurvey.privacy(
+            apps: [app],
+            windows: [window],
+            reads: BrowserWindowReads(),
+            exclusions: recordingPrivate,
+            titleReads: titles,
+            detection: detection
+        )
+        #expect(allowed.doubts.isEmpty)
+    }
+}

@@ -51,15 +51,25 @@ struct AudioRecordCommand: ParsableCommand {
             database: try RecallDatabase.open(in: directory, keyStore: keyStore),
             mediaFiles: LazyMediaFiles(dataDirectory: directory, keyStore: keyStore)
         )
+        let detection = BrowserDetection(config: context.config)
         let recorder = AudioRecorder(
             context: context,
             chunkHandler: ChunkPrinter(),
             options: AudioRecorderOptions(streams: stream.streams, keepsSilence: keepSilence),
             silencedApps: {
                 [exclusions = context.config.exclusions, memory = WindowRecords()] in
-                await SystemAudioPrivacy.silence(exclusions: exclusions, memory: memory)
+                await SystemAudioPrivacy.silence(
+                    exclusions: exclusions,
+                    memory: memory,
+                    detection: detection
+                )
             },
-            windowEvents: BrowserWindowEvents(),
+            windowEvents: BrowserWindowEvents(
+                host: LiveBrowserWatchHost(
+                    detection: detection,
+                    exclusions: context.config.exclusions
+                )
+            ),
             speechCheck: SileroSpeechCheck()
         )
         let state = RecordingState(callMode: stream.streams.contains(.system))

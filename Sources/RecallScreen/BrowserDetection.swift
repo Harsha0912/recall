@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RecallCore
 
 public enum AppKind: Equatable, Sendable {
     case browser
@@ -28,6 +29,8 @@ public final class BrowserDetection: @unchecked Sendable {
 
     static let notBrowsers: Set<String> = ["org.mozilla.thunderbird"]
 
+    private let alwaysBrowsers: Set<String>
+    private let neverBrowsers: Set<String>
     private let lock = NSLock()
     private var engines: [String: BundleEngine] = [:]
     private var processKinds: [String: AppKind] = [:]
@@ -35,13 +38,70 @@ public final class BrowserDetection: @unchecked Sendable {
     private let locate: @Sendable (Int32) -> URL?
 
     public init(
+        alwaysBrowserBundleIDs: [String] = [],
+        neverBrowserBundleIDs: [String] = [],
         inspect: @escaping @Sendable (URL) -> BundleEngine = BundleInspection.engine(ofBundleAt:),
         locate: @escaping @Sendable (Int32) -> URL? = {
             NSRunningApplication(processIdentifier: $0)?.bundleURL
         }
     ) {
+        alwaysBrowsers = Set(alwaysBrowserBundleIDs.map { $0.lowercased() })
+        neverBrowsers = Set(neverBrowserBundleIDs.map { $0.lowercased() })
         self.inspect = inspect
         self.locate = locate
+    }
+
+    public convenience init(config: RecallConfig) {
+        self.init(
+            alwaysBrowserBundleIDs: config.alwaysBrowserBundleIDs,
+            neverBrowserBundleIDs: config.neverBrowserBundleIDs
+        )
+    }
+
+    private func configuredKind(bundleID: String) -> AppKind? {
+        if ScreenPrivacy.isAlwaysPrivate(bundleID: bundleID)
+            || alwaysBrowsers.contains(bundleID.lowercased())
+        {
+            return .browser
+        }
+        return neverBrowsers.contains(bundleID.lowercased()) ? .other : nil
+    }
+
+    func needsPrivateTitleCheck(bundleID: String, exclusions: ExclusionList) -> Bool {
+        guard !exclusions.recordsPrivateWindows, configuredKind(bundleID: bundleID) == .other
+        else { return false }
+        return !CaptureFilterPlan.belongs(
+            bundleID: bundleID,
+            toAnyOf: exclusions.effectiveBundleIDs.map { $0.lowercased() }
+        )
+    }
+
+    public func isDetectedOnly(bundleID: String, bundleURL: URL?) -> Bool {
+        configuredKind(bundleID: bundleID) == nil && !Self.isListed(bundleID: bundleID)
+            && isBrowser(bundleID: bundleID, bundleURL: bundleURL)
+    }
+
+    public func statusLines() -> [String] {
+        statusLines(
+            applications: NSWorkspace.shared.runningApplications.compactMap { app in
+                guard let bundleID = app.bundleIdentifier else { return nil }
+                return (bundleID, app.localizedName ?? bundleID, app.bundleURL)
+            }
+        )
+    }
+
+    public func statusLines(
+        applications: [(bundleID: String, name: String, bundleURL: URL?)]
+    ) -> [String] {
+        let lines: [String] = applications.compactMap { app in
+            guard isDetectedOnly(bundleID: app.bundleID, bundleURL: app.bundleURL) else {
+                return nil
+            }
+            return "Detected browser: \(app.name) (\(app.bundleID)). "
+                + "Windows are left out until their addresses can be read. "
+                + "Set neverBrowserBundleIDs if this is not a browser."
+        }
+        return Set(lines).sorted()
     }
 
     public static func isListed(bundleID: String) -> Bool {
@@ -50,6 +110,7 @@ public final class BrowserDetection: @unchecked Sendable {
     }
 
     public func kind(bundleID: String, bundleURL: URL?) -> AppKind {
+        if let kind = configuredKind(bundleID: bundleID) { return kind }
         if Self.isListed(bundleID: bundleID) { return .browser }
         let kind = engine(bundleID: bundleID, bundleURL: bundleURL).kind
         if kind == .browser, Self.notBrowsers.contains(bundleID.lowercased()) {
@@ -59,6 +120,7 @@ public final class BrowserDetection: @unchecked Sendable {
     }
 
     public func kind(processID: Int32, bundleID: String) -> AppKind {
+        if let kind = configuredKind(bundleID: bundleID) { return kind }
         if Self.isListed(bundleID: bundleID) { return .browser }
         let key = "\(processID)\n\(bundleID)"
         if let known = lock.withLock({ processKinds[key] }) { return known }
