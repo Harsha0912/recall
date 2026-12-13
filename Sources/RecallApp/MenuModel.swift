@@ -52,6 +52,7 @@ enum MenuModel {
     private static func settings(_ state: MenuState) -> [MenuEntry] {
         var entries: [MenuEntry] = [
             button("AI Apps…", .openAIApps),
+            button("Unverified browser audio…", .browserAudioSettings),
             .loginItem,
             button("Request permissions…", .requestPermissions),
             button("Open Accessibility Settings…", .openAccessibilitySettings),
