@@ -1,4 +1,5 @@
 import RecallCore
+import RecallTestSupport
 import Testing
 
 @testable import RecallEmbeddings

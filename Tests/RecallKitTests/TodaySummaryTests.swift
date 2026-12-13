@@ -21,7 +21,7 @@ private func visit(_ app: String, url: String? = nil, at date: Date) -> Moment {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-today-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
-    let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
     let now = try #require(calendar.date(bySettingHour: 15, minute: 0, second: 0, of: Date()))
     let morning = now.addingTimeInterval(-3_600 * 5)
     let earlier = now.addingTimeInterval(-60)

@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallServer
 import RecallStorage
 
 public struct KeywordSearch: SearchProviding {

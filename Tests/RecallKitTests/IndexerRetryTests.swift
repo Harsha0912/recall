@@ -2,6 +2,7 @@ import Foundation
 import RecallCore
 import RecallEmbeddings
 import RecallKit
+import RecallTestSupport
 import Testing
 
 private final class OfflineAtFirstEngine: EmbeddingEngine, @unchecked Sendable {

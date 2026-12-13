@@ -3,6 +3,7 @@ import RecallCore
 import RecallEmbeddings
 import RecallKit
 import RecallStorage
+import RecallTestSupport
 
 struct MeaningFixture {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)

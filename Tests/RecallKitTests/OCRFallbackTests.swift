@@ -190,7 +190,7 @@ private func pipeline(
 ) throws -> (CapturePipeline, MomentStore) {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-ocr-tests-\(UUID().uuidString)")
-    let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
     let pipeline = CapturePipeline(
         provider: FakeSnapshotProvider(snapshots),
         store: store,
@@ -671,7 +671,7 @@ func sameTitleWindowsAtDifferentPositionsDoNotShareOCR(switchDuringRead: Bool) {
 @Test func withoutAVisualRecordTheStatusSaysOCRIsOff() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-ocr-tests-\(UUID().uuidString)")
-    let store = try MomentStore.open(in: folder, keyStore: InMemoryKeyStore())
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
     let pipeline = CapturePipeline(
         provider: FakeSnapshotProvider([]),
         store: store,

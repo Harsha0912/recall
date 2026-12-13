@@ -1,4 +1,5 @@
 import Foundation
+import RecallEmbeddings
 
 public struct HashingEmbeddingEngine: EmbeddingEngine {
     public let modelID: String

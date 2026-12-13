@@ -207,14 +207,4 @@ public actor FrameRecorder: CaptureSource {
     public func frameCounts() -> FrameCounts {
         counts
     }
-
-    @discardableResult
-    public func purgeVideo(olderThan cutoff: Date) throws -> [VideoSegment] {
-        try VideoRetention(
-            database: context.database,
-            mediaFolder: MediaFolder(
-                dataDirectory: context.dataDirectory
-            )
-        ).purgeVideo(olderThan: cutoff)
-    }
 }
