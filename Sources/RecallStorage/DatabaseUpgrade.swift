@@ -157,8 +157,12 @@ public struct DatabaseUpgrade: Sendable {
         return (removed, errors)
     }
 
-    public static func journalBytes(in directory: URL) -> Int64 {
-        fileSize(directory.appendingPathComponent(RecallDatabase.fileName + "-wal").path)
+    public static func journalBytes(in directory: URL, excludingLiveBytes live: Int64 = 0) -> Int64
+    {
+        let main = directory.appendingPathComponent(RecallDatabase.fileName).path
+        let journal = fileSize(main + "-wal")
+        let liveOnlyInJournal = max(0, live - fileSize(main))
+        return max(0, journal - liveOnlyInJournal)
     }
 
     public static func backupBytes(in directory: URL) -> Int64 {

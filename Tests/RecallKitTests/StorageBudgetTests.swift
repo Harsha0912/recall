@@ -473,18 +473,18 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     try fixture.addMoment(hoursAgo: 30, text: "a note")
     let before = try fixture.total()
     _ = try writeBackup(in: fixture, daysAgo: 2, bytes: 5_000)
-    try Data(repeating: 1, count: 700).write(
-        to: fixture.folder.appendingPathComponent("recall.db-wal")
-    )
-
     let usage = try StorageUsage.measure(
         dataDirectory: fixture.folder,
         database: fixture.database,
         now: fixture.now
     )
 
+    let notes = StorageNotes.lines(in: fixture.folder, purgePending: false)
+    let line = try #require(notes.first { $0.hasPrefix("Backup:") })
+    #expect(line.contains("local time"))
+    #expect(line.contains("recall delete"))
     #expect(usage.sizes.backups == 5_010)
-    #expect(usage.sizes.journal == 700)
+    #expect(usage.sizes.journal <= DatabaseUpgrade.journalBytes(in: fixture.folder))
     #expect(usage.sizes.total >= before + 5_010)
     #expect(usage.lines(budget: nil)[0].contains("copies from before an upgrade"))
 }
@@ -618,4 +618,22 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     #expect(budget.videoSegments.count == 2)
     #expect(budget.errors.count == 1)
     #expect(budget.summary.contains("It stopped on an error"))
+}
+
+@Test func uncheckpointedGrowthCountsOnlyOnceInTheBudget() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addMoment(hoursAgo: 2, text: String(repeating: "garden ", count: 8_000))
+    let usage = try StorageUsage.measure(
+        dataDirectory: fixture.folder,
+        database: fixture.database,
+        growth: false
+    )
+    let main = fixture.folder.appendingPathComponent(RecallDatabase.fileName)
+    let mainSize = try #require(try main.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+    let journal = DatabaseUpgrade.journalBytes(in: fixture.folder)
+    let live = usage.sizes.text + usage.sizes.vectors
+    try #require(journal > 0)
+    try #require(live > Int64(mainSize))
+    #expect(usage.sizes.total == Int64(mainSize) + journal)
+    #expect(usage.sizes.journal > 0)
 }
