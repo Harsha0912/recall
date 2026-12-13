@@ -30,6 +30,14 @@ struct UpdateCoordinator {
         UpdateJournal(directory: directory, key: key, assessment: assessment)
     }
 
+    struct StopProof {
+        let launch: UUID
+
+        fileprivate init(_ launch: UUID) {
+            self.launch = launch
+        }
+    }
+
     struct ConfirmedStop {
         let id: UUID
         let check: UpdateCheck
@@ -85,9 +93,12 @@ struct UpdateCoordinator {
             let validated = try journal.validateStop(
                 expected: pending.id,
                 at: time,
-                safety: unchanged ? status.safety : .uncertain
+                safety: unchanged ? status.safety : .uncertain,
+                proof: unchanged && status.safety == .safe
+                    ? StopProof(pending.transaction.originalLaunch) : nil
             )
             guard unchanged, status.safety == .safe, validated.transaction.step == .stop,
+                validated.confirmedLaunch == pending.transaction.originalLaunch,
                 validated.sequence?.authorizesForwardProgress(at: time) == true
             else { throw UpdateJournal.Failure.ineligible }
             return ConfirmedStop(id: validated.id, check: check)
