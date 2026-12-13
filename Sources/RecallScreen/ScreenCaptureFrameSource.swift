@@ -144,7 +144,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         lastSurveyAt = startedAt
         let watch = flow.ledger.surveys
         let received = flow.ledger.snapshot.received
-        watch.begin(afterWaiting: received - receivedAtLastSurvey >= 2)
+        watch.begin(afterWaiting: !streamsResting && received - receivedAtLastSurvey >= 2)
         receivedAtLastSurvey = received
         defer { watch.finish() }
         guard let (content, plan) = try? await survey(watch: watch), !streams.isEmpty,
