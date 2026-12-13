@@ -1,11 +1,13 @@
 import Foundation
 import RecallCore
+import RecallKit
 import RecallStorage
 
 extension RecallQueries {
     static let errorLimit = 5
     static let searchWindow: TimeInterval = 600
     static let searchesPerError = 2
+    static let minimumReading: TimeInterval = 60
 
     public func recentErrors(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly(["since", "until", "limit"])
@@ -39,6 +41,7 @@ extension RecallQueries {
             }
         }
         let oldestFirst = searches.sorted { $0.searchedAt < $1.searchedAt }
+        let dwell = DwellEstimator.seconds(for: moments)
         var seen: Set<String> = []
         var lines: [String] = []
         var shownErrors = 0
@@ -54,6 +57,9 @@ extension RecallQueries {
                 )
                 let start = firstSeen[error] ?? moment.timestamp
                 lines += searchLines(after: start, in: oldestFirst)
+                if let read = readingLine(after: start, moments: moments, dwell: dwell) {
+                    lines.append(read)
+                }
             }
         }
         guard !lines.isEmpty else { return "No error lines were on screen in that time." }
@@ -74,5 +80,31 @@ extension RecallQueries {
             lines.append("  then searched \"\(DayRecap.oneLine(search.query))\"\(site)")
         }
         return lines
+    }
+
+    static func readingLine(
+        after start: Date,
+        moments: [Moment],
+        dwell: [TimeInterval]
+    ) -> String? {
+        let end = start.addingTimeInterval(searchWindow)
+        var totals: [String: (title: String, host: String, seconds: TimeInterval)] = [:]
+        for (moment, seconds) in zip(moments, dwell)
+        where moment.timestamp >= start && moment.timestamp <= end {
+            guard let url = moment.url, WebSearch.query(in: url) == nil,
+                ErrorLineDetector.errors(in: "", title: moment.windowTitle).isEmpty,
+                let host = URLComponents(string: url)?.host
+            else { continue }
+            let key = host + "\n" + moment.windowTitle
+            let total = (totals[key]?.seconds ?? 0) + seconds
+            totals[key] = (moment.windowTitle, host, total)
+        }
+        guard let page = totals.values.max(by: { $0.seconds < $1.seconds }),
+            page.seconds >= minimumReading
+        else { return nil }
+        let minutes = max(Int((page.seconds / 60).rounded()), 1)
+        let title = DayRecap.oneLine(page.title)
+        let host = DayRecap.oneLine(page.host)
+        return "  then read \"\(title)\" (\(host)) for about \(minutes) min"
     }
 }
