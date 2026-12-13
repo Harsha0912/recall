@@ -2425,3 +2425,7 @@ The 4,000-character page cap counted only each entry's text. On the Mac, a three
 ## 2026-12-13: The Claude Code setup command replaces an older entry
 
 The onboarding re-walk found that `claude mcp add` stops with "already exists" when a `recall` entry is there, and keeps the old entry's path, which after a reinstall can point at a build that is gone. The copied command now starts with `claude mcp remove --scope user recall 2>/dev/null;`, and `recall connect` runs the same remove, ignoring its result, before it adds. The entry is always Recall's own, so replacing it loses nothing.
+
+## 2026-12-13: The welcome window connects Claude Code itself
+
+The onboarding re-walk found that connecting Claude Code was the one step that needed Terminal. The welcome window's button is now "Connect": it runs the same remove-then-add that `recall connect` runs, through `ClaudeSetup.connect(using:)` in RecallKit, which both share. An app opened from Finder gets a short PATH without the folders Claude Code installs into, so the app also looks in `~/.local/bin` (the native installer), `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`, and puts the folder it found `claude` in first on the PATH it passes on, so an npm install's `node` next to it is found too. It does not start a login shell, which would run the person's shell setup files. If no `claude` is found or the add fails, the window copies the command and shows it, as before. The menu's "Connect to Claude Code…" keeps its copy alert.

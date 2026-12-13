@@ -70,3 +70,16 @@ import Testing
             ]
     )
 }
+
+@Test func theAppLooksForClaudeOnThePathThenInTheUsualFolders() {
+    let home = URL(fileURLWithPath: "/Users/a")
+    let folders = ClaudeSetup.usualFolders(path: "/usr/bin:/bin", home: home)
+
+    #expect(
+        folders == [
+            "/usr/bin", "/bin", "/Users/a/.local/bin", "/Users/a/.claude/local",
+            "/opt/homebrew/bin", "/usr/local/bin",
+        ]
+    )
+    #expect(ClaudeSetup.usualFolders(path: nil, home: home).first == "/Users/a/.local/bin")
+}

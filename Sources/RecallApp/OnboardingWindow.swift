@@ -44,9 +44,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             return
         }
         let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
+        let setup = ClaudeSetup.forThisApp(dataDirectory: dataDirectory)
         let view = OnboardingView(
             model: model,
-            claudeCommand: ClaudeSetup.forThisApp(dataDirectory: dataDirectory).command,
+            claudeCommand: setup.command,
+            runConnect: { await Task.detached { setup.connectFromApp() }.value },
             onSkip: { [weak self] in self?.finish(startRecording: false) },
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )

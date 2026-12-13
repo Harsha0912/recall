@@ -5,10 +5,12 @@ import SwiftUI
 struct OnboardingView: View {
     let model: OnboardingModel
     let claudeCommand: String
+    let runConnect: @Sendable () async -> Bool
     let onSkip: () -> Void
     let onFinish: () -> Void
 
-    @State private var copiedCommand = false
+    @State private var connected: Bool?
+    @State private var connecting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -72,25 +74,44 @@ struct OnboardingView: View {
                     "Lets Claude Code ask Recall about your recent work. "
                         + "Claude sees only the answers to what it asks."
                 )
-                if copiedCommand {
-                    Text("Copied. Paste it into Terminal and press Return:")
-                        .foregroundStyle(.secondary)
+                if connected == false {
+                    Text(
+                        "Recall could not run Claude Code from here. The command is copied: "
+                            + "paste it into Terminal and press Return:"
+                    )
+                    .foregroundStyle(.secondary)
                     Text(claudeCommand)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
-                    Text("Then ask in a new Claude Code session: \"What have I been working on?\"")
-                        .foregroundStyle(.secondary)
+                }
+                if let connected {
+                    Text(
+                        connected
+                            ? "Connected. Ask in a new Claude Code session: "
+                                + "\"What have I been working on?\""
+                            : "Then ask in a new Claude Code session: "
+                                + "\"What have I been working on?\""
+                    )
+                    .foregroundStyle(.secondary)
                     Text("Choose Allow when Claude asks to use Recall.")
                         .foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button(copiedCommand ? "Copy Again" : "Copy Setup Command") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(claudeCommand, forType: .string)
-                copiedCommand = true
+            Button(connected == true ? "Connected" : "Connect") {
+                connecting = true
+                Task {
+                    let worked = await runConnect()
+                    if !worked {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(claudeCommand, forType: .string)
+                    }
+                    connected = worked
+                    connecting = false
+                }
             }
+            .disabled(connecting || connected == true)
         }
     }
 
