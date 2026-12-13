@@ -155,7 +155,7 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # microphone only (the default)
 ```
 
-Control-Option-Command-C turns call mode on or off, and Control-Option-Command-F opens the search page from any app. The shortcuts need no permission. "Settings" shows how to change them.
+Control-Option-Command-C turns call mode on or off, Control-Option-Command-F opens the search page, and Control-Option-Command-K copies context for Claude, from any app. The shortcuts need no permission. "Settings" shows how to change them.
 
 ## Delete recent history
 
@@ -210,7 +210,7 @@ recall status --tables                                       # bytes per databas
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
 
-`recall context` prints a short note (at most 1.3 KB, under 600 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. When the last 4 hours have none, it names the sessions of the last day with activity instead. Between the sessions and the recent lines it lists up to 3 topics you searched for in the last 3 days, each with how many searches and the last day. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day.
+`recall context` prints a short note (at most 1.3 KB, under 600 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. When the last 4 hours have none, it names the sessions of the last day with activity instead. Between the sessions and the recent lines it lists up to 3 topics you searched for in the last 3 days, each with how many searches and the last day. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day. In the menu bar app, Control-Option-Command-K (or "Copy context for Claude" in the menu) copies that note to the clipboard, and the menu bar icon blinks once.
 
 `recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
 
@@ -359,7 +359,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "audio": {"retentionDays": 30, "multilingual": false},
   "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false, "textRetentionDays": 90},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F"},
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F", "context": "ctrl+opt+cmd+K"},
   "digest": {"enabled": false, "hour": 3, "plainTextFolder": null}
 }
 ```
@@ -374,7 +374,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier (this Mac) and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
 - `digest` turns on the nightly digest and sets the hour it may start, 0 to 23. `plainTextFolder`, a full path or one starting with `~/`, also keeps a plain Markdown copy of each digest there; it is unset by default. Heavy tier only. "Nightly digest" explains it. The app reads this key within a minute, without a restart.
-- `hotKeys` changes the three shortcuts: pause, Call mode, and opening the search page. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
+- `hotKeys` changes the four shortcuts: pause, Call mode, opening the search page, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 

@@ -275,6 +275,36 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(text.utf8.count <= RecallQueries.currentByteLimit)
 }
 
+@Test func aSearchPageOpenedAgainIsNotListedAsANewSearch() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for secondsAgo in [7_200.0, 120.0] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: test.now.addingTimeInterval(-secondsAgo),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "swift actors - Google Search",
+                url: "https://www.google.com/search?q=swift+actors",
+                text: "results",
+                source: .accessibility
+            )
+        )
+    }
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+            + #""params":{"name":"get_current_context","arguments":{}}}"#
+    )
+
+    let text = toolText(reply)
+    #expect(text.contains("Last 30 minutes, newest first"))
+    #expect(!text.contains(#"searched "swift actors""#))
+    #expect(!text.contains("Google Search"))
+}
+
 @Test func theStandupPromptIsListedAndUsesTheDaysRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

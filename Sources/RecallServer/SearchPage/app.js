@@ -37,7 +37,7 @@ async function search() {
     const note = answer.note ? ` ${answer.note}` : "";
     status.textContent = count === 0
       ? `Nothing found for "${parameters.q}". Try fewer words, another mode, or a wider time range.${note}`
-      : `${count} result${count === 1 ? "" : "s"}.${note}`;
+      : `${count} result${count === 1 ? "" : "s"}. Press ↓ to browse.${note}`;
   } catch (error) {
     if (error.name !== "AbortError") showProblem(error);
   }
@@ -174,5 +174,5 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("hashchange", () => {
   if (location.hash.includes("ticket=")) location.reload();
 });
-enableArrowKeys(results);
+enableArrowKeys(results, document.getElementById("query"));
 start();

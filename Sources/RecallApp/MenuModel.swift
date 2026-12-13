@@ -18,6 +18,16 @@ enum MenuModel {
                 )
             )
         )
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Copy context for Claude",
+                    action: .copyContext,
+                    isEnabled: state.isDatabaseOpen,
+                    shortcut: state.contextHotKey
+                )
+            )
+        )
         entries.append(button("Connect to Claude…", .connectClaude))
         if let line = state.claudeLine {
             entries.append(.info(line))

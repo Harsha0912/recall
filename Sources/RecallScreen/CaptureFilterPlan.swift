@@ -147,7 +147,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         ownProcessID: Int32,
         ownBundleID: String?
     ) -> Set<Int32> {
-        var bundles = exclusions.bundleIDs.map { $0.lowercased() }
+        var bundles = exclusions.effectiveBundleIDs.map { $0.lowercased() }
         if let ownBundleID, !ownBundleID.isEmpty {
             bundles.append(ownBundleID.lowercased())
         }
