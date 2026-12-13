@@ -84,7 +84,7 @@ RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 
 The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
-In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive first, and are deleted from the Mac only once the upload is checked. Text, the database and the search index never leave the Mac.
+In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive first, and are deleted from the Mac only once the upload is checked. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
 
 ## Grant permissions
 

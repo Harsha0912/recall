@@ -103,19 +103,31 @@ extension AppDelegate {
         let alert = NSAlert()
         alert.messageText = "Stop keeping old video and audio on Google Drive?"
         alert.informativeText =
-            "Recall signs out of Google. Files already on Drive stay there. "
-            + "From now on, old recordings are deleted from this Mac without a copy."
-        alert.addButton(withTitle: "Turn Off")
+            "Recall signs out of Google. From now on, old recordings are deleted from this "
+            + "Mac without a copy. The copies already on Drive stay there unless you delete "
+            + "them, and deleting them cannot be undone."
+        alert.addButton(withTitle: "Turn Off, Keep Copies")
+        alert.addButton(withTitle: "Turn Off, Delete Copies").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let answer = alert.runModal()
+        guard answer != .alertThirdButtonReturn else { return }
+        let deleteCopies = answer == .alertSecondButtonReturn
         Task {
             var note: String?
             do {
+                if deleteCopies {
+                    let drive = DriveClient(accessToken: { try await session.accessToken() })
+                    for file in try await drive.list() {
+                        try await drive.delete(id: file.id)
+                    }
+                }
                 keepsOldMediaOnGoogleDrive = false
                 try await session.signOut()
-                logger.log("google drive: signed out")
+                logger.log("google drive: signed out, deleted copies \(deleteCopies)")
             } catch {
-                note = "Recall could not sign out of Google: \(error)"
+                let reason = String(describing: error)
+                logger.error("google drive turn off: \(reason, privacy: .public)")
+                note = "Recall could not turn off Google Drive: \(error)"
             }
             await showGoogleDrive(note: note)
         }
