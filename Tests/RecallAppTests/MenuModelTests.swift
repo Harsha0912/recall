@@ -201,7 +201,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = try #require(submenu("Settings", in: MenuModel.entries(for: MenuState())))
     #expect(
         buttons(entries).map(\.action) == [
-            .openAIApps, .requestPermissions, .openAccessibilitySettings, .openDataFolder,
+            .openAIApps, .browserAudioSettings, .requestPermissions, .openAccessibilitySettings,
+            .openDataFolder,
         ]
     )
     let aiApps = try #require(buttons(entries).first { $0.action == .openAIApps })

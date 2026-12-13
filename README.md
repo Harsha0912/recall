@@ -402,7 +402,9 @@ By default Recall tries to exclude private browser windows from captured screen 
 
 **An unreadable window can hide a blocked site. Recall can record its sound.** Pause recording or exclude the entire browser before sensitive playback.
 
-To keep system audio in this case, set both `"recordPrivateWindows": true` and `"recordUnverifiedBrowserAudio": true` in `config.json`. Quit and reopen Recall. Both settings default to false.
+To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. In the Recall menu, choose **Settings → Unverified browser audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
+
+Quit and reopen Recall to apply a change. To stop recording system audio immediately, turn off Call mode.
 
 The second setting affects only system audio. Recall still checks for blocked addresses and excluded apps. Without Accessibility permission, Recall still silences system audio when it cannot read a browser window that may contain a page. Recall also silences system audio if it cannot get the window list.
 

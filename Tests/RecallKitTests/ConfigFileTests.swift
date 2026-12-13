@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 private func folder(withConfig json: String?) throws -> URL {
@@ -149,4 +150,126 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     }
     let text = try String(contentsOf: ConfigFile.url(in: directory), encoding: .utf8)
     #expect(text == "{not json")
+}
+
+@Test func browserAudioRequiresExplicitPrivateWindowsAndAllowsReverting() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let defaults = try ConfigFile.BrowserAudio(dataDirectory: directory)
+    #expect(!defaults.enabled && !defaults.privateWindows)
+    #expect(throws: ConfigFile.BrowserAudio.Failure.requiresPrivateWindows) {
+        try defaults.save(true)
+    }
+    #expect(!ConfigFile.exists(in: directory))
+    let file = ConfigFile.url(in: directory)
+    try Data(#"{"recordUnverifiedBrowserAudio":true,"recordPrivateWindows":false}"#.utf8).write(
+        to: file
+    )
+    let saved = try ConfigFile.BrowserAudio(dataDirectory: directory)
+    #expect(saved.enabled && !saved.privateWindows)
+    try saved.save(false)
+    let exclusions = try ConfigFile.load(dataDirectory: directory).exclusions
+    #expect(!exclusions.recordsUnverifiedBrowserAudio && !exclusions.recordsPrivateWindows)
+}
+
+@Test func browserAudioChangesOnlyTheSavedOptIn() throws {
+    let directory = try folder(
+        withConfig: """
+            {"recordPrivateWindows":true,"excludedHosts":["bank.example"],
+             "excludedBundleIDs":["example.excluded"],"server":{"port":4040},
+             "audio":{"retentionDays":15},"captureIntervalSeconds":2}
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    try control.write(RecordingState(paused: true, callMode: false))
+    let before = try Data(contentsOf: control.fileURL)
+    let initial = try ConfigFile.load(dataDirectory: directory)
+    for value in [true, false] {
+        let saved = try ConfigFile.BrowserAudio(dataDirectory: directory)
+        #expect(saved.enabled != value && saved.privateWindows)
+        try saved.save(value)
+        var expected = initial
+        expected.exclusions.recordsUnverifiedBrowserAudio = value
+        #expect(try ConfigFile.load(dataDirectory: directory) == expected)
+        #expect(try Data(contentsOf: control.fileURL) == before)
+    }
+}
+
+@Test func browserAudioRefusesStaleOrCorruptSettings() throws {
+    let directory = try folder(withConfig: #"{"recordPrivateWindows":true}"#)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = ConfigFile.url(in: directory)
+    let saved = try ConfigFile.BrowserAudio(dataDirectory: directory)
+    try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+    #expect(throws: ConfigFile.BrowserAudio.Failure.changed) { try saved.save(true) }
+    #expect(try ConfigFile.load(dataDirectory: directory).server.isEnabled)
+    for invalid in ["{", #"{"captureIntervalSeconds":0}"#, #"{"recordPrivateWindows":"yes"}"#] {
+        let bytes = Data(invalid.utf8)
+        try bytes.write(to: file)
+        #expect(throws: UserSettingsError.self) {
+            try ConfigFile.BrowserAudio(dataDirectory: directory)
+        }
+        #expect(throws: ConfigFile.BrowserAudio.Failure.changed) { try saved.save(true) }
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+    try FileManager.default.removeItem(at: file)
+    #expect(throws: ConfigFile.BrowserAudio.Failure.changed) { try saved.save(true) }
+    #expect(!ConfigFile.exists(in: directory))
+}
+
+@Test func browserAudioRefusesLinksAndConcurrentWrites() throws {
+    let directory = try folder(withConfig: #"{"recordPrivateWindows":true}"#)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = ConfigFile.url(in: directory)
+    let contents = try Data(contentsOf: file)
+    let saved = try ConfigFile.BrowserAudio(dataDirectory: directory)
+    try ProcessLock.withConfigurationLock(in: directory) {
+        #expect(throws: StorageError.self) { try saved.save(true) }
+        #expect(throws: StorageError.self) {
+            try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+        }
+    }
+    #expect(try Data(contentsOf: file) == contents)
+    let target = directory.appendingPathComponent("original")
+    try FileManager.default.moveItem(at: file, to: target)
+    try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+    #expect(throws: ConfigFile.BrowserAudio.Failure.unsafeFile) { try saved.save(true) }
+    #expect(try Data(contentsOf: target) == contents)
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == target.path)
+}
+
+@Test func browserAudioRejectsRedirectedAndNonregularConfigLocks() throws {
+    let directory = try folder(withConfig: #"{"recordPrivateWindows":true}"#)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let outside = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: outside) }
+    let file = ConfigFile.url(in: directory)
+    let initial = try Data(contentsOf: file)
+    let saved = try ConfigFile.BrowserAudio(dataDirectory: directory)
+    let lock = directory.appendingPathComponent("config.json.lock", isDirectory: false)
+    let target = outside.appendingPathComponent("sentinel")
+    let files = FileManager.default
+
+    func refused() throws {
+        #expect(throws: StorageError.self) { try saved.save(true) }
+        #expect(throws: StorageError.self) {
+            try ConfigFile.setServerEnabled(true, dataDirectory: directory)
+        }
+        #expect(try Data(contentsOf: file) == initial)
+    }
+
+    try files.createSymbolicLink(at: lock, withDestinationURL: target)
+    try refused()
+    #expect(!files.fileExists(atPath: target.path))
+    let sentinel = Data("unchanged".utf8)
+    try sentinel.write(to: target)
+    try refused()
+    try files.removeItem(at: lock)
+    try files.linkItem(at: target, to: lock)
+    try refused()
+    #expect(try Data(contentsOf: target) == sentinel)
+    try files.removeItem(at: lock)
+    try files.createDirectory(at: lock, withIntermediateDirectories: false)
+    try refused()
 }
