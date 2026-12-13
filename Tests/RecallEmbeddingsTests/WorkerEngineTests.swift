@@ -61,6 +61,25 @@ import Testing
     }
 }
 
+@Test func aWorkerThatClosesOutputCannotHoldTheIndexerUntilItsTimeout() async throws {
+    let worker = try FakeWorkerScript(
+        body: """
+            read -r request
+            echo '{"ready":true}'
+            read -r request
+            exec 1>&-
+            read -r request
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine(requestTimeout: .seconds(4))
+    let failure = EmbeddingWorkerError.failed("Worker output closed without an exit status")
+    await #expect(throws: failure) {
+        try await engine.embed(["closed pipe"], as: .document)
+    }
+    #expect(await engine.workerProcessIdentifier == nil)
+}
+
 @Test func aMissingWorkerCannotStart() async throws {
     let engine = WorkerEmbeddingEngine(
         modelID: "missing",

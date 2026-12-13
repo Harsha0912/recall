@@ -59,26 +59,40 @@ public struct RecordingControl: Sendable {
         let timer = DispatchSource.makeTimerSource(
             queue: DispatchQueue(label: "io.github.harsha0912.recall.control")
         )
-        var last = currentOrPaused()
-        var lastStamp = fileStamp()
+        let (initial, poll) = Self.makePoll(read: read, stamp: fileStamp)
         timer.schedule(deadline: .now() + interval, repeating: interval)
         timer.setEventHandler {
-            let stamp = fileStamp()
-            guard stamp != lastStamp else { return }
-            lastStamp = stamp
-            let now = currentOrPaused()
-            if now != last {
-                last = now
-                onChange(now)
+            if let change = poll() {
+                onChange(change)
             }
         }
         timer.resume()
-        return RecordingObservation(timer: timer)
+        return RecordingObservation(timer: timer, initial: initial)
     }
 
-    func fileStamp() -> String {
+    static func makePoll(
+        read: @escaping () throws -> RecordingState,
+        stamp: @escaping () -> String?
+    ) -> (initial: RecordingState, poll: () -> RecordingState?) {
+        let initial = (try? read()) ?? .unreadable
+        var last = initial
+        var lastStamp: String?
+        let poll: () -> RecordingState? = {
+            let currentStamp = stamp()
+            if let currentStamp, currentStamp == lastStamp { return nil }
+            let state = try? read()
+            lastStamp = state == nil ? nil : currentStamp
+            let now = state ?? .unreadable
+            guard now != last else { return nil }
+            last = now
+            return now
+        }
+        return (initial, poll)
+    }
+
+    func fileStamp() -> String? {
         var info = stat()
-        guard stat(fileURL.path, &info) == 0 else { return "missing" }
+        guard stat(fileURL.path, &info) == 0 else { return nil }
         let changed = info.st_mtimespec
         return "\(changed.tv_sec).\(changed.tv_nsec) \(info.st_ino) \(info.st_size)"
     }
@@ -87,8 +101,11 @@ public struct RecordingControl: Sendable {
 public final class RecordingObservation: Sendable {
     private let timer: any DispatchSourceTimer
 
-    init(timer: any DispatchSourceTimer) {
+    let initial: RecordingState
+
+    init(timer: any DispatchSourceTimer, initial: RecordingState) {
         self.timer = timer
+        self.initial = initial
     }
 
     public func cancel() {

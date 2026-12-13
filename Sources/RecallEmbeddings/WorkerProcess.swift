@@ -5,6 +5,7 @@ final class WorkerProcess: @unchecked Sendable {
     private let input = Pipe()
     private let output = Pipe()
     private let queue = DispatchQueue(label: "recall.embedding-worker")
+    private let exited = DispatchSemaphore(value: 0)
     private let timeoutLock = NSLock()
     private var buffer = Data()
     private var timedOut = false
@@ -17,6 +18,7 @@ final class WorkerProcess: @unchecked Sendable {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        process.terminationHandler = { [exited] _ in exited.signal() }
         try process.run()
     }
 
@@ -87,9 +89,12 @@ final class WorkerProcess: @unchecked Sendable {
     }
 
     private func stoppedError(timeout: Duration) -> EmbeddingWorkerError {
-        process.waitUntilExit()
+        let hasStatus = exited.wait(timeout: .now() + 1) == .success
         if timeoutLock.withLock({ timedOut }) {
             return .timedOut(seconds: Int(timeout.timeInterval))
+        }
+        guard hasStatus else {
+            return .failed("Worker output closed without an exit status")
         }
         let status = process.terminationStatus
         return process.terminationReason == .uncaughtSignal

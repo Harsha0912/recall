@@ -1,7 +1,8 @@
 import Foundation
 import RecallCore
-import RecallKit
 import Testing
+
+@testable import RecallKit
 
 private func tempFolder() -> URL {
     FileManager.default.temporaryDirectory
@@ -82,6 +83,76 @@ private final class Seen: @unchecked Sendable {
             RecordingState(paused: true), RecordingState(), RecordingState(paused: true),
         ]
     )
+}
+
+@Test func aResumeDuringObserverSetupDoesNotHideTheNextPause() throws {
+    let control = RecordingControl(dataDirectory: tempFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let paused = RecordingState(paused: true)
+    try control.write(paused)
+    var initial = true
+    let (snapshot, poll) = RecordingControl.makePoll(
+        read: {
+            let state = try control.read()
+            if initial {
+                initial = false
+                try control.write(RecordingState())
+            }
+            return state
+        },
+        stamp: control.fileStamp
+    )
+
+    #expect(snapshot == paused)
+    #expect(try !control.read().paused)
+    #expect(poll() == RecordingState())
+    try control.write(paused)
+    #expect(poll() == paused)
+    try control.write(paused)
+    #expect(poll() == nil)
+}
+
+@Test func anObserverKeepsTheSameStartingPauseAsItsPoll() throws {
+    let control = RecordingControl(dataDirectory: tempFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    try control.write(RecordingState(paused: true))
+    let observation = control.observe { _ in }
+    defer { observation.cancel() }
+    try control.write(RecordingState())
+    #expect(observation.initial.paused)
+    #expect(try !control.read().paused)
+}
+
+@Test func unavailableControlMetadataDoesNotHideChanges() {
+    var state = RecordingState()
+    let (_, poll) = RecordingControl.makePoll(read: { state }, stamp: { nil })
+    #expect(poll() == nil)
+    state.paused = true
+    #expect(poll() == state)
+    state.paused = false
+    #expect(poll() == state)
+}
+
+@Test func anUnchangedControlFileSkipsReadsOnlyAfterSuccess() throws {
+    let control = RecordingControl(dataDirectory: tempFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    try control.write(RecordingState())
+    var unavailable = false
+    let (_, poll) = RecordingControl.makePoll(
+        read: {
+            if unavailable { throw CocoaError(.fileReadUnknown) }
+            return try control.read()
+        },
+        stamp: control.fileStamp
+    )
+
+    #expect(poll() == nil)
+    unavailable = true
+    #expect(poll() == nil)
+    try control.write(RecordingState(callMode: true))
+    #expect(poll() == .unreadable)
+    unavailable = false
+    #expect(poll() == RecordingState(callMode: true))
 }
 
 @Test func switchesSayWhatEachRecorderShouldDo() {

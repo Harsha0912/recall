@@ -86,10 +86,11 @@ public actor LiveSources {
 
     private func startNow(control: RecordingControl) async {
         observation?.cancel()
-        observation = control.observe { [weak self] _ in
+        let watcher = control.observe { [weak self] _ in
             Task { await self?.follow(control) }
         }
-        let state = control.currentOrPaused()
+        observation = watcher
+        let state = watcher.initial
         handledDiscardRequest = state.discardBuffersRequestedAt
         startedControl = control
         for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
