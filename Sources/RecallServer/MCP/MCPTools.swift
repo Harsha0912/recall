@@ -34,7 +34,8 @@ struct MCPTools: Sendable {
         do {
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
-            case "search": return try Self.result(await queries.search(parameters))
+            case "search":
+                return try Self.result(await queries.search(parameters, answerLines: true))
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
@@ -96,7 +97,9 @@ struct MCPTools: Sendable {
     static let definitions: [JSONValue] = [
         tool(
             "search",
-            "Find moments of screen text and speech by words and by meaning. Best matches first.",
+            "Find moments of screen text and speech by words and by meaning. "
+                + "Best matches first. A screen match shows the line that best matches "
+                + "the words, with the lines around it.",
             properties: [
                 "q": text("What to look for, in words or as a question."),
                 "mode": choice(

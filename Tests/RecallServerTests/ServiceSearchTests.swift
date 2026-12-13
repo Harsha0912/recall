@@ -80,3 +80,25 @@ private func seededDatabase() throws -> RecallDatabase {
     let expected = #"{"mode":"hybrid","note":"No model.","results":[]}"#
     #expect(String(decoding: json, as: UTF8.self) == expected)
 }
+
+@Test func answerLinesReplaceScreenSnippetsOnlyWhenAsked() async throws {
+    let database = try seededDatabase()
+    try database.moments.insert(
+        Moment(
+            timestamp: Date(timeIntervalSince1970: 1_800_000_100),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Hotels",
+            text: "Menu\nHotel Arts in Porto\nEUR 212 a night\nFooter",
+            source: .accessibility
+        )
+    )
+    let search = ServiceSearch(database: database, engine: nil)
+    var request = SearchRequest(query: "Porto hotel", mode: .keyword, kind: .screen)
+    let plain = try await search.search(request)
+    request.answerLines = true
+    let lines = try await search.search(request)
+
+    #expect(plain.results.first?.snippet.contains("**") == true)
+    #expect(lines.results.map(\.snippet) == ["Menu / Hotel Arts in Porto / EUR 212 a night"])
+}
