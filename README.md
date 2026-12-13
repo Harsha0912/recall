@@ -28,7 +28,7 @@ What Recall never records:
 
 Before saving text, Recall masks card numbers, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
-Nothing is sent anywhere. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
+Nothing is sent anywhere unless you connect Claude Code or Claude Desktop, which then send Recall's answers to Claude. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
 
 ## Install
 
@@ -81,7 +81,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Copy Setup Command" in the Connect to Claude row copies the `claude mcp add` command and shows it in the window, ready to paste into Terminal. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Copy Setup Command" in the Connect to Claude Code row copies the `claude mcp add` command and shows it in the window, ready to paste into Terminal. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers Open search. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -127,7 +127,7 @@ recall quit                    # Quit Recall
 The menu has:
 
 - Open search… (Control-Option-Command-F from any app), which opens the search page in your browser. It turns the local server on first if it is off (see "Server and MCP"), and is greyed out while the database is not open.
-- Connect to Claude…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
+- Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code or Claude Desktop") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
 - Pause for, a submenu with 15 minutes and 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
@@ -465,7 +465,7 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
 }
 ```
 
-To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under Connect to Claude… in the menu. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
+To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under Connect to Claude Code… in the menu. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
 
 With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 

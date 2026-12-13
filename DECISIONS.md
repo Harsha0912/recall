@@ -2397,3 +2397,7 @@ A smaller budget made one old edge reachable: the timeline's `nextUntil` is roun
 ## 2026-12-13: The local server's off line names the menu item
 
 When the server was off, the menu showed "Local server: off. Turn it on in the Recall menu", which pointed at the menu it was already in without naming the item. The same line also shows in `recall status`. It now says "off. Choose Local server (search page) in the Recall menu, or run `recall server on`", so it names the exact item and works in both places.
+
+## 2026-12-13: Say Claude Code wherever Recall sets up Claude, and suggest a first question
+
+The menu said "Connect to Claude…" and the welcome window said "Connect to Claude", but the command both give is `claude mcp add`, which only Claude Code runs. The menu item, its alert, the welcome row and the `recall status --claude` hint now all say Claude Code. Claude Desktop still works through its own config file, as the README explains; the app does not set it up. After the command is copied, the welcome row suggests a first question, "What have I been working on?", so a person can check right away that the connection works. The privacy box said "Nothing is sent anywhere" just under the Claude row; it now says "Nothing is sent anywhere unless you connect Claude", because once connected, Claude Code or Claude Desktop sends Recall's answers to Claude. The README's privacy line says the same.
