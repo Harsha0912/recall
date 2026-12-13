@@ -1,61 +1,16 @@
 import Foundation
+import RecallKit
 
 public protocol SearchProviding: Sendable {
     var supportedModes: [SearchMode] { get }
 
     var meaningNote: String? { get }
 
-    func search(_ request: SearchRequest) async throws -> SearchResponse
+    func search(_ request: SearchRequest) async throws -> SearchReply
 }
 
 extension SearchProviding {
     public var meaningNote: String? { nil }
-}
-
-public enum SearchMode: String, CaseIterable, Codable, Sendable {
-    case hybrid
-    case keyword
-    case meaning
-}
-
-public enum SearchKind: String, CaseIterable, Codable, Sendable {
-    case screen
-    case audio
-    case all
-}
-
-public struct SearchRequest: Equatable, Sendable {
-    public var query: String
-    public var mode: SearchMode
-    public var kind: SearchKind
-    public var app: String?
-    public var speaker: String?
-    public var since: Date?
-    public var until: Date?
-    public var limit: Int
-    public var titleOrURLContains: String?
-
-    public init(
-        query: String,
-        mode: SearchMode = .keyword,
-        kind: SearchKind = .all,
-        app: String? = nil,
-        speaker: String? = nil,
-        since: Date? = nil,
-        until: Date? = nil,
-        limit: Int = 20,
-        titleOrURLContains: String? = nil
-    ) {
-        self.query = query
-        self.mode = mode
-        self.kind = kind
-        self.app = app
-        self.speaker = speaker
-        self.since = since
-        self.until = until
-        self.limit = limit
-        self.titleOrURLContains = titleOrURLContains
-    }
 }
 
 public struct SearchResult: Codable, Equatable, Sendable {

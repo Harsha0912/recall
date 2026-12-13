@@ -28,7 +28,7 @@ public struct RecallQueries: Sendable {
 
     static let defaultSpan: TimeInterval = 3_600
 
-    public func search(_ parameters: QueryParameters) async throws -> SearchResponse {
+    public func search(_ parameters: QueryParameters) async throws -> SearchReply {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
         )
