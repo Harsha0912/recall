@@ -217,12 +217,18 @@ def hash_line_spans(t, allow_inline=True):
                 continue
             block_indent = None
         quote = None
+        skip = False
         for k, ch in enumerate(body):
+            if skip:
+                skip = False
+                continue
             if quote:
-                if ch == quote:
+                if ch == quote == "'" and body[k + 1 : k + 2] == "'":
+                    skip = True
+                elif ch == quote:
                     quote = None
                 continue
-            if ch in "'\"" and allow_inline and (k == 0 or body[k - 1] in " \t[{,"):
+            if ch in "'\"" and allow_inline and (k == 0 or body[k - 1] in " \t[{,=("):
                 quote = ch
                 continue
             if ch == "#" and (k == 0 or (allow_inline and body[k - 1] in " \t")):
@@ -462,6 +468,7 @@ MUST_FAIL = [
     ("a.yml", "on:\n  push: [main] # trailing\n"),
     ("a.yml", "steps:\n  - run: |\n      echo hi\n      # inside a run block\n"),
     ("a.yml", "name: Don't build # note\n"),
+    ("a.yml", "name: 'Don''t' # note\n"),
     ("a.sh", "x=$(( 1 << n ))\n# note\nn\n"),
     ("a.js", "const a = 1; // note\n"),
     ("a.js", "/* note */ const a = 1;\n"),
@@ -492,6 +499,8 @@ MUST_PASS = [
     ("a.yml", "steps:\n  - run: |\n      echo \"$#\"\n"),
     ("a.yml", "body:\n  - type: markdown\n    value: |\n      # Heading\n"),
     ("a.yml", "x: [a, 'b # c']\ny: it's\n"),
+    ("a.yml", "name: 'Don''t # x'\nrun-name: ${{ format('a # {0}', x) }}\n"),
+    ("a.toml", "name=\"a # b\"\nother='a # b'\n"),
     ("a.js", 'const u = "http://x//y"; const t = `${a}//${b}`; const r = /\\/\\//g;\n'),
     ("a.css", 'a { color: #fff; background: url("http://x/y"); }\n'),
     ("a.html", '<a href="http://x/#top">x</a>\n'),
