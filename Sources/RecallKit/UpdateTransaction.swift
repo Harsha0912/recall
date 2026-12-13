@@ -128,6 +128,7 @@ struct UpdateTransaction: Sendable, Codable {
     let originalLaunch: UUID
     private(set) var step: Step = .stop
     private(set) var lastObservation: Date
+    private(set) var deferredForCallAt: Date?
     private var lastCapture: Date?
     private(set) var activeLaunch: UUID?
     private var launchRequestedAt: Date?
@@ -156,7 +157,13 @@ struct UpdateTransaction: Sendable, Codable {
     }
 
     mutating func requireStopConfirmation() {
+        deferredForCallAt = nil
         step = .awaitingConfirmation
+    }
+
+    mutating func deferForCall(at time: Date) {
+        lastObservation = time
+        deferredForCallAt = time
     }
 
     mutating func confirmStop(at time: Date) {
