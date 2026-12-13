@@ -24,12 +24,11 @@ private func commands(_ group: [String: Any]) -> [String] {
 
 @Test func addingTheHookKeepsOtherSettingsAndReplacesAnOldRecallHook() throws {
     let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+    let lint: [String: Any] = ["type": "command", "command": "lint"]
     let settings: [String: Any] = [
         "model": "opus",
         "hooks": [
-            "PreToolUse": [
-                ["matcher": "Bash", "hooks": [["type": "command", "command": "lint"]]],
-            ],
+            "PreToolUse": [["matcher": "Bash", "hooks": [lint]]],
             "SessionStart": [
                 ["hooks": [["type": "command", "command": "/old/recall hook session-start"]]],
                 [
