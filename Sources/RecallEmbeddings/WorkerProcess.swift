@@ -5,6 +5,7 @@ final class WorkerProcess: @unchecked Sendable {
     private let input = Pipe()
     private let output = Pipe()
     private let queue = DispatchQueue(label: "recall.embedding-worker")
+    private let alarms = DispatchQueue(label: "recall.embedding-worker-alarm")
     private let timeoutLock = NSLock()
     private var buffer = Data()
     private var timedOut = false
@@ -45,11 +46,14 @@ final class WorkerProcess: @unchecked Sendable {
 
     private func blockingExchange(_ line: String, timeout: Duration) throws -> String {
         let alarm = DispatchWorkItem { [weak self] in self?.killForTimeout() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout.timeInterval, execute: alarm)
+        alarms.asyncAfter(deadline: .now() + timeout.timeInterval, execute: alarm)
         defer { alarm.cancel() }
         do {
             try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
         } catch {
+            if process.isRunning {
+                killForTimeout()
+            }
             throw stoppedError(timeout: timeout)
         }
         while true {
