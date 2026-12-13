@@ -381,6 +381,16 @@ private final class FakeClock {
     #expect([window, heading, text, field].map(\.roleReads) == [1, 1, 1, 1])
 }
 
+@Test func readsEachRoleAndItsChildrenInOneCallIntoTheApp() {
+    let heading = FakeNode(role: "AXHeading", title: "Inbox")
+    let text = FakeNode.text("Lunch on Friday?")
+    let window = FakeNode.group([heading, text])
+
+    #expect(TextWalker(limits: roomyLimits).collectText(from: window) == "Inbox\nLunch on Friday?")
+    #expect([window, heading, text].map(\.nodeReads) == [1, 1, 1])
+    #expect([window, heading, text].map(\.childrenReads) == [0, 0, 0])
+}
+
 @Test func aDepthCutMarksTheWalkStoppedEarly() {
     var limits = roomyLimits
     limits.maxDepth = 2

@@ -29,6 +29,32 @@ struct AXElementNode: AccessibilityNode {
         return Self.judgeRole(reads[0]) { reads[1] }
     }
 
+    func readNode() -> (role: String?, isSecure: Bool, children: [Self]?) {
+        var values: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(
+            element,
+            [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute] as CFArray,
+            AXCopyMultipleAttributeOptions(),
+            &values
+        )
+        guard result == .success, let items = values as? [AnyObject], items.count == 3 else {
+            let (role, isSecure) = Self.judgeRole(readString(kAXRoleAttribute)) {
+                readString(kAXSubroleAttribute)
+            }
+            return (role, isSecure, isSecure ? nil : childrenRead)
+        }
+        let reads = items.prefix(2).map(Self.attributeRead)
+        let (role, isSecure) = Self.judgeRole(reads[0]) { reads[1] }
+        return (role, isSecure, Self.children(from: items[2]))
+    }
+
+    static func children(from item: AnyObject) -> [AXElementNode]? {
+        if let elements = item as? [AXUIElement] {
+            return elements.map(bounded)
+        }
+        return attributeRead(item) == .failed ? nil : []
+    }
+
     static func judgeRole(
         _ role: AttributeRead,
         subrole: () -> AttributeRead

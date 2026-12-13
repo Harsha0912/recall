@@ -14,6 +14,7 @@ public protocol AccessibilityNode {
     func readInterfaceField() -> (label: String?, value: String?)
     func readWebArea() -> (url: AttributeRead, children: [Self]?)
     func readRole() -> (role: String?, isSecure: Bool)
+    func readNode() -> (role: String?, isSecure: Bool, children: [Self]?)
 }
 
 extension AccessibilityNode {
@@ -31,5 +32,10 @@ extension AccessibilityNode {
             role == AccessibilityRole.secureTextField
             || subrole == AccessibilityRole.secureTextField
         return (role, isSecure)
+    }
+
+    public func readNode() -> (role: String?, isSecure: Bool, children: [Self]?) {
+        let (role, isSecure) = readRole()
+        return (role, isSecure, isSecure ? nil : childrenRead)
     }
 }

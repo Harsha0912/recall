@@ -94,7 +94,7 @@ public struct TextWalker {
         }
         state.nodeCount += 1
 
-        let (role, isSecure) = node.readRole()
+        let (role, isSecure, childrenRead) = node.readNode()
         if isSecure {
             state.events?.insert(.protectedOrFailedRole)
             state.uncertain = true
@@ -140,7 +140,7 @@ public struct TextWalker {
             add(text, to: &state)
         }
         guard let address = state.address else {
-            for child in node.children {
+            for child in childrenRead ?? [] {
                 visit(child, depth: depth + 1, state: &state)
             }
             return
@@ -175,7 +175,7 @@ public struct TextWalker {
             }
             children = area.children
         } else {
-            children = node.childrenRead
+            children = childrenRead
         }
         guard let children else {
             state.events?.insert(.childrenFailed)

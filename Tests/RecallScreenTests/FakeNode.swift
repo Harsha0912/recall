@@ -16,6 +16,8 @@ final class FakeNode: AccessibilityNode {
     let documentFails: Bool
     private(set) var valueWasRead = false
     private(set) var roleReads = 0
+    private(set) var nodeReads = 0
+    private(set) var childrenReads = 0
 
     init(
         role: String?,
@@ -57,8 +59,21 @@ final class FakeNode: AccessibilityNode {
         return storedValue
     }
 
-    var children: [FakeNode] { childrenFail ? [] : storedChildren }
-    var childrenRead: [FakeNode]? { childrenFail ? nil : storedChildren }
+    var children: [FakeNode] {
+        childrenReads += 1
+        return childrenFail ? [] : storedChildren
+    }
+
+    var childrenRead: [FakeNode]? {
+        childrenReads += 1
+        return childrenFail ? nil : storedChildren
+    }
+
+    func readNode() -> (role: String?, isSecure: Bool, children: [FakeNode]?) {
+        nodeReads += 1
+        let (role, isSecure) = readRole()
+        return (role, isSecure, childrenFail ? nil : storedChildren)
+    }
 
     var urlRead: AttributeRead { urlFails ? .failed : AttributeRead(url) }
     var documentRead: AttributeRead { documentFails ? .failed : AttributeRead(document) }
