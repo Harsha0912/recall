@@ -1,10 +1,12 @@
 import Foundation
+import os
 
 public struct MCPServer: Sendable {
     static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     let tools: MCPTools
     let activity: MCPActivity?
+    private let pendingClient = OSAllocatedUnfairLock(initialState: Optional<String>.none)
 
     public init(queries: RecallQueries, activity: MCPActivity? = nil) {
         tools = MCPTools(queries: queries, dataFolder: "")
@@ -25,10 +27,31 @@ public struct MCPServer: Sendable {
             return encode(.failure(id: id, code: -32_600, message: "Not a JSON-RPC request."))
         }
         guard let id = fields["id"] else {
+            if method == "notifications/initialized", fields["jsonrpc"] == .string("2.0"),
+                fields["params"] == nil || fields["params"]?.objectValue != nil
+            {
+                let client = pendingClient.withLock { name in
+                    defer { name = nil }
+                    return name
+                }
+                if let client { activity?.initialized(client: client) }
+            }
             return nil
         }
         let params = fields["params"]?.objectValue ?? [:]
-        return encode(await reply(to: method, id: id, params: params))
+        let response = encode(await reply(to: method, id: id, params: params))
+        if method == "initialize" {
+            let client = params["clientInfo"]?.objectValue?["name"]?.stringValue
+            activity?.connected(client: client)
+            pendingClient.withLock { name in
+                switch id {
+                case .integer, .string:
+                    name = response != nil && fields["jsonrpc"] == .string("2.0") ? client : nil
+                default: name = nil
+                }
+            }
+        }
+        return response
     }
 
     private func reply(to method: String, id: JSONValue, params: [String: JSONValue]) async
@@ -36,7 +59,6 @@ public struct MCPServer: Sendable {
     {
         switch method {
         case "initialize":
-            activity?.connected(client: params["clientInfo"]?.objectValue?["name"]?.stringValue)
             return .success(id: id, result: initializeResult(params))
         case "ping":
             return .success(id: id, result: .object([:]))

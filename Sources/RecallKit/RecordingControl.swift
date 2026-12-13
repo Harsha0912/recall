@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import os
 
 public struct RecordingControl: Sendable {
     public static let fileName = "control.json"
@@ -15,11 +16,10 @@ public struct RecordingControl: Sendable {
     }
 
     public func read() throws -> RecordingState {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            return RecordingState()
-        }
         do {
             return try JSONDecoder().decode(RecordingState.self, from: Data(contentsOf: fileURL))
+        } catch CocoaError.fileReadNoSuchFile where controlIsMissing() {
+            return RecordingState()
         } catch {
             throw RecordingControlError(path: fileURL.path, reason: "\(error)")
         }
@@ -60,7 +60,8 @@ public struct RecordingControl: Sendable {
             queue: DispatchQueue(label: "io.github.harsha0912.recall.control")
         )
         var lastStamp = fileStamp()
-        var last = currentOrPaused()
+        let observation = RecordingObservation(timer: timer, initial: try? read())
+        let latest = observation.latest
         timer.schedule(
             deadline: .now() + interval,
             repeating: interval,
@@ -68,31 +69,68 @@ public struct RecordingControl: Sendable {
         )
         timer.setEventHandler {
             let stamp = fileStamp()
-            guard stamp != lastStamp else { return }
+            let previous = latest.withLock { value in
+                defer { value.retry = false }
+                return value
+            }
+            guard stamp == nil || stamp != lastStamp || previous.state == nil || previous.retry
+            else { return }
             lastStamp = stamp
-            let now = currentOrPaused()
-            if now != last {
-                last = now
-                onChange(now)
+            let now = try? read()
+            latest.withLock { $0.state = now }
+            if now != previous.state || previous.retry {
+                onChange(now ?? .unreadable)
             }
         }
         timer.resume()
-        return RecordingObservation(timer: timer)
+        return observation
     }
 
-    func fileStamp() -> String {
+    private func controlIsMissing() -> Bool {
         var info = stat()
-        guard stat(fileURL.path, &info) == 0 else { return "missing" }
-        let changed = info.st_mtimespec
-        return "\(changed.tv_sec).\(changed.tv_nsec) \(info.st_ino) \(info.st_size)"
+        guard lstat(fileURL.path, &info) != 0, errno == ENOENT else { return false }
+        var directory = dataDirectory
+        while stat(directory.path, &info) != 0 {
+            guard errno == ENOENT, lstat(directory.path, &info) != 0, errno == ENOENT else {
+                return false
+            }
+            let parent = directory.deletingLastPathComponent()
+            guard parent.path != directory.path else { return false }
+            directory = parent
+        }
+        return true
+    }
+
+    func fileStamp() -> String? {
+        var info = stat()
+        guard stat(fileURL.path, &info) == 0 else {
+            return errno == ENOENT && controlIsMissing() ? "missing" : nil
+        }
+        let modified = info.st_mtimespec
+        let changed = info.st_ctimespec
+        return "\(modified.tv_sec).\(modified.tv_nsec) \(changed.tv_sec).\(changed.tv_nsec) "
+            + "\(info.st_ino) \(info.st_size)"
     }
 }
 
 public final class RecordingObservation: Sendable {
     private let timer: any DispatchSourceTimer
 
-    init(timer: any DispatchSourceTimer) {
+    let initial: RecordingState
+    fileprivate let latest: OSAllocatedUnfairLock<(state: RecordingState?, retry: Bool)>
+
+    init(timer: any DispatchSourceTimer, initial: RecordingState?) {
         self.timer = timer
+        self.initial = initial ?? .unreadable
+        latest = OSAllocatedUnfairLock(initialState: (state: initial, retry: false))
+    }
+
+    func recheckIfDifferent(from state: RecordingState) {
+        latest.withLock { value in
+            if state != (value.state ?? .unreadable) {
+                value.retry = true
+            }
+        }
     }
 
     public func cancel() {

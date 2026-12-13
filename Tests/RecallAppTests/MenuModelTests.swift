@@ -200,9 +200,12 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = try #require(submenu("Settings", in: MenuModel.entries(for: MenuState())))
     #expect(
         buttons(entries).map(\.action) == [
-            .requestPermissions, .openAccessibilitySettings, .openDataFolder,
+            .openAIApps, .requestPermissions, .openAccessibilitySettings, .openDataFolder,
         ]
     )
+    let aiApps = try #require(buttons(entries).first { $0.action == .openAIApps })
+    #expect(aiApps.title == "AI Apps…")
+    #expect(aiApps.isEnabled)
     let login = try #require(entries.firstIndex(of: .loginItem))
     guard case .button(let next) = entries[login + 1] else {
         Issue.record("expected a button after Start at login")

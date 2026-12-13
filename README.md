@@ -379,6 +379,14 @@ What the tier changes:
 | Second, offline speaker label pass | off | on |
 | Meaning search model | potion-base-8M | bge-small-en-v1.5 |
 
+### Connect an AI app
+
+Open **Settings** > **AI Apps** in the Recall menu. Choose **Check** next to Claude Desktop or Codex. Checking Codex runs its CLI. Choose **Connect**, then review the access before you confirm. The app can send search results, including screen text and transcripts, to its model provider. Codex uses the Codex CLI and applies the connection across projects.
+
+**Configured** means Recall saved the local MCP entry. Quit and reopen Claude Desktop or start a new Codex CLI session. Approve Recall if prompted, then click **Check** within five minutes. **Connected** means Recall verified a recent session from that app at the last check. After five minutes a new check can show **Configured** even while the session still has access.
+
+To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access. Manage manual entries in the client.
+
 ### Record private windows
 
 By default Recall tries to exclude private browser windows from captured screen text, video and system sound. Private-window detection can miss a window. A microphone can hear your speakers independently. The following changes apply when you set `"recordPrivateWindows": true` in `config.json`.

@@ -3,18 +3,36 @@ import RecallKit
 
 public final class MCPActivity: @unchecked Sendable {
     private let dataDirectory: URL
+    private let registration: UUID?
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var status: ClaudeStatus?
 
-    public init(dataDirectory: URL, now: @escaping @Sendable () -> Date = { Date() }) {
+    public init(
+        dataDirectory: URL,
+        registration: UUID? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.dataDirectory = dataDirectory
+        self.registration = registration
         self.now = now
     }
 
     func connected(client: String?) {
         let name = ClaudeStatus.clientName(client)
-        save { $0 = ClaudeStatus(client: name, connectedAt: now(), receipt: savedReceipt()) }
+        let date = now()
+        save { $0 = ClaudeStatus(client: name, connectedAt: date, receipt: savedReceipt()) }
+    }
+
+    func initialized(client: String) {
+        if let registration {
+            try? AIApp.recordInitialization(
+                registration: registration,
+                client: client,
+                in: dataDirectory,
+                at: now()
+            )
+        }
     }
 
     func calledTool(_ tool: String, bytes: Int) {
