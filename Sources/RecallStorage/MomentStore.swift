@@ -45,7 +45,8 @@ public final class MomentStore: @unchecked Sendable {
         try database.inWriteScope {
             guard let old = try storedRow(id: moment.id) else { return }
             let textChanged = old.moment.text != moment.text
-            let reindex = textChanged || old.moment.windowTitle != moment.windowTitle
+            let reindex =
+                textChanged || old.moment.windowTitle != moment.windowTitle
                 || old.moment.url != moment.url
             if reindex {
                 try index(rowID: old.rowID, moment: old.moment, command: "delete")
