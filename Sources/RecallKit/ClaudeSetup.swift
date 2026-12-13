@@ -18,8 +18,13 @@ public struct ClaudeSetup: Equatable, Sendable {
         return arguments + ["--", recall.path, "mcp"]
     }
 
+    public static let removeArguments = ["mcp", "remove", "--scope", "user", "recall"]
+
     public var command: String {
-        var parts = ["claude mcp add --scope user recall"]
+        var parts = [
+            "claude mcp remove --scope user recall 2>/dev/null;",
+            "claude mcp add --scope user recall",
+        ]
         if let folder = customFolder {
             parts.append("-e \(Self.quoted("RECALL_DATA_DIR=" + folder))")
         }

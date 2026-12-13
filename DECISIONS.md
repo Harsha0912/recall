@@ -2421,3 +2421,7 @@ Every window survey asked `BrowserDetection` for each running app's kind, and ea
 ## 2026-12-13: A timeline or transcript page is capped by its JSON size
 
 The 4,000-character page cap counted only each entry's text. On the Mac, a three-day `get_transcript` of 154 short entries was 24,151 bytes, about 12,900 tokens, because times, kinds, speakers and streams add about 130 bytes an entry. The cap now counts each entry as `ServerJSON` writes it, up to 6,000 bytes a page, about 2,600 tokens. A page still holds at least one entry and never ends inside a second. Writing each entry as one compact line would cut the size further, but it changes what every client reads, so it is left for its own change.
+
+## 2026-12-13: The Claude Code setup command replaces an older entry
+
+The onboarding re-walk found that `claude mcp add` stops with "already exists" when a `recall` entry is there, and keeps the old entry's path, which after a reinstall can point at a build that is gone. The copied command now starts with `claude mcp remove --scope user recall 2>/dev/null;`, and `recall connect` runs the same remove, ignoring its result, before it adds. The entry is always Recall's own, so replacing it loses nothing.

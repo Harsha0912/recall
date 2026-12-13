@@ -229,7 +229,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         setup.command
-            == "claude mcp add --scope user recall -- "
+            == "claude mcp remove --scope user recall 2>/dev/null; "
+            + "claude mcp add --scope user recall -- "
             + "'/Users/a b/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
 }
@@ -241,7 +242,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         setup.command
-            == "claude mcp add --scope user recall "
+            == "claude mcp remove --scope user recall 2>/dev/null; "
+            + "claude mcp add --scope user recall "
             + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
             + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
