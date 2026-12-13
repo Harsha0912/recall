@@ -453,6 +453,29 @@ The tool caches five short clips and a meeting passage under `data/voice-fixture
 
 Run the offline tests with `python3 -m unittest test_voice_fixtures`. They use a mock client and require no API key or SDK.
 
+## Replay the microphone gate offline
+
+From the repository root, run `swift test --filter micGateBoundariesWithSyntheticNoise` for deterministic silence, quiet, spike, steady energy, sudden onset and four versus five speech frames. The same steady noise can trigger the gate after silence while staying below the adaptive threshold when present from startup.
+
+For the optional speech sweep, use the existing synthetic cache described above. The generator without `--generate` prints its directory relative to `bench`. Generating missing audio separately requires service access and may incur charges. Keep generated speech out of version control.
+
+Set `VOICES` to the cache directory and `RUN` to a private, writable directory outside the checkout. Use canonical paths without symlinks. The replay accepts only the generator's mono 16 kHz PCM16 WAV layout, from 0.5 to 20 seconds per clip.
+
+~~~sh
+(
+    set -eu
+    umask 077
+    clips=$(mktemp -d "${RUN:?}/mic.XXXXXXXX")
+    trap 'rm -f "$clips/control.wav" "$clips/included.wav" "$clips/allowed.wav"; rmdir "$clips"' EXIT
+    for name in control included allowed; do
+        cp "${VOICES:?}/$name.wav" "$clips/$name.wav"
+    done
+    RECALL_MIC_FIXTURE_DIR="$clips" swift test --filter micThresholdFixtureReplay
+)
+~~~
+
+Indices 0, 1 and 2 correspond to control, included and allowed. For repeat comparisons, privately compare SHA-256 checksums of the same three cached files in that order. Silence and all full-level clips must pass before interpreting attenuation. Preserved duration measures the portion of each input clip retained with identical sample values, including pauses and excluding added padding. The test measures chunking only, without playback, microphone access or transcription.
+
 ## Compare music and speech offline
 
 Use Python 3.11 or later with NumPy and SciPy from the locked bench environment. Set `VOICES` to an existing synthetic fixture directory with `control.wav`, `included.wav`, and `meeting.wav` from `voice_fixtures.py`. Set `RUN` to a new private directory outside the checkout. Use a prebuilt FluidAudio 0.18.3 CLI and a complete local v2 model directory. Run from the repository root. Keep network access disabled. These commands never start Recall, record, play sound, or call the speech generation service.
