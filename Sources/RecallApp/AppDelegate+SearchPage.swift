@@ -10,6 +10,16 @@ extension AppDelegate {
 
     func openSearchPage() {
         guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else { return }
+        searchPanel.restoreLookup = { [weak self] file, context in
+            guard let self, self.canAccess(context),
+                self.driveSync.canRestore(file, context: context)
+            else { return nil }
+            return { [weak self] in
+                guard let self, self.canAccess(context) else { throw CancellationError() }
+                try await self.driveSync.restore(file, context: context)
+                guard self.canAccess(context) else { throw CancellationError() }
+            }
+        }
         searchPanel.show(search: panelSearch, state: controller.state) { [weak self] context in
             self?.canAccess(context) == true
         }

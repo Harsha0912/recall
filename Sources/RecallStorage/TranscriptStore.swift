@@ -72,6 +72,27 @@ public final class TranscriptStore: @unchecked Sendable {
         }
     }
 
+    package func expireKeepingAudioHistory(before cutoff: Date) throws -> Int {
+        try database.locked {
+            let unlinked = try database.prepare(
+                "DELETE FROM transcript_segments WHERE started_at < ? AND audio_segment_id IS NULL"
+            )
+            try unlinked.bind(cutoff, at: 1)
+            _ = try unlinked.step()
+            let deleted = database.changes
+            let linked = try database.prepare(
+                """
+                UPDATE transcript_segments SET text = '', speaker = NULL
+                WHERE started_at < ? AND audio_segment_id IS NOT NULL
+                  AND (text != '' OR speaker IS NOT NULL)
+                """
+            )
+            try linked.bind(cutoff, at: 1)
+            _ = try linked.step()
+            return deleted + database.changes
+        }
+    }
+
     public func search(
         _ query: String,
         limit: Int = 20,

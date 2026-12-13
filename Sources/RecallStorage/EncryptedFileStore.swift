@@ -37,7 +37,8 @@ public struct EncryptedFileStore: Sendable {
             if let key = try keyStore.readKey(named: .media) {
                 return key
             }
-            if folder.hasFiles() {
+            let receipts = dataDirectory.appendingPathComponent("drive-receipts")
+            if folder.hasFiles() || FileManager.default.fileExists(atPath: receipts.path) {
                 throw EncryptedFileError.keyMissingForExistingMedia(path: folder.root.path)
             }
             return try keyStore.loadOrCreateKey(named: .media)

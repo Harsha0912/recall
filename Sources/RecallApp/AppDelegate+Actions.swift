@@ -27,6 +27,9 @@ extension AppDelegate {
             copyContext()
         case .toggleLocalServer:
             toggleLocalServer()
+        case .drive(let action):
+            guard let context, !awayGate.isAway else { return }
+            driveSync.handle(action, context: context, app: self)
         case .connectClaude:
             showClaudeSetup()
         case .retry:
@@ -103,6 +106,8 @@ extension AppDelegate {
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
         Task {
+            await driveSync.interruptForDeletion()
+            defer { driveSync.deletionFinished() }
             await sources?.discardBuffered()
             logger.log("delete: dropped buffered audio, video and screen text state")
             do {
@@ -124,7 +129,10 @@ extension AppDelegate {
     }
 
     func runRetentionIfDue(now: Date = Date()) {
-        guard let context, !isRetentionRunning, retention.isDue(now: now) else { return }
+        guard let context, !isRetentionRunning else { return }
+        let protectMedia = driveSync.managesStorage
+        if protectMedia, !awayGate.isAway { driveSync.tick(context: context, now: now) }
+        guard retention.isDue(now: now) else { return }
         retention.markRun(at: now)
         isRetentionRunning = true
         let job = RetentionJob(
@@ -136,7 +144,9 @@ extension AppDelegate {
         Task {
             defer { isRetentionRunning = false }
             do {
-                let report = try await Task.detached { try job.run() }.value
+                let report = try await Task.detached {
+                    try protectMedia ? job.runNonMediaCleanup(now: now) : job.run(now: now)
+                }.value
                 await localServer?.clearFrameCache()
                 logger.log("retention: \(report.summary, privacy: .public)")
                 for failure in report.fileErrors {

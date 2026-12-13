@@ -24,6 +24,7 @@ public struct DriveClient: Sendable {
     public func upload(_ file: URL, name: String) async throws -> DriveFile {
         let size = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         let md5 = try Self.md5(of: file)
+        try Task.checkCancellation()
         var start = try await request(
             "POST",
             Self.uploadPath,
@@ -38,7 +39,11 @@ public struct DriveClient: Sendable {
         )
         let (_, started) = try await send(start)
         guard let address = started.value(forHTTPHeaderField: "Location"),
-            let session = URL(string: address)
+            let session = URL(string: address),
+            session.scheme == "https", session.host == Self.host,
+            session.user == nil, session.password == nil,
+            session.port == nil || session.port == 443,
+            session.path == Self.uploadPath
         else { throw DriveError.noUploadAddress }
         var put = URLRequest(url: session)
         put.httpMethod = "PUT"
@@ -47,6 +52,7 @@ public struct DriveClient: Sendable {
             start.value(forHTTPHeaderField: "Authorization"),
             forHTTPHeaderField: "Authorization"
         )
+        try Task.checkCancellation()
         let (body, response) = try await transport.upload(for: put, fromFile: file)
         try Self.check(body, response)
         let uploaded = try JSONDecoder().decode(DriveFile.self, from: body)
@@ -61,8 +67,10 @@ public struct DriveClient: Sendable {
         var files: [DriveFile] = []
         var pageToken: String?
         repeat {
+            try Task.checkCancellation()
             var query = [
                 "spaces": Self.appFolder,
+                "q": "trashed = false",
                 "pageSize": "1000",
                 "fields": "nextPageToken,files(\(Self.fileFields))",
             ]
@@ -75,8 +83,32 @@ public struct DriveClient: Sendable {
         return files
     }
 
+    public func accountID() async throws -> String {
+        struct About: Decodable {
+            struct User: Decodable { var permissionId: String }
+            var user: User
+        }
+        let call = try await request("GET", "/drive/v3/about", ["fields": "user(permissionId)"])
+        let (body, _) = try await send(call)
+        let value = try JSONDecoder().decode(About.self, from: body).user.permissionId
+        guard !value.isEmpty else { throw DriveError.signedOut }
+        return value
+    }
+
+    public func download(id: String) async throws -> Data {
+        let call = try await request("GET", try Self.filePath(id), ["alt": "media"])
+        return try await send(call).0
+    }
+
+    private static func filePath(_ id: String) throws -> String {
+        guard !id.isEmpty, id.utf8.count <= 512,
+            id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { throw DriveError.badAddress("file") }
+        return Self.filesPath + "/" + id
+    }
+
     public func delete(id: String) async throws {
-        let call = try await request("DELETE", Self.filesPath + "/" + id, [:])
+        let call = try await request("DELETE", try Self.filePath(id), [:])
         let (body, response) = try await transport.data(for: call)
         if (response as? HTTPURLResponse)?.statusCode == 404 { return }
         try Self.check(body, response)
@@ -127,7 +159,7 @@ public struct DriveClient: Sendable {
         }
     }
 
-    static func md5(of file: URL) throws -> String {
+    public static func md5(of file: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var hash = Insecure.MD5()

@@ -30,7 +30,15 @@ public struct DeletedRecords: Equatable, Sendable {
 extension RecallDatabase {
     var directory: URL { purgeMarker.deletingLastPathComponent() }
 
-    public func deleteRecords(from start: Date, to end: Date) throws -> DeletedRecords {
+    package func retainedMediaPaths() throws -> Set<String> {
+        try inTransaction { try mediaFilePaths() }
+    }
+
+    public func deleteRecords(
+        from start: Date,
+        to end: Date,
+        beforeCommit: (DeletedRecords) throws -> Void = { _ in }
+    ) throws -> DeletedRecords {
         var deleted = try inTransaction {
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()
@@ -40,6 +48,7 @@ extension RecallDatabase {
             deleted.moments = try moments.delete(from: start, to: end)
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
+            try beforeCommit(deleted)
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false

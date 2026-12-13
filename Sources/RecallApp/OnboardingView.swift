@@ -119,14 +119,15 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Your privacy").font(.headline)
             Text(
-                "Everything stays on this Mac, encrypted with a key in your Keychain. "
-                    + "Nothing is sent anywhere unless you connect Claude."
+                "Recordings stay encrypted on this Mac by default. Google Drive sync is optional. Your search index and keys stay here."
             )
-            Text("Pause any time: choose Pause recording in the Recall menu.")
-            Text("Delete recent history: choose Delete recent in the Recall menu.")
+            Text("Choose Pause recording in the Recall menu to pause at any time.")
             Text(
-                "Delete everything: choose Settings > Open data folder in the Recall menu, "
-                    + "quit Recall, then move that folder to the Trash."
+                "Delete recent removes local history and queues matching Drive deletions while connected."
+            )
+            Text(
+                "Before removing local data, restore and disconnect Drive. "
+                    + "Deleting the data folder can make remaining Drive copies unreadable."
             )
         }
         .font(.callout)

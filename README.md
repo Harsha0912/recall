@@ -1,6 +1,6 @@
 # Recall
 
-Recall records what is on your Mac's screen and what you hear, so you can search it later. It is free and open source, runs on Apple Silicon, and keeps everything on your Mac. There are no accounts, no cloud, no telemetry and nothing to pay for.
+Recall records what is on your Mac's screen and what you hear, so you can search it later. It is free and open source and runs on Apple Silicon. By default, recordings stay on your Mac. Recall needs no account and has no telemetry. You can opt in to [Google Drive sync](#optional-google-drive-sync) for encrypted recordings.
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
 
@@ -28,7 +28,7 @@ What Recall never records:
 
 Before saving text, Recall masks card numbers, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
-Nothing is sent anywhere unless you connect Claude Code or Claude Desktop, which then send Recall's answers to Claude. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
+Your history stays on this Mac by default. Recall downloads models for speech and meaning search as needed. If you enable Google Drive sync, Recall uploads encrypted recordings. An assistant you connect can send search results to its provider.
 
 ## Install
 
@@ -138,9 +138,26 @@ The menu has:
 - Settings, a submenu with Start at login, Request permissions…, Open Accessibility Settings… and Open data folder.
 - Quit Recall.
 
-Every switch except Local server goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
+The menu and the `recall` commands share recording switches through `control.json` in the data folder. Drive settings are stored separately.
 
 When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
+
+## Optional Google Drive sync
+
+Sync is off by default and requires a [build configured for Drive](#configure-a-build-for-drive). Choose **Connect Google Drive…** in the Recall menu. Recording pauses while you sign in through your browser. If sign-in stops early, close the sign-in page and resume recording from the Recall menu. Recall saves a refresh token in your login Keychain.
+
+Recall syncs existing and new video and transcribed audio once each recording is at least 15 minutes old. Choose **Google Drive** and **Sync now** to check progress. The files use your Drive storage. Recall requests only `drive.appdata`, which limits access to [its hidden app folder](https://developers.google.com/workspace/drive/api/guides/appdata). Google receives encrypted files and can see their names, including media type and date, and sizes. Recall keeps extracted screen text, transcripts, the search index and encryption keys local. The encrypted recordings themselves can contain unmasked images and speech.
+
+**Keep your Recall data folder and both Keychain keys.** Drive alone cannot restore your history on a new Mac. Recall needs the original database, local verification records and keys to restore and play recordings.
+
+- **Save space on this Mac…** is off by default. When enabled, Recall can remove local recordings after 24 hours. It first downloads the Drive copy, compares it byte for byte and verifies decryption. Search still works locally. With sync active, open the result in native search and choose **Restore from Drive** to download that recording. This requires its local verification record. If space saving stays on, a later sync can remove the local copy again. To bring back all available media, make room on your Mac and choose **Restore all to this Mac…**. Restoring all turns space saving off.
+- **Pause sync** stops automatic transfers. While connected, even when paused, Recall suspends age and budget limits for media. Local storage can grow beyond your budget. Text and database backups still expire on schedule.
+- Deleting recent history while connected queues matching Drive copies for deletion. If offline or paused, reconnect and resume sync to finish deletion. Check the menu for errors before disconnecting.
+- **Restore and disconnect…** restores missing recordings before removing local access. Pending deletions run first. Other Drive copies remain. Later local deletes do not reach them. If revocation fails, remove access in your Google Account. Choose **Resume local media cleanup…** when you are ready for retention limits to delete older recordings again.
+
+### Configure a build for Drive
+
+Enable the Drive API in your Google Cloud project and create a [Desktop app OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app). Set `RECALL_GOOGLE_DRIVE_CLIENT_ID` to its public client ID before running `scripts/build-app.sh` or `scripts/install.sh`. Use the same ID for upgrades. For external users, switch the Google Auth Platform audience to **In production** to avoid the [seven-day refresh token limit for testing](https://developers.google.com/identity/protocols/oauth2#expiration). The build embeds the ID in the app. Without it, **Connect Google Drive…** reports that Drive is unavailable.
 
 ## Pause
 
@@ -180,7 +197,7 @@ A chunk that is being transcribed at that moment still finishes. If its audio wa
 
 After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
 
-Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
+With [Drive sync](#optional-google-drive-sync) off and local cleanup enabled, old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
 
 ```sh
 recall retention run --dry-run   # says what it would delete
@@ -323,6 +340,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `visualRecord.enabled` turns the visual record off (text only) when false. `resolutionScale` is 0.1 to 1, `maxFramesPerSecond` 0.1 to 5, `retentionDays` 1 to 3,650.
 - `audio.retentionDays` is how long audio files are kept, 1 to 3,650 days. Their transcripts stay. `audio.multilingual` set to true runs Parakeet v3 instead of v2 in the app.
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
+- While Drive protects recordings, media retention and storage budget enforcement are on hold. The app still expires text and database backups. The CLI allows a retention dry run but blocks a manual cleanup.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier (this Mac) and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
 - `hotKeys` changes the four shortcuts: pause, Call mode, opening the search panel, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
@@ -355,11 +373,12 @@ By default Recall leaves private browser windows out of everything. With `"recor
 
 ## Where your data lives
 
-Everything Recall records is in `~/Library/Application Support/Recall`, readable by you only. An older install that already keeps its history in `~/Recall` goes on using it, unless that folder is a git checkout. To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI.
+Recall keeps its local data in `~/Library/Application Support/Recall`, readable by you only. An older install that already keeps its history in `~/Recall` goes on using it, unless that folder is a git checkout. To use a different folder, set `RECALL_DATA_DIR` or pass `--data-dir` to the CLI.
 
 - `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key. Recall merges `recall.db-wal` into `recall.db` about every megabyte of writes and trims it back to 1 MB, so it stays around that size.
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
 - `config.json` is your settings, if you made one.
+- If you use Drive, `drive-sync.json` stores settings, `drive-receipts/` holds the verification records needed for restore, and `drive-removals/` tracks pending deletions. After disconnecting, `drive-cleanup-hold` keeps media cleanup paused until you resume it.
 - `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
@@ -372,6 +391,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 Outside that folder:
 
 - Two items in your login Keychain, service `io.github.harsha0912.recall`: "Recall database key" (account `database-key`) and "Recall media key" (account `media-key`). If `RECALL_KEYCHAIN_SERVICE` is set, every Recall program uses that service name instead.
+- If you connect Google Drive, Recall also stores a refresh token in a separate Keychain item.
 - The meaning search models in `~/Library/Application Support/Recall/models` (`RECALL_MODELS_DIR` moves them).
 - The speech and speaker models in `~/Library/Application Support/FluidAudio/Models`.
 
@@ -511,7 +531,7 @@ An open result shows:
 - The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a visual record for that time, the page says so.
 - What was said a minute either side, with speaker labels. For an audio result, its own line is highlighted.
 
-Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.
+The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.
 
 How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for the server token, keeps the token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link says to run `recall ui`, and so does an open page after `recall server rotate-token`.
 
@@ -527,6 +547,8 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 
 ## Uninstall
 
+If you use Drive, choose **Restore and disconnect…** before uninstalling. The uninstall script leaves Drive copies and any remaining Drive refresh token in place. Deleting your local data and keys makes those copies unusable.
+
 ```sh
 scripts/uninstall.sh
 ```
@@ -535,7 +557,7 @@ It quits Recall, stops any `recall mcp` or `recall server` that an assistant sta
 
 Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can never be opened again.
 
-Three things the script leaves behind:
+Other things the script leaves behind:
 
 - The downloaded models. Delete `~/Library/Application Support/Recall/models` and `~/Library/Application Support/FluidAudio/Models` if you like. Other apps that use FluidAudio may share the second folder.
 - The assistant's setting. Remove it with `claude mcp remove recall`, or delete the `recall` entry in Claude Desktop's config.
@@ -628,7 +650,7 @@ Recall's CPU and disk numbers are from the M2 Air above. Screenpipe's come from 
 | Answer "what have I been working on?" | 1 MCP call and 579 tokens on a scripted test day (build 60dd935) | Search tools over the raw capture history |
 | Screen text, search index and vectors per 8-hour workday | At least 3.6 MB, scaled from a 40-minute run on 2aa0653 (vectors were undercounted while the index waited for battery) | Not published |
 | CPU | 6.4% of one core idle (room not silent), 4.6% capturing | About 5 to 20% while capturing |
-| Telemetry | None. Your history never leaves the Mac | PostHog and Sentry on by default, can be turned off |
+| Telemetry | None. History stays local by default. Optional Drive storage sends encrypted recordings. | PostHog and Sentry on by default, can be turned off |
 | Encryption at rest | Always: SQLCipher database and encrypted media files, keys in the Keychain | Optional |
 | Password prompts and password managers | Never recorded: the macOS password prompt and 23 password-manager and 2FA bundle IDs (about 15 apps) are left out of text and video | Password filters and a PII model |
 | Platforms | macOS only | macOS, Windows and Linux |

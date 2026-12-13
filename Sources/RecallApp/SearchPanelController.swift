@@ -5,6 +5,7 @@ import SwiftUI
 
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
+    var restoreLookup: RecordingRestoreLookup?
     var openMenu: ((NSWindow) -> Void)?
     private var window: SearchWindow?
     private(set) var model: SearchPanelModel?
@@ -68,6 +69,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                     }
                     return canAccess(context)
                 },
+                restoreLookup: restoreLookup,
                 dismiss: { [weak self] in self?.dismiss(restore: true) },
                 openMenu: { [weak self, weak window] in
                     guard let self, let window, window === self.window else { return }

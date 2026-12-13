@@ -150,3 +150,36 @@ func driveRefusalsBecomeClearErrors(status: Int, body: String, expected: DriveEr
 
     #expect(drive.recorded.map(\.httpMethod) == ["DELETE"])
 }
+
+@Test func driveReadsOnlyAnOpaqueAccountNumberAndDownloadsTheExactFile() async throws {
+    let drive = FakeDrive([
+        .init(status: 200, body: #"{"user":{"permissionId":"opaque"}}"#),
+        .init(status: 200, body: "encrypted"),
+    ])
+    let api = client(drive)
+    #expect(try await api.accountID() == "opaque")
+    #expect(try await api.download(id: "abc-42_Z") == Data("encrypted".utf8))
+    #expect(drive.recorded.first?.url?.path == "/drive/v3/about")
+    #expect(drive.recorded.last?.url?.path == "/drive/v3/files/abc-42_Z")
+    #expect(drive.recorded.last?.url?.query == "alt=media")
+    await #expect(throws: DriveError.badAddress("file")) {
+        _ = try await api.download(id: "../other")
+    }
+    #expect(drive.recorded.count == 2)
+}
+
+@Test func driveNeverForwardsTheTokenOrRecordingToAnotherUploadHost() async throws {
+    let file = try temporaryFile("encrypted")
+    defer { try? FileManager.default.removeItem(at: file) }
+    for address in [
+        "https://example.org/upload/drive/v3/files",
+        "http://www.googleapis.com/upload/drive/v3/files",
+    ] {
+        let drive = FakeDrive([.init(status: 200, headers: ["Location": address])])
+        await #expect(throws: DriveError.noUploadAddress) {
+            _ = try await client(drive).upload(file, name: "demo.enc")
+        }
+        #expect(drive.uploadedFiles.isEmpty)
+        #expect(drive.recorded.count == 1)
+    }
+}

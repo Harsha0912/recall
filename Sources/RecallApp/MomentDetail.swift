@@ -8,6 +8,7 @@ struct MomentDetail: View {
     let item: RecallKit.SearchItem
     let context: CaptureContext
     let canAccess: @MainActor () -> Bool
+    let restoreLookup: RecordingRestoreLookup?
     let onBack: () -> Void
 
     @State private var model = MomentDetailModel()
@@ -62,6 +63,7 @@ struct MomentDetail: View {
             await model.load(
                 item: item,
                 context: context,
+                restoreLookup: restoreLookup,
                 canAccess: canAccess
             )
         }
@@ -144,6 +146,8 @@ struct MomentDetail: View {
                         Label("Preview unavailable", systemImage: "display")
                     } description: {
                         Text(model.previewMessage ?? "No saved preview for this moment.")
+                    } actions: {
+                        restoreControl
                     }
                 }
             }
@@ -231,10 +235,29 @@ struct MomentDetail: View {
                 Label(model.audioMessage ?? "Opening audio…", systemImage: "speaker.slash")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                restoreControl
             }
         }
         .padding(18)
         .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder private var restoreControl: some View {
+        switch model.restoreState {
+        case .available, .failed:
+            if case .failed = model.restoreState {
+                Text("Couldn’t restore this recording. Check Google Drive in the Recall menu.")
+                    .font(.callout)
+            }
+            Button("Restore from Drive") {
+                model.restore(item: item, context: context)
+            }
+            .accessibilityIdentifier("recall.search.restore")
+        case .restoring:
+            ProgressView("Restoring from Drive…").controlSize(.small)
+        case nil:
+            EmptyView()
+        }
     }
 
     private func textSection(_ heading: String, text: String) -> some View {

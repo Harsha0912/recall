@@ -19,6 +19,7 @@ public actor LiveSources {
     private var handledDiscardRequest: Date?
     private let onDiscard: @Sendable (Date) -> Void
     private let stopWait: @Sendable (TimeInterval) async throws -> Void
+    private var driveSignInPaused = false
     private var started = false
     private var startedControl: RecordingControl?
     private var stillStopping: Set<Int> = []
@@ -99,7 +100,7 @@ public actor LiveSources {
     }
 
     private func startOne(_ source: any CaptureSource, state: RecordingState) async {
-        await source.apply(state)
+        await source.apply(captureState(state))
         do {
             try await source.start()
             failures[source.name] = nil
@@ -142,9 +143,26 @@ public actor LiveSources {
         await inOrder { await self.applyNow(state) }
     }
 
-    private func applyNow(_ state: RecordingState) async {
+    package func setDriveSignInPaused(_ paused: Bool, control: RecordingControl) async {
+        await inOrder { await self.setDrivePauseNow(paused, control: control) }
+    }
+
+    private func setDrivePauseNow(_ paused: Bool, control: RecordingControl) async {
+        driveSignInPaused = paused
+        await applyNow(control.currentOrPaused())
+    }
+
+    private func captureState(_ requested: RecordingState) -> RecordingState {
+        guard driveSignInPaused else { return requested }
+        var state = requested
+        state.paused = true
+        return state
+    }
+
+    private func applyNow(_ requested: RecordingState) async {
+        let state = captureState(requested)
         for (index, source) in sources.enumerated() {
-            if stillStopping.contains(index) {
+            if stillStopping.contains(index) && !driveSignInPaused {
                 Task { await source.apply(state) }
             } else {
                 await source.apply(state)

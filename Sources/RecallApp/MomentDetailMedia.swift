@@ -162,6 +162,21 @@ final class MomentDetailMemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 }
 
+struct MissingRecording: Error {
+    let file: String
+}
+
+extension CaptureContext {
+    func readPreview(_ file: String) throws -> Data {
+        let store = try mediaFiles.store()
+        do {
+            return try store.read(file)
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            throw MissingRecording(file: file)
+        }
+    }
+}
+
 actor MomentMovieReader {
     private var cached: (segment: VideoSegment, movie: MomentDetailMemoryMovie)?
 
@@ -182,7 +197,7 @@ actor MomentMovieReader {
         } else {
             cached = nil
             try Task.checkCancellation()
-            let bytes = try context.mediaFiles.store().read(segment.file)
+            let bytes = try context.readPreview(segment.file)
             movie = MomentDetailMemoryMovie(data: bytes)
             cached = (segment, movie)
         }

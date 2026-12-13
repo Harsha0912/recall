@@ -8,7 +8,20 @@ public protocol DriveTransport: Sendable {
 public struct SessionTransport: DriveTransport {
     let session: URLSession
 
-    public init(session: URLSession = .shared) {
+    public init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 600
+        self.session = URLSession(
+            configuration: config,
+            delegate: DriveRedirects(),
+            delegateQueue: nil
+        )
+    }
+
+    public init(session: URLSession) {
         self.session = session
     }
 
@@ -20,5 +33,17 @@ public struct SessionTransport: DriveTransport {
         -> (Data, URLResponse)
     {
         try await session.upload(for: request, fromFile: file)
+    }
+}
+
+private final class DriveRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }

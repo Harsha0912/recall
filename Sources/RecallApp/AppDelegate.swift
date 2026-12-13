@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = RetentionSchedule()
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
+    lazy var driveSync = DriveController(directory: dataDirectory) { [weak self] menu in
+        self?.controller.update { $0.drive = menu }
+    }
     var todayReadAt: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
@@ -77,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        driveSync.cancel()
         housekeeping?.invalidate()
         lifecycleCoordinator.detach()
         controlObservation?.cancel()
@@ -111,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 controller.update { $0.isDatabaseOpen = true }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
+                driveSync.reload()
                 runRetentionIfDue()
             } catch {
                 controller.update { $0.openFailure = "\(error)" }

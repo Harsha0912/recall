@@ -83,7 +83,7 @@ Depends on RecallStorage. `KeychainKeyStore` keeps each key in the macOS Keychai
 
 ### RecallDrive
 
-Depends only on Foundation and CryptoKit. A small Google Drive client for the opt-in archive of old video and audio: `DriveClient` uploads a file into Drive's hidden app folder (`appDataFolder`), lists and deletes files there. An upload counts only when the size and MD5 that Drive reports match the file on the Mac; otherwise the copy on Drive is deleted and the upload fails. It takes the access token from a closure and sends requests through `DriveTransport`, so tests use a fake and need no network. `MediaArchiver` in RecallKit is its only caller.
+Depends on no other Recall target. `DriveClient` uploads, lists, downloads and deletes encrypted recordings in Drive’s hidden app folder. It checks the upload size and MD5 and can read the account ID so Recall can check which account is connected. Tests substitute a fake `DriveTransport`.
 
 ### RecallScreen
 
@@ -117,7 +117,7 @@ Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio,
 - `CaptureContext.live(config:)` builds the context the app runs with. `MomentStore.open(in:)` and `openExisting(in:)` are shortcuts to the `RecallDatabase` openers for code that only needs moments.
 - `LiveSources` starts, switches and stops every recorder. `ScreenTextSource` is the screen text recorder. `RecordingControl` keeps the switches in `control.json`, and `BufferDiscardRequest` is how `recall delete` asks the app to drop what it holds in memory.
 - `RecentDeleter` deletes the last N minutes, and `RetentionJob` deletes old audio and video.
-- `MediaArchiver` uploads the media files a retention run is about to delete to Google Drive, skipping files already there. Nothing runs it yet.
+- `DriveController` in RecallApp runs opt-in `DriveSync`. It uses `MediaArchiver` to verify uploads. Before freeing local space, Recall compares the downloaded bytes with the local file, checks decryption and saves a receipt. Restore checks the account, receipt, file hash, decryption and database row before moving the file back.
 - `SearchService` runs keyword and meaning search together, and `EmbeddingIndexer` fills in the vectors.
 - `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
 - `MomentMerge` decides when a growing window updates the last moment instead of adding one.
@@ -136,7 +136,7 @@ The `recall` command. Depends on RecallKit, RecallCore, RecallServer, RecallAudi
 
 ### RecallApp
 
-The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer and RecallEmbeddings.
+The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer, RecallEmbeddings, RecallDrive, RecallKeychain and RecallAudio.
 
 At launch it reads `config.json`, opens the database once (off the main thread, because that reads the Keychain), builds a `LiveSources` list and starts it. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. `AppDelegate` owns the lifecycle, `StatusItemController` draws the menu, `AppStatusWriter` writes the `app-status.json` file and `PermissionRequester` runs the "Request permissions…" item. At quit the app stops every source before it exits. The app writes `app-status.json` in the data folder (pid, version, the three permissions, state, last capture, one line per source) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permissions. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
 
@@ -148,9 +148,9 @@ Depends on RecallStorage and RecallCore. Its folder is `Tests/RecallTestHelper`,
 
 Every module has a `<Module>Tests` target under `Tests/`. `RecallStorageTests` also depends on RecallTestHelper so that SwiftPM builds the helper before the tests run. `RecallCLITests` and `RecallAppTests` only check the wiring that has to live in the programs, because the programs keep their logic in RecallKit.
 
-## Two programs, one Keychain item
+## Shared Keychain access
 
-The menu bar app and the `recall` CLI both need the key. macOS decides who may read a Keychain item without asking, and the rules are easy to get wrong:
+The menu bar app and the `recall` CLI both use the database key and a separate media key. The app also keeps an optional Google Drive refresh token in its own Keychain item. macOS decides which programs may read each item without asking.
 
 - `KeychainKeyStore` uses the classic "file-based" login keychain, the default for `SecItem` calls on macOS. Each item there has an access list of trusted programs. The program that creates the item is on the list. Any other program gets a password prompt.
 - The access list does not store a file path. It stores the program's "designated requirement", a rule from its code signature. For a program signed with a certificate, that rule is roughly "this identifier, signed by this certificate". It survives rebuilds. For an ad hoc signed or unsigned program, the rule is the exact hash of the binary, so every rebuild looks like a new program and triggers a prompt.

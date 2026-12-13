@@ -81,12 +81,20 @@ cat >"$CONTENTS/Info.plist" <<PLIST
     <true/>
     <!-- The text macOS shows when Recall first asks for the microphone. -->
     <key>NSMicrophoneUsageDescription</key>
-    <string>Recall records your microphone so you can search what was said. The audio and its transcript stay encrypted on this Mac.</string>
+    <string>Recall records your microphone so you can search what was said. Audio is encrypted locally and can sync to Google Drive if you opt in. Transcripts stay on this Mac.</string>
     <key>NSHumanReadableCopyright</key>
     <string>MIT License</string>
 </dict>
 </plist>
 PLIST
+
+if [[ -n "${RECALL_GOOGLE_DRIVE_CLIENT_ID:-}" ]]; then
+    [[ "$RECALL_GOOGLE_DRIVE_CLIENT_ID" =~ ^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$ ]] || {
+        echo "error: expected a Google Desktop OAuth client ID" >&2
+        exit 1
+    }
+    /usr/bin/plutil -insert RecallGoogleDriveClientID -string "$RECALL_GOOGLE_DRIVE_CLIENT_ID" "$CONTENTS/Info.plist"
+fi
 
 echo "==> Choosing a signing identity"
 IDENTITY="${RECALL_SIGN_IDENTITY:-}"

@@ -36,11 +36,13 @@ public struct MediaSweep: Sendable {
             playbackFolder ?? EncryptedFileStore.playbackFolder(for: mediaFolder.dataDirectory)
     }
 
-    public func run(now: Date = Date()) throws -> MediaSweepReport {
+    public func run(now: Date = Date(), preservingCutShortRows: Bool = false) throws
+        -> MediaSweepReport
+    {
         let cutoff = now.addingTimeInterval(-Self.minimumAge)
         var report = MediaSweepReport()
         recoverPendingRows(now: now, into: &report)
-        discardCutShortRows(now: now, into: &report)
+        if !preservingCutShortRows { discardCutShortRows(now: now, into: &report) }
         let known = try database.mediaFilePaths()
         let paths = Self.files(under: mediaFolder.root)
         let all = Set(paths)

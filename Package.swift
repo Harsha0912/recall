@@ -87,6 +87,7 @@ let package = Package(
             name: "RecallApp",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallServer", "RecallEmbeddings",
+                "RecallDrive", "RecallKeychain",
                 "RecallAudio",
             ]
         ),
@@ -142,7 +143,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RecallAppTests",
-            dependencies: ["RecallApp", "RecallKit", "RecallCore"]
+            dependencies: ["RecallApp", "RecallKit", "RecallCore", "RecallDrive"]
         ),
     ]
 )

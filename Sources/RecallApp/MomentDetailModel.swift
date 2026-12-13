@@ -7,14 +7,27 @@ import RecallKit
 import RecallScreen
 import RecallStorage
 
+typealias RecordingRestore = @MainActor () async throws -> Void
+typealias RecordingRestoreLookup = @MainActor (String, CaptureContext) -> RecordingRestore?
+
 @MainActor @Observable
 final class MomentDetailModel {
+    enum RestoreState {
+        case available(RecordingRestore)
+        case restoring
+        case failed(RecordingRestore)
+    }
+
+    private(set) var restoreState: RestoreState?
+    private var restoreLookup: RecordingRestoreLookup?
+    private var restoreTask: Task<Void, Never>?
     var snapshot: MomentDetailSnapshot?
     var image: NSImage?
     var frameIndex = 0 {
         didSet {
             guard frameIndex != oldValue else { return }
             imageID = UUID()
+            cancelRestore()
         }
     }
     var loading = true
@@ -47,6 +60,7 @@ final class MomentDetailModel {
     func load(
         item: SearchItem,
         context: CaptureContext,
+        restoreLookup: RecordingRestoreLookup? = nil,
         canAccess: @escaping @MainActor () -> Bool = { true },
         now: Date = Date(),
         wait: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -54,6 +68,7 @@ final class MomentDetailModel {
         guard !Task.isCancelled, canAccess() else { return }
         stop()
         self.canAccess = canAccess
+        self.restoreLookup = restoreLookup
         let token = UUID()
         loadID = token
         defer {
@@ -112,6 +127,7 @@ final class MomentDetailModel {
 
     func loadFrame(context: CaptureContext) async {
         guard !Task.isCancelled, let momentID, canAccess() else { return }
+        cancelRestore()
         let token = UUID()
         imageID = token
         image = nil
@@ -132,7 +148,11 @@ final class MomentDetailModel {
         } catch {
             guard !Task.isCancelled, token == imageID, canAccess() else { return }
             frameLoading = false
-            previewMessage = "This frame is no longer available."
+            if offerRestore(error, context: context) {
+                previewMessage = "This recording is in Google Drive."
+            } else {
+                previewMessage = "This frame is no longer available."
+            }
         }
     }
 
@@ -147,7 +167,7 @@ final class MomentDetailModel {
                         duration: segment.endedAt.timeIntervalSince(segment.startedAt)
                     )
                 else { throw CocoaError(.fileReadCorruptFile) }
-                return (range, try context.mediaFiles.store().read(segment.file))
+                return (range, try context.readPreview(segment.file))
             }.value
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             let clip = try await BoundedAudio.clip(data: data, range: range)
@@ -159,8 +179,58 @@ final class MomentDetailModel {
             position = 0
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
-            audioMessage = "Audio is no longer available. Your transcript is still here."
+            if offerRestore(error, context: context) {
+                audioMessage = "This recording is in Google Drive."
+            } else {
+                audioMessage = "Audio is no longer available. Your transcript is still here."
+            }
         }
+    }
+
+    private func offerRestore(_ error: any Error, context: CaptureContext) -> Bool {
+        guard let missing = error as? MissingRecording,
+            let action = restoreLookup?(missing.file, context)
+        else { return false }
+        restoreState = .available(action)
+        return true
+    }
+
+    @discardableResult
+    func restore(item: SearchItem, context: CaptureContext) -> Task<Void, Never>? {
+        let action: RecordingRestore
+        switch restoreState {
+        case .available(let retry), .failed(let retry): action = retry
+        case .restoring, nil: return nil
+        }
+        restoreState = .restoring
+        let task = Task {
+            do {
+                try Task.checkCancellation()
+                try await action()
+                guard !Task.isCancelled else { return }
+                restoreTask = nil
+                restoreState = nil
+                switch item.source {
+                case .screen:
+                    await loadFrame(context: context)
+                case .audio(let record):
+                    audioMessage = nil
+                    await loadAudio(record: record, context: context, token: loadID)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                restoreTask = nil
+                restoreState = .failed(action)
+            }
+        }
+        restoreTask = task
+        return task
+    }
+
+    private func cancelRestore() {
+        restoreTask?.cancel()
+        restoreTask = nil
+        restoreState = nil
     }
 
     func togglePlayback() {
@@ -211,6 +281,8 @@ final class MomentDetailModel {
     }
 
     func stop() {
+        cancelRestore()
+        restoreLookup = nil
         canAccess = { false }
         momentID = nil
         waitingForFrames = false

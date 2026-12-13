@@ -1,4 +1,5 @@
 import Foundation
+@testable import RecallAudio
 import RecallCore
 import RecallKit
 import RecallServer
@@ -225,6 +226,113 @@ struct PanelSearchFixture {
     let matches = try await fixture.search.results(.init(query: "meeting age", mode: .keyword))
     #expect(matches.items.count == 3)
     #expect(matches.items.map(\.similar).reduce(0, +) == 1)
+}
+
+@MainActor @Test func panelRestoresAudioOnlyOnRequestAndReloadsWithoutPlaying() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let file = "media/audio/recording.m4a.enc"
+    let segment = try context.database.audioSegments.insert(
+        AudioSegment(
+            stream: .mic,
+            file: file,
+            startedAt: fixture.start,
+            endedAt: fixture.start.addingTimeInterval(2),
+            bytes: 100
+        )
+    )
+    try context.database.transcripts.insert(
+        TranscriptRecord(
+            audioSegmentID: try #require(segment.id),
+            stream: .mic,
+            startedAt: fixture.start,
+            endedAt: fixture.start.addingTimeInterval(1),
+            text: "Meeting"
+        )
+    )
+    let results = try await fixture.search.results(.init(query: ""))
+    let item = try #require(results.items.first)
+    let model = MomentDetailModel()
+    await model.load(item: item, context: context) { _, _ in nil }
+    #expect(model.restoreState == nil)
+
+    var attempts = 0
+    await model.load(item: item, context: context) { missing, current in
+        guard missing == file else { return nil }
+        return {
+            attempts += 1
+            if attempts == 1 { throw CocoaError(.fileWriteOutOfSpace) }
+            let url = current.dataDirectory.appendingPathComponent("silence.m4a")
+            try AACFileWriter.write(Array(repeating: 0, count: 32_000), to: url)
+            try current.mediaFiles.store().write(Data(contentsOf: url), at: file)
+        }
+    }
+    #expect(attempts == 0)
+    #expect(model.audioRange == nil)
+    let first = try #require(model.restore(item: item, context: context))
+    #expect(model.restore(item: item, context: context) == nil)
+    await first.value
+    #expect(attempts == 1)
+    guard case .failed = model.restoreState else {
+        Issue.record("Expected a retry after the failed restore")
+        return
+    }
+    let retry = try #require(model.restore(item: item, context: context))
+    await retry.value
+    #expect(attempts == 2)
+    #expect(model.restoreState == nil)
+    #expect(model.audioRange == 0...1)
+    #expect(!model.playing)
+    #expect(model.audioMessage == nil)
+}
+
+@MainActor @Test func panelScrubbingCancelsThePreviousFrameRestore() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(0)
+    let context = fixture.context
+    let results = try await fixture.search.results(.init(query: ""))
+    let item = try #require(results.items.first)
+    guard case .screen(let moment) = item.source else {
+        Issue.record("Expected a screen result")
+        return
+    }
+    let row = try #require(try context.database.moments.rowID(for: moment.id))
+    for offset in 0...1 {
+        let start = fixture.start.addingTimeInterval(Double(offset))
+        let segment = try context.database.video.insertSegment(
+            VideoSegment(
+                displayID: 1,
+                file: "media/video/\(offset).mp4.enc",
+                startedAt: start,
+                endedAt: start.addingTimeInterval(1),
+                bytes: 100,
+                width: 320,
+                height: 192
+            )
+        )
+        try context.database.video.insertFrame(
+            FrameRecord(
+                capturedAt: start,
+                displayID: 1,
+                videoSegmentID: try #require(segment.id),
+                offsetMilliseconds: 0,
+                momentRowID: row
+            )
+        )
+    }
+    let model = MomentDetailModel()
+    await model.load(item: item, context: context) { file, _ in
+        guard file == "media/video/0.mp4.enc" else { return nil }
+        return { Issue.record("Restore started after the selection changed") }
+    }
+    let restore = try #require(model.restore(item: item, context: context))
+    model.frameIndex = 1
+    await restore.value
+    await model.loadFrame(context: context)
+    #expect(model.frame?.capturedAt == fixture.start.addingTimeInterval(1))
+    #expect(model.restoreState == nil)
 }
 
 @MainActor @Test func panelKeepsTypedQueryWhenDatabaseOpens() async throws {

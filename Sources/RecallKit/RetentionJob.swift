@@ -26,6 +26,10 @@ public struct RetentionJob: Sendable {
     }
 
     public func run(now: Date = Date(), dryRun: Bool = false) throws -> RetentionReport {
+        let directory = mediaFolder.dataDirectory
+        if !dryRun, try DriveSettings.protectsRecordings(in: directory) {
+            throw DriveRetentionError.enabled
+        }
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
         let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
@@ -63,7 +67,6 @@ public struct RetentionJob: Sendable {
             }
             return report
         }
-        let directory = mediaFolder.dataDirectory
         report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
         if dryRun {
             report.budget = storageBudget(now: now)?.dryRun(
@@ -72,12 +75,38 @@ public struct RetentionJob: Sendable {
             )
             return report
         }
+        purgeDeletedContent(report)
+        deleteFiles(of: &report)
+        sweepLeftovers(into: &report)
+        removeBackups(in: &report)
+        report.budget = storageBudget(now: now)?.enforce(now: now)
+        return report
+    }
+
+    public func runNonMediaCleanup(now: Date = Date()) throws -> RetentionReport {
+        var report = RetentionReport(policy: policy, dryRun: false)
+        if let days = policy.textDays {
+            let cutoff = now.addingTimeInterval(-Double(days) * Self.day)
+            report.textRecords = try database.inTransaction {
+                try database.moments.delete(from: .distantPast, to: cutoff)
+                    + database.transcripts.expireKeepingAudioHistory(before: cutoff)
+            }
+        }
+        purgeDeletedContent(report)
+        report.backups = DatabaseUpgrade.expiredBackups(in: mediaFolder.dataDirectory, now: now)
+        removeBackups(in: &report)
+        return report
+    }
+
+    private func purgeDeletedContent(_ report: RetentionReport) {
         let purged = (try? database.purgeDeletedContent(textDeleted: report.textRecords > 0))
         if report.textRecords > 0, purged != true {
             database.markPurgePending()
         }
-        deleteFiles(of: &report)
-        sweepLeftovers(into: &report)
+    }
+
+    private func removeBackups(in report: inout RetentionReport) {
+        let directory = mediaFolder.dataDirectory
         for name in report.backups {
             do {
                 try DatabaseUpgrade.removeBackup(named: name, in: directory)
@@ -85,8 +114,6 @@ public struct RetentionJob: Sendable {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
-        report.budget = storageBudget(now: now)?.enforce(now: now)
-        return report
     }
 
     private func storageBudget(now: Date) -> StorageBudget? {

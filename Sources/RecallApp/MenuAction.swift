@@ -19,6 +19,7 @@ enum MenuAction: Equatable {
     case copyContext
     case toggleLocalServer
     case connectClaude
+    case drive(DriveAction)
     case retry
     case quit
 }

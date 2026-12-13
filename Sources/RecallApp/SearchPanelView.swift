@@ -6,6 +6,7 @@ import SwiftUI
 struct SearchPanelView: View {
     @ObservedObject var model: SearchPanelModel
     let canAccess: @MainActor (CaptureContext) -> Bool
+    let restoreLookup: RecordingRestoreLookup?
     let dismiss: () -> Void
     var openMenu: () -> Void = {}
 
@@ -19,6 +20,7 @@ struct SearchPanelView: View {
                     item: item,
                     context: context,
                     canAccess: { model.detail == item && canAccess(context) },
+                    restoreLookup: restoreLookup,
                     onBack: model.back
                 )
                 .accessibilityElement(children: .contain)

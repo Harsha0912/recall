@@ -26,6 +26,7 @@ extension AppDelegate {
             logger.log("\(note, privacy: .public)")
         }
         let away = awayGate.stopsAudio
+        if away { driveSync.cancel() }
         if controller.state.isAway != away || controller.state.isAsleep != status.asleep {
             controller.update {
                 $0.isAway = away
@@ -96,6 +97,7 @@ extension AppDelegate {
 
     private func stopIfDatabaseIsGone() {
         guard let watch = databaseWatch, !watch.isStillThere() else { return }
+        driveSync.cancel()
         databaseWatch = nil
         logger.error("recall.db was deleted or replaced: stopping every source")
         queueLifecycle {

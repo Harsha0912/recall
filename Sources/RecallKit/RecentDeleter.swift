@@ -17,8 +17,15 @@ public struct RecentDeleter: Sendable {
 
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
-        let records = try database.deleteRecords(from: start, to: end)
+        var queued = false
+        let records = try database.deleteRecords(from: start, to: end) { deleted in
+            queued = try DriveRemovals.enqueue(
+                deleted.audioSegments.map(\.file) + deleted.videoSegments.map(\.file),
+                directory: mediaFolder.dataDirectory
+            )
+        }
         var report = DeletionReport(records: records)
+        report.driveRemovalQueued = queued
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
         for file in files {
             do {
@@ -35,6 +42,7 @@ public struct RecentDeleter: Sendable {
 
 public struct DeletionReport: Equatable, Sendable {
     public var records: DeletedRecords
+    public var driveRemovalQueued = false
     public var filesDeleted = 0
     public var fileErrors: [String] = []
 
@@ -47,11 +55,16 @@ public struct DeletionReport: Equatable, Sendable {
             "\(records.moments) screen moments, \(records.transcriptSegments) transcript "
             + "segments, \(records.audioSegments.count) audio files, "
             + "\(records.videoSegments.count) video files and \(records.frames) frames"
+        let driveNote =
+            driveRemovalQueued
+            ? " Recall queued matching Google Drive copies for deletion when connected."
+            : ""
         guard records.purged else {
             return "Removed \(counts). The text is gone from search, but scrubbing it from "
                 + "the database file did not finish. Recall will finish it later." + backupNote
+                + driveNote
         }
-        return "Deleted \(counts)." + backupNote
+        return "Deleted \(counts)." + backupNote + driveNote
     }
 
     var backupNote: String {

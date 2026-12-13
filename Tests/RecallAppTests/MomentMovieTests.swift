@@ -106,4 +106,5 @@ func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
     model.frameIndex = 0
     await model.loadFrame(context: context)
     #expect(model.image == nil)
+    #expect(model.restoreState == nil)
 }
