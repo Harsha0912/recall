@@ -131,7 +131,7 @@ The menu has:
 - Pause recording, or Resume recording when paused.
 - Pause for, a submenu with 15 minutes and 1 hour.
 - Call mode (record system audio), a checkmark. Off by default.
-- Visual record, a checkmark. Off means text only.
+- Visual record, a checkmark. Turning it off stops video and its OCR fallback. Audio settings stay the same.
 - Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
 - Delete recent, a submenu with the last 5, 15 or 60 minutes.
 - A line for today, such as "Today: 6 apps, 14 web searches", updated once a minute (the number of moments saved until it is first read), and one status line per recorder.
@@ -708,7 +708,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - The redactor works on text. It catches common secrets (cards, API keys, private keys, passwords, tokens in URLs) but not every format, and it masks a little too much sometimes, such as a word after "password is".
 - A secret visible on screen in an app that is not excluded ends up in the video. Text redaction cannot scrub pixels. Blurring text that Vision reads and the redactor flags cost 77 ms per frame in fast mode and 324 ms in accurate mode, which we did not adopt (DECISIONS.md). Add the app to `excludedBundleIDs`, or pause first.
 - When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
-- No OCR yet. Apps that do not expose their text to Accessibility are saved with only their window title. The visual record still has their pixels.
+- With visual recording on, Recall can use on-device OCR when Accessibility provides too little text. A static image may be missed. Check `recall status` for OCR activity.
 - The 5-minute video file in progress lives in memory, never on disk, so a crash loses up to 5 minutes of video.
 - A display plugged in after recording started is recorded only after the next pause and resume, or a restart.
 - `recall delete` cannot be sure the app dropped what it holds in memory if the app does not answer within 3 seconds. "Delete recent history" says what to do then.

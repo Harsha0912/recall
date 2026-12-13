@@ -8,7 +8,7 @@ public struct FrameKeeper: Sendable {
     public var changeLevel: Int
     public var minChangedFraction: Double
 
-    private var lastKept: [UInt32: (thumbnail: LumaThumbnail, at: Date)] = [:]
+    private var lastKept: [UInt32: (thumbnail: LumaThumbnail?, at: Date)] = [:]
 
     public init(
         maxFramesPerSecond: Double,
@@ -37,13 +37,16 @@ public struct FrameKeeper: Sendable {
     }
 
     public func changedFraction(_ thumbnail: LumaThumbnail, displayID: UInt32) -> Double? {
-        lastKept[displayID].map {
-            thumbnail.changedFraction(comparedTo: $0.thumbnail, level: changeLevel)
-        }
+        guard let previous = lastKept[displayID]?.thumbnail else { return nil }
+        return thumbnail.changedFraction(comparedTo: previous, level: changeLevel)
     }
 
     public mutating func markKept(_ thumbnail: LumaThumbnail, displayID: UInt32, at date: Date) {
         lastKept[displayID] = (thumbnail, date)
+    }
+
+    mutating func forgetThumbnail(displayID: UInt32) {
+        lastKept[displayID]?.thumbnail = nil
     }
 
     public mutating func reset() {

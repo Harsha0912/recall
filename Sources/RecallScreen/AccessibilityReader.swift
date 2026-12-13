@@ -74,7 +74,10 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             bundleID: bundleID,
             windowTitle: windowTitle,
             text: "",
-            capturedAt: Date()
+            capturedAt: Date(),
+            window: window.frame.map {
+                WindowPlace(processID: app.processIdentifier, frame: $0, title: windowTitle)
+            }
         )
 
         let isBrowser =

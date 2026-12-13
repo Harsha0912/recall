@@ -25,6 +25,7 @@ public actor FrameRecorder: CaptureSource {
     let now: @Sendable () -> Date
     let makeEncoder: MakeVideoEncoder
     let isAway: @Sendable () -> Bool
+    let recentFrames: RecentFrames?
 
     var keeper: FrameKeeper
     var openSegments: [UInt32: OpenSegment] = [:]
@@ -48,7 +49,11 @@ public actor FrameRecorder: CaptureSource {
     let restartTiming: RestartTiming
     let displaysAwake: @Sendable () -> Bool
 
-    public init(context: CaptureContext, isAway: @escaping @Sendable () -> Bool = { false }) {
+    public init(
+        context: CaptureContext,
+        isAway: @escaping @Sendable () -> Bool = { false },
+        recentFrames: RecentFrames? = nil
+    ) {
         let detection = BrowserDetection(config: context.config)
         self.init(
             context: context,
@@ -60,7 +65,8 @@ public actor FrameRecorder: CaptureSource {
             segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
             now: { Date() },
             makeEncoder: makeHEVCEncoder,
-            isAway: isAway
+            isAway: isAway,
+            recentFrames: recentFrames
         )
     }
 
@@ -69,7 +75,8 @@ public actor FrameRecorder: CaptureSource {
         source: any FrameSource,
         frontWindow: any FrontWindowCheck,
         segmentDuration: TimeInterval = defaultSegmentDuration,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        recentFrames: RecentFrames? = nil
     ) {
         self.init(
             context: context,
@@ -78,7 +85,8 @@ public actor FrameRecorder: CaptureSource {
             segmentDuration: segmentDuration,
             now: now,
             makeEncoder: makeHEVCEncoder,
-            restartTiming: RestartTiming()
+            restartTiming: RestartTiming(),
+            recentFrames: recentFrames
         )
     }
 
@@ -92,8 +100,10 @@ public actor FrameRecorder: CaptureSource {
         restartTiming: RestartTiming = RestartTiming(),
         ledger: FrameLedger = FrameLedger(),
         displaysAwake: @escaping @Sendable () -> Bool = FrameRecorder.anyDisplayAwake,
-        isAway: @escaping @Sendable () -> Bool = { false }
+        isAway: @escaping @Sendable () -> Bool = { false },
+        recentFrames: RecentFrames? = nil
     ) {
+        self.recentFrames = recentFrames
         self.makeEncoder = makeEncoder
         self.isAway = isAway
         self.restartTiming = restartTiming
@@ -172,6 +182,7 @@ public actor FrameRecorder: CaptureSource {
 
     public func discardBuffered() async {
         discardedUntil = max(discardedUntil, now())
+        recentFrames?.forgetAll()
         discardOpenSegments()
         keeper.reset()
     }

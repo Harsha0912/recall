@@ -2,11 +2,16 @@ import CoreGraphics
 import Vision
 
 public enum OCRTextReader {
-    public static func text(in image: CGImage) throws -> String {
+    public static func text(in image: CGImage, cancel: RecognitionCancel? = nil) throws -> String {
         guard image.width > 2, image.height > 2 else { return "" }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        nonisolated(unsafe) let running = request
+        cancel?.onCancel { running.cancel() }
+        guard cancel?.isCancelled != true else { throw CancellationError() }
         try VNImageRequestHandler(cgImage: image).perform([request])
+        guard cancel?.isCancelled != true else { throw CancellationError() }
         let lines = (request.results ?? []).sorted {
             $0.boundingBox.maxY > $1.boundingBox.maxY
         }

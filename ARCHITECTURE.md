@@ -33,6 +33,8 @@ Every couple of seconds, Recall runs this chain:
 5. **Encrypted store.** The cleaned text becomes a `Moment` and goes into a SQLCipher database. SQLCipher is SQLite with encryption. The key is a random 256-bit value kept in the macOS Keychain.
 6. **Search.** An FTS5 index inside the same database lets you search moment text, window titles, app names and URLs.
 
+When a window that passed step 2 gives fewer than 20 letters of Accessibility text, `CapturePipeline` may put text read by OCR from the visual record's frames in its place, marked `ocr`. Steps 3 to 5 then run on that text exactly as on Accessibility text. "Text from the visual record's frames (OCR)" below has the details.
+
 `CapturePipeline` in RecallKit runs steps 1 to 5 in this order. The app and the CLI both call it, so nobody can save text that skipped redaction. `captureOnce()` returns a `CaptureOutcome` (saved, updated, excluded with a reason, unchanged, or nothing on screen), so every skipped snapshot has a reason you can print.
 
 ## The modules
@@ -98,6 +100,7 @@ Depends on RecallCore and RecallStorage. Reading the screen, and the visual reco
 - `ScreenPrivacy.reason` is the privacy rule the screen text pipeline and the visual record share.
 - `ChangeDetector` hashes the app, window title, URL and tidied text. When the hash matches the last saved snapshot, the pipeline can skip it.
 - `FrameRecorder` keeps the visual record. "Visual record" below describes it.
+- `RecentFrames` holds the newest frame of each display that the visual record released and allowed, for OCR. `OCRTextReader` reads text from a picture with Apple's Vision framework, and `VisionTextRecognizer` wraps it behind the `TextRecognizing` protocol so tests use a fake.
 
 To see the reader work on your own Mac, run `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`. It prints what it read from the front app and every open browser. Your terminal app needs the Accessibility permission (System Settings, Privacy & Security, Accessibility).
 
@@ -120,7 +123,8 @@ Depends on RecallCore, RecallStorage, RecallKeychain, RecallScreen, RecallAudio,
 - `MediaArchiver` uploads the media files a retention run is about to delete to Google Drive, skipping files already there. Nothing runs it yet.
 - `SearchService` runs keyword and meaning search together, and `EmbeddingIndexer` fills in the vectors.
 - `ConfigFile` reads `config.json` and builds the `RecallConfig` the app and the CLI run with.
-- `MomentMerge` decides when a growing window updates the last moment instead of adding one.
+- `MomentMerge` decides when a growing window updates the last moment instead of adding one. It never merges an `ocr` moment into an `accessibility` one or the other way round.
+- `OCRFallback` decides when to read a window's text from the visual record's frames, runs one read at a time on its own queue, and remembers the last text per window.
 - `AppStatus` and `AppStatusFile` read and write `app-status.json`, where the menu bar app says what it is doing.
 - `DataDirectory` picks the data folder: the `--data-dir` flag, then the `RECALL_DATA_DIR` environment variable, then `~/Recall`.
 - `Permissions` checks Accessibility, Screen Recording and Microphone, and `LoginItem` turns Start at login on and off.
@@ -543,7 +547,7 @@ The code has no comments. These are the facts the comments held that names and t
 - `Redactor` is idempotent because no rule matches a mask; a new rule must keep that. The password rule skips a value starting with `[` because that is already a mask, which is one reason rule order matters. A rule masks only the group that holds the secret, so the context stays readable.
 - The shortest `captureIntervalSeconds` is 0.5 s. A hot key ends in one letter or digit and includes Control, Option or Command; Shift alone is refused because Shift-R is a capital R. An empty string turns a shortcut off, and two equal shortcuts are an error. Key codes follow key position on the US layout, not the letter.
 - `CaptureSource` methods can be called from different threads, so a source is an actor or locks its state.
-- `Moment.Source.ocr` is reserved. Nothing sets it today.
+- `Moment.Source.ocr` marks a moment whose text `OCRFallback` read from the visual record's frames. Every other screen moment is `accessibility`.
 
 ### App and command line
 
@@ -673,6 +677,44 @@ The visual record's frame path has one more step since the private window fix (D
 - `BrowserWindowEvents` runs once for the video too. A window-created event or a browser launch marks the held frames from 1 second before it and asks for a survey.
 - `CaptureFilterPlan.make` takes `BrowserWindowReads`, not a list of addresses. `BrowserVideoRead` decides each browser window: cleared, or left out with an `AudioDoubt` for the status. `CaptureFilterPlan.videoDoubts` holds the on-screen ones, and `leftOutNote` turns them into the visual record's status text through `FrameSource.leftOutNote()`.
 - `BrowserWindowReads.accessibilityTitles` carries the Accessibility title of each matched window, and `titlePrivacy(of:exclusions:)` says private, not private or unknown. `BrowserWindowAddresses.titleMatches` pairs an Accessibility title with a window list title.
+
+## Text from the visual record's frames (OCR)
+
+Some windows give Accessibility little or nothing to read: games, remote desktops, canvas apps, pictures of text. For those, the screen text recorder reads the text out of a frame the visual record already released, with Vision on the Mac. There is no new capture, no screenshot call and no new permission. The decision is in `docs/decisions/2026-12-12-ocr-fallback-from-recorded-frames.md`.
+
+```
+ FrameFlow.arrived (RecallScreen)
+   CaptureGate allows the frame -> stamp the filter, the front window (CGWindowList)
+                                   and the display's frame on it -> HeldFrames
+        |   released by a survey
+        v
+ FrameRecorder.handle
+   away, or FrontWindowCheck blocks it -> RecentFrames.forget(display)
+   allowed and appended to video       -> RecentFrames.keep(frame)
+   stop, pause, away, text only, delete -> RecentFrames.forgetAll()
+
+ CapturePipeline.captureOnce (RecallKit), every 2 s
+   AccessibilityReader snapshot (now with the window's process ID and frame)
+   ScreenPrivacy.reason refuses it -> OCRFallback.leaveWindow(), stop
+   visual record off or paused     -> OCRFallback.reset()
+   OCRFallback.text(for: snapshot)
+     fewer than 20 letters of Accessibility text?
+     a kept frame of the same window (window ID, process ID, place, title), newer than
+     the tick before this window came to the front and newer than the last one read?
+     5 s since this window was last read? no read running?
+       -> job on a serial utility queue: crop the window from the brightness plane,
+          compare a 160 x 90 fingerprint with the last one, Vision only if it changed
+     the text counts once the job finished and the same window is still in front
+   -> ChangeDetector -> MomentMerge -> Redactor -> moments (source = 'ocr')
+```
+
+- A frame is kept only when it carries the stamps `FrameFlow` adds when the hold takes it, so a frame that skipped the hold never reaches OCR. It is kept only when its filter shows the front window and `FrontWindowCheck` allowed it, the same check that keeps a blocked site out of the video. `RecentFrames` holds a reference to one frame per display, not a copy.
+- The text path then runs its own check on the window in front: `ScreenPrivacy.reason` with the excluded apps, blocked sites, a browser without a readable address, private windows (unless `recordsPrivateWindows` is on) and Tor Browser. A refused window cancels any read and is never looked up.
+- The front window at the frame's arrival and at its release must be the same (`FrontWindowStamp`). Before scheduling, reading or returning OCR text, Recall matches the Accessibility window to the front window in the current on-screen list by process, title and bounds. If another window in that process has the same bounds within two points, Recall skips OCR. The window ID must match the released frame and the OCR cache entry.
+- `OCRFallback` calls `pixels.latestPictureTime` on the 2-second tick, which only takes a lock. The crop, the fingerprint and Vision run on `OCRFallback.queue`, a serial dispatch queue at utility priority, never on the main thread or a Swift concurrency thread. A window change cancels the job and the Vision request, and a result that finishes after the change is dropped.
+- The text is used from the next tick on, so an OCR moment comes about 2 to 6 seconds after the window came to the front: the frame waits in the hold for a survey, and the result waits for a tick. The first tick usually saves the window title as an `accessibility` moment.
+- `ScreenTextSource` resets `OCRFallback` (cancels the job, forgets the text it holds in memory) when the recorder is paused, away, stopped, switched to text only, or asked to delete recent history. Its status detail line reads `OCR: N reads, M moments saved`, or why there were none.
+- Without a visual record in `config.json` the app builds no `RecentFrames`, so there is no OCR at all and the status says so.
 
 ## Database upgrades
 

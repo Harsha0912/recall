@@ -6,11 +6,15 @@ extension FrameRecorder {
         counts.seen += 1
         guard frame.capturedAt > discardedUntil else { return }
         if checked.capturedWhileAway || isAway() {
+            keeper.forgetThumbnail(displayID: frame.displayID)
+            recentFrames?.forget(displayID: frame.displayID)
             counts.droppedWhileAway += 1
             ledger.dropped(.away)
             return
         }
         if checked.blockedBy != nil {
+            keeper.forgetThumbnail(displayID: frame.displayID)
+            recentFrames?.forget(displayID: frame.displayID)
             counts.droppedForPrivacy += 1
             ledger.dropped(.frontWindow)
             privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt)
@@ -31,6 +35,7 @@ extension FrameRecorder {
         do {
             guard try await append(frame), discardCount == discardsBefore else { return }
             keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
+            if capturing && !isAway() { recentFrames?.keep(frame) }
             counts.kept += 1
             failuresInARow = 0
         } catch {

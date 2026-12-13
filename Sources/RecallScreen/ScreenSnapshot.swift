@@ -8,6 +8,7 @@ public struct ScreenSnapshot: Equatable, Sendable {
     public var text: String
     public var capturedAt: Date
     public var isBrowser: Bool?
+    public var window: WindowPlace?
 
     public init(
         appName: String,
@@ -16,7 +17,8 @@ public struct ScreenSnapshot: Equatable, Sendable {
         url: String? = nil,
         text: String,
         capturedAt: Date,
-        isBrowser: Bool? = nil
+        isBrowser: Bool? = nil,
+        window: WindowPlace? = nil
     ) {
         self.appName = appName
         self.bundleID = bundleID
@@ -25,5 +27,6 @@ public struct ScreenSnapshot: Equatable, Sendable {
         self.text = text
         self.capturedAt = capturedAt
         self.isBrowser = isBrowser
+        self.window = window
     }
 }
