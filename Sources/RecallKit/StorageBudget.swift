@@ -186,7 +186,7 @@ public struct StorageBudget: Sendable {
         return plan
     }
 
-    func enforce(now: Date) -> BudgetReport {
+    func enforce(now: Date, onlyMedia: Set<String>? = nil) -> BudgetReport {
         var report = BudgetReport(
             budget: budget,
             before: 0,
@@ -205,6 +205,16 @@ public struct StorageBudget: Sendable {
             report.after = plan.sizes.total
             report.shortfall = plan.shortfall
             guard plan.isOver, plan.shortfall == nil else { return report }
+            if let onlyMedia {
+                let video = plan.videoSegments.filter { onlyMedia.contains($0.file) }
+                let audio = plan.audioSegments.filter { onlyMedia.contains($0.file) }
+                let held =
+                    video.count < plan.videoSegments.count
+                    || audio.count < plan.audioSegments.count
+                if held { plan.needsText = false }
+                plan.videoSegments = video
+                plan.audioSegments = audio
+            }
             try deleteVideo(plan.videoSegments, into: &report)
             try deleteAudio(plan.audioSegments, into: &report)
             var sizes = try settled(now: now)
