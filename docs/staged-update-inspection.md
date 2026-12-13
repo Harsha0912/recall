@@ -29,9 +29,29 @@ RECALL_UPDATE_INSPECTION="$token" taskpolicy -b nice -n 10 swift test -j 6 \
   --filter 'inspectSignedUpdateFixtures|stagedInspectionRejectsPathsAsTokens'
 ```
 
-Require both tests to pass and one `STAGED_UPDATE_V1` record. A skipped test
-provides no evidence. The inspection reads all four bundles without launching
-or changing them. It checks compatibility, including retention of existing
-features, and requires both controls to fail signature verification. Both
-triggers must report `unreviewed`. Release approval and release order require
-independent review. The fixture owner handles cleanup.
+Require both named tests to pass and exactly one record each for
+`STAGED_UPDATE_V1` and `STAGED_UPDATE_V2`. A skip, zero selected tests,
+missing record or failed test provides no proof. Without the token the
+fixture test stays disabled.
+
+V1 reads all four bundles without launching or changing them. It checks
+compatibility, including retention of existing features, and requires both
+controls to fail signature verification. Both unsigned triggers must report
+`unreviewed`.
+
+V2 signs the inspected pair with an ephemeral in-memory fixture key. One
+second before the first day ends the result is `baseline`. With the full
+24 hours elapsed, a daily check one second early returns `notDue`. A due
+daily check is eligible and a manual reservation reaches `stop` in a
+disposable encrypted journal. No process is stopped. The test reopens the
+journal and uses the installed sequence 1 and reserved sequence 2 to verify
+that repeating the review returns `replay`. A paused recorder returns `paused` and
+unknown safety returns `uncertain`. Active calls and unsafe capture also
+block eligibility. Missing, foreign-key and modified reviews must all return
+`unreviewed`.
+
+The test attempts to remove its temporary journal even on error. Cleanup
+failure fails the test and prevents V2 output. The fixture owner handles
+the staged bundles. The clock, launch observation, review key and release
+order are synthetic. Production trust and release approval require
+independent review.
