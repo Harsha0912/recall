@@ -2389,3 +2389,7 @@ The Mac test found the text of Keychain and admin password prompts saved as mome
 In the 20-question benchmark one `get_transcript` call returned 32,840 bytes, about 14,800 tokens, for "what was said in the last conversation?". The page text budget was 32,000 characters. It is now 4,000, which with the JSON around each entry is about 2,500 tokens for short speech segments. A page still holds at least one entry, and `hasMore` with `nextSince` or `nextUntil` reads the rest. The tool description says how to page and suggests a short `since` for the latest talk, since the transcript reads oldest first.
 
 A smaller budget made one old edge reachable: the timeline's `nextUntil` is rounded down to the second plus one, so a page that stopped inside a second sent the next request back to the same entries forever. A page now never ends inside a second when it is cut by the text budget; it takes the rest of that second's entries, a few at most at one capture every 2 seconds.
+
+## 2026-12-13: The welcome window says what Skip for now does and marks Start recording
+
+On a real Mac, "Skip for now" closed the window with no hint that Recall stays paused. The footnote next to the buttons now says that Skip for now keeps Recall paused until Resume recording is chosen in the menu, in place of the old "change it any time" line. "Start recording" uses the prominent button style so it reads as the main choice. It still has no Return shortcut, so pressing Return in the window does not start recording by accident.
