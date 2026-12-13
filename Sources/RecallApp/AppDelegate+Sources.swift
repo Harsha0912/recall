@@ -39,7 +39,17 @@ extension AppDelegate {
             isReady: { meaning.folder.isDownloaded(meaning.model) },
             unavailableReason: { meaning.unavailableReason }
         )
-        panelSearch = PanelSearch(context: context, search: search)
+        let media = MediaFolder(dataDirectory: context.dataDirectory)
+        panelSearch = PanelSearch(
+            context: context,
+            search: search,
+            offloaded: OffloadedMedia(mediaFolder: media) { [weak self] file in
+                guard let restorer = await self?.googleDriveRestorer(media: media) else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                _ = try await restorer.restore(file)
+            }
+        )
         let unwrapped: [any CaptureSource] = [
             LocalServer(context: context, control: controller.control, searcher: search),
             AwayStoppingSource(

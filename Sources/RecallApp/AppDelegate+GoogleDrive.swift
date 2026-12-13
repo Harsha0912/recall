@@ -69,6 +69,14 @@ extension AppDelegate {
         return result.retention
     }
 
+    func googleDriveRestorer(media: MediaFolder) -> MediaRestorer? {
+        guard keepsOldMediaOnGoogleDrive, let session = googleDrive?.session else { return nil }
+        return MediaRestorer(
+            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            mediaFolder: media
+        )
+    }
+
     private func signInToGoogleDrive(_ client: GoogleClient, _ session: DriveSession) {
         guard googleSignIn == nil else { return }
         googleSignIn = Task {

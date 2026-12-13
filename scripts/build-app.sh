@@ -89,7 +89,7 @@ cat >"$CONTENTS/Info.plist" <<PLIST
 PLIST
 
 if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
-    source <(tr -d '\r' <google-oauth.env)
+    eval "$(tr -d '\r' <google-oauth.env)"
 fi
 if [[ -n "${RECALL_GOOGLE_CLIENT_ID:-}" && -n "${RECALL_GOOGLE_CLIENT_SECRET:-}" ]]; then
     echo "==> Adding the Google Drive sign-in client"

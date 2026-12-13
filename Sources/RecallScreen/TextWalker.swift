@@ -1,6 +1,8 @@
 import Foundation
 
 public struct TextWalker {
+    public typealias Walk = (text: String, stoppedEarly: Bool)
+
     public var limits: TextWalkLimits
     var now: () -> ContinuousClock.Instant
 
@@ -14,9 +16,13 @@ public struct TextWalker {
     }
 
     public func collectText<Node: AccessibilityNode>(from root: Node) -> String {
+        walkText(from: root).text
+    }
+
+    public func walkText<Node: AccessibilityNode>(from root: Node) -> Walk {
         var state = WalkState(deadline: now() + limits.maxDuration)
         visit(root, depth: 0, state: &state)
-        return state.lines.joined(separator: "\n")
+        return (state.lines.joined(separator: "\n"), state.stoppedEarly)
     }
 
     private struct WalkState {
@@ -26,6 +32,7 @@ public struct TextWalker {
         var nodeCount = 0
         var characterCount = 0
         var isFull = false
+        var stoppedEarly = false
     }
 
     private func visit<Node: AccessibilityNode>(_ node: Node, depth: Int, state: inout WalkState) {
@@ -34,6 +41,7 @@ public struct TextWalker {
         }
         if state.nodeCount >= limits.maxNodes || now() >= state.deadline {
             state.isFull = true
+            state.stoppedEarly = true
             return
         }
         state.nodeCount += 1

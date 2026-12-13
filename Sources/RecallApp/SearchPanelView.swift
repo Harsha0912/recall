@@ -19,7 +19,8 @@ struct SearchPanelView: View {
                     item: item,
                     context: context,
                     canAccess: { model.detail == item && canAccess(context) },
-                    onBack: model.back
+                    onBack: model.back,
+                    offloaded: model.search?.offloaded
                 )
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("recall.search.detail")
