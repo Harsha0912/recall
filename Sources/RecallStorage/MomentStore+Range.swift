@@ -80,10 +80,30 @@ extension MomentStore {
             try TimeRange.bind(start, end, to: statement)
             _ = try statement.step()
             let deleted = database.changes
-            let away = try database.prepare("DELETE FROM away WHERE \(TimeRange.overlapsSQL)")
-            try TimeRange.bind(start, end, to: away)
-            _ = try away.step()
+            try cutAway(from: start, to: end)
             return deleted
+        }
+    }
+
+    private func cutAway(from start: Date, to end: Date) throws {
+        let steps: [(sql: String, dates: [Date])] = [
+            (
+                """
+                INSERT INTO away (started_at, ended_at)
+                SELECT ?2, ended_at FROM away WHERE started_at < ?1 AND ended_at > ?2
+                """,
+                [start, end]
+            ),
+            ("UPDATE away SET ended_at = ?1 WHERE started_at < ?1 AND ended_at > ?1", [start]),
+            ("UPDATE away SET started_at = ?1 WHERE started_at < ?1 AND ended_at > ?1", [end]),
+            ("DELETE FROM away WHERE started_at >= ?1 AND ended_at <= ?2", [start, end]),
+        ]
+        for step in steps {
+            let statement = try database.prepare(step.sql)
+            for (position, date) in step.dates.enumerated() {
+                try statement.bind(date, at: Int32(position + 1))
+            }
+            _ = try statement.step()
         }
     }
 
