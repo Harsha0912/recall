@@ -80,6 +80,8 @@ struct OnboardingView: View {
                         .textSelection(.enabled)
                     Text("Then ask in a new Claude Code session: \"What have I been working on?\"")
                         .foregroundStyle(.secondary)
+                    Text("Choose Allow when Claude asks to use Recall.")
+                        .foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
