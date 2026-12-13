@@ -140,7 +140,7 @@ The `recall` command. Depends on RecallKit, RecallCore, RecallServer, RecallAudi
 
 ### RecallApp
 
-The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer, RecallEmbeddings and RecallDrive.
+The menu bar app. Depends on RecallKit, RecallCore, RecallStorage, RecallServer, RecallEmbeddings, RecallAudio and RecallDrive.
 
 At launch it reads `config.json`, opens the database once (off the main thread, because that reads the Keychain), builds a `LiveSources` list and starts it. If opening fails, the app stops and shows the error with a Retry item, instead of trying every tick, which could mean a Keychain prompt every 2 seconds. `AppDelegate` owns the lifecycle, `StatusItemController` draws the menu, `AppStatusWriter` writes the `app-status.json` file and `PermissionRequester` runs the "Request permissions…" item. At quit the app stops every source before it exits. The app writes `app-status.json` in the data folder (pid, version, the three permissions, state, last capture, one line per source) on launch, on each change and every 30 seconds, because `recall status` runs in a terminal and cannot ask macOS about Recall.app's permissions. The app writes one log line per capture, never the captured text. Watch it with `log stream --predicate 'subsystem == "io.github.harsha0912.recall"'`.
 

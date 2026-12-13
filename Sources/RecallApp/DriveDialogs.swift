@@ -8,7 +8,8 @@ enum DriveDialogs {
         alert.messageText = "Also delete the copies on Google Drive?"
         alert.informativeText =
             "Recall signs out of Google Drive and stops backing up. "
-            + "The copies it already made stay on Google Drive unless you delete them."
+            + "The copies it already made stay on Google Drive unless you delete them. "
+            + "Deleting them cannot be undone."
         alert.addButton(withTitle: "Keep copies")
         let delete = alert.addButton(withTitle: "Delete copies")
         delete.hasDestructiveAction = true
