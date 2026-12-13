@@ -6,13 +6,28 @@ public enum RestoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case notEncrypted(String)
     case notOnDrive(String)
     case severalOnDrive(String)
+    case incompleteOnDrive(String)
 
     public var description: String {
         switch self {
         case .notEncrypted(let file): "\(file) is not an encrypted media file."
         case .notOnDrive(let file): "Google Drive has no copy of \(file)."
         case .severalOnDrive(let file): "Google Drive has more than one copy of \(file)."
+        case .incompleteOnDrive(let file):
+            "Google Drive's copy of \(file) has no ID, size or checksum."
         }
+    }
+}
+
+extension DriveFile {
+    static func onlyCopy(of file: String, in listed: [DriveFile]) throws -> DriveFile {
+        let copies = listed.filter { $0.name == file }
+        guard let copy = copies.first else { throw RestoreError.notOnDrive(file) }
+        guard copies.count == 1 else { throw RestoreError.severalOnDrive(file) }
+        guard !copy.id.isEmpty, (copy.size ?? 0) > 0, !(copy.md5Checksum ?? "").isEmpty else {
+            throw RestoreError.incompleteOnDrive(file)
+        }
+        return copy
     }
 }
 
@@ -29,9 +44,7 @@ public struct MediaRestorer: Sendable {
         guard file.hasSuffix(".enc") else { throw RestoreError.notEncrypted(file) }
         let url = try mediaFolder.url(for: file)
         if FileManager.default.fileExists(atPath: url.path) { return false }
-        let copies = try await drive.list().filter { $0.name == file }
-        guard let copy = copies.first else { throw RestoreError.notOnDrive(file) }
-        guard copies.count == 1 else { throw RestoreError.severalOnDrive(file) }
+        let copy = try DriveFile.onlyCopy(of: file, in: try await drive.list())
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true,

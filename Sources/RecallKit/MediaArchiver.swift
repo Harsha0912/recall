@@ -42,13 +42,24 @@ public struct MediaArchiver: Sendable {
         let planned = Self.files(goingIn: try job.run(now: now, dryRun: true))
         let files = planned.filter(isOnThisMac)
         var report = await files.isEmpty ? ArchiveReport() : self.archive(files)
-        for file in report.uploaded + report.alreadyThere {
-            do {
-                try FileManager.default.removeItem(at: try mediaFolder.url(for: file))
-                report.offloaded.append(file)
-            } catch {
-                report.errors.append("\(file): \(error)")
+        let ready = report.uploaded + report.alreadyThere
+        guard !ready.isEmpty else { return (report, try job.run(now: now, keepsMedia: true)) }
+        do {
+            let listed = try await drive.list()
+            for file in ready {
+                if let problem = copyProblem(file, in: listed, checksContent: true) {
+                    report.errors.append(problem)
+                    continue
+                }
+                do {
+                    try FileManager.default.removeItem(at: try mediaFolder.url(for: file))
+                    report.offloaded.append(file)
+                } catch {
+                    report.errors.append("\(file): \(error)")
+                }
             }
+        } catch {
+            report.errors.append("\(error)")
         }
         return (report, try job.run(now: now, keepsMedia: true))
     }
@@ -102,11 +113,20 @@ public struct MediaArchiver: Sendable {
         return copy.size == size && copy.md5Checksum == md5
     }
 
-    public func archive(_ files: [String]) async -> ArchiveReport {
-        let stored: [String: DriveFile]
+    func copyProblem(_ file: String, in listed: [DriveFile], checksContent: Bool) -> String? {
         do {
-            let copies = try await drive.list().map { ($0.name, $0) }
-            stored = Dictionary(copies) { first, _ in first }
+            let copy = try DriveFile.onlyCopy(of: file, in: listed)
+            if try matches(copy, file, checksContent: checksContent) { return nil }
+            return "\(file): the copy on Google Drive does not match"
+        } catch {
+            return "\(file): \(error)"
+        }
+    }
+
+    public func archive(_ files: [String]) async -> ArchiveReport {
+        let stored: [String: [DriveFile]]
+        do {
+            stored = Dictionary(grouping: try await drive.list(), by: \.name)
         } catch {
             return ArchiveReport(errors: ["\(error)"])
         }
@@ -115,16 +135,16 @@ public struct MediaArchiver: Sendable {
 
     func store(
         _ files: [String],
-        against stored: [String: DriveFile],
+        against stored: [String: [DriveFile]],
         checksCopies: Bool
     ) async -> ArchiveReport {
         var report = ArchiveReport()
         for file in files {
-            if let copy = stored[file] {
-                if (try? matches(copy, file, checksContent: checksCopies)) == true {
-                    report.alreadyThere.append(file)
+            if let copies = stored[file] {
+                if let problem = copyProblem(file, in: copies, checksContent: checksCopies) {
+                    report.errors.append(problem)
                 } else {
-                    report.errors.append("\(file): the copy on Google Drive does not match")
+                    report.alreadyThere.append(file)
                 }
                 continue
             }
@@ -133,7 +153,8 @@ public struct MediaArchiver: Sendable {
                 continue
             }
             do {
-                _ = try await drive.upload(try mediaFolder.url(for: file), name: file)
+                let copy = try await drive.upload(try mediaFolder.url(for: file), name: file)
+                _ = try DriveFile.onlyCopy(of: file, in: [copy])
                 report.uploaded.append(file)
             } catch let error as DriveError where error == .signedOut || error == .driveFull {
                 report.errors.append("\(error)")
