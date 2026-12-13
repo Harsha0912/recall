@@ -14,13 +14,47 @@ struct AXElementNode: AccessibilityNode {
     var urlRead: AttributeRead { readString(kAXURLAttribute) }
     var documentRead: AttributeRead { readString(kAXDocumentAttribute) }
 
-    func isSecureTextField(role: String?) -> Bool {
-        let roleRead = role.map { AttributeRead.value($0) } ?? readString(kAXRoleAttribute)
-        if roleRead == .failed || roleRead == .value(AccessibilityRole.secureTextField) {
-            return true
+    func readRole() -> (role: String?, isSecure: Bool) {
+        var values: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(
+            element,
+            [kAXRoleAttribute, kAXSubroleAttribute] as CFArray,
+            AXCopyMultipleAttributeOptions(),
+            &values
+        )
+        guard result == .success, let items = values as? [AnyObject], items.count == 2 else {
+            return Self.judgeRole(readString(kAXRoleAttribute)) { readString(kAXSubroleAttribute) }
         }
-        let subrole = readString(kAXSubroleAttribute)
-        return subrole == .failed || subrole == .value(AccessibilityRole.secureTextField)
+        let reads = items.map(Self.attributeRead)
+        return Self.judgeRole(reads[0]) { reads[1] }
+    }
+
+    static func judgeRole(
+        _ role: AttributeRead,
+        subrole: () -> AttributeRead
+    ) -> (role: String?, isSecure: Bool) {
+        let secure = AttributeRead.value(AccessibilityRole.secureTextField)
+        if role == .failed || role == secure {
+            return (role.text, true)
+        }
+        let subrole = subrole()
+        return (role.text, subrole == .failed || subrole == secure)
+    }
+
+    static func attributeRead(_ item: AnyObject) -> AttributeRead {
+        if let text = item as? String {
+            return .value(text)
+        }
+        if let url = item as? URL {
+            return .value(url.absoluteString)
+        }
+        guard CFGetTypeID(item) == AXValueGetTypeID() else { return .missing }
+        // swift-format-ignore: NeverForceUnwrap
+        let value = item as! AXValue
+        var error = AXError.success
+        guard AXValueGetType(value) == .axError else { return .missing }
+        guard AXValueGetValue(value, .axError, &error) else { return .failed }
+        return AttributeRead(error: error)
     }
 
     var children: [AXElementNode] { nodes(kAXChildrenAttribute) }

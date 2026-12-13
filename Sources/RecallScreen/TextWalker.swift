@@ -38,8 +38,8 @@ public struct TextWalker {
         }
         state.nodeCount += 1
 
-        let role = node.role
-        if node.isSecureTextField(role: role) {
+        let (role, isSecure) = node.readRole()
+        if isSecure {
             return
         }
         if let text = visibleText(of: node, role: role) {
