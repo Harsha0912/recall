@@ -440,6 +440,8 @@ ARCHITECTURE.md shows the order in which the privacy steps run.
 
 ## Testing safely
 
+Run the [synthetic workday](docs/synthetic-workday.md) to check screen exclusions, transcript lookup and MCP search with generated data. Use the [separate Mac checklist](docs/test-mac.md) for real capture and lifecycle tests.
+
 These environment variables keep a test run away from your real history, keys and models. Recall.app and `recall` read them.
 
 - `RECALL_DATA_DIR`: the data folder, instead of `~/Library/Application Support/Recall`. `--data-dir` overrides it for one command.
