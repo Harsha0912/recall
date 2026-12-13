@@ -24,10 +24,12 @@ public struct WindowPlace: Equatable, Sendable {
 }
 
 public struct WindowRequest: Equatable, Sendable {
+    public var windowID: UInt32
     public var place: WindowPlace
     public var notBefore: Date
 
-    public init(place: WindowPlace, notBefore: Date) {
+    public init(windowID: UInt32, place: WindowPlace, notBefore: Date) {
+        self.windowID = windowID
         self.place = place
         self.notBefore = notBefore
     }
@@ -44,6 +46,7 @@ public struct WindowPicture: @unchecked Sendable {
 }
 
 public protocol WindowPixelSource: Sendable {
+    func frontWindowID(for place: WindowPlace) -> UInt32?
     func latestPictureTime(for request: WindowRequest) -> Date?
     func picture(for request: WindowRequest) -> WindowPicture?
 }
@@ -66,6 +69,31 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
     private var kept: [UInt32: Kept] = [:]
 
     public init() {}
+
+    public func frontWindowID(for place: WindowPlace) -> UInt32? {
+        Self.uniqueFrontID(for: place, in: OnScreenWindow.all())
+    }
+
+    static func uniqueFrontID(for place: WindowPlace, in windows: [OnScreenWindow]) -> UInt32? {
+        guard
+            let front = FrontWindowJudge.frontWindow(
+                in: windows,
+                ownProcessID: ProcessInfo.processInfo.processIdentifier
+            ), front.windowID != kCGNullWindowID,
+            place.isSameWindow(
+                asListed: WindowPlace(
+                    processID: front.processID,
+                    frame: front.frame,
+                    title: front.title
+                )
+            ),
+            !windows.contains(where: {
+                $0.windowID != front.windowID && $0.processID == place.processID
+                    && BrowserWindowAddresses.isSamePlace(place.frame, $0.frame)
+            })
+        else { return nil }
+        return front.windowID
+    }
 
     func keep(_ frame: ScreenFrame) {
         lock.withLock {
@@ -105,6 +133,7 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
         let all = lock.withLock { kept }
         let center = CGPoint(x: request.place.frame.midX, y: request.place.frame.midY)
         guard let entry = all.values.first(where: { $0.front.display.contains(center) }),
+            request.windowID == entry.front.windowID,
             request.place.isSameWindow(asListed: entry.front.place),
             entry.frame.capturedAt > request.notBefore,
             let rect = PixelCrop.rect(

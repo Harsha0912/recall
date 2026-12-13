@@ -14,6 +14,7 @@ actor StreamRecorder {
     private let saver: AudioSegmentSaver
     private let timing: RetryTiming
     private let speechCheck: (any SpeechCheck)?
+    private let previews: PreviewAudioGate
     private let isAway: @Sendable () -> Bool
     private let now: @Sendable () -> ContinuousClock.Instant
     private var chunker: AudioChunker
@@ -43,6 +44,7 @@ actor StreamRecorder {
         chunker: AudioChunker,
         timing: RetryTiming,
         speechCheck: (any SpeechCheck)? = nil,
+        previews: PreviewAudioGate = .shared,
         isAway: @escaping @Sendable () -> Bool,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
@@ -52,6 +54,7 @@ actor StreamRecorder {
         self.chunker = chunker
         self.timing = timing
         self.speechCheck = chunker.rules.gatesOnSpeech ? speechCheck : nil
+        self.previews = previews
         self.isAway = isAway
         self.now = now
     }
@@ -127,11 +130,12 @@ actor StreamRecorder {
         stopDuringStart = nil
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples.self)
+        let previews = self.previews
         let isAway = self.isAway
         do {
             try await input.start(
                 onSamples: { piece in
-                    guard !isAway() else { return }
+                    guard !isAway(), !previews.excludes(piece) else { return }
                     continuation.yield(piece)
                 },
                 onStop: { [weak self] reason in

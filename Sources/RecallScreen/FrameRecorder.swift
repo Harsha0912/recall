@@ -54,10 +54,14 @@ public actor FrameRecorder: CaptureSource {
         isAway: @escaping @Sendable () -> Bool = { false },
         recentFrames: RecentFrames? = nil
     ) {
+        let detection = BrowserDetection(config: context.config)
         self.init(
             context: context,
-            source: ScreenCaptureFrameSource(),
-            frontWindow: AccessibilityFrontWindowCheck(exclusions: context.config.exclusions),
+            source: ScreenCaptureFrameSource(detection: detection),
+            frontWindow: AccessibilityFrontWindowCheck(
+                exclusions: context.config.exclusions,
+                detection: detection
+            ),
             segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
             now: { Date() },
             makeEncoder: makeHEVCEncoder,

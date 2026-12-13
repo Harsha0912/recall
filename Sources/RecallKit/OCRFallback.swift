@@ -32,11 +32,13 @@ public final class OCRFallback: @unchecked Sendable {
     struct WindowKey: Hashable {
         var bundleID: String
         var url: String?
+        var windowID: UInt32
         var place: WindowPlace
 
         func hash(into hasher: inout Hasher) {
             hasher.combine(bundleID)
             hasher.combine(url)
+            hasher.combine(windowID)
             hasher.combine(place.processID)
             hasher.combine(place.title)
             hasher.combine(place.frame.minX)
@@ -117,12 +119,18 @@ public final class OCRFallback: @unchecked Sendable {
 
     public func text(for snapshot: ScreenSnapshot) -> String? {
         let at = now()
-        guard let place = snapshot.window, policy.accessibilityTextIsTooShort(snapshot.text)
+        guard let place = snapshot.window, policy.accessibilityTextIsTooShort(snapshot.text),
+            let windowID = pixels.frontWindowID(for: place)
         else {
             leaveWindow(at: at)
             return nil
         }
-        let key = WindowKey(bundleID: snapshot.bundleID, url: snapshot.url, place: place)
+        let key = WindowKey(
+            bundleID: snapshot.bundleID,
+            url: snapshot.url,
+            windowID: windowID,
+            place: place
+        )
         let accessibilityHash = snapshot.text.hashValue
         let started = lock.withLock {
             schedule(key: key, accessibilityHash: accessibilityHash, at: at)
@@ -130,9 +138,13 @@ public final class OCRFallback: @unchecked Sendable {
         if let started {
             run { [self] in perform(started) }
         }
-        return lock.withLock {
+        let confirmed = lock.withLock {
             current?.needsFollowUp = job != nil
-            return confirmedText(for: key, accessibilityHash: accessibilityHash)
+            return current?.confirmed == true
+        }
+        guard confirmed, pixels.frontWindowID(for: place) == windowID else { return nil }
+        return lock.withLock {
+            confirmedText(for: key, accessibilityHash: accessibilityHash)
         }
     }
 
@@ -168,7 +180,7 @@ public final class OCRFallback: @unchecked Sendable {
         guard counts.recognized == 0 else { return "OCR: \(reads)" }
         let why =
             if counts.wanted == 0 {
-                "every window had Accessibility text"
+                "no eligible window yet"
             } else if counts.started == 0 {
                 "no recorded frame of the window yet"
             } else if counts.failed > 0 {
@@ -182,7 +194,14 @@ public final class OCRFallback: @unchecked Sendable {
     private func confirmedText(for key: WindowKey, accessibilityHash: Int) -> String? {
         guard let current, current.key == key, current.confirmed,
             current.accessibilityHash == accessibilityHash,
-            let text = memory[key]?.text, !text.isEmpty
+            let entry = memory[key], let text = entry.text, !text.isEmpty,
+            let time = pixels.latestPictureTime(
+                for: WindowRequest(
+                    windowID: key.windowID,
+                    place: key.place,
+                    notBefore: current.notBefore
+                )
+            ), time >= entry.pictureTime
         else { return nil }
         return text
     }
@@ -207,7 +226,7 @@ public final class OCRFallback: @unchecked Sendable {
         if let remembered, at.timeIntervalSince(remembered.lastStart) < policy.interval {
             return nil
         }
-        let request = WindowRequest(place: key.place, notBefore: notBefore)
+        let request = WindowRequest(windowID: key.windowID, place: key.place, notBefore: notBefore)
         guard let pictureTime = pixels.latestPictureTime(for: request) else {
             counts.noFrame += 1
             return nil
@@ -224,7 +243,9 @@ public final class OCRFallback: @unchecked Sendable {
     }
 
     private func perform(_ job: Job) {
-        guard !job.cancel.isCancelled, let picture = pixels.picture(for: job.request) else {
+        guard !job.cancel.isCancelled, let picture = pixels.picture(for: job.request),
+            pixels.frontWindowID(for: job.key.place) == job.key.windowID
+        else {
             finish(job, job.cancel.isCancelled ? .cancelled : .noPicture)
             return
         }

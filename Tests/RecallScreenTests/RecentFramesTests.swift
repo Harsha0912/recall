@@ -32,7 +32,7 @@ private func ask(
     _ place: WindowPlace = board,
     after seconds: TimeInterval? = nil
 ) -> WindowRequest {
-    WindowRequest(place: place, notBefore: seconds.map(moment) ?? .distantPast)
+    WindowRequest(windowID: 9, place: place, notBefore: seconds.map(moment) ?? .distantPast)
 }
 
 @Test func aFrameThatDidNotComeThroughTheHoldIsNeverKept() {
@@ -74,6 +74,23 @@ private func ask(
     let otherTab = WindowPlace(processID: 42, frame: boardFrame, title: "Bank")
     #expect(frames.latestPictureTime(for: ask(otherTab)) == nil)
     #expect(frames.latestPictureTime(for: ask(after: 3)) == nil)
+}
+
+@Test func identicalWindowsRequireOneUnambiguousFrontIDAndItsOwnFrame() {
+    let first = OnScreenWindow(windowID: 9, processID: 42, title: "Board", frame: boardFrame)
+    var second = first
+    second.windowID = 10
+    #expect(RecentFrames.uniqueFrontID(for: board, in: []) == nil)
+    #expect(RecentFrames.uniqueFrontID(for: board, in: [first, second]) == nil)
+    #expect(RecentFrames.uniqueFrontID(for: board, in: [second]) == 10)
+
+    let frames = RecentFrames()
+    frames.keep(released(at: 3))
+    let request = WindowRequest(windowID: 10, place: board, notBefore: .distantPast)
+    #expect(frames.latestPictureTime(for: request) == nil)
+    #expect(frames.picture(for: request) == nil)
+    frames.keep(released(at: 4, front: ShownWindow(windowID: 10, place: board)))
+    #expect(frames.picture(for: request)?.capturedAt == moment(4))
 }
 
 @Test func thePictureIsTheFrontWindowCutOutOfTheFrame() throws {

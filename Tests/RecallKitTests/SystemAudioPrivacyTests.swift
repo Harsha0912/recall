@@ -68,3 +68,43 @@ private func browser(_ bundleID: String, _ name: String, _ doubts: [AudioDoubt])
     #expect(silence.everything)
     #expect(silence.reason == "Accessibility is not granted")
 }
+
+@Test(arguments: [false, true])
+func aMappedBrowserNeverClearsAnUnmappedNamesake(mappedFirst: Bool) {
+    let doubts: [AudioDoubt] = [.unreadWindow(app: "Reader")]
+    let mapped = browser("com.google.Chrome", "Reader", doubts)
+    let other = BrowserDoubts(
+        processID: 31,
+        bundleID: "com.example.reader",
+        name: "Reader",
+        doubts: doubts
+    )
+    let privacy = AudioPrivacy(
+        excludedBundleIDs: [],
+        doubts: doubts,
+        browsers: mappedFirst ? [mapped, other] : [other, mapped]
+    )
+
+    let silence = SystemAudioPrivacy.silence(from: privacy)
+
+    #expect(silence.everything)
+    #expect(silence.reason == "a Reader window that could not be read")
+    #expect(silence.whilePlaying.map(\.processID) == [30])
+}
+
+@Test func twoMappedNamesakesKeepBothPlaybackGuards() {
+    let doubts: [AudioDoubt] = [.unreadWindow(app: "Reader")]
+    let first = browser("com.google.Chrome", "Reader", doubts)
+    var second = first
+    second.processID = 31
+    let privacy = AudioPrivacy(
+        excludedBundleIDs: [],
+        doubts: doubts,
+        browsers: [first, second]
+    )
+
+    let silence = SystemAudioPrivacy.silence(from: privacy)
+
+    #expect(!silence.everything)
+    #expect(silence.whilePlaying.map(\.processID) == [30, 31])
+}

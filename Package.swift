@@ -87,6 +87,7 @@ let package = Package(
             name: "RecallApp",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallServer", "RecallEmbeddings",
+                "RecallAudio",
             ]
         ),
 

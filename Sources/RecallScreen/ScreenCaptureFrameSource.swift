@@ -21,9 +21,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var streamsResting = false
     private var lastSurveyAt = ContinuousClock.now
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
-    private let windowEvents: any WindowEventWatch = BrowserWindowEvents()
+    private let detection: BrowserDetection
+    private var windowEvents: BrowserWindowEvents?
 
-    public init() {}
+    public init(detection: BrowserDetection = .shared) {
+        self.detection = detection
+    }
 
     public func leftOutNote() async -> String? {
         guard let flow else { return nil }
@@ -89,7 +92,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         streams = []
         streamsResting = false
-        windowEvents.stop()
+        windowEvents?.stop()
+        windowEvents = nil
         await flow?.stopped()
         records.forget()
         flow = nil
@@ -134,8 +138,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private func survey(
         watch: SurveyWatch? = nil
     ) async throws -> (SCShareableContent, CaptureFilterPlan) {
-        try await CaptureSurvey(exclusions: exclusions, addresses: addresses, records: records)
-            .take { watch?.phase($0) }
+        try await CaptureSurvey(
+            exclusions: exclusions,
+            detection: detection,
+            addresses: addresses,
+            records: records
+        ).take { watch?.phase($0) }
     }
 
     private func refreshOnce() async {
@@ -196,7 +204,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
         refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
-        windowEvents.start { [weak self] in
+        let host = LiveBrowserWatchHost(detection: detection, exclusions: exclusions)
+        let events = BrowserWindowEvents(host: host)
+        windowEvents = events
+        events.start { [weak self] in
             flow.windowAppeared(at: ContinuousClock.now)
             Task { await self?.refresh() }
         }

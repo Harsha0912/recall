@@ -382,3 +382,97 @@ private func remembered(
     #expect(remembered(memory, onScreen, read: [:]).doubt == .unreadWindow(app: "Google Chrome"))
     #expect(remembered(memory, offSpace, read: [:]).doubt == .unreadWindow(app: "Google Chrome"))
 }
+
+@Test func aNeverBrowserNeedsAReadableTitleWhenPrivateWindowsAreExcluded() {
+    let app = ScreenApp(processID: 30, bundleID: "com.example.reader", name: "Reader")
+    let detection = BrowserDetection(neverBrowserBundleIDs: [app.bundleID])
+    let window = ScreenWindow(windowID: 7, processID: 30, title: "Page", frame: normalFrame)
+    func survey(_ titles: WindowTitleReads, exclusions: ExclusionList = .defaults) -> AudioPrivacy {
+        AudioPrivacySurvey.privacy(
+            apps: [app],
+            windows: [window],
+            reads: BrowserWindowReads(),
+            exclusions: exclusions,
+            titleReads: titles,
+            detection: detection
+        )
+    }
+
+    let unread = WindowTitleReads(unread: [7])
+    #expect(survey(unread).doubts == [.unreadWindow(app: "Reader")])
+    #expect(survey(WindowTitleReads(titles: [7: [""]])).doubts == [.unreadWindow(app: "Reader")])
+    #expect(survey(WindowTitleReads(trusted: false)).doubts == [.noAccessibility])
+    #expect(survey(WindowTitleReads(titles: [7: ["Page"]])).doubts.isEmpty)
+
+    var excluded = ExclusionList.defaults
+    excluded.bundleIDs.insert(app.bundleID)
+    let result = survey(unread, exclusions: excluded)
+    #expect(result.excludedBundleIDs.contains(app.bundleID))
+    #expect(result.doubts.isEmpty)
+
+    var recording = ExclusionList.defaults
+    recording.recordsPrivateWindows = true
+    #expect(survey(unread, exclusions: recording).doubts.isEmpty)
+}
+
+@Test func aNeverBrowserNeedsPrivacyProofForHiddenAudio() {
+    let app = ScreenApp(processID: 30, bundleID: "com.example.reader", name: "Reader")
+    let detection = BrowserDetection(neverBrowserBundleIDs: [app.bundleID])
+    let window = ScreenWindow(
+        windowID: 7,
+        processID: 30,
+        title: "Page",
+        frame: normalFrame,
+        isOnScreen: false
+    )
+    func survey(
+        _ titles: WindowTitleReads,
+        exclusions: ExclusionList = .defaults,
+        detector: BrowserDetection
+    ) -> AudioPrivacy {
+        AudioPrivacySurvey.privacy(
+            apps: [app],
+            windows: [window],
+            reads: BrowserWindowReads(),
+            exclusions: exclusions,
+            titleReads: titles,
+            detection: detector
+        )
+    }
+
+    let missing = WindowTitleReads()
+    #expect(survey(missing, detector: detection).doubts == [.unreadWindow(app: "Reader")])
+    let untrusted = WindowTitleReads(trusted: false)
+    #expect(survey(untrusted, detector: detection).doubts == [.noAccessibility])
+    let hidden = WindowTitleReads(titles: [7: ["Page - Incognito"]])
+    #expect(survey(hidden, detector: detection).doubts == [.privateWindow(app: "Reader")])
+    #expect(survey(missing, detector: BrowserDetection()).doubts.isEmpty)
+    var excluded = ExclusionList.defaults
+    excluded.bundleIDs.insert(app.bundleID)
+    #expect(survey(missing, exclusions: excluded, detector: detection).doubts.isEmpty)
+    var allowed = ExclusionList.defaults
+    allowed.recordsPrivateWindows = true
+    #expect(survey(missing, exclusions: allowed, detector: detection).doubts.isEmpty)
+}
+
+@Test func aNeverBrowserWithUnknownHiddenGeometryKeepsTheHoldUnlessAlreadyExcluded() {
+    let app = ScreenApp(processID: 30, bundleID: "com.example.reader.helper", name: "Reader")
+    let detection = BrowserDetection(neverBrowserBundleIDs: [app.bundleID])
+    let window = ScreenWindow(windowID: 7, processID: 30, title: "", isOnScreen: false)
+    func survey(_ exclusions: ExclusionList) -> AudioPrivacy {
+        AudioPrivacySurvey.privacy(
+            apps: [app],
+            windows: [window],
+            reads: BrowserWindowReads(),
+            exclusions: exclusions,
+            detection: detection
+        )
+    }
+
+    #expect(survey(.defaults).doubts == [.unreadWindow(app: "Reader")])
+    var blocked = ExclusionList.defaults
+    blocked.bundleIDs.insert("COM.EXAMPLE.READER")
+    #expect(survey(blocked).doubts.isEmpty)
+    let watcher = LiveBrowserWatchHost(detection: detection, exclusions: blocked)
+    #expect(!watcher.watches(bundleID: app.bundleID, bundleURL: nil))
+}

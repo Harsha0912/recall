@@ -30,9 +30,18 @@ private func shade(_ gray: CGFloat) -> CGImage {
 
 private final class FakePixels: WindowPixelSource, @unchecked Sendable {
     private let lock = NSLock()
+    private var frontID: UInt32? = 9
     private var time: Date?
     private var image = shade(1)
     private var asked: [WindowRequest] = []
+
+    func switchFront(to id: UInt32?) {
+        lock.withLock { frontID = id }
+    }
+
+    func frontWindowID(for place: WindowPlace) -> UInt32? {
+        lock.withLock { frontID }
+    }
 
     func show(_ image: CGImage, at seconds: TimeInterval) {
         lock.withLock {
@@ -494,6 +503,40 @@ func sameTitleWindowsAtDifferentPositionsDoNotShareOCR(switchDuringRead: Bool) {
     #expect(ocr.text(for: second) == "Second board")
 }
 
+@Test func identicalWindowsWithDifferentIDsNeverShareOCR() {
+    let rig = Rig(reply: "First board")
+    let pixels = rig.pixels
+    pixels.show(shade(0.5), at: 99)
+    rig.recognizer.whileReading { pixels.switchFront(to: 10) }
+    #expect(rig.ocr.text(for: snapshot()) == nil)
+    #expect(rig.ocr.text(for: snapshot()) == nil)
+
+    rig.clock.set(102)
+    pixels.show(shade(0.2), at: 101)
+    rig.recognizer.respond(with: "Second board")
+    #expect(rig.ocr.text(for: snapshot()) == "Second board")
+    pixels.switchFront(to: 9)
+    #expect(rig.ocr.text(for: snapshot()) == nil)
+}
+
+@Test func ambiguousFrontWindowBlocksQueuedRecognitionAndCachedText() {
+    let rig = Rig(holdsJobs: true)
+    rig.pixels.show(shade(0.5), at: 99)
+    #expect(rig.ocr.text(for: snapshot()) == nil)
+    rig.pixels.switchFront(to: nil)
+    rig.jobs.runAll()
+    #expect(rig.recognizer.calls == 0)
+
+    rig.clock.set(106)
+    rig.pixels.switchFront(to: 9)
+    rig.pixels.show(shade(0.2), at: 105)
+    #expect(rig.ocr.text(for: snapshot()) == nil)
+    rig.jobs.runAll()
+    #expect(rig.ocr.text(for: snapshot()) != nil)
+    rig.pixels.switchFront(to: nil)
+    #expect(rig.ocr.text(for: snapshot()) == nil)
+}
+
 @Test func leavingForAnExcludedWindowCancelsTheRead() throws {
     let rig = Rig(holdsJobs: true)
     rig.pixels.show(shade(0.5), at: 50)
@@ -617,7 +660,7 @@ func sameTitleWindowsAtDifferentPositionsDoNotShareOCR(switchDuringRead: Bool) {
     let (pipeline, _) = try pipeline([snapshot("OK")], rig: rig)
     let source = ScreenTextSource(pipeline: pipeline, interval: 60, isTrusted: { true })
     #expect(
-        await source.statusDetails() == ["OCR: 0 reads, every window had Accessibility text"]
+        await source.statusDetails() == ["OCR: 0 reads, no eligible window yet"]
     )
 
     rig.pixels.show(shade(0.5), at: 50)
