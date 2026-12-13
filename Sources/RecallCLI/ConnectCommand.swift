@@ -5,8 +5,15 @@ import RecallKit
 struct ConnectCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "connect",
-        abstract: "Add Recall to Claude Code by running `claude mcp add` for you."
+        abstract: "Add Recall as an MCP server for Claude Code or Codex."
     )
+
+    enum Client: String, ExpressibleByArgument {
+        case claude, codex
+    }
+
+    @Option(help: "Assistant to connect. Its model may receive private Recall results.")
+    var client: Client = .claude
 
     @OptionGroup var data: DataOptions
 
@@ -15,12 +22,21 @@ struct ConnectCommand: ParsableCommand {
             print("Could not find this recall's own path.")
             throw ExitCode.failure
         }
-        let setup = ClaudeSetup(recall: recall, dataDirectory: data.directory)
         if !Self.isInsideApp(recall) {
-            print("Note: \(recall.path) is not the recall inside Recall.app, so Claude may get")
+            let assistant = client == .claude ? "Claude" : "Codex"
+            print(
+                "Note: \(recall.path) is not the recall inside Recall.app, so \(assistant) may get"
+            )
             print("a Keychain prompt. Run Recall.app's own recall to connect that one instead.")
         }
         let path = ProcessInfo.processInfo.environment["PATH"]
+        if client == .codex {
+            let setup = CodexSetup(recall: recall, dataDirectory: data.directory)
+            try setup.connect(path: path)
+            print("Recall is configured. Start a new Codex session to use it.")
+            return
+        }
+        let setup = ClaudeSetup(recall: recall, dataDirectory: data.directory)
         guard let claude = Self.findClaude(path: path) else {
             print("Claude Code's `claude` command is not on your PATH. Install Claude Code,")
             print("or run this yourself:")
