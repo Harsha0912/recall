@@ -99,10 +99,11 @@ public actor LiveSources {
 
     private func startNow(control: RecordingControl) async {
         observation?.cancel()
-        observation = control.observe { [weak self] _ in
+        let watcher = control.observe { [weak self] _ in
             Task { await self?.follow(control) }
         }
-        let state = control.currentOrPaused()
+        observation = watcher
+        let state = watcher.initial
         handledDiscardRequest = state.discardBuffersRequestedAt
         startedControl = control
         for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
@@ -121,9 +122,15 @@ public actor LiveSources {
         }
     }
 
+    private func currentState(_ control: RecordingControl) -> RecordingState {
+        let state = control.currentOrPaused()
+        observation?.recheckIfDifferent(from: state)
+        return state
+    }
+
     func follow(_ control: RecordingControl) async {
         await inOrder {
-            let state = control.currentOrPaused()
+            let state = await self.currentState(control)
             await self.applyNow(state)
             await self.discardIfAsked(state)
         }
@@ -208,7 +215,7 @@ public actor LiveSources {
         stillStopping.remove(index)
         lateStops[index] = nil
         if started, let control = startedControl {
-            await startOne(sources[index], state: control.currentOrPaused())
+            await startOne(sources[index], state: currentState(control))
         }
         reportHandler?(report())
     }

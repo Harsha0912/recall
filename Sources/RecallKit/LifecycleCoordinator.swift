@@ -377,7 +377,7 @@ public final class LifecycleCoordinator {
             lockNoticed = false
         }
         guard gate.set(reason, active: active), running, !asleep else { return }
-        enqueue { [control] in await $0.apply(control.currentOrPaused()) }
+        enqueue { [control] in await $0.follow(control) }
     }
 
     private func endCallMode(because why: String) {

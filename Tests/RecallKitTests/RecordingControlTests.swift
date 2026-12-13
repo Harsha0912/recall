@@ -18,6 +18,41 @@ private final class Seen: @unchecked Sendable {
     #expect(!state.paused && !state.callMode && state.visualRecordEnabled)
 }
 
+@Test func anInaccessibleControlFolderCannotResumeRecording() throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    let files = FileManager.default
+    let folder = control.dataDirectory
+    try control.write(RecordingState(paused: true))
+    defer {
+        try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try? files.removeItem(at: folder)
+    }
+
+    try files.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+    #expect(throws: RecordingControlError.self) { try control.read() }
+    #expect(control.currentOrPaused().paused)
+}
+
+@Test func aDanglingAncestorCannotResumeRecordingInAMissingSubfolder() throws {
+    let ancestor = temporaryFolder()
+    let control = RecordingControl(dataDirectory: ancestor.appendingPathComponent("a/b/data"))
+    #expect(try control.read() == RecordingState())
+
+    try FileManager.default.createSymbolicLink(at: ancestor, withDestinationURL: temporaryFolder())
+    defer { try? FileManager.default.removeItem(at: ancestor) }
+    #expect(throws: RecordingControlError.self) { try control.read() }
+    #expect(control.currentOrPaused().paused)
+}
+
+@Test func anInvalidControlParentCannotResumeRecording() throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    try Data().write(to: control.dataDirectory)
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+
+    #expect(throws: RecordingControlError.self) { try control.read() }
+    #expect(control.currentOrPaused().paused)
+}
+
 @Test func changesAreSavedPrivately() throws {
     let control = RecordingControl(dataDirectory: temporaryFolder())
 
@@ -78,6 +113,94 @@ private final class Seen: @unchecked Sendable {
             RecordingState(paused: true), RecordingState(), RecordingState(paused: true),
         ]
     )
+}
+
+@Test func anObserverPausesWhenAReadableControlBecomesInaccessible() async throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    try control.write(RecordingState())
+    let seen = Seen()
+    let observation = control.observe(every: 0.1) { seen.add($0) }
+    defer { observation.cancel() }
+
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0],
+        ofItemAtPath: control.fileURL.path
+    )
+    try await waitFor(within: 2) { !seen.all.isEmpty }
+    #expect(seen.all == [.unreadable])
+
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o600],
+        ofItemAtPath: control.fileURL.path
+    )
+    try await waitFor(within: 2) { seen.all.count == 2 }
+    #expect(seen.all == [.unreadable, RecordingState()])
+}
+
+@Test(arguments: [false, true])
+func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) async throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let seen = Seen()
+    let observation = control.observe(every: 0.1) { seen.add($0) }
+    defer { observation.cancel() }
+
+    if danglingLink {
+        try FileManager.default.createSymbolicLink(
+            at: control.dataDirectory,
+            withDestinationURL: temporaryFolder()
+        )
+    } else {
+        try Data().write(to: control.dataDirectory)
+    }
+    try await waitFor(within: 2) { !seen.all.isEmpty }
+    #expect(seen.all == [.unreadable])
+
+    try FileManager.default.removeItem(at: control.dataDirectory)
+    try await waitFor(within: 2) { seen.all.count == 2 }
+    #expect(seen.all == [.unreadable, RecordingState()])
+}
+
+@Test func anObserverPausesWhenADanglingLinkReplacesAMissingControl() async throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    let files = FileManager.default
+    try files.createDirectory(at: control.dataDirectory, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: control.dataDirectory) }
+    let seen = Seen()
+    let observation = control.observe(every: 0.1) { seen.add($0) }
+    defer { observation.cancel() }
+
+    let target = control.dataDirectory.appendingPathComponent("target")
+    try files.createSymbolicLink(at: control.fileURL, withDestinationURL: target)
+    #expect(control.currentOrPaused().paused)
+    try await waitFor(within: 2) { !seen.all.isEmpty }
+    #expect(seen.all == [.unreadable])
+
+    try Data("{}".utf8).write(to: target)
+    try await waitFor(within: 2) { seen.all.count == 2 }
+    #expect(seen.all == [.unreadable, RecordingState()])
+}
+
+@Test func aFailedInitialReadRecoversWithoutAControlFileWrite() async throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    try control.write(RecordingState())
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0],
+        ofItemAtPath: control.fileURL.path
+    )
+    #expect(throws: RecordingControlError.self) { try control.read() }
+    let seen = Seen()
+    let observation = control.observe(every: 0.1) { seen.add($0) }
+    defer { observation.cancel() }
+
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o600],
+        ofItemAtPath: control.fileURL.path
+    )
+    try await waitFor(within: 2) { !seen.all.isEmpty }
+    #expect(seen.all == [RecordingState()])
 }
 
 @Test func switchesSayWhatEachRecorderShouldDo() {
