@@ -46,6 +46,11 @@ extension AppDelegate {
             do {
                 let receiver = try await SignInReceiver()
                 defer { receiver.stop() }
+                let timeout = Task {
+                    try await Task.sleep(for: .seconds(300))
+                    receiver.stop()
+                }
+                defer { timeout.cancel() }
                 let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
                 let page = try signIn.authorizationURL()
                 driveSignInPage = page
