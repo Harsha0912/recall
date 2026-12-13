@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
     var todayReadAt: Date?
+    var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
     private var menuBarWatch = MenuBarItemWatch()

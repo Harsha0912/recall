@@ -60,3 +60,13 @@ let dwellCases = [
 func dwellIsTheCappedGapPlusTheUpdatedSpan(_ dwellCase: DwellCase) {
     #expect(DwellEstimator.seconds(for: dwellCase.moments) == dwellCase.expected)
 }
+
+@Test func timeAwayFromTheMacDoesNotCount() {
+    let away = DateInterval(
+        start: Date(timeIntervalSince1970: 50),
+        end: Date(timeIntervalSince1970: 250)
+    )
+    let moments = [moment(0), moment(100), moment(200), moment(300)]
+
+    #expect(DwellEstimator.seconds(for: moments, away: [away]) == [50, 0, 50, 0])
+}
