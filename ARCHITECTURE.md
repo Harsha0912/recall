@@ -594,7 +594,7 @@ The code has no comments. These are the facts the comments held that names and t
 
 ## Media that waits for its row
 
-`SegmentSaver` and `AudioSegmentSaver` write the media file first and insert its row after. When the insert stays busy through `BusyRetry`, `PendingMediaRows.keep` writes the row, encrypted, to `.<id>.row` beside the file. `MediaSweep` skips a file that has a `.row` beside it, and a `.row` whose file still exists. Given a `LazyMediaFiles`, the sweep first calls `PendingMediaRows.recover`, which inserts each intact file's row and logs a damaged or missing one in `media-lost.log`. `LiveCapture` and both retention callers pass one. `StorageNotes` turns the waiting count, the loss log and the purge marker into `recall status` lines.
+`SegmentSaver` and `AudioSegmentSaver` write the media file first and insert its row after. When the insert stays busy through `BusyRetry`, `PendingMediaRows.keep` writes the row, encrypted, to `.<id>.row` beside the file. `MediaSweep` skips a file that has a `.row` beside it, and a `.row` whose file still exists. Given a `LazyMediaFiles`, the sweep first calls `PendingMediaRows.recover`, which inserts each intact file's row and logs a damaged or missing one in `media-lost.log`. `CaptureContext.live` and both retention callers pass one. `StorageNotes` turns the waiting count, the loss log and the purge marker into `recall status` lines.
 
 ## Sleep, lock and login
 
@@ -727,3 +727,12 @@ Some windows give Accessibility little or nothing to read: games, remote desktop
 `RecallDatabase.connect` holds the schema lock, reads `user_version` and, for an existing file below the latest version, hands it to `DatabaseUpgrade`. That opens the file in exclusive locking mode (which fails while any other process has it open), checkpoints, copies it to `recall.db-backup-*`, and runs the migrations with a progress callback. The app passes a callback that sets `MenuState.upgrade`; CLI commands print progress to standard error; `recall status` reads `recall.db-upgrading.json` while the lock is held. `RetentionJob` removes backups older than `DatabaseUpgrade.backupDays`.
 
 `StorageBudget.plan` decides the budget step from current sizes, deletable media (ended over 24 hours ago, audio only once transcribed) and, when allowed, older text. `enforce` carries it out, `dryRun` reports it, and `recall status` prints `BudgetPlan.statusLine`.
+
+## Where the live wiring lives
+
+`Sources/RecallKit/LiveCapture.swift` is split into two files, each named after what it holds:
+
+- `CapturePipeline+Live.swift`: `CapturePipeline.live`, which builds the text pipeline (Accessibility reader, moments store, exclusions, OCR fallback when a visual record is kept) and its private `openMoments` helper.
+- `CaptureContext+Live.swift`: `CaptureContext.live`, which opens the database with the Keychain key store, builds `LazyMediaFiles` and starts the background `MediaSweep`.
+
+`CaptureSource` keeps its name for now; renaming it, or giving status-only types their own protocol, is still open in issue #81.

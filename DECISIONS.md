@@ -2540,3 +2540,7 @@ Costs:
 ## 2026-12-13: Test fakes move to RecallTestSupport and dead shims go
 
 Issue #80 listed code in the app's modules that only tests used, or nothing used. `HashingEmbeddingEngine` and `KeywordSearch` are test fakes, so they move unchanged to a new library target, `RecallTestSupport`, under `Tests/`, which only the test targets depend on; they no longer ship inside Recall.app. `FrameRecorder.purgeVideo(olderThan:)` had no caller, since `RetentionJob` and the tests call `VideoRetention` directly, so it is deleted. The `MomentStore.open(in:)`, `openExisting(in:)` and `fileName` shims over `RecallDatabase` are deleted: `CapturePipeline.live` opens a `RecallDatabase` with the Keychain key store and the default silent upgrade, as the shim did, and the tests open `RecallDatabase` directly. `chooseEngineTier` and `SearchResultFormatter` were already gone on main.
+
+## 2026-12-13: LiveCapture.swift is split by what it holds
+
+Issue #81 noted that `LiveCapture.swift` held `CapturePipeline.live` and `CaptureContext.live` under a name that said neither. The file is split into `CapturePipeline+Live.swift` and `CaptureContext+Live.swift`, the usual `Type+Topic` naming. The code moves verbatim, so behaviour does not change. `CaptureContext.live` is the larger part, so it takes the old file's history through `git mv`. Both files keep the full original import list, so neither loses a module it needed. The `CaptureSource` rename in the same issue touches many files that other open pull requests also change, so it is left for a later change.
