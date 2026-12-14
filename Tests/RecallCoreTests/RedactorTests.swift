@@ -180,3 +180,11 @@ func leavesOrdinaryTextAlone(text: String) {
     let secrets = Redactor().secrets(in: "api_key:\n\(value)\nhello")
     #expect(secrets == [Redactor.Secret(text: value, mask: "[REDACTED:api-key]")])
 }
+
+@Test func skipsRuleWhenRequiredTextIsMissing() {
+    let rule = RedactionRule(name: "Test", label: "test", regex: "abc", requiredText: "zzz")
+    let redactor = Redactor(rules: [rule])
+
+    #expect(redactor.redact("abc") == "abc")
+    #expect(redactor.redact("abc zzz") == "[REDACTED:test] zzz")
+}
