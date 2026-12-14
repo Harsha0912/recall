@@ -123,3 +123,70 @@ import Testing
         try store.search("Hi").first?.moment.text == "History of Rome\nHistory of Greece\nHi"
     )
 }
+
+private func makeHoldingPipeline(_ snapshots: [ScreenSnapshot]) throws -> (
+    CapturePipeline, MomentStore
+) {
+    let (_, store) = try makePipeline([])
+    let pipeline = CapturePipeline(
+        provider: FakeSnapshotProvider(snapshots),
+        store: store,
+        exclusions: .defaults,
+        shortestUpdateGap: 30
+    )
+    return (pipeline, store)
+}
+
+@Test func growthIsHeldUntilTheUpdateGapPasses() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("Question\nThe answer is", at: 0),
+        makeSnapshot("Question\nThe answer is forty", at: 2),
+        makeSnapshot("Question\nThe answer is forty two", at: 4),
+        makeSnapshot("Question\nThe answer is forty two\nCopy", at: 32),
+    ])
+
+    guard case .saved = try pipeline.captureOnce() else {
+        Issue.record("expected the first capture to save")
+        return
+    }
+    #expect(try pipeline.captureOnce() == .held)
+    #expect(try pipeline.captureOnce() == .held)
+    #expect(try store.search("forty").isEmpty)
+    guard case .updated(let last) = try pipeline.captureOnce() else {
+        Issue.record("expected the capture after the gap to update")
+        return
+    }
+    #expect(last.text == "Question\nThe answer is forty two\nCopy")
+    #expect(try store.count() == 1)
+}
+
+@Test func heldGrowthIsSavedBeforeAnotherWindowStartsAMoment() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", title: "Note A", at: 0),
+        makeSnapshot("draft continues", title: "Note A", at: 2),
+        makeSnapshot("something else", title: "Note B", at: 4),
+    ])
+
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    try pipeline.captureOnce()
+
+    #expect(try store.count() == 2)
+    #expect(try store.search("continues").first?.moment.text == "draft continues")
+}
+
+@Test func forgettingTheLastSavedDropsHeldGrowth() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", title: "Note A", at: 0),
+        makeSnapshot("draft continues", title: "Note A", at: 2),
+        makeSnapshot("something else", title: "Note B", at: 4),
+    ])
+
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    pipeline.forgetLastSaved()
+    try pipeline.captureOnce()
+
+    #expect(try store.count() == 2)
+    #expect(try store.search("continues").isEmpty)
+}

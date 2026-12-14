@@ -10,6 +10,8 @@ public final class CapturePipeline {
     private let redactor: Redactor
     public let ocr: OCRFallback?
     public var readsPixels = true
+    private let shortestUpdateGap: TimeInterval
+    private var held: (snapshot: ScreenSnapshot, source: Moment.Source)?
     private var changeDetector = ChangeDetector()
     private var lastSaved: (moment: Moment, snapshot: ScreenSnapshot)?
     private var lastSecrets: (window: [String?], secrets: [Redactor.Secret])?
@@ -19,13 +21,15 @@ public final class CapturePipeline {
         store: MomentStore,
         exclusions: ExclusionList,
         redactor: Redactor = Redactor(),
-        ocr: OCRFallback? = nil
+        ocr: OCRFallback? = nil,
+        shortestUpdateGap: TimeInterval = 0
     ) {
         self.provider = provider
         self.store = store
         self.exclusions = exclusions
         self.redactor = redactor
         self.ocr = ocr
+        self.shortestUpdateGap = shortestUpdateGap
     }
 
     @discardableResult
@@ -57,18 +61,41 @@ public final class CapturePipeline {
         guard changeDetector.hasChanged(snapshot) else {
             return .unchanged
         }
+        if holdsBack(snapshot, source: source) {
+            held = (snapshot, source)
+            return .held
+        }
+        return try write(snapshot, source: source)
+    }
 
+    private func write(_ snapshot: ScreenSnapshot, source: Moment.Source) throws -> CaptureOutcome {
         let carried = carriedSecrets(in: snapshot)
         if let grown = merged(with: snapshot, source: source, carrying: carried) {
+            held = nil
             try store.update(grown)
             remember(grown, from: snapshot, carrying: carried)
             return .updated(grown)
+        }
+        if let pending = held {
+            held = nil
+            _ = try write(pending.snapshot, source: pending.source)
+            return try write(snapshot, source: source)
         }
 
         let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
         try store.insert(moment)
         remember(moment, from: snapshot, carrying: carried)
         return .saved(moment)
+    }
+
+    private func holdsBack(_ snapshot: ScreenSnapshot, source: Moment.Source) -> Bool {
+        guard let last = lastSaved, last.moment.source == source else { return false }
+        let lastSavedAt = last.moment.updatedAt ?? last.moment.timestamp
+        guard snapshot.capturedAt.timeIntervalSince(lastSavedAt) < shortestUpdateGap else {
+            return false
+        }
+        return MomentMerge.kind(lastSaved: last.snapshot, lastSavedAt: lastSavedAt, next: snapshot)
+            != nil
     }
 
     private func merged(
@@ -124,6 +151,7 @@ public final class CapturePipeline {
     private static let minimumCarriedLength = 8
 
     public func forgetLastSaved() {
+        held = nil
         lastSaved = nil
         lastSecrets = nil
         changeDetector = ChangeDetector()
