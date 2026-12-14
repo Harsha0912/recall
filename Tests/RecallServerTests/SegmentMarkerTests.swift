@@ -93,6 +93,13 @@ private enum SegmentMarker {
             #expect(peaks.allSatisfy { $0 <= 8 })
             index += 1
         }
+        if let error = reader.error {
+            let failure = error as NSError
+            print("marker reader failed after \(index) frames, code \(failure.code)")
+            if let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError {
+                print("marker underlying code \(cause.code)")
+            }
+        }
         #expect(reader.status == .completed)
         #expect(index == expectedMS.count)
     }
