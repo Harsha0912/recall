@@ -96,7 +96,7 @@ struct UICommand: AsyncParsableCommand {
 
     private func show(_ ticketLink: URL) {
         var link = ticketLink
-        if let seconds = at.flatMap(Self.seconds(from:)) {
+        if let seconds = at.flatMap({ Self.seconds(from: $0) }) {
             link = SearchPageLink.adding(at: seconds, to: ticketLink)
         }
         if noOpen {
