@@ -236,7 +236,10 @@ extension SystemAudioInput {
         guard lock.withLock({ session == current }) else { throw CancellationError() }
         if silence.everything {
             let text = "silenced: \(silence.reason ?? "privacy")"
-            return (.hearingNothing, SurveyNote(text: text, details: silence.details))
+            return (
+                .hearingNothing,
+                SurveyNote(text: text, details: silence.details, guards: silence.whilePlaying)
+            )
         }
         let running = runningApps()
         let unlisted = Set(
