@@ -165,11 +165,12 @@ struct UpdateJournal {
                 prior.confirmedLaunch == prior.transaction.originalLaunch,
                 prior.launchIntent == nil
             else { throw Failure.conflict }
-            let tx = prior.transaction
-            guard time >= tx.lastObservation,
+            var tx = prior.transaction
+            guard time.timeIntervalSince1970.isFinite, time >= tx.lastObservation,
                 tx.step == .relaunch
                     || (tx.step == .launch && sequence.authorizesForwardProgress(at: time))
             else { throw Failure.ineligible }
+            tx.recordLaunchIntent(at: time)
             var intent = prior.replacing(tx)
             intent.confirmedLaunch = prior.confirmedLaunch
             intent.launchIntent = true

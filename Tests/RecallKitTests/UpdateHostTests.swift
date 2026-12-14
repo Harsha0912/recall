@@ -12,6 +12,7 @@ private final class Runtime {
     let original = UUID()
     var time = Date(timeIntervalSince1970: 1_800_000_000)
     var process: Tx.Runtime = .stopped
+    var firstCapture: Date?
     var safety = Tx.Safety.safe
     var recoverable = true
     var exchanges = 0
@@ -23,9 +24,12 @@ private final class Runtime {
     var competing: (() throws -> Void)?
 }
 
-private func withHost(confirm: Bool = true, _ body: (UpdateHost, Runtime, UUID) throws -> Void)
-    throws
-{
+private func withHost(
+    confirm: Bool = true,
+    benchmark: Bool = true,
+    trigger: UpdateCadence.Trigger = .manual,
+    _ body: (UpdateHost, Runtime, UUID) throws -> Void
+) throws {
     try staged { installed in
         try staged { alternate in
             var candidate = alternate
@@ -54,7 +58,7 @@ private func withHost(confirm: Bool = true, _ body: (UpdateHost, Runtime, UUID) 
                 now: { runtime.time },
                 observe: {
                     .init(
-                        benchmark: .active(since: start),
+                        benchmark: benchmark ? .active(since: start) : .inactive,
                         paused: false,
                         safety: runtime.safety,
                         schema: old.schema,
@@ -80,7 +84,7 @@ private func withHost(confirm: Bool = true, _ body: (UpdateHost, Runtime, UUID) 
                 signature: signer.signature(for: payload.signingBytes())
             )
             let result = try coordinator.prepare(
-                .manual,
+                trigger,
                 from: .bootstrap(
                     history: .init(installedSequence: 1, highWater: 1, lastObserved: start),
                     launchID: runtime.original
@@ -131,7 +135,7 @@ private func withHost(confirm: Bool = true, _ body: (UpdateHost, Runtime, UUID) 
                 health: { id in
                     .init(
                         launchID: id,
-                        firstCapture: runtime.time,
+                        firstCapture: runtime.firstCapture ?? runtime.time,
                         searchPassed: true,
                         mcpPassed: true
                     )
@@ -197,11 +201,17 @@ struct UpdateHostTests {
             #expect(throws: Failure.unavailable) { try host.advance(expected: swap.id) }
             let launch = try host.advance(expected: swap.id)
             try #require(launch.transaction.step == .launch && runtime.exchanges == 1)
+            runtime.time.addTimeInterval(10)
             runtime.interruptLaunch = true
             #expect(throws: Failure.unavailable) { try host.advance(expected: launch.id) }
             let attempt = try checkpoint(host)
             try #require(attempt.launchIntent == true && attempt.id != launch.id)
+            #expect(attempt.transaction.lastObservation == runtime.time)
             #expect(throws: Failure.conflict) { try host.advance(expected: launch.id) }
+            runtime.time.addTimeInterval(-1)
+            #expect(throws: Failure.ineligible) { try host.advance(expected: attempt.id) }
+            try #require(try checkpoint(host).id == attempt.id)
+            runtime.time.addTimeInterval(1)
             let verify = try host.advance(expected: attempt.id)
             try #require(verify.transaction.step == .verify && runtime.launches == 1)
             let done = try host.advance(expected: verify.id)
@@ -229,6 +239,55 @@ struct UpdateHostTests {
             #expect(blocked.transaction.step == .needsAttention)
             #expect(runtime.launches == 1 && runtime.exchanges == 1)
             #expect(blocked.completed.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true], [-1, 0, 1, 3, 4])
+    func captureMustFallBetweenLaunchIntentAndHealth(recovery: Bool, offset: Int) throws {
+        let trigger: UpdateCadence.Trigger = recovery ? .daily : .manual
+        try withHost(benchmark: recovery, trigger: trigger) { host, runtime, id in
+            let last = runtime.time
+            let exchange = try host.advance(
+                expected: id,
+                lastCapture: last,
+                stoppedLaunch: runtime.original
+            )
+            runtime.time.addTimeInterval(2)
+            var launch = try host.advance(expected: exchange.id)
+            if recovery {
+                runtime.beforeSpawnFailure = true
+                let restore = try host.advance(expected: launch.id)
+                try #require(restore.transaction.step == .restore)
+                runtime.beforeSpawnFailure = false
+                launch = try host.advance(expected: restore.id)
+                try #require(launch.transaction.step == .relaunch)
+            }
+            runtime.time.addTimeInterval(10)
+            let capture = runtime.time.addingTimeInterval(TimeInterval(offset))
+            let verify = try host.advance(expected: launch.id)
+            try #require(verify.transaction.step == (recovery ? .verifyRecovery : .verify))
+            runtime.firstCapture = capture
+            runtime.time.addTimeInterval(3)
+            let result = try host.advance(expected: verify.id)
+            let saved = try checkpoint(host)
+            try #require(saved.id == result.id && saved.sequence?.highWater == 2)
+            if !(0...3).contains(offset) {
+                #expect(saved.transaction.step == .needsAttention)
+                #expect(saved.completed.isEmpty && saved.sequence?.installed == 1)
+                return
+            }
+            let change = try #require(saved.completed.first)
+            #expect(saved.completed.count == 1 && change.previous == exchange.transaction.previous)
+            #expect(change.lastCapture == last && change.next.start == capture)
+            #expect(change.captureGap == TimeInterval(12 + offset))
+            if recovery {
+                #expect(saved.transaction.step == .rolledBack(change))
+                #expect(change.next.build == change.previous.build)
+                #expect(saved.sequence?.installed == 1)
+            } else {
+                #expect(saved.transaction.step == .updated(change))
+                #expect(change.next.build == change.candidate && saved.sequence?.installed == 2)
+            }
         }
     }
 

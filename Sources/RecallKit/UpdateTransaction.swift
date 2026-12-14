@@ -175,6 +175,10 @@ struct UpdateTransaction: Sendable, Codable {
         lastObservation = time
     }
 
+    mutating func recordLaunchIntent(at time: Date) {
+        lastObservation = time
+    }
+
     mutating func advance(
         _ observation: Observation,
         stoppedAtLastCapture: Date? = nil,
