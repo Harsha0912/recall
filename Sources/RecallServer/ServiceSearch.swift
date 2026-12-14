@@ -43,7 +43,11 @@ public struct ServiceSearch: SearchProviding {
             results: answer.items.map { item in
                 var result = Self.result(item)
                 if request.answerLines, case .screen(let moment) = item.source,
-                    let lines = AnswerLines.excerpt(of: moment.text, for: request.query)
+                    let lines = AnswerLines.excerpt(
+                        of: moment.text,
+                        for: request.query,
+                        preserving: item.snippet
+                    )
                 {
                     result.snippet = lines
                 }

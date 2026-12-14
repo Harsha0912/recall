@@ -188,3 +188,99 @@ import Testing
     #expect(json.contains("\"foundBy\" : ["))
     #expect(SearchItemFormatter.text(SearchResponse(items: [], mode: .keyword)) == "No matches.")
 }
+
+@Test func phraseMatchesBeforeLimitsOnBothSources() async throws {
+    let f = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: f.folder) }
+    for index in 1...12 {
+        try f.addMoment("harbor cafe", minutes: Double(index))
+        try f.addTranscript("cafe near harbor", minutes: Double(index))
+    }
+    let text = "Walking to Café, Harbor for the meeting this afternoon"
+    try f.addMoment(text)
+    try f.addTranscript(text)
+    let service = f.service(useFake: false)
+    for kind in [SearchKind.screen, .audio] {
+        var request = SearchRequest(query: "cafe harbor", kind: kind, limit: 1)
+        let ordinary = try await service.search(request)
+        #expect(ordinary.items.count == 1)
+        #expect(ordinary.items.first?.text != text)
+        request.phrase = true
+        let result = try await service.search(request)
+        #expect(result.mode == .keyword)
+        #expect(result.note == nil)
+        #expect(result.items.map(\.text) == [text])
+        request.since = MeaningFixture.start.addingTimeInterval(60)
+        #expect(try await service.search(request).items.isEmpty)
+    }
+}
+
+@Test func phraseNeverFallsBackToMeaningOrPartialWords() async throws {
+    let f = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: f.folder) }
+    try f.addMoment("orchard mapping")
+    try f.addTranscript("map orchard")
+    try await f.indexEverything()
+    var request = SearchRequest(query: "orchard map")
+    request.phrase = true
+    request.matchLastWordPrefix = true
+    for query in ["orchard map", "orchard map*", "orchard OR map", "!!!", ""] {
+        request.query = query
+        let result = try await f.service().search(request)
+        #expect(result.items.isEmpty)
+        #expect(result.mode == .keyword)
+    }
+    request.query = "map orchard"
+    request.speaker = "other"
+    #expect(try await f.service().search(request).items.isEmpty)
+    request.speaker = "me"
+    #expect(try await f.service().search(request).items.map(\.text) == ["map orchard"])
+    request.query = "orchard mapping"
+    request.speaker = nil
+    request.app = "Mail"
+    #expect(try await f.service().search(request).items.isEmpty)
+}
+
+@Test func phraseRequiresBodyTextOnBothSources() async throws {
+    let f = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: f.folder) }
+    let phrase = "summer garden"
+    try f.addMoment("notes", title: phrase)
+    try f.addMoment("minutes", app: phrase)
+    try f.addTranscript("agenda", speaker: phrase)
+    try f.addMoment("visit summer garden")
+    try f.addTranscript("our summer garden", speaker: phrase)
+    let service = f.service(useFake: false)
+    var request = SearchRequest(query: phrase, mode: .keyword)
+    let ordinary = try await service.search(request)
+    #expect(ordinary.items.count == 5)
+    request.phrase = true
+    let hits = try await service.search(request)
+    #expect(Set(hits.items.map(\.text)) == ["visit summer garden", "our summer garden"])
+    request.speaker = phrase
+    let filtered = try await service.search(request)
+    #expect(filtered.items.map(\.text) == ["our summer garden"])
+}
+
+@Test func explicitPhrasePreservesStorageOrderAcrossLineBreaks() async throws {
+    let f = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: f.folder) }
+    let query = "winter trail"
+    let strongest = "winter\ntrail"
+    let weaker = "A long afternoon walk on the winter trail past the forest and river"
+    try f.addMoment(strongest)
+    try f.addMoment(weaker, minutes: 1)
+    try f.addTranscript(strongest)
+    try f.addTranscript(weaker, minutes: 1)
+    let screen = try f.database.moments.search(query, phrase: true)
+    let audio = try f.database.transcripts.search(query, phrase: true)
+    try #require(screen.map(\.moment.text) == [strongest, weaker])
+    try #require(audio.map(\.record.text) == [strongest, weaker])
+    let service = f.service(useFake: false)
+    for kind in [SearchKind.screen, .audio] {
+        var request = SearchRequest(query: query, kind: kind, limit: 1)
+        request.phrase = true
+        let result = try await service.search(request)
+        #expect(result.items.map(\.text) == [strongest])
+    }
+}

@@ -86,10 +86,31 @@ public final class MomentStore: @unchecked Sendable {
         until: Date? = nil,
         mentioning words: [String] = []
     ) throws -> [SearchHit] {
-        guard let ftsQuery = SearchQuery.ftsQuery(from: query) else { return [] }
+        try search(
+            query,
+            limit: limit,
+            app: app,
+            since: since,
+            until: until,
+            mentioning: words,
+            phrase: false
+        )
+    }
+
+    package func search(
+        _ query: String,
+        limit: Int = 20,
+        app: String? = nil,
+        since: Date? = nil,
+        until: Date? = nil,
+        mentioning words: [String] = [],
+        phrase: Bool
+    ) throws -> [SearchHit] {
+        guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         return try database.locked {
             try search(
                 ftsQuery: ftsQuery,
+                phrase: phrase,
                 limit: limit,
                 app: app,
                 since: since,
@@ -101,6 +122,7 @@ public final class MomentStore: @unchecked Sendable {
 
     private func search(
         ftsQuery: String,
+        phrase: Bool,
         limit: Int,
         app: String?,
         since: Date?,
@@ -145,8 +167,8 @@ public final class MomentStore: @unchecked Sendable {
                 """
         }
         let statement = try database.prepare(sql)
-        try statement.bind(Self.highlightStart, at: 1)
-        try statement.bind(Self.highlightEnd, at: 2)
+        try statement.bind(phrase ? "" : Self.highlightStart, at: 1)
+        try statement.bind(phrase ? "" : Self.highlightEnd, at: 2)
         try statement.bind(ftsQuery, at: 3)
         try statement.bind(app, at: 4)
         try statement.bind(since?.timeIntervalSince1970, at: 5)

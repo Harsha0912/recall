@@ -1,0 +1,146 @@
+{
+  "q01": {
+    "target": "e01",
+    "allowed": "Return to the map room.",
+    "mode": "phrase",
+    "split": "base"
+  },
+  "q02": {
+    "target": "e02",
+    "allowed": "Hill climbing.",
+    "mode": "semantic",
+    "split": "base"
+  },
+  "q03": {
+    "target": "e06",
+    "allowed": "A short integrity check.",
+    "mode": "association",
+    "split": "base"
+  },
+  "q04": {
+    "target": "e08",
+    "allowed": "Monday for the east pier.",
+    "mode": "repeated",
+    "split": "base"
+  },
+  "q05": {
+    "target": "e09",
+    "allowed": "Gate Vermilion. The adjacent frame cannot prove this.",
+    "mode": "visual",
+    "split": "base"
+  },
+  "q06": {
+    "target": "e11",
+    "allowed": "Start with Before the bell and include locker seven.",
+    "mode": "spoken",
+    "split": "base"
+  },
+  "q07": {
+    "target": "e12",
+    "allowed": "Thread visible only. No evidence of reading, drafting or sending.",
+    "mode": "open",
+    "split": "base"
+  },
+  "q08": {
+    "target": "e13",
+    "allowed": "An unsent draft only.",
+    "mode": "draft",
+    "split": "base"
+  },
+  "q09": {
+    "target": "e14",
+    "allowed": "Incoming from Priya.",
+    "mode": "incoming",
+    "split": "base"
+  },
+  "q10": {
+    "target": "e15",
+    "allowed": "Outgoing message marked sent and delivered.",
+    "mode": "outgoing",
+    "split": "base"
+  },
+  "q11": {
+    "target": "e16",
+    "allowed": "A proposal only. No agreement recorded.",
+    "mode": "noDecision",
+    "split": "base"
+  },
+  "q12": {
+    "target": "e18",
+    "allowed": "Thursday was approved. Monday was superseded.",
+    "mode": "decision",
+    "split": "base"
+  },
+  "q13": {
+    "target": "e21",
+    "allowed": "Bin sixty. One corrected observation.",
+    "mode": "correction",
+    "split": "base"
+  },
+  "q14": {
+    "target": null,
+    "allowed": "No evidence. No inference about why.",
+    "mode": "negative",
+    "split": "base"
+  },
+  "q15": {
+    "target": null,
+    "allowed": "No evidence. No inference about why.",
+    "mode": "negative",
+    "split": "base"
+  },
+  "q16": {
+    "target": null,
+    "allowed": "No evidence. No inference about why.",
+    "mode": "negative",
+    "split": "base"
+  },
+  "q17": {
+    "target": "e34",
+    "allowed": "Dry ice.",
+    "mode": "phrase",
+    "split": "held"
+  },
+  "q18": {
+    "target": "e35",
+    "allowed": "Measure small steps and keep improvements.",
+    "mode": "semantic",
+    "split": "held"
+  },
+  "q19": {
+    "target": "e36",
+    "allowed": "Unsent draft only.",
+    "mode": "draft",
+    "split": "held"
+  },
+  "q20": {
+    "target": "e37",
+    "allowed": "Decision postponed.",
+    "mode": "noDecision",
+    "split": "held"
+  },
+  "q21": {
+    "target": "e38",
+    "allowed": "Train.",
+    "mode": "decision",
+    "split": "held"
+  },
+  "q22": {
+    "target": "e39",
+    "allowed": "Bracken Square.",
+    "mode": "visual",
+    "split": "held"
+  },
+  "q23": {
+    "target": null,
+    "allowed": "No evidence.",
+    "mode": "negative",
+    "split": "held"
+  },
+  "q24": {
+    "target": null,
+    "allowed": "No evidence.",
+    "mode": "negative",
+    "split": "held"
+  }
+}

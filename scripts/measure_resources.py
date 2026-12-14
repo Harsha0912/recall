@@ -10,6 +10,7 @@ import plistlib
 import re
 import resource
 import signal
+import stat
 import statistics
 import subprocess
 import sys
@@ -251,23 +252,39 @@ def thermal_state() -> str:
     return "ok"
 
 
-def disk_usage_kb(data_dir: Path) -> dict[str, int]:
-    if not data_dir.is_dir():
-        return {"total": 0, "database": 0, "audio": 0, "video": 0, "other": 0}
-    database_files = sorted(
-        p for p in data_dir.iterdir() if re.search(r"\.db(-wal|-shm)?$", p.name)
-    )
-    kind_of = {str(data_dir): "total"}
-    kind_of.update({str(p): "database" for p in database_files})
-    for kind in ("audio", "video"):
-        if (data_dir / "media" / kind).is_dir():
-            kind_of[str(data_dir / "media" / kind)] = kind
+def disk_usage_kb(data_dir: Path) -> dict[str, int] | None:
+    try:
+        database_files = sorted(
+            p for p in data_dir.iterdir() if re.search(r"\.db(-wal|-shm)?$", p.name)
+        )
+        kind_of = {str(data_dir): "total"}
+        kind_of.update({str(p): "database" for p in database_files})
+        for kind in ("audio", "video"):
+            path = data_dir / "media" / kind
+            try:
+                mode = path.stat().st_mode
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(mode):
+                kind_of[str(path)] = kind
+    except OSError:
+        return None
     sizes = {"total": 0, "database": 0, "audio": 0, "video": 0}
-    for line in run(["du", "-sk", *kind_of]).splitlines():
+    try:
+        result = subprocess.run(["du", "-sk", *kind_of], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return None
+    if result.returncode:
+        return None
+    for line in result.stdout.splitlines():
         kilobytes, _, path = line.partition("\t")
-        if path in kind_of and kilobytes.isdigit():
-            sizes[kind_of[path]] += int(kilobytes)
-    sizes["other"] = max(0, sizes["total"] - sizes["database"] - sizes["audio"] - sizes["video"])
+        kind = kind_of.pop(path, None)
+        if kind is None or not kilobytes.isdecimal():
+            return None
+        sizes[kind] += int(kilobytes)
+    sizes["other"] = sizes["total"] - sizes["database"] - sizes["audio"] - sizes["video"]
+    if kind_of or sizes["other"] < 0:
+        return None
     return sizes
 
 
@@ -512,7 +529,7 @@ def sample_loop(target: dict | None, data_dir: Path, minutes: float, interval: f
                 if battery["battery_discharge_w"] is not None:
                     row["battery_discharge_w"] = round(battery["battery_discharge_w"], 3)
                 for kind in ("total", "database", "audio", "video", "other"):
-                    row[f"disk_{kind}_mb"] = round(disk[kind] * 1024 / 1e6, 2)
+                    row[f"disk_{kind}_mb"] = None if disk is None else round(disk[kind] * 1024 / 1e6, 2)
                 own = own_cpu_seconds()
                 row["sampler_cpu_pct"] = round(100 * (own - previous_own) / seconds, 2)
 
@@ -535,7 +552,7 @@ def progress_line(row: dict) -> str:
     parts.append(f"system {row['system_cpu_pct_all_cores']:.0f}% of all cores")
     if row.get("battery_pct") is not None:
         parts.append(f"battery {row['battery_pct']}% {row['battery_state']}")
-    parts.append(f"data {row['disk_total_mb']} MB")
+    parts.append("data unavailable" if row["disk_total_mb"] is None else f"data {row['disk_total_mb']} MB")
     return "  ".join(parts)
 
 
@@ -575,6 +592,8 @@ def spread(rows: list[dict], name: str) -> dict | None:
 
 def per_hour(rows: list[dict], name: str) -> float | None:
     points = [(number(r.get("elapsed_s")), number(r.get(name))) for r in rows]
+    if name.startswith("disk_") and points and (None in points[0] or None in points[-1]):
+        return None
     points = [(t, v) for t, v in points if t is not None and v is not None]
     if len(points) < 2 or points[-1][0] <= points[0][0]:
         return None
