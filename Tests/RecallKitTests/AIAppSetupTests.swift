@@ -435,6 +435,68 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
     #expect(try Data(contentsOf: f.codex) == original)
 }
 
+@Test(arguments: [false, true])
+func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let owner = f.root.appendingPathComponent("mcp-codex.json")
+    let saved: Data?
+    var original: Data
+    if managed {
+        #expect(try await f.setup.connect(.codex) == .registered)
+        saved = try Data(contentsOf: owner)
+        original = try Data(contentsOf: f.codex)
+    } else {
+        saved = nil
+        original = Data(
+            """
+            [mcp_servers.recall]
+            command = "/Applications/Test Recall/recall"
+            args = ["mcp"]
+            """.utf8
+        )
+    }
+    original += Data(
+        """
+
+        [mcp_servers.recall.tools.search]
+        approval_mode = "prompt"
+        [mcp_servers.recall.tools.get_timeline]
+        approval_mode = "prompt"
+        """.utf8
+    )
+    try original.write(to: f.codex)
+    let root = f.root
+    let fake = f.fake
+    let moved = AIAppSetup(
+        recall: root.appendingPathComponent("moved/recall"),
+        dataDirectory: root,
+        claudeConfig: f.desktop,
+        codexConfig: f.codex,
+        implicitDirectory: { root },
+        installed: { _ in fake }
+    )
+    func checkProfile() throws {
+        #expect(try Data(contentsOf: f.codex) == original)
+        if let saved {
+            #expect(try Data(contentsOf: owner) == saved)
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: owner.path))
+        }
+    }
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await moved.connect(.codex)
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    try checkProfile()
+    #expect(await moved.status(.codex) == .conflict)
+    #expect(try await moved.connect(.codex) == .conflict)
+    try checkProfile()
+    #expect(try await moved.disconnect(.codex) == .conflict)
+    try checkProfile()
+}
+
 @Test func codexManualDefaultRequiresUnambiguousLaunch() async throws {
     let f = try AIProfiles()
     defer { f.cleanup() }
