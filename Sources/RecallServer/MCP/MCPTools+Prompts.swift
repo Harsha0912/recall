@@ -18,10 +18,16 @@ extension MCPTools {
         ])
     ]
 
+    static let messageEvidence = """
+        Open threads, drafts and seen times don't prove typing, authorship, active duration \
+        or decisions. Distinguish received from sent. Require independent evidence of the \
+        user's outgoing action in that thread at that time.
+        """
+
     static let standupAsk =
         "Draft my standup update from this Recall recap. Use three short parts: what I did, "
         + "what I'm doing next, and anything blocking me. Say only what the recap supports, "
-        + "and ask me for next steps and blockers if it doesn't show them."
+        + "and ask me for next steps and blockers if it doesn't show them. " + messageEvidence
 
     func standup(arguments: [String: JSONValue], now: Date) throws -> JSONValue {
         guard let queries else {

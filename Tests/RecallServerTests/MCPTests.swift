@@ -35,6 +35,74 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(instructions.contains(TimeZone.current.identifier))
 }
 
+@Test func messageEvidenceInInitializeTimelineAndStandup() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+    let initialized = try await call(server, #"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#)
+    let result = try #require(initialized["result"] as? [String: Any])
+    let instructions = try #require(result["instructions"] as? String)
+    let day = try #require(
+        Calendar(identifier: .gregorian).date(
+            from: DateComponents(year: 2001, month: 1, day: 12, hour: 10)
+        )
+    )
+    let draft = "Draft: Use the blue plan"
+    for offset in [0.0, 600.0] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: day.addingTimeInterval(offset),
+                appName: "Messages",
+                bundleID: "example.messages",
+                windowTitle: "Garden",
+                text: draft,
+                source: .accessibility
+            )
+        )
+    }
+    let timeline = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":2,"method":"tools/call","#
+            + #""params":{"name":"get_timeline","arguments":{"since":"2001-01-12","#
+            + #""until":"2001-01-13"}}}"#
+    )
+    let data = Data(toolText(timeline).utf8)
+    let page = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let entries = try #require(page["entries"] as? [[String: Any]])
+    #expect(entries.count == 2)
+    for entry in entries {
+        #expect(entry["windowTitle"] as? String == "Garden")
+        #expect(entry["text"] as? String == draft)
+    }
+
+    func standup(_ date: String) async throws -> String {
+        let reply = try await call(
+            server,
+            #"{"jsonrpc":"2.0","id":3,"method":"prompts/get","#
+                + #""params":{"name":"standup","arguments":{"date":"\#(date)"}}}"#
+        )
+        let result = try #require(reply["result"] as? [String: Any])
+        let messages = try #require(result["messages"] as? [[String: Any]])
+        let content = try #require(messages.first?["content"] as? [String: Any])
+        return try #require(content["text"] as? String)
+    }
+
+    let recap = try await standup("2001-01-12")
+    for prompt in [instructions, recap] {
+        #expect(prompt.contains("drafts and seen times don't prove typing"))
+        #expect(prompt.contains("authorship, active duration or decisions"))
+        #expect(prompt.contains("Distinguish received from sent"))
+        #expect(prompt.contains("independent evidence of the user's outgoing action"))
+        #expect(prompt.contains("in that thread at that time"))
+    }
+    #expect(recap.contains("Messages: Garden"))
+    #expect(!recap.contains(draft))
+    let empty = try await standup("2001-01-13")
+    #expect(empty.hasSuffix("Nothing was recorded on this day."))
+    #expect(!empty.contains("Garden"))
+    #expect(!empty.contains(draft))
+}
+
 @Test func instructionsNameTheTimeZone() throws {
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
     #expect(MCPServer.instructions(timeZone: tokyo).contains("Asia/Tokyo"))
