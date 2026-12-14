@@ -190,3 +190,36 @@ private func makeHoldingPipeline(_ snapshots: [ScreenSnapshot]) throws -> (
     #expect(try store.count() == 2)
     #expect(try store.search("continues").isEmpty)
 }
+
+@Test func aHeldLineIsKeptWhenTheNextCaptureDropsIt() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("Notes", at: 0),
+        makeSnapshot("Notes\nreset link sent to bob", at: 2),
+        makeSnapshot("Notes\nmeeting at 3", at: 4),
+    ])
+
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    try pipeline.captureOnce()
+
+    #expect(try store.search("bob").count == 1)
+    #expect(try store.search("meeting").count == 1)
+}
+
+@Test func aSecretInAHeldCaptureStaysMaskedAfterItsLabelScrollsOff() throws {
+    let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("Settings", at: 0),
+        makeSnapshot("Settings\napi_key:\n\(value)\nRegion", at: 2),
+        makeSnapshot("Settings\n\(value)\nRegion\nSave", at: 4),
+        makeSnapshot("Settings\n\(value)\nRegion\nSave\nCancel", at: 32),
+    ])
+
+    for _ in 0..<4 {
+        try pipeline.captureOnce()
+    }
+
+    let texts = try store.search("Settings").map(\.moment.text)
+    #expect(!texts.isEmpty)
+    #expect(texts.allSatisfy { !$0.contains(value) })
+}

@@ -69,17 +69,15 @@ public final class CapturePipeline {
     }
 
     private func write(_ snapshot: ScreenSnapshot, source: Moment.Source) throws -> CaptureOutcome {
-        let carried = carriedSecrets(in: snapshot)
-        if let grown = merged(with: snapshot, source: source, carrying: carried) {
-            held = nil
-            try store.update(grown)
-            remember(grown, from: snapshot, carrying: carried)
-            return .updated(grown)
-        }
         if let pending = held {
             held = nil
             _ = try write(pending.snapshot, source: pending.source)
-            return try write(snapshot, source: source)
+        }
+        let carried = carriedSecrets(in: snapshot)
+        if let grown = merged(with: snapshot, source: source, carrying: carried) {
+            try store.update(grown)
+            remember(grown, from: snapshot, carrying: carried)
+            return .updated(grown)
         }
 
         let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
@@ -94,8 +92,13 @@ public final class CapturePipeline {
         guard snapshot.capturedAt.timeIntervalSince(lastSavedAt) < shortestUpdateGap else {
             return false
         }
-        return MomentMerge.kind(lastSaved: last.snapshot, lastSavedAt: lastSavedAt, next: snapshot)
-            != nil
+        guard
+            MomentMerge.kind(lastSaved: last.snapshot, lastSavedAt: lastSavedAt, next: snapshot)
+                == .grown
+        else { return false }
+        guard let pending = held else { return true }
+        return pending.source == source
+            && MomentMerge.keepsEveryLine(old: pending.snapshot.text, new: snapshot.text)
     }
 
     private func merged(
