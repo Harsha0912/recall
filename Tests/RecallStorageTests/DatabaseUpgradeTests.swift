@@ -115,6 +115,20 @@ private final class Steps: @unchecked Sendable {
     )
 }
 
+@Test func aBackupMadeInTheSameSecondIsNeverDeletedByTheFailedCopy() throws {
+    let old = try OldFile()
+    let name = "recall.db-backup-20270115-080000"
+    let existing = old.folder.appendingPathComponent(name)
+    let sentinel = Data("earlier good backup".utf8)
+    try sentinel.write(to: existing)
+
+    #expect(throws: StorageError.self) {
+        try fixedUpgrade().makeBackup(of: old.url)
+    }
+
+    #expect(try Data(contentsOf: existing) == sentinel)
+}
+
 @Test func tooLittleFreeSpaceStopsBeforeCopyingAndSaysHowMuchIsNeeded() throws {
     let old = try OldFile()
 

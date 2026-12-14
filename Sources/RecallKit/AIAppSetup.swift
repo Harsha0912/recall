@@ -137,10 +137,11 @@ public actor AIAppSetup {
                 }
                 return state
             }
-            if adding && registration != nil {
+            let renewing = adding && registration != nil && !current.moved
+            if renewing {
                 server.id = UUID()
             }
-            let updated = try (adding && registration != nil ? profile(original) : current).edit()
+            let updated = try (renewing ? profile(original) : current).edit()
             let expected: AIAppState = adding ? .registered : .available
             try Task.checkCancellation()
             let ownership = try JSONEncoder().encode(server.id)
@@ -176,6 +177,7 @@ public actor AIAppSetup {
 
 struct AIProfile {
     let state: AIAppState
+    var moved = false
     var edit: () throws -> Data = { throw AISetupError.unsafe }
 }
 

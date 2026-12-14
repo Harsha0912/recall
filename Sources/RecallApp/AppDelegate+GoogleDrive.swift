@@ -17,6 +17,14 @@ extension AppDelegate {
         GoogleDriveSwitch.isOn(in: dataDirectory)
     }
 
+    var googleDriveWork: GoogleDriveWork {
+        GoogleDriveWork(
+            isRetentionRunning: isRetentionRunning,
+            isBackUpRunning: isGoogleBackUpRunning,
+            isTurningOff: isTurningOffGoogleDrive
+        )
+    }
+
     func setUpGoogleDrive() {
         guard let client = GoogleClient.fromInfo(Bundle.main.infoDictionary) else { return }
         googleDrive = (client, DriveSession(client: client, vault: .keychain()))
@@ -52,7 +60,7 @@ extension AppDelegate {
 
     func backUpToGoogleDriveIfDue(now: Date = Date()) {
         guard keepsOldMediaOnGoogleDrive, let session = googleDrive?.session, let context,
-            !isGoogleBackUpRunning, !isRetentionRunning, googleBackUp.isDue(now: now)
+            googleDriveWork.canStartRetentionOrBackUp, googleBackUp.isDue(now: now)
         else { return }
         googleBackUp.markRun(at: now)
         isGoogleBackUpRunning = true
@@ -138,11 +146,12 @@ extension AppDelegate {
     }
 
     private func turnOffGoogleDrive(_ session: DriveSession) {
-        guard !isGoogleBackUpRunning else {
-            let note = "Recall is copying recordings to Google Drive. Try again soon."
-            Task { await showGoogleDrive(note: note) }
+        guard !isTurningOffGoogleDrive else { return }
+        guard googleDriveWork.canTurnOff else {
+            showGoogleDriveBusy()
             return
         }
+        isTurningOffGoogleDrive = true
         let alert = NSAlert()
         alert.messageText = "Stop keeping old video and audio on Google Drive?"
         alert.informativeText =
@@ -154,9 +163,18 @@ extension AppDelegate {
         alert.addButton(withTitle: "Turn Off, Delete Copies").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         let answer = alert.runModal()
-        guard answer != .alertThirdButtonReturn else { return }
+        guard answer != .alertThirdButtonReturn else {
+            isTurningOffGoogleDrive = false
+            return
+        }
+        guard googleDriveWork.canTurnOff else {
+            isTurningOffGoogleDrive = false
+            showGoogleDriveBusy()
+            return
+        }
         let deleteCopies = answer == .alertSecondButtonReturn
         Task {
+            defer { isTurningOffGoogleDrive = false }
             var note: String?
             do {
                 let drive = DriveClient(accessToken: { try await session.accessToken() })
@@ -189,5 +207,10 @@ extension AppDelegate {
             }
             await showGoogleDrive(note: note)
         }
+    }
+
+    private func showGoogleDriveBusy() {
+        let note = "Recall is copying recordings to Google Drive. Try again soon."
+        Task { await showGoogleDrive(note: note) }
     }
 }
