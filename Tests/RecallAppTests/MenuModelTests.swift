@@ -377,12 +377,13 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let original = state
     let entries = MenuModel.entries(for: state)
     #expect(state == original)
-    #expect(infoLines(entries) == ["Screen Recording Unavailable"])
+    #expect(infoLines(entries) == ["Screen Access Needed"])
     #expect(buttons(entries).first?.action == .settings(.permissions))
     #expect(!buttons(entries).contains { $0.action == .settings(.diagnostics) })
     #expect(buttons(entries).first { $0.action == .openSearchPage }?.isEnabled == true)
     let details = infoLines(SettingsSection.diagnostics.entries(for: state))
     #expect(Array(details.suffix(state.sourceLines.count)) == state.sourceLines)
+    #expect(details.contains("Screen Recording Unavailable"))
     #expect(details.contains("Shortcut conflict"))
     #expect(details.contains("Drive is full."))
     state.sourceLines.removeFirst()
@@ -474,7 +475,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     ),
     (
         "Audio: mic recording, system needs Screen Recording permission",
-        "Screen Recording Unavailable", .permissions
+        "Screen Access Needed", .permissions
     ),
     (
         "Visual record: stopped (no displays found), trying again in 10 s", "Recording Limited",

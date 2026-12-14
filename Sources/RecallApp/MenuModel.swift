@@ -82,7 +82,9 @@ enum MenuModel {
 }
 
 extension MenuState {
-    var permissionProblem: String? {
+    var permissionProblem: String? { permissionProblem(compact: false) }
+
+    private func permissionProblem(compact: Bool) -> String? {
         if phase == .needsPermission { return "Accessibility Unavailable" }
         guard phase == .recording else { return nil }
         if sourceLines.contains(where: {
@@ -98,7 +100,7 @@ extension MenuState {
             || control.recordsSystemAudio
                 && systemStatus.hasPrefix("needs Screen Recording permission")
         {
-            return "Screen Recording Unavailable"
+            return compact ? "Screen Access Needed" : "Screen Recording Unavailable"
         }
         if sourceLines.contains(where: { $0.hasPrefix("Audio: mic needs Microphone permission") }) {
             return "Microphone Unavailable"
@@ -128,7 +130,7 @@ extension MenuState {
     }
 
     var menuStatus: String {
-        if let permissionProblem { return permissionProblem }
+        if let problem = permissionProblem(compact: true) { return problem }
         if sourceFailure { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
