@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import runpy
 import shutil
 import signal
 import subprocess
@@ -21,6 +22,102 @@ import measure_resources as m
 
 FIXTURE = HERE.parent / "bench" / "resources" / "fixtures" / "sample-run.csv"
 LIVE = os.environ.get("MEASURE_RESOURCES_LIVE") == "1"
+
+
+class CounterTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def test_non_nanosecond_mach_clock_and_missing_disk_sample(self):
+        def timebase(pointer):
+            pointer._obj.numer, pointer._obj.denom = 125, 3
+            return 0
+
+        with mock.patch("ctypes.CDLL") as library:
+            library.return_value.mach_timebase_info.side_effect = timebase
+            module = runpy.run_path(str(HERE / "measure_resources.py"))
+        read = module["ProcessReading"]
+        usage = m.RusageInfoV6(ri_user_time=18_000_000, ri_system_time=6_000_000)
+        task = m.ProcTaskInfo()
+        before = read(1, m.RusageInfoV6(), task)
+        after = read(1, usage, task)
+        self.assertAlmostEqual(after.cpu_seconds, 1)
+        with mock.patch.object(Path, "stat", side_effect=PermissionError(13, "denied")), mock.patch(
+            "subprocess.run"
+        ) as du:
+            self.check_cpu_row(before, after)
+            du.assert_not_called()
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, stdout="")):
+            self.check_cpu_row(before, after)
+
+    def check_cpu_row(self, before, after):
+        path = self.root / "sample.csv"
+        battery = dict.fromkeys(("power_source", "battery_pct", "battery_state", "battery_mah",
+                                 "battery_voltage_mv", "battery_amperage_ma", "battery_discharge_w"))
+        with mock.patch.multiple(
+            m, read_tree=mock.Mock(side_effect=[{1: before}, {1: after}]),
+            read_battery=lambda: battery, system_cpu_ticks=lambda: (0, 0), mach_now=lambda: 0,
+            own_cpu_seconds=lambda: 0, thermal_state=lambda: "ok", gpu_utilization=lambda: None,
+            screenpipe_running=lambda: False, time=mock.Mock(monotonic=mock.Mock(side_effect=[0, 0, 100])),
+        ), mock.patch("signal.signal"), mock.patch("builtins.print") as output:
+            m.sample_loop({"pid": 1}, self.root, 2, 100, path, 8)
+        self.assertIn("data unavailable", output.call_args.args[0])
+        with path.open() as handle:
+            row, = csv.DictReader(handle)
+        self.assertEqual(float(row["app_cpu_pct_one_core"]), 1)
+        self.assertEqual(float(row["app_cpu_pct_all_cores"]), 0.125)
+        self.assertEqual([row[k] for k in m.CSV_COLUMNS if k.startswith("disk_")], [""] * 5)
+
+    def disk(self, sizes, code=0):
+        output = "".join(f"{size}\t{self.root / name}\n" for name, size in sizes.items())
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], code, stdout=output)):
+            return m.disk_usage_kb(self.root)
+
+    def test_zero_is_distinct_from_missing_or_partial_measurements(self):
+        self.assertEqual(self.disk({"": 0})["total"], 0)
+        self.assertIsNone(self.disk({}))
+        self.assertIsNone(m.disk_usage_kb(self.root / "absent"))
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("du", 10)):
+            self.assertIsNone(m.disk_usage_kb(self.root))
+        self.assertIsNone(self.disk({"": 10}, code=1))
+        (self.root / "test.db").touch()
+        self.assertIsNone(self.disk({"": 10}))
+        self.assertIsNone(self.disk({"": 10, "test.db": 20}))
+
+    def test_media_permission_error_skips_du(self):
+        with mock.patch.object(Path, "stat", side_effect=PermissionError(13, "denied")), mock.patch(
+            "subprocess.run"
+        ) as du:
+            self.assertIsNone(m.disk_usage_kb(self.root))
+        du.assert_not_called()
+
+    def test_malformed_and_duplicate_disk_records(self):
+        for output in (f"invalid\t{self.root}\n", f"0\t{self.root}\n" * 2):
+            with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=output)):
+                self.assertIsNone(m.disk_usage_kb(self.root))
+
+    def test_wal_checkpoint_preserves_allocated_database_size(self):
+        for name in ("test.db", "test.db-wal", "test.db-shm"):
+            (self.root / name).touch()
+        for name in ("media/audio", "media/video"):
+            (self.root / name).mkdir(parents=True)
+        for wal in (64, 0):
+            sizes = {"": 1024, "test.db": 264 - wal, "test.db-wal": wal, "test.db-shm": 8,
+                     "media/audio": 128, "media/video": 512}
+            self.assertEqual(self.disk(sizes), dict(total=1024, database=272, audio=128, video=512, other=112))
+
+    def test_missing_disk_endpoints_do_not_shorten_the_run(self):
+        for index in (0, -1):
+            rows, start, end = m.read_run(FIXTURE)
+            rows[index]["disk_total_mb"] = ""
+            summary = m.summarize(rows, start, end)
+            self.assertIsNone(summary["disk_mb_per_hour"]["total"])
+            self.assertIn("| total | n/a |", m.render_markdown(summary, start, end, FIXTURE.name))
+        rows, start, end = m.read_run(FIXTURE)
+        rows[2]["disk_total_mb"] = ""
+        self.assertAlmostEqual(m.summarize(rows, start, end)["disk_mb_per_hour"]["total"], 360)
 
 
 class SummaryMathTest(unittest.TestCase):
@@ -92,6 +189,7 @@ class SummaryMathTest(unittest.TestCase):
                 for name in m.CSV_COLUMNS:
                     if name.startswith("app_"):
                         row[name] = ""
+            rows[-1]["disk_total_mb"] = ""
             with open(baseline, "w", newline="") as handle:
                 writer = csv.DictWriter(handle, fieldnames=m.CSV_COLUMNS)
                 writer.writeheader()
@@ -104,6 +202,7 @@ class SummaryMathTest(unittest.TestCase):
             shutil.rmtree(folder)
         self.assertIn("| Whole Mac CPU, % of all cores | 20.00 | 5.00 | 15.00 |", text)
         self.assertIn("| Battery power, W | 11.00 | 8.00 | 3.00 |", text)
+        self.assertIn("| Data folder, MB per hour | 360.0 | n/a | n/a |", text)
 
     def test_cpu_used_between_readings(self):
         class Fake:
@@ -194,6 +293,7 @@ class LiveSamplerTest(unittest.TestCase):
         self.assertLess(cpu, 75)
 
         audio = summary["disk_mb_per_hour"]["audio"]
+        self.assertIsNotNone(audio, "audio disk growth unavailable")
         print(f"  measured {audio:.0f} audio MB per hour for 3600 written")
         self.assertGreater(audio, 2500)
         self.assertLess(audio, 4500)
