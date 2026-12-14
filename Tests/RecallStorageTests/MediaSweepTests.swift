@@ -6,6 +6,7 @@ import Testing
 
 private struct SweepFixture {
     let folder: URL
+    let keyStore = InMemoryKeyStore()
     let database: RecallDatabase
     let files: EncryptedFileStore
     let playback: URL
@@ -13,7 +14,7 @@ private struct SweepFixture {
 
     init() throws {
         folder = try makeTemporaryFolder("media-sweep")
-        database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        database = try RecallDatabase.open(in: folder, keyStore: keyStore)
         files = try EncryptedFileStore(
             dataDirectory: folder,
             key: DatabaseKey.random(),
@@ -288,4 +289,72 @@ private func pendingAudio(_ fixture: SweepFixture) throws -> (media: URL, sideca
     #expect(report.lost == 1)
     #expect(try fixture.database.video.segments(from: .distantPast, to: .distantFuture).isEmpty)
     #expect(try fixture.database.video.frames(from: .distantPast, to: .distantFuture).isEmpty)
+}
+
+@Test func aPendingRowSavedByAnotherProcessMidRecoveryIsNotSavedTwice() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let path = try fixture.mediaFile(withRow: false)
+    let bytes = try EncryptedFileStore.size(of: fixture.folder.appendingPathComponent(path))
+    let row = MediaRow.audio(
+        AudioSegment(
+            stream: .mic,
+            file: path,
+            startedAt: fixture.now,
+            endedAt: fixture.now,
+            bytes: bytes
+        )
+    )
+    try PendingMediaRows.keep(row, in: fixture.files)
+    let other = try RecallDatabase(
+        databaseURL: fixture.folder.appendingPathComponent(RecallDatabase.fileName),
+        keyStore: fixture.keyStore
+    )
+    fixture.database.database.setBusyTimeout(milliseconds: 0)
+    try other.database.execute("BEGIN IMMEDIATE")
+    try other.insert(row)
+    let otherCommits = BusyRetry(attempts: 2) { try? other.database.execute("COMMIT") }
+
+    let report = PendingMediaRows.recover(
+        into: fixture.database,
+        files: fixture.files,
+        busyRetry: otherCommits
+    )
+
+    #expect(report.recovered == 1)
+    #expect(report.errors.isEmpty)
+    let saved = try fixture.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.file) == [path])
+    #expect(PendingMediaRows.count(in: MediaFolder(dataDirectory: fixture.folder)) == 0)
+}
+
+@Test func aPendingVideoRowIsRecoveredWithItsFrames() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let path = try fixture.files.write(
+        Data(repeating: 4, count: 4_000),
+        kind: .video,
+        startedAt: fixture.now,
+        fileExtension: "mp4"
+    )
+    let size = try EncryptedFileStore.size(of: fixture.folder.appendingPathComponent(path))
+    let segment = VideoSegment(
+        displayID: 1,
+        file: path,
+        startedAt: fixture.now,
+        endedAt: fixture.now.addingTimeInterval(5),
+        bytes: size,
+        width: 320,
+        height: 192
+    )
+    let frames = [PendingFrame(capturedAt: fixture.now, offsetMilliseconds: 0)]
+    try PendingMediaRows.keep(.video(segment, frames: frames), in: fixture.files)
+
+    let report = PendingMediaRows.recover(into: fixture.database, files: fixture.files)
+
+    #expect(report.recovered == 1)
+    #expect(report.errors.isEmpty)
+    let saved = try fixture.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.file) == [path])
+    #expect(try fixture.database.video.frames(from: .distantPast, to: .distantFuture).count == 1)
 }
