@@ -103,6 +103,39 @@ struct OutputHistory: Sendable {
         seenOff[key] = start
     }
 
+    mutating func compactWhileMuted(at time: ContinuousClock.Instant) {
+        let cutoff = time - HeldSystemAudio.longestHold
+        var retired: [(key: AudioProcess.Key, off: ContinuousClock.Instant)] = []
+        for (key, list) in intervals {
+            let kept = Self.compacted(list)
+            intervals[key] = kept.isEmpty ? nil : kept
+            if !live.contains(key), let off = kept.last?.off {
+                retired.append((key, off))
+            }
+        }
+        let limit = 64
+        if retired.count > limit { retired.sort { $0.off > $1.off } }
+        for (index, item) in retired.enumerated() where index >= limit || item.off < cutoff {
+            if let closed = intervals.removeValue(forKey: item.key)?.last {
+                unattributed.append(closed)
+            }
+        }
+        unattributed = Self.compacted(unattributed)
+        known = known.filter { live.contains($0.key) || intervals[$0.key] != nil }
+    }
+
+    private static func compacted(_ list: [Interval]) -> [Interval] {
+        var latest: Interval?
+        for interval in list where interval.settled == nil {
+            guard let off = interval.off else { continue }
+            if let previous = latest?.off, previous >= off { continue }
+            latest = Interval(on: nil, off: off, reason: interval.reason)
+        }
+        var kept = latest.map { [$0] } ?? []
+        if let open = list.last, open.off == nil { kept.append(open) }
+        return kept
+    }
+
     mutating func settle(
         surveyStartedAt start: ContinuousClock.Instant,
         finishedAt end: ContinuousClock.Instant

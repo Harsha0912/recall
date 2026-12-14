@@ -20,6 +20,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var guards: [PlaybackSilence] = []
     var formerGuards: [PlaybackSilence: ContinuousClock.Instant] = [:]
     var silencedForPlayback = false
+    var forcedMute = false
     var windowEventTimes: [ContinuousClock.Instant] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var filter: SystemAudioFilter?
@@ -142,6 +143,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             noteDetails = note.details
             formerGuards = [:]
             replaceGuards(with: note.guards, at: surveyedAt)
+            forcedMute = note.forcedMute
             silencedForPlayback = note.forPlayback
             silencedBy = note.forPlayback ? .surveyLoud : .silenced
             ledger.restart()
@@ -216,6 +218,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 launchObserver = nil
                 guards = []
                 formerGuards = [:]
+                forcedMute = false
                 silencedForPlayback = false
             }
             return (session, refreshTask, launchObserver, filterTask)
