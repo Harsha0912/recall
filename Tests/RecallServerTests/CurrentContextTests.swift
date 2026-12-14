@@ -326,10 +326,13 @@ private func header(_ minutes: Int) -> String {
             ReadingPage(
                 title: "Actors | Swift docs",
                 host: "docs.swift.org",
-                openedAt: [at(9, 12)],
-                dwell: 300
+                visits: [ReadingVisit(openedAt: at(9, 12), dwell: 300)]
             ),
-            ReadingPage(title: "", host: "swift.org", openedAt: [at(9, 13)], dwell: 60),
+            ReadingPage(
+                title: "",
+                host: "swift.org",
+                visits: [ReadingVisit(openedAt: at(9, 13), dwell: 60)]
+            ),
         ],
         now: at(10, 0)
     )
@@ -363,8 +366,12 @@ private func header(_ minutes: Int) -> String {
             ReadingPage(
                 title: "\(topic) \(number) \(longTitle)",
                 host: "example.com",
-                openedAt: [at(9, index * 10 + 1)],
-                dwell: Double(60 * (number + 1))
+                visits: [
+                    ReadingVisit(
+                        openedAt: at(9, index * 10 + 1),
+                        dwell: Double(60 * (number + 1))
+                    )
+                ]
             )
         }
     }
@@ -401,7 +408,13 @@ private func header(_ minutes: Int) -> String {
         #expect(lines.filter { $0.hasPrefix("- ") }.count == topics.count)
     }
     #expect(quiet.components(separatedBy: "  read after: ").count == topics.count + 1)
-    #expect(!busy.contains("read after"))
+    #expect(busy.components(separatedBy: "  read after: ").count == 2)
+    let busyLines = busy.split(separator: "\n").map(String.init)
+    if let topic = busyLines.firstIndex(where: { $0.hasPrefix("- ") }) {
+        #expect(busyLines[topic + 1].hasPrefix("  read after: "))
+    }
+    let recentLines = busyLines.filter { $0.hasPrefix("09:") }
+    #expect(recentLines.count >= RecallQueries.readingKeptRecentLines)
     #expect(busy.contains("09:59 Xcode: File29 with a long window title"))
     #expect(busy.contains("older entries left out"))
 }
@@ -448,7 +461,7 @@ private func header(_ minutes: Int) -> String {
     #expect(warning()?.contains("capture error") == true)
 }
 
-@Test func readingPagesCountEachOpeningAndTotalDwell() {
+@Test func readingPagesKeepTheTimeOnScreenOfEachOpening() {
     func moment(_ minute: Int, _ title: String, _ url: String?) -> Moment {
         Moment(
             timestamp: at(9, minute),
@@ -473,7 +486,16 @@ private func header(_ minutes: Int) -> String {
 
     #expect(pages.map(\.title) == ["Actors", ""])
     #expect(pages.map(\.host) == ["docs.swift.org", "example.com"])
-    #expect(pages.first?.openedAt == [at(9, 1), at(9, 4)])
-    #expect(pages.first?.dwell == 240)
-    #expect(pages.last?.dwell == 60)
+    #expect(
+        pages.first?.visits == [
+            ReadingVisit(openedAt: at(9, 1), dwell: 120),
+            ReadingVisit(openedAt: at(9, 4), dwell: 120),
+        ]
+    )
+    #expect(pages.last?.visits == [ReadingVisit(openedAt: at(9, 6), dwell: 60)])
+
+    let away = [DateInterval(start: at(9, 4), end: at(9, 5))]
+    let awayPages = RecallQueries.readingPages(moments, away: away)
+
+    #expect(awayPages.first?.visits.map(\.dwell) == [120, 60])
 }

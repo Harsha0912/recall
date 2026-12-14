@@ -143,7 +143,11 @@ private func page(
     opened: Date,
     dwell: TimeInterval = 60
 ) -> ReadingPage {
-    ReadingPage(title: title, host: "example.com", openedAt: [opened], dwell: dwell)
+    ReadingPage(
+        title: title,
+        host: "example.com",
+        visits: [ReadingVisit(openedAt: opened, dwell: dwell)]
+    )
 }
 
 private func minutes(_ count: Double, after date: Date = now) -> Date {
@@ -210,4 +214,31 @@ private func minutes(_ count: Double, after date: Date = now) -> Date {
 
     #expect(clusters.allSatisfy { $0.pages.isEmpty && $0.dwell == 0 })
     #expect(clusters.map(\.score) == plain.map(\.score))
+}
+
+@Test func readingRankerCountsOnlyTheReadingThatStartsAfterASearch() {
+    let longLived = ReadingPage(
+        title: "Swift actors guide",
+        host: "example.com",
+        visits: [
+            ReadingVisit(openedAt: minutes(-60), dwell: 3_000),
+            ReadingVisit(openedAt: minutes(2), dwell: 90),
+            ReadingVisit(openedAt: minutes(20), dwell: 900),
+        ]
+    )
+    let cluster = ReadingRanker.rank([search("swift actors")], pages: [longLived], now: now).first
+
+    #expect(cluster?.pages.map(\.title) == ["Swift actors guide"])
+    #expect(cluster?.dwell == 90)
+}
+
+@Test func readingRankerCapsTheReadingCreditedToOnePage() {
+    let pages = [
+        page("Swift actors guide", opened: minutes(1), dwell: 10_000),
+        page("Swift actor isolation", opened: minutes(2), dwell: 60),
+    ]
+    let cluster = ReadingRanker.rank([search("swift actors")], pages: pages, now: now).first
+
+    #expect(cluster?.pages.map(\.title) == ["Swift actors guide", "Swift actor isolation"])
+    #expect(cluster?.dwell == ReadingRanker.pageDwellCap + 60)
 }

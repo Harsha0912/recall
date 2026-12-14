@@ -10,17 +10,25 @@ public struct ReadingCluster: Equatable, Sendable {
     public let dwell: TimeInterval
 }
 
+public struct ReadingVisit: Equatable, Sendable {
+    public let openedAt: Date
+    public var dwell: TimeInterval
+
+    public init(openedAt: Date, dwell: TimeInterval) {
+        self.openedAt = openedAt
+        self.dwell = dwell
+    }
+}
+
 public struct ReadingPage: Equatable, Sendable {
     public let title: String
     public let host: String
-    public let openedAt: [Date]
-    public let dwell: TimeInterval
+    public let visits: [ReadingVisit]
 
-    public init(title: String, host: String, openedAt: [Date], dwell: TimeInterval) {
+    public init(title: String, host: String, visits: [ReadingVisit]) {
         self.title = title
         self.host = host
-        self.openedAt = openedAt
-        self.dwell = dwell
+        self.visits = visits
     }
 }
 
@@ -33,6 +41,7 @@ public enum ReadingRanker {
     public static let defaultLimit = 10
     public static let pageWindow: TimeInterval = 300
     public static let pageLimit = 3
+    public static let pageDwellCap: TimeInterval = 1_800
     public static let dwellFactor = 0.5
     public static let stopwords: Set<String> = [
         "a", "about", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for",
@@ -187,18 +196,21 @@ public enum ReadingRanker {
         tokens topic: Set<String>,
         searchedAt dates: [Date],
         in pages: [(page: ReadingPage, tokens: Set<String>)]
-    ) -> [ReadingPage] {
-        let matching = pages.filter { candidate in
-            !topic.isDisjoint(with: candidate.tokens)
-                && candidate.page.openedAt.contains { opened in
-                    dates.contains { searched in
-                        let after = opened.timeIntervalSince(searched)
-                        return after >= 0 && after <= pageWindow
-                    }
+    ) -> [(page: ReadingPage, dwell: TimeInterval)] {
+        var matching: [(page: ReadingPage, dwell: TimeInterval)] = []
+        for candidate in pages where !topic.isDisjoint(with: candidate.tokens) {
+            let afterSearch = candidate.page.visits.filter { visit in
+                dates.contains { searched in
+                    let after = visit.openedAt.timeIntervalSince(searched)
+                    return after >= 0 && after <= pageWindow
                 }
-        }.map(\.page)
+            }
+            guard !afterSearch.isEmpty else { continue }
+            let dwell = afterSearch.reduce(0.0) { $0 + max(0, $1.dwell) }
+            matching.append((page: candidate.page, dwell: min(dwell, pageDwellCap)))
+        }
         let longest = matching.sorted { lhs, rhs in
-            lhs.dwell != rhs.dwell ? lhs.dwell > rhs.dwell : lhs.title < rhs.title
+            lhs.dwell != rhs.dwell ? lhs.dwell > rhs.dwell : lhs.page.title < rhs.page.title
         }
         return Array(longest.prefix(pageLimit))
     }
@@ -224,7 +236,7 @@ public enum ReadingRanker {
             count: members.reduce(0) { $0 + $1.count },
             lastSearched: newest.first?.last ?? .distantPast,
             score: members.reduce(0.0) { $0 + $1.score } * dwellWeight(dwell),
-            pages: attached,
+            pages: attached.map { $0.page },
             dwell: dwell
         )
     }

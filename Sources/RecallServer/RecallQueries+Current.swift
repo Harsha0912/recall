@@ -13,6 +13,7 @@ extension RecallQueries {
     static let readingSearchLimit = 500
     static let readingLabelBytes = 60
     static let readingPageBytes = 40
+    static let readingKeptRecentLines = 5
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
@@ -85,11 +86,7 @@ extension RecallQueries {
             to: until,
             withText: false
         )
-        let recent = try database.moments.moments(
-            from: sessionStart,
-            to: until,
-            withText: false
-        )
+        let recent = readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= sessionStart }
         var sessions = SessionSplitter.split(recent)
         var lastActiveDay: Date?
         if sessions.isEmpty {
@@ -104,7 +101,10 @@ extension RecallQueries {
             lastActiveDay: lastActiveDay,
             reading: ReadingRanker.rank(
                 recentSearches.map { (query: $0.query, date: $0.searchedAt) },
-                pages: Self.readingPages(readMoments),
+                pages: Self.readingPages(
+                    readMoments,
+                    away: try database.moments.awayStretches(from: readingStart, to: until)
+                ),
                 now: until,
                 limit: Self.readingLimit
             ),
@@ -166,8 +166,11 @@ extension RecallQueries {
             first.at != second.at ? first.at > second.at : first.line < second.line
         }
         let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
+        let readingByEvidence = (0...reading.count).map { evidence in
+            readingLines(reading, timeZone: timeZone, evidence: evidence)
+        }
         func full(evidence: Int, shown: [String]) -> String {
-            let top = sessionNote + readingLines(reading, timeZone: timeZone, evidence: evidence)
+            let top = sessionNote + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
                     .joined(separator: "\n")
@@ -179,12 +182,20 @@ extension RecallQueries {
                 ]).joined(separator: "\n")
             return note(header, shown, leftOut: all.count - shown.count)
         }
+        func fits(evidence: Int, shown: [String]) -> Bool {
+            full(evidence: evidence, shown: shown).utf8.count <= currentByteLimit
+        }
         var evidence = reading.count
-        while evidence > 0, full(evidence: evidence, shown: all).utf8.count > currentByteLimit {
+        while evidence > 0, !fits(evidence: evidence, shown: all) {
             evidence -= 1
         }
+        if evidence == 0, !reading.isEmpty,
+            fits(evidence: 1, shown: Array(all.prefix(readingKeptRecentLines)))
+        {
+            evidence = 1
+        }
         var shown = all
-        while !shown.isEmpty, full(evidence: evidence, shown: shown).utf8.count > currentByteLimit {
+        while !shown.isEmpty, !fits(evidence: evidence, shown: shown) {
             shown.removeLast()
         }
         return full(evidence: evidence, shown: shown)
@@ -241,32 +252,30 @@ extension RecallQueries {
         return lines
     }
 
-    static func readingPages(_ moments: [Moment]) -> [ReadingPage] {
-        let dwell = DwellEstimator.seconds(for: moments)
-        let timeline = zip(moments, dwell).sorted { $0.0.timestamp < $1.0.timestamp }
+    static func readingPages(_ moments: [Moment], away: [DateInterval] = []) -> [ReadingPage] {
+        let dwell = DwellEstimator.seconds(for: moments, away: away)
+        let timeline = zip(moments, dwell)
         var order: [ReadingPageKey] = []
-        var opened: [ReadingPageKey: [Date]] = [:]
-        var seconds: [ReadingPageKey: TimeInterval] = [:]
+        var visits: [ReadingPageKey: [ReadingVisit]] = [:]
         var previous: ReadingPageKey?
         for (moment, onScreen) in timeline {
             let found = readingPageKey(moment)
             defer { previous = found }
             guard let key = found else { continue }
-            if opened[key] == nil {
+            if visits[key] == nil {
                 order.append(key)
             }
             if key != previous {
-                opened[key, default: []].append(moment.timestamp)
+                visits[key, default: []].append(
+                    ReadingVisit(openedAt: moment.timestamp, dwell: 0)
+                )
             }
-            seconds[key, default: 0] += onScreen
+            if let last = visits[key]?.indices.last {
+                visits[key]?[last].dwell += onScreen
+            }
         }
         return order.map { key in
-            ReadingPage(
-                title: key.title,
-                host: key.host,
-                openedAt: opened[key] ?? [],
-                dwell: seconds[key] ?? 0
-            )
+            ReadingPage(title: key.title, host: key.host, visits: visits[key] ?? [])
         }
     }
 
