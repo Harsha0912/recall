@@ -67,24 +67,34 @@ public struct RecallQueries: Sendable {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let limit = try parameters.limit(default: 30, max: 1_000)
-        let moments = try database.moments.moments(
-            from: range.since,
-            to: range.until,
-            limit: limit + 1,
-            newestFirst: true
-        )
-        let transcripts = try database.transcripts.segments(
-            from: range.since,
-            to: range.until,
-            limit: limit + 1,
-            newestFirst: true,
-            withTextOnly: true
-        )
-        let entries =
-            moments.map(RecordEntry.init(moment:))
-            + transcripts.map(RecordEntry.init(transcript:))
-        let newestFirst = entries.sorted { $0.startedAt > $1.startedAt }
-        return TimelinePage(newestFirst: newestFirst, limit: limit, since: range.since)
+        var fetch = limit + 1
+        while true {
+            let moments = try database.moments.moments(
+                from: range.since,
+                to: range.until,
+                limit: fetch,
+                newestFirst: true
+            )
+            let transcripts = try database.transcripts.segments(
+                from: range.since,
+                to: range.until,
+                limit: fetch,
+                newestFirst: true,
+                withTextOnly: true
+            )
+            let entries =
+                moments.map(RecordEntry.init(moment:))
+                + transcripts.map(RecordEntry.init(transcript:))
+            let newestFirst = entries.sorted { $0.startedAt > $1.startedAt }
+            let page = TimelinePage(newestFirst: newestFirst, limit: limit, since: range.since)
+            let screens = page.entries.filter { $0.kind == .screen }.count
+            let screensCut = moments.count == fetch && screens == fetch
+            let speechCut = transcripts.count == fetch && page.entries.count - screens == fetch
+            if !screensCut, !speechCut {
+                return page
+            }
+            fetch *= 2
+        }
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
@@ -92,14 +102,21 @@ public struct RecallQueries: Sendable {
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
-        let segments = try database.transcripts.segments(
-            from: range.since,
-            to: range.until,
-            speaker: speaker,
-            limit: limit + 1,
-            withTextOnly: true
-        )
-        return RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
+        var fetch = limit + 1
+        while true {
+            let segments = try database.transcripts.segments(
+                from: range.since,
+                to: range.until,
+                speaker: speaker,
+                limit: fetch,
+                withTextOnly: true
+            )
+            let page = RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
+            if segments.count < fetch || page.entries.count < fetch {
+                return page
+            }
+            fetch *= 2
+        }
     }
 
     public func digest(_ parameters: QueryParameters) throws -> DigestResponse {

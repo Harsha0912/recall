@@ -146,6 +146,57 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.compactMap { $0["text"] as? String } == ["started before since"])
 }
 
+@Test func timelineReadsAWholeSecondThatHoldsMoreThanTheLimit() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for seconds in [100.1, 100.4, 100.9, 50.0] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: Date(timeIntervalSince1970: seconds),
+                appName: "Notes",
+                bundleID: "com.apple.Notes",
+                windowTitle: "Plan",
+                text: "at \(seconds)",
+                source: .accessibility
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 10).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 300).ISO8601Format()
+
+    let (_, json) = try await test.get("/v1/timeline?since=\(since)&until=\(until)&limit=1")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.compactMap { $0["text"] as? String } == ["at 100.9", "at 100.4", "at 100.1"])
+    #expect(json?["hasMore"] as? Bool == true)
+    #expect(json?["nextUntil"] as? String == Date(timeIntervalSince1970: 51).ISO8601Format())
+}
+
+@Test func transcriptReadsAWholeSecondThatHoldsMoreThanTheLimit() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for seconds in [100.1, 100.4, 100.9, 200.0] {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: seconds),
+                endedAt: Date(timeIntervalSince1970: seconds + 0.2),
+                speaker: "me",
+                text: "at \(seconds)"
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 10).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 300).ISO8601Format()
+
+    let (_, json) = try await test.get("/v1/transcript?since=\(since)&until=\(until)&limit=1")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.compactMap { $0["text"] as? String } == ["at 100.1", "at 100.4", "at 100.9"])
+    #expect(json?["hasMore"] as? Bool == true)
+    #expect(json?["nextSince"] as? String == Date(timeIntervalSince1970: 200).ISO8601Format())
+}
+
 @Test func transcriptFiltersBySpeaker() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

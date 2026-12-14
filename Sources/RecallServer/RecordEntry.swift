@@ -27,7 +27,7 @@ public struct RecordEntry: Codable, Equatable, Sendable {
         while cut > 0, all[cut - 1].startedAt.timeIntervalSince1970.rounded(.down) == second {
             cut -= 1
         }
-        return cut > 0 ? cut : end
+        return cut > 0 ? cut : endOfSecond(all, from: end, before: all.count)
     }
 
     private static func endOfSecond(_ all: [RecordEntry], from index: Int, before end: Int) -> Int {

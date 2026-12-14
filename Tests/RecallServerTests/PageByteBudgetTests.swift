@@ -115,3 +115,38 @@ private func bytes(_ entries: [RecordEntry]) throws -> Int {
     #expect(page.hasMore)
     #expect(page.entries.allSatisfy { $0.startedAt.timeIntervalSince1970 < nextSecond })
 }
+
+@Test func aTimelinePageWithMoreEntriesInOneSecondThanTheLimitStillMovesOn() throws {
+    var all = fullScreens(3)
+    for (index, seconds) in [100.9, 100.4, 50.0].enumerated() {
+        all[index].startedAt = Date(timeIntervalSince1970: seconds)
+        all[index].text = "short"
+    }
+    let page = TimelinePage(newestFirst: all, limit: 1, since: .distantPast)
+    let until = try #require(page.nextUntil)
+
+    #expect(page.entries.count == 2)
+    #expect(page.hasMore)
+    #expect(page.entries.allSatisfy { $0.startedAt >= until })
+}
+
+@Test func aTranscriptPageWithMoreLinesInOneSecondThanTheLimitStillMovesOn() throws {
+    let lines = [100.1, 100.4, 100.9, 200.0].map { seconds in
+        RecordEntry(
+            transcript: TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: seconds),
+                endedAt: Date(timeIntervalSince1970: seconds + 0.2),
+                speaker: "me",
+                text: "ok"
+            )
+        )
+    }
+    let page = RecordPage(sorted: lines, limit: 1)
+    let nextSince = try #require(page.nextSince)
+    let nextSecond = nextSince.timeIntervalSince1970.rounded(.down)
+
+    #expect(page.entries.count == 3)
+    #expect(page.hasMore)
+    #expect(page.entries.allSatisfy { $0.startedAt.timeIntervalSince1970 < nextSecond })
+}
