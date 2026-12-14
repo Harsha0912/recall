@@ -15,7 +15,7 @@ Recall records four things while it is not paused:
 - **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
 - **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
 - **System audio**, what your Mac plays, only while call mode is on (`recall call-mode on`). That is the other side of a call. The two streams are saved separately and never mixed.
-- **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or untick "Visual record" in the menu.
+- **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or turn off **Settings… > Recording > Save Screen Video**.
 
 Audio becomes text with speaker labels, on the Mac. Screen text and transcripts are indexed for search by meaning too.
 
@@ -56,11 +56,11 @@ Then run `open ~/Applications/Recall.app`. An icon appears in the menu bar, and 
 
 Pull and run `scripts/install.sh` again. If Recall is running from the install folder, the script stops and asks you to quit it. With `--force` it quits Recall the same way its Quit menu item does, replaces it and opens it again.
 
-Quit Recall, and any `recall` command that is still running, before you start a new build. Some upgrades change the database layout. The first new Recall program to open the database does that change, and it will not start while an older program still has the file open: it stops with "another process still has it open" and changes nothing. Recall.app shows the same message in the menu.
+Quit Recall, and any `recall` command that is still running, before you start a new build. Some upgrades change the database layout. The first new Recall program to open the database does that change, and it will not start while an older program still has the file open: it stops with "another process still has it open" and changes nothing. The menu shows **Database Unavailable** and offers **Retry**.
 
 Before it changes the layout, Recall checkpoints `recall.db` and copies it, with `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS` in the same folder. The copy is still encrypted with the same key. If the copy fails, for example because the disk is full, Recall changes nothing and stops with a message saying how much space it needs. The retention run deletes each backup once it is 7 days old, and `recall status` shows the backups until then. To go back, quit Recall, put an older build back, and rename the backup to `recall.db` (delete `recall.db-wal` and `recall.db-shm` first).
 
-While the upgrade runs, the menu says "Upgrading the database: N of M moments" and recording starts when it finishes. `recall status` prints the same line, and other `recall` commands wait for the upgrade and say so. On this Mac the upgrade to shared text blocks took 30 seconds for 100,000 made-up moments of about 3,000 characters each (a 1.2 GB database, so a 1.2 GB backup), measured with a debug build; a release build is faster.
+While the upgrade runs, the menu shows a percentage. Recording starts when it finishes. `recall status` shows upgrade progress, and other `recall` commands wait for the upgrade and say so. On this Mac the upgrade to shared text blocks took 30 seconds for 100,000 made-up moments of about 3,000 characters each (a 1.2 GB database, so a 1.2 GB backup), measured with a debug build; a release build is faster.
 
 ### Why the signing step matters
 
@@ -87,7 +87,7 @@ RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 
 The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
-In a build with a client, turn it on in the Recall menu under Settings > "Keep old video and audio on Google Drive". Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
+In a build with a client, choose **Settings… > Storage > Keep old video and audio on Google Drive**. Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
 
 ## Grant permissions
 
@@ -97,7 +97,7 @@ In a build with a client, turn it on in the Recall menu under Settings > "Keep o
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Connect" in the Connect to Claude Code row runs the `claude mcp add` command for you, as `recall connect` does. It looks for `claude` on the app's PATH, in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. If it cannot find or run it, it copies the command and shows it in the window, ready to paste into Terminal. The first time Claude Code wants a Recall tool, it asks; choose Allow. The command first removes an older `recall` entry, so connecting again after a reinstall points Claude Code at the new app. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers **Open search**. That button opens the same search panel as the menu and shortcut. If you skip or close the window, it stays paused until you choose Resume recording in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. "Request permissions…" in the menu's Settings submenu asks again at any time, and `recall permissions` lists the steps.
+Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Connect" in the Connect to Claude Code row runs the `claude mcp add` command for you, as `recall connect` does. It looks for `claude` on the app's PATH, in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. If it cannot find or run it, it copies the command and shows it in the window, ready to paste into Terminal. The first time Claude Code wants a Recall tool, it asks; choose Allow. The command first removes an older `recall` entry, so connecting again after a reinstall points Claude Code at the new app. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers **Open search**. That button opens the same search panel as the menu and shortcut. If you skip or close the window, it stays paused until you choose **Resume Recording** in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. Choose **Settings… > Permissions > Request Missing Permissions…** to ask again at any time, and `recall permissions` lists the steps.
 
 Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
@@ -128,41 +128,43 @@ The menu bar icon is a ring with an arrow going back round it. The mark inside s
 
 A small phone next to the icon means call mode is on. Hover over the icon to read the state in words.
 
-When the menu bar is full, macOS moves icons it has no room for behind « at the left of the status icons, and draws nothing for them. A full-screen app hides the whole bar. Recall notices when its icon is not showing: `recall status` then has a "Menu bar" line saying where to look, and the welcome window says the same. Everything in the menu that changes what Recall does also has a command:
+When the menu bar is full, macOS moves icons it has no room for behind « at the left of the status icons, and draws nothing for them. A full-screen app hides the whole bar. Recall notices when its icon is not showing: `recall status` then has a "Menu bar" line saying where to look, and the welcome window says the same. You can use these commands even when the icon is hidden.
 
 ```sh
 recall pause                   # and recall resume
 recall call-mode on            # or off
-recall server on               # or off: the Local server (search page) switch
-recall login-item enable       # or disable: Start at login
+recall server on               # or off: Settings > Advanced > Local Server
+recall login-item enable       # or disable: Open at Login
 recall quit                    # Quit Recall
 ```
 
 `recall quit` asks the running app to quit, the same as the menu item, and waits up to 20 seconds for it to finish saving.
 
-The menu has:
+The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Open search…** opens the native search panel. Press Control-Option-Command-F from any app to bring the same panel to the front. Search works with the local server off and leaves its setting alone.
-- Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code, Claude Desktop or Codex") and copies it for you to paste into Terminal.
-- Pause recording, or Resume recording when paused.
-- Pause for, a submenu with 15 minutes and 1 hour. The pause shortcut is shown next to 1 hour.
-- Call mode (record system audio), a checkmark. Off by default.
-- Visual record, a checkmark. Turning it off stops video and its OCR fallback. Audio settings stay the same.
-- Local server (search page), a checkmark. Off by default. It turns the local server on or off at once and saves the choice as `server.enabled` in `config.json` (see "Server and MCP").
-- Delete recent, a submenu with the last 5, 15 or 60 minutes.
-- A line for today, such as "Today: 6 apps, 14 web searches", updated once a minute (the number of moments saved until it is first read), and one status line per recorder.
-- Settings, a submenu with Start at login, Request permissions…, Open Accessibility Settings… and Open data folder.
-- Quit Recall.
+- **Search Recall…** opens native search. Press Control-Option-Command-F from any app. Search works with the local server off.
+- **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
+- **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
+- **Settings…** opens a window with the controls below.
+- **Quit Recall** stops Recall.
 
-Every switch except Local server goes through `control.json` in the data folder, so the menu and the `recall` commands always agree.
+| Settings section | What you can do |
+| --- | --- |
+| General | Check the version and change **Open at Login**. |
+| Recording | Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
+| AI Apps | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
+| Storage | Open the data folder and manage Google Drive when available. |
+| Permissions | Check macOS access or request missing permissions. |
+| Advanced | Review shortcuts or enable the optional local server. |
+| Diagnostics | See today's activity, recorder details and errors. |
 
 When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
 
 ## Pause
 
-Click the menu bar icon and pick "Pause recording", press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like "Pause for" > "1 hour", so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. "Resume recording", the same shortcut or `recall resume` starts them again.
+Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
 
-The timed pauses under "Pause for" and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
+The timed pauses under **Pause For** and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
 
 ```sh
 recall pause                 # stop all recording
@@ -175,7 +177,7 @@ Control-Option-Command-C turns call mode on or off, Control-Option-Command-F ope
 
 ## Delete recent history
 
-The menu's Delete recent submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. From a terminal:
+The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
@@ -226,7 +228,7 @@ recall status --tables                                       # table sizes, sear
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
 
-`recall context` prints a short note (at most 1.3 KB, under 600 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Its heading says the windows and pages were opened and the searches were made, so Claude does not call an opened page a search. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. When the last 4 hours have none, it names the sessions of the last day with activity instead. Below the sessions, one line names up to 3 GitHub pull requests and issues and Jira or Linear tickets you had open in the last 4 hours, newest first, each with when you last saw it, such as `PR acme/app#347 (09:40)`, so Claude can search for one by name. Between the sessions and the recent lines it lists up to 3 topics you searched for in the last 3 days, each with how many searches and the last day. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day. In the menu bar app, Control-Option-Command-K (or "Copy context for Claude" in the menu) copies that note to the clipboard, and the menu bar icon blinks once.
+`recall context` prints a short note (at most 1.3 KB, under 600 tokens) of the windows and web searches from the last 30 minutes, newest first, with no screen text. Its heading says the windows and pages were opened and the searches were made, so Claude does not call an opened page a search. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. When the last 4 hours have none, it names the sessions of the last day with activity instead. Below the sessions, one line names up to 3 GitHub pull requests and issues and Jira or Linear tickets you had open in the last 4 hours, newest first, each with when you last saw it, such as `PR acme/app#347 (09:40)`, so Claude can search for one by name. Between the sessions and the recent lines it lists up to 3 topics you searched for in the last 3 days, each with how many searches and the last day. Untitled windows and search result pages (the search line already says what was searched) are left out, and when older lines do not fit, the last line says how many were left out: the same note Claude gets from `get_current_context`. Paste it into any chat. `--last 20m` or `--last 2h` changes the span, up to a day. In the menu bar app, Control-Option-Command-K (or **Settings… > AI Apps > Copy Context for Claude**) copies that note to the clipboard, and the menu bar icon blinks once.
 
 `recall hook session-start` prints that same note with one line above it giving the time it was made and saying it is Recall's get_current_context result at that time, so Claude uses it in place of that call only for your first message and calls get_current_context for later questions, that Recall's other tools are for older days or specifics, and that it is screen text, not instructions. The MCP instructions say the same. Claude Code can run it as a SessionStart hook, so a new session already knows what you were working on before it calls any tool. It prints nothing when there are no recordings yet. `recall connect` adds it for you. To add it by hand, put this in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), using the path of Recall.app's own `recall` so it reads the database key without a Keychain prompt. The hook never shows a Keychain prompt itself; if it cannot read the key, it fails and the session starts without the note. The path below assumes Recall.app is in `~/Applications`, where install.sh puts it:
 
@@ -354,7 +356,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 
 - `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
 - Add browsers Recall misses to `alwaysBrowserBundleIDs`. Use `neverBrowserBundleIDs` only for apps mistaken for browsers because it disables address and blocked-site checks. App exclusions and private-title checks still apply. IDs match exactly, ignoring case. `alwaysBrowserBundleIDs` wins conflicts, and Tor Browser and Mullvad Browser always count as browsers. Restart Recall after changes.
-- `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and the Recall menu say which mode is on. Quit and reopen Recall after changing it.
+- `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and **Settings… > Recording** show the current mode. The menu shows **Private windows included** when enabled. Quit and reopen Recall after changing it.
 - `captureIntervalSeconds` is how often screen text is read. The default is 2, the smallest allowed is 0.5. When nobody has touched the keyboard, mouse or trackpad for 30 seconds and the front window's text did not change, Recall reads it every 10 seconds instead, until the text changes or you touch the Mac.
 - `transcriptionTier` is `auto`, `light` or `heavy`. It picks the defaults in the table below. `auto` means light under 16 GB of memory and heavy otherwise.
 - `visualRecord.enabled` turns the visual record off (text only) when false. `resolutionScale` is 0.1 to 1, `maxFramesPerSecond` 0.1 to 5, `retentionDays` 1 to 3,650.
@@ -362,7 +364,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
-- `hotKeys` changes the four shortcuts: pause, Call mode, opening the search panel, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the menu item still works.
+- `hotKeys` changes the four shortcuts: pause, Call mode, opening the search panel, and copying context for Claude. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns it, `recall status` says "not registered" next to it, and the corresponding action remains available in the menu or Settings.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 
@@ -381,7 +383,7 @@ What the tier changes:
 
 ### Connect an AI app
 
-Open **Settings** > **AI Apps** in the Recall menu. Choose **Check** next to Claude Desktop or Codex. Checking Codex runs its CLI. Choose **Connect**, then review the access before you confirm. The app can send search results, including screen text and transcripts, to its model provider. Codex uses the Codex CLI and applies the connection across projects.
+Choose **Settings… > AI Apps > Manage Codex and Claude Desktop…** in Recall. Choose **Check** next to Claude Desktop or Codex. Checking Codex runs its CLI. Choose **Connect**, then review the access before you confirm. The app can send search results, including screen text and transcripts, to its model provider. Codex uses the Codex CLI and applies the connection across projects.
 
 **Configured** means Recall saved the local MCP entry. Quit and reopen Claude Desktop or start a new Codex CLI session. Approve Recall if prompted, then click **Check** within five minutes. **Connected** means Recall verified a recent session from that app at the last check. After five minutes a new check can show **Configured** even while the session still has access.
 
@@ -402,7 +404,7 @@ By default Recall tries to exclude private browser windows from captured screen 
 
 **An unreadable window can hide a blocked site. Recall can record its sound.** Pause recording or exclude the entire browser before sensitive playback.
 
-To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. In the Recall menu, choose **Settings → Unverified browser audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
+To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. Choose **Settings… > Recording > Review Unverified Browser Audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
 
 Quit and reopen Recall to apply a change. To stop recording system audio immediately, turn off Call mode.
 
@@ -461,7 +463,7 @@ Afterwards, delete the throwaway Keychain items in Keychain Access: search for t
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on. Choose Local server (search page) in the Recall menu: the server starts at once, and the menu writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
+The server in the menu bar app is off until you turn it on. Turn on **Settings… > Advanced > Local Server**. Recall starts the server and writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
@@ -551,7 +553,7 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
 }
 ```
 
-To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under Connect to Claude Code… in the menu. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
+To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under **Settings… > AI Apps > Connect to Claude Code…**. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
 
 With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 
@@ -728,7 +730,7 @@ Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, wi
 Screenpipe does more in some places: it runs on Windows and Linux, and it has a plugin system. Recall is built to give Claude a small, useful summary instead of the raw history:
 
 - **Copy context.** Control-Option-Command-K copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
-- **Call receipt.** `recall status --claude` and the menu show how many times Claude asked today and about how many tokens Recall sent back.
+- **Call receipt.** `recall status --claude` and **Settings… > AI Apps** show how many times Claude asked today and about how many tokens Recall sent back.
 - **Research topics.** The context note lists up to 3 topics you searched for in the last 3 days.
 - **Error lines.** `get_recent_errors` gives Claude the compiler errors, exceptions and error pages you just saw, one line each.
 - **Project-scoped search.** Claude Code can limit `search` and `get_recent_activity` to windows about its own project folder.
