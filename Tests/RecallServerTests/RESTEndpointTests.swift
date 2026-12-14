@@ -157,6 +157,37 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.map { $0["text"] as? String } == ["let us talk about the budget"])
 }
 
+@Test func transcriptPagesOnPastALineThatRunsIntoTheNextSecond() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for (start, end, text) in [(1_000.0, 1_005.4, "first"), (1_005.4, 1_010.0, "second")] {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: start),
+                endedAt: Date(timeIntervalSince1970: end),
+                speaker: "me",
+                text: text
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 1_000).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 2_000).ISO8601Format()
+
+    let (_, first) = try await test.get("/v1/transcript?since=\(since)&until=\(until)&limit=1")
+    let nextSince = try #require(first?["nextSince"] as? String)
+    let (_, second) = try await test.get(
+        "/v1/transcript?since=\(nextSince)&until=\(until)&limit=1"
+    )
+
+    let firstEntries = try #require(first?["entries"] as? [[String: Any]])
+    let secondEntries = try #require(second?["entries"] as? [[String: Any]])
+    #expect(firstEntries.compactMap { $0["text"] as? String } == ["first"])
+    #expect(nextSince == Date(timeIntervalSince1970: 1_005).ISO8601Format())
+    #expect(secondEntries.compactMap { $0["text"] as? String } == ["second"])
+    #expect(second?["hasMore"] as? Bool == false)
+}
+
 @Test func digestReadsTheFileAndOtherwiseBuildsARecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
