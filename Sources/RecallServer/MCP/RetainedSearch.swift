@@ -51,12 +51,16 @@ actor RetainedSearch {
 
     final class Approval: Sendable {
         let scope: Scope
-        fileprivate let expires: ContinuousClock.Instant
+        private let expires: ContinuousClock.Instant
+        private let now: @Sendable () -> ContinuousClock.Instant
 
-        fileprivate init(_ scope: Scope, expires: ContinuousClock.Instant) {
+        fileprivate init(_ scope: Scope, now: @escaping @Sendable () -> ContinuousClock.Instant) {
             self.scope = scope
-            self.expires = expires
+            self.now = now
+            expires = now() + .seconds(300)
         }
+
+        var isFresh: Bool { now() < expires }
     }
 
     private let database: RecallDatabase
@@ -108,7 +112,7 @@ actor RetainedSearch {
             return nil
         }
         pending = nil
-        let approval = Approval(review.scope, expires: now() + .seconds(300))
+        let approval = Approval(review.scope, now: now)
         active = approval
         remaining = 10
         return approval
@@ -119,7 +123,7 @@ actor RetainedSearch {
     }
 
     func valid(_ approval: Approval) -> Bool {
-        online && approval === active && now() < approval.expires && !Task.isCancelled
+        online && approval === active && approval.isFresh && !Task.isCancelled
     }
 
     struct Prepared: Sendable {
@@ -127,7 +131,12 @@ actor RetainedSearch {
         let coverage =
             "Partial keyword search of verified native sources in the approved app, time and stream. "
             + "Browser pages, OCR and speech without source proof are omitted."
-        let stillCurrent: @Sendable (ExclusionList) -> Bool
+        fileprivate let deliver: @MainActor @Sendable (ExclusionList, () -> Void) -> Void
+
+        @MainActor
+        func enqueueIfCurrent(_ policy: ExclusionList, _ enqueue: () -> Void) {
+            deliver(policy, enqueue)
+        }
     }
 
     func search(_ query: String, scope: Scope, approval: Approval?) async -> [Excerpt]? {
@@ -142,7 +151,6 @@ actor RetainedSearch {
         remaining -= 1
         let database = self.database
         let verifiedOrigins = self.verifiedOrigins
-        let now = self.now
         @Sendable func candidates() throws -> [Evidence] {
             switch scope.source {
             case .screen:
@@ -221,14 +229,29 @@ actor RetainedSearch {
         }
         guard let retained = try? candidates(), valid(approval) else { return nil }
         let chosen = selected.filter { retained.contains($0.0) }
-        return Prepared(hits: chosen.map { $0.1 }) { latest in
+        return Prepared(hits: chosen.map { $0.1 }) { latest, enqueue in
             var policy = latest
             policy.recordsPrivateWindows = false
-            guard !Task.isCancelled, now() < approval.expires,
-                chosen.allSatisfy({ excerpt($0.0, policy) == $0.1 }),
-                let live = try? candidates()
-            else { return false }
-            return chosen.allSatisfy { live.contains($0.0) } && now() < approval.expires
+            try? database.withAvailableWriter {
+                guard !Task.isCancelled, approval.isFresh else { return }
+                for (evidence, hit) in chosen {
+                    guard excerpt(evidence, policy) == hit else { return }
+                    switch evidence {
+                    case .screen(let row):
+                        guard let id = try database.moments.rowID(for: row.id),
+                            let live = try database.moments.moments(rowIDs: [id])[id],
+                            live == row, live.text.utf8.elementsEqual(row.text.utf8)
+                        else { return }
+                    case .speech(let row):
+                        guard let id = row.id,
+                            let live = try database.transcripts.segments(ids: [id])[id],
+                            live == row, live.text.utf8.elementsEqual(row.text.utf8)
+                        else { return }
+                    }
+                }
+                guard approval.isFresh, !Task.isCancelled else { return }
+                enqueue()
+            }
         }
     }
 }

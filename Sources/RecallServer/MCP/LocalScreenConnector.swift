@@ -109,11 +109,7 @@ actor LocalScreenConnector {
             phase = .ready
             return encode(id, .object(["tools": .array([Self.tool])]))
         case (.ready, "tools/call"):
-            guard params.count == 2, params["name"] == "search",
-                let args = params["arguments"]?.objectValue, args.count == 1,
-                let query = args["q"]?.stringValue, (3...80).contains(query.utf8.count),
-                query.wholeMatch(of: /[A-Za-z0-9]+( [A-Za-z0-9]+)*/) != nil,
-                remaining > 0
+            guard let query = GrokSearchParameters.query(params), remaining > 0
             else { return denied(id) }
             remaining -= 1
             return await search(query, id: id, grant: grant)

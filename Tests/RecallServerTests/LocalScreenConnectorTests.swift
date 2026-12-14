@@ -179,6 +179,51 @@ private func openClient(_ connector: Connector, _ account: UUID) async throws ->
 }
 
 @Suite(.serialized) struct LocalScreenConnectorTests {
+    @Test func grokTracingIsOptionalAndGrantsNoAccess() async throws {
+        try await trial { connector, account, store, _ in
+            try store.insert(note("Marigold agenda"))
+            let client = try await openClient(connector, account)
+            let conversation = String(repeating: "c", count: 64)
+            let trace: [String: JSONValue] = [
+                "gen_ai.conversation.id": .string(conversation),
+                "gen_ai.tool.call.id": "fixture-call-1",
+            ]
+            var params: [String: JSONValue] = [
+                "name": "search", "arguments": .object(["q": "Marigold"]),
+            ]
+            let reference = try await client.request("tools/call", params)
+            try #require(reference.objectValue?["structuredContent"] != nil)
+            params["_meta"] = .object(trace)
+            let traced = try await client.request("tools/call", params)
+            #expect(traced == reference)
+            let alternate = Client(connector: connector, account: UUID(), grant: client.grant)
+            let none = Client(connector: connector, account: account, grant: nil)
+            #expect(try await alternate.request("tools/call", params) == .null)
+            #expect(try await none.request("tools/call", params) == .null)
+            let original = params
+            for value: JSONValue in [
+                .string(conversation),
+                .object(["gen_ai.tool.call.id": .integer(8)]),
+                .object(["gen_ai.conversation.id": "short", "gen_ai.tool.call.id": "one"]),
+                .object(trace.merging(["context": "privateOwner"]) { _, next in next }),
+                .object(trace.merging(["gen_ai.tool.call.id": ""]) { _, next in next }),
+                .object(trace.merging(["gen_ai.tool.call.id": "one\ntwo"]) { _, next in next }),
+            ] {
+                params["_meta"] = value
+                #expect(try await client.request("tools/call", params) == .null)
+            }
+            params = original
+            params["arguments"] = .object(["q": "Marigold", "account": "unknown"])
+            #expect(try await client.request("tools/call", params) == .null)
+            params = original
+            params["account"] = .string(account.uuidString)
+            #expect(try await client.request("tools/call", params) == .null)
+            let grant = try #require(client.grant)
+            _ = await connector.revoke(grant.review)
+            #expect(try await client.request("tools/call", original) == .null)
+        }
+    }
+
     @Test func boundedScreenProjection() async throws {
         try await trial { connector, account, store, policy in
             for row in [

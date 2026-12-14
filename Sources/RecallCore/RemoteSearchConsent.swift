@@ -29,7 +29,7 @@ struct RemoteSearchBinding: Equatable, Sendable, Codable {
             scope == caller.scope, policyRevision == caller.policyRevision
         else { return false }
         switch (audience, caller.audience) {
-        case (.account, .account), (.account, .bot): return true
+        case (.account, .bot): return true
         case (.bot(let allowed), .bot(let requested)): return allowed == requested
         default: return false
         }
@@ -38,7 +38,9 @@ struct RemoteSearchBinding: Equatable, Sendable, Codable {
 
 @MainActor
 protocol RemoteSearchVerifier {
-    func authenticatedCaller() throws -> RemoteSearchBinding
+    func authenticatedCaller(for channel: ObjectIdentifier) throws -> (
+        binding: RemoteSearchBinding, generation: UUID
+    )
     func authenticatedBinding() throws -> RemoteSearchBinding
     func verifiedSyntheticProof(for binding: RemoteSearchBinding, challenge: UUID) throws -> Bool
 }
@@ -54,14 +56,14 @@ protocol ProtectedSearchApprovals {
 }
 
 @MainActor
-final class RemoteSearchConsent {
+package final class RemoteSearchConsent {
     enum Failure: Error { case denied }
 
     private enum Phase {
         case off
         case reviewing(UUID, ContinuousClock.Instant)
         case proving(UUID, ContinuousClock.Instant, renewal: Bool)
-        case ready(ContinuousClock.Instant)
+        case ready(ContinuousClock.Instant, UUID)
     }
 
     private let store: any ProtectedSearchApprovals
@@ -124,13 +126,13 @@ final class RemoteSearchConsent {
                 try verifier.verifiedSyntheticProof(for: binding, challenge: challenge),
                 fresh(issued)
             else { throw Failure.denied }
-            phase = .ready(now())
+            phase = .ready(now(), UUID())
         }
     }
 
     func renewProof() throws -> UUID {
         switch phase {
-        case .ready(let issued), .proving(_, let issued, renewal: true):
+        case .ready(let issued, _), .proving(_, let issued, renewal: true):
             guard issued.duration(to: now()) >= .seconds(300) else { try denyRedundantTrigger() }
         default:
             try denyRedundantTrigger()
@@ -142,12 +144,51 @@ final class RemoteSearchConsent {
         }
     }
 
-    func requireConsent() throws {
-        try checkStandingConsent()
-        guard try binding.permits(verifier.authenticatedCaller()),
-            case .ready(let issued) = phase, fresh(issued)
-        else { throw Failure.denied }
+    package struct Caller: Equatable, Sendable {
+        fileprivate let identity: RemoteSearchBinding
+        fileprivate let session: UUID
+        fileprivate let channel: ObjectIdentifier
+        fileprivate let generation: UUID
+        fileprivate let proofGeneration: UUID
+
+        package var account: UUID { identity.account }
+        package var client: UUID { identity.client }
+    }
+
+    package func requireLocalPeer(account: UUID, client: UUID) throws {
+        _ = try requireReady()
+        guard account == binding.account, client == binding.client else { throw Failure.denied }
+    }
+
+    package func verifiedCaller(for channel: ObjectIdentifier) throws -> Caller {
+        let proof = try requireReady()
+        let caller = try verifier.authenticatedCaller(for: channel)
+        guard binding.permits(caller.binding), try requireReady() == proof else {
+            throw Failure.denied
+        }
         try Task.checkCancellation()
+        return Caller(
+            identity: caller.binding,
+            session: session,
+            channel: channel,
+            generation: caller.generation,
+            proofGeneration: proof
+        )
+    }
+
+    package func proofIsCurrent(for caller: Caller) -> Bool {
+        caller.session == session && caller.proofGeneration == currentProof
+    }
+
+    private var currentProof: UUID? {
+        guard !closed, case .ready(let issued, let proof) = phase, fresh(issued) else { return nil }
+        return proof
+    }
+
+    private func requireReady() throws -> UUID {
+        try checkStandingConsent()
+        guard let proof = currentProof else { throw Failure.denied }
+        return proof
     }
 
     func prepareCleanRestart() throws {

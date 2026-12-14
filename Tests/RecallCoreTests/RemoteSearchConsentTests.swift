@@ -13,9 +13,12 @@ private final class ConsentLab: ProtectedSearchApprovals, RemoteSearchVerifier {
     var context = Binding.Context.privateOwner
     var policy = UUID()
     var time = ContinuousClock.now
+    var callerDelay = Duration.zero
     var session: UUID?
     var sealed: (UUID, Binding)?
     var caller: Binding?
+    let generation = UUID()
+    let defaultBot = UUID()
     var proof: UUID?
     var protected = true
     var failSeal = false
@@ -70,7 +73,27 @@ private final class ConsentLab: ProtectedSearchApprovals, RemoteSearchVerifier {
         if sealed?.0 == id { sealed = nil }
     }
 
-    func authenticatedCaller() throws -> Binding { caller ?? binding }
+    func authenticatedCaller(for channel: ObjectIdentifier) throws -> (
+        binding: Binding, generation: UUID
+    ) {
+        guard channel == ObjectIdentifier(self) else { throw RemoteSearchConsent.Failure.denied }
+        time += callerDelay
+        if let caller { return (caller, generation) }
+        let invocation = Binding(
+            account: account,
+            client: client,
+            resource: resource,
+            audience: audience == .account ? .bot(defaultBot) : audience,
+            scope: binding.scope,
+            policyRevision: policy,
+            context: context
+        )
+        return (invocation, generation)
+    }
+
+    func requireConsent(_ consent: RemoteSearchConsent) throws {
+        _ = try consent.verifiedCaller(for: ObjectIdentifier(self))
+    }
     func authenticatedBinding() throws -> Binding { binding }
 
     func verifiedSyntheticProof(for binding: Binding, challenge: UUID) throws -> Bool {
@@ -89,7 +112,7 @@ private final class ConsentLab: ProtectedSearchApprovals, RemoteSearchVerifier {
         let challenge = try approve(consent)
         proof = challenge
         try consent.confirm(challenge)
-        try consent.requireConsent()
+        try requireConsent(consent)
         return consent
     }
 }
@@ -99,7 +122,7 @@ private final class ConsentLab: ProtectedSearchApprovals, RemoteSearchVerifier {
     let lab = ConsentLab()
     let first = try lab.ready()
     try first.prepareCleanRestart()
-    #expect(throws: (any Error).self) { try first.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(first) }
     let second = lab.make()
     guard case .challenge(let challenge) = try second.start() else {
         Issue.record("Expected a fresh challenge")
@@ -108,11 +131,11 @@ private final class ConsentLab: ProtectedSearchApprovals, RemoteSearchVerifier {
     #expect(challenge != lab.proof)
     lab.proof = challenge
     try second.confirm(challenge)
-    try second.requireConsent()
+    try lab.requireConsent(second)
     let next = lab.make()
     _ = try lab.approve(next)
-    #expect(throws: (any Error).self) { try second.requireConsent() }
-    #expect(throws: (any Error).self) { try next.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(second) }
+    #expect(throws: (any Error).self) { try lab.requireConsent(next) }
 }
 
 @MainActor
@@ -155,7 +178,7 @@ private final class ConsentLab: ProtectedSearchApprovals, RemoteSearchVerifier {
         let consent = try lab.ready()
         lab.caller = lab.binding
         change()
-        #expect(throws: (any Error).self) { try consent.requireConsent() }
+        #expect(throws: (any Error).self) { try lab.requireConsent(consent) }
         lab.caller = nil
         #expect(lab.session == nil)
     }
@@ -188,11 +211,11 @@ func remoteConsentRevocationSurvivesFailedWrites(failedSeal: Bool) throws {
         #expect(throws: (any Error).self) { try consent.revoke() }
     }
     #expect(lab.sealed != nil)
-    #expect(throws: (any Error).self) { try consent.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(consent) }
     lab.failErase = false
     let replacement = try lab.ready()
     try consent.closeSession()
-    try replacement.requireConsent()
+    try lab.requireConsent(replacement)
 }
 
 @MainActor
@@ -222,17 +245,25 @@ func remoteConsentRevocationSurvivesFailedWrites(failedSeal: Bool) throws {
     #expect(throws: (any Error).self) { try second.approveLocally(review) }
     let active = try lab.ready()
     lab.time = lab.time.advanced(by: .seconds(300))
-    #expect(throws: (any Error).self) { try active.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(active) }
     try active.prepareCleanRestart()
     let next = lab.make()
     guard case .challenge(let proof) = try next.start() else {
         Issue.record("Expected standing approval")
         return
     }
-    #expect(throws: (any Error).self) { try next.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(next) }
     lab.proof = proof
     try next.confirm(proof)
-    try next.requireConsent()
+    try lab.requireConsent(next)
+}
+
+@MainActor
+@Test func remoteConsentExpiresDuringCallerVerification() throws {
+    let lab = ConsentLab()
+    let active = try lab.ready()
+    lab.callerDelay = .seconds(300)
+    #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
 }
 
 @MainActor
@@ -241,15 +272,15 @@ func remoteConsentRevocationSurvivesFailedWrites(failedSeal: Bool) throws {
     let active = try lab.ready()
     for _ in 0..<2 {
         lab.time = lab.time.advanced(by: .seconds(299))
-        try active.requireConsent()
+        try lab.requireConsent(active)
         lab.time = lab.time.advanced(by: .seconds(1))
-        #expect(throws: (any Error).self) { try active.requireConsent() }
+        #expect(throws: (any Error).self) { try lab.requireConsent(active) }
         let next = try active.renewProof()
         #expect(next != lab.proof)
-        #expect(throws: (any Error).self) { try active.requireConsent() }
+        #expect(throws: (any Error).self) { try lab.requireConsent(active) }
         lab.proof = next
         try active.confirm(next)
-        try active.requireConsent()
+        try lab.requireConsent(active)
     }
 }
 
@@ -271,7 +302,7 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
         #expect(throws: (any Error).self) { try active.confirm(challenge) }
     }
     #expect(lab.session == nil)
-    #expect(throws: (any Error).self) { try active.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(active) }
     _ = try lab.approve(lab.make())
 }
 
@@ -281,14 +312,14 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
     let active = try lab.ready()
     let task = Task { @MainActor in
         withUnsafeCurrentTask { $0?.cancel() }
-        try active.requireConsent()
+        try lab.requireConsent(active)
     }
     await #expect(throws: CancellationError.self) { try await task.value }
-    try active.requireConsent()
+    try lab.requireConsent(active)
     lab.caller = ConsentLab().binding
-    #expect(throws: (any Error).self) { try active.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(active) }
     lab.caller = nil
-    try active.requireConsent()
+    try lab.requireConsent(active)
 }
 
 @MainActor
@@ -304,11 +335,11 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
     lab.proof = challenge
     try next.confirm(challenge)
     try first.closeSession()
-    try next.requireConsent()
+    try lab.requireConsent(next)
     lab.failErase = true
     #expect(throws: (any Error).self) { try first.revoke() }
     #expect(lab.session == nil)
-    #expect(throws: (any Error).self) { try next.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(next) }
     lab.failErase = false
     _ = try lab.approve(lab.make())
 }
@@ -324,7 +355,7 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
     lab.policy = UUID()
     #expect(throws: (any Error).self) { try active.confirm(challenge) }
     lab.policy = original
-    #expect(throws: (any Error).self) { try active.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(active) }
     _ = try lab.approve(lab.make())
 }
 
@@ -337,19 +368,19 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
     lab.time = lab.time.advanced(by: .seconds(299))
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.renewProof() }
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.confirm(original) }
-    try active.requireConsent()
+    try lab.requireConsent(active)
     lab.time = lab.time.advanced(by: .seconds(1))
-    #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+    #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
     let pending = try active.renewProof()
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.renewProof() }
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.confirm(original) }
-    #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+    #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
     lab.proof = pending
     try active.confirm(pending)
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.confirm(pending) }
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.confirm(original) }
     #expect(lab.session == owner)
-    try active.requireConsent()
+    try lab.requireConsent(active)
 }
 
 @MainActor
@@ -374,7 +405,7 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
     let last = try lab.ready()
     _ = lab.invalidateCurrentDurablyOrLock()
     #expect(throws: (any Error).self) { try last.renewProof() }
-    #expect(throws: (any Error).self) { try last.requireConsent() }
+    #expect(throws: (any Error).self) { try lab.requireConsent(last) }
 }
 
 @MainActor
@@ -390,7 +421,7 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
     #expect(throws: RemoteSearchConsent.Failure.denied) { try consent.approveLocally(review) }
     lab.proof = challenge
     try consent.confirm(challenge)
-    try consent.requireConsent()
+    try lab.requireConsent(consent)
 }
 
 @MainActor
@@ -402,17 +433,17 @@ func remoteConsentFailedRenewalNeedsReview(cancelled: Bool) async throws {
     let missing = try active.renewProof()
     lab.time = lab.time.advanced(by: .seconds(299))
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.renewProof() }
-    #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+    #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
     lab.time = lab.time.advanced(by: .seconds(1))
     let replacement = try active.renewProof()
     #expect(replacement != missing)
     #expect(lab.session == owner)
     lab.proof = missing
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.confirm(missing) }
-    #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+    #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
     lab.proof = replacement
     try active.confirm(replacement)
-    try active.requireConsent()
+    try lab.requireConsent(active)
 }
 
 @MainActor
@@ -436,7 +467,7 @@ func remoteConsentMissingFirstProofCannotRetry(restarted: Bool) throws {
     lab.proof = challenge
     #expect(throws: RemoteSearchConsent.Failure.denied) { try active.confirm(challenge) }
     #expect(lab.session == nil)
-    #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+    #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
 }
 
 @MainActor
@@ -454,7 +485,7 @@ func remoteConsentMissingFirstProofCannotRetry(restarted: Bool) throws {
         change()
         #expect(throws: RemoteSearchConsent.Failure.denied) { try active.renewProof() }
         #expect(lab.session == nil)
-        #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+        #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
     }
 }
 
@@ -481,24 +512,26 @@ func remoteConsentMissingFirstProofCannotRetry(restarted: Bool) throws {
     caller.resource = lab.resource
     caller.policy = lab.policy
     lab.caller = caller.binding
-    #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+    #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
     caller.account = lab.account
-    for audience in [RemoteSearchBinding.Audience.bot(UUID()), .bot(UUID()), .account] {
+    for audience in [RemoteSearchBinding.Audience.bot(UUID()), .bot(UUID())] {
         caller.audience = audience
         caller.context = .privateOwner
         lab.caller = caller.binding
-        try active.requireConsent()
+        try lab.requireConsent(active)
         for context in [RemoteSearchBinding.Context.shared, .team, .unknown] {
             caller.context = context
             lab.caller = caller.binding
-            #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+            #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
             #expect(throws: RemoteSearchConsent.Failure.denied) { try caller.make().start() }
         }
     }
     caller.context = .privateOwner
-    caller.audience = .unknown
-    lab.caller = caller.binding
-    #expect(throws: RemoteSearchConsent.Failure.denied) { try active.requireConsent() }
+    for audience in [RemoteSearchBinding.Audience.unknown, .account] {
+        caller.audience = audience
+        lab.caller = caller.binding
+        #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(active) }
+    }
 }
 
 @MainActor
@@ -536,17 +569,17 @@ private func withApprovalDirectory(_ test: (URL) throws -> Void) throws {
             return
         }
         #expect(fresh != lab.proof)
-        #expect(throws: RemoteSearchConsent.Failure.denied) { try second.requireConsent() }
+        #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(second) }
         lab.proof = fresh
         try second.confirm(fresh)
         try first.closeSession()
-        try second.requireConsent()
+        try lab.requireConsent(second)
         try second.prepareCleanRestart()
         try open().revoke()
         try open().revoke()
         let third = open()
         _ = try lab.approve(third)
-        #expect(throws: RemoteSearchConsent.Failure.denied) { try third.requireConsent() }
+        #expect(throws: RemoteSearchConsent.Failure.denied) { try lab.requireConsent(third) }
     }
 }
 

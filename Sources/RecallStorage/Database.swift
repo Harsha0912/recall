@@ -85,6 +85,18 @@ final class Database {
         return try body()
     }
 
+    fileprivate func withAvailableWriter(_ body: () throws -> Void) throws {
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        guard sqlite3_get_autocommit(handle) != 0 else { return }
+        let timeout = try prepare("PRAGMA busy_timeout")
+        guard try timeout.step(), let previous = Int32(exactly: timeout.int(at: 0)),
+            try !timeout.step(), sqlite3_busy_timeout(handle, 0) == SQLITE_OK
+        else { return }
+        defer { setBusyTimeout(milliseconds: previous) }
+        try inTransaction(body)
+    }
+
     func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
         try locked {
             try execute("BEGIN IMMEDIATE")
@@ -140,5 +152,11 @@ final class Database {
         } catch StorageError.sqlite(let code, _) where code == SQLITE_NOTADB {
             throw StorageError.wrongKey
         }
+    }
+}
+
+extension RecallDatabase {
+    package func withAvailableWriter(_ body: () throws -> Void) throws {
+        try database.withAvailableWriter(body)
     }
 }
