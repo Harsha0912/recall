@@ -27,6 +27,6 @@ The note must stay under 1,300 bytes. Pages are the first thing to go: the note 
 
 ## Cost
 
-Building the note now reads 3 days of moments without their screen text, so `DwellEstimator` can work out the time on screen. On a heavy user this is a few thousand rows. If it gets slow, the next step is a grouped SQL query for pages with URLs only.
+Building the note now reads 3 days of moments without their screen text, so `DwellEstimator` can work out the time on screen. On a heavy user this can be many thousands of rows, and nobody has timed it yet. If it is slow, the next step is a grouped SQL query for pages with URLs only.
 
 Read `Sources/RecallKit/ReadingRanker.swift`, `Sources/RecallServer/RecallQueries+Current.swift` and `Tests/RecallServerTests/CurrentContextTests.swift`.
