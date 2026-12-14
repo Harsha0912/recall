@@ -59,15 +59,17 @@ final class FakeNode: AccessibilityNode {
         return storedValue
     }
 
+    private var listedChildren: [FakeNode]? { childrenFail ? nil : storedChildren }
+
     var childrenRead: [FakeNode]? {
         childrenReads += 1
-        return childrenFail ? nil : storedChildren
+        return listedChildren
     }
 
     func readNode() -> (role: String?, isSecure: Bool, children: [FakeNode]?) {
         nodeReads += 1
         let (role, isSecure) = readRole()
-        return (role, isSecure, childrenFail ? nil : storedChildren)
+        return (role, isSecure, listedChildren)
     }
 
     var urlRead: AttributeRead { urlFails ? .failed : AttributeRead(url) }

@@ -12,7 +12,6 @@ public protocol AccessibilityNode {
     var childrenRead: [Self]? { get }
     func readInterfaceField() -> (label: String?, value: String?)
     func readWebArea() -> (url: AttributeRead, children: [Self]?)
-    func readRole() -> (role: String?, isSecure: Bool)
     func readNode() -> (role: String?, isSecure: Bool, children: [Self]?)
 }
 
@@ -25,7 +24,7 @@ extension AccessibilityNode {
         (urlRead, childrenRead)
     }
 
-    public func readRole() -> (role: String?, isSecure: Bool) {
+    func readRole() -> (role: String?, isSecure: Bool) {
         let role = self.role
         let isSecure =
             role == AccessibilityRole.secureTextField

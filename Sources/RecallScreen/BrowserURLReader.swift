@@ -90,7 +90,7 @@ public struct BrowserURLReader: Sendable {
         walker.isUnsure = document == .failed
         let fileDocument = Self.isFile(document.text)
         while let (node, inToolbar) = walker.next(within: maxNodes, now: now) {
-            let (role, isSecure) = node.readRole()
+            let (role, isSecure, children) = node.readNode()
             if isSecure || role == nil {
                 walker.isUnsure = true
                 continue
@@ -124,7 +124,7 @@ public struct BrowserURLReader: Sendable {
                     walker.toolbarFields.append(node)
                 }
             }
-            guard let children = node.childrenRead else {
+            guard let children else {
                 walker.isUnsure = true
                 continue
             }
