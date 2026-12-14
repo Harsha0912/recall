@@ -31,7 +31,7 @@ def score(row):
         expected = []
     if scenario == "music":
         expected = TILES if route == "system" else []
-    observed = row["words"]
+    observed = row["slots"]
     foreign = ROUTES["system" if route == "mic" else "mic"]
     delay = row.get("firstMS")
     metrics = dict(expected=len(expected), retained=ordered(expected, observed),
@@ -50,7 +50,9 @@ def score(row):
     return metrics
 
 
-def summarize(rows, negative_control=False):
+def summarize(rows, negative_control=False, fixture="signal-markers"):
+    if any(r["fixture"] != fixture for r in rows):
+        raise ValueError("unexpected fixture")
     observations = {(r["scenario"], r["route"]): r for r in rows}
     expected = [(trial, route) for trial in TRIALS for route in ROUTES]
     if len(observations) != len(rows) or set(observations) != set(expected):
@@ -73,12 +75,12 @@ def summarize(rows, negative_control=False):
                  if negative_control or name not in ("broken.mic", "leaked.mic", "leaked.system"))
     if not negative_control:
         passed = passed and rejected
-    return {"measurement": "saved-word-pcm-v1", "inputs": inputs.hexdigest(),
+    return {"measurement": "saved-slot-pcm-v2", "fixture": fixture, "inputs": inputs.hexdigest(),
             "control_rejected": rejected, "cases": cases, "pass": passed}
 
 
 def compare(current, baseline):
-    if (any(current[k] != baseline[k] for k in ("measurement", "inputs"))
+    if (any(current[k] != baseline[k] for k in ("measurement", "fixture", "inputs"))
             or not isinstance(baseline["cases"], dict) or current["cases"].keys() != baseline["cases"].keys()):
         raise ValueError("baseline differs from replay")
     delta = {"elapsed_s": round(current["elapsed_s"] - baseline["elapsed_s"], 3)}
@@ -97,12 +99,18 @@ def compare(current, baseline):
     return delta
 
 
-def run(negative_control):
+def run(negative_control, directory):
     start = time.monotonic()
     command = ["taskpolicy", "-b", "nice", "-n", "10", "swift", "test",
                "--disable-automatic-resolution", "-j", "6", "--filter", "pairedSyntheticAudioReplay"]
     env = {k: v for k, v in os.environ.items() if not k.startswith("RECALL_")}
     env["RECALL_PAIRED_REPLAY"] = "1"
+    fixture = "signal-markers"
+    if directory is not None:
+        if not directory.is_absolute():
+            raise ValueError("absolute fixture directory required")
+        env["RECALL_PAIRED_FIXTURE_DIR"] = str(directory)
+        fixture = "elevenlabs-reference-slots"
     with subprocess.Popen(command, cwd=ROOT, env=env, start_new_session=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         try:
@@ -113,7 +121,7 @@ def run(negative_control):
         if process.returncode:
             raise RuntimeError("replay failed")
     rows = [json.loads(line[7:]) for line in output.splitlines() if line.startswith(b"REPLAY ")]
-    report = summarize(rows, negative_control)
+    report = summarize(rows, negative_control, fixture)
     report["elapsed_s"] = round(time.monotonic() - start, 3)
     report["revision"] = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, timeout=5, stderr=subprocess.DEVNULL
@@ -123,15 +131,18 @@ def run(negative_control):
 
 def main():
     parser = argparse.ArgumentParser(description=(
-        "Compare ordered, exact synthetic word PCM in saved chunks. Music uses notes. "
+        "Compare exact PCM slots in saved chunks. Defaults to non-speech signal markers. "
         "Measures retained media timestamps, not wall-clock delivery, hardware, Silero or ASR."))
+    parser.add_argument("--elevenlabs-dir", type=Path,
+                        help="Absolute private directory with the approved included.wav and allowed.wav. "
+                             "Scores four 750 ms reference slots per clip, not word boundaries.")
     parser.add_argument("--baseline", type=Path, help="JSON from a previous run with identical inputs")
     parser.add_argument("--negative-control", action="store_true",
                         help="Score the deliberate wrong-route and exclusion failures as normal trials, expecting exit 1")
     args = parser.parse_args()
     try:
         baseline = json.loads(args.baseline.read_text()) if args.baseline else None
-        report = run(args.negative_control)
+        report = run(args.negative_control, args.elevenlabs_dir)
         if args.baseline:
             report["delta"] = compare(report, baseline)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:

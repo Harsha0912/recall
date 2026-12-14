@@ -6,36 +6,48 @@ import Testing
 @testable import RecallAudio
 
 private let rate = AudioChunk.transcriptionSampleRate
-private let vocabulary = [
-    "garden", "yellow", "rabbit", "pencil", "sunset", "coffee", "window", "market",
-]
 
-private func render(_ word: String) throws -> [Float] {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent(
-        UUID().uuidString + ".aiff"
+private func referenceSlots(in directory: String?) throws -> [[Float]] {
+    let lead = TestAudio.silence(seconds: 0.1)
+    let tail = TestAudio.silence(seconds: 0.15)
+    guard let directory else {
+        return (0..<8).map { index in
+            let tone = TestAudio.tone(seconds: 0.75, frequency: Double(610 + 73 * index))
+            return lead + tone + tail
+        }
+    }
+    let clips = try MicReplay.fixtures(
+        at: directory,
+        files: [
+            ("included.wav", "fbbf02b0d1dddfad4856a381edf0512bfc977491faeb3dbdf780a986837bf2f9"),
+            ("allowed.wav", "587a006f5273aace5b3232d0b0b7c1996ac20ee9d0168c77f8f6adb104765264"),
+        ]
     )
-    defer { try? FileManager.default.removeItem(at: url) }
-    let render = Process()
-    render.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-    render.arguments = ["-o", url.path, "-v", "Samantha", "-r", "160", word]
-    try render.run()
-    render.waitUntilExit()
-    try #require(render.terminationStatus == 0)
-    let audio = try AudioFileReader.samples(from: url)
-    let first = try #require(audio.firstIndex { abs($0) > 0.001 })
-    let last = try #require(audio.lastIndex { abs($0) > 0.001 })
-    let voice = audio[max(0, first - 320)...min(audio.count - 1, last + 320)]
-    let lead = rate / 10
-    try #require(voice.count + lead < rate)
-    return Array(repeating: 0, count: lead) + voice
-        + Array(repeating: 0, count: rate - lead - voice.count)
+    let length = rate * 3 / 4
+    var slots = [[Float]]()
+    for clip in clips {
+        try #require(clip.count >= 4 * length)
+        for index in 0..<4 {
+            let start = (clip.count - length) * index / 3
+            slots.append(lead + Array(clip[start..<(start + length)]) + tail)
+        }
+    }
+    return slots
+}
+
+@Test func pairedReplayMarkersAreDistinctAndRequireNoFixture() throws {
+    let slots = try referenceSlots(in: nil)
+    #expect(Set(slots).count == 8)
+    #expect(slots.allSatisfy { $0.count == rate })
+    #expect(throws: MicReplay.Failure.self) { try referenceSlots(in: "") }
 }
 
 private struct Observation: Encodable {
+    let fixture: String
     let scenario: String
     let route: String
     let digest: String
-    var words: [Int] = []
+    var slots: [Int] = []
     var excluded = 0
     var samples = 0
     var firstMS: Int?
@@ -45,12 +57,12 @@ private struct Observation: Encodable {
 private enum Trial: String, CaseIterable {
     case silence, ambient, music, paired, echo, pause, restart, exclusion, broken, leaked
 
-    func replay(_ speech: [[Float]]) async throws {
-        var tiles = speech
+    func replay(_ references: [[Float]], fixture: String) async throws {
+        var tiles = references
         if self == .echo {
-            for word in 0..<4 {
+            for slot in 0..<4 {
                 for i in (rate / 8)..<rate {
-                    tiles[word][i] += 0.3 * speech[word][i - rate / 8]
+                    tiles[slot][i] += 0.3 * references[slot][i - rate / 8]
                 }
             }
         }
@@ -127,6 +139,7 @@ private enum Trial: String, CaseIterable {
                 self == .pause || (self == .exclusion && stream == .system) ? [canary, canary] : []
             let hash = (prefix + track).flatMap { $0 }.withUnsafeBytes { SHA256.hash(data: $0) }
             var row = Observation(
+                fixture: fixture,
                 scenario: rawValue,
                 route: stream.rawValue,
                 digest: Data(hash).base64EncodedString()
@@ -143,7 +156,7 @@ private enum Trial: String, CaseIterable {
                 for pos in stride(from: 0, to: chunk.samples.count, by: rate) {
                     let part = chunk.samples[pos..<min(pos + rate, chunk.samples.count)]
                     if let id = tiles.firstIndex(where: { part.elementsEqual($0) }) {
-                        row.words.append(id)
+                        row.slots.append(id)
                     } else {
                         row.unmatched += part.count
                     }
@@ -156,6 +169,8 @@ private enum Trial: String, CaseIterable {
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_PAIRED_REPLAY"] == "1"))
 func pairedSyntheticAudioReplay() async throws {
-    let speech = try vocabulary.map(render)
-    for trial in Trial.allCases { try await trial.replay(speech) }
+    let directory = ProcessInfo.processInfo.environment["RECALL_PAIRED_FIXTURE_DIR"]
+    let references = try referenceSlots(in: directory)
+    let fixture = directory == nil ? "signal-markers" : "elevenlabs-reference-slots"
+    for trial in Trial.allCases { try await trial.replay(references, fixture: fixture) }
 }

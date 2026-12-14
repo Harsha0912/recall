@@ -16,27 +16,27 @@ class PairedReplayTests(unittest.TestCase):
         self.rows = {}
         for trial in replay["TRIALS"]:
             for route, first in (("mic", 0), ("system", 4)):
-                words = list(range(first, first + 4))
+                slots = list(range(first, first + 4))
                 if trial == "broken" and route == "mic":
-                    words[1] = 5
+                    slots[1] = 5
                 if trial == "music":
-                    words = [8, 9, 10, 11] if route == "system" else []
+                    slots = [8, 9, 10, 11] if route == "system" else []
                 if trial in ("silence", "ambient"):
-                    words = []
+                    slots = []
                 self.rows[trial, route] = dict(
-                    scenario=trial, route=route, words=words, digest="sample", unmatched=0,
-                    samples=len(words) * 16000, firstMS=0 if words else None, excluded=0,
+                    fixture="signal-markers", scenario=trial, route=route, slots=slots, digest="sample", unmatched=0,
+                    samples=len(slots) * 16000, firstMS=0 if slots else None, excluded=0,
                 )
                 if trial == "leaked":
-                    self.rows[trial, route].update(words=[], samples=32000, unmatched=32000, excluded=32000)
+                    self.rows[trial, route].update(slots=[], samples=32000, unmatched=32000, excluded=32000)
 
     def test_order_and_duplicates_do_not_receive_extra_credit(self):
         row = self.rows["paired", "mic"]
-        for words, retained, duplicates, wrong in [
+        for slots, retained, duplicates, wrong in [
             ([3, 2, 1, 0], 1, 0, 0), ([0, 1, 1, 3], 3, 1, 0),
             ([0, 1, 2, 3, 3], 4, 1, 0), ([0, 1, 2, 5], 3, 0, 1)
         ]:
-            row["words"] = words
+            row["slots"] = slots
             report = summarize(self.rows.values())
             self.assertFalse(report["pass"])
             case = report["cases"]["paired.mic"]
@@ -49,8 +49,8 @@ class PairedReplayTests(unittest.TestCase):
         self.rows["leaked", "system"]["excluded"] = 31999
         self.assertFalse(summarize(self.rows.values())["pass"])
         self.rows["leaked", "system"]["excluded"] = 32000
-        for words in ([], [0, 1, 2, 3], [0, 1, 3, 2]):
-            self.rows["broken", "mic"]["words"] = words
+        for slots in ([], [0, 1, 2, 3], [0, 1, 3, 2]):
+            self.rows["broken", "mic"]["slots"] = slots
             self.assertFalse(summarize(self.rows.values())["pass"])
 
     def test_exclusion_and_recovery_are_separate_gates(self):
@@ -87,6 +87,18 @@ class PairedReplayTests(unittest.TestCase):
                 self.assertEqual(replay["main"](), code)
             self.assertNotIn("chatter", stdout.getvalue())
             self.assertEqual(json.loads(stdout.getvalue())["pass"], code == 0)
+
+    def test_explicit_reference_mode_cannot_fall_back_to_markers(self):
+        with self.assertRaises(ValueError):
+            summarize(self.rows.values(), fixture="elevenlabs-reference-slots")
+        before = dict(summarize(self.rows.values()), elapsed_s=20)
+        for row in self.rows.values():
+            row["fixture"] = "elevenlabs-reference-slots"
+        after = dict(summarize(self.rows.values(), fixture="elevenlabs-reference-slots"), elapsed_s=20)
+        with self.assertRaises(ValueError):
+            compare(after, before)
+        with self.assertRaises(ValueError):
+            replay["run"](False, Path("relative"))
 
     def test_compare_only_matching_tracks(self):
         before = dict(summarize(self.rows.values()), elapsed_s=20)
