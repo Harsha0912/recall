@@ -1,5 +1,7 @@
 import Foundation
 import RecallKit
+import RecallScreen
+import RecallStorage
 import Testing
 
 @Test func textThatKeepsGrowingUpdatesOneMoment() throws {
@@ -219,7 +221,7 @@ private func makeHoldingPipeline(_ snapshots: [ScreenSnapshot]) throws -> (
         try pipeline.captureOnce()
     }
 
-    let texts = try store.search("Settings").map(\.moment.text)
+    let texts = try store.search("Settings").map { $0.moment.text }
     #expect(!texts.isEmpty)
     #expect(texts.allSatisfy { !$0.contains(value) })
 }
