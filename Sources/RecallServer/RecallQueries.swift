@@ -122,11 +122,38 @@ public struct RecallQueries: Sendable {
                 limit: fetch,
                 withTextOnly: true
             )
-            let page = RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
+            let entries = try withWindows(segments.map(RecordEntry.init(transcript:)))
+            let page = RecordPage(sorted: entries, limit: limit)
             if segments.count < fetch || page.entries.count < fetch {
                 return page
             }
             fetch *= 2
+        }
+    }
+
+    static let windowGap: TimeInterval = 60
+
+    func withWindows(_ entries: [RecordEntry]) throws -> [RecordEntry] {
+        guard let first = entries.first, let last = entries.last else { return entries }
+        let spans = try database.moments.windowSpans(
+            from: first.startedAt.addingTimeInterval(-Self.windowGap),
+            to: last.startedAt.addingTimeInterval(1)
+        )
+        var previous: [String]?
+        return entries.map { entry in
+            let started = spans.prefix { $0.firstSeen <= entry.startedAt }
+            let recent = started.last.flatMap { span in
+                entry.startedAt.timeIntervalSince(span.lastSeen) <= Self.windowGap ? span : nil
+            }
+            let window = started.last(where: { $0.lastSeen >= entry.startedAt }) ?? recent
+            let label = window.map { [$0.app, $0.windowTitle] }
+            let changed = label != previous
+            previous = label
+            guard let window, changed else { return entry }
+            var labeled = entry
+            labeled.app = window.app.isEmpty ? nil : window.app
+            labeled.windowTitle = window.windowTitle.isEmpty ? nil : window.windowTitle
+            return labeled
         }
     }
 

@@ -186,7 +186,8 @@ struct MCPTools: Sendable {
         tool(
             "get_transcript",
             "Speech with speaker labels, oldest first, ~6 KB/page. If hasMore use "
-                + "since=nextSince. Try since=15m for recent speech.",
+                + "since=nextSince. Try since=15m for recent speech. app/windowTitle show "
+                + "the window on screen when it changed.",
             properties: [
                 "since": text("2h (default 1h before until)."),
                 "until": text("30m (default now)."),

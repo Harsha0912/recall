@@ -76,6 +76,31 @@ extension MomentStore {
         }
     }
 
+    public func windowSpans(from start: Date, to end: Date) throws -> [WindowVisit] {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT timestamp, coalesce(updated_at, timestamp), app_name, window_title
+                FROM moments WHERE \(Self.overlapsSQL) ORDER BY timestamp
+                """
+            )
+            try TimeRange.bind(start, end, to: statement)
+            var spans: [WindowVisit] = []
+            while try statement.step() {
+                spans.append(
+                    WindowVisit(
+                        app: statement.string(at: 2) ?? "",
+                        windowTitle: statement.string(at: 3) ?? "",
+                        url: nil,
+                        firstSeen: Date(timeIntervalSince1970: statement.double(at: 0)),
+                        lastSeen: Date(timeIntervalSince1970: statement.double(at: 1))
+                    )
+                )
+            }
+            return spans
+        }
+    }
+
     public func appNames(limit: Int) throws -> [String] {
         try database.locked {
             let statement = try database.prepare(
