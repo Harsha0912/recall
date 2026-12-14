@@ -142,8 +142,11 @@ public enum PendingMediaRows {
             return
         }
         do {
-            if try !database.mediaFilePaths().contains(row.file) {
-                try busyRetry.run { try database.insert(row) }
+            try busyRetry.run {
+                try database.inTransaction {
+                    guard try !database.mediaFilePaths().contains(row.file) else { return }
+                    try database.insert(row)
+                }
             }
             try files.delete(sidecar)
             report.recovered += 1
@@ -174,7 +177,7 @@ extension RecallDatabase {
     public func insertVideo(_ segment: VideoSegment, frames: [PendingFrame]) throws
         -> VideoSegment
     {
-        try inTransaction {
+        try database.inWriteScope {
             let saved = try video.insertSegment(segment)
             guard let segmentID = saved.id else { return saved }
             for frame in frames {
