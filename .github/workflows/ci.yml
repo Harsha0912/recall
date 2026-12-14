@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           probes='updateProcessHealth'
-          legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks'
+          legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
           log="$RUNNER_TEMP/swift-tests.log"
           swift test -Xswiftc -enable-incremental-file-hashing --skip "$probes|$legacy" 2>&1 | tee "$log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
@@ -63,6 +63,7 @@ jobs:
           log="$RUNNER_TEMP/legacy-frame-tests.log"
           swift test --skip-build --no-parallel --filter "$legacy" 2>&1 | tee "$log"
           grep -F 'Test exactFrameRejectsInconsistentClocks() passed' "$log"
+          grep -F 'Test exactFrameMarkersSurviveFractionalMillisecondOffsets() passed' "$log"
           grep -F 'Test exactImageUsesVerifiedSampleTime(scale:) with 2 test cases passed' "$log"
           grep -F 'Test legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() passed' "$log"
           grep -F 'Test originalWriterRecoversEachFractionalFrameByOrdinal() passed' "$log"
