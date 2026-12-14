@@ -168,7 +168,7 @@ private struct SettingsView: View {
             "Open at Login",
             isOn: Binding(
                 get: { model.loginStatus == .enabled || model.loginStatus == .requiresApproval },
-                set: model.setLogin
+                set: { model.setLogin($0) }
             )
         )
         .disabled(model.loginStatus == .notFound)
