@@ -56,7 +56,7 @@ public struct QueryParameters: Sendable {
 
     func time(_ name: String) throws -> Date? {
         guard let text = try string(name) else { return nil }
-        if let date = Self.isoDate(text) ?? SinceParser.date(from: text, now: now) {
+        if let date = Self.date(from: text, now: now) {
             return date
         }
         throw APIError.badRequest(
@@ -72,6 +72,10 @@ public struct QueryParameters: Sendable {
             throw APIError.badRequest("since must be before until.")
         }
         return (since, until)
+    }
+
+    public static func date(from text: String, now: Date = Date()) -> Date? {
+        isoDate(text) ?? SinceParser.date(from: text, now: now)
     }
 
     private static func isoDate(_ text: String) -> Date? {

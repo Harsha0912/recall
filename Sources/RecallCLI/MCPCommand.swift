@@ -1,7 +1,5 @@
 import ArgumentParser
 import Foundation
-import RecallCore
-import RecallKit
 import RecallServer
 
 struct MCPCommand: AsyncParsableCommand {
@@ -32,8 +30,6 @@ struct MCPCommand: AsyncParsableCommand {
             await MCPStdio.run(MCPServer(nothingRecordedIn: data.directory, activity: activity))
             return
         }
-        let config = try? ConfigFile.load(dataDirectory: data.directory)
-        let port = config?.server.resolvedPort ?? ServerSettings.defaultPort
-        await MCPStdio.run(MCPServer(queries: queries, activity: activity, pagePort: port))
+        await MCPStdio.run(MCPServer(queries: queries, activity: activity))
     }
 }

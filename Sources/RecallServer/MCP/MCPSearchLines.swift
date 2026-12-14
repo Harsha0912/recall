@@ -1,19 +1,12 @@
 import Foundation
-import RecallCore
 
 enum MCPSearchLines {
-    static func text(
-        _ reply: SearchReply,
-        preview: Bool,
-        pagePort: Int = ServerSettings.defaultPort,
-        timeZone: TimeZone = .current
-    ) -> String {
+    static func text(_ reply: SearchReply, preview: Bool, timeZone: TimeZone = .current) -> String {
         let day = RecallQueries.dayFormatter(timeZone)
         let clock = DayRecap.clockFormatter(timeZone)
         let hits = reply.results.enumerated().map { index, hit in
             let time = day.string(from: hit.startedAt) + " " + clock.string(from: hit.startedAt)
-            let link = SearchPageLink.at(hit.startedAt, port: pagePort)
-            return line(hit, number: index + 1, time: time, link: link)
+            return line(hit, number: index + 1, time: time)
         }
         var kept = hits
         if preview {
@@ -31,9 +24,7 @@ enum MCPSearchLines {
         return kept.joined(separator: "\n")
     }
 
-    private static func line(_ hit: SearchResult, number: Int, time: String, link: String)
-        -> String
-    {
+    private static func line(_ hit: SearchResult, number: Int, time: String) -> String {
         let source = hit.app ?? hit.speaker ?? ""
         var head = "\(number). \(time) \(hit.kind.rawValue)"
         if !source.isEmpty { head += " " + DayRecap.oneLine(MCPTools.outgoing(source)) }
@@ -41,7 +32,7 @@ enum MCPSearchLines {
             head += " | " + DayRecap.oneLine(MCPTools.outgoing(title))
         }
         if let host = host(hit.url), !host.isEmpty { head += " (\(DayRecap.oneLine(host)))" }
-        return head + " " + link + ": " + flat(hit.snippet)
+        return head + ": " + flat(hit.snippet)
     }
 
     private static func host(_ url: String?) -> String? {

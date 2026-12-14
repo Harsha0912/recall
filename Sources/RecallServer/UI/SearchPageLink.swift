@@ -35,14 +35,6 @@ public enum SearchPageLink {
         return link
     }
 
-    public static func at(_ date: Date, port: Int) -> String {
-        "http://\(RecallServer.bindAddress):\(port)/ui/#at=\(seconds(date))"
-    }
-
-    public static func seconds(_ date: Date) -> Int {
-        Int(date.timeIntervalSince1970.rounded(.down))
-    }
-
     public static func adding(at seconds: Int, to link: URL) -> URL {
         let separator = link.fragment == nil ? "#" : "&"
         return URL(string: link.absoluteString + separator + "at=\(seconds)") ?? link

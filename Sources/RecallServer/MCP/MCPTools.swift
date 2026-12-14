@@ -5,7 +5,6 @@ import RecallKit
 struct MCPTools: Sendable {
     let queries: RecallQueries?
     let dataFolder: String
-    var pagePort = ServerSettings.defaultPort
 
     static func nothingRecorded(in folder: String) -> String {
         "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
@@ -43,22 +42,16 @@ struct MCPTools: Sendable {
                 let preview = arguments["limit"] == nil
                 switch format {
                 case nil, .some(.string("json")):
-                    let links = reply.results.map { link($0.startedAt) }
-                    return try Self.result(reply, previewSearch: preview, links: links)
+                    return try Self.result(reply, previewSearch: preview)
                 case .some(.string("lines")):
-                    let text = MCPSearchLines.text(reply, preview: preview, pagePort: pagePort)
-                    return Self.content(text)
+                    return Self.content(MCPSearchLines.text(reply, preview: preview))
                 default: throw APIError.badRequest("format must be json or lines.")
                 }
-            case "get_timeline":
-                let page = try queries.timeline(parameters)
-                let links = page.entries.map { link($0.startedAt) }
-                return try Self.result(page, links: links, in: "entries")
+            case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
             case "get_recent_activity":
-                let note = try queries.recentActivityNote(parameters, pagePort: pagePort)
-                return Self.textResult(note)
+                return try Self.textResult(queries.recentActivityNote(parameters))
             case "get_current_context":
                 return try Self.textResult(queries.currentContext(parameters))
             case "get_recent_errors":
@@ -86,36 +79,14 @@ struct MCPTools: Sendable {
 
     private static let redactor = Redactor()
 
-    func link(_ date: Date) -> String {
-        SearchPageLink.at(date, port: pagePort)
-    }
-
-    private static func result(
-        _ value: some Encodable,
-        previewSearch: Bool = false,
-        links: [String] = [],
-        in key: String = "results"
-    ) throws -> JSONValue {
+    private static func result(_ value: some Encodable, previewSearch: Bool = false) throws
+        -> JSONValue
+    {
         let data = try ServerJSON.encoder.encode(value)
-        let plain = masked(try JSONDecoder().decode(JSONValue.self, from: data))
-        let answer = linked(plain, links: links, in: key)
+        let answer = masked(try JSONDecoder().decode(JSONValue.self, from: data))
         let encoded =
             try previewSearch ? MCPSearchPreview.encode(answer) : ServerJSON.encoder.encode(answer)
         return content(String(decoding: encoded, as: UTF8.self))
-    }
-
-    static func linked(_ value: JSONValue, links: [String], in key: String) -> JSONValue {
-        guard !links.isEmpty, var fields = value.objectValue,
-            case .array(let items) = fields[key], items.count == links.count
-        else { return value }
-        fields[key] = .array(
-            zip(items, links).map { item, link in
-                guard var entry = item.objectValue else { return item }
-                entry["link"] = .string(link)
-                return .object(entry)
-            }
-        )
-        return .object(fields)
     }
 
     private static func textResult(_ text: String) -> JSONValue {

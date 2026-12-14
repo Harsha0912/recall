@@ -25,7 +25,7 @@ public final class HTTPServer: Sendable {
         )
         let router = Router(
             queries: queries,
-            mcp: MCPServer(queries: queries, pagePort: Int(port)),
+            mcp: MCPServer(queries: queries),
             requestGuard: RequestGuard(
                 port: { [weak listener] in listener?.port(for: attempt) },
                 allowedOrigins: allowedOrigins,

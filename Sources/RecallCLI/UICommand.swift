@@ -22,18 +22,34 @@ struct UICommand: AsyncParsableCommand {
     @Flag(help: "Print the one-time link instead of opening the browser.")
     var noOpen = false
 
-    @Option(help: "Open at this moment: the number after at= in a link, or ISO 8601 time.")
+    @Option(help: "Open at this moment: ISO 8601, a date, 2h ago, 14:05 or Unix seconds.")
     var at: String?
 
     func validate() throws {
         if let at, Self.seconds(from: at) == nil {
-            throw ValidationError("Cannot read --at \(at). Use 1765700000 or 2026-12-14T09:30:00Z.")
+            throw ValidationError(
+                "Cannot read --at \(at). Use 2026-12-14T09:30:00Z, 2026-12-14, 2h ago or 14:05."
+            )
         }
     }
 
-    static func seconds(from text: String) -> Int? {
-        if let number = Int(text) { return number }
-        return ISO8601DateFormatter().date(from: text).map(SearchPageLink.seconds)
+    static let earliestSeconds = 946_684_800
+    static let latestSeconds = 4_102_444_800
+
+    static func seconds(from text: String, now: Date = Date()) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let date: Date?
+        if let number = Int(trimmed) {
+            date = Date(timeIntervalSince1970: TimeInterval(number))
+        } else {
+            date = QueryParameters.date(from: trimmed, now: now)
+        }
+        guard let date else { return nil }
+        let seconds = date.timeIntervalSince1970.rounded(.down)
+        guard seconds >= Double(earliestSeconds), seconds < Double(latestSeconds) else {
+            return nil
+        }
+        return Int(seconds)
     }
 
     func run() async throws {

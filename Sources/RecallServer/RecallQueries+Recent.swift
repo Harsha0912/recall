@@ -2,16 +2,11 @@ import Foundation
 import RecallStorage
 
 extension RecallQueries {
-    public func recentActivityNote(_ parameters: QueryParameters, pagePort: Int? = nil) throws
-        -> String
-    {
-        let windows = try recentActivity(parameters).windows
-        return Self.activityNote(windows, timeZone: .current, pagePort: pagePort)
+    public func recentActivityNote(_ parameters: QueryParameters) throws -> String {
+        Self.activityNote(try recentActivity(parameters).windows, timeZone: .current)
     }
 
-    static func activityNote(_ windows: [WindowVisit], timeZone: TimeZone, pagePort: Int? = nil)
-        -> String
-    {
+    static func activityNote(_ windows: [WindowVisit], timeZone: TimeZone) -> String {
         guard !windows.isEmpty else { return "No windows were recorded in that time." }
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
@@ -26,7 +21,6 @@ extension RecallQueries {
             if let host = visit.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"
             }
-            if let pagePort { line += " " + SearchPageLink.at(visit.firstSeen, port: pagePort) }
             return line
         }
         let header =

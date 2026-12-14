@@ -42,7 +42,7 @@ enum MCPSearchPreview {
         fields["snippet"] = .string("")
         let size = try encoder.encode(snippet).count - 2
         let minimum = min(96, size)
-        for key in ["url", "windowTitle", "speaker", "app", "link"] {
+        for key in ["url", "windowTitle", "speaker", "app"] {
             if try encoder.encode(fields).count + minimum <= bytes { break }
             fields[key] = nil
         }
