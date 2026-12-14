@@ -68,6 +68,9 @@ private struct AIProfiles {
                 if [ -e competing-owner ] && grep -q '/B/recall' config.toml; then
                     mv competing-owner mcp-codex.json
                 fi
+                if [ -e restore-moved ] && grep -q '/B/recall' config.toml; then
+                    mv restore-moved config.toml
+                fi
                 if [ -e reject ]; then exit 3; fi
                 if [ -e reject-moved ] && grep -q '/B/recall' config.toml; then exit 3; fi
                 args=$(sed -n 's/^args = //p' config.toml)
@@ -189,7 +192,8 @@ func aiSetupCancelledMoveKeepsOriginalConnection(_ app: AIApp) async throws {
     #expect(await moved.status(app) == .available)
 }
 
-@Test func codexFailedMoveRestoresOriginalConnection() async throws {
+@Test(arguments: ["reject-moved", "restore-moved"])
+func codexFailedMoveRestoresOriginalConnection(interruption: String) async throws {
     let f = try AIProfiles()
     defer { f.cleanup() }
     #expect(try await f.setup.connect(.codex) == .registered)
@@ -197,10 +201,15 @@ func aiSetupCancelledMoveKeepsOriginalConnection(_ app: AIApp) async throws {
     let owner = f.root.appendingPathComponent("mcp-codex.json")
     let id = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
     try AIApp.recordInitialization(registration: id, client: "codex", in: f.root, at: f.date)
-    try Data().write(to: f.root.appendingPathComponent("reject-moved"))
+    let marker = f.root.appendingPathComponent(interruption)
+    try original.write(to: marker)
     let moved = f.relocated
     await #expect(throws: AISetupError.changed) { try await moved.connect(.codex) }
+    if interruption == "restore-moved" {
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
     #expect(try Data(contentsOf: f.codex) == original)
+    #expect(try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner)) == id)
     #expect(await f.setup.status(.codex) == .connected)
     #expect(await moved.status(.codex) == .available)
 }

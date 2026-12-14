@@ -168,7 +168,11 @@ public actor AIAppSetup {
                     try owner.read() == (adding ? ownership : saved)
                 else { throw AISetupError.changed }
             } catch {
-                try config.replace(updated, with: original)
+                do {
+                    try config.replace(updated, with: original)
+                } catch AISetupError.changed {
+                    guard try config.read() == original else { throw AISetupError.changed }
+                }
                 if adding, try config.read() == original {
                     try owner.replace(ownership, with: saved)
                 }
