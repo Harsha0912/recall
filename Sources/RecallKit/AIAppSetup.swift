@@ -149,31 +149,30 @@ public actor AIAppSetup {
                 }
                 return state
             }
-            let renewing = adding && registration != nil && !current.moved
-            if renewing {
+            if adding && registration != nil {
                 server.id = UUID()
             }
-            let updated = try (renewing ? profile(original) : current).edit()
+            let updated = try current.edit(server)
             let expected: AIAppState = adding ? .registered : .available
             try Task.checkCancellation()
             let ownership = try JSONEncoder().encode(server.id)
             if adding { try owner.replace(saved, with: ownership) }
             do {
                 try config.replace(original, with: updated)
-                do {
-                    guard try profile(updated).state == expected, try config.read() == updated
-                    else {
-                        throw AISetupError.changed
-                    }
-                } catch {
-                    try config.replace(updated, with: original)
-                    throw AISetupError.changed
-                }
             } catch {
+                if adding { try owner.replace(ownership, with: saved) }
+                throw error
+            }
+            do {
+                guard try profile(updated).state == expected, try config.read() == updated,
+                    try owner.read() == (adding ? ownership : saved)
+                else { throw AISetupError.changed }
+            } catch {
+                try config.replace(updated, with: original)
                 if adding, try config.read() == original {
                     try owner.replace(ownership, with: saved)
                 }
-                throw error
+                throw AISetupError.changed
             }
             if removing { try owner.replace(saved, with: nil) }
             return expected
@@ -189,8 +188,7 @@ public actor AIAppSetup {
 
 struct AIProfile {
     let state: AIAppState
-    var moved = false
-    var edit: () throws -> Data = { throw AISetupError.unsafe }
+    var edit: (AIRegistration) throws -> Data = { _ in throw AISetupError.unsafe }
 }
 
 struct AIRegistration {
