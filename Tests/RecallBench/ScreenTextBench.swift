@@ -68,6 +68,12 @@ struct FakeNode: AccessibilityNode {
         counter.lists += 1
         return kids
     }
+    func readNode() -> (role: String?, isSecure: Bool, children: [FakeNode]?) {
+        counter.reads += 1
+        counter.roles += 1
+        counter.lists += 1
+        return (storedRole, false, kids)
+    }
 
     static func tree(nodes: Int, counter: ReadCounter) -> FakeNode {
         var random = SeededRandom(state: 11)
