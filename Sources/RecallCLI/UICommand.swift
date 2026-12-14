@@ -22,6 +22,20 @@ struct UICommand: AsyncParsableCommand {
     @Flag(help: "Print the one-time link instead of opening the browser.")
     var noOpen = false
 
+    @Option(help: "Open at this moment: the number after at= in a link, or ISO 8601 time.")
+    var at: String?
+
+    func validate() throws {
+        if let at, Self.seconds(from: at) == nil {
+            throw ValidationError("Cannot read --at \(at). Use 1765700000 or 2026-12-14T09:30:00Z.")
+        }
+    }
+
+    static func seconds(from text: String) -> Int? {
+        if let number = Int(text) { return number }
+        return ISO8601DateFormatter().date(from: text).map(SearchPageLink.seconds)
+    }
+
     func run() async throws {
         let config = try ConfigFile.load(dataDirectory: data.directory)
         if serve {
@@ -64,7 +78,11 @@ struct UICommand: AsyncParsableCommand {
         }
     }
 
-    private func show(_ link: URL) {
+    private func show(_ ticketLink: URL) {
+        var link = ticketLink
+        if let seconds = at.flatMap(Self.seconds(from:)) {
+            link = SearchPageLink.adding(at: seconds, to: ticketLink)
+        }
         if noOpen {
             print("Open this within two minutes; it works once:")
             print(link.absoluteString)

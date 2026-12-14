@@ -108,7 +108,9 @@ private func reply(_ json: String) throws -> SearchReply {
 
         let found = try await queries.search(QueryParameters(strings), answerLines: true)
         let data = try ServerJSON.encoder.encode(found)
-        let masked = MCPTools.masked(try JSONDecoder().decode(JSONValue.self, from: data))
+        let plain = MCPTools.masked(try JSONDecoder().decode(JSONValue.self, from: data))
+        let links = found.results.map { tools.link($0.startedAt) }
+        let masked = MCPTools.linked(plain, links: links, in: "results")
         var expected = try ServerJSON.encoder.encode(masked)
         if limit == nil { expected = try MCPSearchPreview.encode(masked) }
         #expect(plain == String(decoding: expected, as: UTF8.self))
