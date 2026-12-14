@@ -74,13 +74,13 @@ struct CodexProfile: Sendable {
     ) throws -> AIProfile {
         if let data, String(data: data, encoding: .utf8) == nil { throw AISetupError.unsafe }
         if data == nil && !FileManager.default.fileExists(atPath: home.path) {
-            return AIProfile(state: .available) { try generatedBlock(server) }
+            return AIProfile(state: .available) { try generatedBlock($0) }
         }
         let list = try run(["mcp", "list", "--json"], in: home)
         let entries = try JSONDecoder().decode([Server].self, from: list)
             .filter { $0.name == "recall" }
         guard let existing = entries.first else {
-            return AIProfile(state: .available) {
+            return AIProfile(state: .available) { server in
                 let block = try generatedBlock(server)
                 return (data ?? Data()) + block
             }
@@ -117,8 +117,8 @@ struct CodexProfile: Sendable {
             return AIProfile(state: .conflict)
         }
         data.replaceSubrange(range, with: tail.isEmpty ? Data() : Data([10]))
-        if current { return AIProfile(state: .registered) { data } }
-        return AIProfile(state: .available, moved: true) { [data] in
+        if current { return AIProfile(state: .registered) { _ in data } }
+        return AIProfile(state: .available) { [data] server in
             try data + generatedBlock(server)
         }
     }
