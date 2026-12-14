@@ -130,3 +130,28 @@ private func search(_ tools: MCPTools, _ query: String, limit: Int? = nil) async
         #expect(snippet.replacingOccurrences(of: mask, with: "") == prefix + "…")
     }
 }
+
+@Test func defaultSearchPreservesAdjacentEvidenceOnLongLines() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try searchTools(folder)
+    let queries = try #require(tools.queries)
+    let earlier = "amber " + String(repeating: "lane ", count: 18) + "harbor"
+    let later = "amber harbor " + String(repeating: "details ", count: 50)
+    try queries.database.moments.insert(
+        Moment(
+            timestamp: Date(timeIntervalSince1970: 1_800_000_000),
+            appName: "Notes",
+            bundleID: "test.notes",
+            windowTitle: "Map",
+            text: earlier + "\n" + later,
+            source: .accessibility
+        )
+    )
+    let matches = try queries.database.moments.search("amber harbor")
+    let snippet = try #require(matches.first?.snippet)
+    #expect(snippet.replacingOccurrences(of: "**", with: "").contains("amber harbor"))
+    let reply = try await search(tools, "amber harbor")
+    let hit = try #require(reply.results.first)
+    #expect(hit.snippet.replacingOccurrences(of: "**", with: "").contains("amber harbor"))
+}
