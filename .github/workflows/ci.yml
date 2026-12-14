@@ -39,6 +39,9 @@ jobs:
       - name: Test resource measurement math
         run: /usr/bin/python3 scripts/test_measure_resources.py
 
+      - name: Test search page time filters
+        run: node --test scripts/search-page-filters.test.mjs
+
       - name: Restore the build folder
         uses: actions/cache/restore@v6
         with:
