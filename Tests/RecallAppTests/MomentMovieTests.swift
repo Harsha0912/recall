@@ -89,6 +89,7 @@ func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
             #expect(model.waitingForFrames)
             #expect(model.image == nil)
             #expect(model.previewMessage == nil)
+            #expect(model.frameAccessibilityLabel == nil)
             try save(at: fixture.start)
         }
     )
@@ -102,8 +103,47 @@ func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
     let color = try centerColor(image)
     #expect(color.blueComponent > 0.8 && color.redComponent < 0.2)
 
+    #expect(MomentDetailModel.frameCaption == "Nearby frame")
+    func checkFrameLabel(at date: Date) {
+        let time = date.formatted(date: .abbreviated, time: .standard)
+        #expect(
+            model.frameAccessibilityLabel == "Nearby frame, \(time). The captured text may differ."
+        )
+    }
+    checkFrameLabel(at: fixture.start)
+    model.scrub(to: 0)
+    #expect(model.image == nil)
+    #expect(model.frameAccessibilityLabel == nil)
+    await model.loadFrame(context: context)
+    checkFrameLabel(at: fixture.start.addingTimeInterval(-0.75))
+    model.scrub(to: 1)
+    await model.loadFrame(context: context)
+    checkFrameLabel(at: fixture.start)
+
+    let displayed = try #require(model.scrubRevision)
+    model.scrub(to: 1)
+    model.scrub(to: 2)
+    #expect(model.scrubRevision == displayed)
+    #expect(model.image != nil)
+    model.scrub(to: 0)
+    model.scrub(to: 1)
+    #expect(model.image == nil)
+    #expect(model.frameLoading)
+    #expect(model.frameAccessibilityLabel == nil)
+    let returned = try #require(model.scrubRevision)
+    #expect(returned != displayed)
+    if returned != displayed {
+        await model.loadFrame(context: context)
+    }
+    #expect(!model.frameLoading)
+    #expect(model.scrubRevision == returned)
+    checkFrameLabel(at: fixture.start)
+
     try context.database.moments.deleteMoments(since: fixture.start)
-    model.frameIndex = 0
+    model.scrub(to: 0)
     await model.loadFrame(context: context)
     #expect(model.image == nil)
+    #expect(model.frameAccessibilityLabel == nil)
+    model.stop()
+    #expect(model.scrubRevision == nil)
 }
