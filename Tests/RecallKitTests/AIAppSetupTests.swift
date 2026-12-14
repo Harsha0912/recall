@@ -26,6 +26,7 @@ private struct AIProfiles {
             dataDirectory: root,
             claudeConfig: desktop,
             codexConfig: codex,
+            implicitDirectory: { root },
             installed: { _ in installed ? fake : nil },
             now: { time }
         )
@@ -394,4 +395,93 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(FileManager.default.fileExists(atPath: marker.path))
     #expect(!FileManager.default.fileExists(atPath: f.codex.path))
+}
+
+@Test func codexManualDefaultPreservesToolApprovalsAndNeverClaimsOwnership() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let original = Data(
+        """
+        model = "local"
+        [mcp_servers.recall]
+        command = "/Applications/Test Recall/recall"
+        args = ["mcp"]
+        [mcp_servers.recall.tools.search]
+        approval_mode = "prompt"
+        [mcp_servers.other]
+        command = "other"
+        """.utf8
+    )
+    try original.write(to: f.codex)
+    let owner = f.root.appendingPathComponent("mcp-codex.json")
+    #expect(await f.setup.status(.codex) == .unmanaged)
+    #expect(try await f.setup.connect(.codex) == .unmanaged)
+    #expect(try await f.setup.disconnect(.codex) == .unmanaged)
+    #expect(try Data(contentsOf: f.codex) == original)
+    #expect(!FileManager.default.fileExists(atPath: owner.path))
+
+    let id = UUID()
+    let saved = try JSONEncoder().encode(id)
+    try saved.write(to: owner)
+    try AIApp.recordInitialization(
+        registration: id,
+        client: "codex-mcp-client",
+        in: f.root,
+        at: f.date
+    )
+    #expect(await f.setup.status(.codex) == .conflict)
+    #expect(try await f.setup.disconnect(.codex) == .conflict)
+    #expect(try Data(contentsOf: owner) == saved)
+    #expect(try Data(contentsOf: f.codex) == original)
+}
+
+@Test func codexManualDefaultRequiresUnambiguousLaunch() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let raw = Data("model = \"local\"\n".utf8)
+    try raw.write(to: f.codex)
+    let override = f.root.appendingPathComponent("override")
+    let transport: [String: Any] = [
+        "type": "stdio", "command": "/Applications/Test Recall/recall", "args": ["mcp"],
+        "env": NSNull(), "env_vars": [], "cwd": NSNull(),
+    ]
+    func listing(_ changes: [String: Any], duplicate: Bool = false) throws {
+        let entry: [String: Any] = [
+            "name": "recall", "enabled": true,
+            "transport": transport.merging(changes) { _, new in new },
+        ]
+        try JSONSerialization.data(withJSONObject: duplicate ? [entry, entry] : [entry]).write(
+            to: override
+        )
+    }
+    try listing([:])
+    #expect(await f.setup.status(.codex) == .unmanaged)
+    let root = f.root
+    let fake = f.fake
+    let custom = AIAppSetup(
+        recall: URL(fileURLWithPath: "/Applications/Test Recall/recall"),
+        dataDirectory: root.appendingPathComponent("custom"),
+        claudeConfig: f.desktop,
+        codexConfig: f.codex,
+        implicitDirectory: { root },
+        installed: { _ in fake }
+    )
+    #expect(try await custom.connect(.codex) == .conflict)
+    try listing([:], duplicate: true)
+    #expect(await f.setup.status(.codex) == .conflict)
+    for changes in [
+        ["command": "recall"], ["command": "/Other/recall"],
+        ["args": ["mcp", "--registration", UUID().uuidString]],
+        ["args": ["mcp", "--data-dir", "other"]],
+        ["env": ["RECALL_DATA_DIR": "other"]], ["env": ["HOME": "other"]],
+        ["env_vars": ["RECALL_DATA_DIR"]], ["cwd": "other"],
+        ["env": false], ["envVars": ["HOME"]], ["url": "other"],
+    ] as [[String: Any]] {
+        try listing(changes)
+        #expect(try await f.setup.connect(.codex) == .conflict)
+    }
+    #expect(try Data(contentsOf: f.codex) == raw)
+    #expect(
+        !FileManager.default.fileExists(atPath: root.appendingPathComponent("mcp-codex.json").path)
+    )
 }
