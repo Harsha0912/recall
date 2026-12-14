@@ -141,9 +141,8 @@ public final class CapturePipeline {
         carrying carried: [Redactor.Secret]
     ) -> Moment {
         let longestFirst = carried.sorted { $0.text.count > $1.text.count }
-        let text = longestFirst.reduce(redactor.redactURL(snapshot.text)) { masked, secret in
-            masked.replacingOccurrences(of: secret.text, with: secret.mask)
-        }
+        let premasked = Self.masking(longestFirst, in: snapshot.text)
+        let text = Self.masking(longestFirst, in: redactor.redactURL(premasked))
         return Moment(
             timestamp: snapshot.capturedAt,
             appName: snapshot.appName,
@@ -153,5 +152,11 @@ public final class CapturePipeline {
             text: text,
             source: source
         )
+    }
+
+    private static func masking(_ secrets: [Redactor.Secret], in text: String) -> String {
+        secrets.reduce(text) { masked, secret in
+            masked.replacingOccurrences(of: secret.text, with: secret.mask)
+        }
     }
 }

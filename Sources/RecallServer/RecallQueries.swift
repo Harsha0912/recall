@@ -105,7 +105,7 @@ public struct RecallQueries: Sendable {
         var fetch = limit + 1
         while true {
             let segments = try database.transcripts.segments(
-                from: range.since,
+                startedFrom: range.since,
                 to: range.until,
                 speaker: speaker,
                 limit: fetch,

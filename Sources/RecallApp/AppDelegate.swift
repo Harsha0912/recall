@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var googleSignIn: Task<Void, Never>?
     var googleBackUp = RetentionSchedule(interval: AppDelegate.googleBackUpInterval)
     var isGoogleBackUpRunning = false
+    var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     var awaySince: Date?

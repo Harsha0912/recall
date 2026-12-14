@@ -39,11 +39,49 @@ public final class TranscriptStore: @unchecked Sendable {
         newestFirst: Bool = false,
         withTextOnly: Bool = false
     ) throws -> [TranscriptRecord] {
+        try segments(
+            in: TimeRange.overlapsSQL,
+            start: start,
+            end: end,
+            speaker: speaker,
+            limit: limit,
+            newestFirst: newestFirst,
+            withTextOnly: withTextOnly
+        )
+    }
+
+    public func segments(
+        startedFrom start: Date,
+        to end: Date,
+        speaker: String? = nil,
+        limit: Int? = nil,
+        withTextOnly: Bool = false
+    ) throws -> [TranscriptRecord] {
+        try segments(
+            in: TimeRange.startsWithinSQL,
+            start: start,
+            end: end,
+            speaker: speaker,
+            limit: limit,
+            newestFirst: false,
+            withTextOnly: withTextOnly
+        )
+    }
+
+    private func segments(
+        in range: String,
+        start: Date,
+        end: Date,
+        speaker: String?,
+        limit: Int?,
+        newestFirst: Bool,
+        withTextOnly: Bool
+    ) throws -> [TranscriptRecord] {
         try database.locked {
             let order = newestFirst ? "started_at DESC" : "started_at"
             let statement = try database.prepare(
                 "SELECT \(Self.columns) FROM transcript_segments "
-                    + "WHERE \(TimeRange.overlapsSQL) "
+                    + "WHERE \(range) "
                     + "AND (?3 IS NULL OR speaker = ?3 COLLATE NOCASE) "
                     + "AND (?5 = 0 OR text != '') "
                     + "ORDER BY \(order) LIMIT ?4"

@@ -91,6 +91,9 @@ public struct DatabaseUpgrade: Sendable {
         do {
             for suffix in suffixes {
                 let target = base + suffix
+                if fileManager.fileExists(atPath: target) {
+                    throw CocoaError(.fileWriteFileExists)
+                }
                 made.append(target)
                 try copy(
                     URL(fileURLWithPath: databaseURL.path + suffix),

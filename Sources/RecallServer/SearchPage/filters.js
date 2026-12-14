@@ -12,9 +12,24 @@ export function timeRange(choice, fromValue, toValue, now = new Date()) {
     case "today":
       return { since: iso(midnight) };
     case "yesterday":
-      return { since: iso(new Date(midnight - 24 * HOUR)), until: iso(midnight) };
+      return {
+        since: iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)),
+        until: iso(midnight),
+      };
     case "week":
-      return { since: iso(new Date(now - 7 * 24 * HOUR)) };
+      return {
+        since: iso(
+          new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate() - 7,
+            now.getHours(),
+            now.getMinutes(),
+            now.getSeconds(),
+            now.getMilliseconds(),
+          ),
+        ),
+      };
     case "custom":
       return {
         since: fromValue ? iso(new Date(fromValue)) : undefined,

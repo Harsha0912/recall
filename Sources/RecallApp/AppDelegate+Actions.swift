@@ -135,7 +135,7 @@ extension AppDelegate {
     }
 
     func runRetentionIfDue(now: Date = Date()) {
-        guard let context, !isRetentionRunning, !isGoogleBackUpRunning, retention.isDue(now: now)
+        guard let context, googleDriveWork.canStartRetentionOrBackUp, retention.isDue(now: now)
         else { return }
         retention.markRun(at: now)
         isRetentionRunning = true
