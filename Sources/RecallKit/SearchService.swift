@@ -59,7 +59,11 @@ public struct SearchService: Sendable {
                 until: request.until,
                 mentioning: request.titleOrURLContains
             )
-            lists.add(hits.map { (.screen($0.moment), $0.snippet) }, foundBy: .keyword)
+            lists.add(
+                hits.map { (.screen($0.moment), $0.snippet) },
+                foundBy: .keyword,
+                query: request.query
+            )
         }
         try Task.checkCancellation()
         if request.searchesAudio {
@@ -70,7 +74,11 @@ public struct SearchService: Sendable {
                 until: request.until,
                 speaker: request.speaker
             )
-            lists.add(hits.map { (.audio($0.record), $0.snippet) }, foundBy: .keyword)
+            lists.add(
+                hits.map { (.audio($0.record), $0.snippet) },
+                foundBy: .keyword,
+                query: request.query
+            )
         }
     }
 

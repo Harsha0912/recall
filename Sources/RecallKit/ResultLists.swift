@@ -2,11 +2,21 @@ struct ResultLists {
     private var lists: [[String]] = []
     private var items: [String: SearchItem] = [:]
 
-    mutating func add(_ results: [(SearchItem.Source, String)], foundBy mode: SearchMode) {
+    mutating func add(
+        _ results: [(SearchItem.Source, String)],
+        foundBy mode: SearchMode,
+        query: String = ""
+    ) {
+        let phrase = mode == .keyword && results.count > 1 ? AdjacentWords(query) : nil
+        var adjacent: [String] = []
         var keys: [String] = []
         for (source, snippet) in results {
             let key = Self.key(for: source)
-            keys.append(key)
+            if phrase?.matches(snippet) == true {
+                adjacent.append(key)
+            } else {
+                keys.append(key)
+            }
             if var existing = items[key] {
                 existing.foundBy.insert(mode)
                 if mode == .keyword {
@@ -17,7 +27,7 @@ struct ResultLists {
                 items[key] = SearchItem(source: source, snippet: snippet, score: 0, foundBy: [mode])
             }
         }
-        lists.append(keys)
+        lists.append(adjacent.isEmpty ? keys : adjacent + keys)
     }
 
     func fused(limit: Int) -> [SearchItem] {
