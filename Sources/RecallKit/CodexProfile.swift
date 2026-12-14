@@ -32,10 +32,46 @@ struct CodexProfile: Sendable {
             let type: String
             let command: String?
             let args: [String]?
+            let usesDefaults: Bool
+
+            private struct Field: CodingKey {
+                let stringValue: String
+                var intValue: Int? { nil }
+                init(stringValue: String) { self.stringValue = stringValue }
+                init?(intValue: Int) { return nil }
+            }
+
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: Field.self)
+                type = try fields.decode(String.self, forKey: Field(stringValue: "type"))
+                command = try fields.decodeIfPresent(
+                    String.self,
+                    forKey: Field(stringValue: "command")
+                )
+                args = try fields.decodeIfPresent([String].self, forKey: Field(stringValue: "args"))
+                usesDefaults = fields.allKeys.allSatisfy { key in
+                    switch key.stringValue {
+                    case "type", "command", "args": return true
+                    case "env", "env_vars", "cwd":
+                        if (try? fields.decodeNil(forKey: key)) == true { return true }
+                        if key.stringValue == "env" {
+                            let env = try? fields.nestedContainer(keyedBy: Field.self, forKey: key)
+                            return env?.allKeys.isEmpty == true
+                        }
+                        return key.stringValue == "env_vars"
+                            && (try? fields.nestedUnkeyedContainer(forKey: key).isAtEnd) == true
+                    default: return false
+                    }
+                }
+            }
         }
     }
 
-    func read(_ data: Data?, server: AIRegistration) throws -> AIProfile {
+    func read(
+        _ data: Data?,
+        server: AIRegistration,
+        implicitDirectory: @autoclosure () -> URL?
+    ) throws -> AIProfile {
         if let data, String(data: data, encoding: .utf8) == nil { throw AISetupError.unsafe }
         if data == nil && !FileManager.default.fileExists(atPath: home.path) {
             return AIProfile(state: .available) { try generatedBlock(server) }
@@ -52,6 +88,15 @@ struct CodexProfile: Sendable {
         guard entries.count == 1, existing.enabled, existing.transport.type == "stdio",
             let command = existing.transport.command
         else { return AIProfile(state: .conflict) }
+        if existing.transport.args == ["mcp"] {
+            guard data != nil, command.hasPrefix("/"),
+                command.utf8.elementsEqual(server.command.utf8),
+                existing.transport.usesDefaults,
+                let directory = implicitDirectory()?.standardizedFileURL.path,
+                directory.utf8.elementsEqual(server.directory.utf8)
+            else { return AIProfile(state: .conflict) }
+            return AIProfile(state: .unmanaged)
+        }
         let current = command == server.command
         if current && existing.transport.args == server.baseArgs {
             return AIProfile(state: .unmanaged)

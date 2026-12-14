@@ -25,6 +25,7 @@ enum AISetupError: LocalizedError {
 public actor AIAppSetup {
     let recall: URL
     let dataDirectory: URL
+    private let implicitDirectory: @Sendable () -> URL?
     let codexConfig: URL
     let claudeConfig: URL
     let installed: @Sendable (AIApp) -> URL?
@@ -48,6 +49,11 @@ public actor AIAppSetup {
                 "Library/Application Support/Claude/claude_desktop_config.json"
             ),
             codexConfig: codexHome.appendingPathComponent("config.toml"),
+            implicitDirectory: {
+                guard ProcessInfo.processInfo.environment[DataDirectory.environmentKey] == nil
+                else { return nil }
+                return DataDirectory.resolve(environment: [:])
+            },
             installed: { client in
                 switch client {
                 case .claudeDesktop:
@@ -69,6 +75,7 @@ public actor AIAppSetup {
         dataDirectory: URL,
         claudeConfig: URL,
         codexConfig: URL,
+        implicitDirectory: @escaping @Sendable () -> URL? = { nil },
         installed: @escaping @Sendable (AIApp) -> URL?,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -76,6 +83,7 @@ public actor AIAppSetup {
         self.dataDirectory = dataDirectory
         self.claudeConfig = claudeConfig
         self.codexConfig = codexConfig
+        self.implicitDirectory = implicitDirectory
         self.installed = installed
         self.now = now
     }
@@ -122,7 +130,11 @@ public actor AIAppSetup {
                     return try CodexProfile(
                         executable: executable,
                         home: codexConfig.deletingLastPathComponent()
-                    ).read(bytes, server: server)
+                    ).read(
+                        bytes,
+                        server: server,
+                        implicitDirectory: registration == nil ? self.implicitDirectory() : nil
+                    )
                 }
             }
             let current = try profile(original)
