@@ -564,3 +564,20 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     }
     #expect(drive.calls == ["GET", "GET"])
 }
+
+@Test func forgettingDeletesOnlyTheCopiesOnTheForgetList() async throws {
+    let fixture = ArchiveFixture()
+    let folder = fixture.media.dataDirectory
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try DriveForgetList.add(["a.enc"], in: folder)
+    let a = #"{"id":"a","name":"a.enc","size":"1","md5Checksum":"0"}"#
+    let b = #"{"id":"b","name":"b.enc","size":"1","md5Checksum":"0"}"#
+    let drive = ScriptedDrive([(200, nil, listing(a, b)), (204, nil, "")])
+
+    let report = try await fixture.archiver(drive).forgetPending()
+
+    #expect(report.forgotten == ["a.enc"])
+    #expect(report.errors.isEmpty)
+    #expect(drive.calls == ["GET", "DELETE"])
+    #expect(DriveForgetList.pending(in: folder).isEmpty)
+}

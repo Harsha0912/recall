@@ -78,10 +78,30 @@ public struct MediaArchiver: Sendable {
         let forget = DriveForgetList.pending(in: mediaFolder.dataDirectory)
         let finished = (video + audio).filter { !forget.contains($0) && isOnThisMac($0) }
         guard !finished.isEmpty || !forget.isEmpty else { return ArchiveReport() }
-        var report = ArchiveReport()
         let stored = try await drive.list()
-        var handled = forget.subtracting(stored.map(\.name))
-        for copy in stored where forget.contains(copy.name) {
+        var report = try await removeCopies(of: forget, in: stored)
+        let names = Set(stored.map(\.name))
+        report.alreadyThere = finished.filter(names.contains)
+        let files = Array(finished.filter { !names.contains($0) }.suffix(limit))
+        let uploads = await store(files, against: [:], checksCopies: false)
+        report.uploaded = uploads.uploaded
+        report.errors += uploads.errors
+        return report
+    }
+
+    public func forgetPending() async throws -> ArchiveReport {
+        let pending = DriveForgetList.pending(in: mediaFolder.dataDirectory)
+        guard !pending.isEmpty else { return ArchiveReport() }
+        let stored = try await drive.list()
+        return try await removeCopies(of: pending, in: stored)
+    }
+
+    func removeCopies(of pending: Set<String>, in stored: [DriveFile]) async throws
+        -> ArchiveReport
+    {
+        var report = ArchiveReport()
+        var handled = pending.subtracting(stored.map(\.name))
+        for copy in stored where pending.contains(copy.name) {
             do {
                 try await drive.delete(id: copy.id)
                 report.forgotten.append(copy.name)
@@ -91,12 +111,6 @@ public struct MediaArchiver: Sendable {
             }
         }
         try DriveForgetList.remove(handled, in: mediaFolder.dataDirectory)
-        let names = Set(stored.map(\.name))
-        report.alreadyThere = finished.filter(names.contains)
-        let files = Array(finished.filter { !names.contains($0) }.suffix(limit))
-        let uploads = await store(files, against: [:], checksCopies: false)
-        report.uploaded = uploads.uploaded
-        report.errors += uploads.errors
         return report
     }
 
