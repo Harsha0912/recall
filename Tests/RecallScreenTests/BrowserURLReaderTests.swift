@@ -163,6 +163,7 @@ private final class SteppingClock: @unchecked Sendable {
 
     #expect(reader.url(in: window) == "https://example.com/path")
     #expect([window, toolbar, field, webArea, text].map(\.roleReads) == [1, 1, 1, 1, 1])
+    #expect([window, toolbar, field, webArea, text].map(\.childrenReads) == [0, 0, 0, 0, 0])
 }
 
 @Test func ignoresAddressBarWhenThePageAddressReadFails() {

@@ -30,3 +30,13 @@ private func errorValue(_ error: AXError) -> AnyObject {
     #expect(failed.isSecure)
     #expect(!AXElementNode.judgeRole(.missing) { .missing }.isSecure)
 }
+
+@Test func aBatchedChildrenReadFailsClosedLikeASingleRead() {
+    #expect(AXElementNode.children(from: errorValue(.cannotComplete)) == nil)
+    #expect(AXElementNode.children(from: errorValue(.noValue))?.isEmpty == true)
+    #expect(AXElementNode.children(from: errorValue(.attributeUnsupported))?.isEmpty == true)
+    #expect(AXElementNode.children(from: NSNull())?.isEmpty == true)
+    #expect(AXElementNode.children(from: [] as NSArray)?.isEmpty == true)
+    let one = [AXUIElementCreateApplication(getpid())] as NSArray
+    #expect(AXElementNode.children(from: one)?.count == 1)
+}

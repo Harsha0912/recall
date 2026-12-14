@@ -14,19 +14,24 @@ struct AXElementNode: AccessibilityNode {
     var urlRead: AttributeRead { readString(kAXURLAttribute) }
     var documentRead: AttributeRead { readString(kAXDocumentAttribute) }
 
-    func readRole() -> (role: String?, isSecure: Bool) {
-        var values: CFArray?
-        let result = AXUIElementCopyMultipleAttributeValues(
-            element,
-            [kAXRoleAttribute, kAXSubroleAttribute] as CFArray,
-            AXCopyMultipleAttributeOptions(),
-            &values
-        )
-        guard result == .success, let items = values as? [AnyObject], items.count == 2 else {
-            return Self.judgeRole(readString(kAXRoleAttribute)) { readString(kAXSubroleAttribute) }
+    func readNode() -> (role: String?, isSecure: Bool, children: [Self]?) {
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute]
+        guard let items = copyValues(names) else {
+            let (role, isSecure) = Self.judgeRole(readString(kAXRoleAttribute)) {
+                readString(kAXSubroleAttribute)
+            }
+            return (role, isSecure, isSecure ? nil : childrenRead)
         }
-        let reads = items.map(Self.attributeRead)
-        return Self.judgeRole(reads[0]) { reads[1] }
+        let reads = items.prefix(2).map(Self.attributeRead)
+        let (role, isSecure) = Self.judgeRole(reads[0]) { reads[1] }
+        return (role, isSecure, isSecure ? nil : Self.children(from: items[2]))
+    }
+
+    static func children(from item: AnyObject) -> [AXElementNode]? {
+        if let elements = item as? [AXUIElement] {
+            return elements.map(bounded)
+        }
+        return attributeRead(item) == .failed ? nil : []
     }
 
     static func judgeRole(
@@ -57,31 +62,15 @@ struct AXElementNode: AccessibilityNode {
         return AttributeRead(error: error)
     }
 
-    var children: [AXElementNode] { nodes(kAXChildrenAttribute) }
-
     func readInterfaceField() -> (label: String?, value: String?) {
-        var values: CFArray?
-        let result = AXUIElementCopyMultipleAttributeValues(
-            element,
-            [kAXDescriptionAttribute, kAXValueAttribute] as CFArray,
-            AXCopyMultipleAttributeOptions(),
-            &values
-        )
-        guard result == .success, let items = values as? [AnyObject], items.count == 2 else {
+        guard let items = copyValues([kAXDescriptionAttribute, kAXValueAttribute]) else {
             return (nil, nil)
         }
         return (Self.attributeRead(items[0]).text, Self.attributeRead(items[1]).text)
     }
 
     func readWebArea() -> (url: AttributeRead, children: [Self]?) {
-        var values: CFArray?
-        let result = AXUIElementCopyMultipleAttributeValues(
-            element,
-            [kAXURLAttribute, kAXChildrenAttribute] as CFArray,
-            AXCopyMultipleAttributeOptions(),
-            &values
-        )
-        guard result == .success, let items = values as? [AnyObject], items.count == 2,
+        guard let items = copyValues([kAXURLAttribute, kAXChildrenAttribute]),
             let elements = items[1] as? [AXUIElement]
         else { return (.failed, nil) }
         return (Self.attributeRead(items[0]), elements.map(Self.bounded))
@@ -89,15 +78,23 @@ struct AXElementNode: AccessibilityNode {
 
     var childrenRead: [AXElementNode]? {
         var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(
-            element,
-            kAXChildrenAttribute as CFString,
-            &value
-        )
-        if let elements = value as? [AXUIElement], result == .success {
-            return elements.map(Self.bounded)
+        var error = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
+        if error == .success, let value {
+            return Self.children(from: value)
         }
-        return AttributeRead(error: result) == .failed ? nil : []
+        return AXValueCreate(.axError, &error).flatMap { Self.children(from: $0) }
+    }
+
+    private func copyValues(_ names: [String]) -> [AnyObject]? {
+        var values: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(
+            element,
+            names as CFArray,
+            AXCopyMultipleAttributeOptions(),
+            &values
+        )
+        let items = values as? [AnyObject]
+        return result == .success && items?.count == names.count ? items : nil
     }
 
     var frame: CGRect? { AXBrowserWindow.frame(of: element) }

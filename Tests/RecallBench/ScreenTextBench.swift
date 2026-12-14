@@ -55,11 +55,6 @@ struct FakeNode: AccessibilityNode {
         counter.reads += 1
         return nil
     }
-    var children: [FakeNode] {
-        counter.reads += 1
-        counter.lists += 1
-        return kids
-    }
     var urlRead: AttributeRead {
         counter.reads += 1
         return address.map { AttributeRead.value($0) } ?? .missing
@@ -72,6 +67,12 @@ struct FakeNode: AccessibilityNode {
         counter.reads += 1
         counter.lists += 1
         return kids
+    }
+    func readNode() -> (role: String?, isSecure: Bool, children: [FakeNode]?) {
+        counter.reads += 1
+        counter.roles += 1
+        counter.lists += 1
+        return (storedRole, false, kids)
     }
 
     static func tree(nodes: Int, counter: ReadCounter) -> FakeNode {
