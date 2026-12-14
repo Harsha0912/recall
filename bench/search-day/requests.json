@@ -1,0 +1,82 @@
+[
+  {
+    "id": "q01",
+    "question": "Find the exact phrase “copper atlas”. Where does it go?",
+    "query": "copper atlas"
+  },
+  {
+    "id": "q02",
+    "question": "What did we call the continuous improvement method?",
+    "query": "continuous improvement"
+  },
+  {
+    "id": "q03",
+    "question": "What did Lina recommend just after the Drive test?",
+    "query": "Lina Drive test"
+  },
+  {
+    "id": "q04",
+    "question": "Which day was confirmed for east pier delivery at the harbor review?",
+    "query": "harbor review east pier"
+  },
+  {
+    "id": "q05",
+    "question": "Show the visitor card that lists the rooftop check-in gate.",
+    "query": "rooftop check-in gate"
+  },
+  {
+    "id": "q06",
+    "question": "Play the crew instruction starting before the bell.",
+    "query": "before the bell"
+  },
+  {
+    "id": "q07",
+    "question": "What can we prove happened in Messages with Mara about museum pickup?",
+    "query": "Mara museum pickup"
+  },
+  {
+    "id": "q08",
+    "question": "Did I send Jon a note about the linen banner?",
+    "query": "linen banner"
+  },
+  {
+    "id": "q09",
+    "question": "Who sent the note about the violet crate?",
+    "query": "violet crate"
+  },
+  {
+    "id": "q10",
+    "question": "Did my update to Tariq about the courtyard go out?",
+    "query": "Tariq courtyard"
+  },
+  {
+    "id": "q11",
+    "question": "Did we agree to use slate panels on Osprey?",
+    "query": "Osprey slate panels"
+  },
+  {
+    "id": "q12",
+    "question": "What date did we finally choose for the Orchid launch?",
+    "query": "Orchid launch"
+  },
+  {
+    "id": "q13",
+    "question": "Which bin was specified in the corrected Jasper parcel note?",
+    "query": "Jasper parcel"
+  },
+  {
+    "id": "q14",
+    "question": "Is there any evidence for Riverradish?",
+    "query": "Riverradish"
+  },
+  {
+    "id": "q15",
+    "question": "Is there any evidence for Larchcobalt?",
+    "query": "Larchcobalt"
+  },
+  {
+    "id": "q16",
+    "question": "Is there any evidence for Sunberrymint?",
+    "query": "Sunberrymint"
+  }
+]
