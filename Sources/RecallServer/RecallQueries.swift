@@ -93,7 +93,7 @@ public struct RecallQueries: Sendable {
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
         let segments = try database.transcripts.segments(
-            from: range.since,
+            startedFrom: range.since,
             to: range.until,
             speaker: speaker,
             limit: limit + 1,
