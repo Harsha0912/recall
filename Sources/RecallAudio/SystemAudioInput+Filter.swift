@@ -75,7 +75,12 @@ extension SystemAudioInput {
             guard session == current, let previous = filter else { return nil }
             self.note = note.text
             noteDetails = note.details
-            replaceGuards(with: note.guards, at: now())
+            let time = now()
+            if forcedMute && !note.forcedMute {
+                ledger.dropped(.silenced, held.drop(heardBefore: time))
+            }
+            forcedMute = note.forcedMute
+            replaceGuards(with: note.guards, at: time)
             let stillSilent = previous == .hearingNothing && next == .hearingNothing
             if !stillSilent || silencedForPlayback != note.forPlayback {
                 silencedBy = note.forPlayback ? .surveyLoud : .silenced
@@ -236,7 +241,15 @@ extension SystemAudioInput {
         guard lock.withLock({ session == current }) else { throw CancellationError() }
         if silence.everything {
             let text = "silenced: \(silence.reason ?? "privacy")"
-            return (.hearingNothing, SurveyNote(text: text, details: silence.details))
+            return (
+                .hearingNothing,
+                SurveyNote(
+                    text: text,
+                    details: silence.details,
+                    guards: silence.whilePlaying,
+                    forcedMute: true
+                )
+            )
         }
         let running = runningApps()
         let unlisted = Set(
@@ -311,6 +324,7 @@ struct SurveyNote: Equatable, Sendable {
     var details: [String] = []
     var guards: [PlaybackSilence] = []
     var playbackExclusions: Set<Int32>?
+    var forcedMute = false
 
     var forPlayback: Bool { playbackExclusions != nil }
 

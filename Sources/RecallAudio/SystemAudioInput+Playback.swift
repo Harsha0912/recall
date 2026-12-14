@@ -82,6 +82,10 @@ extension SystemAudioInput {
             guard session == current else { return }
             history.record(processes, startedAt: started, finishedAt: finished, event: event)
             guard filter != nil else { return }
+            if forcedMute {
+                history.compactWhileMuted(at: finished)
+                return
+            }
             let wasSilent = filter == .hearingNothing
             silenceIfUnsafe()
             if !wasSilent, filter == .hearingNothing { _ = scheduleFilterUpdate() }
