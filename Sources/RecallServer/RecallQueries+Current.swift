@@ -12,6 +12,7 @@ extension RecallQueries {
     static let readingLimit = 3
     static let readingSearchLimit = 500
     static let readingLabelBytes = 60
+    static let readingPageBytes = 40
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
@@ -79,6 +80,11 @@ extension RecallQueries {
             try searches(from: readingStart, to: since, limit: Self.readingSearchLimit)
                 .map { $0.query.lowercased() }
         )
+        let readMoments = try database.moments.moments(
+            from: readingStart,
+            to: until,
+            withText: false
+        )
         let recent = try database.moments.moments(
             from: sessionStart,
             to: until,
@@ -98,6 +104,7 @@ extension RecallQueries {
             lastActiveDay: lastActiveDay,
             reading: ReadingRanker.rank(
                 recentSearches.map { (query: $0.query, date: $0.searchedAt) },
+                pages: Self.readingPages(readMoments),
                 now: until,
                 limit: Self.readingLimit
             ),
@@ -138,7 +145,6 @@ extension RecallQueries {
         let sessionNote =
             sessionLines(sessions, lastActiveDay: lastActiveDay, clock: clock, timeZone: timeZone)
             + handleLines(handles, clock: clock)
-            + readingLines(reading, timeZone: timeZone)
         let pages = visits.filter { visit in
             !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
                 && !isResultsPage(visit, of: searches)
@@ -159,23 +165,29 @@ extension RecallQueries {
         let entries = (pages + typed).sorted { first, second in
             first.at != second.at ? first.at > second.at : first.line < second.line
         }
-        guard !entries.isEmpty else {
-            return (sessionNote + ["Nothing was recorded in the last \(minutes) minutes."])
-                .joined(separator: "\n")
-        }
-        let header =
-            (sessionNote + [
-                "Last \(minutes) minutes of windows and pages opened and searches made, "
-                    + "newest first, times in \(timeZone.identifier), no screen text:"
-            ]).joined(separator: "\n")
         let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
+        func full(evidence: Int, shown: [String]) -> String {
+            let top = sessionNote + readingLines(reading, timeZone: timeZone, evidence: evidence)
+            guard !all.isEmpty else {
+                return (top + ["Nothing was recorded in the last \(minutes) minutes."])
+                    .joined(separator: "\n")
+            }
+            let header =
+                (top + [
+                    "Last \(minutes) minutes of windows and pages opened and searches made, "
+                        + "newest first, times in \(timeZone.identifier), no screen text:"
+                ]).joined(separator: "\n")
+            return note(header, shown, leftOut: all.count - shown.count)
+        }
+        var evidence = reading.count
+        while evidence > 0, full(evidence: evidence, shown: all).utf8.count > currentByteLimit {
+            evidence -= 1
+        }
         var shown = all
-        while !shown.isEmpty,
-            note(header, shown, leftOut: all.count - shown.count).utf8.count > currentByteLimit
-        {
+        while !shown.isEmpty, full(evidence: evidence, shown: shown).utf8.count > currentByteLimit {
             shown.removeLast()
         }
-        return note(header, shown, leftOut: all.count - shown.count)
+        return full(evidence: evidence, shown: shown)
     }
 
     static func sessionLines(
@@ -206,21 +218,77 @@ extension RecallQueries {
         return ["Open in the last \(sessionHours) hours: " + names.joined(separator: ", ")]
     }
 
-    static func readingLines(_ clusters: [ReadingCluster], timeZone: TimeZone) -> [String] {
+    static func readingLines(
+        _ clusters: [ReadingCluster],
+        timeZone: TimeZone,
+        evidence: Int = .max
+    ) -> [String] {
         guard !clusters.isEmpty else { return [] }
         let day = dayFormatter(timeZone)
-        let lines = clusters.map { cluster in
+        var lines = ["Researching in the last \(readingDays) days, top topics first:"]
+        for (index, cluster) in clusters.enumerated() {
             let times = cluster.count == 1 ? "1 search" : "\(cluster.count) searches"
-            return "- \(shortLabel(cluster.label)): \(times), last "
-                + day.string(from: cluster.lastSearched)
+            lines.append(
+                "- \(shortLabel(cluster.label)): \(times), last "
+                    + day.string(from: cluster.lastSearched)
+            )
+            guard index < evidence, !cluster.pages.isEmpty else { continue }
+            let pages = cluster.pages.map { page in
+                shortLabel(page.title.isEmpty ? page.host : page.title, bytes: readingPageBytes)
+            }
+            lines.append("  read after: " + pages.joined(separator: "; "))
         }
-        return ["Researching in the last \(readingDays) days, top topics first:"] + lines
+        return lines
     }
 
-    static func shortLabel(_ label: String) -> String {
+    static func readingPages(_ moments: [Moment]) -> [ReadingPage] {
+        let dwell = DwellEstimator.seconds(for: moments)
+        let timeline = zip(moments, dwell).sorted { $0.0.timestamp < $1.0.timestamp }
+        var order: [ReadingPageKey] = []
+        var opened: [ReadingPageKey: [Date]] = [:]
+        var seconds: [ReadingPageKey: TimeInterval] = [:]
+        var previous: ReadingPageKey?
+        for (moment, onScreen) in timeline {
+            let found = readingPageKey(moment)
+            defer { previous = found }
+            guard let key = found else { continue }
+            if opened[key] == nil {
+                order.append(key)
+            }
+            if key != previous {
+                opened[key, default: []].append(moment.timestamp)
+            }
+            seconds[key, default: 0] += onScreen
+        }
+        return order.map { key in
+            ReadingPage(
+                title: key.title,
+                host: key.host,
+                openedAt: opened[key] ?? [],
+                dwell: seconds[key] ?? 0
+            )
+        }
+    }
+
+    struct ReadingPageKey: Hashable {
+        var title: String
+        var host: String
+    }
+
+    static func readingPageKey(_ moment: Moment) -> ReadingPageKey? {
+        guard let url = moment.url, WebSearch.query(in: url) == nil,
+            let host = URLComponents(string: url)?.host, !host.isEmpty
+        else {
+            return nil
+        }
+        let title = DayRecap.title(moment.windowTitle, app: moment.appName)
+        return ReadingPageKey(title: isUntitled(title) ? "" : title, host: host)
+    }
+
+    static func shortLabel(_ label: String, bytes: Int = readingLabelBytes) -> String {
         var short = String.UnicodeScalarView()
         for scalar in DayRecap.oneLine(label).unicodeScalars {
-            guard String(short).utf8.count + scalar.utf8.count <= readingLabelBytes else {
+            guard String(short).utf8.count + scalar.utf8.count <= bytes else {
                 return String(short) + "…"
             }
             short.append(scalar)

@@ -137,3 +137,77 @@ private func labels(_ clusters: [ReadingCluster]) -> [String] {
 
     #expect(ReadingRanker.rank(frequent, now: now).first?.label == "swift actors")
 }
+
+private func page(
+    _ title: String,
+    opened: Date,
+    dwell: TimeInterval = 60
+) -> ReadingPage {
+    ReadingPage(title: title, host: "example.com", openedAt: [opened], dwell: dwell)
+}
+
+private func minutes(_ count: Double, after date: Date = now) -> Date {
+    date.addingTimeInterval(count * 60)
+}
+
+@Test func readingRankerAttachesPagesOpenedWithinFiveMinutesAfterASearch() {
+    let pages = [
+        page("Swift actors guide", opened: minutes(4), dwell: 120),
+        page("Swift concurrency", opened: minutes(5), dwell: 60),
+        page("Actors in Swift", opened: minutes(6), dwell: 600),
+        page("Swift actor isolation", opened: minutes(-1), dwell: 600),
+    ]
+    let cluster = ReadingRanker.rank([search("swift actors")], pages: pages, now: now).first
+
+    #expect(cluster?.pages.map(\.title) == ["Swift actors guide", "Swift concurrency"])
+    #expect(cluster?.dwell == 180)
+}
+
+@Test func readingRankerAttachesOnlyPagesThatShareAStemmedWord() {
+    let pages = [
+        page("Best shoe deals", opened: minutes(1)),
+        page("Banana bread recipe", opened: minutes(2)),
+        page("The", opened: minutes(3)),
+    ]
+    let cluster = ReadingRanker.rank([search("running shoes")], pages: pages, now: now).first
+
+    #expect(cluster?.pages.map(\.title) == ["Best shoe deals"])
+}
+
+@Test func readingRankerAttachesAtMostThreePagesWithTheLongestDwell() {
+    let pages = (1...5).map { index in
+        page("swift page \(index)", opened: minutes(1), dwell: Double(index * 10))
+    }
+    let cluster = ReadingRanker.rank([search("swift actors")], pages: pages, now: now).first
+
+    #expect(cluster?.pages.count == ReadingRanker.pageLimit)
+    #expect(cluster?.pages.map(\.title) == ["swift page 5", "swift page 4", "swift page 3"])
+    #expect(cluster?.dwell == 120)
+}
+
+@Test func readingRankerRanksTopicsWithLongerReadingHigher() {
+    let searches = [search("apple pie", daysAgo: 1), search("zebra stripes", daysAgo: 1)]
+    let searchedAt = now.addingTimeInterval(-ReadingRanker.secondsPerDay)
+    let pages = [page("Why zebras have stripes", opened: minutes(2, after: searchedAt), dwell: 600)]
+    let plain = ReadingRanker.rank(searches, now: now)
+    let weighted = ReadingRanker.rank(searches, pages: pages, now: now)
+
+    #expect(labels(plain) == ["apple pie", "zebra stripes"])
+    #expect(labels(weighted) == ["zebra stripes", "apple pie"])
+    let expected = (plain.last?.score ?? 0) * (1 + 0.5 * log(11.0))
+    #expect(abs((weighted.first?.score ?? 0) - expected) < 1e-9)
+    #expect(ReadingRanker.dwellWeight(0) == 1)
+}
+
+@Test func readingRankerAddsNoPagesWhenNothingMatches() {
+    let searches = [search("swift actors"), search("kayak paddle", daysAgo: 1)]
+    let pages = [
+        page("Banana bread recipe", opened: minutes(1)),
+        page("Swift actors guide", opened: minutes(30)),
+    ]
+    let plain = ReadingRanker.rank(searches, now: now)
+    let clusters = ReadingRanker.rank(searches, pages: pages, now: now)
+
+    #expect(clusters.allSatisfy { $0.pages.isEmpty && $0.dwell == 0 })
+    #expect(clusters.map(\.score) == plain.map(\.score))
+}

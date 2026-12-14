@@ -319,6 +319,93 @@ private func header(_ minutes: Int) -> String {
     #expect(lines.last == "Nothing was recorded in the last 30 minutes.")
 }
 
+@Test func currentContextShowsThePagesReadAfterEachTopic() {
+    let reading = ReadingRanker.rank(
+        [(query: "swift actors", date: at(9, 10))],
+        pages: [
+            ReadingPage(
+                title: "Actors | Swift docs",
+                host: "docs.swift.org",
+                openedAt: [at(9, 12)],
+                dwell: 300
+            ),
+            ReadingPage(title: "", host: "swift.org", openedAt: [at(9, 13)], dwell: 60),
+        ],
+        now: at(10, 0)
+    )
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [],
+        searches: [],
+        reading: reading,
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            Researching in the last 3 days, top topics first:
+            - swift actors: 1 search, last Fri Nov 28
+              read after: Actors | Swift docs
+            Nothing was recorded in the last 30 minutes.
+            """
+    )
+}
+
+@Test func currentContextDropsPagesReadBeforeTopicsOrRecentLines() {
+    let longTitle = String(repeating: "explained in depth with examples ", count: 4)
+    let topics = ["swift actors", "kayak paddle", "banana bread"]
+    let searches = topics.enumerated().map { index, topic in
+        (query: topic, date: at(9, index * 10))
+    }
+    let pages = topics.enumerated().flatMap { index, topic in
+        (0..<5).map { number in
+            ReadingPage(
+                title: "\(topic) \(number) \(longTitle)",
+                host: "example.com",
+                openedAt: [at(9, index * 10 + 1)],
+                dwell: Double(60 * (number + 1))
+            )
+        }
+    }
+    let reading = ReadingRanker.rank(searches, pages: pages, now: at(10, 0))
+    #expect(reading.allSatisfy { $0.pages.count == ReadingRanker.pageLimit })
+    let visits = (0..<30).map { minute in
+        WindowVisit(
+            app: "Xcode",
+            windowTitle: "File\(minute) with a long window title for padding.swift",
+            url: nil,
+            firstSeen: at(9, 30),
+            lastSeen: at(9, 30 + minute)
+        )
+    }
+
+    let quiet = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [],
+        searches: [],
+        reading: reading,
+        timeZone: utc
+    )
+    let busy = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        searches: [],
+        reading: reading,
+        timeZone: utc
+    )
+
+    for note in [quiet, busy] {
+        let lines = note.split(separator: "\n").map(String.init)
+        #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+        #expect(lines.filter { $0.hasPrefix("- ") }.count == topics.count)
+    }
+    #expect(quiet.components(separatedBy: "  read after: ").count == topics.count + 1)
+    #expect(!busy.contains("read after"))
+    #expect(busy.contains("09:59 Xcode: File29 with a long window title"))
+    #expect(busy.contains("older entries left out"))
+}
+
 @Test func researchingLabelsStayUnderTheirByteLimit() {
     let label = RecallQueries.shortLabel(String(repeating: "😀", count: 80))
 
@@ -359,4 +446,34 @@ private func header(_ minutes: Int) -> String {
     #expect(warning()?.contains("missing a macOS permission") == true)
     status.state = .error
     #expect(warning()?.contains("capture error") == true)
+}
+
+@Test func readingPagesCountEachOpeningAndTotalDwell() {
+    func moment(_ minute: Int, _ title: String, _ url: String?) -> Moment {
+        Moment(
+            timestamp: at(9, minute),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: title,
+            url: url,
+            text: "",
+            source: .accessibility
+        )
+    }
+    let moments = [
+        moment(0, "swift actors - Google Search", "https://www.google.com/search?q=swift+actors"),
+        moment(1, "Actors - Safari", "https://docs.swift.org/actors"),
+        moment(3, "Main.swift", nil),
+        moment(4, "Actors - Safari", "https://docs.swift.org/actors"),
+        moment(6, "Untitled", "https://example.com/"),
+        moment(7, "Done", nil),
+    ]
+
+    let pages = RecallQueries.readingPages(moments)
+
+    #expect(pages.map(\.title) == ["Actors", ""])
+    #expect(pages.map(\.host) == ["docs.swift.org", "example.com"])
+    #expect(pages.first?.openedAt == [at(9, 1), at(9, 4)])
+    #expect(pages.first?.dwell == 240)
+    #expect(pages.last?.dwell == 60)
 }
