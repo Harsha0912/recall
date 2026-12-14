@@ -48,7 +48,7 @@ struct OnboardingView: View {
             HStack {
                 Text(
                     "On the first launch, Skip for now leaves Recall paused until you choose "
-                        + "Resume recording in the menu. "
+                        + "Resume Recording in the menu. "
                         + "A missing permission only turns off that part."
                 )
                 .font(.footnote)
@@ -125,10 +125,10 @@ struct OnboardingView: View {
                 "Everything stays on this Mac, encrypted with a key in your Keychain. "
                     + "Nothing is sent anywhere unless you connect Claude."
             )
-            Text("Pause any time: choose Pause recording in the Recall menu.")
-            Text("Delete recent history: choose Delete recent in the Recall menu.")
+            Text("Choose Pause Recording in the Recall menu to pause at any time.")
+            Text("Choose Delete Recent in the Recall menu to remove recent history.")
             Text(
-                "Delete everything: choose Settings > Open data folder in the Recall menu, "
+                "To delete everything, choose Settings → Storage → Open Data Folder, "
                     + "quit Recall, then move that folder to the Trash."
             )
         }

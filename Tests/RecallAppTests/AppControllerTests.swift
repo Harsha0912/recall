@@ -146,7 +146,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
         if case .button(let button) = entry { return button.title }
         return nil
     }
-    #expect(titles.contains("Resume recording"))
+    #expect(titles.contains("Resume Recording"))
     try controller.perform(.togglePause)
     #expect(try !controller.control.read().paused)
 }

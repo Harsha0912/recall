@@ -2,6 +2,7 @@ import Foundation
 import RecallCore
 import RecallKit
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 @testable import RecallApp
@@ -45,36 +46,44 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let titles = buttons(entries).map(\.title)
 
     #expect(infoLines(entries).contains("Recording"))
-    #expect(infoLines(entries).contains("42 moments saved"))
-    #expect(titles.contains("Pause recording"))
-    let timed = buttons(submenu("Pause for", in: entries) ?? [])
-    #expect(timed.map(\.title) == ["15 minutes", "1 hour"])
-    #expect(!titles.contains("Resume recording"))
+    #expect(infoLines(entries) == ["Recording"])
+    #expect(infoLines(SettingsSection.diagnostics.entries(for: state)).contains("42 moments saved"))
+    #expect(titles.contains("Pause Recording"))
+    let timed = buttons(submenu("Pause For", in: entries) ?? [])
+    #expect(timed.map(\.title) == ["15 Minutes", "1 Hour"])
+    #expect(!titles.contains("Resume Recording"))
     #expect(!titles.contains("Retry"))
     let pause = buttons(entries).first { $0.action == .control(.pause) }
     #expect(pause?.shortcut == nil)
     #expect(timed.map(\.shortcut?.symbols) == [nil, "⌃⌥⌘R"])
-    let deletes = buttons(submenu("Delete recent", in: entries) ?? [])
+    let deletes = buttons(submenu("Delete Recent", in: entries) ?? [])
     #expect(
         deletes.map(\.title) == [
-            "Last 5 minutes…", "Last 15 minutes…", "Last 60 minutes…", "Last day…",
+            "Last 5 minutes…", "Last 15 minutes…", "Last 1 hour…", "Last 24 hours…",
         ]
     )
     #expect(deletes.map(\.action) == MenuModel.deleteChoices.map { .deleteLast(minutes: $0) })
     #expect(deletes.allSatisfy { $0.isEnabled })
     #expect(
-        titles.suffix(4) == [
-            "Request permissions…", "Open Accessibility Settings…", "Open data folder",
+        entries.compactMap { entry -> String? in
+            switch entry {
+            case .button(let item): item.title
+            case .submenu(let title, _): title
+            default: nil
+            }
+        } == [
+            "Search Recall…", "Pause Recording", "Pause For", "Delete Recent", "Settings…",
             "Quit Recall",
         ]
     )
+    #expect(buttons(entries).map(\.action).suffix(2) == [.settings(.general), .quit])
 }
 
 @Test func todaysSummaryReplacesTheMomentCount() {
     var state = MenuState()
     state.momentCount = 42
     state.today = TodaySummary(apps: 6, searches: 14)
-    let lines = infoLines(MenuModel.entries(for: state))
+    let lines = infoLines(SettingsSection.diagnostics.entries(for: state))
     #expect(lines.contains("Today: 6 apps, 14 web searches"))
     #expect(!lines.contains("42 moments saved"))
 }
@@ -83,20 +92,24 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     var state = MenuState()
     state.isDatabaseOpen = true
     state.searchHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+F")
-    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Search Recall…" }
     #expect(search?.action == .openSearchPage)
     #expect(search?.isEnabled == true)
     #expect(search?.shortcut?.symbols == "⌃⌥⌘F")
 }
 
-@Test func theMenuCopiesContextForClaudeOnceTheDatabaseIsOpen() {
+@Test func settingsCopyContextForClaudeOnceTheDatabaseIsOpen() {
     var state = MenuState()
     state.contextHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+K")
-    let closed = buttons(MenuModel.entries(for: state)).first { $0.action == .copyContext }
+    let closed = buttons(SettingsSection.aiApps.entries(for: state)).first {
+        $0.action == .copyContext
+    }
     #expect(closed?.isEnabled == false)
     state.isDatabaseOpen = true
-    let copy = buttons(MenuModel.entries(for: state)).first { $0.action == .copyContext }
-    #expect(copy?.title == "Copy context for Claude")
+    let copy = buttons(SettingsSection.aiApps.entries(for: state)).first {
+        $0.action == .copyContext
+    }
+    #expect(copy?.title == "Copy Context for Claude")
     #expect(copy?.isEnabled == true)
     #expect(copy?.shortcut?.symbols == "⌃⌥⌘K")
 }
@@ -124,7 +137,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 @Test func whenTheDatabaseFailsToOpenTheSearchItemIsOff() {
     var state = MenuState()
     state.openFailure = "recall.db was deleted or replaced while Recall was running"
-    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Open search…" }
+    let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Search Recall…" }
     #expect(search?.isEnabled == false)
 }
 
@@ -132,27 +145,31 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     var state = MenuState()
     state.control.paused = true
     let titles = buttons(MenuModel.entries(for: state)).map(\.title)
-    #expect(titles.contains("Resume recording"))
-    #expect(!titles.contains("Pause recording"))
-    #expect(submenu("Pause for", in: MenuModel.entries(for: state)) == nil)
+    #expect(titles.contains("Resume Recording"))
+    #expect(!titles.contains("Pause Recording"))
+    #expect(submenu("Pause For", in: MenuModel.entries(for: state)) == nil)
 }
 
 @Test func switchesShowAsCheckmarks() {
     var state = MenuState()
     state.control = RecordingState(paused: false, callMode: true, visualRecordEnabled: false)
-    let all = buttons(MenuModel.entries(for: state))
+    let all = buttons(SettingsSection.recording.entries(for: state))
     #expect(all.first { $0.action == .control(.toggleCallMode) }?.isChecked == true)
     #expect(all.first { $0.action == .control(.toggleVisualRecord) }?.isChecked == false)
 }
 
 @Test func theLocalServerSwitchShowsWhetherTheServerIsOn() {
     var state = MenuState()
-    let off = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleLocalServer }
-    #expect(off?.title == "Local server (search page)")
+    let off = buttons(SettingsSection.advanced.entries(for: state)).first {
+        $0.action == .toggleLocalServer
+    }
+    #expect(off?.title == "Local Server")
     #expect(off?.isChecked == false)
     #expect(off?.isEnabled == true)
     state.isServerEnabled = true
-    let on = buttons(MenuModel.entries(for: state)).first { $0.action == .toggleLocalServer }
+    let on = buttons(SettingsSection.advanced.entries(for: state)).first {
+        $0.action == .toggleLocalServer
+    }
     #expect(on?.isChecked == true)
 }
 
@@ -160,15 +177,16 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     var state = MenuState()
     state.openFailure = "wrong key"
     let entries = MenuModel.entries(for: state)
-    #expect(infoLines(entries).contains("Error: wrong key"))
+    #expect(infoLines(entries) == ["Database Unavailable"])
+    #expect(infoLines(SettingsSection.diagnostics.entries(for: state)).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 6)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 5)
 }
 
-@Test func sourceLinesAppearAsGreyText() {
+@Test func sourceLinesRemainInDiagnostics() {
     var state = MenuState()
     state.sourceLines = ["Screen text: recording, 3 moments", "Audio: not built yet"]
-    let lines = infoLines(MenuModel.entries(for: state))
+    let lines = infoLines(SettingsSection.diagnostics.entries(for: state))
     #expect(lines.contains("Screen text: recording, 3 moments"))
     #expect(lines.contains("Audio: not built yet"))
 }
@@ -197,23 +215,24 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(state.appStatus.message == "disk full")
 }
 
-@Test func setupItemsLiveInTheSettingsSubmenu() throws {
-    let entries = try #require(submenu("Settings", in: MenuModel.entries(for: MenuState())))
+@Test func setupActionsOpenFromTheirSettingsSections() {
+    let state = MenuState()
     #expect(
-        buttons(entries).map(\.action) == [
-            .openAIApps, .browserAudioSettings, .requestPermissions, .openAccessibilitySettings,
-            .openDataFolder,
+        buttons(SettingsSection.aiApps.entries(for: state)).map(\.action) == [
+            .openAIApps, .connectClaude, .copyContext,
         ]
     )
-    let aiApps = try #require(buttons(entries).first { $0.action == .openAIApps })
-    #expect(aiApps.title == "AI Apps…")
-    #expect(aiApps.isEnabled)
-    let login = try #require(entries.firstIndex(of: .loginItem))
-    guard case .button(let next) = entries[login + 1] else {
-        Issue.record("expected a button after Start at login")
-        return
-    }
-    #expect(next.action == .requestPermissions)
+    #expect(
+        buttons(SettingsSection.recording.entries(for: state)).map(\.action) == [
+            .control(.toggleCallMode), .control(.toggleVisualRecord), .browserAudioSettings,
+        ]
+    )
+    #expect(
+        buttons(SettingsSection.permissions.entries(for: state)).map(\.action) == [
+            .requestPermissions
+        ]
+    )
+    #expect(buttons(SettingsSection.storage.entries(for: state)).map(\.action) == [.openDataFolder])
 }
 
 @Test func whileTheDatabaseUpgradesTheMenuSaysHowFarItIs() {
@@ -227,8 +246,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(state.stateLine == "Starting…")
 }
 
-@Test func theMenuOffersToConnectClaude() {
-    let connect = buttons(MenuModel.entries(for: MenuState())).first {
+@Test func settingsOfferToConnectClaude() {
+    let connect = buttons(SettingsSection.aiApps.entries(for: MenuState())).first {
         $0.title == "Connect to Claude Code…"
     }
     #expect(connect?.action == .connectClaude)
@@ -236,9 +255,13 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 
 @Test func theClaudeReceiptShowsUnderConnectToClaude() {
     var state = MenuState()
-    #expect(!infoLines(MenuModel.entries(for: state)).contains { $0.hasPrefix("Claude asked") })
+    #expect(
+        !infoLines(SettingsSection.aiApps.entries(for: state)).contains {
+            $0.hasPrefix("Claude asked")
+        }
+    )
     state.claudeLine = "Claude asked 4 times today, about 1.2k tokens"
-    let entries = MenuModel.entries(for: state)
+    let entries = SettingsSection.aiApps.entries(for: state)
     let connect = entries.firstIndex {
         if case .button(let button) = $0 { return button.action == .connectClaude }
         return false
@@ -279,10 +302,15 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(!infoLines(MenuModel.entries(for: state)).contains { $0.hasPrefix("Private windows") })
 
     state.recordsPrivateWindows = false
-    #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows: left out"))
+    #expect(!infoLines(MenuModel.entries(for: state)).contains("Private windows included"))
+    #expect(
+        infoLines(SettingsSection.recording.entries(for: state)).contains(
+            "Private windows excluded"
+        )
+    )
 
     state.recordsPrivateWindows = true
-    #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows: recorded"))
+    #expect(infoLines(MenuModel.entries(for: state)).contains("Private windows included"))
 }
 
 @Test func aSearchShortcutConflictLeavesTheMenuAvailableWithRecoveryAdvice() {
@@ -290,7 +318,10 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     state.isDatabaseOpen = true
     state.searchShortcutIssue = "Shortcut unavailable"
     let entries = MenuModel.entries(for: state)
-    #expect(infoLines(entries).contains("Shortcut unavailable"))
+    #expect(!infoLines(entries).contains("Shortcut unavailable"))
+    #expect(
+        infoLines(SettingsSection.advanced.entries(for: state)).contains("Shortcut unavailable")
+    )
     let search = buttons(entries).first { $0.action == .openSearchPage }
     #expect(search?.isEnabled == true)
     #expect(search?.shortcut == nil)
@@ -298,12 +329,12 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 }
 
 @Test func googleDriveShowsOnlyInBuildsThatCanSignIn() throws {
-    let plain = try #require(submenu("Settings", in: MenuModel.entries(for: MenuState())))
+    let plain = SettingsSection.storage.entries(for: MenuState())
     #expect(!buttons(plain).contains { $0.action == .toggleGoogleDrive })
 
     var state = MenuState()
     state.googleDrive = GoogleDriveStatus(isOn: true, note: "Drive is full.")
-    let settings = try #require(submenu("Settings", in: MenuModel.entries(for: state)))
+    let settings = SettingsSection.storage.entries(for: state)
     let drive = try #require(buttons(settings).first { $0.action == .toggleGoogleDrive })
 
     #expect(drive.title == "Keep old video and audio on Google Drive")
@@ -315,7 +346,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 @Test func anExpiredGoogleSignInOffersToSignInAgain() throws {
     var state = MenuState()
     state.googleDrive = GoogleDriveStatus(isOn: true, needsSignIn: true)
-    let settings = try #require(submenu("Settings", in: MenuModel.entries(for: state)))
+    let settings = SettingsSection.storage.entries(for: state)
 
     #expect(buttons(settings).contains { $0.action == .signInToGoogleDrive })
 }
@@ -329,4 +360,195 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
         return URL(fileURLWithPath: "/unused", isDirectory: false)
     }
     #expect(setup == nil)
+}
+
+@Test func onlyOneProblemSurfacesAndDetailsStayInSettings() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.control.callMode = true
+    state.lastTick = .recording
+    state.sourceLines = [
+        "Visual record: stopped (needs Screen Recording permission), trying again in 15 s",
+        "Audio: mic recording, system recording (silenced: synthetic window)",
+        "  OCR: slow", "Transcription: retrying", "Indexing: 47 items",
+    ]
+    state.searchShortcutIssue = "Shortcut conflict"
+    state.googleDrive = GoogleDriveStatus(isOn: true, note: "Drive is full.")
+    let original = state
+    let entries = MenuModel.entries(for: state)
+    #expect(state == original)
+    #expect(infoLines(entries) == ["Screen Recording Unavailable"])
+    #expect(buttons(entries).first?.action == .settings(.permissions))
+    #expect(!buttons(entries).contains { $0.action == .settings(.diagnostics) })
+    #expect(buttons(entries).first { $0.action == .openSearchPage }?.isEnabled == true)
+    let details = infoLines(SettingsSection.diagnostics.entries(for: state))
+    #expect(Array(details.suffix(state.sourceLines.count)) == state.sourceLines)
+    #expect(details.contains("Shortcut conflict"))
+    #expect(details.contains("Drive is full."))
+    state.sourceLines.removeFirst()
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    state.lastTick = .needsPermission
+    #expect(state.menuStatus == "Accessibility Unavailable")
+    #expect(state.menuWarning?.action == .settings(.permissions))
+    state.openFailure = "synthetic failure"
+    #expect(state.menuWarning?.action == .retry)
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Database Unavailable"])
+    state.openFailure = nil
+    state.lastTick = .recording
+    state.sourceLines = ["Audio: mic recording, system recording"]
+    #expect(state.menuWarning == nil)
+}
+
+@Test func manualAndTimedPauseShowOnlyTheActualResumeTime() {
+    var state = MenuState()
+    state.control.paused = true
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Paused"])
+    let end = Date(timeIntervalSince1970: 1_800_000_000)
+    state.pausedUntil = end
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Paused until \(MenuState.time(end))"])
+    state.isAsleep = true
+    #expect(state.menuStatus == "Paused While Asleep")
+    state.isAsleep = false
+    state.control.paused = false
+    state.isAway = true
+    #expect(state.menuStatus == "Paused While Locked")
+    state.isAway = false
+    state.upgrade = UpgradeProgress(toVersion: 6, done: 420, total: 1_000)
+    #expect(state.menuStatus == "Upgrading Database (42%)")
+}
+
+@MainActor @Test func viewingWarningsOnlyReadsTheSelectedSettings() {
+    let login = FakeLoginItemService(afterRegister: .requiresApproval)
+    var checks = 0
+    var usageReads = 0
+    let report = PermissionReport(
+        accessibility: .granted,
+        screenRecording: .denied,
+        microphone: .notAsked
+    )
+    let model = SettingsModel(
+        login: LoginItem(service: login),
+        check: {
+            checks += 1
+            return report
+        },
+        usage: {
+            usageReads += 1
+            return "Synthetic usage"
+        },
+        handle: { _ in Issue.record("Opening Settings must not run a command") }
+    )
+    model.state.lastTick = .recording
+    model.state.control.callMode = true
+    model.state.sourceLines = ["Audio: system recording (silenced: privacy)"]
+    let original = model.state
+    model.section = .diagnostics
+    model.refresh()
+    #expect(model.entries.contains(.info(original.sourceLines[0])))
+    #expect(checks == 0)
+    model.section = .permissions
+    model.refresh()
+    #expect(checks == 1)
+    #expect(model.permissions == report)
+    #expect(model.state == original)
+    #expect(usageReads == 0)
+    model.section = .aiApps
+    model.refresh()
+    #expect(usageReads == 1)
+    #expect(model.entries.contains(.info("Synthetic usage")))
+    model.section = .general
+    model.refresh()
+    #expect(login.registerCalls == 0 && login.unregisterCalls == 0 && login.settingsOpened == 0)
+    model.setLogin(true)
+    #expect(model.loginStatus == .requiresApproval)
+    #expect(login.registerCalls == 1 && login.settingsOpened == 1)
+    model.setLogin(false)
+    #expect(model.loginStatus == .disabled)
+    #expect(login.unregisterCalls == 1)
+}
+
+@Test(arguments: [
+    (
+        "Audio: mic needs Microphone permission, system recording", "Microphone Unavailable",
+        SettingsSection.permissions
+    ),
+    (
+        "Audio: mic recording, system needs Screen Recording permission",
+        "Screen Recording Unavailable", .permissions
+    ),
+    (
+        "Visual record: stopped (no displays found), trying again in 10 s", "Recording Limited",
+        .diagnostics
+    ),
+    (
+        "Audio: mic waiting to retry (synthetic failure), system recording", "Recording Limited",
+        .diagnostics
+    ),
+])
+func partialFailuresPointToRecovery(_ line: String, _ status: String, _ section: SettingsSection) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.control.callMode = true
+    state.sourceLines = [line]
+    #expect(state.menuStatus == status)
+    #expect(state.menuWarning?.action == .settings(section))
+    #expect(SettingsSection.diagnostics.entries(for: state).contains(.info(line)))
+    state.control.paused = true
+    #expect(state.menuStatus == "Paused")
+    #expect(state.menuWarning == nil)
+}
+
+@Test(arguments: [
+    (
+        "Audio: mic recording, last save failed: synthetic, system off, 0 clips saved",
+        "Audio: mic recording, system off, 1 clip saved"
+    ),
+    (
+        "Audio: mic recording, last save failed: synthetic, 0 clips saved",
+        "Audio: mic recording, 1 clip saved"
+    ),
+    (
+        "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic",
+        "Visual record: recording, 5 frames kept, 1 segments saved"
+    ),
+])
+func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.sourceLines = [failure]
+    let entries = MenuModel.entries(for: state)
+    #expect(infoLines(entries) == ["Recording Limited"])
+    #expect(
+        state.menuWarning
+            == MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+    )
+    #expect(SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
+    state.control.paused = true
+    #expect(state.menuStatus == "Paused")
+    #expect(state.menuWarning == nil)
+    #expect(buttons(MenuModel.entries(for: state)).contains { $0.action == .control(.resume) })
+    state.control.paused = false
+    state.sourceLines = [healthy]
+    #expect(state.menuStatus == "Recording")
+    #expect(state.menuWarning == nil)
+    #expect(!SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
+}
+
+@Test func systemSaveFailuresStayScopedToCallMode() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.sourceLines = [
+        "Audio: mic recording, system recording, last save failed: synthetic, 0 clips saved"
+    ]
+    #expect(state.menuWarning == nil)
+    #expect(state.menuStatus == "Recording")
+    state.control.callMode = true
+    #expect(state.menuWarning?.title == "System Audio Limited…")
+    state.control.callMode = false
+    state.control.visualRecordEnabled = false
+    state.sourceLines = [
+        "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic"
+    ]
+    #expect(state.menuStatus == "Recording")
+    #expect(state.menuWarning == nil)
 }

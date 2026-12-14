@@ -18,12 +18,26 @@ extension AppDelegate {
         case .requestPermissions:
             Task {
                 let stillMissing = await PermissionRequester.requestMissing()
+                settingsWindow?.model.refresh()
+                refreshSourceLines()
                 logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
             }
-        case .openAccessibilitySettings:
-            if let url = Permission.accessibility.settingsURL {
-                NSWorkspace.shared.open(url)
+        case .settings(let section):
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
             }
+            if settingsWindow == nil {
+                let model = SettingsModel(
+                    usage: { [dataDirectory] in
+                        (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?
+                            .line
+                    },
+                    handle: { [weak self] in self?.handle($0) }
+                )
+                settingsWindow = SettingsWindow(model: model)
+            }
+            settingsWindow?.model.hotKeys = statusWriter.hotKeys ?? []
+            settingsWindow?.show(section, state: controller.state)
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
@@ -66,7 +80,7 @@ extension AppDelegate {
         } catch {
             logger.error("hot keys unavailable: \(String(describing: error), privacy: .public)")
             controller.update {
-                $0.searchShortcutIssue = "Shortcuts unavailable. Use Open search above."
+                $0.searchShortcutIssue = "Shortcuts unavailable. Choose Search Recall in the menu."
             }
             statusWriter.hotKeys = ["unavailable: \(error)"]
             return
