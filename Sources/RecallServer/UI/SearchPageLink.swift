@@ -35,6 +35,11 @@ public enum SearchPageLink {
         return link
     }
 
+    public static func adding(at seconds: Int, to link: URL) -> URL {
+        let separator = link.fragment == nil ? "#" : "&"
+        return URL(string: link.absoluteString + separator + "at=\(seconds)") ?? link
+    }
+
     private struct Ticket: Decodable {
         var path: String
     }

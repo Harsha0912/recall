@@ -343,3 +343,11 @@ func aBadTicketGetsNoToken(body: String) async throws {
         try await SearchPageLink.request(port: Int(test.port), token: "wrong")
     }
 }
+
+@Test func theMomentGoesAfterTheTicket() throws {
+    let ticket = try #require(URL(string: "http://127.0.0.1:3939/ui/#ticket=abc"))
+    let link = SearchPageLink.adding(at: 1_797_240_600, to: ticket)
+    #expect(link.absoluteString == "http://127.0.0.1:3939/ui/#ticket=abc&at=1797240600")
+    let bare = try #require(URL(string: "http://127.0.0.1:3939/ui/"))
+    #expect(SearchPageLink.adding(at: 5, to: bare).absoluteString.hasSuffix("/ui/#at=5"))
+}

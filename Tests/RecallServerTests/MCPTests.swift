@@ -495,3 +495,10 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(text.contains("Terminal: TypeError: x is undefined"))
     #expect(!text.contains("KeyError"))
 }
+
+@Test func instructionsPointToRecallUIAt() {
+    let instructions = MCPServer.instructions(timeZone: .current)
+    #expect(instructions.contains("`recall ui --at <time>`"))
+    #expect(instructions.contains("startedAt"))
+    #expect(!instructions.contains("at= in the link"))
+}

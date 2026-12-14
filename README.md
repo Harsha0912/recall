@@ -578,7 +578,10 @@ If you prefer a browser, run `recall ui` with the local server on (see "Server a
 recall ui              # open the page from the server in Recall.app
 recall ui --serve      # run a server in this terminal and open the page; Control-C stops it
 recall ui --no-open    # print the link instead of opening the browser
+recall ui --at "2h ago"  # open with the time filter 30 minutes either side of that moment
 ```
+
+`--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
 
 With the server off, `recall ui` starts nothing and prints how to turn it on.
 
