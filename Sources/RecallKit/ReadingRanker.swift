@@ -6,6 +6,30 @@ public struct ReadingCluster: Equatable, Sendable {
     public let count: Int
     public let lastSearched: Date
     public let score: Double
+    public let pages: [ReadingPage]
+    public let dwell: TimeInterval
+}
+
+public struct ReadingVisit: Equatable, Sendable {
+    public let openedAt: Date
+    public var dwell: TimeInterval
+
+    public init(openedAt: Date, dwell: TimeInterval) {
+        self.openedAt = openedAt
+        self.dwell = dwell
+    }
+}
+
+public struct ReadingPage: Equatable, Sendable {
+    public let title: String
+    public let host: String
+    public let visits: [ReadingVisit]
+
+    public init(title: String, host: String, visits: [ReadingVisit]) {
+        self.title = title
+        self.host = host
+        self.visits = visits
+    }
 }
 
 public enum ReadingRanker {
@@ -15,6 +39,10 @@ public enum ReadingRanker {
     public static let minimumTokenLength = 2
     public static let minimumStemLength = 3
     public static let defaultLimit = 10
+    public static let pageWindow: TimeInterval = 300
+    public static let pageLimit = 3
+    public static let pageDwellCap: TimeInterval = 1_800
+    public static let dwellFactor = 0.5
     public static let stopwords: Set<String> = [
         "a", "about", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for",
         "from", "how", "i", "if", "in", "is", "it", "me", "my", "of", "on", "or", "that", "the",
@@ -30,6 +58,7 @@ public enum ReadingRanker {
 
     public static func rank(
         _ searches: [(query: String, date: Date)],
+        pages: [ReadingPage] = [],
         now: Date,
         limit: Int = defaultLimit
     ) -> [ReadingCluster] {
@@ -61,7 +90,8 @@ public enum ReadingRanker {
             let top = root(of: index, in: &parent)
             groups[top, default: []].append(entries[index])
         }
-        let clusters = groups.values.map(cluster)
+        let pageTokens = pages.map { (page: $0, tokens: tokens(in: $0.title)) }
+        let clusters = groups.values.map { cluster($0, pages: pageTokens) }
         return Array(clusters.sorted(by: ranksBefore).prefix(max(0, limit)))
     }
 
@@ -98,15 +128,21 @@ public enum ReadingRanker {
         return pow(0.5, ageDays / halfLifeDays)
     }
 
+    public static func dwellWeight(_ dwell: TimeInterval) -> Double {
+        1 + dwellFactor * log(1 + max(0, dwell) / 60)
+    }
+
     private struct Entry {
         let query: String
         let tokens: Set<String>
         var count = 0
         var last = Date.distantPast
         var score = 0.0
+        var dates: [Date] = []
 
         mutating func add(_ date: Date, now: Date) {
             count += 1
+            dates.append(date)
             last = max(last, date)
             score += ReadingRanker.weight(of: date, now: now)
         }
@@ -156,18 +192,52 @@ public enum ReadingRanker {
         }
     }
 
-    private static func cluster(_ members: [Entry]) -> ReadingCluster {
+    private static func evidence(
+        tokens topic: Set<String>,
+        searchedAt dates: [Date],
+        in pages: [(page: ReadingPage, tokens: Set<String>)]
+    ) -> [(page: ReadingPage, dwell: TimeInterval)] {
+        var matching: [(page: ReadingPage, dwell: TimeInterval)] = []
+        for candidate in pages where !topic.isDisjoint(with: candidate.tokens) {
+            let afterSearch = candidate.page.visits.filter { visit in
+                dates.contains { searched in
+                    let after = visit.openedAt.timeIntervalSince(searched)
+                    return after >= 0 && after <= pageWindow
+                }
+            }
+            guard !afterSearch.isEmpty else { continue }
+            let dwell = afterSearch.reduce(0.0) { $0 + max(0, $1.dwell) }
+            matching.append((page: candidate.page, dwell: min(dwell, pageDwellCap)))
+        }
+        let longest = matching.sorted { lhs, rhs in
+            lhs.dwell != rhs.dwell ? lhs.dwell > rhs.dwell : lhs.page.title < rhs.page.title
+        }
+        return Array(longest.prefix(pageLimit))
+    }
+
+    private static func cluster(
+        _ members: [Entry],
+        pages: [(page: ReadingPage, tokens: Set<String>)]
+    ) -> ReadingCluster {
         let newest = members.sorted { lhs, rhs in
             lhs.last != rhs.last ? lhs.last > rhs.last : lhs.query < rhs.query
         }
         let topCount = newest.map(\.count).max() ?? 0
         let label = newest.first(where: { $0.count == topCount })?.query ?? ""
+        let attached = evidence(
+            tokens: members.reduce(into: Set<String>()) { $0.formUnion($1.tokens) },
+            searchedAt: members.flatMap(\.dates),
+            in: pages
+        )
+        let dwell = attached.reduce(0.0) { $0 + $1.dwell }
         return ReadingCluster(
             label: label,
             queries: newest.map(\.query),
             count: members.reduce(0) { $0 + $1.count },
             lastSearched: newest.first?.last ?? .distantPast,
-            score: members.reduce(0.0) { $0 + $1.score }
+            score: members.reduce(0.0) { $0 + $1.score } * dwellWeight(dwell),
+            pages: attached.map { $0.page },
+            dwell: dwell
         )
     }
 
