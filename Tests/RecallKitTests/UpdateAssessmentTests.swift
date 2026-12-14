@@ -1089,6 +1089,178 @@ private final class Preparation {
     }
 }
 
+private struct LocalStage {
+    let run: Preparation
+    let bridge: UpdateActivation
+    let candidate: URL
+    let file: URL
+
+    init(_ pair: Pair) throws {
+        run = try Preparation(pair)
+        let trial = run.trial
+        bridge = UpdateActivation(
+            directory: trial.directory,
+            key: SymmetricKey(size: .bits256),
+            installed: trial.check.installed.revision
+        )
+        candidate = trial.directory.appendingPathComponent("Alternate.app")
+        file = trial.directory.appendingPathComponent("review.json")
+        try FileManager.default.copyItem(at: pair.new, to: candidate)
+        try write(trial.review.encodedForStaging())
+    }
+
+    func write(_ data: Data) throws {
+        try data.write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    func publish(from origin: Journal.Origin? = nil, segment: Transaction.Segment? = nil) throws
+        -> UpdateDelivery
+    {
+        let trial = run.trial
+        return try UpdateDelivery(
+            activation: bridge,
+            coordinator: run.coordinator,
+            from: origin ?? trial.bootstrap,
+            installed: trial.pair.old,
+            stagedIn: trial.directory,
+            segment: segment ?? .init(build: trial.check.installed, start: now),
+            idle: { true }
+        )
+    }
+}
+
+@Suite
+struct UpdateStageTests {
+    @Test(arguments: [UpdateActivation.Trigger.manual, .daily])
+    func signedStagePreservesVersionAndSequence(_ trigger: UpdateActivation.Trigger) throws {
+        try withPair { pair, _, _ in
+            let stage = try LocalStage(pair)
+            let trial = stage.run.trial
+            let delivery = try stage.publish()
+            let offer = try #require(try stage.bridge.current(at: now))
+            #expect(offer.candidate == trial.check.candidate.revision)
+            _ = try stage.bridge.request(trigger, expected: offer.id, at: now)
+            guard case .reserved(let id, let outcome) = try delivery.prepareRequested()
+            else { Issue.record("Missing reservation"); return }
+            #expect(outcome.report?.installed == trial.check.installed)
+            #expect(outcome.report?.candidate == trial.check.candidate)
+            #expect(outcome.report?.decision == .eligible(sequence: 6))
+            #expect(try trial.journal.current()?.id == id)
+        }
+    }
+
+    @Test(arguments: [
+        "missing", "link", "multipleLinks", "public", "oversize", "extraField", "unsigned",
+        "wrongKey", "channel", "stale", "redirect", "modified", "launch", "expiry", "removed",
+    ])
+    func rejectedStageCannotPublish(_ change: String) throws {
+        try withPair { pair, _, _ in
+            let stage = try LocalStage(pair)
+            let run = stage.run
+            let trial = run.trial
+            let fm = FileManager.default
+            let other = trial.directory.appendingPathComponent("other")
+            switch change {
+            case "missing": try fm.removeItem(at: stage.file)
+            case "link":
+                try fm.moveItem(at: stage.file, to: other)
+                try fm.createSymbolicLink(at: stage.file, withDestinationURL: other)
+            case "multipleLinks": try fm.linkItem(at: stage.file, to: other)
+            case "public":
+                try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: stage.file.path)
+            case "oversize": try stage.write(Data(repeating: 0, count: 16 * 1024 + 1))
+            case "extraField":
+                let bytes = try trial.review.encodedForStaging()
+                try stage.write(Data(#"{"path":"elsewhere","#.utf8) + bytes.dropFirst())
+            case "unsigned":
+                let unsigned = Gate.SignedReview(payload: trial.review.payload, signature: Data())
+                try stage.write(unsigned.encodedForStaging())
+            case "wrongKey":
+                let foreign = Pair(old: pair.old, new: pair.new)
+                try stage.write(foreign.review().encodedForStaging())
+            case "channel": try stage.write(pair.review(channel: "other").encodedForStaging())
+            case "stale": try stage.write(pair.review(target: 5).encodedForStaging())
+            case "redirect":
+                try fm.removeItem(at: stage.candidate)
+                try fm.createSymbolicLink(at: stage.candidate, withDestinationURL: pair.new)
+            case "modified":
+                try StagedApp(root: stage.candidate).write(Data([1]), "Resources/added")
+            case "launch": run.launch = UUID()
+            case "expiry": run.onObservation = { if $0 == 2 { run.time.addTimeInterval(60) } }
+            case "removed":
+                run.onObservation = { if $0 == 2 { try fm.removeItem(at: stage.file) } }
+            default: Issue.record("Unknown change")
+            }
+            defer { run.onObservation = nil }
+            switch change {
+            case "missing", "link", "removed":
+                #expect(throws: Journal.Failure.unavailable) { try stage.publish() }
+            case "multipleLinks", "public", "oversize", "extraField":
+                #expect(throws: Journal.Failure.invalidRecord) { try stage.publish() }
+            case "unsigned", "wrongKey", "channel":
+                #expect(throws: Journal.Failure.ineligible) { try stage.publish() }
+                #expect(run.observations == 0)
+            case "launch":
+                #expect(throws: Journal.Failure.conflict) { try stage.publish() }
+            case "redirect":
+                #expect(throws: UpdateIdentity.Failure.invalidBundle) { try stage.publish() }
+            default:
+                #expect(throws: Journal.Failure.ineligible) { try stage.publish() }
+            }
+            #expect(try stage.bridge.current(at: now) == nil)
+            #expect(try trial.journal.current() == nil)
+        }
+    }
+
+    @Test func aConcurrentReservationPreventsPublication() throws {
+        try withPair { pair, _, _ in
+            let stage = try LocalStage(pair)
+            let trial = stage.run.trial
+            var winner: UUID?
+            stage.run.onObservation = { index in
+                if index == 2 { winner = try trial.reserve(trial.bootstrap).id }
+            }
+            #expect(throws: Journal.Failure.conflict) { try stage.publish() }
+            #expect(try stage.bridge.current(at: now) == nil)
+            let saved = try #require(try trial.journal.current())
+            #expect(saved.id == winner)
+        }
+    }
+
+    @Test func replacingTheReviewInvalidatesTheRequestedOffer() throws {
+        try withPair { pair, _, _ in
+            let stage = try LocalStage(pair)
+            let delivery = try stage.publish()
+            _ = try stage.bridge.request(.manual, expected: delivery.offer.id, at: now)
+            try stage.write(pair.review(target: 7).encodedForStaging())
+            #expect(throws: Journal.Failure.conflict) { try delivery.prepareRequested() }
+            #expect(try stage.run.trial.journal.current() == nil)
+        }
+    }
+
+    @Test func onlyTheRecoveredSegmentAndLaunchCanContinue() throws {
+        try withPair { pair, _, _ in
+            let stage = try LocalStage(pair)
+            let trial = stage.run.trial
+            let saved = try trial.finish(trial.reserve(trial.bootstrap), rollback: true)
+            let next = try #require(saved.completed.last?.next)
+            let origin = Journal.Origin.continuing(expected: saved.id)
+            stage.run.time = saved.transaction.lastObservation
+            try stage.write(pair.review(target: 7).encodedForStaging())
+            #expect(throws: Journal.Failure.conflict) {
+                try stage.publish(from: origin, segment: next)
+            }
+            stage.run.launch = try #require(saved.transaction.activeLaunch)
+            #expect(throws: Journal.Failure.conflict) { try stage.publish(from: origin) }
+            #expect(try stage.bridge.current(at: stage.run.time) == nil)
+            let fresh = try stage.publish(from: origin, segment: next)
+            #expect(fresh.offer.candidate == trial.check.candidate.revision)
+            #expect(try trial.journal.current()?.id == saved.id)
+        }
+    }
+}
+
 @Suite
 struct UpdateCoordinatorTests {
     @Test(arguments: [UpdateActivation.Trigger.manual, .daily])

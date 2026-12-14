@@ -12,6 +12,7 @@ struct UpdateDelivery {
         candidate: URL,
         review: UpdateAssessment.SignedReview,
         segment: UpdateTransaction.Segment,
+        validateStage: @escaping () throws -> Void = {},
         idle: @escaping () throws -> Bool
     ) throws {
         let assessment = coordinator.assessment
@@ -31,21 +32,32 @@ struct UpdateDelivery {
                 throw UpdateCadence.Failure.discontinuity
             }
             let last = try journal.current()
-            if let last {
+            let releases = try origin.history(after: last)
+            let expectedLaunch: UUID
+            switch origin {
+            case .bootstrap(_, let original): expectedLaunch = original
+            case .continuing:
+                guard let last, let active = last.transaction.activeLaunch
+                else { throw UpdateJournal.Failure.conflict }
                 switch last.transaction.step {
-                case .updated, .rolledBack: break
+                case .updated(let change), .rolledBack(let change):
+                    guard change.next == segment else { throw UpdateJournal.Failure.conflict }
                 default: throw UpdateJournal.Failure.conflict
                 }
+                expectedLaunch = active
             }
             let status = try coordinator.observe()
-            guard case .running(let build, _) = status.runtime, build == segment.build,
-                build.revision == activation.installed
+            guard case .running(let build, let launch) = status.runtime, build == segment.build,
+                build.revision == activation.installed,
+                segment.start.timeIntervalSince1970.isFinite,
+                segment.start <= start
             else { throw UpdateJournal.Failure.ineligible }
+            guard launch == expectedLaunch else { throw UpdateJournal.Failure.conflict }
             let report = try assessment.assess(
                 installed: installed,
                 candidate: candidate,
                 review: review,
-                history: origin.history(after: last),
+                history: releases,
                 trigger: .manual,
                 benchmark: status.benchmark,
                 now: start,
@@ -53,10 +65,15 @@ struct UpdateDelivery {
                 paused: status.paused,
                 safety: status.safety
             )
-            let now = coordinator.now()
             guard case .eligible = report.decision, report.installed == build,
-                try coordinator.observe() == status, now >= start
+                try coordinator.observe() == status
             else { throw UpdateJournal.Failure.ineligible }
+            try validateStage()
+            let now = coordinator.now()
+            guard try journal.current()?.id == last?.id else {
+                throw UpdateJournal.Failure.conflict
+            }
+            guard now >= start else { throw UpdateJournal.Failure.ineligible }
             var due = now
             if case .checked(let date) = stored.daily {
                 due = max(due, date.addingTimeInterval(86_400))
@@ -80,6 +97,7 @@ struct UpdateDelivery {
                 return nil
             }
             if trigger == .daily, try !idle() { throw UpdateJournal.Failure.ineligible }
+            try validateStage()
             return try coordinator.prepare(
                 trigger == .manual ? .manual : .daily,
                 from: origin,
