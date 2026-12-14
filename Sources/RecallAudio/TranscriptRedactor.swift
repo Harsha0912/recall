@@ -3,6 +3,18 @@ import RecallCore
 
 public struct TranscriptRedactor: Sendable {
     static let minimumSpokenDigits = 13
+    static let carriedSeconds: TimeInterval = 10
+    static let carriedWords = 8
+
+    public struct Spoken: Equatable, Sendable {
+        public var text: String
+        public var endedAt: Date
+
+        public init(text: String, endedAt: Date) {
+            self.text = text
+            self.endedAt = endedAt
+        }
+    }
 
     private let redactor: Redactor
 
@@ -12,6 +24,25 @@ public struct TranscriptRedactor: Sendable {
 
     public func redact(_ text: String) -> String {
         redactor.redact(maskSpokenCardNumbers(in: text))
+    }
+
+    public func redact(_ text: String, startingAt start: Date, after previous: Spoken?) -> String {
+        guard let previous, abs(start.timeIntervalSince(previous.endedAt)) <= Self.carriedSeconds
+        else { return redact(text) }
+        let cue = Self.lastWords(of: previous.text)
+        let maskedCue = redact(cue)
+        let together = redact(cue + " " + text)
+        guard !cue.isEmpty, together.hasPrefix(maskedCue + " ") else { return redact(text) }
+        return redact(String(together.dropFirst(maskedCue.count + 1)))
+    }
+
+    private static func lastWords(of text: String) -> String {
+        var cue = text.split(whereSeparator: \.isWhitespace).suffix(carriedWords)
+            .joined(separator: " ")
+        while let last = cue.last, ".,!?\u{2026}".contains(last) {
+            cue.removeLast()
+        }
+        return cue
     }
 
     private static let digitWords: [String: Character] = [

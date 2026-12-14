@@ -171,3 +171,30 @@ private func chunk(
     #expect(await pipeline.counts().failed == 1)
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == [segment.id])
 }
+
+@Test func aPasswordSpokenInTheNextChunkIsMasked() async throws {
+    let database = try makeTestDatabase()
+    let engine = ScriptedEngine { samples in
+        samples[0] < 0.15
+            ? [TranscriptSegment(start: 0.2, end: 0.9, text: "my password is")]
+            : [TranscriptSegment(start: 0.1, end: 0.8, text: "hunter2 correct horse")]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: nil
+    )
+
+    for index in 1...2 {
+        let samples = [Float](repeating: Float(index) / 10, count: 16_000)
+        try await pipeline.handle(chunk(samples, stream: .mic, at: Double(index)))
+    }
+    await pipeline.waitUntilIdle()
+
+    let texts = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+        .map(\.text)
+    #expect(texts.first == "my password is")
+    #expect(texts.count == 2)
+    #expect(!texts.joined().contains("hunter2"))
+}
