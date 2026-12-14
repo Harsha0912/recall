@@ -286,6 +286,23 @@ func savedText(_ outcome: CaptureOutcome) -> String? {
     #expect(second.contains("[REDACTED:api-key]"))
 }
 
+@Test func carriedSecretWithPlusStaysMaskedWhenTheURLIsDecoded() throws {
+    let value = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
+    let link = "https://app.example.com/login?next=%2Fcb%3Ftoken%3Ds3cr3tValue9"
+    let (pipeline, _) = try makePipeline([
+        makeSnapshot("aws_secret_access_key = \(value)\nRegion", at: 1_800_000_000),
+        makeSnapshot("\(value)\nRegion\n\(link)", at: 1_800_000_005),
+    ])
+
+    let first = try #require(savedText(try pipeline.captureOnce()))
+    let second = try #require(savedText(try pipeline.captureOnce()))
+
+    #expect(try pipeline.momentCount() == 2)
+    #expect(!first.contains("bPxRfiCYEXAMPLEKEY"))
+    #expect(!second.contains("bPxRfiCYEXAMPLEKEY"))
+    #expect(!second.contains("s3cr3tValue9"))
+}
+
 @Test func forgettingTheLastSavedAlsoForgetsTheLastRead() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-kit-tests-\(UUID().uuidString)")
