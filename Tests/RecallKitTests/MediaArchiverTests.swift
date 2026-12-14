@@ -10,12 +10,14 @@ final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [(status: Int, location: String?, body: String)]
     private var methods: [String] = []
+    private var names: [String] = []
 
     init(_ answers: [(status: Int, location: String?, body: String)]) {
         self.answers = answers
     }
 
     var calls: [String] { lock.withLock { methods } }
+    var lastPathComponents: [String] { lock.withLock { names } }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         answer(request)
@@ -38,6 +40,7 @@ final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private func answer(_ request: URLRequest) -> (Data, URLResponse) {
         lock.withLock {
             methods.append(request.httpMethod ?? "")
+            names.append(request.url?.lastPathComponent ?? "")
             let next: (status: Int, location: String?, body: String) =
                 answers.isEmpty ? (500, nil, "") : answers.removeFirst()
             let headers = next.location.map { ["Location": $0] } ?? [:]
@@ -579,5 +582,6 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     #expect(report.forgotten == ["a.enc"])
     #expect(report.errors.isEmpty)
     #expect(drive.calls == ["GET", "DELETE"])
+    #expect(drive.lastPathComponents.last == "a")
     #expect(DriveForgetList.pending(in: folder).isEmpty)
 }
