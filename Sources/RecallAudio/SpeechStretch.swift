@@ -22,6 +22,11 @@ struct SpeechStretch {
     }
 
     mutating func append(_ chunk: AudioChunk) {
+        let gap = chunk.startedAt.timeIntervalSince(endedAt)
+        let gapSamples = Int((gap * Double(chunk.sampleRate)).rounded())
+        if gapSamples > 0 {
+            samples += [Float](repeating: 0, count: gapSamples)
+        }
         samples += chunk.samples
         endedAt = chunk.endedAt
     }
