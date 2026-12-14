@@ -54,7 +54,8 @@ private struct AIProfiles {
             elif grep -q 'mcp_servers.recall' config.toml; then
                 if [ -e reject ]; then exit 3; fi
                 args=$(sed -n 's/^args = //p' config.toml)
-                printf '[{"name":"recall","enabled":true,"transport":{"type":"stdio","command":"/Applications/Test Recall/recall","args":%s}}]' "$args"
+                command=$(sed -n '/^\\[mcp_servers.recall]/,/^args/s/^command = //p' config.toml)
+                printf '[{"name":"recall","enabled":true,"transport":{"type":"stdio","command":%s,"args":%s}}]' "$command" "$args"
             else
                 echo '[]'
             fi
@@ -109,6 +110,36 @@ func aiSetupVerifiesOnlyCurrentClientAndRegistration(_ app: AIApp) async throws 
     #expect(try await f.setup.connect(app) == .registered)
     try AIApp.recordInitialization(registration: id, client: client, in: f.root, at: f.date)
     #expect(await f.setup.status(app) == .registered)
+}
+
+@Test(arguments: AIApp.allCases)
+func aiSetupReconnectsAfterRecallMoves(_ app: AIApp) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let url = app == .claudeDesktop ? f.desktop : f.codex
+    let old = "/Applications/Test Recall/recall"
+    #expect(try await f.setup.connect(app) == .registered)
+    let owner = f.root.appendingPathComponent("mcp-\(app.rawValue).json")
+    let id = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
+    let fake = f.fake
+    let moved = AIAppSetup(
+        recall: URL(fileURLWithPath: "/B/recall"),
+        dataDirectory: f.root,
+        claudeConfig: f.desktop,
+        codexConfig: f.codex,
+        installed: { _ in fake }
+    )
+    #expect(await moved.status(app) == .available)
+    #expect(try await moved.connect(app) == .registered)
+    let text = try String(contentsOf: url, encoding: .utf8)
+        .replacingOccurrences(of: "\\/", with: "/")
+    #expect(text.contains("/B/recall"))
+    #expect(!text.contains(old))
+    #expect(text.contains(id.uuidString))
+    #expect(await moved.status(app) == .registered)
+    #expect(try await moved.disconnect(app) == .available)
+    let after = try String(contentsOf: url, encoding: .utf8)
+    #expect(!after.contains("recall"))
 }
 
 @Test func desktopSetupPreservesPreferencesAndEditedServers() async throws {
