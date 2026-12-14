@@ -31,3 +31,10 @@ func searchWithAQuoteGluedToALetterDoesNotThrow(query: String) throws {
 
     _ = try store.search(query)
 }
+
+@Test func phraseQuotesAllTokensWithoutInterpretingOperatorsOrPrefixes() {
+    let input = #"red "OR" blue-green*"#
+    #expect(SearchQuery.ftsQuery(from: input, phrase: true) == "text : \"red OR blue green\"")
+    #expect(SearchQuery.ftsQuery(from: input) == "\"red\" \"OR\" \"blue green\"*")
+    #expect(SearchQuery.ftsQuery(from: "***", phrase: true) == nil)
+}

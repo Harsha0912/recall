@@ -21,7 +21,7 @@ public struct SearchService: Sendable {
     }
 
     public func search(_ request: SearchRequest) async throws -> SearchResponse {
-        var mode = request.mode
+        var mode: SearchMode = request.phrase ? .keyword : request.mode
         var note: String?
         if mode != .keyword, engine == nil {
             guard mode == .hybrid else { throw SearchError.meaningUnavailable(unavailableReason) }
@@ -49,7 +49,8 @@ public struct SearchService: Sendable {
 
     private func addKeywordResults(for request: SearchRequest, to lists: inout ResultLists) throws {
         let candidates = request.limit * Self.candidateFactor
-        let keywords = request.matchLastWordPrefix ? request.query + "*" : request.query
+        let keywords =
+            request.matchLastWordPrefix && !request.phrase ? request.query + "*" : request.query
         if request.searchesScreen {
             let hits = try database.moments.search(
                 keywords,
@@ -57,12 +58,13 @@ public struct SearchService: Sendable {
                 app: request.app,
                 since: request.since,
                 until: request.until,
-                mentioning: request.titleOrURLContains
+                mentioning: request.titleOrURLContains,
+                phrase: request.phrase
             )
             lists.add(
                 hits.map { (.screen($0.moment), $0.snippet) },
                 foundBy: .keyword,
-                query: request.query
+                query: request.phrase ? "" : request.query
             )
         }
         try Task.checkCancellation()
@@ -72,12 +74,13 @@ public struct SearchService: Sendable {
                 limit: candidates,
                 since: request.since,
                 until: request.until,
-                speaker: request.speaker
+                speaker: request.speaker,
+                phrase: request.phrase
             )
             lists.add(
                 hits.map { (.audio($0.record), $0.snippet) },
                 foundBy: .keyword,
-                query: request.query
+                query: request.phrase ? "" : request.query
             )
         }
     }

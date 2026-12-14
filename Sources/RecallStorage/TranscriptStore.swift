@@ -117,7 +117,18 @@ public final class TranscriptStore: @unchecked Sendable {
         until: Date? = nil,
         speaker: String? = nil
     ) throws -> [TranscriptHit] {
-        guard let ftsQuery = SearchQuery.ftsQuery(from: query) else { return [] }
+        try search(query, limit: limit, since: since, until: until, speaker: speaker, phrase: false)
+    }
+
+    package func search(
+        _ query: String,
+        limit: Int = 20,
+        since: Date? = nil,
+        until: Date? = nil,
+        speaker: String? = nil,
+        phrase: Bool
+    ) throws -> [TranscriptHit] {
+        guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         return try database.locked {
             let statement = try database.prepare(
                 """
@@ -134,8 +145,8 @@ public final class TranscriptStore: @unchecked Sendable {
                 LIMIT ?7
                 """
             )
-            try statement.bind(MomentStore.highlightStart, at: 1)
-            try statement.bind(MomentStore.highlightEnd, at: 2)
+            try statement.bind(phrase ? "" : MomentStore.highlightStart, at: 1)
+            try statement.bind(phrase ? "" : MomentStore.highlightEnd, at: 2)
             try statement.bind(ftsQuery, at: 3)
             try statement.bind(since, at: 4)
             try statement.bind(until, at: 5)
