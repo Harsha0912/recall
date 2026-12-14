@@ -10,12 +10,14 @@ final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [(status: Int, location: String?, body: String)]
     private var methods: [String] = []
+    private var names: [String] = []
 
     init(_ answers: [(status: Int, location: String?, body: String)]) {
         self.answers = answers
     }
 
     var calls: [String] { lock.withLock { methods } }
+    var lastPathComponents: [String] { lock.withLock { names } }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         answer(request)
@@ -38,6 +40,7 @@ final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private func answer(_ request: URLRequest) -> (Data, URLResponse) {
         lock.withLock {
             methods.append(request.httpMethod ?? "")
+            names.append(request.url?.lastPathComponent ?? "")
             let next: (status: Int, location: String?, body: String) =
                 answers.isEmpty ? (500, nil, "") : answers.removeFirst()
             let headers = next.location.map { ["Location": $0] } ?? [:]
@@ -563,4 +566,22 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
         try await restorer.restore(fixture.file)
     }
     #expect(drive.calls == ["GET", "GET"])
+}
+
+@Test func forgettingDeletesOnlyTheCopiesOnTheForgetList() async throws {
+    let fixture = ArchiveFixture()
+    let folder = fixture.media.dataDirectory
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try DriveForgetList.add(["a.enc"], in: folder)
+    let a = #"{"id":"a","name":"a.enc","size":"1","md5Checksum":"0"}"#
+    let b = #"{"id":"b","name":"b.enc","size":"1","md5Checksum":"0"}"#
+    let drive = ScriptedDrive([(200, nil, listing(a, b)), (204, nil, "")])
+
+    let report = try await fixture.archiver(drive).forgetPending()
+
+    #expect(report.forgotten == ["a.enc"])
+    #expect(report.errors.isEmpty)
+    #expect(drive.calls == ["GET", "DELETE"])
+    #expect(drive.lastPathComponents.last == "a")
+    #expect(DriveForgetList.pending(in: folder).isEmpty)
 }

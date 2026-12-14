@@ -9,6 +9,9 @@ extension AppDelegate {
     static let googleBackUpSettle: TimeInterval = 5 * 60
     static let signInAgainNote =
         "Sign in to Google Drive again. Old recordings stay on this Mac until you do."
+    static let forgetFailedNote =
+        "Recall could not delete the Drive copies of recordings you deleted, "
+        + "so Google Drive stays on. Try again soon."
 
     var keepsOldMediaOnGoogleDrive: Bool {
         GoogleDriveSwitch.isOn(in: dataDirectory)
@@ -174,8 +177,8 @@ extension AppDelegate {
             defer { isTurningOffGoogleDrive = false }
             var note: String?
             do {
+                let drive = DriveClient(accessToken: { try await session.accessToken() })
                 if deleteCopies {
-                    let drive = DriveClient(accessToken: { try await session.accessToken() })
                     for file in try await drive.list() {
                         try await drive.delete(id: file.id)
                     }
@@ -183,6 +186,16 @@ extension AppDelegate {
                         DriveForgetList.pending(in: dataDirectory),
                         in: dataDirectory
                     )
+                } else {
+                    let media = MediaFolder(dataDirectory: dataDirectory)
+                    let archiver = MediaArchiver(drive: drive, mediaFolder: media)
+                    let report = try await archiver.forgetPending()
+                    guard report.errors.isEmpty else {
+                        let reason = report.errors.joined(separator: "; ")
+                        logger.error("google drive turn off: \(reason, privacy: .public)")
+                        await showGoogleDrive(note: Self.forgetFailedNote)
+                        return
+                    }
                 }
                 try GoogleDriveSwitch.set(false, in: dataDirectory)
                 try await session.signOut()
