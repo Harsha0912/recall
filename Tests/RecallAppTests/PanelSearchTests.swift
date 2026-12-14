@@ -450,3 +450,22 @@ private func panelCancelsPendingPreview(_ interruption: PreviewInterruption) asy
         #expect(model.image == nil)
     }
 }
+
+@MainActor @Test func panelPhraseSkipsPrefixAndResetsToHybrid() async throws {
+    let f = try PanelSearchFixture()
+    defer { f.clean() }
+    try f.screen(1)
+    try f.audio(5)
+    let model = SearchPanelModel()
+    model.searchBy = nil
+    #expect(model.filtered)
+    for query in ["", "Project plan", "Project plan*"] {
+        model.request.query = query
+        #expect(try await f.search.results(model.request).items.isEmpty)
+    }
+    model.request.query = "Project planning"
+    #expect(try await f.search.results(model.request).items.count == 2)
+    model.resetFilters()
+    #expect(model.searchBy == .hybrid)
+    #expect(!model.request.phrase)
+}

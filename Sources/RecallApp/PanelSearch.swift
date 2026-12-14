@@ -27,7 +27,7 @@ struct PanelSearch: Sendable {
             request.query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             request.limit = min(max(request.limit, 1), 100)
             do {
-                if request.query.isEmpty {
+                if request.query.isEmpty && !request.phrase {
                     return try recent(request)
                 }
                 var answer = try await search.localSearch(request)

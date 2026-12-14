@@ -35,10 +35,21 @@ struct MCPTools: Sendable {
         var arguments = arguments
         let format = name == "search" ? arguments.removeValue(forKey: "format") : nil
         do {
+            let phrase = name == "search" ? arguments.removeValue(forKey: "phrase") : nil
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
             case "search":
-                let reply = try await queries.search(parameters, answerLines: true)
+                let contiguous: Bool
+                switch phrase {
+                case nil: contiguous = false
+                case .some(.bool(let flag)): contiguous = flag
+                default: throw APIError.badRequest("phrase must be a boolean.")
+                }
+                let reply = try await queries.search(
+                    parameters,
+                    answerLines: true,
+                    phrase: contiguous
+                )
                 let preview = arguments["limit"] == nil
                 switch format {
                 case nil, .some(.string("json")):
@@ -134,119 +145,103 @@ struct MCPTools: Sendable {
     static let definitions: [JSONValue] = [
         tool(
             "search",
-            "Find moments of screen text and speech by words and by meaning. "
-                + "Best matches first. A screen match shows the line that best matches "
-                + "the words, with the lines around it.",
+            "Search screen text and speech by words or meaning, best first. Screen "
+                + "hits show best line plus surrounding lines.",
             properties: [
-                "q": text("What to look for, in words or as a question."),
+                "q": text("Words or question."),
+                "phrase": .object([
+                    "type": "boolean",
+                    "description":
+                        "True matches consecutive words in screen or speech text, ignoring punctuation. Omit mode or use keyword. Snippets may omit words even with a limit.",
+                ]),
                 "mode": choice(
-                    "hybrid (the default) mixes exact words and meaning. keyword finds only "
-                        + "the exact words. meaning finds related ideas once the model is ready.",
+                    "hybrid (default) combines keyword (exact words) and meaning (related ideas when model is ready).",
                     SearchMode.allCases.map(\.rawValue)
                 ),
-                "kind": choice("screen, audio, or all (the default).", ["screen", "audio", "all"]),
-                "app": text("Only screen text from this app, by name or bundle ID."),
-                "speaker": text("Only speech with this speaker label."),
-                "since": text("From this time onward, e.g. 2h."),
-                "until": text("Before this time, e.g. 30m."),
-                "limit": count("Omit for a preview. Set 20 for full results, max 100."),
+                "kind": choice("Default all.", ["screen", "audio", "all"]),
+                "app": text("Screen only. App name/bundle ID"),
+                "speaker": text("Speaker label filter"),
+                "since": text("From, like 2h"),
+                "until": text("Before, like 30m"),
+                "limit": count("Omit for preview, 20 for full results, max 100."),
                 "format": choice(
-                    "json (the default) or lines: one line per match with time, app, title "
-                        + "and snippet, in the same order.",
+                    "Default json. Use lines for ordered hits with time, app, title and snippet per line.",
                     ["json", "lines"]
                 ),
                 "cwd": text(
-                    "Your working directory. Only screen text from windows whose title or web "
-                        + "address names its project (the git repo's folder or remote name), "
-                        + "and no speech."
+                    "Working directory filters title or URL by Git repo folder or remote name. No speech."
                 ),
             ],
             required: ["q"]
         ),
         tool(
             "get_timeline",
-            "Screen text and speech, newest first. Defaults to the last hour. "
-                + "When hasMore is true, pass nextUntil as until to read further back.",
+            "Screen text and speech newest first. If hasMore use until=nextUntil.",
             properties: [
-                "since": text("Start time (like 2h). Defaults to one hour before until."),
-                "until": text("End time (like 30m). Defaults to now."),
-                "limit": count("Default 30 entries, max 1000."),
+                "since": text("2h (default 1h before until)."),
+                "until": text("30m (default now)."),
+                "limit": count("30 entries default, max 1000."),
             ]
         ),
         tool(
             "get_transcript",
-            "What was said, in time order, with speaker labels. Defaults to the last hour. "
-                + "A page holds about 6 KB of entries; when hasMore is true, "
-                + "pass nextSince as since to read on. For the latest talk, use a short since "
-                + "such as 15m.",
+            "Speech with speaker labels, oldest first, ~6 KB/page. If hasMore use "
+                + "since=nextSince. Try since=15m for recent speech.",
             properties: [
-                "since": text("Start time (like 2h). Defaults to one hour before until."),
-                "until": text("End time (like 30m). Defaults to now."),
-                "speaker": text("Only this speaker label."),
-                "limit": count("Default 500 segments, max 2000."),
+                "since": text("2h (default 1h before until)."),
+                "until": text("30m (default now)."),
+                "speaker": text("Speaker label filter"),
+                "limit": count("500 segments default, max 2000."),
             ]
         ),
         tool(
             "get_digest",
-            "A short summary of one day: the written digest when there is one, otherwise "
-                + "a recap of that day's apps, windows and searches, without screen text.",
-            properties: ["date": text("The day, like 2026-11-28, today or yesterday.")],
+            "Saved daily digest if available, else apps, windows and searches without "
+                + "screen text.",
+            properties: ["date": text("2026-11-28, today or yesterday.")],
             required: ["date"]
         ),
         tool(
             "get_web_searches",
-            "What the user typed into web searches (Google, YouTube, GitHub and others), "
-                + "newest first, each search once at the time it was first made. "
-                + "Defaults to the last 24 hours. "
-                + "Call it to learn what the user has been looking into.",
+            "Web queries from URLs once at first observation in range, newest first.",
             properties: [
-                "since": text("Start time (like 2h). Defaults to 24 hours before until."),
-                "until": text("End time (like 30m). Defaults to now."),
-                "limit": count("Default 20 searches, max 100."),
+                "since": text("2h (default 24h before until)."),
+                "until": text("30m (default now)."),
+                "limit": count("20 searches default, max 100."),
             ]
         ),
         tool(
             "get_recent_activity",
-            "A plain-text list of the apps, windows and web pages the user had in front, "
-                + "most recent first, one line per window with first and last seen, "
-                + "and no screen text. "
-                + "Defaults to the last 2 hours. Use it to look further back than "
-                + "get_current_context, then search or read the timeline for detail.",
+            "Look beyond get_current_context. Foreground apps, windows and pages "
+                + "newest first, one line per window with first/last seen. No screen text. "
+                + "Details via search or get_timeline.",
             properties: [
-                "since": text("Start time (like 2h). Defaults to 2 hours before until."),
-                "until": text("End time (like 30m). Defaults to now."),
-                "limit": count("Default 20 windows, max 100."),
+                "since": text("Default 2h before until."),
+                "until": text("30m (default now)."),
+                "limit": count("20 windows default, max 100."),
                 "cwd": text(
-                    "Your working directory. Only windows whose title or web address "
-                        + "names its project (the git repo's folder or remote name), such as "
-                        + "the repo's pull requests or docs."
+                    "Working directory filters window title or URL by Git repo folder or remote name."
                 ),
             ]
         ),
         tool(
             "get_current_context",
-            "Call this first. A Recall session-start note in context is this result at the "
-                + "time it names: use it instead of this call only for the user's first "
-                + "message, and call this for later questions. "
-                + "A short plain-text note, at most 1.3 KB: the last 3 work sessions "
-                + "of the past 4 hours (or of the last day with activity), the top 3 topics "
-                + "the user searched for in the last 3 days, then the apps, windows, "
-                + "web pages and web searches of the last 30 minutes, newest first, "
-                + "without screen text. Takes no arguments.",
+            "Call first unless a timestamped Recall session-start note is in context "
+                + "for the first user message. Call again for later questions. Plain text "
+                + "up to 1.3 KB. Last 3 work sessions in 4 hours (or last active day), top "
+                + "3 search topics over 3 days, then apps, windows, pages and web searches "
+                + "in the last 30 minutes, newest first. No screen text.",
             properties: [:]
         ),
         tool(
             "get_recent_errors",
-            "Error lines the user saw on screen, newest first, one line each: compiler and "
-                + "crash errors, exceptions, npm errors, and 4xx or 5xx page titles. "
-                + "Under each error, up to 2 web searches the user made within 10 minutes "
-                + "after first seeing it, and the web page they read longest in those "
-                + "10 minutes, which often holds the fix. "
-                + "Defaults to the last 2 hours. Call it when the user is debugging.",
+            "List onscreen errors (compiler, crash, npm, exceptions, 4xx/5xx page "
+                + "titles), newest first. Per error, up to 2 web searches and page shown "
+                + "longest if observed within 10 minutes after first appearance.",
             properties: [
-                "since": text("Start time (like 2h). Defaults to 2 hours before until."),
-                "until": text("End time (like 30m). Defaults to now."),
-                "limit": count("Default 5 lines, max 20."),
+                "since": text("Default 2h before until."),
+                "until": text("30m (default now)."),
+                "limit": count("5 lines default, max 20."),
             ]
         ),
     ]

@@ -52,6 +52,14 @@ final class SearchPanelModel: ObservableObject {
 
     var loading: Bool { completed != request }
 
+    var searchBy: SearchMode? {
+        get { request.phrase ? nil : request.mode }
+        set {
+            request.mode = newValue ?? .keyword
+            request.phrase = newValue == nil
+        }
+    }
+
     var filtered: Bool {
         period != .all || request.app != nil || request.speaker != nil
             || request.kind != .all || request.mode != .hybrid

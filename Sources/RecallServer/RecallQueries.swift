@@ -32,13 +32,23 @@ public struct RecallQueries: Sendable {
         _ parameters: QueryParameters,
         answerLines: Bool = false
     ) async throws -> SearchReply {
+        try await search(parameters, answerLines: answerLines, phrase: false)
+    }
+
+    func search(_ parameters: QueryParameters, answerLines: Bool, phrase: Bool) async throws
+        -> SearchReply
+    {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
         )
         guard let query = try parameters.string("q", maxLength: 500) else {
             throw APIError.badRequest("q is required: the words to look for.")
         }
-        let mode: SearchMode = try parameters.choice("mode") ?? searcher.supportedModes[0]
+        let selected: SearchMode? = try parameters.choice("mode")
+        if phrase && (!(searcher is ServiceSearch) || (selected != nil && selected != .keyword)) {
+            throw APIError.badRequest("Phrase search requires keyword search.")
+        }
+        let mode = selected ?? (phrase ? .keyword : searcher.supportedModes[0])
         guard searcher.supportedModes.contains(mode) else {
             let modes = searcher.supportedModes.map(\.rawValue).joined(separator: ", ")
             throw APIError.badRequest("mode=\(mode.rawValue) is not available now. Use \(modes).")
@@ -59,7 +69,8 @@ public struct RecallQueries: Sendable {
             limit: try parameters.limit(default: 20, max: 100),
             titleOrURLContains: try parameters.projectNames("cwd")
         )
-        request.answerLines = answerLines
+        request.phrase = phrase
+        request.answerLines = answerLines && !phrase
         return try await searcher.search(request)
     }
 

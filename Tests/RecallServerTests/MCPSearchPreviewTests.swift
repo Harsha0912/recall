@@ -155,3 +155,85 @@ private func search(_ tools: MCPTools, _ query: String, limit: Int? = nil) async
     let hit = try #require(reply.results.first)
     #expect(hit.snippet.replacingOccurrences(of: "**", with: "").contains("amber harbor"))
 }
+
+@Test func phraseSearchUsesTheRankedExcerptAndExistingPreviewBudget() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try searchTools(folder)
+    let queries = try #require(tools.queries)
+    let phrase = "winter trail"
+    let marker = "sk-" + String(repeating: "X", count: 25)
+    for text in ["trail winter", "winter along the trail\nDetails\nMore\nwinter trail \(marker)"] {
+        try queries.database.moments.insert(
+            Moment(
+                timestamp: Date(timeIntervalSince1970: 1_800_000_000),
+                appName: "Notes",
+                bundleID: "test.notes",
+                windowTitle: "Route",
+                text: text,
+                source: .accessibility
+            )
+        )
+    }
+    let args: [String: JSONValue] = ["q": .string(phrase), "phrase": .bool(true)]
+    let reply = await tools.call("search", arguments: args)
+    guard case .array(let parts) = reply.objectValue?["content"] else {
+        Issue.record("Expected a search result")
+        return
+    }
+    let text = try #require(parts.first?.objectValue?["text"]?.stringValue)
+    #expect(text.utf8.count <= 480)
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let body = try decoder.decode(SearchReply.self, from: Data(text.utf8))
+    #expect(!text.contains("**"))
+    #expect(!text.contains(marker))
+    #expect(text.contains("[REDACTED:api-key]"))
+    #expect(body.mode == .keyword)
+    #expect(body.results.count == 1)
+    #expect(body.results.first?.snippet.contains(phrase) == true)
+    for invalid in [["mode": JSONValue.string("meaning")], ["phrase": .string("yes")]] {
+        let rejected = await tools.call(
+            "search",
+            arguments: args.merging(invalid) { _, new in new }
+        )
+        #expect(rejected.objectValue?["isError"] == .bool(true))
+    }
+}
+
+@Test func phraseSearchBoundsLongEvidenceBeforeReturningIt() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try searchTools(folder)
+    let queries = try #require(tools.queries)
+    let phrase = (1...15).map { String(repeating: "a", count: 30) + String($0) }.joined(
+        separator: " "
+    )
+    let time = Date(timeIntervalSince1970: 1_800_000_000)
+    try queries.database.transcripts.insert(
+        TranscriptRecord(
+            stream: .system,
+            startedAt: time,
+            endedAt: time.addingTimeInterval(2),
+            text: phrase
+        )
+    )
+    let reply = await tools.call(
+        "search",
+        arguments: ["q": .string(phrase), "phrase": .bool(true)]
+    )
+    guard case .array(let parts) = reply.objectValue?["content"] else {
+        Issue.record("Expected a search result")
+        return
+    }
+    let output = try #require(parts.first?.objectValue?["text"]?.stringValue)
+    #expect(output.utf8.count <= 480)
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let body = try decoder.decode(SearchReply.self, from: Data(output.utf8))
+    #expect(body.results.count == 1)
+    #expect(body.results.first?.startedAt == time)
+    #expect(body.results.first?.kind == .audio)
+    #expect(!output.contains(phrase))
+    #expect(body.note?.contains("Preview") == true)
+}
