@@ -87,6 +87,12 @@ private func redactedAfter(
     #expect(!text.contains("4242"))
 }
 
+@Test func aCardSpokenAfterAPasswordCueIsStillMaskedWhole() {
+    let text = redactedAfter("my password is", "4111 1111 1111 1111")
+
+    #expect(!text.contains("1111"))
+}
+
 @Test func wordsSplitIntoSegmentsAtPausesAndSentenceEnds() {
     let words = [
         TimedWord(text: "Hello", start: 0, end: 0.3),

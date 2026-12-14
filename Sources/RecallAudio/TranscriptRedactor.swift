@@ -27,12 +27,13 @@ public struct TranscriptRedactor: Sendable {
     }
 
     public func redact(_ text: String, startingAt start: Date, after previous: Spoken?) -> String {
+        let alone = redact(text)
         guard let previous, abs(start.timeIntervalSince(previous.endedAt)) <= Self.carriedSeconds
-        else { return redact(text) }
+        else { return alone }
         let cue = Self.lastWords(of: previous.text)
         let maskedCue = redact(cue)
-        let together = redact(cue + " " + text)
-        guard !cue.isEmpty, together.hasPrefix(maskedCue + " ") else { return redact(text) }
+        let together = redact(cue + " " + alone)
+        guard !cue.isEmpty, together.hasPrefix(maskedCue + " ") else { return alone }
         return redact(String(together.dropFirst(maskedCue.count + 1)))
     }
 
