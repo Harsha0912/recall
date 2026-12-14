@@ -14,7 +14,7 @@ struct GrokConnectorSetupTests {
     private final class Fixture {
         let setup: Setup
         let authority: ScreenAuthority
-        var grant: ScreenAuthority.Grant!
+        var grant: ScreenAuthority.Grant?
         let scope = Setup.Scope(
             account: UUID(),
             bundle: "fixture.notebook",
@@ -57,6 +57,10 @@ struct GrokConnectorSetupTests {
         }
 
         func send(_ event: Setup.Evidence, to review: Setup.Review) {
+            guard let grant else {
+                Issue.record("Missing fixture grant")
+                return
+            }
             setup.observe(event, for: review, account: scope.account, grant: grant)
         }
 
@@ -128,7 +132,7 @@ struct GrokConnectorSetupTests {
         let review = try f.configured()
         f.discover(review)
         let result = Setup.Evidence.search([f.hit])
-        f.setup.observe(result, for: review, account: UUID(), grant: f.grant)
+        f.setup.observe(result, for: review, account: UUID(), grant: try #require(f.grant))
         f.setup.observe(result, for: review, account: f.scope.account, grant: OtherGrant())
         #expect(f.setup.status == .configured)
         f.send(result, to: review)
