@@ -50,13 +50,18 @@ struct CodexProfile: Sendable {
             }
         }
         guard entries.count == 1, existing.enabled, existing.transport.type == "stdio",
-            existing.transport.command == server.command
+            let command = existing.transport.command
         else { return AIProfile(state: .conflict) }
-        if existing.transport.args == server.baseArgs { return AIProfile(state: .unmanaged) }
+        let current = command == server.command
+        if current && existing.transport.args == server.baseArgs {
+            return AIProfile(state: .unmanaged)
+        }
         guard existing.transport.args == server.args, var data else {
             return AIProfile(state: .conflict)
         }
-        let block = try generatedBlock(server)
+        let block = try generatedBlock(
+            AIRegistration(command: command, directory: server.directory, id: server.id)
+        )
         guard let range = data.range(of: block),
             data.range(of: block, in: range.upperBound..<data.endIndex) == nil,
             let tail = String(data: data[range.upperBound...], encoding: .utf8)
@@ -67,7 +72,10 @@ struct CodexProfile: Sendable {
             return AIProfile(state: .conflict)
         }
         data.replaceSubrange(range, with: tail.isEmpty ? Data() : Data([10]))
-        return AIProfile(state: .registered) { data }
+        if current { return AIProfile(state: .registered) { data } }
+        return AIProfile(state: .available, moved: true) { [data] in
+            try data + generatedBlock(server)
+        }
     }
 
     private func generatedBlock(_ server: AIRegistration) throws -> Data {

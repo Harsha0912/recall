@@ -15,20 +15,28 @@ enum DesktopProfile {
             servers.values.allSatisfy({ $0 is Object })
         else { throw AISetupError.unsafe }
         let state: AIAppState
+        var moved = false
         if let existing = servers["recall"] as? Object {
-            guard existing.count == 2, existing["command"] as? String == server.command,
+            guard existing.count == 2, let command = existing["command"] as? String,
                 let args = existing["args"] as? [String]
             else { return AIProfile(state: .conflict) }
-            if args == server.baseArgs { return AIProfile(state: .unmanaged) }
+            let current = command == server.command
+            if current && args == server.baseArgs { return AIProfile(state: .unmanaged) }
             guard args == server.args else { return AIProfile(state: .conflict) }
-            state = .registered
-            servers.removeValue(forKey: "recall")
+            if current {
+                state = .registered
+                servers.removeValue(forKey: "recall")
+            } else {
+                state = .available
+                moved = true
+                servers["recall"] = ["command": server.command, "args": server.args]
+            }
         } else {
             state = .available
             servers["recall"] = ["command": server.command, "args": server.args]
         }
         root["mcpServers"] = servers
-        return AIProfile(state: state) {
+        return AIProfile(state: state, moved: moved) {
             try JSONSerialization.data(
                 withJSONObject: root,
                 options: [.prettyPrinted, .sortedKeys]
