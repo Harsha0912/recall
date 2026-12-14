@@ -4,7 +4,7 @@ When a window's text keeps changing, for example a chat that is streaming an ans
 
 ## What we chose
 
-`CapturePipeline` takes a `shortestUpdateGap`. The live app sets it to 30 seconds. A capture that would only update the last saved moment, less than 30 seconds after that moment was last written, is held in memory and returns `.held`. It is not redacted or written. A later capture in the same window that comes 30 or more seconds after the last write updates the moment with the newest text. When a capture starts a new moment instead, the held capture is written first, so the end of a streamed answer is still saved. `forgetLastSaved` drops the held capture, the same as other unsaved screen text.
+`CapturePipeline` takes a `shortestUpdateGap`. The live app sets it to 30 seconds. A capture that only adds lines to the last saved moment, and to any capture already held, less than 30 seconds after that moment was last written, is held in memory and returns `.held`. It is not redacted or written. Because a held capture is only ever replaced by one that keeps all of its lines, nothing it showed is lost, and a secret's label stays next to its value for the redactor. Any other capture writes the held capture first, then saves as before, so the end of a streamed answer is still saved. `forgetLastSaved` drops the held capture, the same as other unsaved screen text.
 
 The default is 0, which keeps the old behavior for the command line tool and tests.
 
@@ -20,4 +20,4 @@ Secure-delete is what makes deleted or replaced text unrecoverable from the data
 ## Where to look
 
 - `Sources/RecallKit/CapturePipeline.swift`
-- `Tests/RecallKitTests/MomentMergeTests.swift`: `growthIsHeldUntilTheUpdateGapPasses`, `heldGrowthIsSavedBeforeAnotherWindowStartsAMoment` and `forgettingTheLastSavedDropsHeldGrowth`
+- `Tests/RecallKitTests/MomentMergeTests.swift`: `growthIsHeldUntilTheUpdateGapPasses`, `heldGrowthIsSavedBeforeAnotherWindowStartsAMoment`, `forgettingTheLastSavedDropsHeldGrowth`, `aHeldLineIsKeptWhenTheNextCaptureDropsIt` and `aSecretInAHeldCaptureStaysMaskedAfterItsLabelScrollsOff`
