@@ -10,6 +10,7 @@ private let callLevel: Float = 0.2
 private let playerLevel: Float = 0.5
 
 struct SystemAudioRig {
+    let testFolder: URL
     let clock: TestClock
     let survey: FakeSurvey
     let source: FakeSystemAudioSource
@@ -55,6 +56,7 @@ struct SystemAudioRig {
         self.source = source
         handler = CollectingHandler()
         let context = try makeTestContext()
+        testFolder = context.dataDirectory
         var inputs: [AudioStream: any AudioInput] = [.system: input]
         var streams: Set<AudioStream> = [.system]
         if withMic {
