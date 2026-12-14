@@ -126,7 +126,8 @@ public final class TranscriptStore: @unchecked Sendable {
         since: Date? = nil,
         until: Date? = nil,
         speaker: String? = nil,
-        phrase: Bool
+        phrase: Bool,
+        stream: AudioStream? = nil
     ) throws -> [TranscriptHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         return try database.locked {
@@ -141,6 +142,7 @@ public final class TranscriptStore: @unchecked Sendable {
                   AND (?4 IS NULL OR t.started_at >= ?4)
                   AND (?5 IS NULL OR t.started_at < ?5)
                   AND (?6 IS NULL OR t.speaker = ?6 COLLATE NOCASE)
+                  AND (?8 IS NULL OR t.stream = ?8)
                 ORDER BY bm25(transcripts_fts), t.started_at DESC
                 LIMIT ?7
                 """
@@ -152,6 +154,7 @@ public final class TranscriptStore: @unchecked Sendable {
             try statement.bind(until, at: 5)
             try statement.bind(speaker, at: 6)
             try statement.bind(limit, at: 7)
+            try statement.bind(stream?.rawValue, at: 8)
 
             var hits: [TranscriptHit] = []
             while try statement.step() {

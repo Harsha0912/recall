@@ -273,3 +273,269 @@ struct GrokConnectorRoundTripTests {
         try #require(alternate.status == .off)
     }
 }
+
+extension GrokConnectorRoundTripTests {
+    @Test func serviceRestartRequiresIndependentApprovalAndFreshSearch() async throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        defer {
+            do { try FileManager.default.removeItem(at: root) } catch {
+                Issue.record("Fixture cleanup failed")
+            }
+        }
+        let store = try RecallDatabase(
+            databaseURL: root.appendingPathComponent("test.db"),
+            keyStore: InMemoryKeyStore()
+        ).moments
+        let scope = GrokConnectorSetup.Scope(
+            account: UUID(),
+            bundle: "fixture.notebook",
+            since: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        let policy = RoundTripPolicy()
+        let instant = ContinuousClock.now
+        func service() -> ScreenTrial {
+            let host = LocalScreenConnector(
+                account: scope.account,
+                store: store,
+                now: { instant },
+                exclusions: { await policy.read() }
+            )
+            return ScreenTrial(
+                setup: GrokConnectorSetup(authority: host.authority),
+                host: host,
+                scope: scope,
+                store: store
+            )
+        }
+        let original = service()
+        let retired = original.host
+        await retired.setOnline(true)
+        original.setup.setOnline(true)
+        let old = try await original.connect(
+            challenge: #require(UUID(uuidString: "ABCDEFAA-AAAA-4BBB-8CCC-DDDDDDDDDDD1")),
+            second: 1
+        )
+        try original.insert("Marigold agenda", second: 2)
+        let expected = GrokConnectorSetup.Hit(
+            kind: "screen",
+            startedAt: scope.since.addingTimeInterval(2),
+            snippet: "Marigold agenda"
+        )
+        let before = try await old.search("Marigold", id: 4)
+        let originalFound = before == [expected]
+        try #require(originalFound)
+        await policy.intercept { await retired.setOnline(false) }
+        let interrupted = try await old.search("Marigold", id: 5)
+        try #require(interrupted == nil)
+        try #require(original.setup.status == .unverified)
+        try #require(try await old.search("Marigold", id: 6) == nil)
+        await retired.setOnline(true)
+        try #require(await retired.enable(old.review) == nil)
+        try #require(try await old.search("Marigold", id: 7) == nil)
+        await retired.setOnline(false)
+
+        let next = service()
+        await next.host.setOnline(true)
+        next.setup.setOnline(true)
+        try #require(next.setup.status == .off)
+        try #require(await next.host.enable(old.review) == nil)
+        let fresh = try await next.connect(
+            challenge: #require(UUID(uuidString: "ABCDEFAA-AAAA-4BBB-8CCC-DDDDDDDDDDD2")),
+            second: 3
+        )
+        let stale = ScreenTrial.Session(
+            review: old.review,
+            grant: old.grant,
+            endpoint: next.host.endpoint(account: scope.account, grant: old.grant)
+        )
+        try #require(try await stale.search("Marigold", id: 4) == nil)
+        next.setup.revoked(await retired.revoke(fresh.review))
+        next.setup.revoked(await next.host.revoke(old.review))
+        try #require(next.setup.status == .connected)
+        let after = try await fresh.search("Marigold", id: 4)
+        let recovered = after == [expected]
+        try #require(recovered)
+        let pending = try #require(next.setup.disconnect())
+        try #require(try await fresh.search("Marigold", id: 5) == nil)
+        next.setup.revoked(await next.host.revoke(pending))
+        try #require(next.setup.status == .off)
+        try #require(await next.host.enable(pending) == nil)
+    }
+}
+
+private actor SyntheticSpeechReview {
+    final class Approval: Sendable {
+        fileprivate init() {}
+    }
+
+    let account: UUID
+    let record: TranscriptRecord
+    let store: TranscriptStore
+    private var active: Approval?
+
+    init(account: UUID, record: TranscriptRecord, store: TranscriptStore) {
+        self.account = account
+        self.record = record
+        self.store = store
+    }
+
+    func approve(account: UUID, shown: TranscriptRecord) -> Approval? {
+        guard account == self.account, shown.id != nil, shown == record else { return nil }
+        let approval = Approval()
+        active = approval
+        return approval
+    }
+
+    func revoke() { active = nil }
+
+    func search(
+        _ query: String,
+        account: UUID,
+        approval: Approval?,
+        allowed: @Sendable () async throws -> Bool?
+    ) async throws -> String? {
+        guard let approval, approval === active, account == self.account else { return nil }
+        let matches = try store.search(
+            query,
+            limit: 3,
+            since: record.startedAt,
+            until: record.endedAt
+        )
+        guard matches.contains(where: { $0.record == record }),
+            try await allowed() == true, active === approval,
+            try store.segments(
+                startedFrom: record.startedAt,
+                to: record.endedAt,
+                limit: 3
+            ).contains(record)
+        else { return nil }
+        let line = MCPTools.outgoing(record.text)
+        guard line.utf8.count <= 160, line.localizedCaseInsensitiveContains(query) else {
+            return nil
+        }
+        return line
+    }
+}
+
+extension GrokConnectorRoundTripTests {
+    @Test func screenAndSpeechRequireSeparateReviews() async throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        defer {
+            do { try FileManager.default.removeItem(at: root) } catch {
+                Issue.record("Fixture cleanup failed")
+            }
+        }
+        let db = try RecallDatabase(
+            databaseURL: root.appendingPathComponent("test.db"),
+            keyStore: InMemoryKeyStore()
+        )
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let scope = GrokConnectorSetup.Scope(
+            account: UUID(),
+            bundle: "fixture.notebook",
+            since: start
+        )
+        let policy = RoundTripPolicy()
+        let host = LocalScreenConnector(
+            account: scope.account,
+            store: db.moments,
+            exclusions: { await policy.read() }
+        )
+        let setup = GrokConnectorSetup(authority: host.authority)
+        let trial = ScreenTrial(setup: setup, host: host, scope: scope, store: db.moments)
+        await host.setOnline(true)
+        setup.setOnline(true)
+        let session = try await trial.connect(
+            challenge: #require(UUID(uuidString: "ABCDEFAA-AAAA-4BBB-8CCC-DDDDDDDDDDD3")),
+            second: 1
+        )
+        try trial.insert("Marigold agenda", second: 2)
+        try trial.insert("Marigold private", second: 3, title: "Restricted fixture")
+        let at = start.addingTimeInterval(2)
+        let end = at.addingTimeInterval(1)
+        let selected = try db.transcripts.insert(
+            TranscriptRecord(
+                stream: .system,
+                startedAt: at,
+                endedAt: end,
+                text: "Marigold spoken 4242.4242.4242.4242"
+            )
+        )
+        let excluded = try db.transcripts.insert(
+            TranscriptRecord(stream: .mic, startedAt: at, endedAt: end, text: "Marigold private")
+        )
+        let speech = SyntheticSpeechReview(
+            account: scope.account,
+            record: selected,
+            store: db.transcripts
+        )
+        let query = "Marigold"
+        let account = scope.account
+        let wrong = UUID()
+        let visible = try await session.search(query, id: 4)
+        let screenOnly =
+            visible == [.init(kind: "screen", startedAt: at, snippet: "Marigold agenda")]
+        try #require(screenOnly)
+        try #require(
+            try await speech.search(query, account: account, approval: nil) { true } == nil
+        )
+        try #require(await speech.approve(account: wrong, shown: selected) == nil)
+        try #require(await speech.approve(account: account, shown: excluded) == nil)
+        let first = try #require(await speech.approve(account: account, shown: selected))
+        try #require(
+            try await speech.search(query, account: wrong, approval: first) { true } == nil
+        )
+        try #require(
+            try await speech.search(query, account: account, approval: first) { nil } == nil
+        )
+        try #require(
+            try await speech.search(query, account: account, approval: first) { false } == nil
+        )
+        let interrupted = try await speech.search(query, account: account, approval: first) {
+            await speech.revoke()
+            return true
+        }
+        try #require(interrupted == nil)
+        let fresh = try #require(await speech.approve(account: account, shown: selected))
+        try #require(
+            try await speech.search(query, account: account, approval: first) { true } == nil
+        )
+        try #require(try db.moments.delete(from: at, to: end) == 1)
+        try #require(try await session.search(query, id: 5) == [])
+        let privateOnly = try await speech.search("private", account: account, approval: fresh) {
+            true
+        }
+        try #require(privateOnly == nil)
+        let spoken = try await speech.search(query, account: account, approval: fresh) { true }
+        let masked = spoken == "Marigold spoken [REDACTED:card]"
+        try #require(masked)
+        let deleted = try await speech.search(query, account: account, approval: fresh) {
+            let removed = try db.transcripts.delete(from: at, to: end)
+            try #require(removed == 2)
+            return true
+        }
+        try #require(deleted == nil)
+        try #require(try db.transcripts.search(query).isEmpty)
+        let gone = try await speech.search(query, account: account, approval: fresh) { true }
+        try #require(gone == nil)
+        try trial.insert("Marigold restored screen", second: 4)
+        let retained = try await session.search(query, id: 6)
+        let independent = retained?.map { $0.snippet } == ["Marigold restored screen"]
+        try #require(independent)
+        await speech.revoke()
+        setup.revoked(await host.revoke(session.review))
+        try #require(setup.status == .off)
+    }
+}
