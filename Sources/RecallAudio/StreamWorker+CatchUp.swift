@@ -23,6 +23,7 @@ extension StreamWorker {
             do {
                 samples = try storedAudio.samples(of: segment)
             } catch {
+                try saver.requireSource(segment)
                 skippedSegments.insert(id)
                 record(failure: error.localizedDescription)
                 return true
@@ -32,7 +33,7 @@ extension StreamWorker {
                     samples,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt,
-                    audioSegmentID: id
+                    audioSegment: segment
                 )
             } catch TranscriptionError.noTextForSound where wasDeferred {
                 skippedSegments.insert(id)
@@ -41,13 +42,15 @@ extension StreamWorker {
                 try saver.save(
                     [],
                     stream: stream,
-                    audioSegmentID: id,
+                    audioSegment: segment,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt
                 )
                 return true
             }
             counts.caughtUp += 1
+            return true
+        } catch is TranscriptSaver.SourceChanged {
             return true
         } catch {
             record(failure: error.localizedDescription)

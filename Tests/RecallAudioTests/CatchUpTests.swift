@@ -81,7 +81,7 @@ private func echoEngine() -> ScriptedEngine {
         stream: .system,
         startedAt: start,
         samples: loudSecond,
-        audioSegmentID: segment.id
+        audioSegment: segment
     )
     try await pipeline.handle(chunk)
     await pipeline.waitUntilIdle()
@@ -108,7 +108,7 @@ private func echoEngine() -> ScriptedEngine {
             stream: .system,
             startedAt: at,
             samples: loudSecond,
-            audioSegmentID: segment.id
+            audioSegment: segment
         )
         try await pipeline.handle(chunk)
         while index == 0, await engine.waitingCount == 0 {
@@ -225,7 +225,7 @@ private func echoEngine() -> ScriptedEngine {
             stream: .system,
             startedAt: at,
             samples: loudSecond,
-            audioSegmentID: segment.id
+            audioSegment: segment
         )
         try await pipeline.handle(chunk)
         while index == 0, await engine.waitingCount == 0 {
@@ -240,6 +240,126 @@ private func echoEngine() -> ScriptedEngine {
     #expect(await engine.calls == 3)
     #expect(try database.transcripts.count() == 0)
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == segments.map(\.id))
+}
+
+@Test(arguments: [false, true], [false, true])
+func aLateTranscriptCannotClaimAReplacementClip(live: Bool, hearsWords: Bool) async throws {
+    let database = try makeTestDatabase()
+    let original = try insertAudioSegment(database, startedAt: start)
+    let engine = GatedEngine(hearsWords: hearsWords)
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: live ? nil : FakeStoredAudio()
+    )
+    if live {
+        try await pipeline.handle(
+            AudioChunk(
+                stream: original.stream,
+                startedAt: start,
+                samples: loudSecond,
+                audioSegment: original
+            )
+        )
+    } else {
+        await pipeline.catchUp()
+    }
+    try #require(await eventually { await engine.waitingCount == 1 })
+    _ = try database.deleteRecords(from: start, to: original.endedAt)
+    let replacement = try insertAudioSegment(database, startedAt: start)
+    await engine.openGate()
+    await pipeline.waitUntilIdle()
+
+    try #require(original.id == replacement.id && original.file != replacement.file)
+    let rows = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(try database.transcripts.search("chunk 1").isEmpty)
+    #expect(await pipeline.counts().failed == 0)
+    #expect(await pipeline.skippedSegments().isEmpty)
+    if live {
+        #expect(rows.isEmpty)
+        #expect(try database.transcripts.pendingAudioSegments() == [replacement])
+    } else {
+        #expect(await engine.calls == 2)
+        #expect(rows.map(\.text) == [hearsWords ? "chunk 2" : ""])
+        #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+    }
+}
+
+@Test(
+    arguments: [false, true],
+    [
+        ("my password is", "hunter2 then coffee", "[REDACTED:password] then coffee"),
+        ("password:", "correct horse battery", "[REDACTED:password]"),
+        ("the pin is", "4812", "[REDACTED:pin]"),
+        ("my card number is", "7812", "[REDACTED:card]"),
+        ("the project is", "cedar", "cedar"),
+    ]
+)
+func aLateResultPreservesMaskingWithoutSavingItsWords(
+    cueInDeletedClip: Bool,
+    example: (String, String, String)
+) async throws {
+    let database = try makeTestDatabase()
+    let deleted = try insertAudioSegment(database, startedAt: start)
+    let engine = ScriptedEngine { samples in
+        let text: String
+        if samples[0] == 0.5 {
+            text = example.1
+        } else {
+            let late = samples[0] == 0.25
+            if late { _ = try database.deleteRecords(from: start, to: deleted.endedAt) }
+            text = late == cueInDeletedClip ? example.0 : "one moment"
+        }
+        return [TranscriptSegment(start: 0, end: 1, text: text)]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: nil
+    )
+    for (index, sample) in [Float(0.125), 0.25, 0.5].enumerated() {
+        try await pipeline.handle(
+            AudioChunk(
+                stream: .system,
+                startedAt: start + Double(index - 1),
+                samples: Array(repeating: sample, count: 16_000),
+                audioSegment: index == 1 ? deleted : nil
+            )
+        )
+    }
+    await pipeline.waitUntilIdle()
+    let rows = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(rows.count == 2)
+    #expect(rows.last?.text == example.2)
+}
+
+@Test func aFailedReadOfDeletedAudioDoesNotSkipTheReplacement() async throws {
+    struct Reader: StoredAudioReader {
+        let database: RecallDatabase
+        let removed: AudioSegment
+
+        func samples(of segment: AudioSegment) throws -> [Float] {
+            guard segment == removed else { return loudSecond }
+            _ = try database.deleteRecords(from: start, to: segment.endedAt)
+            _ = try insertAudioSegment(database, startedAt: start)
+            throw CocoaError(.fileNoSuchFile)
+        }
+    }
+    let database = try makeTestDatabase()
+    let original = try insertAudioSegment(database, startedAt: start)
+    let pipeline = TranscriptionPipeline(
+        engine: echoEngine(),
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: Reader(database: database, removed: original)
+    )
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+    #expect(await pipeline.skippedSegments().isEmpty)
+    #expect(await pipeline.counts().caughtUp == 1)
+    #expect(try database.transcripts.search("words").count == 1)
 }
 
 @Test func twoSavesOfTheSameClipKeepOnlyTheFirst() throws {
@@ -258,7 +378,7 @@ private func echoEngine() -> ScriptedEngine {
         try saver.save(
             [record],
             stream: .system,
-            audioSegmentID: id,
+            audioSegment: segment,
             startedAt: segment.startedAt,
             endedAt: segment.endedAt
         )
@@ -289,7 +409,7 @@ private func echoEngine() -> ScriptedEngine {
         try saver.save(
             records,
             stream: .system,
-            audioSegmentID: id,
+            audioSegment: segment,
             startedAt: segment.startedAt,
             endedAt: segment.endedAt
         )
@@ -330,7 +450,7 @@ private func echoEngine() -> ScriptedEngine {
                 try savers[which].save(
                     [record],
                     stream: .system,
-                    audioSegmentID: segment.id,
+                    audioSegment: segment,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt
                 )

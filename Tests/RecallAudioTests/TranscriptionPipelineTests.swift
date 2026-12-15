@@ -10,13 +10,13 @@ private func chunk(
     _ samples: [Float] = loudSecond,
     stream: AudioStream = .system,
     at seconds: TimeInterval = 0,
-    segment: Int64? = nil
+    segment: AudioSegment? = nil
 ) -> AudioChunk {
     AudioChunk(
         stream: stream,
         startedAt: start.addingTimeInterval(seconds),
         samples: samples,
-        audioSegmentID: segment
+        audioSegment: segment
     )
 }
 
@@ -70,7 +70,7 @@ func aPaddedWordDoesNotExtendTheTranscriptIntoAGap(overrun: Double) async throws
         storedAudio: FakeStoredAudio()
     )
 
-    try await pipeline.handle(chunk(segment: segment.id))
+    try await pipeline.handle(chunk(segment: segment))
     await pipeline.waitUntilIdle()
     let saved = try database.transcripts.segments(from: start, to: start + 2)
     #expect(saved.map(\.text) == ["atlas"])
@@ -98,7 +98,7 @@ func aLateWordStaysWithItsRecording(onset: Double, catchUp: Bool) async throws {
     if catchUp {
         await pipeline.catchUp()
     } else {
-        try await pipeline.handle(chunk(segment: segment.id))
+        try await pipeline.handle(chunk(segment: segment))
     }
     await pipeline.waitUntilIdle()
     let saved = try database.transcripts.segments(from: start, to: start + 1)
@@ -226,7 +226,7 @@ func lateWordsPreserveMaskingAndText(example: (String, String, String, String, S
         storedAudio: nil
     )
 
-    try await pipeline.handle(chunk(silentSecond, segment: segment.id))
+    try await pipeline.handle(chunk(silentSecond, segment: segment))
     await pipeline.waitUntilIdle()
 
     #expect(try database.transcripts.pendingAudioSegments().isEmpty)
@@ -244,7 +244,7 @@ func lateWordsPreserveMaskingAndText(example: (String, String, String, String, S
         storedAudio: FakeStoredAudio()
     )
 
-    try await pipeline.handle(chunk(loudSecond, segment: segment.id))
+    try await pipeline.handle(chunk(loudSecond, segment: segment))
     await pipeline.waitUntilIdle()
 
     let counts = await pipeline.counts()
@@ -283,7 +283,7 @@ func lateWordsPreserveMaskingAndText(example: (String, String, String, String, S
         storedAudio: nil
     )
 
-    try await pipeline.handle(chunk(segment: segment.id))
+    try await pipeline.handle(chunk(segment: segment))
     await pipeline.waitUntilIdle()
 
     #expect(await pipeline.counts().failed == 1)
@@ -369,7 +369,7 @@ func twoLateWordsSurviveStorageAndKeepMasking(catchUp: Bool) async throws {
     if catchUp {
         await pipeline.catchUp()
     } else {
-        try await pipeline.handle(chunk(segment: segment.id))
+        try await pipeline.handle(chunk(segment: segment))
     }
     await pipeline.waitUntilIdle()
     let rows = try database.transcripts.segments(from: start, to: start + 1)
