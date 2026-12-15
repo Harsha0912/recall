@@ -11,6 +11,7 @@ PROTOCOL = "2025-11-25"
 TOOLS = {
     "get_current_context", "search", "get_timeline", "get_transcript",
     "get_digest", "get_web_searches", "get_recent_activity", "get_recent_errors",
+    "get_open_threads",
 }
 
 
