@@ -138,3 +138,71 @@ func readResampled(_ url: URL) throws -> [Float] {
     #expect(configuration.sampleRate == 16_000)
     #expect(configuration.channelCount == 1)
 }
+
+@Test(arguments: ["wav", "caf"], [16_000, 16_384, 111_617])
+func audioFileReaderPreservesPCMEndMarker(ext: String, frames: Int) throws {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("\(UUID().uuidString).\(ext)")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try autoreleasepool {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let buffer = try #require(
+            AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))
+        )
+        buffer.frameLength = buffer.frameCapacity
+        let samples = try #require(buffer.floatChannelData?[0])
+        samples.update(repeating: 0, count: frames)
+        samples[0] = -0.5
+        samples[frames - 1] = 0.75
+        try file.write(from: buffer)
+    }
+    let decoded = try AudioFileReader.samples(from: url)
+    #expect(decoded.count == frames)
+    #expect(decoded.first == -0.5)
+    #expect(decoded.last == 0.75)
+}
+
+@Test func audioFileReaderResamplesStereoThroughTheEnd() throws {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("\(UUID().uuidString).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try autoreleasepool {
+        let tone = TestAudio.tone(seconds: 1, frequency: 440, rate: 48_000)
+        let buffer = try stereoBuffer(tone, rate: 48_000)
+        let channels = try #require(buffer.floatChannelData)
+        channels[0][47_999] = 0.5
+        channels[1][47_999] = -0.75
+        var settings = buffer.format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        try file.write(from: buffer)
+    }
+    let file = try AVAudioFile(forReading: url)
+    let buffer = try #require(
+        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000)
+    )
+    try file.read(into: buffer, frameCount: 512)
+    try #require(buffer.frameLength == 512)
+    try AudioFileReader.readRemainingFrames(file, into: buffer)
+    try #require(buffer.frameLength == 48_000)
+    let channels = try #require(buffer.floatChannelData)
+    #expect(channels[0][47_999] == 0.5)
+    #expect(channels[1][47_999] == -0.75)
+
+    let decoded = try AudioFileReader.samples(from: url)
+    #expect(abs(decoded.count - 16_000) <= 1)
+    #expect(decoded.suffix(100).contains { abs($0) > 0.1 })
+}
+
+@Test func audioFileReaderKeepsTheFinalAACTone() throws {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("\(UUID().uuidString).m4a")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let samples = TestAudio.silence(seconds: 0.75) + TestAudio.tone(seconds: 0.25)
+    try AACFileWriter.write(samples, to: url)
+    let decoded = try AudioFileReader.samples(from: url)
+    #expect(decoded.count == samples.count)
+    #expect(decoded.prefix(8_000).allSatisfy { abs($0) < 0.05 })
+    #expect(decoded.suffix(512).contains { abs($0) > 0.1 })
+}
