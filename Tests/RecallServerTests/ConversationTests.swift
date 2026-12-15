@@ -64,7 +64,10 @@ private func transcript(_ tools: MCPTools, _ args: [String: JSONValue]) async th
     }
     let tools = MCPTools(queries: test.queries, dataFolder: test.folder.path)
     func read(_ count: Int, until: Double) async throws -> Read {
-        try await transcript(tools, ["conversations": .integer(count), "until": .string(at(until))])
+        try await transcript(
+            tools,
+            ["conversations": .integer(count), "until": .string(at(until))]
+        )
     }
 
     let last = try await read(1, until: 2_000)
