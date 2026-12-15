@@ -109,7 +109,7 @@ public struct StorageUsage: Equatable, Sendable {
         return lines
     }
 
-    func daysLeft(budget: Int64) -> Int? {
+    public func daysLeft(budget: Int64) -> Int? {
         guard let perDay, perDay.total > 0, sizes.total < budget else { return nil }
         return max(1, Int((Double(budget - sizes.total) / Double(perDay.total)).rounded(.down)))
     }

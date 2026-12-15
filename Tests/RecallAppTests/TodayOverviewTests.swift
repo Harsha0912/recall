@@ -117,9 +117,9 @@ func durationReadsPlainly(seconds: TimeInterval, text: String) {
     #expect(buttons.first?.title == "Open Recall…")
 }
 
-@Test func homeStartsWithTodayThenSearch() {
-    #expect(HomePage.allCases == [.today, .search])
-    #expect(HomePage.allCases.map(\.title) == ["Today", "Search"])
+@Test func homeListsTodaySearchAndStorage() {
+    #expect(HomePage.allCases == [.today, .search, .storage])
+    #expect(HomePage.allCases.map(\.title) == ["Today", "Search", "Storage"])
 }
 
 private func notice(
