@@ -178,12 +178,13 @@ private struct ArchiveFixture {
 private struct ArchivingRetentionFixture {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-archiving-retention-\(UUID().uuidString)")
+    let keys = InMemoryKeyStore()
     let database: RecallDatabase
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let file: String
 
     init() throws {
-        database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        database = try RecallDatabase.open(in: folder, keyStore: keys)
         let files = try EncryptedFileStore(
             dataDirectory: folder,
             key: DatabaseKey.random(),
@@ -332,7 +333,7 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     #expect(!deletion.hasFailures)
     #expect(deletion.summary.contains("Copies shared outside Recall are unaffected."))
     #expect(!deletion.summary.contains(fixture.file))
-    #expect(DriveForgetList.pending(in: fixture.folder) == [fixture.file])
+    #expect(try fixture.database.pendingDriveRemovals().keys.sorted() == [fixture.file])
     let listed = #"{"id":"a","name":"\#(fixture.file)","size":"1","md5Checksum":"0"}"#
     let drive = ScriptedDrive([(200, nil, #"{"files":[\#(listed)]}"#), (204, nil, "")])
 
@@ -341,7 +342,7 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
 
     #expect(report.forgotten == [fixture.file])
     #expect(drive.calls == ["GET", "DELETE"])
-    #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+    #expect(try fixture.database.pendingDriveRemovals().isEmpty)
 }
 
 @Test func deletionOnlyReportsDriveWorkThatWasQueued() throws {
@@ -390,37 +391,40 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
 
     let report = try deleter.delete(from: .distantPast, to: .distantFuture)
     #expect(report.hasFailures)
-    #expect(report.fileErrors.contains { $0.contains("saved this request for retry") })
+    #expect(report.fileErrors.contains { $0.contains("Repair the removal list to retry") })
     #expect(!report.fileErrors.joined().contains(fixture.file))
     #expect(!fixture.fileExists)
     #expect(try Data(contentsOf: queue) == broken)
-    let recovery = folder.appendingPathComponent(DriveForgetList.recoveryFileName)
-    let data = try Data(contentsOf: recovery)
-    #expect(data.range(of: Data(fixture.file.utf8)) == nil)
+    let requests = try fixture.database.pendingDriveRemovals()
+    #expect(requests.keys.sorted() == [fixture.file])
     let offline = ScriptedDrive([])
-    await #expect(throws: CocoaError.self) { try await fixture.archiver(offline).forgetPending() }
+    await #expect(throws: CocoaError.self) {
+        try await fixture.archiver(offline).forgetPending(database: fixture.database)
+    }
     #expect(offline.calls.isEmpty)
 
     try Data().write(to: queue, options: .atomic)
-    #expect(try !DriveForgetList.turnOffIfEmpty(in: folder))
+    #expect(try !DriveForgetList.turnOffIfEmpty(in: folder, database: fixture.database))
     let retried = try deleter.delete(from: .distantPast, to: .distantFuture)
     #expect(retried.summary.contains("A previous removal on Google Drive is pending."))
     let partial = ScriptedDrive([(200, nil, #"{"files":[],"incompleteSearch":true}"#)])
     await #expect(throws: DriveError.incompleteListing) {
-        try await fixture.archiver(partial).forgetPending()
+        try await fixture.archiver(partial).forgetPending(database: fixture.database)
     }
     let invalid = ScriptedDrive([(200, nil, listing(row("", fixture.file)))])
-    let invalidReport = try await fixture.archiver(invalid).forgetPending()
+    let invalidReport = try await fixture.archiver(invalid).forgetPending(
+        database: fixture.database
+    )
     #expect(invalid.calls == ["GET"])
     #expect(invalidReport.errors.count == 1)
-    #expect(try Data(contentsOf: recovery) == data)
+    #expect(try fixture.database.pendingDriveRemovals() == requests)
 
     let page = listing(row("other", "neighbor.enc"), row("a", fixture.file))
     let failed = ScriptedDrive([(200, nil, page), (500, nil, "")])
-    let first = try await fixture.archiver(failed).forgetPending()
+    let first = try await fixture.archiver(failed).forgetPending(database: fixture.database)
     #expect(failed.lastPathComponents == ["files", "a"])
     #expect(first.errors.count == 1)
-    #expect(try !DriveForgetList.turnOffIfEmpty(in: folder))
+    #expect(try !DriveForgetList.turnOffIfEmpty(in: folder, database: fixture.database))
 
     let retry = ScriptedDrive([(200, nil, page), (204, nil, "")])
     let second = try await fixture.archiver(retry)
@@ -428,8 +432,8 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     #expect(retry.lastPathComponents == ["files", "a"])
     #expect(second.forgotten == [fixture.file])
     #expect(second.errors.isEmpty)
-    #expect(!FileManager.default.fileExists(atPath: recovery.path))
-    #expect(try DriveForgetList.turnOffIfEmpty(in: folder))
+    #expect(try fixture.database.pendingDriveRemovals().isEmpty)
+    #expect(try DriveForgetList.turnOffIfEmpty(in: folder, database: fixture.database))
 }
 
 @Test func rolledBackLocalDeletionNeverCreatesADriveRecoveryRecord() throws {
@@ -874,4 +878,86 @@ func forgettingABlankDriveIDWaitsForAValidCopy(id: String) async throws {
     #expect(second.calls == ["GET", "DELETE"])
     #expect(retry.errors.isEmpty)
     #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+}
+
+private func verifyDriveRetryAfterLocalCommit(_ fixture: ArchivingRetentionFixture) async throws {
+    let reopened = try RecallDatabase.open(in: fixture.folder, keyStore: fixture.keys)
+    let deleter = RecentDeleter(database: reopened, mediaFolder: fixture.media)
+    #expect(try !DriveForgetList.turnOffIfEmpty(in: fixture.folder, database: reopened))
+    let retry = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(retry.records.videoSegments.isEmpty)
+    let page = listing(row("other", "neighbor.enc"), row("target", fixture.file))
+    let drive = ScriptedDrive([(200, nil, page), (204, nil, "")])
+    let result = try await fixture.archiver(drive).backUp(
+        reopened,
+        finishedBefore: fixture.now
+    )
+    #expect(drive.lastPathComponents == ["files", "target"])
+    #expect(result.forgotten == [fixture.file])
+    #expect(result.errors.isEmpty)
+}
+
+@Test func driveRemovalSurvivesBothQueuesBeingUnavailable() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let queues = [DriveForgetList.fileName, DriveForgetList.recoveryFileName].map {
+        folder.appendingPathComponent($0)
+    }
+    for queue in queues {
+        try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: false)
+    }
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    let report = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(report.hasFailures)
+    #expect(report.records.videoSegments.map(\.file) == [fixture.file])
+    #expect(!fixture.fileExists)
+    #expect(throws: (any Error).self) { try DriveForgetList.turnOffIfEmpty(in: folder) }
+    #expect(GoogleDriveSwitch.isOn(in: folder))
+    for queue in queues { try FileManager.default.removeItem(at: queue) }
+    try await verifyDriveRetryAfterLocalCommit(fixture)
+}
+
+@Test func driveRemovalSurvivesSimulatedInterruptionAfterLocalCommit() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try GoogleDriveSwitch.set(true, in: fixture.folder)
+    let records = try fixture.database.deleteRecords(
+        from: .distantPast,
+        to: .distantFuture,
+        discardPendingIn: fixture.media,
+        queueDriveRemoval: true
+    )
+    try #require(records.videoSegments.map(\.file) == [fixture.file])
+    try fixture.media.delete(fixture.file)
+    try await verifyDriveRetryAfterLocalCommit(fixture)
+}
+
+@Test func driveRemovalRequiresSuccessfulCommitEvenAfterAllDeletesRun() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    try fixture.database.database.execute(
+        """
+        CREATE TEMP TABLE commit_parent (id INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE commit_child (
+            id INTEGER REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED
+        );
+        CREATE TEMP TRIGGER reject_commit AFTER DELETE ON video_segments
+        BEGIN INSERT INTO commit_child VALUES (1); END;
+        """
+    )
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    #expect(throws: StorageError.self) {
+        try deleter.delete(from: .distantPast, to: .distantFuture)
+    }
+    let rows = try fixture.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(rows.map(\.file) == [fixture.file])
+    #expect(fixture.fileExists)
+    #expect(try DriveForgetList.snapshot(in: folder, database: fixture.database).isEmpty)
+    let drive = ScriptedDrive([])
+    _ = try await fixture.archiver(drive).forgetPending(database: fixture.database)
+    #expect(drive.calls.isEmpty)
 }
