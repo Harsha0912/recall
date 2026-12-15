@@ -164,16 +164,20 @@ private func echoEngine() -> ScriptedEngine {
 
 @Test func anUnreadableSavedFileIsSkippedNotRetriedForever() async throws {
     struct BrokenAudio: StoredAudioReader {
-        struct Missing: Error {}
-        func samples(of segment: AudioSegment) throws -> [Float] { throw Missing() }
+        let missing: String
+
+        func samples(of segment: AudioSegment) throws -> [Float] {
+            guard segment.file != missing else { throw CocoaError(.fileNoSuchFile) }
+            return loudSecond
+        }
     }
     let database = try makeTestDatabase()
-    _ = try insertAudioSegment(database, startedAt: start)
+    let original = try insertAudioSegment(database, startedAt: start)
     let pipeline = TranscriptionPipeline(
         engine: echoEngine(),
         makeDiarizer: { _ in nil },
         database: database,
-        storedAudio: BrokenAudio()
+        storedAudio: BrokenAudio(missing: original.file)
     )
 
     await pipeline.catchUp()
@@ -181,6 +185,14 @@ private func echoEngine() -> ScriptedEngine {
 
     #expect(await pipeline.counts().failed == 1)
     #expect(try database.transcripts.pendingAudioSegments().count == 1)
+
+    _ = try database.deleteRecords(from: start, to: original.endedAt)
+    let replacement = try insertAudioSegment(database, startedAt: start)
+    try #require(replacement.id == original.id && replacement.file != original.file)
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+    #expect(await pipeline.counts().caughtUp == 1)
+    #expect(try database.transcripts.pendingAudioSegments().isEmpty)
 }
 
 @Test func catchUpMarksSoundWithoutWordsDoneSoItIsNotTriedOnEveryLaunch() async throws {

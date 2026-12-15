@@ -43,11 +43,11 @@ public protocol AudioChunkHandler: Sendable {
 
     func discardBuffered() async
 
-    func discardWaiting() async -> [Int64]
+    func discardWaiting() async -> Set<AudioSegment.Identity>
 }
 
 extension AudioChunkHandler {
     public func finishStretches() async {}
     public func discardBuffered() async {}
-    public func discardWaiting() async -> [Int64] { [] }
+    public func discardWaiting() async -> Set<AudioSegment.Identity> { [] }
 }

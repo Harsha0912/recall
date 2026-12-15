@@ -19,9 +19,9 @@ actor StreamWorker {
     private var isRunning = false
     var stretch: SpeechStretch?
     var needsCatchUp = true
-    var skippedSegments: Set<Int64> = []
-    var deferredSegments: Set<Int64> = []
-    var segmentInProgress: Int64?
+    var skippedSegments: Set<AudioSegment.Identity> = []
+    var deferredSegments: Set<AudioSegment.Identity> = []
+    var segmentInProgress: AudioSegment.Identity?
     let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "transcription")
     var counts = TranscriptionCounts()
 
@@ -48,9 +48,9 @@ actor StreamWorker {
 
     func submit(_ chunk: AudioChunk) async {
         while queue.count >= capacity {
-            if let id = chunk.audioSegmentID {
+            if let identity = chunk.audioSegment?.identity {
                 counts.deferred += 1
-                deferredSegments.insert(id)
+                deferredSegments.insert(identity)
                 needsCatchUp = true
                 return
             }
@@ -60,15 +60,15 @@ actor StreamWorker {
         startIfIdle()
     }
 
-    func dropWaiting() -> [Int64] {
-        var dropped = Set(queue.compactMap(\.audioSegmentID)).union(deferredSegments)
+    func dropWaiting() -> Set<AudioSegment.Identity> {
+        var dropped = Set(queue.compactMap(\.audioSegment?.identity)).union(deferredSegments)
         if let segmentInProgress {
             dropped.remove(segmentInProgress)
         }
         deferredSegments = []
         skippedSegments.formUnion(dropped)
         dropQueue()
-        return dropped.sorted()
+        return dropped
     }
 
     func dropQueue() {
@@ -96,7 +96,7 @@ actor StreamWorker {
                 if !roomWaiters.isEmpty {
                     roomWaiters.removeFirst().resume()
                 }
-                segmentInProgress = chunk.audioSegmentID
+                segmentInProgress = chunk.audioSegment?.identity
                 await process(chunk)
                 segmentInProgress = nil
             } else if needsCatchUp, storedAudio != nil {
@@ -138,8 +138,8 @@ actor StreamWorker {
         } catch is TranscriptSaver.SourceChanged {
             needsCatchUp = true
         } catch TranscriptionError.noTextForSound {
-            if let id = chunk.audioSegmentID {
-                skippedSegments.insert(id)
+            if let identity = chunk.audioSegment?.identity {
+                skippedSegments.insert(identity)
             }
         } catch {
             needsCatchUp = needsCatchUp || chunk.audioSegmentID != nil
