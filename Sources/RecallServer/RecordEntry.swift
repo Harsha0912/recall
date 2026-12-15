@@ -75,6 +75,7 @@ public struct RecordPage: Codable, Equatable, Sendable {
     public var entries: [RecordEntry]
     public var hasMore: Bool
     public var nextSince: Date?
+    public var note: String?
 
     init(sorted all: [RecordEntry], limit: Int) {
         let count = RecordEntry.pageCount(of: all, limit: limit)
