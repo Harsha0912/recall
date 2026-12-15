@@ -71,7 +71,7 @@ private func seedBuildLog(_ database: RecallDatabase, now: Date) throws {
     #expect(unset == before)
     #expect(off == unset)
     #expect(!unset.contains(heading))
-    #expect(!unset.contains("left-pad"))
+    #expect(!unset.contains("Unchanged log line"))
 }
 
 @Test func screenTextOnAddsChangedLinesRightAfterTheNowLine() throws {
@@ -148,11 +148,17 @@ private func seedBuildLog(_ database: RecallDatabase, now: Date) throws {
             lastSeen: Date(timeIntervalSince1970: Double(index * 60 + 30))
         )
     }
+    let onScreen = Dictionary(
+        uniqueKeysWithValues: visits.map { visit in
+            (DayRecap.WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url), 30.0)
+        }
+    )
     let screen = (1...5).map { "Screen line with enough words to count, number \($0)" }
 
     let note = RecallQueries.currentContext(
         minutes: 30,
         visits: visits,
+        onScreen: onScreen,
         searches: [],
         nowLine: "Now: Safari: Garden",
         screen: screen,
@@ -160,6 +166,7 @@ private func seedBuildLog(_ database: RecallDatabase, now: Date) throws {
     )
 
     #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(note.contains("more entries left out"))
     #expect(note.contains(heading + "\n- " + screen[0]))
     #expect(note.contains("- " + screen[4]))
 }
