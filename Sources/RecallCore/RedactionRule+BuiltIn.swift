@@ -9,7 +9,6 @@ extension RedactionRule {
         urlCredentials,
         urlPasswordParameter,
         urlTokenParameter,
-        urlRandomParameter,
         jsonWebToken,
         openAIOrAnthropicKey,
         gitHubToken,
@@ -33,6 +32,7 @@ extension RedactionRule {
         passwordFlag,
         passwordElement,
         cardNumber,
+        urlRandomParameter,
     ]
 
     static func wrapped(_ keyCharacters: String) -> String {

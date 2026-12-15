@@ -50,3 +50,13 @@ func urlParametersThatAreNotRandomStay(url: String) {
     let once = redactor.redactURL(googleSignIn)
     #expect(redactor.redactURL(once) == once)
 }
+
+@Test func randomParameterMaskDoesNotExposeTheNextLineOfAWrappedKey() {
+    let head = "s" + "k-proj4Tg7Wq2Lm9Xc5Rb8Nv"
+    let tail = "Hq4Lw8Zr2Tn6Vb"
+    let input = "https://app.example/cb?state=\(head)\n\(tail)\nDone"
+    let expected = "https://app.example/cb?state=[REDACTED:api-key]\nDone"
+
+    #expect(redactor.redact(input) == expected)
+    #expect(redactor.redactURL(input) == expected)
+}
