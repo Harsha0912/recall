@@ -10,13 +10,37 @@ export async function showTranscript(area, result, isCurrent) {
     area.replaceChildren(message("Nothing was transcribed within a minute of this time."));
     return;
   }
-  const hitTime = new Date(result.startedAt).getTime();
-  const isHit = (entry) =>
-    result.kind === "audio" && new Date(entry.startedAt).getTime() === hitTime;
+  const hit = transcriptHit(context.transcript, result);
   area.replaceChildren(el("ol", { class: "transcript" }, entries.map((entry) =>
-    el("li", { class: isHit(entry) ? "hit" : null, "aria-current": isHit(entry) ? "true" : null }, [
+    el("li", { class: entry === hit ? "hit" : null, "aria-current": entry === hit ? "true" : null }, [
       el("time", { datetime: entry.startedAt, text: formatTime(new Date(entry.startedAt)) }),
       el("span", { class: "speaker", text: entry.speaker ?? "Unknown speaker" }),
       el("span", { class: "said", text: entry.text }),
     ]))));
+}
+
+function transcriptHit(page, result) {
+  if (result.kind !== "audio" || !result.stream ||
+      !result.startedAt || !result.endedAt || !result.snippet) return;
+  if (page.hasMore && !(Date.parse(page.nextSince) > Date.parse(result.startedAt))) return;
+  const matches = page.entries.filter(entry =>
+    entry.kind === "audio" && entry.startedAt === result.startedAt &&
+    entry.endedAt === result.endedAt && entry.stream === result.stream &&
+    entry.speaker === result.speaker);
+  if (matches.length !== 1) return;
+  if (matchesExcerpt(matches[0].text, result.snippet)) return matches[0];
+}
+
+function matchesExcerpt(text, snippet) {
+  const speech = text.normalize().trim();
+  const excerpt = snippet.normalize().replaceAll("**", "").trim();
+  const fragment = excerpt.replace(/^…|…$/g, "").trim();
+  if (!fragment) return false;
+  if (speech === excerpt) return true;
+  const left = excerpt.startsWith("…");
+  const right = excerpt.endsWith("…");
+  if (left && right) return speech.includes(fragment);
+  if (left) return speech.endsWith(fragment);
+  if (right) return snippet.includes("**") ? speech.startsWith(fragment) : speech.includes(fragment);
+  return !snippet.includes("**") && speech.endsWith("\n" + fragment);
 }

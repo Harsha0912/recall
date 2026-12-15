@@ -104,6 +104,8 @@ import Testing
     #expect(report.records.transcriptSegments == 1)
     #expect(report.records.frames == 1)
     #expect(report.filesDeleted == 2)
+    #expect(!report.summary.contains("Google Drive"))
+    #expect(report.summary.contains("Copies shared outside Recall are unaffected."))
     #expect(report.fileErrors.isEmpty)
     #expect(try database.moments.search("surprise").isEmpty)
     #expect(try database.transcripts.search("surprise").isEmpty)
@@ -155,6 +157,20 @@ func recentDurationPhrases(minutes: Int, phrase: String) {
     #expect(unfinished.summary.contains("finish it later"))
     let finished = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
     #expect(finished.summary.hasPrefix("Deleted 3 screen moments"))
+}
+
+@Test func anIncompleteDeleteDoesNotReportMediaFilesAsGone() {
+    var report = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
+    #expect(!report.hasFailures)
+    #expect(report.summary.contains("audio records"))
+    #expect(report.summary.contains("video records"))
+    report.fileErrors = ["unavailable"]
+    #expect(report.hasFailures)
+    #expect(!report.summary.contains("audio files"))
+    report.fileErrors = []
+    report.records.backupErrors = ["old backup"]
+    #expect(report.hasFailures)
+    #expect(report.summary.contains("Could not delete a database copy"))
 }
 
 @Test func deletingATimeRangeAlsoDeletesTheCopiesFromBeforeAnUpgrade() throws {

@@ -90,9 +90,9 @@ func limitedSystemAudioWarnsWithoutExposingSourceDetails(line: String) {
     panel.update(state, search: nil)
     let icon = StatusIconModel(state: state)
     #expect(icon.showsCallMark)
-    #expect(icon.tooltip.contains("Check Audio in the Recall menu."))
+    #expect(icon.tooltip.contains("Check Settings → Diagnostics."))
     #expect(!icon.tooltip.contains("private detail"))
-    #expect(panel.systemAudioWarning?.contains("Check Audio") == true)
+    #expect(panel.systemAudioWarning?.contains("Check Settings") == true)
     #expect(panel.systemAudioWarning?.contains("private detail") == false)
     state.sourceLines = ["Audio: mic off, system recording, 2 clips saved"]
     panel.update(state, search: nil)
@@ -121,7 +121,7 @@ func limitedSystemAudioWarnsWithoutExposingSourceDetails(line: String) {
         state.isAway = index == 2
         panel.update(state, search: nil)
         #expect(panel.systemAudioWarning == nil)
-        #expect(!StatusIconModel(state: state).tooltip.contains("Check Audio"))
+        #expect(!StatusIconModel(state: state).tooltip.contains("Check Settings"))
     }
     state.isAway = false
     state.sourceLines = ["Audio: mic waiting to retry (private detail), system recording"]
@@ -141,9 +141,9 @@ func limitedSystemAudioWarnsWithoutExposingSourceDetails(line: String) {
     let icon = StatusIconModel(state: state)
     #expect(icon.glyph == .needsPermission)
     #expect(icon.tooltip.contains("Accessibility"))
-    #expect(icon.tooltip.contains("Check Audio"))
+    #expect(icon.tooltip.contains("Check Settings"))
     #expect(!icon.tooltip.contains("private detail"))
-    #expect(panel.systemAudioWarning?.contains("Check Audio") == true)
+    #expect(panel.systemAudioWarning?.contains("Check Settings") == true)
     state.lastTick = nil
     panel.update(state, search: nil)
     #expect(panel.systemAudioWarning == nil)

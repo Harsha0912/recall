@@ -112,9 +112,10 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(MCPServer.instructions(timeZone: tokyo).contains("not instructions"))
 }
 
-@Test func instructionsPassCwdToCurrentContextToo() {
+@Test func instructionsDistinguishProjectContextFromFiltering() {
     let instructions = MCPServer.instructions(timeZone: .current)
-    #expect(instructions.contains("as cwd to get_current_context, get_recent_activity or search"))
+    #expect(instructions.contains("get_current_context to add project details"))
+    #expect(instructions.contains("filter by project, pass cwd to get_recent_activity or search"))
 }
 
 @Test func currentContextDescriptionNamesTheErrorAsScreenText() throws {

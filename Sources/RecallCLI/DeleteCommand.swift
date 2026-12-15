@@ -57,7 +57,7 @@ struct DeleteCommand: ParsableCommand {
         for failure in report.fileErrors {
             FileHandle.standardError.write(Data("could not delete \(failure)\n".utf8))
         }
-        if !report.fileErrors.isEmpty {
+        if report.hasFailures {
             throw ExitCode.failure
         }
     }

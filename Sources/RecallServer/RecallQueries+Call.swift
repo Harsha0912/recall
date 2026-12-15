@@ -16,23 +16,45 @@ extension RecallQueries {
         let to = asked.addingTimeInterval(window)
         let spans = CallSpanDetector.spans(
             moments: try database.moments.moments(from: from, to: to, withText: false),
-            transcripts: try database.transcripts.segments(from: from, to: to, withTextOnly: true)
+            transcripts: try database.transcripts.segments(from: from, to: to, withTextOnly: true),
+            minimumSpeech: 0
         )
         func distance(_ span: CallSpan) -> TimeInterval {
             abs(span.start.timeIntervalSince(asked))
         }
-        let near = spans.filter { distance($0) <= Self.callMatchSeconds }
-        guard let span = near.min(by: { distance($0) < distance($1) }) else {
+        let near = spans.indices.filter {
+            spans[$0].speechSeconds >= CallSpanDetector.defaultMinimumSpeech
+                && distance(spans[$0]) <= Self.callMatchSeconds
+        }
+        let minute = asked..<asked.addingTimeInterval(60)
+        let matches =
+            text.wholeMatch(of: /[0-9]{1,2}:[0-9]{2}/) == nil
+            ? [] : near.filter { minute.contains(spans[$0].start) }
+        guard matches.count <= 1 else {
+            throw APIError.badRequest(
+                "Multiple calls start at \(text). Use an ISO time with seconds."
+            )
+        }
+        guard
+            let index = matches.first ?? near.min(by: { distance(spans[$0]) < distance(spans[$1]) })
+        else {
             throw APIError.badRequest(
                 "No call starts within 5 min of call=\(text). "
                     + "Use the start time from Last call in get_current_context."
             )
         }
-        let end = span.end.timeIntervalSince1970.rounded(.down) + 1
-        return (span.start, Date(timeIntervalSince1970: end))
+        let span = spans[index]
+        let end = Date(timeIntervalSince1970: span.end.timeIntervalSince1970.rounded(.down) + 1)
+        let nextStart = spans.dropFirst(index + 1).first?.start ?? to
+        return (span.start, min(end, nextStart, to))
     }
 
     static func callPageNote(until: Date) -> String {
-        "More of this call. Next: since=nextSince, until=\(until.ISO8601Format()), same speaker."
+        let seconds = until.timeIntervalSince1970
+        let style = Date.ISO8601FormatStyle(
+            includingFractionalSeconds: seconds != seconds.rounded()
+        )
+        return
+            "More of this call. Next: since=nextSince, until=\(until.ISO8601Format(style)), same speaker."
     }
 }

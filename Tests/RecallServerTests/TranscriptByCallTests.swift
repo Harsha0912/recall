@@ -121,3 +121,87 @@ private func callTools() async throws -> (TestServer, MCPTools) {
 
     #expect(call.error?.hasPrefix("No call starts within 5 min of call=") == true)
 }
+
+private func insertCalls(
+    _ test: TestServer,
+    zoomStart: Double,
+    meetStart: Double,
+    meetSpeech: Double = 35
+) throws {
+    try test.database.moments.insert(zoom(zoomStart, to: meetStart))
+    try test.database.moments.insert(
+        Moment(
+            timestamp: Date(timeIntervalSince1970: meetStart),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Google Meet",
+            url: "https://meet.google.com/abc-defg-hij",
+            text: "",
+            source: .accessibility,
+            updatedAt: Date(timeIntervalSince1970: meetStart + 315)
+        )
+    )
+    for line in [
+        speech(zoomStart, zoomStart + 20, "Zoom opening"),
+        speech(zoomStart + 20, zoomStart + 35, "Zoom closing"),
+        speech(meetStart, meetStart + meetSpeech, "Meet only"),
+    ] {
+        try test.database.transcripts.insert(line)
+    }
+}
+
+@Test func getTranscriptPrefersTheDisplayedMinuteOverACloserStart() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let minute = try #require(QueryParameters.date(from: "2026-01-15 14:05:00"))
+    let start = minute.timeIntervalSince1970
+    try insertCalls(test, zoomStart: start - 10, meetStart: start + 45)
+    let now = minute.addingTimeInterval(420)
+    let note = try test.queries.currentContext(QueryParameters([:], now: now))
+    try #require(note.contains("Last call: Google Meet, 14:05 to 14:11"))
+    let page = try test.queries.transcript(QueryParameters(["call": "14:05"], now: now))
+    #expect(page.entries.map(\.text) == ["Meet only"])
+}
+
+@Test func getTranscriptNeedsAnExactTimeForTwoStartsInOneMinute() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let minute = try #require(QueryParameters.date(from: "2026-01-15 14:05:00"))
+    let start = minute.timeIntervalSince1970
+    try insertCalls(test, zoomStart: start, meetStart: start + 45)
+    #expect(
+        throws: APIError.badRequest("Multiple calls start at 14:05. Use an ISO time with seconds.")
+    ) {
+        try test.queries.transcript(
+            QueryParameters(["call": "14:05"], now: minute.addingTimeInterval(420))
+        )
+    }
+    let page = try test.queries.transcript(QueryParameters(["call": at(start)]))
+    #expect(page.entries.map(\.text) == ["Zoom opening", "Zoom closing"])
+}
+
+@Test func getTranscriptStopsBeforeTheNextCallOnEveryPage() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try insertCalls(test, zoomStart: 10_000, meetStart: 10_055.5)
+    let tools = MCPTools(queries: test.queries, dataFolder: test.folder.path)
+    let first = try await read(tools, ["call": .string(at(10_000)), "limit": .integer(1)])
+    let page = try #require(first.page)
+    let next = try #require(page.nextSince)
+    let until = "1970-01-01T02:47:35.500Z"
+    #expect(page.note?.contains("until=\(until)") == true)
+    let second = try await read(
+        tools,
+        ["since": .string(next.ISO8601Format()), "until": .string(until)]
+    )
+    #expect(second.page?.entries.map(\.text) == ["Zoom closing"])
+    #expect(second.page?.hasMore == false)
+}
+
+@Test func getTranscriptUsesBriefSpeechAsABoundaryButNotACall() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try insertCalls(test, zoomStart: 10_000, meetStart: 10_055, meetSpeech: 5)
+    let page = try test.queries.transcript(QueryParameters(["call": at(10_055)]))
+    #expect(page.entries.map(\.text) == ["Zoom opening", "Zoom closing"])
+}

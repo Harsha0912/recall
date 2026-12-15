@@ -9,7 +9,10 @@ extension MomentStore {
 
     package func rowID(for id: UUID) throws -> Int64? {
         try database.locked {
-            let statement = try database.prepare("SELECT rowid FROM moments WHERE id = ?")
+            let shown = try shownSQL("")
+            let statement = try database.prepare(
+                "SELECT rowid FROM moments WHERE id = ? AND \(shown)"
+            )
             try statement.bind(id.uuidString, at: 1)
             return try statement.step() ? statement.int64(at: 0) : nil
         }

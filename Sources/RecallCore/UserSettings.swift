@@ -18,6 +18,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var alwaysBrowserBundleIDs: [String]
     public var neverBrowserBundleIDs: [String]
     public var claudeHiddenBundleIDs: [String] = []
+    public var aiHiddenIntervals: [AppHideInterval] = []
     public var claudeHiddenHosts: [String] = []
 
     public var hotKeys: HotKeySettings?
@@ -82,6 +83,11 @@ public struct UserSettings: Equatable, Codable, Sendable {
             try container.decodeIfPresent([String].self, forKey: .neverBrowserBundleIDs) ?? []
         claudeHiddenBundleIDs =
             try container.decodeIfPresent([String].self, forKey: .claudeHiddenBundleIDs) ?? []
+        aiHiddenIntervals =
+            try container.decodeIfPresent([AppHideInterval].self, forKey: .aiHiddenIntervals) ?? []
+        guard aiHiddenIntervals.allSatisfy({ !$0.bundleID.isEmpty && $0.start < $0.end }) else {
+            throw UserSettingsError.wrongType
+        }
         claudeHiddenHosts =
             try container.decodeIfPresent([String].self, forKey: .claudeHiddenHosts) ?? []
         hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
@@ -97,7 +103,11 @@ public struct UserSettings: Equatable, Codable, Sendable {
         guard let fields = object as? [String: Any] else {
             throw UserSettingsError.notAnObject
         }
-        try checkKeys(fields, allowed: CodingKeys.allCases.map(\.rawValue), prefix: "")
+        try checkKeys(
+            fields,
+            allowed: CodingKeys.allCases.map(\.rawValue) + ["claudeScreenText"],
+            prefix: ""
+        )
         if let visual = fields[CodingKeys.visualRecord.rawValue] as? [String: Any] {
             let allowed = VisualRecordSettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(visual, allowed: allowed, prefix: "visualRecord.")
@@ -145,7 +155,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
         result.exclusions.hosts.append(contentsOf: excludedHosts)
         result.claudeHidden = ShareFilter(
             bundleIDs: claudeHiddenBundleIDs,
-            hosts: claudeHiddenHosts
+            hosts: claudeHiddenHosts,
+            intervals: aiHiddenIntervals
         )
         if let recordPrivateWindows {
             result.exclusions.recordsPrivateWindows = recordPrivateWindows
@@ -241,6 +252,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case alwaysBrowserBundleIDs
         case neverBrowserBundleIDs
         case claudeHiddenBundleIDs
+        case aiHiddenIntervals
         case claudeHiddenHosts
     }
 }
