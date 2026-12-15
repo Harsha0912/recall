@@ -6,6 +6,7 @@ public struct DeletedRecords: Equatable, Sendable {
     public var frames: Int
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
+    public var pendingFilesDeleted = 0
     public var purged: Bool
     public var backups: [String] = []
     public var backupErrors: [String] = []
@@ -30,9 +31,20 @@ public struct DeletedRecords: Equatable, Sendable {
 extension RecallDatabase {
     var directory: URL { purgeMarker.deletingLastPathComponent() }
 
-    public func deleteRecords(from start: Date, to end: Date) throws -> DeletedRecords {
+    public func deleteRecords(
+        from start: Date,
+        to end: Date,
+        discardPendingIn folder: MediaFolder? = nil
+    ) throws -> DeletedRecords {
         var deleted = try inTransaction {
             var deleted = DeletedRecords()
+            if let folder {
+                deleted.pendingFilesDeleted = try PendingMediaRows.discard(
+                    in: folder,
+                    writtenSince: start,
+                    preserving: mediaFilePaths
+                )
+            }
             let framesBefore = try video.frameCount()
             _ = try video.deleteFrames(from: start, to: end)
             deleted.videoSegments = try video.deleteSegments(from: start, to: end)

@@ -4,17 +4,16 @@
 
 ## What we chose
 
-`RecentDeleter.delete` now runs `PendingMediaRows.discard` first and deletes the rows after it. By the time the rows are deleted, no `.row` file in range is left for recovery to find. The report still counts the discarded files in `filesDeleted`.
+Recent deletion takes the database write lock before discarding pending media. A recovery that committed but stopped before removing its sidecar can leave a saved recording with a `.row` file. The discard removes that sidecar but keeps the saved file. Only after the row deletion commits does the caller remove saved files in range.
 
-This closes the window where recovery starts after the discard. A recovery that read a `.row` file before the discard and then waits for the lock is handled by the check that recovery does again inside its transaction (pull request #535, `2026-12-14-recover-a-pending-media-row-in-one-transaction.md`).
+Recovery that read a sidecar before waiting for the lock checks it again inside its transaction (#535). It skips a recording if deletion removed the sidecar.
 
 ## What it costs
 
-If the delete stops after the discard, for example because the database stays busy or the app crashes, the pending media in range is gone but the saved rows in range are still there. The user sees the delete fail and runs it again. We chose this over the old order because the user asked for the deletion: a delete that stops halfway now errs toward deleting, never brings back something already deleted, and never leaves a row for a deleted file.
-
-We did not move the discard inside the delete transaction. A delete that cannot get the write lock would then keep the pending media, and recovery would save it later.
+The write lock covers the media scan. If sidecars exist, deletion also checks the paths of saved recordings. A busy database that prevents taking the lock leaves all files intact and the caller reports failure. Retry the delete once the database is available. If the transaction fails after the discard, unsaved pending media can already be gone. Files for committed rows remain intact.
 
 ## Where to look
 
-- `Sources/RecallKit/RecentDeleter.swift`
-- `Tests/RecallKitTests/DeletePendingMediaFirstTests.swift`: `recoveryRunningMidDeleteBringsBackNoPendingVideo`
+- `Sources/RecallStorage/RecallDatabase+Delete.swift`
+- `Sources/RecallStorage/PendingMediaRows.swift`
+- `Tests/RecallKitTests/DeletePendingMediaFirstTests.swift`

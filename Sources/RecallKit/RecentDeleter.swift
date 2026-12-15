@@ -17,10 +17,13 @@ public struct RecentDeleter: Sendable {
 
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
-        let pendingFilesDeleted = PendingMediaRows.discard(in: mediaFolder, writtenSince: start)
-        let records = try database.deleteRecords(from: start, to: end)
+        let records = try database.deleteRecords(
+            from: start,
+            to: end,
+            discardPendingIn: mediaFolder
+        )
         var report = DeletionReport(records: records)
-        report.filesDeleted = pendingFilesDeleted
+        report.filesDeleted = records.pendingFilesDeleted
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
         for file in files {
             do {

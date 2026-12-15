@@ -7,11 +7,13 @@ import Testing
 
 enum DeleteStop: CaseIterable, Sendable {
     case never
-    case afterItsFirstStep
+    case beforeRecovery
+    case afterRecoveryCommit
+    case savedOutsideRange
 }
 
 @Test(arguments: DeleteStop.allCases)
-func recoveryRunningMidDeleteBringsBackNoPendingVideo(_ stop: DeleteStop) throws {
+func deletingPendingVideoCanRetryAfterALockedDatabase(_ stop: DeleteStop) throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-delete-pending-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -23,24 +25,29 @@ func recoveryRunningMidDeleteBringsBackNoPendingVideo(_ stop: DeleteStop) throws
         playbackFolder: folder.appendingPathComponent("playback")
     )
     let now = Date()
+    let recorded = stop == .savedOutsideRange ? now.addingTimeInterval(-600) : now
     let path = try files.write(
         Data(repeating: 4, count: 4_000),
         kind: .video,
-        startedAt: now,
+        startedAt: recorded,
         fileExtension: "mp4"
     )
     let url = folder.appendingPathComponent(path)
     let segment = VideoSegment(
         displayID: 1,
         file: path,
-        startedAt: now,
-        endedAt: now.addingTimeInterval(5),
+        startedAt: recorded,
+        endedAt: recorded.addingTimeInterval(5),
         bytes: try EncryptedFileStore.size(of: url),
         width: 320,
         height: 192
     )
-    let frames = [PendingFrame(capturedAt: now, offsetMilliseconds: 0)]
-    try PendingMediaRows.keep(.video(segment, frames: frames), in: files)
+    let frames = [PendingFrame(capturedAt: recorded, offsetMilliseconds: 0)]
+    let row = MediaRow.video(segment, frames: frames)
+    try PendingMediaRows.keep(row, in: files)
+    if stop == .afterRecoveryCommit || stop == .savedOutsideRange {
+        try database.insert(row)
+    }
     let mediaFolder = MediaFolder(dataDirectory: folder)
     let deleter = RecentDeleter(database: database, mediaFolder: mediaFolder)
     let blocker = try RecallDatabase(
@@ -49,28 +56,39 @@ func recoveryRunningMidDeleteBringsBackNoPendingVideo(_ stop: DeleteStop) throws
     )
     database.database.setBusyTimeout(milliseconds: 0)
 
-    switch stop {
-    case .never:
-        let report = try deleter.deleteLast(minutes: 5, now: now)
-        #expect(report.filesDeleted == 2)
-    case .afterItsFirstStep:
+    if stop == .beforeRecovery || stop == .afterRecoveryCommit {
         try blocker.database.execute("BEGIN IMMEDIATE")
-        #expect(throws: (any Error).self) {
+        do {
             try deleter.deleteLast(minutes: 5, now: now)
+            Issue.record("A locked database accepted the deletion")
+        } catch {
+            #expect(BusyRetry.isBusy(error))
         }
+        try blocker.database.execute("COMMIT")
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(PendingMediaRows.count(in: mediaFolder) == 1)
+        let expected = stop == .afterRecoveryCommit ? 1 : 0
+        let saved = try database.video.segments(from: .distantPast, to: .distantFuture)
+        #expect(saved.count == expected)
+        #expect(try database.video.frames(from: .distantPast, to: .distantFuture).count == expected)
     }
-    let blockerFinishes = BusyRetry(attempts: 2) {
-        try? blocker.database.execute("COMMIT")
-    }
-    let recovery = PendingMediaRows.recover(
-        into: database,
-        files: files,
-        busyRetry: blockerFinishes
-    )
+
+    let report = try deleter.deleteLast(minutes: 5, now: now)
+    #expect(report.filesDeleted == (stop == .savedOutsideRange ? 1 : 2))
+    #expect(report.fileErrors.isEmpty)
+    let recovery = PendingMediaRows.recover(into: database, files: files)
 
     #expect(recovery.recovered == 0)
-    #expect(try database.video.segments(from: .distantPast, to: .distantFuture).isEmpty)
-    #expect(try database.video.frames(from: .distantPast, to: .distantFuture).isEmpty)
-    #expect(!FileManager.default.fileExists(atPath: url.path))
+    let saved = try database.video.segments(from: .distantPast, to: .distantFuture)
+    let savedFrames = try database.video.frames(from: .distantPast, to: .distantFuture)
+    if stop == .savedOutsideRange {
+        #expect(saved.map(\.file) == [path])
+        #expect(savedFrames.count == 1)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    } else {
+        #expect(saved.isEmpty)
+        #expect(savedFrames.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
     #expect(PendingMediaRows.count(in: mediaFolder) == 0)
 }

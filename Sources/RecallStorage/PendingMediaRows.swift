@@ -80,18 +80,37 @@ public enum PendingMediaRows {
     }
 
     public static func discard(in folder: MediaFolder, writtenSince start: Date) -> Int {
+        discard(in: folder, writtenSince: start) { [] }
+    }
+
+    static func discard(
+        in folder: MediaFolder,
+        writtenSince start: Date,
+        preserving savedFiles: () throws -> Set<String>
+    ) rethrows -> Int {
         let paths = MediaSweep.files(under: folder.root)
+        let pending = Set(paths.filter(isSidecar))
+        guard !pending.isEmpty else { return 0 }
+        let saved = try savedFiles()
+        var grouped: [String: [String]] = [:]
+        for path in paths where !(path as NSString).lastPathComponent.hasPrefix(".") {
+            let relative = "\(MediaFolder.folderName)/\(path)"
+            let sidecar = String(
+                sidecarPath(for: relative).dropFirst(MediaFolder.folderName.count + 1)
+            )
+            if pending.contains(sidecar) {
+                grouped[sidecar, default: []].append(path)
+            }
+        }
         var removed = 0
-        for sidecar in paths where isSidecar(sidecar) {
-            let directory = (sidecar as NSString).deletingLastPathComponent
-            let prefix = directory.isEmpty ? "" : directory + "/"
-            let media = prefix + mediaName(forSidecar: sidecar)
-            let siblings = paths.filter { $0.hasPrefix(media) && !isSidecar($0) }
+        for (sidecar, siblings) in grouped {
             let urls = siblings.map { folder.root.appendingPathComponent($0) }
             guard urls.contains(where: { (modified($0) ?? .distantFuture) >= start }) else {
                 continue
             }
-            for url in urls + [folder.root.appendingPathComponent(sidecar)]
+            let unsaved = siblings.filter { !saved.contains("\(MediaFolder.folderName)/\($0)") }
+            let discardable = unsaved.map { folder.root.appendingPathComponent($0) }
+            for url in discardable + [folder.root.appendingPathComponent(sidecar)]
             where (try? FileManager.default.removeItem(at: url)) != nil {
                 removed += 1
             }
