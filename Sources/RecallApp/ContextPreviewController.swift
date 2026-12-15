@@ -39,7 +39,7 @@ final class ContextPreviewController: NSObject, NSWindowDelegate {
         window.contentView = NSHostingView(
             rootView: ContextPreviewView(
                 model: model,
-                copy: { [weak self] in self?.copy() },
+                copy: { [weak self] in self?.copyNote() },
                 cancel: { [weak self] in self?.dismiss(restore: true) }
             )
         )
@@ -65,13 +65,13 @@ final class ContextPreviewController: NSObject, NSWindowDelegate {
     private func handle(_ code: UInt16) -> Bool {
         switch code {
         case 53, 13: dismiss(restore: true)
-        case 36, 76: copy()
+        case 36, 76: copyNote()
         default: return false
         }
         return true
     }
 
-    private func copy() {
+    private func copyNote() {
         guard let model, let note = model.copy() else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(note, forType: .string)
