@@ -171,7 +171,8 @@ public final class CapturePipeline {
         carrying carried: [Redactor.Secret]
     ) -> Moment {
         let longestFirst = carried.sorted { $0.text.count > $1.text.count }
-        let premasked = Self.masking(longestFirst, in: snapshot.text)
+        let premasked =
+            carried.isEmpty ? snapshot.text : redactor.redact(snapshot.text, carrying: carried)
         let text = Self.masking(longestFirst, in: redactor.redactURL(premasked))
         return Moment(
             timestamp: snapshot.capturedAt,
