@@ -13,6 +13,7 @@ enum ControlAction: Equatable {
 enum MenuAction: Equatable {
     case control(ControlAction)
     case deleteLast(minutes: Int)
+    case openHome
     case openAIApps
     case browserAudioSettings
     case requestPermissions

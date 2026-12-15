@@ -9,6 +9,7 @@ enum MenuModel {
 
     static func entries(for state: MenuState, now: Date = .now) -> [MenuEntry] {
         var entries = header(state)
+        entries.append(button("Open Recall", .openHome))
         entries.append(
             .button(
                 MenuButton(

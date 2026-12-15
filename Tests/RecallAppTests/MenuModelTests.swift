@@ -330,3 +330,9 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     }
     #expect(setup == nil)
 }
+
+@Test func theMenuOpensTheRecallWindowFirst() {
+    let first = buttons(MenuModel.entries(for: MenuState())).first
+    #expect(first?.title == "Open Recall")
+    #expect(first?.action == .openHome)
+}

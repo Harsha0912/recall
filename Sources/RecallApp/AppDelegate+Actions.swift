@@ -11,6 +11,8 @@ extension AppDelegate {
             perform(change)
         case .deleteLast(let minutes):
             deleteLast(minutes: minutes)
+        case .openHome:
+            home.show()
         case .openAIApps:
             aiApps.show()
         case .browserAudioSettings:

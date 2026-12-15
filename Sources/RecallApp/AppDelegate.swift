@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
+    lazy var home = HomeWindow { [weak self] action in self?.handle(action) }
     let searchPanel = SearchPanelController()
     var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
@@ -50,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         -> Bool
     {
         if OnboardingWindow.shared(for: dataDirectory).bringForwardIfVisible() { return false }
+        if home.bringForwardIfOpen() { return false }
         openSearchPage()
         return false
     }
@@ -196,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if awayGate.isAway || state.isAway { statusItem.cancelMenu() }
         searchPanel.update(state, away: awayGate.isAway, search: panelSearch)
         statusItem.show(state)
+        home.update(state)
         statusWriter.write(state)
     }
 
