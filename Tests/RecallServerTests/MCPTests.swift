@@ -468,7 +468,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let capabilities = (initialize["result"] as? [String: Any])?["capabilities"] as? [String: Any]
     #expect(capabilities?["prompts"] != nil)
     let prompts = (list["result"] as? [String: Any])?["prompts"] as? [[String: Any]]
-    #expect(prompts?.map { $0["name"] as? String } == ["standup", "week"])
+    #expect(prompts?.map { $0["name"] as? String } == ["standup", "week", "now"])
     let result = try #require(reply["result"] as? [String: Any])
     let messages = try #require(result["messages"] as? [[String: Any]])
     let content = messages.first?["content"] as? [String: Any]

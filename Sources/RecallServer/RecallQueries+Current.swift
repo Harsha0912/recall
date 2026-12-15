@@ -19,8 +19,12 @@ extension RecallQueries {
     static let callLeadInHours = 3
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
+        try currentContext(parameters, minutes: Self.currentMinutes)
+    }
+
+    func currentContext(_ parameters: QueryParameters, minutes: Int) throws -> String {
         try parameters.requireOnly([])
-        let note = try currentContext(minutes: Self.currentMinutes, until: parameters.now)
+        let note = try currentContext(minutes: minutes, until: parameters.now)
         let status = try? AppStatusFile.read(in: dataDirectory)
         let warning = status.flatMap { status in
             let isStale = status.isStale(now: parameters.now)
