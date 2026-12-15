@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
     let searchPanel = SearchPanelController()
     var panelSearch: PanelSearch?
+    lazy var home = makeHome()
     lazy var lifecycleCoordinator = LifecycleCoordinator(
         gate: awayGate,
         control: controller.control,
@@ -50,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         -> Bool
     {
         if OnboardingWindow.shared(for: dataDirectory).bringForwardIfVisible() { return false }
-        openSearchPage()
+        home.show()
         return false
     }
 
