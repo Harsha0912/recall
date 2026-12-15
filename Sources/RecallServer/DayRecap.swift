@@ -91,7 +91,6 @@ enum DayRecap {
         return lines.joined(separator: "\n")
     }
 
-    /// Splits speech into stretches wherever nobody spoke for more than `talkGap`.
     static func conversations(_ speech: [TranscriptRecord]) -> [[TranscriptRecord]] {
         var talks: [[TranscriptRecord]] = []
         var lastEnd = Date.distantPast
