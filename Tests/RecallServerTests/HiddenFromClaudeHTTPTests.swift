@@ -129,3 +129,79 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
     #expect(status == 200)
     #expect(try frameIDs(json) == ids)
 }
+
+@Test func runningServerReloadsHiddenAppsForFramesAndSearch() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let ids = try seedFrames(test)
+    let token = try await pageToken(test)
+    let config = test.folder.appendingPathComponent(UserSettings.fileName)
+    let hidden = Data(#"{"claudeHiddenBundleIDs":["com.apple.Safari"]}"#.utf8)
+    try hidden.write(to: config, options: .atomic)
+    let (_, frames) = try await test.get("/v1/frames")
+    #expect(try frameIDs(frames) == [ids[1]])
+    let (_, search) = try await test.get("/v1/search?q=budget")
+    #expect(try screenSnippets(search).isEmpty)
+    let (_, personal) = try await test.send("/v1/frames", token: token)
+    #expect(try frameIDs(personal) == ids)
+    try FileManager.default.removeItem(at: config)
+    let (_, retained) = try await test.get("/v1/frames")
+    #expect(try frameIDs(retained) == [ids[1]])
+    try Data("{".utf8).write(to: config, options: .atomic)
+    let (status, _) = try await test.get("/v1/frames")
+    #expect(status == 500)
+    let (pauseStatus, _) = try await test.send(
+        "/v1/control",
+        method: "POST",
+        token: test.token,
+        body: Data(#"{"paused":true}"#.utf8)
+    )
+    #expect(pauseStatus == 200)
+    #expect(try test.queries.recordingControl.read().paused)
+    try Data("{}".utf8).write(to: config, options: .atomic)
+    let (_, restored) = try await test.get("/v1/frames")
+    #expect(try frameIDs(restored) == ids)
+}
+
+@Test func runningMCPReloadsHiddenAppsBetweenRequests() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let mcp = MCPServer(queries: test.queries)
+    let config = test.folder.appendingPathComponent(UserSettings.fileName)
+    let call =
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+        + #""params":{"name":"get_current_context","arguments":{}}}"#
+    for (settings, visible) in [
+        ("{}", true), (#"{"claudeHiddenBundleIDs":["com.apple.Safari"]}"#, false), ("{}", true),
+    ] {
+        try Data(settings.utf8).write(to: config, options: .atomic)
+        let reply = await mcp.handle(Data(call.utf8))
+        let text = String(decoding: try #require(reply), as: UTF8.self)
+        #expect(text.contains("Groceries"))
+        #expect(text.contains("Budget sheet") == visible)
+    }
+}
+
+@Test func repeatedContextCopiesKeepTheirLastFilterWhenSettingsDisappear() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let sharing = ClaudeSharing()
+    let config = test.folder.appendingPathComponent(UserSettings.fileName)
+    try Data(#"{"claudeHiddenBundleIDs":["com.apple.Safari"]}"#.utf8)
+        .write(to: config, options: .atomic)
+    for _ in 0..<2 {
+        let queries = RecallQueries(
+            database: test.database,
+            searcher: test.queries.searcher,
+            control: test.queries.recordingControl,
+            dataDirectory: test.folder
+        )
+        let filtered = try queries.refreshingClaudeFilter(using: sharing)
+        let note = try filtered.currentContext(QueryParameters([:]))
+        #expect(!note.contains("Budget sheet"))
+        #expect(note.contains("Groceries"))
+        if FileManager.default.fileExists(atPath: config.path) {
+            try FileManager.default.removeItem(at: config)
+        }
+    }
+}

@@ -25,10 +25,21 @@ struct Router: Sendable {
                 return HTTPResponse(status: 204)
             }
             let parameters = QueryParameters(request.query, now: now())
-            let queries = authorized == nil ? self.queries : claude
             if let page = try searchPage.respond(to: request, authorizedToken: authorized) {
                 return page
             }
+            switch (request.method, request.path) {
+            case ("POST", "/mcp"):
+                return await mcpResponse(request.body)
+            case ("GET", "/v1/recording"):
+                try parameters.requireOnly([])
+                return .json(queries.recordingControl.currentOrPaused())
+            case ("POST", "/v1/control"):
+                return .json(try queries.control(body: request.body))
+            default:
+                break
+            }
+            let queries = try authorized == nil ? self.queries : claude.refreshingClaudeFilter()
             switch (request.method, request.path) {
             case ("GET", "/v1/health"):
                 return .json(["status": "ok"])
@@ -56,13 +67,6 @@ struct Router: Sendable {
                 return try await queries.frameImage(parameters).response
             case ("GET", "/v1/context"):
                 return .json(try queries.context(parameters))
-            case ("GET", "/v1/recording"):
-                try parameters.requireOnly([])
-                return .json(queries.recordingControl.currentOrPaused())
-            case ("POST", "/v1/control"):
-                return .json(try queries.control(body: request.body))
-            case ("POST", "/mcp"):
-                return await mcpResponse(request.body)
             default:
                 return .error(Self.noRoute(request))
             }

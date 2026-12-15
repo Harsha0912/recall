@@ -28,6 +28,15 @@ public enum ConfigFile {
         }
     }
 
+    package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
+        guard let data = try read(url(in: directory)) else { return nil }
+        let settings = try UserSettings.decode(from: data)
+        return ShareFilter(
+            bundleIDs: settings.claudeHiddenBundleIDs,
+            hosts: settings.claudeHiddenHosts
+        )
+    }
+
     public static func setServerEnabled(_ enabled: Bool, dataDirectory: URL) throws {
         try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             _ = try load(dataDirectory: dataDirectory)
@@ -60,7 +69,7 @@ public enum ConfigFile {
 
         package init(dataDirectory: URL) throws {
             directory = dataDirectory
-            let data = try Self.read(ConfigFile.url(in: dataDirectory))
+            let data = try ConfigFile.read(ConfigFile.url(in: dataDirectory))
             original = data
             let settings = try data.map { try UserSettings.decode(from: $0) } ?? UserSettings()
             let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
@@ -83,24 +92,25 @@ public enum ConfigFile {
             }
             let file = ConfigFile.url(in: directory)
             try ProcessLock.withConfigurationLock(in: directory, timeout: 0) {
-                guard try Self.read(file) == original else { throw Failure.changed }
+                guard try ConfigFile.read(file) == original else { throw Failure.changed }
                 try updated.write(to: file, options: .atomic)
             }
         }
 
-        private static func read(_ file: URL) throws -> Data? {
-            let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard fd >= 0 else {
-                if errno == ENOENT { return nil }
-                throw Failure.unsafeFile
-            }
-            let handle = FileHandle(fileDescriptor: fd)
-            defer { try? handle.close() }
-            var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1
-            else { throw Failure.unsafeFile }
-            return try handle.readToEnd() ?? Data()
+    }
+
+    private static func read(_ file: URL) throws -> Data? {
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return nil }
+            throw BrowserAudio.Failure.unsafeFile
         }
+        let handle = FileHandle(fileDescriptor: fd)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1
+        else { throw BrowserAudio.Failure.unsafeFile }
+        return try handle.readToEnd() ?? Data()
     }
 }
 

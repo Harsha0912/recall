@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
+    let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
     let searchPanel = SearchPanelController()
     var panelSearch: PanelSearch?

@@ -3,6 +3,22 @@ import RecallCore
 import RecallKit
 import RecallScreen
 import RecallStorage
+import os
+
+package struct ClaudeSharing: Sendable {
+    private let lastFilter = OSAllocatedUnfairLock(initialState: Optional<ShareFilter>.none)
+
+    package init() {}
+
+    func current(in directory: URL) throws -> ShareFilter? {
+        try lastFilter.withLock { previous in
+            if let current = try ConfigFile.claudeFilter(in: directory) {
+                previous = current
+            }
+            return previous
+        }
+    }
+}
 
 public struct RecallQueries: Sendable {
     var database: RecallDatabase
@@ -10,6 +26,7 @@ public struct RecallQueries: Sendable {
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
+    private let sharing = ClaudeSharing()
     let frameCache = DecryptedSegmentCache()
 
     public init(
@@ -27,6 +44,20 @@ public struct RecallQueries: Sendable {
     }
 
     static let defaultSpan: TimeInterval = 3_600
+
+    package func refreshingClaudeFilter(using session: ClaudeSharing? = nil) throws -> RecallQueries
+    {
+        do {
+            let filter = try (session ?? sharing).current(in: dataDirectory)
+            return filter.map(hiding) ?? self
+        } catch {
+            throw APIError(
+                status: 500,
+                code: "config",
+                message: "Cannot read the sharing settings."
+            )
+        }
+    }
 
     func hiding(_ filter: ShareFilter) -> RecallQueries {
         var shared = self
