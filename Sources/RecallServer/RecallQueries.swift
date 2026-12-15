@@ -116,8 +116,8 @@ public struct RecallQueries: Sendable {
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
-        try parameters.requireOnly(["since", "until", "speaker", "limit"])
-        let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
+        try parameters.requireOnly(["since", "until", "speaker", "limit", "conversations"])
+        let range = try speechRange(parameters)
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
         var fetch = limit + 1
@@ -204,6 +204,18 @@ public struct RecallQueries: Sendable {
         }
     }
 
+    private func speechRange(_ parameters: QueryParameters) throws -> (since: Date, until: Date) {
+        guard let count = try parameters.wholeNumber("conversations") else {
+            return try parameters.timeRange(defaultSpan: Self.defaultSpan)
+        }
+        guard try parameters.string("since") == nil else {
+            throw APIError.badRequest("Use since or conversations, not both.")
+        }
+        let until = try parameters.time("until") ?? parameters.now
+        let since = try database.transcripts.speechGroupStart(count, before: until) ?? until
+        return (since, until)
+    }
+
     static let transcriptPageNote =
         "Page ended near 6 KB, before limit. Next: since=nextSince, same until and speaker."
 
@@ -227,11 +239,22 @@ public struct RecallQueries: Sendable {
             visit.lastSeen = min(visit.lastSeen, end.addingTimeInterval(-1))
             return visit
         }
+        let speech = try database.transcripts.segments(from: start, to: end, withTextOnly: true).map
+        {
+            var segment = $0
+            segment.startedAt = max(segment.startedAt, start)
+            segment.endedAt = max(
+                segment.startedAt,
+                min(segment.endedAt, end.addingTimeInterval(-1))
+            )
+            return segment
+        }
         let recap = DayRecap.markdown(
             day: date,
             visits: visits,
             moments: try database.moments.moments(from: start, to: end),
             away: try database.moments.awayStretches(from: start, to: end),
+            speech: speech,
             searches: try searches(from: start, to: end, limit: 15),
             timeZone: .current
         )

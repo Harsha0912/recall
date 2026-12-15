@@ -55,10 +55,11 @@ extension MomentStore {
             let statement = try database.prepare(
                 """
                 SELECT app_name, window_title, url,
-                       min(timestamp), max(coalesce(updated_at, timestamp)) AS last_seen
+                       max(min(timestamp), ?1), min(max(coalesce(updated_at, timestamp)), ?2)
                 FROM moments WHERE \(Self.overlapsSQL)
                 AND \(MentionFilter.sql(firstParameter: 4)) AND \(shown)
-                GROUP BY app_name, window_title, url ORDER BY last_seen DESC LIMIT ?3
+                GROUP BY app_name, window_title, url
+                ORDER BY max(coalesce(updated_at, timestamp)) DESC LIMIT ?3
                 """
             )
             try statement.bind(start, at: 1)

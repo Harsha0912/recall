@@ -32,7 +32,7 @@ struct PanelSearch: Sendable {
                 }
                 var answer = try await search.localSearch(request)
                 answer.items = Self.groupSpeech(answer.items)
-                if answer.note != nil {
+                if let note = answer.note, note != SearchService.weakMatchNote {
                     if answer.mode == .keyword {
                         answer.note = "Showing keyword matches. Meaning search is unavailable."
                     } else {

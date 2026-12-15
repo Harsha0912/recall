@@ -67,7 +67,7 @@ private func moments(for visits: [WindowVisit]) -> [Moment] {
         markdown == """
             # Recap for 2025-11-28
 
-            Built by rules from the apps, windows and searches Recall saw. No model wrote it.
+            Built by rules from apps, windows, speech and searches Recall saw. No model wrote it.
 
             ## Apps
 
@@ -213,4 +213,89 @@ func theBrowsersOwnNameIsCutFromTheTitle(title: String, expected: String) {
 ])
 func timeOnScreenIsRoundedToMinutes(seconds: Double, expected: String) {
     #expect(DayRecap.onScreen(seconds) == expected)
+}
+
+private func said(
+    _ hour: Int,
+    _ minute: Int,
+    by speaker: String? = nil,
+    _ text: String = "hello"
+) -> TranscriptRecord {
+    TranscriptRecord(
+        stream: .mic,
+        startedAt: at(hour, minute),
+        endedAt: at(hour, minute).addingTimeInterval(20),
+        speaker: speaker,
+        text: text
+    )
+}
+
+@Test func speechIsListedAsTimedStretchesWithoutWhatWasSaid() {
+    let speech = [
+        said(9, 0, by: "Speaker 1", "I'll send the draft tonight"),
+        said(9, 5, by: "Speaker 2"),
+        said(9, 14, by: "Speaker 1"),
+        said(14, 0),
+    ]
+    let markdown = DayRecap.markdown(
+        day: "2025-11-28",
+        visits: [],
+        moments: [],
+        speech: speech,
+        searches: [],
+        timeZone: utc
+    )
+
+    #expect(
+        markdown == """
+            # Recap for 2025-11-28
+
+            Built by rules from apps, windows, speech and searches Recall saw. No model wrote it.
+
+            ## Apps
+
+
+            ## Windows, most time on screen
+
+
+            ## Speech
+
+            - 09:00 to 09:05: 2 lines, 2 speaker labels
+            - 09:14 to 09:14: 1 line
+            - 14:00 to 14:00: 1 line
+
+            Use get_transcript with since and until to read speech by start time.
+            """
+    )
+    #expect(!markdown.contains("draft"))
+}
+
+@Test func onlyTheLongestStretchesAreKeptInTimeOrder() {
+    let speech = (0..<8).flatMap { stretch in
+        (0...stretch).map { said(stretch + 8, $0) }
+    }
+    let markdown = DayRecap.markdown(
+        day: "2025-11-28",
+        visits: [],
+        moments: [],
+        speech: speech,
+        searches: [],
+        timeZone: utc
+    )
+    let talks = markdown.split(separator: "\n").filter { $0.hasPrefix("- ") }
+
+    #expect(talks.count == DayRecap.talkLimit + 1)
+    #expect(talks.first?.hasPrefix("- 10:00 to") == true)
+    #expect(talks.last == "- and 2 more")
+}
+
+@Test func aGapOfExactlyFiveMinutesSplitsSpeechAfterTheLatestEnd() {
+    var first = said(9, 0)
+    first.endedAt = at(9, 2)
+    var next = said(9, 7)
+    let overlap = said(9, 1)
+    #expect(DayRecap.conversations([first, overlap, next]).map(\.count) == [2, 1])
+
+    next.startedAt = next.startedAt.addingTimeInterval(-0.1)
+    #expect(DayRecap.conversations([first, overlap, next]).map(\.count) == [3])
 }

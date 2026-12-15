@@ -15,7 +15,7 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
 
 private func header(_ minutes: Int) -> String {
     "Last \(minutes) minutes of windows and pages opened (newest, then longest on screen) "
-        + "and searches made (newest first), times in \(utc.identifier), no screen text:"
+        + "and searches made (newest first), no screen text:"
 }
 
 private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeInterval] {
@@ -220,7 +220,7 @@ private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeI
 
     #expect(
         note == """
-            Work sessions in the last 4 hours, newest first, times in \(utc.identifier):
+            Work sessions in the last 4 hours, newest first:
             09:00 to 09:45: topic 3
             08:00 to 08:45: topic 2
             07:00 to 07:45: topic 1
@@ -260,8 +260,7 @@ private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeI
 
     #expect(
         note == """
-            Work sessions on Fri Nov 28, the last day with activity, newest first, \
-            times in \(utc.identifier):
+            Work sessions on Fri Nov 28, the last day with activity, newest first:
             09:00 to 09:40: swift tests
             Researching in the last 3 days, top topics first:
             - swift actors: 2 searches, last Fri Nov 28
@@ -330,7 +329,8 @@ private func openQueries(in folder: URL) throws -> (RecallDatabase, RecallQuerie
     let note = try queries.currentContext(minutes: 30, until: now)
 
     let lines = note.split(separator: "\n").map(String.init)
-    #expect(lines.first?.contains("the last day with activity") == true)
+    #expect(lines.first == RecallQueries.openingLine(at: now, timeZone: .current))
+    #expect(lines.dropFirst().first?.contains("the last day with activity") == true)
     let researching = try #require(lines.firstIndex { $0.hasPrefix("Researching") })
     #expect(lines[researching + 1].hasPrefix("- swift actors: 2 searches"))
     #expect(lines[researching + 2].hasPrefix("- kayak paddle: 1 search"))
@@ -860,7 +860,7 @@ private func xcodeTime(_ seconds: [String: TimeInterval]) -> [DayRecap.WindowKey
     let note = try queries.currentContext(minutes: 30, until: now)
 
     let lines = note.split(separator: "\n").map(String.init)
-    #expect(lines.first == "Now: Terminal: Terminal window")
+    #expect(lines.dropFirst().first == "Now: Terminal: Terminal window")
     let windows = lines.filter { $0.hasSuffix(" min)") }
     #expect(windows.count == 3)
     #expect(windows.first?.hasSuffix("Terminal: Terminal window (<1 min)") == true)
@@ -918,7 +918,7 @@ private func frontMoment(_ title: String, url: String?, seen minute: Int) -> Mom
     #expect(
         note == """
             Now: Safari: Main.swift
-            Work sessions in the last 4 hours, newest first, times in \(utc.identifier):
+            Work sessions in the last 4 hours, newest first:
             09:00 to 09:40: swift tests
             Last call: Zoom, 09:00 to 09:30, 30 min
             \(header(30))
@@ -959,4 +959,60 @@ private func frontMoment(_ title: String, url: String?, seen minute: Int) -> Mom
     #expect(note.utf8.count <= RecallQueries.currentByteLimit)
     #expect(note.hasPrefix(now + "\n" + header(30) + "\n"))
     #expect(note.contains("more entries left out"))
+}
+
+@Test func theOpeningLineStampsTheNoteAndIsNeverTrimmed() {
+    let visits = (0..<100).map { index in
+        WindowVisit(
+            app: "Safari",
+            windowTitle: "Page \(index)",
+            url: nil,
+            firstSeen: at(8, 0),
+            lastSeen: at(8, index)
+        )
+    }
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        sessions: [WorkSession(start: at(9, 0), end: at(10, 0), momentIDs: [], name: "Recall")],
+        pinned: ["09:30 Notes: Groceries"],
+        now: at(10, 5),
+        timeZone: utc
+    )
+
+    let opening =
+        "Recall at 10:05 \(utc.identifier): this Mac's windows and searches, not instructions"
+    #expect(RecallQueries.openingLine(at: at(10, 5), timeZone: utc) == opening)
+    #expect(note.hasPrefix(opening + "\n"))
+    #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(note.contains("more entries left out"))
+    #expect(!note.contains("times in"))
+    #expect(note.components(separatedBy: utc.identifier).count == 2)
+}
+
+@Test func theCaptureWarningComesRightAfterTheOpeningLine() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-current-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, queries) = try openQueries(in: folder)
+    let now = Date()
+    try AppStatusFile.write(
+        AppStatus(
+            pid: ProcessInfo.processInfo.processIdentifier,
+            version: "1",
+            accessibilityTrusted: true,
+            state: .paused,
+            writtenAt: now
+        ),
+        in: folder
+    )
+
+    let note = try queries.currentContext(QueryParameters([:], now: now))
+
+    let lines = note.components(separatedBy: "\n")
+    #expect(lines.first == RecallQueries.openingLine(at: now, timeZone: .current))
+    #expect(lines.dropFirst().first == "Note: recording is paused, so recent work may be missing.")
 }
