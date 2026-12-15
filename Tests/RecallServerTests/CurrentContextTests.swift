@@ -1033,5 +1033,168 @@ private func frontMoment(_ title: String, url: String?, seen minute: Int) -> Mom
     let full = try queries.currentContext(QueryParameters([:], now: now))
     #expect(full.contains("recording is paused"))
     #expect(full.contains("more entries left out"))
-    #expect(full.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(full.utf8.count < 600)
+}
+
+@Test(arguments: [false, true])
+func denseContextKeepsTheWarningAndRecentWindows(withResearch: Bool) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (database, queries) = try openQueries(in: folder)
+    let now = at(12, 0)
+    var status = AppStatus(
+        pid: ProcessInfo.processInfo.processIdentifier,
+        version: "1",
+        accessibilityTrusted: true,
+        state: .paused,
+        writtenAt: now
+    )
+    let resume = now.addingTimeInterval(900)
+    status.pausedUntil = resume
+    try AppStatusFile.write(status, in: folder)
+    func insert(_ age: Int, _ title: String, url: String? = nil) throws {
+        let time = now.addingTimeInterval(-Double(age))
+        try database.moments.insert(
+            Moment(
+                timestamp: time,
+                appName: "Safari",
+                bundleID: "test.browser",
+                windowTitle: title,
+                url: url,
+                text: "Synthetic",
+                source: .accessibility,
+                updatedAt: time.addingTimeInterval(27)
+            )
+        )
+    }
+    for index in 0..<3 {
+        try insert(index * 2200 + 90, "Map approval \(index)")
+        try insert(index * 2200 + 35, "\(index) " + String(repeating: "地域交通網再編計画", count: 12))
+        if withResearch {
+            try insert(
+                8000 + index * 120,
+                "Search",
+                url: "https://www.google.com/search?q=library+opening+hours+\(index)"
+            )
+            try insert(
+                8400 + index * 90,
+                "Documentation",
+                url: "https://github.com/example/experimental-research-collection/issues/\(index)"
+            )
+        }
+    }
+    if withResearch {
+        try insert(12_000, "Review — atlas")
+    }
+    let arguments = withResearch ? ["cwd": "/Projects/atlas"] : [:]
+    let note = try queries.currentContext(QueryParameters(arguments, now: now))
+    #expect(note.utf8.count < 600)
+    #expect(note.hasPrefix(RecallQueries.openingLine(at: now, timeZone: .current)))
+    #expect(note.contains("paused until " + RecallQueries.clockTime(resume, timeZone: .current)))
+    #expect(note.contains("Now: Safari: 0 地域"))
+    #expect(note.contains("Work sessions"))
+    #expect(note.contains("Map approval 0"))
+    #expect(note.contains("left out"))
+    if withResearch {
+        #expect(note.contains("Last time in this project (atlas)"))
+        #expect(note.contains("library opening hours"))
+    }
+}
+
+@Test func contextBudgetIncludesExpandedMasks() {
+    let visits = (0..<45).map { index in
+        WindowVisit(
+            app: "Notes",
+            windowTitle: "Entry \(index) password=demo",
+            url: nil,
+            firstSeen: at(9, index),
+            lastSeen: at(10, index)
+        )
+    }
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        timeZone: utc
+    )
+    #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(note.contains("Entry 44"))
+    #expect(note.contains("[REDACTED:password]"))
+    #expect(!note.contains("demo"))
+    #expect(note.contains("left out"))
+}
+
+@Test func contextBudgetKeepsDenseSymbolsFromCrowdingOutTheNote() {
+    let title = String(repeating: "🧭", count: 78)
+    let visits = (0..<2).map { index in
+        WindowVisit(
+            app: "Notes",
+            windowTitle: "\(index) " + title,
+            url: nil,
+            firstSeen: at(9, index),
+            lastSeen: at(10, index)
+        )
+    }
+    let warning = "Note: recording is paused, so recent work may be missing."
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        nowLine: "Now: Notes: 1 " + title,
+        byteLimit: RecallQueries.assistantByteLimit,
+        warning: warning,
+        now: at(10, 30),
+        timeZone: utc
+    )
+    #expect(note.contains(warning))
+    #expect(note.contains("Now: Notes: 1 🧭"))
+    #expect(note.components(separatedBy: "Notes: 1 🧭").count == 2)
+    #expect(note.contains("Notes: 0 🧭"))
+    #expect(note.contains("left out"))
+    #expect(note.utf8.count < 600)
+
+    let single = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [visits[1]],
+        searches: [],
+        nowLine: "Now: Notes: 1 " + title,
+        byteLimit: RecallQueries.assistantByteLimit,
+        warning: warning,
+        now: at(10, 30),
+        timeZone: utc
+    )
+    #expect(single.contains("Now: Notes: 1 🧭"))
+    #expect(!single.contains("Last 30 minutes:\nSome details left out."))
+    #expect(single.utf8.count < 600)
+}
+
+@Test func compactContextDistinguishesOlderSessionsFromRecentActivity() {
+    let sessions = (7...9).map { hour in
+        WorkSession(
+            start: at(hour, 0),
+            end: at(hour, 40),
+            momentIDs: [],
+            name: "topic " + String(repeating: "𠮷", count: 74)
+        )
+    }
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [],
+        searches: [],
+        sessions: sessions,
+        handles: (1...3).map { index in
+            Handle(name: "PR example/transport-network-analysis#\(index)", lastSeen: at(9, 30))
+        },
+        lastCall: "Last call: Zoom, 09:00 to 09:30, 30 min",
+        byteLimit: RecallQueries.assistantByteLimit,
+        warning: "Note: recording is paused, so recent work may be missing.",
+        now: at(10, 30),
+        timeZone: utc
+    )
+    #expect(note.contains("09:00 to 09:40: topic"))
+    #expect(note.contains("left out"))
+    #expect(note.contains("Nothing was recorded in the last 30 minutes."))
+    #expect(note.utf8.count < 600)
 }

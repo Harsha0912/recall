@@ -425,7 +425,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let budget = try #require(text.range(of: "Safari: Budget sheet (example.com)"))
     #expect(notes.lowerBound < budget.lowerBound)
     #expect(!text.contains("quarterly budget"))
-    #expect(text.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(text.utf8.count < 600)
 }
 
 @Test func theCurrentContextIsAResourceToAttach() async throws {
