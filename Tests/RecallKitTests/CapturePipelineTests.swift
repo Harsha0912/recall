@@ -314,3 +314,15 @@ func savedText(_ outcome: CaptureOutcome) -> String? {
 
     #expect(provider.forgetCount == 1)
 }
+
+@Test func phoneNumberInTitleIsStoredMasked() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("Dinner at 10:30", app: "Messages", title: "+1 (555) 010-0123")
+    ])
+
+    try pipeline.captureOnce()
+
+    let stored = try #require(try store.search("dinner").first?.moment)
+    #expect(stored.windowTitle == "[REDACTED:phone]")
+    #expect(stored.text == "Dinner at 10:30")
+}
