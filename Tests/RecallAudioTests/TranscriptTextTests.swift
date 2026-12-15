@@ -42,6 +42,62 @@ private let card = RedactionRule.cardNumber.mask
     #expect(!text.contains("hunter2"))
 }
 
+private let spokenAt = Date(timeIntervalSince1970: 1_000)
+
+private func redactedAfter(
+    _ cue: String,
+    _ text: String,
+    gap: TimeInterval = 0.7
+) -> String {
+    TranscriptRedactor().redact(
+        text,
+        startingAt: spokenAt.addingTimeInterval(gap),
+        after: TranscriptRedactor.Spoken(redactedText: cue, endedAt: spokenAt)
+    )
+}
+
+@Test func aPasswordSpokenInTheNextSegmentIsMasked() {
+    let text = redactedAfter("So my password is.", "hunter2 correct horse")
+
+    #expect(!text.contains("hunter2"))
+    #expect(text.hasPrefix(RedactionRule.passwordSentence.mask))
+}
+
+@Test func aPinSpokenInTheNextSegmentIsMasked() {
+    let text = redactedAfter("the door passcode is", "481592.")
+
+    #expect(!text.contains("481592"))
+}
+
+@Test(arguments: ["my PIN is.", "security code:"])
+func aNumericCodeAfterAPauseUsesTheSharedPINRule(cue: String) {
+    #expect(redactedAfter(cue, "4815") == RedactionRule.pinSentence.mask)
+}
+
+@Test func ordinarySpeechInTheNextSegmentIsKept() {
+    let text = "the weather was nice"
+
+    #expect(redactedAfter("We met at the cafe.", text) == text)
+}
+
+@Test func speechLongAfterThePasswordCueIsKept() {
+    let text = "hunter2 correct horse"
+
+    #expect(redactedAfter("my password is", text, gap: 30) == text)
+}
+
+@Test func secretsInTheSegmentItselfAreStillMasked() {
+    let text = redactedAfter("we met at", "card 4242 4242 4242 4242 thanks")
+
+    #expect(!text.contains("4242"))
+}
+
+@Test func aCardSpokenAfterAPasswordCueIsStillMaskedWhole() {
+    let text = redactedAfter("my password is", "4111 1111 1111 1111")
+
+    #expect(!text.contains("1111"))
+}
+
 @Test func wordsSplitIntoSegmentsAtPausesAndSentenceEnds() {
     let words = [
         TimedWord(text: "Hello", start: 0, end: 0.3),

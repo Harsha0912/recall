@@ -23,7 +23,7 @@ extension RecallQueries {
         )
         return ContextResponse(
             at: at,
-            moment: moment.map(RecordEntry.init(moment:)),
+            moment: moment.map { RecordEntry(moment: $0, headAndTail: false) },
             transcript: RecordPage(
                 sorted: segments.map(RecordEntry.init(transcript:)),
                 limit: Self.maxContextSegments

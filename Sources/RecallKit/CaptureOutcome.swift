@@ -5,6 +5,7 @@ public enum CaptureOutcome: Equatable, Sendable {
     case updated(Moment)
     case excluded(ExclusionReason)
     case unchanged
+    case held
     case nothingOnScreen
 }
 
@@ -23,6 +24,8 @@ extension CaptureOutcome {
             return "skipped: \(reason)"
         case .unchanged:
             return "unchanged"
+        case .held:
+            return "held until the next update"
         case .nothingOnScreen:
             return "nothing to read"
         }

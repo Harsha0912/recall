@@ -44,8 +44,21 @@ public final class MomentStore: @unchecked Sendable {
     }
 
     public func update(_ moment: Moment) throws {
+        _ = try update(moment, replacing: nil)
+    }
+
+    package func update(_ moment: Moment, replacing expected: Moment?) throws -> Bool {
         try database.inWriteScope {
-            guard let old = try storedRow(id: moment.id) else { return }
+            guard let old = try storedRow(id: moment.id) else { return false }
+            if var expected {
+                expected.timestamp = Date(
+                    timeIntervalSince1970: expected.timestamp.timeIntervalSince1970
+                )
+                expected.updatedAt = expected.updatedAt.map {
+                    Date(timeIntervalSince1970: $0.timeIntervalSince1970)
+                }
+                guard old.moment == expected else { return false }
+            }
             let textChanged = old.moment.text != moment.text
             let reindex =
                 textChanged || old.moment.windowTitle != moment.windowTitle
@@ -77,6 +90,7 @@ public final class MomentStore: @unchecked Sendable {
             if textChanged {
                 try forgetVectors(rowID: old.rowID)
             }
+            return true
         }
     }
 

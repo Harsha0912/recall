@@ -146,7 +146,10 @@ extension AppDelegate {
                 )
             } catch {
                 logger.error("delete failed: \(String(describing: error), privacy: .public)")
-                DeleteDialogs.showResult("Nothing was deleted: \(error)", failed: true)
+                DeleteDialogs.showResult(
+                    "Deletion did not finish. Some recordings may remain. Try again.\n\(error)",
+                    failed: true
+                )
             }
         }
     }

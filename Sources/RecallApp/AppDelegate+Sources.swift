@@ -14,7 +14,8 @@ extension AppDelegate {
         let pipeline = try CapturePipeline.live(
             config: context.config,
             store: context.database.moments,
-            frames: frames
+            frames: frames,
+            shortestUpdateGap: 30
         )
         let gate = awayGate
         let isAway: @Sendable () -> Bool = { gate.isAway }

@@ -146,6 +146,7 @@ private func expectOnlyTheSharedApp(_ text: String) {
 
     let note = try queries.currentContext(minutes: 30, until: now)
 
-    #expect(note.hasPrefix("Now: Notes: Notes window\n"))
+    let opening = RecallQueries.openingLine(at: now, timeZone: .current)
+    #expect(note.hasPrefix(opening + "\nNow: Notes: Notes window\n"))
     #expect(!note.contains("Vault"))
 }

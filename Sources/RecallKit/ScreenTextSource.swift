@@ -22,6 +22,7 @@ public actor ScreenTextSource: CaptureSource {
     private let onReport: @Sendable (Report) -> Void
     private var task: Task<Void, Never>?
     private var paused = false
+    private var lastDiscard: Date?
     private var momentCount = 0
     private var ocrMoments = 0
     private var lastLine = "starting"
@@ -51,15 +52,30 @@ public actor ScreenTextSource: CaptureSource {
     public func stop() async {
         task?.cancel()
         task = nil
-        pipeline.ocr?.reset()
+        finishHeld()
+        pipeline.resetMerge()
         lastLine = "stopped"
     }
 
     public func apply(_ state: RecordingState) async {
         paused = !state.recordsScreen
+        if let request = state.discardBuffersRequestedAt, request != lastDiscard {
+            lastDiscard = request
+            pipeline.forgetLastSaved()
+        } else if paused || (pipeline.readsPixels && !state.recordsScreenPixels) {
+            finishHeld()
+        }
         pipeline.readsPixels = state.recordsScreenPixels
         if !state.recordsScreenPixels {
             pipeline.ocr?.reset()
+        }
+    }
+
+    private func finishHeld() {
+        do {
+            try pipeline.finishHeld()
+        } catch {
+            onReport(.failed(String(describing: error)))
         }
     }
 
@@ -95,10 +111,12 @@ public actor ScreenTextSource: CaptureSource {
 
     private func captureUnlessBlocked() -> Report {
         if paused || isAway() {
+            finishHeld()
             pipeline.ocr?.reset()
             return .paused
         }
         guard isTrusted() else {
+            finishHeld()
             return .needsPermission
         }
         do {
