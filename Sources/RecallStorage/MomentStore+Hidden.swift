@@ -4,12 +4,16 @@ import SQLCipher
 
 extension MomentStore {
     func shownSQL(_ table: String) throws -> String {
+        try HiddenFunction.shownSQL(hidden, table: table)
+    }
+}
+
+extension VideoStore {
+    func shownSQL() throws -> String {
         guard !hidden.isEmpty else { return "1" }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let rules = String(decoding: try encoder.encode(hidden), as: UTF8.self)
-        let quoted = rules.replacingOccurrences(of: "'", with: "''")
-        return "NOT \(HiddenFunction.name)('\(quoted)', \(table)bundle_id, \(table)url)"
+        let shown = try HiddenFunction.shownSQL(hidden, table: "m.")
+        return "EXISTS (SELECT 1 FROM moments AS m "
+            + "WHERE m.rowid = frames.moment_rowid AND \(shown))"
     }
 }
 
@@ -18,7 +22,8 @@ extension RecallDatabase {
         RecallDatabase(
             sharing: self,
             moments: MomentStore(database: database, hidden: filter),
-            pins: PinStore(database: database, hidden: filter)
+            pins: PinStore(database: database, hidden: filter),
+            video: VideoStore(database: database, hidden: filter)
         )
     }
 }
@@ -27,6 +32,15 @@ enum HiddenFunction {
     static let name = "recall_hides"
 
     private static let cache = RulesCache()
+
+    static func shownSQL(_ filter: ShareFilter, table: String) throws -> String {
+        guard !filter.isEmpty else { return "1" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let rules = String(decoding: try encoder.encode(filter), as: UTF8.self)
+        let quoted = rules.replacingOccurrences(of: "'", with: "''")
+        return "NOT \(name)('\(quoted)', \(table)bundle_id, \(table)url)"
+    }
 
     static func register(on handle: OpaquePointer) -> Int32 {
         sqlite3_create_function_v2(

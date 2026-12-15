@@ -32,14 +32,19 @@ public final class RecallDatabase: @unchecked Sendable {
         pins = PinStore(database: database)
     }
 
-    init(sharing other: RecallDatabase, moments: MomentStore, pins: PinStore) {
+    init(
+        sharing other: RecallDatabase,
+        moments: MomentStore,
+        pins: PinStore,
+        video: VideoStore
+    ) {
         database = other.database
         fileURL = other.fileURL
         purgeMarker = other.purgeMarker
         self.moments = moments
         audioSegments = other.audioSegments
         transcripts = other.transcripts
-        video = other.video
+        self.video = video
         embeddings = other.embeddings
         self.pins = pins
     }
