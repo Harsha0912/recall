@@ -3,7 +3,7 @@ import RecallCore
 import RecallStorage
 
 public enum SpeakerIntroductions {
-    public static let conversationGap: TimeInterval = 10 * 60
+    public static let conversationGap: TimeInterval = 5 * 60
 
     private struct Voice: Hashable {
         let conversation: Int
@@ -17,12 +17,11 @@ public enum SpeakerIntroductions {
     }
 
     private static let pattern: NSRegularExpression = {
-        let lead = "(?:^|[.!?,;:]\\s*)"
-        let filler = "(?:(?i:hi|hello|hey|yeah|yes|so|okay|ok|um|uh)[,\\s]+)*"
-        let phrase = "(?i:i\\s+am|i['’]m|my\\s+name\\s+is)\\s+"
-        let name = "(\\p{Lu}\\p{Ll}{1,19})(?![\\p{L}'’-])"
+        let greeting = #"(?i:(?:hi|hello|hey)(?: everyone)?[,\s]+)?"#
+        let phrase = #"(?i:my\s+name\s+is)\s+"#
+        let name = #"(\p{Lu}\p{Ll}{1,19})[.!]?\s*$"#
         do {
-            return try NSRegularExpression(pattern: lead + filler + phrase + name)
+            return try NSRegularExpression(pattern: #"^\s*"# + greeting + phrase + name)
         } catch {
             fatalError("Speaker introduction pattern is bad: \(error)")
         }
@@ -54,35 +53,39 @@ public enum SpeakerIntroductions {
     public static func named(_ records: [TranscriptRecord]) -> [TranscriptRecord] {
         let conversations = conversationIDs(records)
         let voices: [Voice?] = zip(records, conversations).map { record, conversation in
-            record.speaker.map {
-                Voice(conversation: conversation, stream: record.stream, speaker: $0)
-            }
+            guard let speaker = record.speaker,
+                speaker == SpeakerLabels.me || speaker.wholeMatch(of: /Speaker [1-9][0-9]*/) != nil
+            else { return nil }
+            return Voice(conversation: conversation, stream: record.stream, speaker: speaker)
         }
-        var claims: [Voice: Set<String>] = [:]
+        var claims: [Voice: [String: Date]] = [:]
         for (record, voice) in zip(records, voices) {
             guard let voice, let name = Self.name(in: record.text) else { continue }
-            claims[voice, default: []].insert(name)
+            let first = claims[voice]?[name] ?? record.startedAt
+            claims[voice, default: [:]][name] = min(first, record.startedAt)
         }
         var claimants: [Claim: Int] = [:]
         for (voice, names) in claims {
-            for name in names {
+            for name in names.keys {
                 claimants[Claim(conversation: voice.conversation, name: name), default: 0] += 1
             }
         }
-        var names: [Voice: String] = [:]
+        var names: [Voice: (name: String, start: Date)] = [:]
         for (voice, claimed) in claims {
-            guard claimed.count == 1, let name = claimed.first,
+            guard claimed.count == 1, let (name, start) = claimed.first,
                 claimants[Claim(conversation: voice.conversation, name: name)] == 1
             else {
                 continue
             }
-            names[voice] = name
+            names[voice] = (name, start)
         }
         guard !names.isEmpty else { return records }
         return zip(records, voices).map { record, voice in
-            guard let voice, let name = names[voice] else { return record }
+            guard let voice, let claim = names[voice], record.startedAt >= claim.start else {
+                return record
+            }
             var renamed = record
-            renamed.speaker = name
+            renamed.speaker = "\(voice.speaker) (possibly \(claim.name))"
             return renamed
         }
     }
@@ -94,7 +97,7 @@ public enum SpeakerIntroductions {
         var lastEnd: Date?
         for index in order {
             let record = records[index]
-            if let lastEnd, record.startedAt.timeIntervalSince(lastEnd) > conversationGap {
+            if let lastEnd, record.startedAt.timeIntervalSince(lastEnd) >= conversationGap {
                 current += 1
             }
             ids[index] = current

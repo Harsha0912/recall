@@ -42,7 +42,7 @@ public enum TranscriptFormatter {
     }
 
     public static func json(_ records: [TranscriptRecord]) throws -> String {
-        try encode(SpeakerIntroductions.named(records).map { JSONRow(record: $0, snippet: nil) })
+        try encode(records.map { JSONRow(record: $0, snippet: nil) })
     }
 
     public static func json(_ hits: [TranscriptHit]) throws -> String {

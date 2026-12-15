@@ -126,7 +126,7 @@ private func scratchDatabase() throws -> RecallDatabase {
     }
 }
 
-@Test func transcriptsShowASpeakerByTheNameTheyIntroducedThemselvesWith() throws {
+@Test func plainTextSuggestsANameButJSONKeepsTheOriginalSpeaker() throws {
     let start = Date(timeIntervalSince1970: 0)
     let records = [
         TranscriptRecord(
@@ -134,7 +134,7 @@ private func scratchDatabase() throws -> RecallDatabase {
             startedAt: start,
             endedAt: start.addingTimeInterval(1),
             speaker: "Me",
-            text: "Hi, I'm Harsha."
+            text: "Hi, my name is Jordan."
         ),
         TranscriptRecord(
             stream: .mic,
@@ -147,9 +147,12 @@ private func scratchDatabase() throws -> RecallDatabase {
 
     let text = TranscriptFormatter.fileText(records, fileStart: start)
 
-    #expect(text.contains("Harsha: Let's start."))
-    #expect(!text.contains("Me:"))
+    #expect(text.contains("Me (possibly Jordan): Let's start."))
     let listed = TranscriptFormatter.text(records, timeZone: .gmt)
-    #expect(listed.contains("Harsha (mic)  Let's start."))
-    #expect(try TranscriptFormatter.json(records).contains("\"speaker\" : \"Harsha\""))
+    #expect(listed.contains("Me (possibly Jordan) (mic)  Let's start."))
+    let json = try TranscriptFormatter.json(records)
+    let rows = try #require(
+        JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: String]]
+    )
+    #expect(rows.map { $0["speaker"] } == ["Me", "Me"])
 }
