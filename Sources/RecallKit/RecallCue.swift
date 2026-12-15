@@ -2,22 +2,38 @@ import Foundation
 
 public enum RecallCue {
     public static let maximumPromptLength = 1_000
-    public static let maximumTerms = 6
-    public static let minimumTermLength = 3
-    public static let minimumQuoteWords = 3
-    public static let maximumQuoteLength = 80
+    private static let maximumTerms = 6
+    private static let minimumTermLength = 3
+    private static let minimumQuoteWords = 3
+    private static let maximumQuoteLength = 80
 
-    public static let recallPhrases: [[String]] = [
-        ["yesterday"],
-        ["last", "week"],
-        ["earlier", "today"],
+    private static let seeingPhrases: [[String]] = [
         ["i", "saw"],
+        ["did", "i", "see"],
         ["i", "was", "reading"],
         ["i", "was", "looking", "at"],
         ["i", "was", "watching"],
     ]
 
-    static let conversationPhrases: [[String]] = [
+    private static let timePhrases: [[String]] = [
+        ["yesterday"],
+        ["last", "week"],
+        ["earlier", "today"],
+    ]
+
+    private static let requestPhrases: [[String]] = [
+        ["find"],
+        ["show", "me"],
+        ["look", "up"],
+        ["pull", "up"],
+        ["search", "for"],
+        ["what", "was"],
+        ["what", "were"],
+        ["where", "was"],
+        ["where", "were"],
+    ]
+
+    private static let conversationPhrases: [[String]] = [
         ["i", "said"],
         ["i", "mentioned"],
         ["i", "asked"],
@@ -29,22 +45,23 @@ public enum RecallCue {
         ["this", "session"],
     ]
 
-    static let requestVerbs: Set<String> = [
+    private static let requestVerbs: Set<String> = [
         "bring", "check", "dig", "fetch", "find", "get", "give", "grab", "help", "list", "look",
         "open", "please", "pull", "recall", "remember", "search", "see", "show", "tell",
     ]
 
-    static let fillerWords: Set<String> = [
-        "again", "ago", "all", "also", "any", "back", "been", "being", "bit", "bring", "check",
-        "could", "day", "did", "dig", "doing", "done", "earlier", "fetch", "find", "get", "give",
-        "got", "grab", "had", "has", "have", "help", "hour", "hours", "into", "just", "know",
-        "last", "list", "look", "looking", "minutes", "morning", "not", "now", "one", "ones",
-        "open", "out", "please", "pull", "read", "reading", "really", "recall", "remember",
-        "saw", "search", "see", "seen", "should", "show", "some", "something", "still", "stuff",
-        "tell", "than", "then", "there", "these", "they", "thing", "things", "those", "time",
-        "today", "very", "watching", "week", "were", "will", "work", "working", "would",
-        "yesterday",
+    private static let fillerWords: Set<String> = [
+        "again", "ago", "all", "also", "any", "around", "back", "been", "being", "bit", "but",
+        "could", "day", "doing", "done", "got", "had", "has", "have", "here", "hour", "hours",
+        "into", "just", "know", "maybe", "minutes", "morning", "not", "now", "one", "ones", "out",
+        "read", "really", "seen", "should", "some", "something", "still", "stuff", "than",
+        "then", "there", "these", "they", "thing", "things", "those", "time", "very", "will",
+        "work", "working", "would",
     ]
+
+    private static let cueWords: Set<String> = Set(
+        (seeingPhrases + timePhrases + requestPhrases).joined()
+    ).union(requestVerbs)
 
     private static let closingQuotes: [Character: Character] = [
         "\"": "\"",
@@ -61,53 +78,59 @@ public enum RecallCue {
         guard !text.isEmpty, text.count <= maximumPromptLength, !text.contains("```") else {
             return nil
         }
-        if !text.contains(where: { codeMarks.contains($0) }) {
-            let quoted = quotedPhrases(in: text)
-                .filter(isSearchPhrase)
-                .flatMap { words(in: $0) }
-                .filter(isQuotedTerm)
-            if !quoted.isEmpty {
-                return Array(unique(quoted).prefix(maximumTerms))
-            }
+        let hasCode = text.contains(where: { codeMarks.contains($0) })
+        let found = hasCode ? Quotes(phrases: [], rest: text) : quotes(in: text)
+        let outside = words(in: found.rest)
+        guard !conversationPhrases.contains(where: { appears($0, in: outside) }),
+            !talksAboutTheAssistant(outside)
+        else {
+            return nil
         }
-        return cuedTerms(in: words(in: text))
+        let signals = [seeingPhrases, timePhrases, requestPhrases].filter { phrases in
+            phrases.contains { appears($0, in: outside) }
+        }.count
+        let quoted = found.phrases
+            .filter(isSearchPhrase)
+            .flatMap { words(in: $0) }
+            .filter(isQuotedTerm)
+        if signals >= 1, !quoted.isEmpty {
+            return Array(unique(quoted).prefix(maximumTerms))
+        }
+        guard signals >= 2 else { return nil }
+        let content = unique(words(in: text).filter(isContent))
+        guard !content.isEmpty, content.count <= maximumTerms else { return nil }
+        return content
     }
 
-    static func quotedPhrases(in text: String) -> [String] {
+    private struct Quotes {
+        var phrases: [String]
+        var rest: String
+    }
+
+    private static func quotes(in text: String) -> Quotes {
         let characters = Array(text)
-        var phrases: [String] = []
+        var found = Quotes(phrases: [], rest: "")
         var index = 0
         while index < characters.count {
             let quote = characters[index]
             guard let close = closingQuotes[quote], opens(at: index, in: characters),
                 let end = closing(close, from: index, in: characters)
             else {
+                found.rest.append(quote)
                 index += 1
                 continue
             }
-            phrases.append(String(characters[(index + 1)..<end]))
+            found.phrases.append(String(characters[(index + 1)..<end]))
+            found.rest.append(" ")
             index = end + 1
         }
-        return phrases
+        return found
     }
 
-    static func words(in text: String) -> [String] {
+    private static func words(in text: String) -> [String] {
         text.lowercased()
             .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
             .map(String.init)
-    }
-
-    private static func cuedTerms(in words: [String]) -> [String]? {
-        guard recallPhrases.contains(where: { appears($0, in: words) }),
-            !conversationPhrases.contains(where: { appears($0, in: words) }),
-            !talksAboutTheAssistant(words)
-        else {
-            return nil
-        }
-        let cueWords = Set(recallPhrases.joined())
-        let content = unique(words.filter { isContent($0) && !cueWords.contains($0) })
-        guard !content.isEmpty, content.count <= maximumTerms else { return nil }
-        return content
     }
 
     private static func talksAboutTheAssistant(_ words: [String]) -> Bool {
@@ -145,7 +168,7 @@ public enum RecallCue {
     }
 
     private static func isContent(_ word: String) -> Bool {
-        isQuotedTerm(word) && !fillerWords.contains(word)
+        isQuotedTerm(word) && !fillerWords.contains(word) && !cueWords.contains(word)
     }
 
     private static func appears(_ phrase: [String], in words: [String]) -> Bool {

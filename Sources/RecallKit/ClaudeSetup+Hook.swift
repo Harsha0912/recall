@@ -65,7 +65,7 @@ extension ClaudeSetup {
         guard let hooks = group["hooks"] as? [[String: Any]] else { return group }
         let others = hooks.filter {
             ($0["command"] as? String)?.range(
-                of: #"recall'? hook (session-start|prompt-submit)"#,
+                of: #"recall'? hook session-start"#,
                 options: .regularExpression
             ) == nil
         }

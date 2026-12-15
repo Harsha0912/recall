@@ -118,22 +118,3 @@ private func commands(_ group: [String: Any]) -> [String] {
     #expect(sessionStart(written as? [String: Any] ?? [:]).map(commands) == [[setup.hookCommand]])
     #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path))
 }
-
-@Test func removingRecallAlsoDropsAPromptSubmitHookButKeepsOthers() {
-    let old = "'/old/recall' hook prompt-submit"
-    let promptSubmit: [String: Any] = ["hooks": [["type": "command", "command": old]]]
-    let mixed: [String: Any] = [
-        "matcher": "",
-        "hooks": [
-            ["type": "command", "command": "/old/recall hook prompt-submit --data-dir '/x'"],
-            ["type": "command", "command": "other hook prompt-submit"],
-            ["type": "command", "command": "echo hi"],
-        ],
-    ]
-
-    #expect(ClaudeSetup.withoutRecall(promptSubmit) == nil)
-    #expect(
-        ClaudeSetup.withoutRecall(mixed).map(commands)
-            == ["other hook prompt-submit", "echo hi"]
-    )
-}
