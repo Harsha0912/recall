@@ -30,11 +30,12 @@ extension EmbeddingStore {
             )
             try unembedded.bind(model, at: 1)
             try unembedded.bind(Self.failureModel(for: model), at: 2)
+            let shown = try HiddenFunction.shownSQL(hidden, table: "m.")
             let settled = try database.prepare(
                 """
                 SELECT \(MomentStore.columns), m.rowid
                 FROM moments AS m
-                WHERE m.rowid = ?1 AND coalesce(m.updated_at, m.timestamp) < ?2
+                WHERE m.rowid = ?1 AND coalesce(m.updated_at, m.timestamp) < ?2 AND \(shown)
                 """
             )
             try settled.bind(settledBefore, at: 2)

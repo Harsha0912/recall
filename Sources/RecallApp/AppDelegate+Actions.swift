@@ -28,6 +28,7 @@ extension AppDelegate {
             }
             if settingsWindow == nil {
                 let model = SettingsModel(
+                    dataDirectory: dataDirectory,
                     usage: { [dataDirectory] in
                         (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?
                             .line
@@ -46,6 +47,8 @@ extension AppDelegate {
             copyContext()
         case .pinFrontWindow:
             pinFrontWindow()
+        case .setAppHide(let app, let duration):
+            setAppHide(app, duration: duration)
         case .toggleLocalServer:
             toggleLocalServer()
         case .toggleGoogleDrive:
@@ -106,6 +109,7 @@ extension AppDelegate {
                 case .control(.togglePause): controller.update { $0.pauseHotKey = combo }
                 case .openSearchPage: controller.update { $0.searchHotKey = combo }
                 case .copyContext: controller.update { $0.contextHotKey = combo }
+                case .pinFrontWindow: controller.update { $0.pinHotKey = combo }
                 default: break
                 }
             } catch {

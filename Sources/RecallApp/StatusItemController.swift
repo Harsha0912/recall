@@ -84,9 +84,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        var snapshot = state
-        snapshot.lastMicEnd = audio?.lastSavedMicrophoneEnd
-        renderer.populate(menu, state: snapshot)
+        var shown = state
+        shown.frontApp = Self.frontApp()
+        shown.lastMicEnd = audio?.lastSavedMicrophoneEnd
+        renderer.populate(menu, state: shown)
+    }
+
+    private static func frontApp() -> FrontApp? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            let bundleID = app.bundleIdentifier, bundleID != Bundle.main.bundleIdentifier
+        else { return nil }
+        return FrontApp(name: app.localizedName ?? bundleID, bundleID: bundleID)
     }
 }
 
@@ -138,6 +146,14 @@ final class StatusMenuRenderer: NSObject {
             if case .button(let first) = entries.first {
                 switch first.action {
                 case .control(.pauseFor): parent.image = image("clock")
+                case .setAppHide(let app, _):
+                    parent.image = image("eye.slash")
+                    parent.title = app.compactHideTitle
+                    submenu.title = parent.title
+                    parent.toolTip =
+                        "Hide screen data for \(app.name) from AI. " + FrontApp.sharingScope
+                    parent.setAccessibilityLabel("Hide screen data for \(app.name) from AI")
+                    parent.setAccessibilityHelp(parent.toolTip)
                 case .deleteLast: parent.image = image("trash")
                 default: break
                 }
@@ -157,6 +173,7 @@ final class StatusMenuRenderer: NSObject {
             )
             switch button.action {
             case .openSearchPage: line.image = image("magnifyingglass")
+            case .pinFrontWindow: line.image = image("pin")
             case .control(.pause): line.image = image("pause")
             case .control(.resume): line.image = image("play")
             case .settings(.general): line.image = image("gearshape")

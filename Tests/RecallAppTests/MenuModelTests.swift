@@ -72,7 +72,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             default: nil
             }
         } == [
-            "Search Recall…", "Pause Recording", "Pause For", "Delete Recent", "Settings…",
+            "Search Recall…", "Pin This Window", "Pause Recording", "Pause For", "Delete Recent",
+            "Settings…",
             "Quit Recall",
         ]
     )
@@ -112,6 +113,111 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(copy?.title == "Copy Context for Claude")
     #expect(copy?.isEnabled == true)
     #expect(copy?.shortcut?.symbols == "⌃⌥⌘K")
+}
+
+@Test func theMenuPinsTheFrontWindowWithItsShortcut() {
+    var state = MenuState()
+    state.pinHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+P")
+    let closed = buttons(MenuModel.entries(for: state)).first { $0.action == .pinFrontWindow }
+    #expect(closed?.isEnabled == false)
+    state.isDatabaseOpen = true
+    let pin = buttons(MenuModel.entries(for: state)).first { $0.action == .pinFrontWindow }
+    #expect(pin?.title == "Pin This Window")
+    #expect(pin?.isEnabled == true)
+    #expect(pin?.shortcut?.symbols == "⌃⌥⌘P")
+}
+
+@Test func timedAndPermanentFiltersExplainTheirDifferentScopes() {
+    let app = FrontApp(name: "Notes", bundleID: "com.example.notes")
+    #expect(app.hideNotice(.untilTomorrow).contains("local midnight"))
+    #expect(app.hideNotice(.always).contains("until removed"))
+    #expect(app.hideNotice(nil).contains("Removed"))
+    let details = FrontApp.sharingScope
+    #expect(details.contains("forever, even after removal"))
+    #expect(details.contains("Always hides past and future screen data while active"))
+    #expect(details.contains("audio transcripts and local search stay available"))
+    #expect(details.contains("Restart existing MCP sessions"))
+    #expect(SettingsSection.hiddenApps.entries(for: MenuState()) == [.info(details)])
+}
+
+@Test func theMenuOffersScreenFilteringOnlyForAFrontApp() throws {
+    var state = MenuState()
+    let title = "Hide Notes from AI"
+    #expect(submenu(title, in: MenuModel.entries(for: state)) == nil)
+    let notes = FrontApp(name: "Notes", bundleID: "com.apple.Notes")
+    state.frontApp = notes
+    let entries = MenuModel.entries(for: state)
+    let options = try #require(submenu(title, in: entries))
+    let items = buttons(options)
+    #expect(
+        items.map(\.title) == [
+            "For 15 Minutes", "For 1 Hour", "Until Tomorrow", "Always", "Manage Hidden Apps…",
+        ]
+    )
+    #expect(
+        items.map(\.action) == [
+            .setAppHide(notes, .fifteenMinutes), .setAppHide(notes, .oneHour),
+            .setAppHide(notes, .untilTomorrow), .setAppHide(notes, .always), .settings(.hiddenApps),
+        ]
+    )
+    #expect(options.dropLast().last == .separator)
+    let hideIndex = try #require(entries.firstIndex(of: .submenu(title, options)))
+    #expect(hideIndex >= 2)
+    #expect(
+        buttons(Array(entries.prefix(hideIndex).suffix(2))).map(\.action) == [
+            .openSearchPage, .pinFrontWindow,
+        ]
+    )
+    state.isAway = true
+    #expect(submenu(title, in: MenuModel.entries(for: state)) == nil)
+    state.isAway = false
+    state.isAsleep = true
+    #expect(submenu(title, in: MenuModel.entries(for: state)) == nil)
+}
+
+@MainActor @Test func hiddenAppSettingsRefreshTimersChangesAndRemoval() throws {
+    let folder = temporaryFolder()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let model = SettingsModel(
+        dataDirectory: folder,
+        usage: { nil },
+        handle: { _ in
+            Issue.record("Reading settings should never change a filter")
+        }
+    )
+    model.section = .hiddenApps
+    let timed = "com.example.timed"
+    let permanent = "com.example.permanent"
+    try ConfigFile.setAppHide(timed, duration: .fifteenMinutes, dataDirectory: folder)
+    try ConfigFile.setAppHide(permanent, duration: .always, dataDirectory: folder)
+    model.refresh()
+    #expect(!model.hiddenAppsUnavailable)
+    #expect(model.hiddenApps.count == 2)
+    let timer = try #require(model.hiddenApps.first { $0.bundleID == timed })
+    let firstEnd = try #require(timer.until)
+    #expect(timer.expiryLabel.contains(firstEnd.formatted(date: .abbreviated, time: .shortened)))
+    #expect(model.hiddenApps.first { $0.bundleID == permanent }?.expiryLabel == "Always")
+    try ConfigFile.setAppHide(timed, duration: .oneHour, dataDirectory: folder)
+    try ConfigFile.setAppHide(
+        permanent,
+        duration: nil,
+        dataDirectory: folder,
+        replacing: model.hiddenApps.first { $0.bundleID == permanent }
+    )
+    model.refresh()
+    #expect(model.hiddenApps.map(\.bundleID) == [timed])
+    let changedEnd = try #require(model.hiddenApps.first?.until)
+    #expect(changedEnd > firstEnd)
+    try ConfigFile.setAppHide(
+        timed,
+        duration: nil,
+        dataDirectory: folder,
+        replacing: model.hiddenApps.first
+    )
+    model.refresh()
+    #expect(model.hiddenApps.isEmpty)
+    #expect(!model.hiddenAppsUnavailable)
 }
 
 @Test func searchIsAvailableDuringStartupUnlessLockedOrAsleep() {
@@ -180,7 +286,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(infoLines(entries) == ["Database Unavailable"])
     #expect(infoLines(SettingsSection.diagnostics.entries(for: state)).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 5)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 6)
 }
 
 @Test func sourceLinesRemainInDiagnostics() {
@@ -433,6 +539,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             checks += 1
             return report
         },
+        dataDirectory: temporaryFolder(),
         usage: {
             usageReads += 1
             return "Synthetic usage"

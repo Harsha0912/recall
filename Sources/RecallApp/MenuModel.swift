@@ -24,8 +24,29 @@ enum MenuModel {
                     shortcut: state.searchHotKey
                 )
             ),
-            .separator,
+            .button(
+                MenuButton(
+                    title: "Pin This Window",
+                    action: .pinFrontWindow,
+                    isEnabled: state.isDatabaseOpen && state.openFailure == nil && !state.isAway
+                        && !state.isAsleep,
+                    shortcut: state.pinHotKey
+                )
+            ),
         ]
+        if let app = state.frontApp, !state.isAway, !state.isAsleep {
+            var options = AppHideDuration.allCases.map { duration in
+                MenuEntry.button(
+                    MenuButton(title: duration.menuTitle, action: .setAppHide(app, duration))
+                )
+            }
+            options.append(.separator)
+            options.append(
+                .button(MenuButton(title: "Manage Hidden Apps…", action: .settings(.hiddenApps)))
+            )
+            entries.append(.submenu("Hide \(app.name) from AI", options))
+        }
+        entries.append(.separator)
         if state.control.paused {
             entries.append(
                 .button(
