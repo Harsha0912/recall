@@ -442,7 +442,8 @@ private func toolText(_ reply: [String: Any]) -> String {
     let text = toolText(reply)
     #expect(text.contains("Last 30 minutes of windows and pages opened (newest, then longest"))
     #expect(!text.contains(#"searched "swift actors""#))
-    #expect(!text.contains("Google Search"))
+    #expect(text.contains("Now: Safari: swift actors - Google Search (www.google.com)\n"))
+    #expect(text.components(separatedBy: "no screen text:").last?.contains("Google") == false)
 }
 
 @Test func theStandupPromptIsListedAndUsesTheDaysRecap() async throws {
