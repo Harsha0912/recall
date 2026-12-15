@@ -4,9 +4,10 @@ import SwiftUI
 @MainActor
 final class HomeWindow: NSObject, NSWindowDelegate {
     private let today: TodayModel
+    private let claude: ClaudeModel
     private let openSearch: @MainActor () -> Void
     private lazy var window: NSWindow = {
-        let view = HomeView(today: today, openSearch: openSearch)
+        let view = HomeView(today: today, claude: claude, openSearch: openSearch)
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.minSize]
         let window = HomeNSWindow(contentViewController: controller)
@@ -20,8 +21,13 @@ final class HomeWindow: NSObject, NSWindowDelegate {
         return window
     }()
 
-    init(today: TodayModel, openSearch: @escaping @MainActor () -> Void) {
+    init(
+        today: TodayModel,
+        claude: ClaudeModel,
+        openSearch: @escaping @MainActor () -> Void
+    ) {
         self.today = today
+        self.claude = claude
         self.openSearch = openSearch
     }
 
@@ -33,6 +39,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         today.refresh()
+        claude.refresh()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -53,6 +60,7 @@ private final class HomeNSWindow: NSWindow {
 
 private struct HomeView: View {
     let today: TodayModel
+    let claude: ClaudeModel
     let openSearch: @MainActor () -> Void
     @State private var page: HomePage? = .today
 
@@ -66,11 +74,13 @@ private struct HomeView: View {
             switch page ?? .today {
             case .today: TodayView(model: today)
             case .search: SearchLauncher(openSearch: openSearch)
+            case .claude: ClaudeView(model: claude)
             }
         }
         .frame(minWidth: 720, minHeight: 460)
         .onChange(of: page) { _, selected in
             if selected == .search { openSearch() }
+            if selected == .claude { claude.refresh() }
         }
     }
 }
