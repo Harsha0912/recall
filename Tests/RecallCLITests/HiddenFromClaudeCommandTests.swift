@@ -37,7 +37,8 @@ private struct Recorded {
                     bundleID: bundleID,
                     windowTitle: title,
                     text: "ledger \(title)",
-                    source: .accessibility
+                    source: .accessibility,
+                    updatedAt: Date()
                 )
             )
         }
