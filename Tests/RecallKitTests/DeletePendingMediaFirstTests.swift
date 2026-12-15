@@ -228,3 +228,45 @@ func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
     #expect(try Data(contentsOf: original) == sentinel)
     #expect(try Data(contentsOf: sidecar) == sentinel)
 }
+
+@Test func boundedPendingDeletionRespectsBothEdgesAndRejectsAmbiguousSiblings() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let manager = FileManager.default
+    defer { try? manager.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let media = MediaFolder(dataDirectory: folder)
+    try manager.createDirectory(at: media.root, withIntermediateDirectories: true)
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let end = start.addingTimeInterval(60)
+    var pairs: [(URL, URL)] = []
+    for seconds in [-1, 0, 60, 61] {
+        let name = UUID().uuidString
+        let payload = media.root.appendingPathComponent("\(name).mp4.enc")
+        let sidecar = media.root.appendingPathComponent(".\(name).row")
+        try Data([1]).write(to: payload)
+        try Data([2]).write(to: sidecar)
+        try manager.setAttributes(
+            [.modificationDate: start.addingTimeInterval(Double(seconds))],
+            ofItemAtPath: payload.path
+        )
+        pairs.append((payload, sidecar))
+    }
+    let sibling = pairs[1].0.appendingPathExtension("extra")
+    try Data([3]).write(to: sibling)
+    try manager.setAttributes([.modificationDate: end], ofItemAtPath: sibling.path)
+    #expect(throws: POSIXError(.EINVAL)) {
+        _ = try database.deleteRecords(from: start, to: end, discardPendingIn: media)
+    }
+    #expect(manager.fileExists(atPath: sibling.path))
+    for (payload, sidecar) in pairs {
+        #expect(manager.fileExists(atPath: payload.path))
+        #expect(manager.fileExists(atPath: sidecar.path))
+    }
+    try manager.removeItem(at: sibling)
+    let result = try database.deleteRecords(from: start, to: end, discardPendingIn: media)
+    #expect(result.pendingFilesDeleted == 2)
+    for (index, pair) in pairs.enumerated() {
+        #expect(manager.fileExists(atPath: pair.0.path) == (index != 1))
+        #expect(manager.fileExists(atPath: pair.1.path) == (index != 1))
+    }
+}

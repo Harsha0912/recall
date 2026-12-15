@@ -65,6 +65,7 @@ extension RecallDatabase {
                 deleted.pendingFilesDeleted = try PendingMediaRows.discard(
                     in: folder,
                     writtenSince: start,
+                    before: end,
                     deleting: Set(files),
                     remove: removePending,
                     preserving: mediaFilePaths

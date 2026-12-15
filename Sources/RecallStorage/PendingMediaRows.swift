@@ -86,7 +86,8 @@ public enum PendingMediaRows {
             isRecent: {
                 (modified(folder.root.appendingPathComponent($0)) ?? .distantFuture) >= start
             },
-            deleting: []
+            deleting: [],
+            validate: { _ in }
         ) { [] }
         var removed = 0
         for path in targets
@@ -106,6 +107,7 @@ public enum PendingMediaRows {
     static func discard(
         in folder: MediaFolder,
         writtenSince start: Date,
+        before end: Date,
         deleting: Set<String>,
         remove: (URL) throws -> Bool,
         preserving savedFiles: () throws -> Set<String>
@@ -114,11 +116,14 @@ public enum PendingMediaRows {
             MediaFolder.folderName,
             isDirectory: false
         )
-        let files = try deletionFiles(under: root, writtenSince: start)
+        let files = try deletionFiles(under: root, writtenSince: start, before: end)
         let targets = try discardTargets(
             paths: files.paths,
             isRecent: files.recent.contains,
             deleting: deleting,
+            validate: { siblings in
+                if end != .distantFuture && siblings.count > 1 { throw POSIXError(.EINVAL) }
+            },
             preserving: savedFiles
         )
         guard files.locked.isDisjoint(with: targets) else { throw POSIXError(.EPERM) }
@@ -129,7 +134,8 @@ public enum PendingMediaRows {
         return removed
     }
 
-    private static func deletionFiles(under root: URL, writtenSince start: Date) throws
+    private static func deletionFiles(under root: URL, writtenSince start: Date, before end: Date)
+        throws
         -> (paths: [String], recent: Set<String>, locked: Set<String>)
     {
         var paths: [String] = []
@@ -158,7 +164,11 @@ public enum PendingMediaRows {
                 if entry.st_flags & protectedFlags != 0 { locked.insert(path) }
                 let stamp = entry.st_mtimespec
                 let time = Double(stamp.tv_sec) + Double(stamp.tv_nsec) / 1_000_000_000
-                if time >= start.timeIntervalSince1970 { recent.insert(path) }
+                if time >= start.timeIntervalSince1970
+                    && (end == .distantFuture || time < end.timeIntervalSince1970)
+                {
+                    recent.insert(path)
+                }
             }
         }
         return (paths, recent, locked)
@@ -168,6 +178,7 @@ public enum PendingMediaRows {
         paths: [String],
         isRecent: (String) -> Bool,
         deleting: Set<String>,
+        validate: ([String]) throws -> Void,
         preserving savedFiles: () throws -> Set<String>
     ) rethrows -> [String] {
         let pending = Set(paths.filter(isSidecar))
@@ -191,6 +202,7 @@ public enum PendingMediaRows {
             guard recent || retiring.contains("\(MediaFolder.folderName)/\(sidecar)") else {
                 continue
             }
+            try validate(siblings)
             if recent {
                 for path in siblings where !saved.contains("\(MediaFolder.folderName)/\(path)") {
                     targets.append(path)
