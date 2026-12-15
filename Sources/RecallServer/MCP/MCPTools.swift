@@ -196,8 +196,8 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_digest",
-            "Saved daily digest if available, else apps, windows and searches without "
-                + "screen text.",
+            "Saved daily digest if available, else apps, windows, speech times and searches "
+                + "without screen text or what was said.",
             properties: ["date": text("2026-11-28, today or yesterday.")],
             required: ["date"]
         ),

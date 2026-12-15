@@ -275,6 +275,8 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(markdown.hasPrefix("# Recap for \(day)"))
     #expect(markdown.contains("- Notes: Groceries, "))
     #expect(!markdown.contains("milk eggs bread"))
+    #expect(markdown.contains("## Speech"))
+    #expect(!markdown.contains("budget"))
 }
 
 @Test func theRecapLeavesTimeAwayOutOfAWindowsMinutes() async throws {

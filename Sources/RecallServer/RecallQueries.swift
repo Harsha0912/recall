@@ -153,6 +153,11 @@ public struct RecallQueries: Sendable {
             visits: try database.moments.windowVisits(from: start, to: end, limit: 500),
             moments: try database.moments.moments(from: start, to: end),
             away: try database.moments.awayStretches(from: start, to: end),
+            speech: try database.transcripts.segments(
+                startedFrom: start,
+                to: end,
+                withTextOnly: true
+            ),
             searches: try searches(from: start, to: end, limit: 15),
             timeZone: .current
         )
