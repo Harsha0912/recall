@@ -37,6 +37,8 @@ private func speech(
 private let zoom = "us.zoom.xos"
 private let chrome = "com.google.Chrome"
 private let slack = "com.tinyspeck.slackmacgap"
+private let teams = "com.microsoft.teams2"
+private let faceTime = "com.apple.FaceTime"
 
 @Test func aZoomCallWithSpeechIsOneSpan() {
     let moments = [moment(0, to: 60, bundle: zoom), moment(120, to: 600, bundle: zoom)]
@@ -73,7 +75,7 @@ private let slack = "com.tinyspeck.slackmacgap"
 }
 
 @Test func anOpenCallAppWithoutSpeechIsNotACall() {
-    let moments = [moment(0, to: 1_800, bundle: "com.microsoft.teams2")]
+    let moments = [moment(0, to: 1_800, bundle: teams)]
     let spans = CallSpanDetector.spans(moments: moments, transcripts: [speech(100, 120)])
 
     #expect(spans.isEmpty)
@@ -128,16 +130,62 @@ private let slack = "com.tinyspeck.slackmacgap"
 @Test func switchingPlatformStartsANewSpan() {
     let moments = [
         moment(0, to: 600, bundle: zoom),
-        moment(600, to: 1_200, bundle: "com.apple.FaceTime"),
+        moment(600, to: 1_200, bundle: faceTime),
     ]
-    let spans = CallSpanDetector.spans(moments: moments, transcripts: [speech(0, 1_200)])
+    let transcripts = [speech(0, 700), speech(700, 1_200)]
+    let spans = CallSpanDetector.spans(moments: moments, transcripts: transcripts)
 
-    #expect(spans.map(\.platform) == [.zoom])
-    #expect(spans.first?.speechSeconds == 1_200)
+    #expect(
+        spans == [
+            CallSpan(platform: .zoom, start: at(0), end: at(600), speechSeconds: 700),
+            CallSpan(platform: .faceTime, start: at(600), end: at(1_200), speechSeconds: 500),
+        ]
+    )
+}
+
+@Test func aCallThatEndsBeforeAnotherPlatformStartsIsTwoSpans() {
+    let moments = [
+        moment(0, to: 600, bundle: zoom),
+        moment(720, to: 1_320, bundle: faceTime),
+    ]
+    let zoomTalk = stride(from: 0.0, to: 600, by: 60).map { speech($0, $0 + 50) }
+    let faceTimeTalk = stride(from: 720.0, to: 1_320, by: 60).map { speech($0, $0 + 50) }
+    let spans = CallSpanDetector.spans(moments: moments, transcripts: zoomTalk + faceTimeTalk)
+
+    #expect(
+        spans == [
+            CallSpan(platform: .zoom, start: at(0), end: at(600), speechSeconds: 500),
+            CallSpan(platform: .faceTime, start: at(720), end: at(1_320), speechSeconds: 500),
+        ]
+    )
+}
+
+@Test func glancingAtAnotherCallAppKeepsOneSpan() {
+    let moments = [
+        moment(0, to: 300, bundle: zoom),
+        moment(300, to: 360, bundle: teams),
+        moment(360, to: 900, bundle: zoom),
+        moment(900, to: 960, bundle: teams),
+        moment(960, to: 1_800, bundle: zoom),
+    ]
+    let transcripts = stride(from: 0.0, to: 1_800, by: 60).map { speech($0, $0 + 50) }
+    let spans = CallSpanDetector.spans(moments: moments, transcripts: transcripts)
+
+    #expect(
+        spans == [CallSpan(platform: .zoom, start: at(0), end: at(1_800), speechSeconds: 1_500)]
+    )
+}
+
+@Test func speechAloneCannotStretchACallForever() {
+    let moments = [moment(0, to: 600, bundle: zoom)]
+    let transcripts = stride(from: 0.0, to: 7_200, by: 60).map { speech($0, $0 + 50) }
+    let spans = CallSpanDetector.spans(moments: moments, transcripts: transcripts)
+
+    #expect(spans == [CallSpan(platform: .zoom, start: at(0), end: at(950), speechSeconds: 800)])
 }
 
 @Test func micSpeechCountsToo() {
-    let moments = [moment(0, to: 300, bundle: "com.apple.FaceTime")]
+    let moments = [moment(0, to: 300, bundle: faceTime)]
     let spans = CallSpanDetector.spans(
         moments: moments,
         transcripts: [speech(0, 60, stream: .mic)]
@@ -164,11 +212,13 @@ private let slack = "com.tinyspeck.slackmacgap"
 
 @Test func theMinimumSpeechCanBeLowered() {
     let moments = [moment(0, to: 600, bundle: zoom)]
+    let transcripts = [speech(10, 20)]
     let spans = CallSpanDetector.spans(
         moments: moments,
-        transcripts: [speech(10, 20)],
+        transcripts: transcripts,
         minimumSpeech: 5
     )
 
     #expect(spans.count == 1)
+    #expect(CallSpanDetector.spans(moments: moments, transcripts: transcripts).isEmpty)
 }
