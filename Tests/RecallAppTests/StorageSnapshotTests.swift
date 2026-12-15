@@ -4,6 +4,7 @@ import Testing
 
 @testable import RecallApp
 
+@MainActor
 @Test func storageSnapshotCountsDatabaseFilesAndLocalMedia() async throws {
     let folder = temporaryFolder()
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -26,7 +27,8 @@ import Testing
         try Data(repeating: 0, count: count).write(to: file)
     }
 
-    let snapshot = try await StorageSnapshot.measure(in: folder)
+    let model = SettingsModel(dataDirectory: folder, usage: { nil }, handle: { _ in })
+    let snapshot = try await model.storage()
 
     #expect(snapshot.database == 163)
     #expect(snapshot.video == 65)

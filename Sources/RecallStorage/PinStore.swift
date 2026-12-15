@@ -77,10 +77,7 @@ public final class PinStore: @unchecked Sendable {
     }
 
     func hides(_ pin: Pin) -> Bool {
-        guard let bundleID = pin.bundleID else {
-            return !hidden.bundleIDs.isEmpty || hidden.hides(bundleID: "", url: pin.url)
-        }
-        return hidden.hides(bundleID: bundleID, url: pin.url)
+        hidden.hidesScreen(bundleID: pin.bundleID, url: pin.url, at: pin.time)
     }
 
     @discardableResult

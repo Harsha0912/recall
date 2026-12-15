@@ -45,7 +45,7 @@ public final class RecallDatabase: @unchecked Sendable {
         audioSegments = other.audioSegments
         transcripts = other.transcripts
         self.video = video
-        embeddings = other.embeddings
+        embeddings = EmbeddingStore(database: other.database, hidden: moments.hidden)
         self.pins = pins
     }
 
