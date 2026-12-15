@@ -20,7 +20,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var claudeHiddenBundleIDs: [String] = []
     public var aiHiddenIntervals: [AppHideInterval] = []
     public var claudeHiddenHosts: [String] = []
-    public var claudeScreenText: Bool?
 
     public var hotKeys: HotKeySettings?
 
@@ -91,7 +90,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
         claudeHiddenHosts =
             try container.decodeIfPresent([String].self, forKey: .claudeHiddenHosts) ?? []
-        claudeScreenText = try container.decodeIfPresent(Bool.self, forKey: .claudeScreenText)
         hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
     }
 
@@ -105,7 +103,11 @@ public struct UserSettings: Equatable, Codable, Sendable {
         guard let fields = object as? [String: Any] else {
             throw UserSettingsError.notAnObject
         }
-        try checkKeys(fields, allowed: CodingKeys.allCases.map(\.rawValue), prefix: "")
+        try checkKeys(
+            fields,
+            allowed: CodingKeys.allCases.map(\.rawValue) + ["claudeScreenText"],
+            prefix: ""
+        )
         if let visual = fields[CodingKeys.visualRecord.rawValue] as? [String: Any] {
             let allowed = VisualRecordSettings.CodingKeys.allCases.map(\.rawValue)
             try checkKeys(visual, allowed: allowed, prefix: "visualRecord.")
@@ -156,7 +158,6 @@ public struct UserSettings: Equatable, Codable, Sendable {
             hosts: claudeHiddenHosts,
             intervals: aiHiddenIntervals
         )
-        result.claudeScreenText = claudeScreenText ?? false
         if let recordPrivateWindows {
             result.exclusions.recordsPrivateWindows = recordPrivateWindows
         }
@@ -253,6 +254,5 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case claudeHiddenBundleIDs
         case aiHiddenIntervals
         case claudeHiddenHosts
-        case claudeScreenText
     }
 }
