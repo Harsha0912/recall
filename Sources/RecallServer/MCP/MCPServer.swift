@@ -171,8 +171,10 @@ public struct MCPServer: Sendable {
         Then start with a narrow search or a short time range and widen only if needed. \
         For possible follow-ups, you can use get_open_threads. Check the evidence and \
         decide whether anything still needs attention. \
-        Times in answers are ISO 8601 in UTC; the user's time \
-        zone is \(timeZone.identifier). A date like 2026-11-28, today or yesterday starts \
+        Search JSON and get_transcript use ISO 8601 in UTC. Display times in \
+        \(timeZone.identifier) and label the zone. get_digest and text search results already \
+        use that local time. \
+        A date like 2026-11-28, today or yesterday starts \
         at midnight in \(timeZone.identifier). For since and until, use ISO 8601, \
         a date, a duration before now like 30m, 2h or 3d ago, or a clock time like 14:05 \
         (the latest occurrence in the user's time zone). Snippets mark matching words with **. \
