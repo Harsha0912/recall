@@ -132,7 +132,7 @@ enum FileStamp: Equatable {
 public final class RecordingObservation: Sendable {
     private let timer: any DispatchSourceTimer
 
-    let initial: RecordingState
+    package let initial: RecordingState
     fileprivate let latest: OSAllocatedUnfairLock<(state: RecordingState?, retry: Bool)>
 
     init(timer: any DispatchSourceTimer, initial: RecordingState?) {
