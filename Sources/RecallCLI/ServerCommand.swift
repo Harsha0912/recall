@@ -127,7 +127,8 @@ enum ServerSetup {
         HTTPServer(
             queries: try queries(dataDirectory: dataDirectory),
             dataDirectory: dataDirectory,
-            allowedOrigins: config.server.allowedOrigins ?? []
+            allowedOrigins: config.server.allowedOrigins ?? [],
+            claudeHidden: config.claudeHidden
         )
     }
 

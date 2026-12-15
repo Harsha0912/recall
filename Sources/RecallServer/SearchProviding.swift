@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallStorage
 
 public protocol SearchProviding: Sendable {
     var supportedModes: [SearchMode] { get }
@@ -7,6 +8,8 @@ public protocol SearchProviding: Sendable {
     var meaningNote: String? { get }
 
     func search(_ request: SearchRequest) async throws -> SearchReply
+
+    func reading(_ database: RecallDatabase) -> any SearchProviding
 }
 
 extension SearchProviding {
