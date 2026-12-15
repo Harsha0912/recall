@@ -63,7 +63,11 @@ final class ContextPreviewController: NSObject, NSWindowDelegate {
         return model
     }
 
-    nonisolated static func returnTarget<App: Equatable>(front: App?, current: App, earlier: App?) -> App? {
+    nonisolated static func returnTarget<App: Equatable>(
+        front: App?,
+        current: App,
+        earlier: App?
+    ) -> App? {
         guard let front, front != current else { return earlier }
         return front
     }
