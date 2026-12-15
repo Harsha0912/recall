@@ -60,9 +60,43 @@ extension RedactionRule {
         regex: #"\b"# + spelled("password", "passcode", "passphrase")
             + #"[\t\p{Zs}\p{Cf}]{1,6}(?:is|was)"#
             + #"[\t\p{Zs}\p{Cf}:]{1,6}"#
-            + #"("# + quotedPassword + #"|[^\s"'\[]{1,64})"#,
+            + #"("# + quotedPassword + #"|[^\s"'\[]{1,64}"# + moreDigits + ")",
         caseInsensitive: true,
         secretGroup: 1
+    )
+
+    private static let digitToken =
+        #"(?:[0-9][A-Za-z0-9]{0,31}|(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b)"#
+
+    private static let moreDigits = #"(?:[\t\p{Zs}\p{Cf},.-]{1,3}"# + digitToken + #"){0,31}"#
+
+    private static func numberAfter(_ cue: String) -> String {
+        #"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{0,30}[_-])?(?:"# + cue + ")"
+            + #"(?:(?:'s|’s|[\t\p{Zs}\p{Cf}]{1,6}(?:is|was))[\t\p{Zs}\p{Cf}:]{1,6}"#
+            + #"|["']?[\t\p{Zs}\p{Cf}]{0,6}[:=][\t\p{Zs}\p{Cf}]{0,6}["']?)"#
+            + "(" + digitToken + moreDigits + ")"
+    }
+
+    public static let pinSentence = RedactionRule(
+        name: "PIN or security code",
+        label: "pin",
+        regex: numberAfter(
+            spelled("pin") + #"(?:[\t\p{Zs}\p{Cf}-]{0,3}"# + spelled("code", "number") + ")?"
+                + "|" + spelled("security") + #"[\t\p{Zs}\p{Cf}-]{0,3}"# + spelled("code")
+                + "|" + spelled("cvv", "cvc", "csc") + "2?"
+        ),
+        caseInsensitive: true,
+        secretGroup: 1,
+        isSecret: { SecretChecks.digitCount($0) >= 3 }
+    )
+
+    public static let cardNumberSentence = RedactionRule(
+        name: "Card number after its label",
+        label: "card",
+        regex: numberAfter(spelled("card") + #"[\t\p{Zs}\p{Cf}-]{0,3}"# + spelled("number")),
+        caseInsensitive: true,
+        secretGroup: 1,
+        isSecret: { SecretChecks.digitCount($0) >= 3 }
     )
 
     public static let passwordFlag = RedactionRule(

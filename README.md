@@ -26,7 +26,7 @@ What Recall never records:
 - A browser page whose address Recall cannot read, because it cannot check that page against the blocked sites.
 - Password fields, the mouse pointer, and Recall's own menus and windows.
 
-Before saving text, Recall masks card numbers, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Every MCP answer goes through the masking again on its way out, so text saved before a newer rule existed still reaches Claude masked. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
+Before saving text, Recall masks card numbers, PINs, security codes, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Every MCP answer goes through the masking again on its way out, so text saved before a newer rule existed still reaches Claude masked. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
 If you connect Claude Code, Claude Desktop or Codex, the assistant can send Recall's answers to its model provider. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
 
