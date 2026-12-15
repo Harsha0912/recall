@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 import RecallTestSupport
 import Testing
 
