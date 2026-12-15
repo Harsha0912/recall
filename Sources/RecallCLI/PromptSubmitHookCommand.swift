@@ -150,11 +150,15 @@ struct PromptSubmitHookCommand: ParsableCommand {
         return formatter
     }
 
-    static func keywordHits(_ terms: [String], dataDirectory: URL) throws -> [PromptHit] {
+    static func keywordHits(
+        _ terms: [String],
+        dataDirectory: URL,
+        keyStore: KeyStore = KeychainKeyStore(allowsInteraction: false)
+    ) throws -> [PromptHit] {
         guard
-            let database = try RecallDatabase.openExisting(
+            let database = try RecallDatabase.openForClaude(
                 in: dataDirectory,
-                keyStore: KeychainKeyStore(allowsInteraction: false),
+                keyStore: keyStore,
                 upgrade: upgrade
             )
         else {

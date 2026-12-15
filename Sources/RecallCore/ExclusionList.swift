@@ -86,7 +86,7 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         }
     }
 
-    private func blockedHost(for url: String?) -> String? {
+    func blockedHost(for url: String?) -> String? {
         guard let url = url.flatMap(URL.init(string:)),
             let rawHost = url.host(percentEncoded: false) ?? url.host()
         else {

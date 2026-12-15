@@ -32,6 +32,17 @@ public final class RecallDatabase: @unchecked Sendable {
         pins = PinStore(database: database)
     }
 
+    init(sharing other: RecallDatabase, moments: MomentStore) {
+        database = other.database
+        fileURL = other.fileURL
+        purgeMarker = other.purgeMarker
+        self.moments = moments
+        audioSegments = other.audioSegments
+        transcripts = other.transcripts
+        video = other.video
+        embeddings = other.embeddings
+    }
+
     public func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
         try database.inTransaction(body)
     }
