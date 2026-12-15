@@ -148,7 +148,8 @@ enum ServerSetup {
     }
 
     static func queries(dataDirectory: URL) throws -> RecallQueries {
-        guard let queries = try recordedQueries(dataDirectory: dataDirectory) else {
+        let opened = try recordedQueries(dataDirectory: dataDirectory, hidingFromClaude: false)
+        guard let queries = opened else {
             throw ValidationError(
                 "No recordings yet in \(dataDirectory.path). "
                     + "Start Recall.app, or run `recall capture --once`, first."
@@ -159,15 +160,20 @@ enum ServerSetup {
 
     static func recordedQueries(
         dataDirectory: URL,
-        keyStore: KeychainKeyStore = KeychainKeyStore()
+        keyStore: KeyStore & Sendable = KeychainKeyStore(),
+        hidingFromClaude: Bool = true
     ) throws -> RecallQueries? {
-        guard
-            let database = try RecallDatabase.openExisting(
+        let opened: RecallDatabase?
+        if hidingFromClaude {
+            opened = try RecallDatabase.openForClaude(in: dataDirectory, keyStore: keyStore)
+        } else {
+            opened = try RecallDatabase.openExisting(
                 in: dataDirectory,
                 keyStore: keyStore,
                 upgrade: .printing
             )
-        else {
+        }
+        guard let database = opened else {
             return nil
         }
         return RecallQueries(

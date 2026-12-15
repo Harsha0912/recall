@@ -358,6 +358,8 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 {
   "excludedBundleIDs": ["com.example.MyBankApp"],
   "excludedHosts": ["mycreditunion.org", "myclinic.example"],
+  "claudeHiddenBundleIDs": ["com.example.Journal"],
+  "claudeHiddenHosts": ["myclinic.example"],
   "captureIntervalSeconds": 2,
   "transcriptionTier": "auto",
   "visualRecord": {"enabled": true, "resolutionScale": 0.5, "maxFramesPerSecond": 0.5, "retentionDays": 7},
@@ -369,6 +371,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 ```
 
 - `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
+- `claudeHiddenBundleIDs` and `claudeHiddenHosts` keep recording an app or site but hide it from Claude: `recall mcp`, both Claude Code hooks, `recall context` and `recall search` leave it out. A site also covers its subdomains. Your search panel and search page still show it. The local server's HTTP routes do not hide it yet.
 - Add browsers Recall misses to `alwaysBrowserBundleIDs`. Use `neverBrowserBundleIDs` only for apps mistaken for browsers because it disables address and blocked-site checks. App exclusions and private-title checks still apply. IDs match exactly, ignoring case. `alwaysBrowserBundleIDs` wins conflicts, and Tor Browser and Mullvad Browser always count as browsers. Restart Recall after changes.
 - `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and the Recall menu say which mode is on. Quit and reopen Recall after changing it.
 - `captureIntervalSeconds` is how often screen text is read. The default is 2, the smallest allowed is 0.5. When nobody has touched the keyboard, mouse or trackpad for 30 seconds and the front window's text did not change, Recall reads it every 10 seconds instead, until the text changes or you touch the Mac.
