@@ -18,7 +18,7 @@ struct SessionStartHookCommand: ParsableCommand {
     )
 
     static let header: String =
-        "Below is get_current_context's answer at the time it names. "
+        "Recall's screen memory, the same as get_current_context then. "
         + "Use this note only for the user's first message; "
         + "call get_current_context for later questions. "
         + "Use Recall's other tools for older days or specifics."

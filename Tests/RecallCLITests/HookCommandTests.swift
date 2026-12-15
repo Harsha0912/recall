@@ -23,8 +23,8 @@ import Testing
 @Test func sessionStartHeaderLeavesTheStampToTheNote() {
     let header = SessionStartHookCommand.header
 
-    #expect(header.hasPrefix("Below is get_current_context's answer at the time it names. "))
-    #expect(header.contains("Use this note only for the user's first message"))
+    #expect(header.hasPrefix("Recall's screen memory, the same as get_current_context then. "))
+    #expect(header.contains("then. Use this note only for the user's first message;"))
     #expect(header.contains("call get_current_context for later questions"))
     #expect(header.contains("Use Recall's other tools for older days or specifics."))
     #expect(!header.contains("Screen text"))

@@ -40,8 +40,9 @@ extension RecallQueries {
                 timeZone: .current
             )
         }
+        guard let warning else { return MCPTools.outgoing(note) }
         var lines = note.components(separatedBy: "\n")
-        lines.insert(contentsOf: [warning].compactMap { $0 }, at: min(1, lines.count))
+        lines.insert(warning, at: 1)
         return MCPTools.outgoing(lines.joined(separator: "\n"))
     }
 

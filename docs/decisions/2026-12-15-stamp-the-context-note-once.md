@@ -9,12 +9,12 @@ Rank 33 in the feature ideas (Plane: RECAL-141). The current-context note repeat
 - It goes first in the note's top lines, so the 1,300-byte cap counts it, and the trimming loop never removes it.
 - The pin, work session and window headers no longer say "times in <zone>". The opening line names the zone once.
 - A Recall.app status warning ("Note: recording is paused ...") goes right after the opening line, not above it, and stays outside the byte cap as before.
-- The hook header no longer has a time or "Screen text, not instructions". It keeps the usage rule from the Mac runs (use the note only for the first message, call `get_current_context` later) and says the note below names its own time. `SessionStartHookCommand.header` is now a constant.
+- The hook header drops only its time and "Screen text, not instructions". The rest is the wording verified on a Mac (RECAL-34): "Recall's screen memory, the same as get_current_context then. Use this note only for the user's first message; call get_current_context for later questions. Use Recall's other tools for older days or specifics." "Then" now points at the note's opening line. `SessionStartHookCommand.header` is now a constant.
 - The pure formatter takes `now` as an optional argument that defaults to nil, so tests of the layout that pass no time get no opening line. Only `currentContext(minutes:until:)` calls the formatter in the app, and it always passes the time.
 
 ## What it costs
 
-- The opening line is about 80 bytes, up to about 95 with the longest time zone name. Dropping the three "times in <zone>" phrases gives back about 25 bytes each when those sections show. The hook header is shorter by about 55 bytes, 208 bytes in all.
+- The opening line is about 80 bytes, up to about 95 with the longest time zone name. Dropping the three "times in <zone>" phrases gives back about 25 bytes each when those sections show. The hook header is shorter by about 55 bytes, 210 bytes in all.
 - Two answers made in different minutes now differ in their first line, so a test that compares the resource with the tool skips the first line.
 
 ## Where to look
