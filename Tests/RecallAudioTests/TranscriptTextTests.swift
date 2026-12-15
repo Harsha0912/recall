@@ -52,7 +52,7 @@ private func redactedAfter(
     TranscriptRedactor().redact(
         text,
         startingAt: spokenAt.addingTimeInterval(gap),
-        after: TranscriptRedactor.Spoken(text: cue, endedAt: spokenAt)
+        after: TranscriptRedactor.Spoken(redactedText: cue, endedAt: spokenAt)
     )
 }
 

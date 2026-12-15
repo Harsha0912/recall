@@ -7,11 +7,11 @@ public struct TranscriptRedactor: Sendable {
     static let carriedWords = 8
 
     public struct Spoken: Equatable, Sendable {
-        public var text: String
-        public var endedAt: Date
+        public let text: String
+        public let endedAt: Date
 
-        public init(text: String, endedAt: Date) {
-            self.text = text
+        public init(redactedText: String, endedAt: Date) {
+            self.text = String(TranscriptRedactor.lastWords(of: redactedText).suffix(256))
             self.endedAt = endedAt
         }
     }
@@ -30,7 +30,7 @@ public struct TranscriptRedactor: Sendable {
         let alone = redact(text)
         guard let previous, abs(start.timeIntervalSince(previous.endedAt)) <= Self.carriedSeconds
         else { return alone }
-        let cue = Self.lastWords(of: previous.text)
+        let cue = previous.text
         let maskedCue = redact(cue)
         let together = redact(cue + " " + alone)
         guard !cue.isEmpty, together.hasPrefix(maskedCue + " ") else { return alone }

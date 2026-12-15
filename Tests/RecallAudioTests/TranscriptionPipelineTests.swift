@@ -198,3 +198,36 @@ private func chunk(
     #expect(texts.count == 2)
     #expect(!texts.joined().contains("hunter2"))
 }
+
+@Test func theNextSegmentReceivesOnlyTheEndOfTheMaskedTranscript() async throws {
+    let engine = ScriptedEngine { _ in
+        [
+            TranscriptSegment(
+                start: 0,
+                end: 1,
+                text: "earlier unrelated words my password is hunter2 and my password is."
+            )
+        ]
+    }
+    let transcriber = ChunkTranscriber(engine: engine, diarizer: nil)
+    let heard = try await transcriber.listen(to: loudSecond)
+    var labels = SpeakerLabels(stream: .mic)
+    var previous: TranscriptRedactor.Spoken?
+    _ = transcriber.records(
+        from: heard,
+        stream: .mic,
+        startedAt: start,
+        audioSegmentID: nil,
+        labels: &labels,
+        previous: &previous
+    )
+
+    let cue = try #require(previous)
+    #expect(cue.text == "my password is [REDACTED:password] and my password is")
+    let next = transcriber.redactor.redact(
+        "hunter3",
+        startingAt: start.addingTimeInterval(2),
+        after: cue
+    )
+    #expect(next == "[REDACTED:password]")
+}

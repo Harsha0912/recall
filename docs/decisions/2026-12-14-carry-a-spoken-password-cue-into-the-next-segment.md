@@ -4,7 +4,7 @@
 
 `TranscriptRedactor.redact(_:startingAt:after:)` now redacts each segment together with the last 8 words of the segment before it on the same stream, when the two are at most 10 s apart. It trims a sentence end (`.`, `,`, `!`, `?`, `…`) off those words, because the engine often writes "my password is." It then cuts the earlier words back off and redacts the rest once more on its own, so the segment never keeps less masking than it would alone. If a mask spans the join, such as a card number split across the two segments, the segment is redacted alone, as before.
 
-We reuse the existing rules instead of adding a list of spoken cues. Whatever the screen redactor treats as a cue ("password is", "passcode is", "password:" and so on) now works across a pause too. The words before stay in the `StreamWorker` actor's memory until the next segment and are never saved.
+We reuse the existing rules instead of adding a list of spoken cues. Whatever the screen redactor treats as a cue ("password is", "passcode is", "password:" and so on) now works across a pause too. The worker keeps only the last eight words of the masked result, capped at 256 characters, and the segment end time. The next segment replaces this context. The ten-second limit controls when the worker uses it.
 
 The cost: a cue answered by something that is not a secret, such as "what my password is? No idea.", masks "No". The redactor already masks a little too much in the same way within one segment.
 

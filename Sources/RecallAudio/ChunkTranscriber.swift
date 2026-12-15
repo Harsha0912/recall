@@ -57,6 +57,7 @@ public struct ChunkTranscriber: Sendable {
             guard !text.isEmpty else { continue }
             let segmentStart = startedAt.addingTimeInterval(segment.start)
             let segmentEnd = startedAt.addingTimeInterval(segment.end)
+            let masked = redactor.redact(text, startingAt: segmentStart, after: previous)
             records.append(
                 TranscriptRecord(
                     audioSegmentID: audioSegmentID,
@@ -64,10 +65,10 @@ public struct ChunkTranscriber: Sendable {
                     startedAt: segmentStart,
                     endedAt: segmentEnd,
                     speaker: labels.label(for: speakerID),
-                    text: redactor.redact(text, startingAt: segmentStart, after: previous)
+                    text: masked
                 )
             )
-            previous = TranscriptRedactor.Spoken(text: text, endedAt: segmentEnd)
+            previous = TranscriptRedactor.Spoken(redactedText: masked, endedAt: segmentEnd)
         }
         return records
     }
