@@ -117,3 +117,49 @@ import Testing
     #expect(excerpt.contains("Café Harbor"))
     #expect(excerpt.count <= AnswerLines.maxCharacters)
 }
+
+@Test(arguments: [false, true])
+func withdrawalKeepsTheLatestRepeatedObservation(prefix: Bool) async throws {
+    let f = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: f.folder) }
+    let title = "Atlas release"
+    let blocked = "Atlas release blocked"
+    let approved = "Atlas release approved"
+    try f.addMoment(blocked, title: title)
+    try f.addMoment(approved, title: title, minutes: 10)
+    let latest = try f.addMoment(blocked, title: title, minutes: 20)
+    let service = f.service(useFake: false)
+    var request = SearchRequest(query: "atlas release", mode: .keyword)
+    request.matchLastWordPrefix = prefix
+    let items = try await service.search(request).items
+    #expect(items.map(\.text) == [blocked, approved])
+    #expect(items.first?.similar == 1)
+    #expect(items.first?.time == latest.timestamp)
+    request.since = MeaningFixture.start.addingTimeInterval(60)
+    #expect(try await service.search(request).items.map(\.text) == [blocked, approved])
+    request.since = nil
+    request.phrase = true
+    #expect(try await service.search(request).items.first?.time == latest.timestamp)
+}
+
+@Test func repeatedScreenTextOnlyUsesVisibleVersionsOfTheSameWindow() async throws {
+    let f = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: f.folder) }
+    let original = "Bridge repair draft"
+    let revision = "Bridge repair scheduled for the north approach after the summer festival"
+    let title = "Bridge repair"
+    try f.addMoment(original, title: title)
+    try f.addMoment(revision, title: "Bridge repair updates", minutes: 1)
+    let hidden = try f.addMoment(revision, title: title, minutes: 2)
+    try f.addMoment(original, title: title, minutes: 3)
+    let interval = AppHideInterval(
+        bundleID: hidden.bundleID,
+        start: hidden.timestamp,
+        end: hidden.timestamp.addingTimeInterval(1)
+    )
+    let shared = f.database.hiding(ShareFilter(intervals: [interval]))
+    let service = SearchService(database: shared, engine: nil)
+    let items = try await service.search(SearchRequest(query: "bridge repair")).items
+    #expect(items.map(\.text) == [original, revision])
+    #expect(items.last?.time == MeaningFixture.start.addingTimeInterval(60))
+}
