@@ -246,7 +246,8 @@ struct MCPTools: Sendable {
         tool(
             "get_recent_activity",
             "Look beyond get_current_context. Foreground apps, windows and pages "
-                + "newest first, one line per window with first/last seen. No screen text. "
+                + "newest first, one line per window with first/last seen, plus minutes on screen "
+                + "for ranges up to 24h. No screen text. "
                 + "Details via search or get_timeline.",
             properties: [
                 "since": text("Default 2h before until."),

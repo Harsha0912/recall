@@ -236,8 +236,7 @@ extension RecallQueries {
                 : (first.key.app, first.key.title) < (second.key.app, second.key.title)
         }
         let windows = ranked.prefix(projectWindowLimit).map { window in
-            let minutes = Int((window.value / 60).rounded())
-            let time = minutes < 1 ? "<1 min" : "\(minutes) min"
+            let time = DayRecap.shortOnScreen(window.value)
             let label = shortLabel(
                 MCPTools.outgoing("\(window.key.app): \(window.key.title)"),
                 bytes: readingLabelBytes
@@ -413,8 +412,7 @@ extension RecallQueries {
             if let host = host(of: visit), !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"
             }
-            let minutes = Int((seconds(visit) / 60).rounded())
-            let time = minutes < 1 ? "<1 min" : "\(minutes) min"
+            let time = DayRecap.shortOnScreen(seconds(visit))
             return "\(clock.string(from: visit.lastSeen)) \(line) (\(time))"
         }
         let fresh = searches.filter { !searchedBefore.contains($0.query.lowercased()) }
