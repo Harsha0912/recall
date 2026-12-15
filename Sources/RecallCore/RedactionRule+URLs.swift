@@ -32,4 +32,20 @@ extension RedactionRule {
         caseInsensitive: true,
         secretGroup: 1
     )
+
+    public static let urlRandomParameter = RedactionRule(
+        name: "Random value in a URL query",
+        label: "token",
+        regex: #"[?&#;][A-Za-z0-9_.\[\]-]{1,64}=([^&#\s]{16,})"#,
+        secretGroup: 1,
+        isSecret: RedactionRule.hasRandomRun
+    )
+
+    static func hasRandomRun(_ value: String) -> Bool {
+        let runs = value.split { character in
+            !(character.isASCII && (character.isLetter || character.isNumber))
+                && character != "_" && character != "-"
+        }
+        return runs.contains { $0.count >= 16 && SecretChecks.looksRandom(String($0)) }
+    }
 }

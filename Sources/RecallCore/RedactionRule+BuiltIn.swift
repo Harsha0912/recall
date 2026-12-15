@@ -9,6 +9,7 @@ extension RedactionRule {
         urlCredentials,
         urlPasswordParameter,
         urlTokenParameter,
+        urlRandomParameter,
         jsonWebToken,
         openAIOrAnthropicKey,
         gitHubToken,
