@@ -21,7 +21,10 @@ extension MomentStore {
         )
         try statement.bind(id.uuidString, at: 1)
         guard try statement.step() else { return nil }
-        return StoredRow(rowID: statement.int64(at: 9), moment: try Self.moment(from: statement))
+        return StoredRow(
+            rowID: statement.int64(at: 9),
+            moment: try Self.storedMoment(from: statement)
+        )
     }
 
     func writeBlocks(of text: String, rowID: Int64) throws {

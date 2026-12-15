@@ -179,7 +179,16 @@ public final class MomentStore: @unchecked Sendable {
         var hits: [SearchHit] = []
         while try statement.step() {
             let moment = try Self.moment(from: statement)
-            hits.append(SearchHit(moment: moment, snippet: statement.string(at: 9) ?? ""))
+            var snippet = statement.string(at: 9) ?? ""
+            let storedTitle = statement.string(at: 4) ?? ""
+            if storedTitle != moment.windowTitle {
+                let plain = snippet.replacingOccurrences(of: Self.highlightStart, with: "")
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+                if storedTitle.contains(plain) || !moment.text.contains(plain) {
+                    snippet = moment.windowTitle
+                }
+            }
+            hits.append(SearchHit(moment: moment, snippet: snippet))
         }
         return hits
     }
@@ -204,6 +213,16 @@ public final class MomentStore: @unchecked Sendable {
         """
 
     static func moment(from row: Statement) throws -> Moment {
+        var moment = try storedMoment(from: row)
+        moment.windowTitle = MessagesTitle.maskingPhones(
+            in: moment.windowTitle,
+            app: moment.appName,
+            bundleID: moment.bundleID
+        )
+        return moment
+    }
+
+    static func storedMoment(from row: Statement) throws -> Moment {
         guard
             let idText = row.string(at: 0),
             let id = UUID(uuidString: idText),

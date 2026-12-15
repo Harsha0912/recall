@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 
 extension MomentStore {
     public func appCount(from start: Date, to end: Date) throws -> Int {
@@ -49,7 +50,7 @@ extension MomentStore {
         try database.locked {
             let statement = try database.prepare(
                 """
-                SELECT app_name, window_title, url,
+                SELECT app_name, window_title, url, bundle_id,
                        min(timestamp), max(coalesce(updated_at, timestamp)) AS last_seen
                 FROM moments WHERE \(Self.overlapsSQL)
                 AND \(MentionFilter.sql(firstParameter: 4))
@@ -60,15 +61,35 @@ extension MomentStore {
             try statement.bind(end, at: 2)
             try statement.bind(limit, at: 3)
             try MentionFilter.bind(words, to: statement, from: 4)
+            struct WindowKey: Hashable {
+                let app: String
+                let title: String
+                let url: String?
+            }
+            var positions: [WindowKey: Int] = [:]
             var visits: [WindowVisit] = []
             while try statement.step() {
+                let app = statement.string(at: 0) ?? ""
+                let title = MessagesTitle.maskingPhones(
+                    in: statement.string(at: 1) ?? "",
+                    app: app,
+                    bundleID: statement.string(at: 3) ?? ""
+                )
+                let url = statement.string(at: 2)
+                let first = Date(timeIntervalSince1970: statement.double(at: 4))
+                let key = WindowKey(app: app, title: title, url: url)
+                if let index = positions[key] {
+                    visits[index].firstSeen = min(visits[index].firstSeen, first)
+                    continue
+                }
+                positions[key] = visits.count
                 visits.append(
                     WindowVisit(
-                        app: statement.string(at: 0) ?? "",
-                        windowTitle: statement.string(at: 1) ?? "",
-                        url: statement.string(at: 2),
-                        firstSeen: Date(timeIntervalSince1970: statement.double(at: 3)),
-                        lastSeen: Date(timeIntervalSince1970: statement.double(at: 4))
+                        app: app,
+                        windowTitle: title,
+                        url: url,
+                        firstSeen: first,
+                        lastSeen: Date(timeIntervalSince1970: statement.double(at: 5))
                     )
                 )
             }

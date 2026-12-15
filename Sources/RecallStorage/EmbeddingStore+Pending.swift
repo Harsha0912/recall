@@ -43,7 +43,7 @@ extension EmbeddingStore {
                 try settled.reset()
                 try settled.bind(unembedded.int64(at: 0), at: 1)
                 guard try settled.step() else { continue }
-                let moment = try MomentStore.moment(from: settled)
+                let moment = try MomentStore.storedMoment(from: settled)
                 pending.append(PendingMoment(rowID: settled.int64(at: 9), moment: moment))
             }
             return pending
