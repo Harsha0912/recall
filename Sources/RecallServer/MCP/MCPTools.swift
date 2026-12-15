@@ -224,6 +224,7 @@ struct MCPTools: Sendable {
                     "Instead of since, start at the Nth last speech group before until. "
                         + "Gaps of at least 5 min separate groups."
                 ),
+                "call": text("Last call start time, like 14:05. Reads only that call."),
             ]
         ),
         tool(

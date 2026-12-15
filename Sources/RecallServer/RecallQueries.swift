@@ -116,8 +116,9 @@ public struct RecallQueries: Sendable {
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
-        try parameters.requireOnly(["since", "until", "speaker", "limit", "conversations"])
-        let range = try speechRange(parameters)
+        try parameters.requireOnly(["since", "until", "speaker", "limit", "conversations", "call"])
+        let call = try callRange(parameters)
+        let range = try call ?? speechRange(parameters)
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
         var fetch = limit + 1
@@ -137,11 +138,15 @@ public struct RecallQueries: Sendable {
             }
             let labeled = try withWindows(Array(entries.prefix(count)), until: range.until)
             entries.replaceSubrange(0..<count, with: labeled)
-            return RecordPage(
+            var page = RecordPage(
                 sorted: entries,
                 limit: limit,
                 budgetNote: Self.transcriptPageNote
             )
+            if call != nil, page.hasMore {
+                page.note = Self.callPageNote(until: range.until)
+            }
+            return page
         }
     }
 
