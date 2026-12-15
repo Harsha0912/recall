@@ -176,35 +176,35 @@ struct MCPTools: Sendable {
     static let definitions: [JSONValue] = [
         tool(
             "search",
-            "Search screen text and speech by words or meaning, best first. Screen "
-                + "hits show best line plus surrounding lines.",
+            "Screen text and speech by words or meaning, best first. Screen "
+                + "hits include lines around the best match.",
             properties: [
                 "q": text("Words or question."),
                 "phrase": .object([
                     "type": "boolean",
                     "description":
-                        "True matches consecutive words in screen or speech text, ignoring punctuation. Omit mode or use keyword. Snippets may omit words even with a limit.",
+                        "True matches consecutive words in screen or speech text ignoring punctuation. Use keyword or omit mode. Snippets may omit words even with a limit.",
                 ]),
                 "mode": choice(
-                    "hybrid (default) combines keyword (exact words) and meaning (related ideas when model is ready).",
+                    "Default hybrid combines keyword (exact words) and meaning (related ideas with a ready model).",
                     SearchMode.allCases.map(\.rawValue)
                 ),
                 "kind": choice("Default all.", ["screen", "audio", "all"]),
                 "app": text("Screen only. App name/bundle ID"),
-                "speaker": text("Speaker label filter"),
+                "speaker": text("Speaker label"),
                 "since": text("From, like 2h"),
                 "until": text("Before, like 30m"),
                 "limit": count("Omit for preview, 20 for full results, max 100."),
                 "format": choice(
-                    "Default json. Use lines for ordered hits with time, app, title and snippet per line. "
-                        + "With limit, compact reuses labels. Use json for fresh details.",
+                    "Default json for fresh details. Ranked lines show "
+                        + "time, app, title and snippet per hit. With limit, compact reuses labels.",
                     ["json", "lines", "compact"]
                 ),
                 "cwd": text(
                     "Working directory filters title or URL by Git repo folder or remote name. No speech."
                 ),
                 "group": choice(
-                    "day lists the same lines under local day headings, best day first.",
+                    "Group lines by local day, best first.",
                     ["day"]
                 ),
             ],
@@ -214,36 +214,35 @@ struct MCPTools: Sendable {
             "get_timeline",
             "Screen text and speech newest first. If hasMore use until=nextUntil.",
             properties: [
-                "since": text("2h (default 1h before until)."),
-                "until": text("30m (default now)."),
-                "limit": count("30 entries default, max 1000."),
+                "since": text("2h, default 1h before until"),
+                "until": text("30m, default now"),
+                "limit": count("Default 30, max 1000"),
             ]
         ),
         tool(
             "get_transcript",
-            "Speech with speaker labels, oldest first. Each page stops near 6 KB even "
-                + "if limit allows more. If hasMore use since=nextSince. Try since=15m "
-                + "for recent speech or conversations=1 for the last speech group. "
+            "Speech with speaker labels, oldest first. Pages stop near 6 KB. "
+                + "If hasMore use since=nextSince. Try since=15m for recent speech "
+                + "or conversations=1 for the last group. "
                 + "app/windowTitle mark overlapping screen context only. "
                 + "sameWindow repeats it. Otherwise unknown.",
             properties: [
-                "since": text("2h (default 1h before until)."),
-                "until": text("30m (default now)."),
-                "speaker": text("Speaker label filter"),
-                "limit": count(
-                    "Most segments a page, 500 default, max 2000. Most pages stop at 6 KB first."
-                ),
+                "since": text("2h, default 1h before until"),
+                "until": text("30m, default now"),
+                "speaker": text("Speaker label"),
+                "limit": count("Segments per page, default 500, max 2000"),
                 "conversations": count(
-                    "Instead of since, start at the Nth last speech group before until. "
-                        + "Gaps of at least 5 min separate groups."
+                    "Replaces since. Start N groups before until. "
+                        + "Gaps ≥5 min separate groups."
                 ),
-                "call": text("Last call start time, like 14:05. Reads only that call."),
+                "call": text(
+                    "One call starting within 5 min of a time like 14:05. Omit since, until and conversations."
+                ),
             ]
         ),
         tool(
             "get_digest",
-            "Recap of a day's apps, windows, speech times and searches without "
-                + "screen text or transcript excerpts.",
+            "Daily apps, windows, speech times and searches. No screen text or speech excerpts.",
             properties: ["date": text("2026-11-28, today or yesterday.")],
             required: ["date"]
         ),
@@ -251,22 +250,22 @@ struct MCPTools: Sendable {
             "get_web_searches",
             "Web queries from URLs once at first observation in range, newest first.",
             properties: [
-                "since": text("2h (default 24h before until)."),
-                "until": text("30m (default now)."),
-                "limit": count("20 searches default, max 100."),
+                "since": text("2h, default 24h before until"),
+                "until": text("30m, default now"),
+                "limit": count("Default 20, max 100"),
             ]
         ),
         tool(
             "get_recent_activity",
             "Look beyond get_current_context. Foreground apps, windows and pages "
-                + "newest first, one line per window with first/last seen, plus minutes on screen "
+                + "newest first. One line per window with first/last seen. Screen minutes "
                 + "for ranges up to 24h. No screen text. "
                 + "Details via search or get_timeline.",
             properties: [
-                "since": text("Default 2h before until."),
-                "until": text("30m (default now)."),
-                "limit": count("20 windows default, max 100."),
-                "format": choice("Reuse repeated labels in this reply.", ["compact"]),
+                "since": text("Default 2h before until"),
+                "until": text("30m, default now"),
+                "limit": count("Default 20, max 100"),
+                "format": choice("Reuse labels within reply.", ["compact"]),
                 "cwd": text(
                     "Working directory filters window title or URL by Git repo folder or remote name."
                 ),
@@ -289,18 +288,18 @@ struct MCPTools: Sendable {
                 + "titles), newest first. Per error, up to 2 web searches and page shown "
                 + "longest if observed within 10 minutes after first appearance.",
             properties: [
-                "since": text("Default 2h before until."),
-                "until": text("30m (default now)."),
-                "limit": count("5 lines default, max 20."),
+                "since": text("Default 2h before until"),
+                "until": text("30m, default now"),
+                "limit": count("Default 5 lines, max 20"),
             ]
         ),
         tool(
             "get_open_threads",
             "Up to 5 possible follow-ups from speech and screen errors, newest first. "
-                + "Verify each candidate in context before recommending action.",
+                + "Verify each in context before recommending action.",
             properties: [
-                "since": text("Default 1h before until, max 4h, like 2h."),
-                "until": text("30m (default now)."),
+                "since": text("2h, default 1h before until, max 4h"),
+                "until": text("30m, default now"),
             ]
         ),
     ]
