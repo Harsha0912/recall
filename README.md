@@ -509,7 +509,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/health` | none, and no token. Returns `{"status": "ok"}` |
 | `GET /v1/search` | `q` (required), `mode` (`hybrid`, `keyword`, `meaning`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
 | `GET /v1/timeline` | `since`, `until`, `limit` (30, at most 1000). Screen text and speech, newest first |
-| `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
+| `GET /v1/transcript` | `since` or `conversations`, `until`, `speaker`, `limit` (500, at most 2000). `conversations=1` starts at the latest speech group. A gap of at least five minutes separates groups. |
 | `GET /v1/digest` | `date` like `2026-11-28`. A short recap of that day's apps, windows, speech times and searches, without screen text or transcript excerpts |
 | `GET /v1/searches` | `since`, `until`, `limit` (20, at most 100). What was typed into web searches, newest first, each search once at the time it was first made. The last 24 hours by default |
 | `GET /v1/activity` | `since`, `until`, `limit` (20, at most 100). One entry per app, window and page with first and last seen, newest first, no screen text. The last 2 hours by default |

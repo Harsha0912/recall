@@ -116,8 +116,8 @@ public struct RecallQueries: Sendable {
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
-        try parameters.requireOnly(["since", "until", "speaker", "limit"])
-        let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
+        try parameters.requireOnly(["since", "until", "speaker", "limit", "conversations"])
+        let range = try speechRange(parameters)
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
         var fetch = limit + 1
@@ -139,6 +139,18 @@ public struct RecallQueries: Sendable {
             }
             fetch *= 2
         }
+    }
+
+    private func speechRange(_ parameters: QueryParameters) throws -> (since: Date, until: Date) {
+        guard let count = try parameters.wholeNumber("conversations") else {
+            return try parameters.timeRange(defaultSpan: Self.defaultSpan)
+        }
+        guard try parameters.string("since") == nil else {
+            throw APIError.badRequest("Use since or conversations, not both.")
+        }
+        let until = try parameters.time("until") ?? parameters.now
+        let since = try database.transcripts.speechGroupStart(count, before: until) ?? until
+        return (since, until)
     }
 
     static let transcriptPageNote =
