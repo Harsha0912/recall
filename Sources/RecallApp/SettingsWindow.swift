@@ -15,16 +15,21 @@ final class SettingsModel {
     private let check: () -> PermissionReport
     private let login: LoginItem
     private let usage: () -> String?
+    let storage: @Sendable () async throws -> StorageSnapshot
     let handle: (MenuAction) -> Void
 
     init(
         login: LoginItem = .system,
         check: @escaping () -> PermissionReport = Permissions.current,
+        storage: @escaping @Sendable () async throws -> StorageSnapshot = {
+            try await StorageSnapshot.measure(in: DataDirectory.resolve())
+        },
         usage: @escaping () -> String?,
         handle: @escaping (MenuAction) -> Void
     ) {
         self.check = check
         self.login = login
+        self.storage = storage
         self.usage = usage
         self.handle = handle
     }
@@ -135,6 +140,7 @@ private struct SettingsView: View {
                 Form {
                     if model.section == .general { login }
                     if model.section == .permissions { permissionRows }
+                    if model.section == .storage { StorageSummary(measure: model.storage) }
                     ForEach(Array(model.entries.enumerated()), id: \.offset) { _, entry in
                         switch entry {
                         case .info(let text):
