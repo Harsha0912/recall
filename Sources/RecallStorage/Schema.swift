@@ -60,6 +60,7 @@ package enum Schema {
         );
         CREATE INDEX pins_by_time ON pins(time);
         """,
+        "ALTER TABLE pins ADD COLUMN bundle_id TEXT;",
     ]
 
     package static var latestVersion: Int { migrations.count }

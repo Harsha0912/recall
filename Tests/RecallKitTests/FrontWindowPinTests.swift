@@ -36,6 +36,7 @@ private func window(
             == Pin(
                 time: Date(timeIntervalSince1970: 1_800_000_000),
                 app: "Example",
+                bundleID: "com.example.browser",
                 title: "Docs",
                 url: "https://example.com/docs"
             )

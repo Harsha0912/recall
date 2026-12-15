@@ -32,7 +32,7 @@ public final class RecallDatabase: @unchecked Sendable {
         pins = PinStore(database: database)
     }
 
-    init(sharing other: RecallDatabase, moments: MomentStore) {
+    init(sharing other: RecallDatabase, moments: MomentStore, pins: PinStore) {
         database = other.database
         fileURL = other.fileURL
         purgeMarker = other.purgeMarker
@@ -41,7 +41,7 @@ public final class RecallDatabase: @unchecked Sendable {
         transcripts = other.transcripts
         video = other.video
         embeddings = other.embeddings
-        pins = other.pins
+        self.pins = pins
     }
 
     public func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {

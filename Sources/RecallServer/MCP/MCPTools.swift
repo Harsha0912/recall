@@ -249,9 +249,10 @@ struct MCPTools: Sendable {
             "get_current_context",
             "Call first unless a timestamped Recall session-start note is in context "
                 + "for the first user message. Call again for later questions. Plain text "
-                + "up to 1.3 KB. Last 3 work sessions in 4 hours (or last active day), top "
-                + "3 search topics over 3 days, then windows and pages in the last 30 minutes "
-                + "(newest, then longest on screen) and web searches, newest first. "
+                + "up to 1.3 KB. Up to 3 pins from 7 days, last 3 work sessions in 4 hours "
+                + "(or last active day), top 3 search topics over 3 days, then windows and "
+                + "pages in the last 30 minutes (newest, then longest on screen) and web "
+                + "searches, newest first. "
                 + "No screen text.",
             properties: [:]
         ),
