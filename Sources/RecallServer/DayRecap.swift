@@ -33,7 +33,12 @@ enum DayRecap {
             dwell[WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url)] ?? 0
         }
         func span(_ first: Date, _ last: Date) -> String {
-            "\(clock.string(from: first)) to \(clock.string(from: last))"
+            if timeZone.secondsFromGMT(for: first) != timeZone.secondsFromGMT(for: last) {
+                let zoned = clockFormatter(timeZone)
+                zoned.dateFormat = "HH:mm XXX"
+                return "\(zoned.string(from: first)) to \(zoned.string(from: last))"
+            }
+            return "\(clock.string(from: first)) to \(clock.string(from: last))"
         }
 
         lines += ["", "## Apps", ""]
