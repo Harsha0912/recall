@@ -6,13 +6,15 @@ import Testing
 @testable import RecallApp
 @testable import RecallScreen
 
-private func twoColorMovie() async throws -> Data {
+private func twoColorMovie(first: UInt32 = 0xFFFF0000, second: UInt32 = 0xFF0000FF) async throws
+    -> Data
+{
     let encoder = try SegmentEncoder(width: 320, height: 192)
-    let red = try solidFrame(bgra: 0xFFFF0000)
-    let blue = try solidFrame(bgra: 0xFF0000FF)
-    let wroteRed = try await encoder.append(red, at: 0)
-    let wroteBlue = try await encoder.append(blue, at: 0.75)
-    try #require(wroteRed && wroteBlue)
+    let start = try solidFrame(bgra: first)
+    let end = try solidFrame(bgra: second)
+    let wroteFirst = try await encoder.append(start, at: 0)
+    let wroteSecond = try await encoder.append(end, at: 0.75)
+    try #require(wroteFirst && wroteSecond)
     return try await encoder.finish(at: 1.5)
 }
 
@@ -21,6 +23,9 @@ func momentMovieShowsTheFrameAtTheRequestedMillisecond() async throws {
     let movie = MomentDetailMemoryMovie(data: try await twoColorMovie())
 
     let later = try await movie.image(at: 750, elapsed: 0.75)
+    await #expect(throws: FrameReaderError.unverifiedFrame) {
+        _ = try await movie.image(at: 734, elapsed: 0.734)
+    }
     let earlier = try await movie.image(at: 0, elapsed: 0)
     let second = try centerColor(later)
     let first = try centerColor(earlier)
@@ -46,22 +51,13 @@ private func centerColor(_ image: CGImage) throws -> NSColor {
     return try #require(color?.usingColorSpace(.sRGB))
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
-func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
-    let fixture = try PanelSearchFixture()
-    defer { fixture.clean() }
-    try fixture.screen(-10, app: "Other")
-    try fixture.screen(0)
-    let context = fixture.context
-    let results = try await fixture.search.results(.init(query: ""))
-    let item = try #require(results.items.first)
-    let saver = SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
-    let movie = try await twoColorMovie()
-    func save(at time: Date) throws {
+private extension SegmentSaver {
+    @discardableResult
+    func saveMovie(_ movie: Data, at time: Date, display: UInt32 = 1) throws -> VideoSegment {
         let start = time.addingTimeInterval(-0.75)
-        try saver.save(
+        return try save(
             ClosedSegment(
-                displayID: 1,
+                displayID: display,
                 startedAt: start,
                 endedAt: time.addingTimeInterval(0.75),
                 width: 320,
@@ -74,7 +70,20 @@ func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
             )
         )
     }
-    try save(at: fixture.start.addingTimeInterval(-10))
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(-10, app: "Other")
+    try fixture.screen(0)
+    let context = fixture.context
+    let results = try await fixture.search.results(.init(query: ""))
+    let item = try #require(results.items.first)
+    let saver = SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
+    let movie = try await twoColorMovie()
+    try saver.saveMovie(movie, at: fixture.start.addingTimeInterval(-10))
     let model = MomentDetailModel()
     var checks = 0
     await model.load(
@@ -90,7 +99,7 @@ func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
             #expect(model.image == nil)
             #expect(model.previewMessage == nil)
             #expect(model.frameAccessibilityLabel == nil)
-            try save(at: fixture.start)
+            try saver.saveMovie(movie, at: fixture.start)
         }
     )
     #expect(checks == 1)
@@ -146,4 +155,58 @@ func panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment() async throws {
     #expect(model.frameAccessibilityLabel == nil)
     model.stop()
     #expect(model.scrubRevision == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func panelSeeksAcrossDisplaysWithMatchingMovieOffsets() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(-10, app: "Notes", text: "Open the atlas")
+    try fixture.screen(0, app: "Slides", text: "Next slide")
+    let context = fixture.context
+    let results = try await fixture.search.results(.init(query: ""))
+    let notes = try #require(
+        results.items.first { $0.time == fixture.start.addingTimeInterval(-10) }
+    )
+    let slides = try #require(results.items.first { $0.time == fixture.start })
+    let saver = SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
+    let redBlue = try await twoColorMovie()
+    let yellowCyan = try await twoColorMovie(first: 0xFFFFFF00, second: 0xFF00FFFF)
+    let a = try saver.saveMovie(redBlue, at: notes.time, display: 1)
+    let b = try saver.saveMovie(yellowCyan, at: slides.time, display: 2)
+    let model = MomentDetailModel()
+    defer { model.stop() }
+
+    for (item, segment) in [(slides, b), (notes, a), (slides, b)] {
+        await model.load(item: item, context: context)
+        #expect(model.frameIndex == 1)
+        for index in [1, 0, 1] {
+            if model.frameIndex != index {
+                model.scrub(to: index)
+                await model.loadFrame(context: context)
+            }
+            let frame = try #require(model.frame)
+            #expect(frame.displayID == segment.displayID)
+            #expect(frame.videoSegmentID == segment.id)
+            #expect(frame.offsetMilliseconds == index * 750)
+            let image = try #require(
+                model.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            )
+            let color = try centerColor(image)
+            #expect(index == 0 ? color.redComponent > 0.8 : color.redComponent < 0.2)
+            #expect(index == 1 ? color.blueComponent > 0.8 : color.blueComponent < 0.2)
+            #expect(
+                segment.displayID == 2 ? color.greenComponent > 0.8 : color.greenComponent < 0.2
+            )
+        }
+    }
+    guard case .screen(let other) = notes.source else {
+        Issue.record("Expected a screen moment")
+        return
+    }
+    let frame = try #require(model.frame)
+    let error = await #expect(throws: CocoaError.self) {
+        _ = try await MomentMovieReader().image(frame: frame, momentID: other.id, context: context)
+    }
+    #expect(error?.code == .fileNoSuchFile)
 }

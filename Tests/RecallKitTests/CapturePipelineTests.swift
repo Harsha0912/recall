@@ -344,3 +344,31 @@ func carriedKeyStartDoesNotHideTheRestOfTheKey(joiner: String) throws {
     #expect(!next.contains("41111111"))
     #expect(next.contains("Done"))
 }
+
+@Test func recallWindowsStayOutOfTextCaptureAcrossProcesses() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()).moments
+    let recall = "io.github.harsha0912.recall"
+    let vault = "com.1password.1password"
+    let snapshots = [
+        makeSnapshot("marigold", bundleID: recall, title: "Quick Search"),
+        makeSnapshot("marigold", bundleID: recall.uppercased(), title: "Timeline"),
+        makeSnapshot("marigold", bundleID: recall, title: ""),
+        makeSnapshot("marigold", app: "Recall", bundleID: vault),
+        makeSnapshot("orchard", app: "Recall", bundleID: recall + "ish", title: "Quick Search"),
+    ]
+    let pipeline = CapturePipeline(
+        provider: FakeSnapshotProvider(snapshots),
+        store: store,
+        exclusions: .defaults
+    )
+    for _ in 0..<3 {
+        #expect(try pipeline.captureOnce() == .nothingOnScreen)
+    }
+    #expect(try pipeline.captureOnce() == .excluded(.blockedApp(bundleID: vault)))
+    #expect(try store.count() == 0)
+    try pipeline.captureOnce()
+    #expect(try store.search("orchard").count == 1)
+    #expect(try store.search("marigold").isEmpty)
+}

@@ -4,6 +4,9 @@ import RecallCore
 
 public actor ParakeetEngine: TranscriptionEngine {
     public static let retryDelay: TimeInterval = 60
+    package static let minimumSamples = ASRConstants.minimumRequiredSamples(
+        forSampleRate: AudioChunk.transcriptionSampleRate
+    )
 
     public enum Model: Sendable {
         case english
@@ -38,10 +41,7 @@ public actor ParakeetEngine: TranscriptionEngine {
 
     public func transcribe(samples: [Float]) async throws -> [TranscriptSegment] {
         let manager = try await loadedManager()
-        let minimum = ASRConstants.minimumRequiredSamples(
-            forSampleRate: AudioChunk.transcriptionSampleRate
-        )
-        guard samples.count >= minimum else { return [] }
+        guard samples.count >= Self.minimumSamples else { return [] }
 
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let result = try await manager.transcribe(samples, decoderState: &state)

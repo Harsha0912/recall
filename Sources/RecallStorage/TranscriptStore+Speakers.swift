@@ -3,8 +3,16 @@ import Foundation
 extension TranscriptStore {
     @discardableResult
     public func updateSpeakers(of records: [TranscriptRecord]) throws -> Int {
+        try updateSpeakers(of: records, validating: {})
+    }
+
+    package func updateSpeakers(
+        of records: [TranscriptRecord],
+        validating validate: () throws -> Void
+    ) throws -> Int {
         guard !records.isEmpty else { return 0 }
         return try database.inTransaction {
+            try validate()
             var updated = 0
             let statement = try database.prepare(
                 """

@@ -37,6 +37,19 @@ public struct TranscriptRedactor: Sendable {
         return redact(String(together.dropFirst(maskedCue.count + 1)))
     }
 
+    func maskingCue(from discarded: Spoken?) -> Spoken? {
+        guard let discarded else { return nil }
+        let cue: String
+        switch redact("1234 sample", startingAt: discarded.endedAt, after: discarded) {
+        case RedactionRule.passwordAssignment.mask: cue = "password:"
+        case RedactionRule.passwordSentence.mask + " sample": cue = "password is"
+        case RedactionRule.pinSentence.mask + " sample": cue = "pin is"
+        case RedactionRule.cardNumberSentence.mask + " sample": cue = "card number is"
+        default: return nil
+        }
+        return Spoken(redactedText: cue, endedAt: discarded.endedAt)
+    }
+
     private static func lastWords(of text: String) -> String {
         var cue = text.split(whereSeparator: \.isWhitespace).suffix(carriedWords)
             .joined(separator: " ")

@@ -59,7 +59,7 @@ private final class StatusClock: @unchecked Sendable {
                 stream: .system,
                 startedAt: start + clip.at,
                 samples: clip.samples,
-                audioSegmentID: segment.id
+                audioSegment: segment
             )
         )
     }

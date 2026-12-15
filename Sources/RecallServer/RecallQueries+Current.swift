@@ -6,6 +6,7 @@ import RecallStorage
 extension RecallQueries {
     static let currentMinutes = 30
     static let currentByteLimit = 1_300
+    static let assistantByteLimit = 599
     static let currentMinimumOnScreen: TimeInterval = 15
     static let sessionHours = 4
     static let sessionLimit = 3
@@ -46,13 +47,13 @@ extension RecallQueries {
                 timeZone: .current
             )
         }
-        let note = try currentContext(
+        return try currentContext(
             minutes: minutes,
             until: parameters.now,
             projectNames: try parameters.projectNames("cwd"),
+            byteLimit: Self.assistantByteLimit,
             warning: warning
         )
-        return MCPTools.outgoing(note)
     }
 
     public static func clockTime(_ date: Date, timeZone: TimeZone) -> String {
@@ -103,6 +104,7 @@ extension RecallQueries {
         minutes: Int,
         until: Date,
         projectNames: [String],
+        byteLimit: Int = currentByteLimit,
         warning: String?
     ) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
@@ -182,6 +184,7 @@ extension RecallQueries {
             ),
             lastCall: lastCall,
             project: try projectNote(projectNames, until: until),
+            byteLimit: byteLimit,
             warning: warning,
             now: until,
             timeZone: .current
@@ -428,6 +431,7 @@ extension RecallQueries {
         lastError: String? = nil,
         lastCall: String? = nil,
         project: ProjectNote? = nil,
+        byteLimit: Int = currentByteLimit,
         warning: String? = nil,
         now: Date? = nil,
         timeZone: TimeZone
@@ -451,6 +455,7 @@ extension RecallQueries {
         }.sorted { first, second in
             (seconds(first), first.lastSeen) > (seconds(second), second.lastSeen)
         }
+        var currentPage: String?
         let pages = ([newest].compactMap { $0 } + longest).map { visit -> String in
             let title = DayRecap.title(visit.windowTitle, app: visit.app)
             var line = "\(DayRecap.oneLine(visit.app)): \(DayRecap.oneLine(title))"
@@ -458,7 +463,9 @@ extension RecallQueries {
                 line += " (\(DayRecap.oneLine(host)))"
             }
             let time = DayRecap.shortOnScreen(seconds(visit))
-            return "\(clock.string(from: visit.lastSeen)) \(line) (\(time))"
+            let page = "\(clock.string(from: visit.lastSeen)) \(line) (\(time))"
+            if nowLine == "Now: \(line)" { currentPage = page }
+            return page
         }
         let fresh = searches.filter { !searchedBefore.contains($0.query.lowercased()) }
         let typed = fresh.map { search -> (at: Date, line: String) in
@@ -468,7 +475,8 @@ extension RecallQueries {
         }.sorted { first, second in
             first.at != second.at ? first.at > second.at : first.line < second.line
         }
-        let all = pages + typed.map { "\(clock.string(from: $0.at)) \($0.line)" }
+        let queries = typed.map { "\(clock.string(from: $0.at)) \($0.line)" }
+        let all = pages + queries
         let readingByEvidence = (0...reading.count).map { evidence in
             readingLines(reading, timeZone: timeZone, evidence: evidence)
         }
@@ -478,12 +486,12 @@ extension RecallQueries {
         }
         var pins = pinned.count
         var error = lastError
-        var project = project
+        var includedProject = project
         var projectWindows = project?.windows.count ?? 0
         func full(evidence: Int, shown: [String]) -> String {
             var top = [opening, warning, nowLine].compactMap { $0 } + pinNote(pins)
             top += [error].compactMap { $0 }
-            top += sessionNote + projectLines(project, windows: projectWindows)
+            top += sessionNote + projectLines(includedProject, windows: projectWindows)
             top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
@@ -497,7 +505,7 @@ extension RecallQueries {
             return note(header, shown, leftOut: all.count - shown.count)
         }
         func fits(evidence: Int, shown: [String]) -> Bool {
-            full(evidence: evidence, shown: shown).utf8.count <= currentByteLimit
+            full(evidence: evidence, shown: shown).utf8.count <= byteLimit
         }
         var evidence = reading.count
         while evidence > 0, !fits(evidence: evidence, shown: all) {
@@ -521,10 +529,52 @@ extension RecallQueries {
         while pins > 0, !fits(evidence: evidence, shown: shown) {
             pins -= 1
         }
-        if project != nil, !fits(evidence: evidence, shown: shown) {
-            project = nil
+        if includedProject != nil, !fits(evidence: evidence, shown: shown) {
+            includedProject = nil
         }
-        return full(evidence: evidence, shown: shown)
+        let result = MCPTools.outgoing(full(evidence: evidence, shown: shown))
+        let onlyCurrent = shown.count == 1 && shown.first == currentPage && all.count > 1
+        if result.utf8.count <= byteLimit, all.isEmpty || (!shown.isEmpty && !onlyCurrent) {
+            return result
+        }
+
+        var compact = [nowLine, pinned.first.map { "Pinned: \($0)" }].compactMap { $0 }
+        compact += sessionNote.prefix(2)
+        if let topic = reading.first {
+            compact.append("Researching: " + DayRecap.oneLine(topic.label))
+        }
+        if all.isEmpty {
+            compact.append("Nothing was recorded in the last \(minutes) minutes.")
+        } else {
+            let recent = pages.filter { $0 != currentPage }.prefix(2) + queries.prefix(1)
+            if !recent.isEmpty {
+                compact.append("Last \(minutes) minutes:")
+                compact += recent
+            }
+        }
+        let projectLine = project.map { MCPTools.outgoing($0.last) }
+        let header = [opening, warning, projectLine, lastCall].compactMap { $0 }
+        return compactNote(header: header, parts: compact, byteLimit: byteLimit)
+    }
+
+    private static func compactNote(header: [String], parts: [String], byteLimit: Int) -> String {
+        let more = "Some details left out."
+        let reserved = (header + [more]).joined(separator: "\n").utf8.count
+        let masked = MCPTools.outgoing(parts.joined(separator: "\n"))
+        let lines = masked.split(separator: "\n")
+        let lineLimit = (byteLimit - reserved) / max(1, lines.count) - 1
+        let body = lines.map { line in
+            guard line.utf8.count > lineLimit else { return String(line) }
+            var prefix = ""
+            for character in line {
+                guard prefix.utf8.count + character.utf8.count + "…".utf8.count <= lineLimit else {
+                    break
+                }
+                prefix.append(character)
+            }
+            return prefix + "…"
+        }
+        return (header + body + [more]).joined(separator: "\n")
     }
 
     static func sessionLines(

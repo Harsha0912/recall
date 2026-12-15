@@ -90,12 +90,18 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         }
     }
 
+    static let recallBundleID = "io.github.harsha0912.recall"
+
+    package static func isRecall(bundleID: String) -> Bool {
+        bundleID.caseInsensitiveCompare(recallBundleID) == .orderedSame
+    }
+
     private func readWindow(
         of app: NSRunningApplication,
         read: (AXElementNode, AXUIElement, ScreenSnapshot) -> ScreenSnapshot
     ) -> ScreenSnapshot? {
         guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-            let bundleID = app.bundleIdentifier
+            let bundleID = app.bundleIdentifier, !Self.isRecall(bundleID: bundleID)
         else {
             return nil
         }

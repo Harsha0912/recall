@@ -131,10 +131,12 @@ actor StreamWorker {
                 chunk.samples,
                 startedAt: chunk.startedAt,
                 endedAt: chunk.endedAt,
-                audioSegmentID: chunk.audioSegmentID
+                audioSegment: chunk.audioSegment
             )
             counts.transcribed += 1
             counts.lastError = nil
+        } catch is TranscriptSaver.SourceChanged {
+            needsCatchUp = true
         } catch TranscriptionError.noTextForSound {
             if let id = chunk.audioSegmentID {
                 skippedSegments.insert(id)
@@ -149,18 +151,22 @@ actor StreamWorker {
         _ samples: [Float],
         startedAt: Date,
         endedAt: Date,
-        audioSegmentID: Int64?
+        audioSegment: AudioSegment?
     ) async throws {
         let heard = try await transcriber.listen(to: samples)
+        let priorLabels = labels
+        let priorSpoken = lastSpoken
         let records = transcriber.records(
             from: heard,
             stream: stream,
             startedAt: startedAt,
-            audioSegmentID: audioSegmentID,
+            audioEnd: endedAt,
+            audioSegmentID: audioSegment?.id,
             labels: &labels,
             previous: &lastSpoken
         )
         if records.isEmpty && AudioLevel.hasSound(samples) {
+            try saver.requireSource(audioSegment)
             let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))
             counts.emptyWithSound += 1
             counts.lastError = error.localizedDescription
@@ -169,13 +175,19 @@ actor StreamWorker {
             )
             throw error
         }
-        try saver.save(
-            records,
-            stream: stream,
-            audioSegmentID: audioSegmentID,
-            startedAt: startedAt,
-            endedAt: endedAt
-        )
+        do {
+            try saver.save(
+                records,
+                stream: stream,
+                audioSegment: audioSegment,
+                startedAt: startedAt,
+                endedAt: endedAt
+            )
+        } catch let error as TranscriptSaver.SourceChanged {
+            labels = priorLabels
+            lastSpoken = transcriber.redactor.maskingCue(from: lastSpoken) ?? priorSpoken
+            throw error
+        }
     }
 
     func record(failure: String) {
