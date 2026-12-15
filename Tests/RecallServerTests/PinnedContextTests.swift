@@ -30,10 +30,20 @@ private let pinHeader = "Pinned in the last 7 days, newest first, times in \(utc
 
     #expect(
         RecallQueries.pinLines(pins, now: at(10, 30), timeZone: utc) == [
-            "10:05 Safari: Docs (example.com) — read later",
+            "10:05 Safari: Docs (example.com) - read later",
             "Wed Nov 26 Notes: Plan",
         ]
     )
+}
+
+@Test func pinLinesMaskACardBeforeCuttingTheNote() {
+    let note = String(repeating: "x", count: 45) + " 4111 1111 1111 1111"
+    let pins = [Pin(time: at(10, 5), app: "Notes", title: "Plan", note: note)]
+
+    let line = RecallQueries.pinLines(pins, now: at(10, 30), timeZone: utc)[0]
+
+    #expect(!line.contains("4111"))
+    #expect(!line.contains("1111"))
 }
 
 @Test func currentContextPutsPinsRightAfterTheNowLine() {

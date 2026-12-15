@@ -181,19 +181,20 @@ extension RecallQueries {
         let day = dayFormatter(timeZone)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
+        func field(_ text: String) -> String {
+            shortLabel(MCPTools.outgoing(text), bytes: pinFieldBytes)
+        }
         return pins.map { pin in
             let time =
                 calendar.isDate(pin.time, inSameDayAs: now)
                 ? clock.string(from: pin.time) : day.string(from: pin.time)
             let title = DayRecap.title(pin.title, app: pin.app)
-            var line =
-                "\(time) \(shortLabel(pin.app, bytes: pinFieldBytes)): "
-                + shortLabel(title, bytes: pinFieldBytes)
+            var line = "\(time) \(field(pin.app)): \(field(title))"
             if let host = pin.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
-                line += " (\(shortLabel(host, bytes: pinFieldBytes)))"
+                line += " (\(field(host)))"
             }
             if let note = pin.note, !DayRecap.oneLine(note).isEmpty {
-                line += " — " + shortLabel(note, bytes: pinFieldBytes)
+                line += " - " + field(note)
             }
             return line
         }

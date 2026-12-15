@@ -69,7 +69,7 @@ public final class PinStore: @unchecked Sendable {
                     + "ORDER BY time DESC, id DESC LIMIT ?3"
             )
             try TimeRange.bind(start, end, to: statement)
-            try statement.bind(hidden.isEmpty ? (limit ?? -1) : -1, at: 3)
+            try statement.bind(limit.map { hidden.isEmpty ? $0 : $0 + 100 } ?? -1, at: 3)
             return try Self.rows(from: statement)
         }
         let shown = pins.filter { !hides($0) }
