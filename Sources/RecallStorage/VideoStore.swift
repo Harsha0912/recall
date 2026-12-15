@@ -68,12 +68,14 @@ public final class VideoStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func deleteSegment(id: Int64) throws -> VideoSegment? {
+    public func deleteSegment(id: Int64, matchingFile: String? = nil) throws -> VideoSegment? {
         try database.locked {
             let statement = try database.prepare(
-                "DELETE FROM video_segments WHERE id = ? RETURNING \(Self.segmentColumns)"
+                "DELETE FROM video_segments WHERE id = ?1 AND (?2 IS NULL OR file = ?2) "
+                    + "RETURNING \(Self.segmentColumns)"
             )
             try statement.bind(id, at: 1)
+            try statement.bind(matchingFile, at: 2)
             return try Self.segments(from: statement).first
         }
     }
