@@ -144,10 +144,34 @@ test("only the matching stream, speaker and end time are current", async () => {
 });
 
 test("ambiguous and changed speech have no current row", async () => {
-  assert.deepEqual(await highlighted([mic, mic]), []);
+  assert.deepEqual(await highlighted([mic, mic], { ...audio }), []);
   assert.deepEqual(await highlighted([{ ...mic, text: "close the map" }]), []);
   assert.deepEqual(await highlighted([mic], { ...audio, stream: undefined }), []);
   assert.deepEqual(await highlighted([mic], { ...audio, kind: "screen" }), []);
+});
+
+test("reopening an ambiguous result cannot mark the surviving row", async () => {
+  const result = { ...audio };
+  assert.deepEqual(await highlighted([mic, mic], result), []);
+  assert.deepEqual(await highlighted([mic], result), []);
+  assert.deepEqual(await highlighted([mic], { ...result }), [0]);
+});
+
+test("a closed detail cannot mark a result ambiguous", async () => {
+  const result = { ...audio };
+  let current = true;
+  const done = showTranscript(new Element(), result, () => current);
+  current = false;
+  pending.get("/v1/context").resolve(Response.json({ transcript: { entries: [mic, mic] } }));
+  pending.clear();
+  await done;
+  assert.deepEqual(await highlighted([mic], result), [0]);
+});
+
+test("different speech at the same time does not make a result permanently ambiguous", async () => {
+  const result = { ...audio };
+  assert.deepEqual(await highlighted([mic, { ...mic, text: "close the map" }], result), []);
+  assert.deepEqual(await highlighted([mic], result), [0]);
 });
 
 test("search excerpts can be bolded or clipped within longer speech", async () => {
@@ -162,6 +186,10 @@ test("a later page must begin after the selected second", async () => {
   assert.deepEqual(await highlighted([mic], audio, page), [0]);
   assert.deepEqual(await highlighted([mic], audio, { ...page, nextSince: mic.startedAt }), []);
   assert.deepEqual(await highlighted([mic], audio, { hasMore: true }), []);
+  assert.deepEqual(await highlighted([mic], audio), [0]);
+  const result = { ...audio };
+  assert.deepEqual(await highlighted([mic, mic], result, { hasMore: true }), []);
+  assert.deepEqual(await highlighted([mic], result), []);
 });
 
 test("Unicode speech matches across equivalent accent forms without a speaker name", async () => {
