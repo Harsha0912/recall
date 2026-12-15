@@ -222,6 +222,33 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect((broken["error"] as? [String: Any])?["code"] as? Int == -32_700)
 }
 
+@Test func errorsNameTheUnknownToolOrArgumentAndListTheValidOnes() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let tool = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_activity"}}"#
+    )
+    let noArguments = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":5,"method":"tools/call","#
+            + #""params":{"name":"get_current_context","arguments":{"x":1}}}"#
+    )
+    let someArguments = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":6,"method":"tools/call","#
+            + #""params":{"name":"get_web_searches","arguments":{"x":1}}}"#
+    )
+
+    let message = (tool["error"] as? [String: Any])?["message"] as? String ?? ""
+    #expect(message.hasPrefix(#"Unknown tool "get_activity". Tools: search, get_timeline"#))
+    #expect(message.contains("get_recent_activity, get_current_context"))
+    #expect(toolText(noArguments) == "Unknown parameter x. It takes no parameters.")
+    #expect(toolText(someArguments) == "Unknown parameter x. Allowed: since, until, limit.")
+}
+
 @Test func notificationsGetNoReply() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

@@ -148,9 +148,15 @@ public struct RecallQueries: Sendable {
         else {
             throw APIError.badRequest("date must be a real day, like 2026-11-28.")
         }
+        let visits = try database.moments.windowVisits(from: start, to: end, limit: 500).map {
+            var visit = $0
+            visit.firstSeen = max(visit.firstSeen, start)
+            visit.lastSeen = min(visit.lastSeen, end.addingTimeInterval(-1))
+            return visit
+        }
         let recap = DayRecap.markdown(
             day: date,
-            visits: try database.moments.windowVisits(from: start, to: end, limit: 500),
+            visits: visits,
             moments: try database.moments.moments(from: start, to: end),
             away: try database.moments.awayStretches(from: start, to: end),
             searches: try searches(from: start, to: end, limit: 15),
