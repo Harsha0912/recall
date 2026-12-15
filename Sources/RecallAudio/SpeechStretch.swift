@@ -56,7 +56,6 @@ struct StretchRelabeler: Sendable {
             stretchStart: stretch.startedAt,
             labels: &labels
         )
-        try database.transcripts.updateSpeakers(of: changed)
-        return changed.count
+        return try database.transcripts.updateSpeakers(of: changed)
     }
 }
