@@ -11,6 +11,15 @@ struct MomentDetailSnapshot: Sendable {
     var transcripts: [TranscriptRecord]
     var frames: [FrameRecord] = []
 
+    func nearbyTranscripts(for item: SearchItem) -> [TranscriptRecord] {
+        guard case .audio(let selected) = item.source else { return transcripts }
+        return transcripts.filter { record in
+            var neighbor = record
+            if let id = selected.id, record.id == id { neighbor.speaker = selected.speaker }
+            return neighbor != selected
+        }
+    }
+
     @concurrent
     static func load(item: SearchItem, context: CaptureContext) async throws -> Self {
         try Task.checkCancellation()
