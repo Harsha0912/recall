@@ -20,7 +20,7 @@ public struct RecordEntry: Codable, Equatable, Sendable {
         return startOfSecond(all, at: end)
     }
 
-    private static func startOfSecond(_ all: [RecordEntry], at end: Int) -> Int {
+    fileprivate static func startOfSecond(_ all: [RecordEntry], at end: Int) -> Int {
         guard end > 0, end < all.count else { return end }
         let second = all[end].startedAt.timeIntervalSince1970.rounded(.down)
         var cut = end
@@ -75,12 +75,17 @@ public struct RecordPage: Codable, Equatable, Sendable {
     public var entries: [RecordEntry]
     public var hasMore: Bool
     public var nextSince: Date?
+    public var note: String?
 
-    init(sorted all: [RecordEntry], limit: Int) {
+    init(sorted all: [RecordEntry], limit: Int, budgetNote: String? = nil) {
         let count = RecordEntry.pageCount(of: all, limit: limit)
         entries = Array(all.prefix(count))
         hasMore = all.count > count
         nextSince = hasMore ? all[count].startedAt : nil
+        if hasMore, count < limit, count < RecordEntry.startOfSecond(all, at: min(limit, all.count))
+        {
+            note = budgetNote
+        }
     }
 }
 
