@@ -41,6 +41,24 @@ enum MomentMerge {
         return gone.isEmpty ? new : new + "\n" + gone.joined(separator: "\n")
     }
 
+    static func newLines(in screen: String, besides seen: [String]) -> String {
+        var known = Set(seen.flatMap(lines(of:)))
+        return lines(of: screen).filter { known.insert($0).inserted }.joined(separator: "\n")
+    }
+
+    static func extend(
+        _ text: String,
+        from oldScreen: String,
+        to newScreen: String,
+        grown: Bool
+    ) -> String {
+        let shown = Set(lines(of: newScreen))
+        let grownAway: Set<String> = grown ? Set(lines(of: oldScreen)).subtracting(shown) : []
+        let kept = lines(of: text).filter { !grownAway.contains($0) }
+        let added = newLines(in: newScreen, besides: [text, oldScreen])
+        return (added.isEmpty ? kept : kept + [added]).joined(separator: "\n")
+    }
+
     static func keepsEveryLine(old: String, new: String) -> Bool {
         let oldLines = lines(of: old)
         let oldSet = Set(oldLines)

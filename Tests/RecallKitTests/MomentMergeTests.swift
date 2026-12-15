@@ -1,5 +1,7 @@
 import Foundation
 import RecallKit
+import RecallScreen
+import RecallStorage
 import Testing
 
 @Test func textThatKeepsGrowingUpdatesOneMoment() throws {
@@ -122,4 +124,72 @@ import Testing
     #expect(
         try store.search("Hi").first?.moment.text == "History of Rome\nHistory of Greece\nHi"
     )
+}
+
+private let chatLines = (0..<400).map {
+    "reply \($0) zeta\($0) " + String(repeating: "lorem ", count: 11)
+}
+
+private func chatWindow(
+    _ range: Range<Int>,
+    _ extra: [String] = [],
+    at seconds: Double
+) -> ScreenSnapshot {
+    makeSnapshot((chatLines[range] + extra).joined(separator: "\n"), title: "Chat", at: seconds)
+}
+
+private func storedCharacters(_ store: MomentStore) throws -> Int {
+    try store.moments(from: .distantPast, to: .distantFuture).reduce(0) { $0 + $1.text.count }
+}
+
+@Test func aLongChatStoresItsNewLinesInsteadOfTheWholeWindowAgain() throws {
+    let snapshots = (0..<40).map { chatWindow($0..<($0 + 300), at: Double($0) * 2) }
+    let window = snapshots[0].text.count
+    let (pipeline, store) = try makePipeline(snapshots)
+
+    for _ in snapshots {
+        try pipeline.captureOnce()
+    }
+
+    #expect(window > 20_000)
+    #expect(try storedCharacters(store) < window + 39 * 2 * chatLines[0].count)
+    #expect(try store.count() == 2)
+    #expect(try store.search("zeta338").count == 1)
+    #expect(try store.search("zeta0").count == 1)
+}
+
+@Test func aReplyStreamingIntoALongChatKeepsOnlyItsLongestLine() throws {
+    let (pipeline, store) = try makePipeline([
+        chatWindow(0..<300, at: 0),
+        chatWindow(1..<301, at: 2),
+        chatWindow(1..<301, ["The answer is"], at: 4),
+        chatWindow(1..<301, ["The answer is forty"], at: 6),
+        chatWindow(1..<301, ["The answer is forty two"], at: 8),
+    ])
+
+    var last = CaptureOutcome.unchanged
+    for _ in 0..<5 {
+        last = try pipeline.captureOnce()
+    }
+
+    #expect(try store.count() == 2)
+    #expect(savedText(last) == "\(chatLines[300])\nThe answer is forty two")
+}
+
+@Test func newLinesOfALongChatAreRedactedWithTheWholeWindowInView() throws {
+    let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    let (pipeline, store) = try makePipeline([
+        chatWindow(0..<300, at: 0),
+        chatWindow(1..<300, ["api_key:"], at: 2),
+        chatWindow(2..<300, ["api_key:", value], at: 4),
+    ])
+
+    try pipeline.captureOnce()
+    try pipeline.captureOnce()
+    let third = try #require(savedText(try pipeline.captureOnce()))
+
+    #expect(try store.count() == 2)
+    #expect(third.hasSuffix("api_key:\n[REDACTED:api-key]"))
+    let stored = try store.moments(from: .distantPast, to: .distantFuture)
+    #expect(stored.allSatisfy { !$0.text.contains(value) })
 }
