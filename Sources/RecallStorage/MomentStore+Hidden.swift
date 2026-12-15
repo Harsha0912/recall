@@ -15,7 +15,11 @@ extension MomentStore {
 
 extension RecallDatabase {
     public func hiding(_ filter: ShareFilter) -> RecallDatabase {
-        RecallDatabase(sharing: self, moments: MomentStore(database: database, hidden: filter))
+        RecallDatabase(
+            sharing: self,
+            moments: MomentStore(database: database, hidden: filter),
+            pins: PinStore(database: database, hidden: filter)
+        )
     }
 }
 

@@ -17,6 +17,9 @@ extension RecallQueries {
     static let readingKeptRecentLines = 5
     static let lastCallHours = 2
     static let callLeadInHours = 3
+    static let pinDays = 7
+    static let pinLimit = 3
+    static let pinFieldBytes = 60
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try currentContext(parameters, minutes: Self.currentMinutes)
@@ -132,6 +135,15 @@ extension RecallQueries {
             ),
             handles: Handles.find(in: recent),
             nowLine: Self.nowLine(readMoments.last, since: since),
+            pinned: Self.pinLines(
+                try database.pins.newest(
+                    from: until.addingTimeInterval(TimeInterval(-86_400 * Self.pinDays)),
+                    to: until,
+                    limit: Self.pinLimit
+                ),
+                now: until,
+                timeZone: .current
+            ),
             lastCall: lastCall,
             timeZone: .current
         )
@@ -162,6 +174,29 @@ extension RecallQueries {
             line += " (\(DayRecap.oneLine(host)))"
         }
         return line
+    }
+
+    static func pinLines(_ pins: [Pin], now: Date, timeZone: TimeZone) -> [String] {
+        let clock = DayRecap.clockFormatter(timeZone)
+        let day = dayFormatter(timeZone)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return pins.map { pin in
+            let time =
+                calendar.isDate(pin.time, inSameDayAs: now)
+                ? clock.string(from: pin.time) : day.string(from: pin.time)
+            let title = DayRecap.title(pin.title, app: pin.app)
+            var line =
+                "\(time) \(shortLabel(pin.app, bytes: pinFieldBytes)): "
+                + shortLabel(title, bytes: pinFieldBytes)
+            if let host = pin.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
+                line += " (\(shortLabel(host, bytes: pinFieldBytes)))"
+            }
+            if let note = pin.note, !DayRecap.oneLine(note).isEmpty {
+                line += " — " + shortLabel(note, bytes: pinFieldBytes)
+            }
+            return line
+        }
     }
 
     static func lastCallLine(
@@ -220,6 +255,7 @@ extension RecallQueries {
         reading: [ReadingCluster] = [],
         handles: [Handle] = [],
         nowLine: String? = nil,
+        pinned: [String] = [],
         lastCall: String? = nil,
         timeZone: TimeZone
     ) -> String {
@@ -263,8 +299,16 @@ extension RecallQueries {
         let readingByEvidence = (0...reading.count).map { evidence in
             readingLines(reading, timeZone: timeZone, evidence: evidence)
         }
+        func pinNote(_ count: Int) -> [String] {
+            guard count > 0 else { return [] }
+            let header =
+                "Pinned in the last \(pinDays) days, newest first, times in "
+                + "\(timeZone.identifier):"
+            return [header] + pinned.prefix(count)
+        }
+        var pins = pinned.count
         func full(evidence: Int, shown: [String]) -> String {
-            var top = [nowLine].compactMap { $0 } + sessionNote
+            var top = [nowLine].compactMap { $0 } + pinNote(pins) + sessionNote
             top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
@@ -293,6 +337,9 @@ extension RecallQueries {
         var shown = all
         while !shown.isEmpty, !fits(evidence: evidence, shown: shown) {
             shown.removeLast()
+        }
+        while pins > 0, !fits(evidence: evidence, shown: shown) {
+            pins -= 1
         }
         return full(evidence: evidence, shown: shown)
     }

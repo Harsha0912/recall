@@ -16,6 +16,7 @@ public enum FrontWindowPin {
         return Pin(
             time: window.capturedAt,
             app: window.appName,
+            bundleID: window.bundleID,
             title: redactor.redactURL(window.windowTitle),
             url: window.url.map(redactor.redactURL)
         )
