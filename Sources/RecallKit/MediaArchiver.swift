@@ -39,9 +39,11 @@ public struct MediaArchiver: Sendable {
     public func offload(_ job: RetentionJob, now: Date = Date()) async throws
         -> (archive: ArchiveReport, retention: RetentionReport)
     {
+        let transfer = try DriveTransfer.begin(in: mediaFolder.dataDirectory)
+        defer { try? transfer.close() }
         let planned = Self.files(goingIn: try job.run(now: now, dryRun: true))
         let files = planned.filter(isOnThisMac)
-        var report = await files.isEmpty ? ArchiveReport() : self.archive(files)
+        var report = await files.isEmpty ? ArchiveReport() : archiveWhileHoldingTransfer(files)
         let ready = report.uploaded + report.alreadyThere
         guard !ready.isEmpty else { return (report, try job.run(now: now, keepsMedia: true)) }
         do {
@@ -69,13 +71,15 @@ public struct MediaArchiver: Sendable {
         finishedBefore cutoff: Date,
         limit: Int = 100
     ) async throws -> ArchiveReport {
+        let transfer = try DriveTransfer.begin(in: mediaFolder.dataDirectory)
+        defer { try? transfer.close() }
         let video = try database.video.segments(from: .distantPast, to: cutoff)
             .filter { $0.endedAt < cutoff }
             .map(\.file)
         let audio = try database.audioSegments.segments(from: .distantPast, to: cutoff)
             .filter { $0.endedAt < cutoff }
             .map(\.file)
-        let forget = try DriveForgetList.snapshot(in: mediaFolder.dataDirectory)
+        let forget = try DriveForgetList.snapshot(in: mediaFolder.dataDirectory, database: database)
         let finished = (video + audio).filter { !forget.contains($0) && isOnThisMac($0) }
         guard !finished.isEmpty || !forget.isEmpty else { return ArchiveReport() }
         let stored = try await drive.list()
@@ -89,8 +93,13 @@ public struct MediaArchiver: Sendable {
         return report
     }
 
-    public func forgetPending() async throws -> ArchiveReport {
-        let pending = try DriveForgetList.snapshot(in: mediaFolder.dataDirectory)
+    public func forgetPending(database: RecallDatabase? = nil) async throws -> ArchiveReport {
+        let transfer = try DriveTransfer.begin(in: mediaFolder.dataDirectory)
+        defer { try? transfer.close() }
+        let pending = try DriveForgetList.snapshot(
+            in: mediaFolder.dataDirectory,
+            database: database
+        )
         guard !pending.isEmpty else { return ArchiveReport() }
         let stored = try await drive.list()
         return try await removeCopies(of: pending, in: stored)
@@ -138,6 +147,16 @@ public struct MediaArchiver: Sendable {
     }
 
     public func archive(_ files: [String]) async -> ArchiveReport {
+        do {
+            let transfer = try DriveTransfer.begin(in: mediaFolder.dataDirectory)
+            defer { try? transfer.close() }
+            return await archiveWhileHoldingTransfer(files)
+        } catch {
+            return ArchiveReport(errors: ["\(error)"])
+        }
+    }
+
+    private func archiveWhileHoldingTransfer(_ files: [String]) async -> ArchiveReport {
         let stored: [String: [DriveFile]]
         do {
             stored = Dictionary(grouping: try await drive.list(), by: \.name)

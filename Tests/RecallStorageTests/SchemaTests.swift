@@ -132,3 +132,11 @@ private func fileAtVersion(_ version: Int) throws -> (TempDatabase, Database) {
     _ = try upgraded.transcripts.delete(from: .distantPast, to: .distantFuture)
     #expect(try upgraded.embeddings.vectorCount() == 0)
 }
+
+@Test func driveRemovalMigrationStartsEmptyAndKeepsPriorMoments() throws {
+    let (database, connection) = try fileAtVersion(10)
+    #expect(try Schema.version(of: connection) == 10)
+    let upgraded = try database.openDatabase()
+    #expect(try upgraded.pendingDriveRemovals().isEmpty)
+    #expect(try upgraded.moments.count() == 1)
+}

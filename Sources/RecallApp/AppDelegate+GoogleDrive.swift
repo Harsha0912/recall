@@ -178,6 +178,11 @@ extension AppDelegate {
             showGoogleDriveBusy()
             return
         }
+        guard let database = context?.database else {
+            isTurningOffGoogleDrive = false
+            Task { await showGoogleDrive(note: Self.forgetFailedNote) }
+            return
+        }
         let deleteCopies = answer == .alertSecondButtonReturn
         Task {
             defer { isTurningOffGoogleDrive = false }
@@ -185,7 +190,12 @@ extension AppDelegate {
             do {
                 let drive = DriveClient(accessToken: { try await session.accessToken() })
                 if deleteCopies {
-                    let pending = try DriveForgetList.snapshot(in: dataDirectory)
+                    let transfer = try DriveTransfer.begin(in: dataDirectory)
+                    defer { try? transfer.close() }
+                    let pending = try DriveForgetList.snapshot(
+                        in: dataDirectory,
+                        database: database
+                    )
                     for file in try await drive.list() {
                         try await drive.delete(id: file.id)
                     }
@@ -193,7 +203,7 @@ extension AppDelegate {
                 } else {
                     let media = MediaFolder(dataDirectory: dataDirectory)
                     let archiver = MediaArchiver(drive: drive, mediaFolder: media)
-                    let report = try await archiver.forgetPending()
+                    let report = try await archiver.forgetPending(database: database)
                     guard report.errors.isEmpty else {
                         let failures = report.errors.count
                         let text = report.errors.joined(separator: "; ")
@@ -204,7 +214,8 @@ extension AppDelegate {
                         return
                     }
                 }
-                guard try DriveForgetList.turnOffIfEmpty(in: dataDirectory) else {
+                guard try DriveForgetList.turnOffIfEmpty(in: dataDirectory, database: database)
+                else {
                     await showGoogleDrive(note: Self.forgetFailedNote)
                     return
                 }

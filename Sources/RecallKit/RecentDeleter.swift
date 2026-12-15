@@ -17,11 +17,21 @@ public struct RecentDeleter: Sendable {
 
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
-        let records = try database.deleteRecords(
-            from: start,
-            to: end,
-            discardPendingIn: mediaFolder
-        )
+        let directory = mediaFolder.dataDirectory
+        func remove(queue: Bool) throws -> DeletedRecords {
+            try database.deleteRecords(
+                from: start,
+                to: end,
+                discardPendingIn: mediaFolder,
+                queueDriveRemoval: queue
+            )
+        }
+        let enabled = GoogleDriveSwitch.isOn(in: directory)
+        let records =
+            try enabled
+            ? ProcessLock.driveForget.held(in: directory) {
+                try remove(queue: GoogleDriveSwitch.isOn(in: directory))
+            } : remove(queue: false)
         var report = DeletionReport(records: records)
         report.filesDeleted = records.pendingFilesDeleted
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
@@ -33,13 +43,17 @@ public struct RecentDeleter: Sendable {
                 report.fileErrors.append("\(file): \(error)")
             }
         }
-        do {
-            report.driveRemovalQueued = try DriveForgetList.addIfEnabled(
-                files,
-                in: mediaFolder.dataDirectory
-            )
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
+        if enabled {
+            do {
+                report.driveRemovalQueued = try !DriveForgetList.snapshot(
+                    in: directory,
+                    database: database
+                ).isEmpty
+            } catch {
+                report.fileErrors.append(
+                    "Could not check pending copies on Google Drive. Repair the removal list to retry."
+                )
+            }
         }
         return report
     }

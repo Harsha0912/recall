@@ -9,11 +9,14 @@ public enum DriveForgetList {
     package struct Snapshot: Sendable {
         fileprivate let names: Set<String>
         fileprivate let recovered: Set<Data>
+        fileprivate let database: RecallDatabase?
+        fileprivate let committed: [String: String]
 
-        var isEmpty: Bool { names.isEmpty && recovered.isEmpty }
+        var isEmpty: Bool { names.isEmpty && recovered.isEmpty && committed.isEmpty }
 
         func contains(_ name: String) -> Bool {
-            names.contains(name) || (!recovered.isEmpty && recovered.contains(digest(name)))
+            committed[name] != nil || names.contains(name)
+                || (!recovered.isEmpty && recovered.contains(digest(name)))
         }
     }
 
@@ -47,9 +50,15 @@ public enum DriveForgetList {
         }
     }
 
-    package static func turnOffIfEmpty(in directory: URL) throws -> Bool {
-        try ProcessLock.driveForget.held(in: directory) {
-            guard try snapshotLocked(in: directory).isEmpty else { return false }
+    package static func turnOffIfEmpty(in directory: URL, database: RecallDatabase? = nil) throws
+        -> Bool
+    {
+        let transfer = try DriveTransfer.begin(in: directory)
+        defer { try? transfer.close() }
+        return try ProcessLock.driveForget.held(in: directory) {
+            guard try snapshotLocked(in: directory, database: database).isEmpty else {
+                return false
+            }
             try GoogleDriveSwitch.set(false, in: directory)
             return true
         }
@@ -59,14 +68,23 @@ public enum DriveForgetList {
         (try? loadPending(in: dataDirectory)) ?? []
     }
 
-    package static func snapshot(in directory: URL) throws -> Snapshot {
+    package static func snapshot(in directory: URL, database: RecallDatabase? = nil) throws
+        -> Snapshot
+    {
         try ProcessLock.driveForget.held(in: directory) {
-            try snapshotLocked(in: directory)
+            try snapshotLocked(in: directory, database: database)
         }
     }
 
-    private static func snapshotLocked(in directory: URL) throws -> Snapshot {
-        try Snapshot(names: loadPending(in: directory), recovered: recovery(in: directory))
+    private static func snapshotLocked(in directory: URL, database: RecallDatabase? = nil) throws
+        -> Snapshot
+    {
+        try Snapshot(
+            names: loadPending(in: directory),
+            recovered: recovery(in: directory),
+            database: database,
+            committed: database?.pendingDriveRemovals() ?? [:]
+        )
     }
 
     package static func acknowledge(
@@ -81,6 +99,9 @@ public enum DriveForgetList {
             let handled = snapshot.recovered.subtracting(failed.map(digest))
             let remaining = current.subtracting(handled)
             if remaining != current { try writeRecovery(remaining, in: directory) }
+            try snapshot.database?.acknowledgeDriveRemovals(
+                snapshot.committed.filter { !failed.contains($0.key) }
+            )
         }
     }
 
