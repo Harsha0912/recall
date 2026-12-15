@@ -41,6 +41,7 @@ private func promptText(_ server: MCPServer, _ params: String) async throws -> S
     let tool = String(decoding: reply, as: UTF8.self)
 
     #expect(note.contains("Safari: Checkout \(mask)"))
+    #expect(note.contains("Now: Safari: Checkout \(mask) (shop.example)"))
     #expect(!note.contains(card))
     #expect(tool.contains("Checkout \(mask)"))
     #expect(!tool.contains(card))
