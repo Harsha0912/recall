@@ -13,14 +13,14 @@ We did not add a list of conversations to the first page. It would add bytes to 
 
 ## How the split works
 
-`Conversations.starts` in `Sources/RecallServer/Conversations.swift` walks the segments oldest first and keeps the latest end time seen so far. A segment that starts 300 seconds or more after that end time starts a new conversation. Keeping the latest end means a long segment, such as a stretch of system audio, holds the conversation together even when a shorter segment ends earlier. Segments with no text do not count as speech. The speaker filter does not move the boundaries: `speaker=me` with `conversations=1` gives what you said in the last conversation, split by everyone's speech.
+`SpeechGroups` in `Sources/RecallStorage/TranscriptStore+Groups.swift` walks the segments oldest first and keeps the latest end time seen so far. A segment that starts 300 seconds or more after that end time starts a new conversation. Keeping the latest end means a long segment, such as a stretch of system audio, holds the conversation together even when a shorter segment ends earlier. Segments with no text do not count as speech. The speaker filter does not move the boundaries: `speaker=me` with `conversations=1` gives what you said in the last conversation, split by everyone's speech.
 
-`RecallQueries.conversationStart` reads the newest 500 segments before `until`. If those do not reach back past the start of the asked conversation, it reads twice as many and tries again. When there is less speech than asked for, the page starts at the oldest speech.
+`TranscriptStore.speechGroupStart` streams only timestamps in index order before `until`. An older, long segment can bridge a gap in any fixed-size batch of newer rows. For the latest group, one cursor keeps the last start. For the Nth latest group, a second cursor trails the first by N minus one groups. If fewer than N groups exist, it stays at the first group. Both cursors share the same database read snapshot.
 
 ## What it costs
 
 - 5 minutes is a guess. Two calls with less than 5 minutes between them read as one conversation, and a meeting with a 5 minute silence reads as two. Speech from system audio, such as a video, counts like any other speech and can join two conversations.
-- A long conversation still takes several pages of about 6 KB.
+- Finding the boundary scans the speech history up to twice. Memory stays constant even for large counts. The transcript itself still pages at about 6 KB.
 
 ## Tests
 

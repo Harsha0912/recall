@@ -145,27 +145,8 @@ public struct RecallQueries: Sendable {
             throw APIError.badRequest("Use since or conversations, not both.")
         }
         let until = try parameters.time("until") ?? parameters.now
-        let since = try conversationStart(count, before: until) ?? until
+        let since = try database.transcripts.speechGroupStart(count, before: until) ?? until
         return (since, until)
-    }
-
-    private func conversationStart(_ count: Int, before until: Date) throws -> Date? {
-        var fetch = 500
-        while true {
-            let newestFirst = try database.transcripts.segments(
-                from: .distantPast,
-                to: until,
-                limit: fetch,
-                newestFirst: true,
-                withTextOnly: true
-            )
-            let starts = Conversations.starts(newestFirst.reversed())
-            let complete = newestFirst.count < fetch
-            if complete || starts.count > count {
-                return starts.isEmpty ? nil : starts[max(0, starts.count - count)]
-            }
-            fetch *= 2
-        }
     }
 
     public func digest(_ parameters: QueryParameters) throws -> DigestResponse {

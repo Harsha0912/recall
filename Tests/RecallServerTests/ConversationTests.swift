@@ -34,11 +34,14 @@ private func transcript(_ tools: MCPTools, _ args: [String: JSONValue]) async th
     return (page.entries.map(\.text), nil)
 }
 
-@Test func aSilenceOfFiveMinutesOrMoreStartsANewConversation() {
-    #expect(Conversations.starts([]) == [])
-    #expect(Conversations.silence == 300)
+@Test func aSilenceOfFiveMinutesOrMoreStartsANewConversation() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let store = test.database.transcripts
+    let until = Date(timeIntervalSince1970: 3_000)
+    #expect(try store.speechGroupStart(1, before: until) == nil)
 
-    let starts = Conversations.starts([
+    for record in [
         speech(0, 10),
         speech(310, 320),
         speech(619.9, 630),
@@ -46,9 +49,12 @@ private func transcript(_ tools: MCPTools, _ args: [String: JSONValue]) async th
         speech(1_010, 1_015),
         speech(2_100, 2_110),
         speech(2_410, 2_420),
-    ])
+    ] {
+        try store.insert(record)
+    }
 
-    #expect(starts == [0, 310, 1_000, 2_410].map(Date.init(timeIntervalSince1970:)))
+    let starts = try (1...4).compactMap { try store.speechGroupStart($0, before: until) }
+    #expect(starts == [2_410, 1_000, 310, 0].map(Date.init(timeIntervalSince1970:)))
 }
 
 @Test func getTranscriptReadsTheLastConversations() async throws {
@@ -121,4 +127,24 @@ private func transcript(_ tools: MCPTools, _ args: [String: JSONValue]) async th
     )
 
     #expect(last.texts.first == "at 1000.0")
+}
+
+@Test func anOlderSegmentCanBridgeAGapInTheNewestFiveHundredLines() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let store = test.database.transcripts
+    try store.insert(speech(0, 5, "earlier group"))
+    try store.insert(speech(1_000, 2_000, "long segment"))
+    try store.insert(speech(1_010, 1_015, "overlap"))
+    for index in 0..<499 {
+        let start = 2_100 + Double(index)
+        try store.insert(speech(start, start + 1))
+    }
+
+    let tools = MCPTools(queries: test.queries, dataFolder: test.folder.path)
+    let last = try await transcript(
+        tools,
+        ["conversations": .integer(1), "until": .string(at(3_000)), "limit": .integer(2)]
+    )
+    #expect(last.texts == ["long segment", "overlap"])
 }
