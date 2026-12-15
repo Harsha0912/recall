@@ -95,7 +95,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
     let long = String(repeating: "😀", count: 100)
     let error = try #require(
         RecallQueries.lastErrorLine(
-            [moment(at(10, 15), long, "Error: " + long)],
+            [moment(at(10, 15), long, "Error: " + String(repeating: "日", count: 100))],
             timeZone: utc
         )
     )
@@ -125,7 +125,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
         timeZone: utc
     )
 
-    #expect(error.utf8.count < 200)
+    #expect(error.utf8.count == 200)
     #expect(note.utf8.count <= RecallQueries.currentByteLimit)
     #expect(note.contains("\n" + error + "\n"))
     #expect(note.contains("more entries left out"))

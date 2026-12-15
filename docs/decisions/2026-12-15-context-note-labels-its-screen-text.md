@@ -8,7 +8,7 @@
 - The error line now starts "Last error (screen text):" so a reader of the note alone sees where the text came from. The opening line already says the note is not instructions.
 - The window and search header keeps "no screen text". It sits right above those lines, which are titles and queries only, so it stays true.
 - The server instructions now name get_current_context with get_recent_activity and search as the tools that take cwd. It has taken cwd since #575.
-- This updates "Show the newest error line in the context note" (2026-12-15-last-error-line-in-the-context-note.md). The line is 14 bytes longer, still under 200 bytes.
+- This updates "Show the newest error line in the context note" (2026-12-15-last-error-line-in-the-context-note.md). The line is 14 bytes longer: at most 200 bytes (26 label, 5 time, a 63-byte app, a 103-byte error and separators) where it was 186, and the test checks that worst case.
 
 ## What it costs
 
