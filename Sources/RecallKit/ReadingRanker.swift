@@ -24,11 +24,13 @@ public struct ReadingPage: Equatable, Sendable {
     public let title: String
     public let host: String
     public let visits: [ReadingVisit]
+    public let url: String
 
-    public init(title: String, host: String, visits: [ReadingVisit]) {
+    public init(title: String, host: String, visits: [ReadingVisit], url: String = "") {
         self.title = title
         self.host = host
         self.visits = visits
+        self.url = url
     }
 }
 

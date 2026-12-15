@@ -486,6 +486,7 @@ private func header(_ minutes: Int) -> String {
 
     #expect(pages.map(\.title) == ["Actors", ""])
     #expect(pages.map(\.host) == ["docs.swift.org", "example.com"])
+    #expect(pages.map(\.url) == ["https://docs.swift.org/actors", "https://example.com/"])
     #expect(
         pages.first?.visits == [
             ReadingVisit(openedAt: at(9, 1), dwell: 120),
@@ -498,4 +499,43 @@ private func header(_ minutes: Int) -> String {
     let awayPages = RecallQueries.readingPages(moments, away: away)
 
     #expect(awayPages.first?.visits.map(\.dwell) == [120, 60])
+}
+
+@Test func readingRanksTheSearchesAndPagesOfARange() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-reading-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let queries = RecallQueries(
+        database: database,
+        searcher: KeywordSearch(database: database),
+        control: RecordingControl(dataDirectory: folder),
+        dataDirectory: folder
+    )
+    let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded())
+    let start = now.addingTimeInterval(-3_600)
+    for (offset, title, address) in [
+        (0.0, "swift actors - Google Search", "https://www.google.com/search?q=swift+actors"),
+        (60.0, "Actors | Swift docs", "https://docs.swift.org/actors"),
+        (240.0, "Main.swift", "file:///Main.swift"),
+    ] {
+        try database.moments.insert(
+            Moment(
+                timestamp: start.addingTimeInterval(offset),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: title,
+                url: address,
+                text: "",
+                source: .accessibility
+            )
+        )
+    }
+
+    let clusters = try queries.reading(from: start.addingTimeInterval(-60), to: now, limit: 5)
+
+    #expect(clusters.map(\.label) == ["swift actors"])
+    #expect(clusters.first?.pages.map(\.url) == ["https://docs.swift.org/actors"])
+    #expect(clusters.first?.pages.first?.visits.map(\.dwell) == [180])
+    #expect(try queries.reading(from: now, to: now, limit: 5).isEmpty)
 }

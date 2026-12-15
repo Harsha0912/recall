@@ -4,9 +4,10 @@ import SwiftUI
 @MainActor
 final class HomeWindow: NSObject, NSWindowDelegate {
     private let today: TodayModel
+    private let reading: ReadingModel
     private let openSearch: @MainActor () -> Void
     private lazy var window: NSWindow = {
-        let view = HomeView(today: today, openSearch: openSearch)
+        let view = HomeView(today: today, reading: reading, openSearch: openSearch)
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.minSize]
         let window = HomeNSWindow(contentViewController: controller)
@@ -20,8 +21,13 @@ final class HomeWindow: NSObject, NSWindowDelegate {
         return window
     }()
 
-    init(today: TodayModel, openSearch: @escaping @MainActor () -> Void) {
+    init(
+        today: TodayModel,
+        reading: ReadingModel,
+        openSearch: @escaping @MainActor () -> Void
+    ) {
         self.today = today
+        self.reading = reading
         self.openSearch = openSearch
     }
 
@@ -33,6 +39,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         today.refresh()
+        reading.refresh()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -53,6 +60,7 @@ private final class HomeNSWindow: NSWindow {
 
 private struct HomeView: View {
     let today: TodayModel
+    let reading: ReadingModel
     let openSearch: @MainActor () -> Void
     @State private var page: HomePage? = .today
 
@@ -65,6 +73,7 @@ private struct HomeView: View {
         } detail: {
             switch page ?? .today {
             case .today: TodayView(model: today)
+            case .reading: ReadingView(model: reading)
             case .search: SearchLauncher(openSearch: openSearch)
             }
         }

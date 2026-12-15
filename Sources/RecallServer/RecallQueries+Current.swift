@@ -113,6 +113,26 @@ extension RecallQueries {
         )
     }
 
+    public func reading(from start: Date, to end: Date, limit: Int) throws -> [ReadingCluster] {
+        let found = try searches(
+            from: start,
+            to: end,
+            limit: Self.readingSearchLimit,
+            repeats: true
+        )
+        guard !found.isEmpty else { return [] }
+        let moments = try database.moments.moments(from: start, to: end, withText: false)
+        return ReadingRanker.rank(
+            found.map { (query: $0.query, date: $0.searchedAt) },
+            pages: Self.readingPages(
+                moments,
+                away: try database.moments.awayStretches(from: start, to: end)
+            ),
+            now: end,
+            limit: limit
+        )
+    }
+
     private func lastActiveDaySessions(before end: Date) throws -> ([WorkSession], Date?) {
         guard
             let newest = try database.moments.moments(
@@ -257,6 +277,7 @@ extension RecallQueries {
         let timeline = zip(moments, dwell)
         var order: [ReadingPageKey] = []
         var visits: [ReadingPageKey: [ReadingVisit]] = [:]
+        var urls: [ReadingPageKey: String] = [:]
         var previous: ReadingPageKey?
         for (moment, onScreen) in timeline {
             let found = readingPageKey(moment)
@@ -269,13 +290,19 @@ extension RecallQueries {
                 visits[key, default: []].append(
                     ReadingVisit(openedAt: moment.timestamp, dwell: 0)
                 )
+                urls[key] = moment.url
             }
             if let last = visits[key]?.indices.last {
                 visits[key]?[last].dwell += onScreen
             }
         }
         return order.map { key in
-            ReadingPage(title: key.title, host: key.host, visits: visits[key] ?? [])
+            ReadingPage(
+                title: key.title,
+                host: key.host,
+                visits: visits[key] ?? [],
+                url: urls[key] ?? ""
+            )
         }
     }
 
