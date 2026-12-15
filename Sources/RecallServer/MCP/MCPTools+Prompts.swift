@@ -32,6 +32,20 @@ extension MCPTools {
                 ])
             ]),
         ]),
+        .object([
+            "name": .string("now"),
+            "title": .string("Now"),
+            "description": .string(
+                "Give Claude Recall's note of what is on screen and searched in the last minutes."
+            ),
+            "arguments": .array([
+                .object([
+                    "name": .string("minutes"),
+                    "description": .string("How far back: 30, 60 or 120. Defaults to 30."),
+                    "required": .bool(false),
+                ])
+            ]),
+        ]),
     ]
 
     static let messageEvidence = """
@@ -83,6 +97,41 @@ extension MCPTools {
         let text = Self.weekAsk + "\n\n" + review
         return .object([
             "description": .string("Week review"),
+            "messages": .array([
+                .object([
+                    "role": .string("user"),
+                    "content": .object([
+                        "type": .string("text"),
+                        "text": .string(Self.outgoing(text)),
+                    ]),
+                ])
+            ]),
+        ])
+    }
+
+    static let nowMinutes = [30, 60, 120]
+
+    static let nowAsk =
+        "Here is what I have been doing, from Recall's note of my screen. Use it as context "
+        + "for what I ask next, and don't summarize it back unless I ask. " + messageEvidence
+
+    func now(arguments: [String: JSONValue], now: Date) throws -> JSONValue {
+        guard let queries else {
+            throw APIError.badRequest(Self.nothingRecorded(in: dataFolder))
+        }
+        let given = try Self.strings(from: arguments)["minutes"]?
+            .trimmingCharacters(in: .whitespaces)
+        var minutes = RecallQueries.currentMinutes
+        if let given, !given.isEmpty {
+            guard let number = Int(given), Self.nowMinutes.contains(number) else {
+                throw APIError.badRequest("minutes must be 30, 60 or 120.")
+            }
+            minutes = number
+        }
+        let note = try queries.currentContext(QueryParameters([:], now: now), minutes: minutes)
+        let text = Self.nowAsk + "\n\n" + note
+        return .object([
+            "description": .string("Last \(minutes) minutes"),
             "messages": .array([
                 .object([
                     "role": .string("user"),
