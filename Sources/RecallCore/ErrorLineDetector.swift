@@ -8,9 +8,12 @@ public enum ErrorLineDetector {
         "Internal Server Error", "Bad Gateway", "Service Unavailable", "Gateway Timeout",
     ]
 
+    static let markers = ["rror: ", "Exception: ", "npm ERR!", "npm error"]
+
     public static func errors(in text: String, title: String = "") -> [String] {
-        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
         var found: [String] = isHTTPError(title) ? [shown(title)] : []
+        guard mightHaveError(text) else { return found }
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard isError(trimmed) else { continue }
@@ -20,8 +23,13 @@ public enum ErrorLineDetector {
         return found
     }
 
+    static func mightHaveError(_ text: String) -> Bool {
+        markers.contains { text.contains($0) }
+    }
+
     static func isError(_ line: String) -> Bool {
-        line.contains(/(?:^|: )(?:[Ff]atal )?[Ee]rror: \S/)
+        guard mightHaveError(line) else { return false }
+        return line.contains(/(?:^|: )(?:[Ff]atal )?[Ee]rror: \S/)
             || line.contains(/^(?:Uncaught (?:\(in promise\) )?)?[\w.]*(?:Error|Exception): \S/)
             || line.contains(/^npm (?:ERR!|error)\s/)
     }

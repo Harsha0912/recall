@@ -77,7 +77,11 @@ extension AppDelegate {
                 let report = try await Task.detached {
                     try await archiver.backUp(database, finishedBefore: cutoff)
                 }.value
-                logger.log("google drive backup: \(report.summary, privacy: .public)")
+                let failures = report.errors.count
+                let summary = report.summary
+                logger.log(
+                    "google drive backup: \(failures) errors; \(summary, privacy: .private)"
+                )
             } catch {
                 let reason = String(describing: error)
                 logger.error("google drive backup: \(reason, privacy: .public)")
@@ -100,7 +104,9 @@ extension AppDelegate {
             mediaFolder: media
         )
         let result = try await Task.detached { try await archiver.offload(job) }.value
-        logger.log("google drive: \(result.archive.summary, privacy: .public)")
+        let failures = result.archive.errors.count
+        let summary = result.archive.summary
+        logger.log("google drive: \(failures) errors; \(summary, privacy: .private)")
         let note =
             result.archive.errors.isEmpty
             ? nil
@@ -191,8 +197,11 @@ extension AppDelegate {
                     let archiver = MediaArchiver(drive: drive, mediaFolder: media)
                     let report = try await archiver.forgetPending()
                     guard report.errors.isEmpty else {
-                        let reason = report.errors.joined(separator: "; ")
-                        logger.error("google drive turn off: \(reason, privacy: .public)")
+                        let failures = report.errors.count
+                        let text = report.errors.joined(separator: "; ")
+                        logger.error(
+                            "google drive turn off: \(failures) failed; \(text, privacy: .private)"
+                        )
                         await showGoogleDrive(note: Self.forgetFailedNote)
                         return
                     }

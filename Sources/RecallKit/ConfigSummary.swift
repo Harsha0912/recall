@@ -1,3 +1,4 @@
+import Foundation
 import RecallCore
 
 public enum ConfigSummary {
@@ -21,8 +22,19 @@ public enum ConfigSummary {
             "Storage:       " + storageLine(retention),
             "Server:        " + serverLine(config.server),
             "Hot keys:      " + hotKeyLine(config.hotKeys),
-            "Hidden from Claude, apps:  " + listLine(config.claudeHidden.bundleIDs),
-            "Hidden from Claude, sites: " + listLine(config.claudeHidden.hosts),
+            "Screen filter, apps:  " + listLine(config.claudeHidden.bundleIDs),
+            "Screen filter, sites: " + listLine(config.claudeHidden.hosts),
+            "Applies to Claude and other Recall MCP clients, recall context, recall search "
+                + "and the full-token API.",
+            "Recording, audio transcripts and the local search panel and page stay unchanged.",
+            "Timed screen filters: "
+                + listLine(
+                    config.claudeHidden.activeAppHides().compactMap { app in
+                        app.until.map { "\(app.bundleID) until \($0.ISO8601Format())" }
+                    }
+                ),
+            "Screen content captured during a timer stays hidden after it ends.",
+            "Restart existing MCP sessions and reopen Recall after changes.",
         ]
     }
 

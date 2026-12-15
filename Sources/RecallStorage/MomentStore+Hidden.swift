@@ -4,12 +4,16 @@ import SQLCipher
 
 extension MomentStore {
     func shownSQL(_ table: String) throws -> String {
+        try HiddenFunction.shownSQL(hidden, table: table)
+    }
+}
+
+extension VideoStore {
+    func shownSQL() throws -> String {
         guard !hidden.isEmpty else { return "1" }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let rules = String(decoding: try encoder.encode(hidden), as: UTF8.self)
-        let quoted = rules.replacingOccurrences(of: "'", with: "''")
-        return "NOT \(HiddenFunction.name)('\(quoted)', \(table)bundle_id, \(table)url)"
+        let shown = try HiddenFunction.shownSQL(hidden, table: "m.", alsoAt: "frames.captured_at")
+        return "EXISTS (SELECT 1 FROM moments AS m "
+            + "WHERE m.rowid = frames.moment_rowid AND \(shown))"
     }
 }
 
@@ -18,7 +22,8 @@ extension RecallDatabase {
         RecallDatabase(
             sharing: self,
             moments: MomentStore(database: database, hidden: filter),
-            pins: PinStore(database: database, hidden: filter)
+            pins: PinStore(database: database, hidden: filter),
+            video: VideoStore(database: database, hidden: filter)
         )
     }
 }
@@ -28,19 +33,42 @@ enum HiddenFunction {
 
     private static let cache = RulesCache()
 
+    static func shownSQL(_ filter: ShareFilter, table: String, alsoAt: String? = nil) throws
+        -> String
+    {
+        guard !filter.isEmpty else { return "1" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let rules = String(decoding: try encoder.encode(filter), as: UTF8.self)
+        let quoted = rules.replacingOccurrences(of: "'", with: "''")
+        let prefix = "NOT \(name)('\(quoted)', \(table)bundle_id, \(table)url, "
+        let shown = prefix + "\(table)timestamp, coalesce(\(table)updated_at, \(table)timestamp))"
+        guard let alsoAt, !filter.intervals.isEmpty else { return shown }
+        return shown + " AND " + prefix + "\(alsoAt), \(alsoAt))"
+    }
+
     static func register(on handle: OpaquePointer) -> Int32 {
         sqlite3_create_function_v2(
             handle,
             name,
-            3,
+            5,
             SQLITE_UTF8 | SQLITE_DETERMINISTIC,
             nil,
             { context, count, values in
-                guard let values, count == 3 else { return }
-                let hides = HiddenFunction.hides(
-                    rules: HiddenFunction.text(values[0]) ?? "",
-                    bundleID: HiddenFunction.text(values[1]) ?? "",
-                    url: HiddenFunction.text(values[2])
+                guard let values, count == 5,
+                    let rules = HiddenFunction.text(values[0]),
+                    let filter = HiddenFunction.cache.filter(for: rules),
+                    let start = HiddenFunction.date(values[3]),
+                    let end = HiddenFunction.date(values[4]), start <= end
+                else {
+                    sqlite3_result_int(context, 1)
+                    return
+                }
+                let hides = filter.hidesScreen(
+                    bundleID: HiddenFunction.text(values[1]),
+                    url: HiddenFunction.text(values[2]),
+                    at: start,
+                    through: end
                 )
                 sqlite3_result_int(context, hides ? 1 : 0)
             },
@@ -50,14 +78,29 @@ enum HiddenFunction {
         )
     }
 
-    static func hides(rules: String, bundleID: String, url: String?) -> Bool {
-        guard let filter = cache.filter(for: rules) else { return true }
-        return filter.hides(bundleID: bundleID, url: url)
+    private static func date(_ value: OpaquePointer?) -> Date? {
+        let type = sqlite3_value_type(value)
+        guard type == SQLITE_FLOAT || type == SQLITE_INTEGER else { return nil }
+        let seconds = sqlite3_value_double(value)
+        return seconds.isFinite ? Date(timeIntervalSince1970: seconds) : nil
     }
 
     private static func text(_ value: OpaquePointer?) -> String? {
         guard let bytes = sqlite3_value_text(value) else { return nil }
         return String(cString: bytes)
+    }
+}
+
+extension ShareFilter {
+    func hidesScreen(bundleID: String?, url: String?, at time: Date, through end: Date? = nil)
+        -> Bool
+    {
+        guard let bundleID, !bundleID.isEmpty else {
+            return !bundleIDs.isEmpty
+                || intervals.contains { $0.start <= (end ?? time) && time < $0.end }
+                || hides(bundleID: "", url: url, at: time, through: end)
+        }
+        return hides(bundleID: bundleID, url: url, at: time, through: end)
     }
 }
 

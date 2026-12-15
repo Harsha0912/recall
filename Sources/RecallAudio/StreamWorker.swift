@@ -12,6 +12,7 @@ actor StreamWorker {
     private let capacity: Int
 
     var labels: SpeakerLabels
+    private var lastSpoken: TranscriptRedactor.Spoken?
     private var queue: [AudioChunk] = []
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
@@ -156,7 +157,8 @@ actor StreamWorker {
             stream: stream,
             startedAt: startedAt,
             audioSegmentID: audioSegmentID,
-            labels: &labels
+            labels: &labels,
+            previous: &lastSpoken
         )
         if records.isEmpty && AudioLevel.hasSound(samples) {
             let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))

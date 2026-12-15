@@ -16,12 +16,12 @@ enum MenuAction: Equatable {
     case openAIApps
     case browserAudioSettings
     case requestPermissions
-    case openAccessibilitySettings
+    case settings(SettingsSection)
     case openDataFolder
     case openSearchPage
     case copyContext
     case pinFrontWindow
-    case hideFromClaude(FrontApp)
+    case setAppHide(FrontApp, AppHideDuration?)
     case toggleLocalServer
     case toggleGoogleDrive
     case signInToGoogleDrive
@@ -40,7 +40,6 @@ enum MenuEntry: Equatable {
     case info(String)
     case button(MenuButton)
     case separator
-    case loginItem
     case submenu(String, [MenuEntry])
 }
 

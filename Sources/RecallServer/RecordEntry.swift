@@ -4,7 +4,7 @@ import RecallKit
 import RecallStorage
 
 public struct RecordEntry: Codable, Equatable, Sendable {
-    public static let maxTextLength = 2_000
+    public static let maxTextLength = TimelineText.limit
     public static let pageByteBudget = 6_000
 
     static func pageCount(of all: [RecordEntry], limit: Int) -> Int {
@@ -20,7 +20,7 @@ public struct RecordEntry: Codable, Equatable, Sendable {
         return startOfSecond(all, at: end)
     }
 
-    private static func startOfSecond(_ all: [RecordEntry], at end: Int) -> Int {
+    fileprivate static func startOfSecond(_ all: [RecordEntry], at end: Int) -> Int {
         guard end > 0, end < all.count else { return end }
         let second = all[end].startedAt.timeIntervalSince1970.rounded(.down)
         var cut = end
@@ -46,16 +46,25 @@ public struct RecordEntry: Codable, Equatable, Sendable {
     public var truncated: Bool?
     public var app: String?
     public var windowTitle: String?
+    public var sameWindow: Bool?
     public var url: String?
     public var speaker: String?
     public var stream: String?
 
-    init(moment: Moment) {
+    init(moment: Moment, headAndTail: Bool = true) {
         kind = .screen
         startedAt = moment.timestamp
         endedAt = moment.updatedAt
-        text = String(moment.text.prefix(Self.maxTextLength))
-        truncated = moment.text.count > Self.maxTextLength ? true : nil
+        if moment.text.count <= Self.maxTextLength {
+            text = moment.text
+        } else if headAndTail {
+            let masked = MCPTools.outgoing(moment.text)
+            text = TimelineText.clip(masked)
+            truncated = text != masked ? true : nil
+        } else {
+            text = String(moment.text.prefix(Self.maxTextLength))
+            truncated = true
+        }
         app = moment.appName
         windowTitle = moment.windowTitle
         url = moment.url
@@ -75,12 +84,17 @@ public struct RecordPage: Codable, Equatable, Sendable {
     public var entries: [RecordEntry]
     public var hasMore: Bool
     public var nextSince: Date?
+    public var note: String?
 
-    init(sorted all: [RecordEntry], limit: Int) {
+    init(sorted all: [RecordEntry], limit: Int, budgetNote: String? = nil) {
         let count = RecordEntry.pageCount(of: all, limit: limit)
         entries = Array(all.prefix(count))
         hasMore = all.count > count
         nextSince = hasMore ? all[count].startedAt : nil
+        if hasMore, count < limit, count < RecordEntry.startOfSecond(all, at: min(limit, all.count))
+        {
+            note = budgetNote
+        }
     }
 }
 

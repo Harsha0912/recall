@@ -6,6 +6,7 @@ public struct DeletedRecords: Equatable, Sendable {
     public var frames: Int
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
+    public var pendingFilesDeleted = 0
     public var purged: Bool
     public var backups: [String] = []
     public var backupErrors: [String] = []
@@ -30,7 +31,25 @@ public struct DeletedRecords: Equatable, Sendable {
 extension RecallDatabase {
     var directory: URL { purgeMarker.deletingLastPathComponent() }
 
-    public func deleteRecords(from start: Date, to end: Date) throws -> DeletedRecords {
+    public func deleteRecords(
+        from start: Date,
+        to end: Date,
+        discardPendingIn folder: MediaFolder? = nil
+    ) throws -> DeletedRecords {
+        try deleteRecords(
+            from: start,
+            to: end,
+            discardPendingIn: folder,
+            removePending: PendingMediaRows.unlinkPending
+        )
+    }
+
+    func deleteRecords(
+        from start: Date,
+        to end: Date,
+        discardPendingIn folder: MediaFolder?,
+        removePending: (URL) throws -> Bool
+    ) throws -> DeletedRecords {
         var deleted = try inTransaction {
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()
@@ -41,6 +60,17 @@ extension RecallDatabase {
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
             try pins.delete(from: start, to: end)
+            if let folder {
+                let files = deleted.audioSegments.map(\.file) + deleted.videoSegments.map(\.file)
+                deleted.pendingFilesDeleted = try PendingMediaRows.discard(
+                    in: folder,
+                    writtenSince: start,
+                    before: end,
+                    deleting: Set(files),
+                    remove: removePending,
+                    preserving: mediaFilePaths
+                )
+            }
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false

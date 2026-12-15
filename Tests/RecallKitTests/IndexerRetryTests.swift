@@ -30,16 +30,18 @@ private final class OfflineAtFirstEngine: EmbeddingEngine, @unchecked Sendable {
 
 @Test func theIndexerTriesTheModelAgainAfterAFailedLoad() async throws {
     let fixture = try MeaningFixture()
+    let rests = IndexerRests()
     let indexer = EmbeddingIndexer(
         database: fixture.database,
         engine: OfflineAtFirstEngine(),
         battery: .never,
         idleSleep: .milliseconds(50),
-        modelRetry: .milliseconds(100)
+        modelRetry: .milliseconds(100),
+        sleep: { await rests.sleep($0) }
     )
 
     try await indexer.start()
-    try await waitFor { await indexer.statusLine().contains("indexed") }
+    await rests.until { await indexer.statusLine().contains("indexed") }
 
     #expect(await indexer.statusLine().contains("indexed"))
     await indexer.stop()

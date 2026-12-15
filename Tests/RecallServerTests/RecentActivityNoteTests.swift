@@ -1,4 +1,7 @@
 import Foundation
+import RecallCore
+import RecallKit
+import RecallTestSupport
 import Testing
 
 @testable import RecallServer
@@ -35,4 +38,124 @@ private let utc = TimeZone(identifier: "UTC") ?? .current
             """
     )
     #expect(RecallQueries.activityNote([], timeZone: utc).hasPrefix("No windows"))
+}
+
+@Test func recentActivityKeepsTheNewestTemporaryWindowForThreeMinutes() {
+    let visits = [
+        visit("Loading… - Safari", secondsAgo: 0),
+        visit("Sign in", secondsAgo: 10),
+        visit("SIGN IN...", secondsAgo: 20),
+        visit("loading...", secondsAgo: 180),
+        visit("Loading", secondsAgo: 181),
+    ]
+
+    let note = RecallQueries.activityNote(visits, timeZone: utc)
+
+    #expect(
+        note.split(separator: "\n").dropFirst() == [
+            "11-28 10:00 to 10:00 Safari: Loading… (example.org)",
+            "11-28 09:59 to 09:59 Safari: Sign in (example.org)",
+            "11-28 09:56 to 09:56 Safari: Loading (example.org)",
+        ]
+    )
+}
+
+@Test func recentActivityKeepsDistinctAppsSitesAndSpecificTitles() {
+    let visits = [
+        visit("Sign in", secondsAgo: 0),
+        visit("Sign in", secondsAgo: 1, app: "Chrome"),
+        visit("Sign in", secondsAgo: 2, host: "other.example"),
+        visit("Sign in to your account", secondsAgo: 3),
+        visit("Sign in to your account", secondsAgo: 4),
+        visit("Loading data in Swift", secondsAgo: 5),
+        visit("Loading data in Swift", secondsAgo: 6),
+        visit("Sign in - Safari help", secondsAgo: 7),
+    ]
+
+    let note = RecallQueries.activityNote(visits, timeZone: utc)
+
+    #expect(note.split(separator: "\n").count == visits.count + 1)
+}
+
+private func visit(
+    _ title: String,
+    secondsAgo: TimeInterval,
+    app: String = "Safari",
+    host: String = "example.org"
+) -> WindowVisit {
+    let seen = Date(timeIntervalSince1970: 1_764_324_000 - secondsAgo)
+    return WindowVisit(
+        app: app,
+        windowTitle: title,
+        url: "https://\(host)/\(Int(secondsAgo))",
+        firstSeen: seen,
+        lastSeen: seen
+    )
+}
+
+private func at(_ hour: Int, _ minute: Int, _ second: Int = 0) -> Date {
+    Date(timeIntervalSince1970: 1_764_288_000 + Double(hour * 3_600 + minute * 60 + second))
+}
+
+private func workdayQueries() throws -> RecallQueries {
+    let folder = temporaryFolder()
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let seen: [(String, String, String?, Date, Date)] = [
+        ("Xcode", "Main.swift", nil, at(9, 0), at(9, 5)),
+        ("Safari", "Docs", "https://example.org/docs", at(9, 5), at(9, 10)),
+        ("Xcode", "Main.swift", nil, at(17, 0), at(17, 3)),
+        ("Terminal", "zsh", nil, at(17, 3), at(17, 3, 20)),
+    ]
+    for (app, title, url, start, end) in seen {
+        try database.moments.insert(
+            Moment(
+                timestamp: start,
+                appName: app,
+                bundleID: "com.example.\(app)",
+                windowTitle: title,
+                url: url,
+                text: "",
+                source: .accessibility,
+                updatedAt: end
+            )
+        )
+    }
+    try database.moments.recordAway(from: at(9, 10), to: at(17, 0))
+    return RecallQueries(
+        database: database,
+        searcher: ServiceSearch(database: database, engine: nil),
+        control: RecordingControl(dataDirectory: folder),
+        dataDirectory: folder
+    )
+}
+
+@Test(arguments: [
+    (
+        "2025-11-27T18:00:00Z",
+        [
+            "Windows, most recent first, first and last seen, time on screen, times in",
+            "Terminal: zsh (<1 min on screen)",
+            "Xcode: Main.swift (8 min on screen)",
+            "Safari: Docs (example.org) (5 min on screen)",
+        ]
+    ),
+    (
+        "2025-11-27T17:59:00Z",
+        [
+            "Windows, most recent first, first and last seen, times in",
+            "Terminal: zsh",
+            "Xcode: Main.swift",
+            "Safari: Docs (example.org)",
+        ]
+    ),
+])
+func recentActivityShowsMinutesOnScreenForADayOrLess(since: String, expected: [String]) throws {
+    let queries = try workdayQueries()
+    let parameters = QueryParameters(["since": since, "until": "2025-11-28T18:00:00Z"])
+
+    let note = try queries.recentActivityNote(parameters)
+
+    let lines = note.split(separator: "\n").map(String.init)
+    #expect(lines.first?.hasPrefix(expected[0]) == true)
+    #expect(lines.dropFirst().map { String($0.dropFirst(21)) } == Array(expected.dropFirst()))
 }

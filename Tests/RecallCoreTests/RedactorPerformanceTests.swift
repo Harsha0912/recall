@@ -24,6 +24,13 @@ private let hostileUnits = [
     "<password>",
     "DB_PASS=",
     "?token=",
+    "PIN is 1 ",
+    "pin: one ",
+    "pin_",
+    "card number is 4 ",
+    "security code: 1.",
+    "password is 1 ",
+    "1-",
 ]
 
 @Test(arguments: hostileUnits)

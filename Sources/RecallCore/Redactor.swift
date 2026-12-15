@@ -25,15 +25,22 @@ public struct Redactor: Sendable {
         redactCollectingSecrets(text).secrets
     }
 
-    private func redactCollectingSecrets(_ text: String) -> (text: String, secrets: [Secret]) {
+    package func redact(_ text: String, carrying secrets: [Secret]) -> String {
+        redactCollectingSecrets(text, carrying: secrets).text
+    }
+
+    private func redactCollectingSecrets(_ text: String, carrying: [Secret] = []) -> (
+        text: String, secrets: [Secret]
+    ) {
+        var carried = CarriedMasks(carrying, in: text)
         var result = text
         var secrets: [Secret] = []
         for rule in rules {
-            let (redacted, found) = apply(rule, to: result)
+            let (redacted, found) = apply(rule, to: result, carrying: &carried)
             result = redacted
             secrets += found.map { Secret(text: $0, mask: rule.mask) }
         }
-        return (result, secrets)
+        return (carried.applying(to: result), secrets)
     }
 
     public func redactURL(_ url: String) -> String {
@@ -73,7 +80,14 @@ public struct Redactor: Sendable {
         UInt8(String(UnicodeScalar(byte)), radix: 16)
     }
 
-    private func apply(_ rule: RedactionRule, to text: String) -> (String, [String]) {
+    private func apply(_ rule: RedactionRule, to text: String, carrying carried: inout CarriedMasks)
+        -> (String, [String])
+    {
+        if let required = rule.requiredText,
+            (text as NSString).range(of: required, options: .literal).location == NSNotFound
+        {
+            return (text, [])
+        }
         let original = text as NSString
         let bridged = original as String
         var secrets: [NSRange] = []
@@ -105,6 +119,7 @@ public struct Redactor: Sendable {
             }
         }
         let ranges = Self.merged(secrets)
+        carried.track(replacements: ranges, mask: rule.mask)
         let output = NSMutableString(string: text)
         for secret in ranges.reversed() {
             output.replaceCharacters(in: secret, with: rule.mask)

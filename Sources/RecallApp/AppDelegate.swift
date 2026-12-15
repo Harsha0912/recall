@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
+    var settingsWindow: SettingsWindow?
     let searchPanel = SearchPanelController()
     var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
@@ -59,9 +60,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
-        statusItem.claudeLine = { [dataDirectory] in
-            (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?.line
-        }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
@@ -193,7 +191,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
-        if awayGate.isAway || state.isAway { statusItem.cancelMenu() }
+        if awayGate.isAway || state.isAway || state.isAsleep {
+            statusItem.cancelMenu()
+            settingsWindow?.close()
+        } else if let settingsWindow, settingsWindow.isVisible || settingsWindow.isMiniaturized {
+            settingsWindow.model.state = state
+        }
         searchPanel.update(state, away: awayGate.isAway, search: panelSearch)
         statusItem.show(state)
         statusWriter.write(state)

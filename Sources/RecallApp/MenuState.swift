@@ -48,25 +48,39 @@ struct MenuState: Equatable {
     var googleDrive: GoogleDriveStatus?
     var updates: UpdateMenuState?
 
+    var systemStatus: String {
+        guard let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") }) else { return "" }
+        if audio.hasPrefix("Audio: system ") {
+            return String(audio.dropFirst("Audio: system ".count))
+        }
+        return audio.components(separatedBy: ", system ").dropFirst().first ?? ""
+    }
+
+    enum AudioIssue: String {
+        case unavailable = "System audio needs attention."
+        case limited = "System audio may be limited."
+    }
+
     var systemAudioWarning: String? {
+        audioIssue.map { $0.rawValue + " Check Settings → Diagnostics." }
+    }
+
+    var audioIssue: AudioIssue? {
         guard control.recordsSystemAudio, phase == .recording || phase == .needsPermission,
             let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") })
         else { return nil }
-        let system =
-            audio.hasPrefix("Audio: system ")
-            ? String(audio.dropFirst("Audio: system ".count))
-            : audio.components(separatedBy: ", system ").dropFirst().first ?? ""
+        let system = systemStatus
         if audio.hasPrefix("Audio: failed to start") || audio.hasPrefix("Audio: stop still running")
             || system.hasPrefix("off") || system.hasPrefix("needs ")
             || system.hasPrefix("waiting to retry") || system.hasPrefix("saving nothing")
             || system.contains(", last save failed:")
         {
-            return "System audio needs attention. Check Audio in the Recall menu."
+            return .unavailable
         }
         if system.hasPrefix("recording (silenced:")
             || sourceLines.contains(where: { $0.hasPrefix("  Recent window privacy check.") })
         {
-            return "System audio may be limited. Check Audio in the Recall menu."
+            return .limited
         }
         return nil
     }

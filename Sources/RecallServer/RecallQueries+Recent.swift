@@ -2,30 +2,84 @@ import Foundation
 import RecallStorage
 
 extension RecallQueries {
+    static let onScreenSpanLimit: TimeInterval = 86_400
+
     public func recentActivityNote(_ parameters: QueryParameters) throws -> String {
-        Self.activityNote(try recentActivity(parameters).windows, timeZone: .current)
+        let windows = try recentActivity(parameters).windows
+        let range = try parameters.timeRange(defaultSpan: Self.recentActivitySpan)
+        var onScreen: [DayRecap.WindowKey: TimeInterval]?
+        if range.until.timeIntervalSince(range.since) <= Self.onScreenSpanLimit {
+            onScreen = DayRecap.dwellByWindow(
+                try database.moments.moments(from: range.since, to: range.until, withText: false),
+                away: try database.moments.awayStretches(from: range.since, to: range.until)
+            )
+        }
+        return Self.activityNote(windows, onScreen: onScreen, timeZone: .current)
     }
 
-    static func activityNote(_ windows: [WindowVisit], timeZone: TimeZone) -> String {
+    static func activityNote(
+        _ windows: [WindowVisit],
+        onScreen: [DayRecap.WindowKey: TimeInterval]? = nil,
+        timeZone: TimeZone
+    ) -> String {
         guard !windows.isEmpty else { return "No windows were recorded in that time." }
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
         day.timeZone = timeZone
         day.dateFormat = "MM-dd HH:mm"
         let clock = DayRecap.clockFormatter(timeZone)
-        let lines = windows.map { visit in
+        var lastShown: [TemporaryWindow: Date] = [:]
+        let lines = windows.compactMap { visit -> String? in
             let title = DayRecap.title(visit.windowTitle, app: visit.app)
+            let host = visit.url.flatMap { URLComponents(string: $0)?.host }
+            if let key = TemporaryWindow(visit: visit, title: title, host: host) {
+                if let seen = lastShown[key], seen.timeIntervalSince(visit.lastSeen) <= 180 {
+                    return nil
+                }
+                lastShown[key] = visit.lastSeen
+            }
             var line =
                 "\(day.string(from: visit.firstSeen)) to \(clock.string(from: visit.lastSeen)) "
                 + "\(DayRecap.oneLine(visit.app)): \(DayRecap.oneLine(title))"
-            if let host = visit.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
+            if let host, !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"
+            }
+            if let onScreen {
+                let key = DayRecap.WindowKey(
+                    app: visit.app,
+                    title: visit.windowTitle,
+                    url: visit.url
+                )
+                line += " (\(DayRecap.shortOnScreen(onScreen[key] ?? 0)) on screen)"
             }
             return line
         }
+        let columns =
+            onScreen == nil ? "first and last seen" : "first and last seen, time on screen"
         let header =
-            "Windows, most recent first, first and last seen, times in \(timeZone.identifier), "
+            "Windows, most recent first, \(columns), times in \(timeZone.identifier), "
             + "no screen text:"
         return ([header] + lines).joined(separator: "\n")
+    }
+}
+
+private struct TemporaryWindow: Hashable {
+    let app: String
+    let site: String?
+    let title: String
+
+    private static let ignored = CharacterSet.whitespacesAndNewlines.union(
+        CharacterSet(charactersIn: ".…")
+    )
+
+    init?(visit: WindowVisit, title: String, host: String?) {
+        let name = title.trimmingCharacters(in: Self.ignored).lowercased()
+        guard name == "loading" || name == "sign in" else { return nil }
+        guard title == visit.windowTitle || visit.windowTitle.hasSuffix(" - \(visit.app)") else {
+            return nil
+        }
+        app = visit.app
+        site = host?.lowercased() ?? visit.url
+        self.title = name
     }
 }

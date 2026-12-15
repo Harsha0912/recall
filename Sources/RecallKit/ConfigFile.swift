@@ -15,11 +15,8 @@ public enum ConfigFile {
     public static func load(dataDirectory: URL) throws -> RecallConfig {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
-        guard exists(in: dataDirectory) else {
-            return defaults
-        }
         do {
-            let data = try Data(contentsOf: fileURL)
+            guard let data = try read(fileURL) else { return defaults }
             return try UserSettings.decode(from: data).applied(to: defaults)
         } catch let error as UserSettingsError {
             throw ConfigFileError(path: fileURL.path, reason: error.description)
@@ -44,22 +41,61 @@ public enum ConfigFile {
         }
     }
 
-    @discardableResult
-    public static func hideAppFromClaude(_ bundleID: String, dataDirectory: URL) throws -> Bool {
+    public struct ReducedProtection: Error {
+        public let rule: ActiveAppHide
+    }
+
+    public static func setAppHide(
+        _ bundleID: String,
+        duration: AppHideDuration?,
+        dataDirectory: URL,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        replacing approved: ActiveAppHide? = nil
+    ) throws {
+        guard !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw UserSettingsError.wrongType
+        }
         try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
-            let current = try load(dataDirectory: dataDirectory).claudeHidden.bundleIDs
-            guard !current.contains(where: { $0.lowercased() == bundleID.lowercased() }) else {
-                return false
+            let file = url(in: dataDirectory)
+            let original = try read(file)
+            let data = original ?? Data("{}".utf8)
+            let settings = try UserSettings.decode(from: data)
+            let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
+            var filter = config.claudeHidden
+            filter.setAppHide(bundleID, duration: duration, now: now, calendar: calendar)
+            guard filter != config.claudeHidden else { return }
+            if let rule = config.claudeHidden.activeAppHides(now: now).first(where: {
+                $0.bundleID.lowercased() == bundleID.lowercased()
+            }), rule != approved {
+                let replacement = filter.activeAppHides(now: now).first {
+                    $0.bundleID.lowercased() == bundleID.lowercased()
+                }
+                if replacement == nil
+                    || (replacement?.until ?? .distantFuture) < (rule.until ?? .distantFuture)
+                {
+                    throw ReducedProtection(rule: rule)
+                }
             }
-            let fileURL = url(in: dataDirectory)
-            var fields: [String: Any] = [:]
-            if exists(in: dataDirectory) {
-                let object = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL))
-                fields = object as? [String: Any] ?? [:]
+            guard var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { throw UserSettingsError.notAnObject }
+            fields["claudeHiddenBundleIDs"] = filter.bundleIDs
+            if !filter.intervals.isEmpty {
+                fields["aiHiddenIntervals"] = try JSONSerialization.jsonObject(
+                    with: JSONEncoder().encode(filter.intervals)
+                )
+            } else {
+                fields.removeValue(forKey: "aiHiddenIntervals")
             }
-            fields["claudeHiddenBundleIDs"] = current + [bundleID]
-            try encode(fields).write(to: fileURL, options: .atomic)
-            return true
+            let updated = try encode(fields)
+            var expected = settings
+            expected.claudeHiddenBundleIDs = filter.bundleIDs
+            expected.aiHiddenIntervals = filter.intervals
+            guard try UserSettings.decode(from: updated) == expected else {
+                throw BrowserAudio.Failure.unsafeFile
+            }
+            guard try read(file) == original else { throw BrowserAudio.Failure.changed }
+            try updated.write(to: file, options: .atomic)
         }
     }
 
@@ -79,7 +115,7 @@ public enum ConfigFile {
 
         package init(dataDirectory: URL) throws {
             directory = dataDirectory
-            let data = try Self.read(ConfigFile.url(in: dataDirectory))
+            let data = try ConfigFile.read(ConfigFile.url(in: dataDirectory))
             original = data
             let settings = try data.map { try UserSettings.decode(from: $0) } ?? UserSettings()
             let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
@@ -102,24 +138,24 @@ public enum ConfigFile {
             }
             let file = ConfigFile.url(in: directory)
             try ProcessLock.withConfigurationLock(in: directory, timeout: 0) {
-                guard try Self.read(file) == original else { throw Failure.changed }
+                guard try ConfigFile.read(file) == original else { throw Failure.changed }
                 try updated.write(to: file, options: .atomic)
             }
         }
+    }
 
-        private static func read(_ file: URL) throws -> Data? {
-            let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard fd >= 0 else {
-                if errno == ENOENT { return nil }
-                throw Failure.unsafeFile
-            }
-            let handle = FileHandle(fileDescriptor: fd)
-            defer { try? handle.close() }
-            var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1
-            else { throw Failure.unsafeFile }
-            return try handle.readToEnd() ?? Data()
+    private static func read(_ file: URL) throws -> Data? {
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return nil }
+            throw BrowserAudio.Failure.unsafeFile
         }
+        let handle = FileHandle(fileDescriptor: fd)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1
+        else { throw BrowserAudio.Failure.unsafeFile }
+        return try handle.readToEnd() ?? Data()
     }
 }
 

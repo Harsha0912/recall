@@ -1,6 +1,18 @@
 struct ResultLists {
     private var lists: [[String]] = []
     private var items: [String: SearchItem] = [:]
+    private var weakMatches: Set<String> = []
+
+    mutating func markWeak(_ source: SearchItem.Source) {
+        weakMatches.insert(Self.key(for: source))
+    }
+
+    func onlyWeakMatches(_ page: [SearchItem]) -> Bool {
+        !page.isEmpty
+            && page.allSatisfy {
+                !$0.foundBy.contains(.keyword) && weakMatches.contains(Self.key(for: $0.source))
+            }
+    }
 
     mutating func add(
         _ results: [(SearchItem.Source, String)],
