@@ -301,7 +301,7 @@ public struct StorageBudget: Sendable {
         for segment in chosen {
             guard let id = segment.id,
                 let deleted = try database.inTransaction({
-                    try database.video.deleteSegment(id: id)
+                    try database.video.deleteSegment(id: id, matchingFile: segment.file)
                 })
             else { continue }
             report.videoSegments.append(deleted)
@@ -313,7 +313,7 @@ public struct StorageBudget: Sendable {
         for segment in chosen {
             guard let id = segment.id,
                 let deleted = try database.inTransaction({
-                    try database.audioSegments.delete(id: id)
+                    try database.audioSegments.delete(id: id, matchingFile: segment.file)
                 })
             else { continue }
             report.audioSegments.append(deleted)

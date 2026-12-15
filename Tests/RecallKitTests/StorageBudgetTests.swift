@@ -1,9 +1,9 @@
 import Foundation
 import RecallCore
-import RecallStorage
 import Testing
 
 @testable import RecallKit
+@testable import RecallStorage
 
 private let fileBytes = 200_000
 
@@ -151,6 +151,67 @@ private struct BudgetFixture {
             )
         ).run(now: now)
     }
+}
+
+@Test(arguments: MediaKind.allCases, [false, true])
+func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: Bool) throws {
+    let fixture = try BudgetFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    for hours in [48.0, 36] {
+        switch kind {
+        case .audio: try fixture.addAudio(hoursAgo: hours)
+        case .video: try fixture.addVideo(hoursAgo: hours)
+        }
+    }
+    let database = fixture.database
+    if sweep {
+        for file in try database.mediaFilePaths() {
+            try Data([1]).write(to: fixture.media.url(for: file))
+        }
+    }
+    let replacement = try fixture.write(
+        kind,
+        at: fixture.now,
+        fileExtension: kind == .audio ? "m4a" : "mov"
+    )
+    let url = try fixture.media.url(for: replacement)
+    try FileManager.default.setAttributes(
+        [.modificationDate: fixture.hoursAgo(1)],
+        ofItemAtPath: url.path
+    )
+    let table = kind == .audio ? "audio_segments" : "video_segments"
+    let fields = kind == .audio ? "stream" : "display_id, width, height"
+    try database.database.execute(
+        """
+        CREATE TEMP TRIGGER replace_second_clip AFTER DELETE ON \(table) WHEN OLD.id = 1
+        BEGIN
+            INSERT OR REPLACE INTO \(table) (id, file, started_at, ended_at, bytes, \(fields))
+            SELECT id, '\(replacement)', started_at, ended_at, bytes, \(fields)
+            FROM \(table) WHERE id = 2;
+        END;
+        """
+    )
+
+    if sweep {
+        let report = try MediaSweep(database: database, mediaFolder: fixture.media)
+            .run(now: fixture.now)
+        #expect(report.errors.isEmpty)
+        #expect(report.lost == 1)
+    } else {
+        let budget = try fixture.total() - Int64(fileBytes) * 3 / 2
+        let plan = try fixture.plan(budget: budget)
+        #expect(plan.audioSegments.count + plan.videoSegments.count == 2)
+        let report = StorageBudget(
+            database: database,
+            mediaFolder: fixture.media,
+            budget: budget,
+            deletesOldText: false
+        ).enforce(now: fixture.now)
+        #expect(report.errors.isEmpty)
+        #expect(report.audioSegments.count + report.videoSegments.count == 1)
+    }
+    #expect(try database.mediaFilePaths() == [replacement])
+    #expect(FileManager.default.fileExists(atPath: url.path))
 }
 
 @Test func overBudgetDeletesTheOldestVideoFirstAndStopsUnder() throws {
