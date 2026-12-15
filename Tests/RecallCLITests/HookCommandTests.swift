@@ -31,3 +31,16 @@ import Testing
     #expect(!header.contains("session start"))
     #expect(header.utf8.count <= 220)
 }
+
+@Test func sessionStartPassesTheFolderClaudeCodeOpenedIn() {
+    let input = Data(#"{"session_id":"s","cwd":"/Users/me/code/recall","source":"startup"}"#.utf8)
+
+    #expect(SessionStartHookCommand.folder(in: input) == "/Users/me/code/recall")
+}
+
+@Test func sessionStartWithoutAFolderAsksForTheGeneralNote() {
+    let tooLong = #"{"cwd":"/"# + String(repeating: "a", count: 1_000) + #""}"#
+    for input in ["", "not json", #"{"source":"startup"}"#, #"{"cwd":7}"#, tooLong] {
+        #expect(SessionStartHookCommand.folder(in: Data(input.utf8)) == nil)
+    }
+}

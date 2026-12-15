@@ -34,8 +34,16 @@ struct SessionStartHookCommand: ParsableCommand {
         else {
             return
         }
-        let context = try queries.currentContext(QueryParameters([:]))
+        let piped = isatty(STDIN_FILENO) == 0
+        let input = piped ? FileHandle.standardInput.readDataToEndOfFile() : Data()
+        let values = Self.folder(in: input).map { ["cwd": $0] } ?? [:]
+        let context = try queries.currentContext(QueryParameters(values))
         print(Self.brief(context))
+    }
+
+    static func folder(in input: Data) -> String? {
+        let object = try? JSONSerialization.jsonObject(with: input) as? [String: Any]
+        return (object?["cwd"] as? String).filter { $0.count <= 1_000 }
     }
 
     static func brief(_ context: String) -> String {
