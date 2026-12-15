@@ -8,7 +8,14 @@ struct CaptureSurvey: Sendable {
     var addresses = BrowserWindowAddresses()
     var records = WindowRecords()
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
-    var ownBundleID: String? = Bundle.main.bundleIdentifier
+    var processBundleID: String? = Bundle.main.bundleIdentifier
+
+    var ownBundleID: String {
+        guard let processBundleID, !processBundleID.isEmpty else {
+            return AccessibilityReader.recallBundleID
+        }
+        return processBundleID
+    }
 
     func take(
         phase: (String) -> Void = { _ in }
