@@ -88,9 +88,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         actions = []
         var shown = state
         shown.claudeLine = claudeLine()
+        shown.frontApp = Self.frontApp()
         for entry in MenuModel.entries(for: shown) {
             menu.addItem(makeItem(entry))
         }
+    }
+
+    private static func frontApp() -> FrontApp? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            let bundleID = app.bundleIdentifier, bundleID != Bundle.main.bundleIdentifier
+        else { return nil }
+        return FrontApp(name: app.localizedName ?? bundleID, bundleID: bundleID)
     }
 
     private func makeItem(_ entry: MenuEntry) -> NSMenuItem {

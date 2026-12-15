@@ -30,6 +30,19 @@ enum MenuModel {
                 )
             )
         )
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Pin this window",
+                    action: .pinFrontWindow,
+                    isEnabled: state.isDatabaseOpen,
+                    shortcut: state.pinHotKey
+                )
+            )
+        )
+        if let app = state.frontApp {
+            entries.append(button("Hide \(app.name) from Claude", .hideFromClaude(app)))
+        }
         entries.append(button("Connect to Claude Code…", .connectClaude))
         if let line = state.claudeLine {
             entries.append(.info(line))

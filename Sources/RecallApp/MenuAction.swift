@@ -21,6 +21,7 @@ enum MenuAction: Equatable {
     case openSearchPage
     case copyContext
     case pinFrontWindow
+    case hideFromClaude(FrontApp)
     case toggleLocalServer
     case toggleGoogleDrive
     case signInToGoogleDrive
@@ -28,6 +29,11 @@ enum MenuAction: Equatable {
     case connectClaude
     case retry
     case quit
+}
+
+struct FrontApp: Equatable {
+    var name: String
+    var bundleID: String
 }
 
 enum MenuEntry: Equatable {

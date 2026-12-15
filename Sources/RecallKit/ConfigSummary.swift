@@ -21,7 +21,13 @@ public enum ConfigSummary {
             "Storage:       " + storageLine(retention),
             "Server:        " + serverLine(config.server),
             "Hot keys:      " + hotKeyLine(config.hotKeys),
+            "Hidden from Claude, apps:  " + listLine(config.claudeHidden.bundleIDs),
+            "Hidden from Claude, sites: " + listLine(config.claudeHidden.hosts),
         ]
+    }
+
+    private static func listLine(_ items: [String]) -> String {
+        items.isEmpty ? "none" : items.joined(separator: ", ")
     }
 
     private static func storageLine(_ retention: RetentionPolicy) -> String {

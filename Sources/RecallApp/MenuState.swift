@@ -39,6 +39,8 @@ struct MenuState: Equatable {
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
     var contextHotKey: HotKeyCombo?
+    var pinHotKey: HotKeyCombo?
+    var frontApp: FrontApp?
     var isServerEnabled = false
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?

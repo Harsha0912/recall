@@ -115,6 +115,50 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     )
 }
 
+@Test func theSummaryListsWhatIsHiddenFromClaude() {
+    var config = RecallConfig()
+    let empty = ConfigSummary.lines(config: config, hardware: .light)
+    #expect(empty.contains("Hidden from Claude, apps:  none"))
+    #expect(empty.contains("Hidden from Claude, sites: none"))
+    config.claudeHidden = ShareFilter(
+        bundleIDs: ["com.apple.Notes", "com.tinyspeck.slackmacgap"],
+        hosts: ["bank.example"]
+    )
+
+    let lines = ConfigSummary.lines(config: config, hardware: .light)
+
+    #expect(
+        lines.contains("Hidden from Claude, apps:  com.apple.Notes, com.tinyspeck.slackmacgap")
+    )
+    #expect(lines.contains("Hidden from Claude, sites: bank.example"))
+}
+
+@Test func hidingAnAppFromClaudeKeepsTheRestOfTheConfigFile() throws {
+    let directory = try folder(
+        withConfig: """
+            {"claudeHiddenBundleIDs": ["com.apple.Notes"], "excludedHosts": ["mycreditunion.org"]}
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    #expect(try ConfigFile.hideAppFromClaude("com.tinyspeck.slackmacgap", dataDirectory: directory))
+    #expect(try !ConfigFile.hideAppFromClaude("COM.apple.notes", dataDirectory: directory))
+
+    let config = try ConfigFile.load(dataDirectory: directory)
+    #expect(config.claudeHidden.bundleIDs == ["com.apple.Notes", "com.tinyspeck.slackmacgap"])
+    #expect(config.exclusions.hosts.contains("mycreditunion.org"))
+}
+
+@Test func hidingAnAppFromClaudeWritesAConfigFileWhenThereIsNone() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    try ConfigFile.hideAppFromClaude("com.apple.Notes", dataDirectory: directory)
+
+    let hidden = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(hidden.bundleIDs == ["com.apple.Notes"])
+}
+
 @Test func theServerSwitchKeepsTheRestOfTheConfigFile() throws {
     let directory = try folder(
         withConfig: """

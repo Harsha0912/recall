@@ -32,6 +32,8 @@ extension AppDelegate {
             copyContext()
         case .pinFrontWindow:
             pinFrontWindow()
+        case .hideFromClaude(let app):
+            hideFromClaude(app)
         case .toggleLocalServer:
             toggleLocalServer()
         case .toggleGoogleDrive:
@@ -92,6 +94,7 @@ extension AppDelegate {
                 case .control(.togglePause): controller.update { $0.pauseHotKey = combo }
                 case .openSearchPage: controller.update { $0.searchHotKey = combo }
                 case .copyContext: controller.update { $0.contextHotKey = combo }
+                case .pinFrontWindow: controller.update { $0.pinHotKey = combo }
                 default: break
                 }
             } catch {

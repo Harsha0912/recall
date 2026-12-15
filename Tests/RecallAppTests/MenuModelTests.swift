@@ -101,6 +101,36 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(copy?.shortcut?.symbols == "⌃⌥⌘K")
 }
 
+@Test func theMenuPinsTheFrontWindowWithItsShortcut() {
+    var state = MenuState()
+    state.pinHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+P")
+    let closed = buttons(MenuModel.entries(for: state)).first { $0.action == .pinFrontWindow }
+    #expect(closed?.isEnabled == false)
+    state.isDatabaseOpen = true
+    let pin = buttons(MenuModel.entries(for: state)).first { $0.action == .pinFrontWindow }
+    #expect(pin?.title == "Pin this window")
+    #expect(pin?.isEnabled == true)
+    #expect(pin?.shortcut?.symbols == "⌃⌥⌘P")
+}
+
+@Test func theMenuHidesTheFrontAppFromClaudeOnlyWhenThereIsOne() {
+    var state = MenuState()
+    let titles = buttons(MenuModel.entries(for: state)).map(\.title)
+    #expect(!titles.contains { $0.hasPrefix("Hide ") })
+    let notes = FrontApp(name: "Notes", bundleID: "com.apple.Notes")
+    state.frontApp = notes
+    let all = buttons(MenuModel.entries(for: state))
+    let hide = all.first { $0.action == .hideFromClaude(notes) }
+    #expect(hide?.title == "Hide Notes from Claude")
+    #expect(hide?.isEnabled == true)
+    let order = all.map(\.title)
+    let pinIndex = order.firstIndex(of: "Pin this window")
+    let hideIndex = order.firstIndex(of: "Hide Notes from Claude")
+    let connectIndex = order.firstIndex(of: "Connect to Claude Code…")
+    #expect(pinIndex.map { $0 + 1 } == hideIndex)
+    #expect(hideIndex.map { $0 + 1 } == connectIndex)
+}
+
 @Test func searchIsAvailableDuringStartupUnlessLockedOrAsleep() {
     func searchEnabled(_ state: MenuState) -> Bool? {
         buttons(MenuModel.entries(for: state)).first { $0.action == .openSearchPage }?.isEnabled
@@ -162,7 +192,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(infoLines(entries).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 6)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 7)
 }
 
 @Test func sourceLinesAppearAsGreyText() {

@@ -44,6 +44,25 @@ public enum ConfigFile {
         }
     }
 
+    @discardableResult
+    public static func hideAppFromClaude(_ bundleID: String, dataDirectory: URL) throws -> Bool {
+        try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
+            let current = try load(dataDirectory: dataDirectory).claudeHidden.bundleIDs
+            guard !current.contains(where: { $0.lowercased() == bundleID.lowercased() }) else {
+                return false
+            }
+            let fileURL = url(in: dataDirectory)
+            var fields: [String: Any] = [:]
+            if exists(in: dataDirectory) {
+                let object = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL))
+                fields = object as? [String: Any] ?? [:]
+            }
+            fields["claudeHiddenBundleIDs"] = current + [bundleID]
+            try encode(fields).write(to: fileURL, options: .atomic)
+            return true
+        }
+    }
+
     private static func encode(_ fields: [String: Any]) throws -> Data {
         try JSONSerialization.data(
             withJSONObject: fields,
