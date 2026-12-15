@@ -81,7 +81,7 @@ enum DayRecap {
             if talks.count > kept.count {
                 lines.append("- and \(talks.count - kept.count) more")
             }
-            lines += ["", "Read one with get_transcript, since and until set to that day and time."]
+            lines += ["", "Read one with get_transcript, since and until on that day."]
         }
 
         if !searches.isEmpty {

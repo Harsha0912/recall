@@ -263,7 +263,7 @@ private func said(
             - 09:00 to 09:14: 3 lines, 2 speakers
             - 14:00 to 14:00: 1 line
 
-            Read one with get_transcript, since and until set to that day and time.
+            Read one with get_transcript, since and until on that day.
             """
     )
     #expect(!markdown.contains("draft"))
