@@ -10,7 +10,10 @@ extension AppDelegate {
     }
 
     private func lifecycleChanged(_ status: LifecycleStatus) {
-        if status.asleep || awayGate.isAway { searchPanel.dismiss() }
+        if status.asleep || awayGate.isAway {
+            searchPanel.dismiss()
+            contextPreview.dismiss()
+        }
         let previous = statusWriter.lifecycle
         statusWriter.lifecycle = status
         if status.at != previous?.at, let line = status.transitionLine {

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hotKeys = GlobalHotKeys()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
     let searchPanel = SearchPanelController()
+    let contextPreview = ContextPreviewController()
     var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
         gate: awayGate,
@@ -193,7 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
-        if awayGate.isAway || state.isAway { statusItem.cancelMenu() }
+        if awayGate.isAway || state.isAway {
+            statusItem.cancelMenu()
+            contextPreview.dismiss()
+        }
         searchPanel.update(state, away: awayGate.isAway, search: panelSearch)
         statusItem.show(state)
         statusWriter.write(state)
