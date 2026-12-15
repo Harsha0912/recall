@@ -5,6 +5,8 @@ import RecallStorage
 
 public struct SearchService: Sendable {
     static let candidateFactor = 3
+    public static let weakMatchNote =
+        "No close match. These are only the nearest by meaning and may be unrelated."
 
     private let database: RecallDatabase
     private let engine: (any EmbeddingEngine)?
@@ -44,7 +46,11 @@ public struct SearchService: Sendable {
                 note = "Keyword search only. Meaning search failed: \(error)"
             }
         }
-        return SearchResponse(items: lists.fused(limit: request.limit), mode: mode, note: note)
+        let items = lists.fused(limit: request.limit)
+        if note == nil, lists.onlyWeakMatches(items) {
+            note = Self.weakMatchNote
+        }
+        return SearchResponse(items: items, mode: mode, note: note)
     }
 
     private func addKeywordResults(for request: SearchRequest, to lists: inout ResultLists) throws {
@@ -93,6 +99,7 @@ public struct SearchService: Sendable {
         guard !request.query.trimmingCharacters(in: .whitespaces).isEmpty,
             let query = try await engine.embed([request.query], as: .query).first
         else { return }
+        let floor = MeaningSearch.weakMatchFloor(model: engine.modelID)
         let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
         let candidates = request.limit * Self.candidateFactor
         let filter = request.vectorFilter
@@ -107,6 +114,7 @@ public struct SearchService: Sendable {
                 guard let moment = moments[match.ownerID], request.keeps(moment) else {
                     return nil
                 }
+                if let floor, match.similarity < floor { lists.markWeak(.screen(moment)) }
                 let chunks = EmbeddingText.chunks(
                     of: moment,
                     maxCharacters: engine.maxCharacters,
@@ -125,6 +133,7 @@ public struct SearchService: Sendable {
             let records = try database.transcripts.segments(ids: matches.map(\.ownerID))
             let results = matches.compactMap { match -> (SearchItem.Source, String)? in
                 guard let record = records[match.ownerID] else { return nil }
+                if let floor, match.similarity < floor { lists.markWeak(.audio(record)) }
                 let chunks = EmbeddingText.chunks(of: record, maxCharacters: engine.maxCharacters)
                 return (.audio(record), Self.snippet(chunks, match.chunk))
             }

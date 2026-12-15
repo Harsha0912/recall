@@ -14,7 +14,7 @@ private func at(_ hour: Int, _ minute: Int, daysBack: Int = 0) -> Date {
     return Date(timeIntervalSince1970: 1_764_288_000 + seconds)
 }
 
-private let pinHeader = "Pinned in the last 7 days, newest first, times in \(utc.identifier):"
+private let pinHeader = "Pinned in the last 7 days, newest first:"
 
 @Test func pinLinesShowTimeAppTitleHostAndNote() {
     let pins = [
@@ -73,7 +73,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first, times in \(utc
             pinHeader,
             "10:05 Safari: Docs (example.com)",
             "09:00 Notes: Plan",
-            "Work sessions in the last 4 hours, newest first, times in \(utc.identifier):",
+            "Work sessions in the last 4 hours, newest first:",
         ]
     )
 }
@@ -171,8 +171,9 @@ private func pin(
 
     let note = try queries.currentContext(minutes: 30, until: Date())
 
-    let header = "Pinned in the last 7 days, newest first, times in "
-    #expect(note.hasPrefix(header + TimeZone.current.identifier + ":\n"))
+    let lines = note.components(separatedBy: "\n")
+    #expect(lines.first?.hasPrefix("Recall at ") == true)
+    #expect(lines.dropFirst().first == "Pinned in the last 7 days, newest first:")
     for shown in ["Garden", "Seeds", "Compost"] {
         #expect(note.contains(shown))
     }

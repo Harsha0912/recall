@@ -11,6 +11,14 @@ struct MeaningSearch {
     let store: EmbeddingStore
     let model: String
 
+    static func weakMatchFloor(model: String) -> Float? {
+        switch model {
+        case EmbeddingModel.potionBase8M.id: 0.25
+        case EmbeddingModel.bgeSmallEnglish.id: 0.6
+        default: nil
+        }
+    }
+
     func nearestMoments(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
         var best: [Int64: Match] = [:]
         try store.forEachMomentVector(model: model, filter: filter) { stored in
