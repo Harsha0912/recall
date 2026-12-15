@@ -1,6 +1,6 @@
 # get_transcript can start at the last conversation
 
-`get_transcript` and `GET /v1/transcript` take an optional `conversations` argument, a whole number of 1 or more. With `conversations=1` the page starts at the first speech of the last conversation before `until` (now by default). With `conversations=2` it starts one conversation earlier, and so on. A silence of 5 minutes or more between speech segments ends a conversation. Plane RECAL-81 asked for this: on the test Mac, "What was said in the last conversation?" took 21 `get_transcript` calls, 122 KB and 54 s, and still answered with 76 minutes of talk.
+`get_transcript` and `GET /v1/transcript` take an optional `conversations` argument, a whole number of 1 or more. With `conversations=1` the page starts at the first speech of the last conversation before `until` (now by default). With `conversations=2` it starts one conversation earlier, and so on. A gap of at least five minutes separates speech groups for retrieval only. A group does not establish that a call or conversation occurred. Plane RECAL-81 asked for this: on the test Mac, "What was said in the last conversation?" took 21 `get_transcript` calls, 122 KB and 54 s, and still answered with 76 minutes of talk.
 
 ## Why this shape
 

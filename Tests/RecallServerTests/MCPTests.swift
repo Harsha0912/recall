@@ -222,6 +222,33 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect((broken["error"] as? [String: Any])?["code"] as? Int == -32_700)
 }
 
+@Test func errorsNameTheUnknownToolOrArgumentAndListTheValidOnes() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries)
+
+    let tool = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_activity"}}"#
+    )
+    let noArguments = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":5,"method":"tools/call","#
+            + #""params":{"name":"get_current_context","arguments":{"x":1}}}"#
+    )
+    let someArguments = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":6,"method":"tools/call","#
+            + #""params":{"name":"get_web_searches","arguments":{"x":1}}}"#
+    )
+
+    let message = (tool["error"] as? [String: Any])?["message"] as? String ?? ""
+    #expect(message.hasPrefix(#"Unknown tool "get_activity". Tools: search, get_timeline"#))
+    #expect(message.contains("get_recent_activity, get_current_context"))
+    #expect(toolText(noArguments) == "Unknown parameter x. It takes no parameters.")
+    #expect(toolText(someArguments) == "Unknown parameter x. Allowed: since, until, limit.")
+}
+
 @Test func notificationsGetNoReply() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
@@ -376,7 +403,7 @@ private func toolText(_ reply: [String: Any]) -> String {
 
     let text = toolText(reply)
     #expect((reply["result"] as? [String: Any])?["isError"] == nil)
-    #expect(text.contains("Last 30 minutes of windows and pages opened and searches made"))
+    #expect(text.contains("Last 30 minutes of windows and pages opened (newest, then longest"))
     #expect(text.contains(#"searched "swift actors" on www.google.com"#))
     let notes = try #require(text.range(of: "Notes: Groceries"))
     let budget = try #require(text.range(of: "Safari: Budget sheet (example.com)"))
@@ -440,20 +467,27 @@ private func toolText(_ reply: [String: Any]) -> String {
     )
 
     let text = toolText(reply)
-    #expect(text.contains("Last 30 minutes of windows and pages opened and searches made"))
+    #expect(text.contains("Last 30 minutes of windows and pages opened (newest, then longest"))
     #expect(!text.contains(#"searched "swift actors""#))
-    #expect(!text.contains("Google Search"))
+    #expect(text.contains("Now: Safari: swift actors - Google Search (www.google.com)\n"))
+    #expect(text.components(separatedBy: "no screen text:").last?.contains("Google") == false)
 }
 
 @Test func theStandupPromptIsListedAndUsesTheDaysRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let digests = test.folder.appendingPathComponent("digests")
-    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
-    try "# A quiet day".write(
-        to: digests.appendingPathComponent("2026-11-28.md"),
-        atomically: true,
-        encoding: .utf8
+    let noon = try #require(
+        Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 12))
+    )
+    try test.database.moments.insert(
+        Moment(
+            timestamp: noon,
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Groceries",
+            text: "milk",
+            source: .accessibility
+        )
     )
     let server = MCPServer(queries: test.queries)
 
@@ -468,13 +502,49 @@ private func toolText(_ reply: [String: Any]) -> String {
     let capabilities = (initialize["result"] as? [String: Any])?["capabilities"] as? [String: Any]
     #expect(capabilities?["prompts"] != nil)
     let prompts = (list["result"] as? [String: Any])?["prompts"] as? [[String: Any]]
-    #expect(prompts?.map { $0["name"] as? String } == ["standup"])
+    #expect(prompts?.map { $0["name"] as? String } == ["standup", "week", "now"])
     let result = try #require(reply["result"] as? [String: Any])
     let messages = try #require(result["messages"] as? [[String: Any]])
     let content = messages.first?["content"] as? [String: Any]
     let text = try #require(content?["text"] as? String)
     #expect(text.hasPrefix(MCPTools.standupAsk))
-    #expect(text.hasSuffix("# A quiet day"))
+    #expect(text.contains("\n\n# Recap for 2026-11-28\n"))
+    #expect(text.contains("- Notes: Groceries, "))
+}
+
+@Test func theWeekPromptSplitsTodaysTimeByTheFoldersGiven() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let today = Calendar.current.startOfDay(for: Date())
+    try test.database.moments.insert(
+        Moment(
+            timestamp: today,
+            appName: "Xcode",
+            bundleID: "com.apple.dt.Xcode",
+            windowTitle: "alpha - main.swift",
+            text: "secret screen words",
+            source: .accessibility,
+            updatedAt: today.addingTimeInterval(600)
+        )
+    )
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"prompts/get","#
+            + #""params":{"name":"week","arguments":{"folders":"/Users/sam/Code/alpha"}}}"#
+    )
+
+    let result = try #require(reply["result"] as? [String: Any])
+    #expect(result["description"] as? String == "Week review")
+    let messages = try #require(result["messages"] as? [[String: Any]])
+    let content = messages.first?["content"] as? [String: Any]
+    let text = try #require(content?["text"] as? String)
+    #expect(text.hasPrefix(MCPTools.weekAsk))
+    #expect(text.contains("Distinguish received from sent"))
+    #expect(text.contains("- alpha: about "))
+    #expect(text.contains("min, mostly Xcode"))
+    #expect(!text.contains("secret screen words"))
 }
 
 @Test func unknownPromptsAndBadDatesAreErrors() async throws {

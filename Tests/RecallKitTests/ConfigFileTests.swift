@@ -103,7 +103,7 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     #expect(
         lines.contains(
             "Hot keys:      pause ctrl+opt+cmd+R, call mode off, search ctrl+opt+cmd+F, "
-                + "context ctrl+opt+cmd+K"
+                + "context ctrl+opt+cmd+K, pin ctrl+opt+cmd+P"
         )
     )
     #expect(lines.contains { $0.hasPrefix("Visual record: on, scale 0.5") })

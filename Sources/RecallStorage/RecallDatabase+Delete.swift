@@ -40,6 +40,7 @@ extension RecallDatabase {
             deleted.moments = try moments.delete(from: start, to: end)
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
+            try pins.delete(from: start, to: end)
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false

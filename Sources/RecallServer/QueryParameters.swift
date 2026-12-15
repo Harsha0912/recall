@@ -13,9 +13,10 @@ public struct QueryParameters: Sendable {
     func requireOnly(_ allowed: [String]) throws {
         let unknown = values.keys.filter { !allowed.contains($0) }.sorted()
         guard unknown.isEmpty else {
+            let names = allowed.joined(separator: ", ")
+            let known = allowed.isEmpty ? "It takes no parameters." : "Allowed: \(names)."
             throw APIError.badRequest(
-                "Unknown parameter \(unknown.joined(separator: ", ")). "
-                    + "Allowed: \(allowed.joined(separator: ", "))."
+                "Unknown parameter \(unknown.joined(separator: ", ")). \(known)"
             )
         }
     }

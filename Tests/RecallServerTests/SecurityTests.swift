@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import RecallCore
 import Testing
 
 @testable import RecallServer
@@ -101,7 +102,11 @@ func aForeignHostHeaderIsRefused(host: String) async throws {
 @Test func aBusyPortFailsWithAClearMessage() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let second = HTTPServer(queries: test.queries, dataDirectory: test.folder)
+    let second = HTTPServer(
+        queries: test.queries,
+        dataDirectory: test.folder,
+        claudeHidden: ShareFilter()
+    )
 
     do {
         _ = try await second.start(port: test.port)

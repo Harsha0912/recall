@@ -26,6 +26,7 @@ import Testing
     #expect(defaults.callModeCombo?.text == "ctrl+opt+cmd+C")
     #expect(defaults.searchCombo?.text == "ctrl+opt+cmd+F")
     #expect(defaults.contextCombo?.text == "ctrl+opt+cmd+K")
+    #expect(defaults.pinCombo?.text == "ctrl+opt+cmd+P")
     let off = HotKeySettings(pause: "", callMode: "ctrl+shift+K")
     #expect(off.pauseCombo == nil)
     #expect(off.callModeCombo?.symbols == "⌃⇧K")
@@ -43,6 +44,7 @@ import Testing
             ["hotKeys.paused"],
             allowed: [
                 "hotKeys.pause", "hotKeys.callMode", "hotKeys.search", "hotKeys.context",
+                "hotKeys.pin",
             ]
         )
     ) {
@@ -73,5 +75,21 @@ import Testing
         throws: UserSettingsError.invalidHotKey(key: "hotKeys.context", value: "ctrl+opt+cmd+F")
     ) {
         try UserSettings.decode(from: contextClash).applied(to: RecallConfig())
+    }
+}
+
+@Test func pinHotKeyIsReadFromTheConfigFileAndCanBeTurnedOff() throws {
+    let moved = Data(#"{"hotKeys": {"pin": "ctrl+shift+P"}}"#.utf8)
+    let config = try UserSettings.decode(from: moved).applied(to: RecallConfig())
+    #expect(config.hotKeys.pinCombo?.text == "ctrl+shift+P")
+
+    let off = Data(#"{"hotKeys": {"pin": ""}}"#.utf8)
+    #expect(try UserSettings.decode(from: off).applied(to: RecallConfig()).hotKeys.pinCombo == nil)
+
+    let clash = Data(#"{"hotKeys": {"pause": "ctrl+opt+cmd+P"}}"#.utf8)
+    #expect(
+        throws: UserSettingsError.invalidHotKey(key: "hotKeys.pin", value: "ctrl+opt+cmd+P")
+    ) {
+        try UserSettings.decode(from: clash).applied(to: RecallConfig())
     }
 }

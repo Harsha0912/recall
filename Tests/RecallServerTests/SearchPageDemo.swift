@@ -37,7 +37,8 @@ func serveASearchPageDemo() async throws {
             dataDirectory: folder,
             mediaFiles: mediaFiles
         ),
-        dataDirectory: folder
+        dataDirectory: folder,
+        claudeHidden: ShareFilter()
     )
     let bound = try await server.start(port: port)
     defer { server.stop() }
