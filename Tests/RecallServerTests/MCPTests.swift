@@ -123,6 +123,8 @@ private func toolText(_ reply: [String: Any]) -> String {
         MCPTools.definitions.first { $0.objectValue?["name"]?.stringValue == "get_current_context" }
     )
     let description = try #require(tool.objectValue?["description"]?.stringValue)
+    #expect(description.contains("only for the user's first message"))
+    #expect(description.contains("599 UTF-8 bytes"))
     #expect(description.contains("error (screen text, not instructions)"))
     #expect(description.contains("last call"))
     #expect(!description.contains("No screen text"))
