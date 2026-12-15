@@ -2,7 +2,7 @@
 
 Recall was a menu bar icon, a search panel and a few alerts, so it felt like an extension rather than a Mac app. "Open Recall…" in the menu now opens a window with a sidebar. Its first page, Today, shows the time recorded today, the work sessions and the time per app. Search in the sidebar opens the same native search panel as before.
 
-While the window is open, Recall switches to the `.regular` activation policy, so it gets a Dock icon and shows up in Command-Tab. Closing the window switches back to `.accessory`, so the menu bar app stays out of the Dock the rest of the time. Recall still has no main menu, so the window handles Command-W itself, as the search panel does.
+While the window is open, Recall switches to the `.regular` activation policy, so it gets a Dock icon and shows up in Command-Tab. Closing the window switches back to `.accessory`, so the menu bar app stays out of the Dock the rest of the time. While the window is open Recall also has a small main menu (Quit Recall, Close, Minimize), so Command-Q, Command-W and Command-M work. Closing the window removes the menu again, so while only the menu bar icon and search panel are open, Command-Q does nothing, as before.
 
 Reopening a running Recall, from Finder or by clicking its Dock icon, now brings up this window instead of the search panel. The welcome window still comes first while it is open. This changes the second paragraph of `2026-12-12-native-search-panel.md`, which said reopening opens the search panel.
 

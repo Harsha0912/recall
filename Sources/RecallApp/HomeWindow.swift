@@ -9,7 +9,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
         let view = HomeView(today: today, act: act)
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.minSize]
-        let window = HomeNSWindow(contentViewController: controller)
+        let window = NSWindow(contentViewController: controller)
         window.title = "Recall"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
@@ -26,6 +26,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        NSApp.mainMenu = Self.mainMenu()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -36,18 +37,37 @@ final class HomeWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-    }
-}
-
-private final class HomeNSWindow: NSWindow {
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
-            performClose(nil)
-            return true
+        RunLoopCall.soon {
+            MainActor.assumeIsolated {
+                NSApp.mainMenu = nil
+                NSApp.setActivationPolicy(.accessory)
+            }
         }
-        return super.performKeyEquivalent(with: event)
+    }
+
+    private static func mainMenu() -> NSMenu {
+        let app = NSMenu(title: "Recall")
+        app.addItem(
+            withTitle: "Quit Recall",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        let window = NSMenu(title: "Window")
+        window.addItem(
+            withTitle: "Close",
+            action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w"
+        )
+        window.addItem(
+            withTitle: "Minimize",
+            action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m"
+        )
+        let menu = NSMenu()
+        for submenu in [app, window] {
+            menu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
+        }
+        return menu
     }
 }
 
