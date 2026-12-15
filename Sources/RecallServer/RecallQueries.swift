@@ -122,9 +122,12 @@ public struct RecallQueries: Sendable {
                 limit: fetch,
                 withTextOnly: true
             )
-            var page = RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
+            let page = RecordPage(
+                sorted: segments.map(RecordEntry.init(transcript:)),
+                limit: limit,
+                budgetNote: Self.transcriptPageNote
+            )
             if segments.count < fetch || page.entries.count < fetch {
-                if page.hasMore, page.entries.count < limit { page.note = Self.transcriptPageNote }
                 return page
             }
             fetch *= 2

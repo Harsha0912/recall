@@ -198,6 +198,32 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(json?["note"] == nil)
 }
 
+@Test func transcriptOmitsBudgetNoteWhenTheLimitSplitsASecond() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for seconds in [100.0, 101.1, 101.2] {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: seconds),
+                endedAt: Date(timeIntervalSince1970: seconds + 0.1),
+                speaker: "me",
+                text: "short"
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 10).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 300).ISO8601Format()
+
+    let (_, json) = try await test.get("/v1/transcript?since=\(since)&until=\(until)&limit=2")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.count == 1)
+    #expect(json?["hasMore"] as? Bool == true)
+    #expect(json?["nextSince"] as? String == Date(timeIntervalSince1970: 101).ISO8601Format())
+    #expect(json?["note"] == nil)
+}
+
 @Test func transcriptSaysWhenTheByteBudgetEndsThePageBeforeTheLimit() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
