@@ -59,148 +59,74 @@ public enum CallSpanDetector {
     public static let defaultGap: TimeInterval = 300
     public static let defaultMinimumSpeech: TimeInterval = 30
 
-    private struct Evidence {
-        var platform: CallPlatform?
-        var start: Date
-        var end: Date
-    }
-
-    private struct Rival {
-        var platform: CallPlatform
-        var start: Date
-        var seen: Date
-        var speechSeconds: TimeInterval = 0
-        var end: Date
-    }
-
-    private struct OpenCall {
-        var span: CallSpan
-        var seen: Date
-        var heard: Date
-        var held: TimeInterval = 0
-        var rival: Rival?
-
-        init(platform: CallPlatform, start: Date, seen: Date) {
-            span = CallSpan(platform: platform, start: start, end: seen, speechSeconds: 0)
-            self.seen = seen
-            heard = seen
-        }
-
-        var lastCall: Date {
-            max(seen, rival?.seen ?? seen)
-        }
-
-        func keeps(_ platform: CallPlatform, at time: Date, gap: TimeInterval) -> Bool {
-            if time.timeIntervalSince(lastCall) <= gap {
-                return true
-            }
-            return platform == span.platform && time.timeIntervalSince(heard) <= gap
-        }
-
-        func closed(before next: Date) -> CallSpan {
-            var closed = span
-            closed.end = min(closed.end, next)
-            return closed
-        }
-
-        mutating func hear(from start: Date, to end: Date, gap: TimeInterval) {
-            let seconds = end.timeIntervalSince(start)
-            if start.timeIntervalSince(lastCall) <= gap {
-                span.speechSeconds += seconds
-                span.end = max(span.end, end)
-                if var other = rival {
-                    other.speechSeconds += seconds
-                    other.end = max(other.end, end)
-                    rival = other
-                }
-            } else if start.timeIntervalSince(heard) <= gap {
-                held += seconds
-            } else {
-                return
-            }
-            heard = max(heard, end)
-        }
-
-        mutating func see(
-            _ platform: CallPlatform,
-            from start: Date,
-            to end: Date,
-            gap: TimeInterval
-        ) -> OpenCall? {
-            if platform == span.platform {
-                span.speechSeconds += held
-                held = 0
-                span.end = max(span.end, heard, end)
-                seen = max(seen, end)
-                rival = nil
-                return nil
-            }
-            var other = Rival(platform: platform, start: start, seen: end, end: end)
-            if let current = rival, current.platform == platform {
-                other = current
-            }
-            other.seen = max(other.seen, end)
-            other.end = max(other.end, end)
-            rival = other
-            let lasted = other.seen.timeIntervalSince(other.start) >= gap
-            let gone = start.timeIntervalSince(seen) > gap
-            guard lasted || gone else { return nil }
-            span.speechSeconds -= other.speechSeconds
-            var next = OpenCall(platform: platform, start: other.start, seen: other.seen)
-            next.span.end = other.end
-            next.span.speechSeconds = other.speechSeconds
-            next.heard = other.end
-            return next
-        }
-    }
-
     public static func spans(
         moments: [Moment],
         transcripts: [TranscriptRecord],
         gap: TimeInterval = CallSpanDetector.defaultGap,
         minimumSpeech: TimeInterval = CallSpanDetector.defaultMinimumSpeech
     ) -> [CallSpan] {
-        var evidence: [Evidence] = []
+        var sightings: [CallSpan] = []
         for moment in moments {
             guard let platform = CallPlatform.of(moment) else { continue }
             let end = max(moment.updatedAt ?? moment.timestamp, moment.timestamp)
-            evidence.append(Evidence(platform: platform, start: moment.timestamp, end: end))
+            sightings.append(
+                CallSpan(platform: platform, start: moment.timestamp, end: end, speechSeconds: 0)
+            )
         }
-        guard !evidence.isEmpty else { return [] }
-        for line in transcripts {
-            let end = max(line.endedAt, line.startedAt)
-            evidence.append(Evidence(platform: nil, start: line.startedAt, end: end))
+        sightings.sort { ($0.start, $0.end) < ($1.start, $1.end) }
+        var lines = transcripts.map {
+            DateInterval(start: $0.startedAt, end: max($0.startedAt, $0.endedAt))
         }
-        evidence.sort { first, second in
-            if first.start != second.start {
-                return first.start < second.start
+        lines.sort()
+
+        func talking(from start: Date, to end: Date) -> Bool {
+            var heard = start
+            for line in lines where line.end >= start {
+                if line.start > end {
+                    break
+                }
+                if line.start.timeIntervalSince(heard) > gap {
+                    return false
+                }
+                heard = max(heard, line.end)
             }
-            return first.platform != nil && second.platform == nil
+            return end.timeIntervalSince(heard) <= gap
         }
 
-        var found: [CallSpan] = []
-        var open: OpenCall?
-        for item in evidence {
-            guard let platform = item.platform else {
-                open?.hear(from: item.start, to: item.end, gap: gap)
-                continue
+        func add(_ run: CallSpan, to runs: inout [CallSpan]) {
+            guard let last = runs.last, last.platform == run.platform,
+                talking(from: last.end, to: run.start)
+            else {
+                runs.append(run)
+                return
             }
-            guard var call = open, call.keeps(platform, at: item.start, gap: gap) else {
-                if let call = open {
-                    found.append(call.closed(before: item.start))
-                }
-                open = OpenCall(platform: platform, start: item.start, seen: item.end)
-                continue
-            }
-            if let next = call.see(platform, from: item.start, to: item.end, gap: gap) {
-                found.append(call.closed(before: next.span.start))
-                open = next
-            } else {
-                open = call
-            }
+            runs[runs.count - 1].end = max(last.end, run.end)
         }
-        if let call = open {
-            found.append(call.span)
+
+        func isGlance(_ run: CallSpan, after last: CallSpan?) -> Bool {
+            guard let last, last.platform != run.platform else { return false }
+            return run.duration < gap && run.start.timeIntervalSince(last.end) <= gap
+        }
+
+        var runs: [CallSpan] = []
+        for sighting in sightings {
+            add(sighting, to: &runs)
+        }
+        var kept: [CallSpan] = []
+        for run in runs where !isGlance(run, after: kept.last) {
+            add(run, to: &kept)
+        }
+
+        var found = kept
+        for line in lines {
+            guard let index = kept.lastIndex(where: { $0.start <= line.start }),
+                line.start.timeIntervalSince(kept[index].end) <= gap
+            else { continue }
+            found[index].end = max(found[index].end, line.end)
+            found[index].speechSeconds += line.duration
+        }
+        for index in found.indices.dropLast() {
+            found[index].end = min(found[index].end, found[index + 1].start)
         }
         return found.filter { $0.speechSeconds >= minimumSpeech }
     }
