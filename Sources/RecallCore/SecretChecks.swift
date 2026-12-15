@@ -35,6 +35,18 @@ public enum SecretChecks {
         return sum % 10 == 0
     }
 
+    private static let digitWords: Set<String> = [
+        "zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ]
+
+    public static func digitCount(_ candidate: String) -> Int {
+        let words = candidate.split { !$0.isLetter && !$0.isNumber }
+        return words.reduce(0) { count, word in
+            let isDigitWord = digitWords.contains(word.lowercased())
+            return count + (isDigitWord ? 1 : word.filter { $0.isASCII && $0.isNumber }.count)
+        }
+    }
+
     public static func looksRandom(_ candidate: String) -> Bool {
         let hasLetter = candidate.contains { $0.isLetter }
         let hasDigit = candidate.contains { $0.isNumber }
