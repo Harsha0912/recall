@@ -104,7 +104,7 @@ extension RedactionRule {
         label: "password",
         regex: #"(?<!\S)--(?!(?:no|ask)-)(?:[A-Za-z0-9]{1,20}-){0,3}"#
             + spelled("password", "passwd", "pwd", "passphrase") + #"[\t\p{Zs}\p{Cf}]{1,5}"#
-            + #"("# + quotedPassword + #"|[^\s"'<\[-]\S{0,127})"#,
+            + #"("# + quotedPassword + #"|[^\s"'<\[-]\S{0,127}"# + moreDigits + ")",
         caseInsensitive: true,
         secretGroup: 1
     )

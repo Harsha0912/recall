@@ -28,12 +28,12 @@ extension RedactionRule {
         curlUserPassword,
         mysqlPasswordFlag,
         passwordAssignment,
-        cardNumber,
         pinSentence,
         cardNumberSentence,
         passwordSentence,
         passwordFlag,
         passwordElement,
+        cardNumber,
     ]
 
     static func wrapped(_ keyCharacters: String) -> String {
