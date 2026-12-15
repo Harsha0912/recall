@@ -3,10 +3,10 @@ import SwiftUI
 
 @MainActor
 final class HomeWindow: NSObject, NSWindowDelegate {
-    private let today: TodayModel
-    private let openSearch: @MainActor () -> Void
+    let today: TodayModel
+    private let act: @MainActor (MenuAction) -> Void
     private lazy var window: NSWindow = {
-        let view = HomeView(today: today, openSearch: openSearch)
+        let view = HomeView(today: today, act: act)
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.minSize]
         let window = HomeNSWindow(contentViewController: controller)
@@ -20,9 +20,9 @@ final class HomeWindow: NSObject, NSWindowDelegate {
         return window
     }()
 
-    init(today: TodayModel, openSearch: @escaping @MainActor () -> Void) {
+    init(today: TodayModel, act: @escaping @MainActor (MenuAction) -> Void) {
         self.today = today
-        self.openSearch = openSearch
+        self.act = act
     }
 
     func show() {
@@ -53,7 +53,7 @@ private final class HomeNSWindow: NSWindow {
 
 private struct HomeView: View {
     let today: TodayModel
-    let openSearch: @MainActor () -> Void
+    let act: @MainActor (MenuAction) -> Void
     @State private var page: HomePage? = .today
 
     var body: some View {
@@ -64,13 +64,13 @@ private struct HomeView: View {
             .navigationSplitViewColumnWidth(min: 160, ideal: 190)
         } detail: {
             switch page ?? .today {
-            case .today: TodayView(model: today)
-            case .search: SearchLauncher(openSearch: openSearch)
+            case .today: TodayView(model: today, act: act)
+            case .search: SearchLauncher(openSearch: { act(.openSearchPage) })
             }
         }
         .frame(minWidth: 720, minHeight: 460)
         .onChange(of: page) { _, selected in
-            if selected == .search { openSearch() }
+            if selected == .search { act(.openSearchPage) }
         }
     }
 }

@@ -2,12 +2,8 @@ import AppKit
 
 extension AppDelegate {
     func makeHome() -> HomeWindow {
-        HomeWindow(
-            today: TodayModel(
-                moments: { [weak self] in self?.context?.database.moments },
-                paused: { [weak self] in self?.controller.state.control.paused == true }
-            ),
-            openSearch: { [weak self] in self?.openSearchPage() }
-        )
+        let today = TodayModel(moments: { [weak self] in self?.context?.database.moments })
+        today.state = controller.state
+        return HomeWindow(today: today, act: { [weak self] action in self?.handle(action) })
     }
 }

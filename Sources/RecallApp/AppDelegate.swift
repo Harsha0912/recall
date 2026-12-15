@@ -197,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if awayGate.isAway || state.isAway { statusItem.cancelMenu() }
         searchPanel.update(state, away: awayGate.isAway, search: panelSearch)
         statusItem.show(state)
+        if home.today.state != state { home.today.state = state }
         statusWriter.write(state)
     }
 

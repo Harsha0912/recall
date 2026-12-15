@@ -8,26 +8,25 @@ final class TodayModel {
     private(set) var overview: TodayOverview?
     private(set) var day = Date()
     private(set) var isOpen = false
-    private(set) var isPaused = false
+    var state = MenuState()
     private(set) var failed = false
     private let moments: @MainActor () -> MomentStore?
-    private let paused: @MainActor () -> Bool
     @ObservationIgnored private var reading: Task<Void, Never>?
 
-    init(
-        moments: @escaping @MainActor () -> MomentStore?,
-        paused: @escaping @MainActor () -> Bool
-    ) {
+    init(moments: @escaping @MainActor () -> MomentStore?) {
         self.moments = moments
-        self.paused = paused
     }
 
     var notice: TodayOverview.Notice? {
-        TodayOverview.notice(isOpen: isOpen, failed: failed, isPaused: isPaused, overview: overview)
+        TodayOverview.notice(
+            isOpen: isOpen,
+            failed: failed,
+            isPaused: state.control.paused,
+            overview: overview
+        )
     }
 
     func refresh(now: Date = Date()) {
-        isPaused = paused()
         reading?.cancel()
         guard let store = moments() else {
             isOpen = false
