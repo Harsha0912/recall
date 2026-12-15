@@ -13,8 +13,12 @@ public final class CapturePipeline {
     private let shortestUpdateGap: TimeInterval
     private var heldBase: Moment?
     private var changeDetector = ChangeDetector()
-    private var lastSaved: (moment: Moment, snapshot: ScreenSnapshot)?
+    private var lastSaved: LastSaved?
     private var lastSecrets: (window: [String?], secrets: [Redactor.Secret])?
+
+    private typealias LastSaved = (
+        moment: Moment, snapshot: ScreenSnapshot, screen: String, onlyNewLines: Bool
+    )
 
     public init(
         provider: any ScreenSnapshotProvider,
@@ -75,30 +79,48 @@ public final class CapturePipeline {
         }
 
         let carried = carriedSecrets(in: snapshot)
-        if let last = lastSaved, last.moment.source == source,
+        let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
+        guard let last = lastSaved, last.moment.source == source,
             let kind = MomentMerge.kind(
                 lastSaved: last.snapshot,
                 lastSavedAt: last.moment.updatedAt ?? last.moment.timestamp,
                 next: snapshot
-            ),
-            let grown = merged(with: snapshot, source: source, carrying: carried, kind: kind)
-        {
-            let base = heldBase ?? last.moment
-            if kind == .grown && withinGap(snapshot, since: base) {
-                heldBase = base
-                remember(grown, from: snapshot, carrying: carried)
-                return .held
-            }
-            guard try persist(grown) else { return .unchanged }
-            remember(grown, from: snapshot, carrying: carried)
-            return .updated(grown)
+            )
+        else {
+            try flushHeld()
+            try store.insert(moment)
+            remember(moment, from: snapshot, onlyNewLines: false, carrying: carried)
+            return .saved(moment)
         }
 
+        let added = MomentMerge.newLines(in: moment.text, besides: [last.moment.text, last.screen])
+        let grown = merged(moment, into: last, kind: kind)
+        if added.isEmpty || grown.text.count <= MomentMerge.maximumMergedCharacters
+            || (kind == .grown && grown.text == moment.text)
+        {
+            let base = heldBase ?? last.moment
+            let hold = kind == .grown && withinGap(snapshot, since: base)
+            if hold {
+                heldBase = base
+            } else {
+                guard try persist(grown) else { return .unchanged }
+            }
+            remember(
+                grown,
+                from: snapshot,
+                screen: moment.text,
+                onlyNewLines: last.onlyNewLines,
+                carrying: carried
+            )
+            return hold ? .held : .updated(grown)
+        }
+
+        var rest = moment
+        rest.text = added
         try flushHeld()
-        let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
-        try store.insert(moment)
-        remember(moment, from: snapshot, carrying: carried)
-        return .saved(moment)
+        try store.insert(rest)
+        remember(rest, from: snapshot, screen: moment.text, onlyNewLines: true, carrying: carried)
+        return .saved(rest)
     }
 
     private func withinGap(_ snapshot: ScreenSnapshot, since base: Moment) -> Bool {
@@ -133,38 +155,38 @@ public final class CapturePipeline {
     }
 
     private func merged(
-        with snapshot: ScreenSnapshot,
-        source: Moment.Source,
-        carrying carried: [Redactor.Secret],
+        _ moment: Moment,
+        into last: LastSaved,
         kind: MomentMerge.Kind
-    ) -> Moment? {
-        guard let last = lastSaved else { return nil }
-        var grown = redactedMoment(from: snapshot, source: source, carrying: carried)
-        let screen = grown.text
-        if kind == .scrolled {
-            grown.text = MomentMerge.carry(last.moment.text, into: screen)
-        } else {
-            grown.text = MomentMerge.carry(
+    ) -> Moment {
+        var grown = moment
+        if last.onlyNewLines {
+            grown.text = MomentMerge.extend(
                 last.moment.text,
-                into: screen,
-                except: last.snapshot.text
+                from: last.screen,
+                to: moment.text,
+                grown: kind == .grown
             )
+        } else if kind == .scrolled {
+            grown.text = MomentMerge.carry(last.moment.text, into: moment.text)
+        } else {
+            grown.text = MomentMerge.carry(last.moment.text, into: moment.text, except: last.screen)
         }
-        let fits = grown.text.count <= MomentMerge.maximumMergedCharacters
-        guard fits || (kind == .grown && grown.text == screen) else { return nil }
         grown.id = last.moment.id
         grown.timestamp = last.moment.timestamp
-        grown.updatedAt = snapshot.capturedAt
+        grown.updatedAt = moment.timestamp
         return grown
     }
 
     private func remember(
         _ moment: Moment,
         from snapshot: ScreenSnapshot,
+        screen: String? = nil,
+        onlyNewLines: Bool,
         carrying carried: [Redactor.Secret]
     ) {
         changeDetector.markSaved(snapshot)
-        lastSaved = (moment, snapshot)
+        lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines)
         let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
         lastSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
     }
