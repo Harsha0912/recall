@@ -56,6 +56,14 @@ struct UpdateAssessment {
         self.identity = identity
     }
 
+    func authenticates(_ review: SignedReview) throws -> Bool {
+        guard review.signature.count == 64,
+            !channel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            channel.utf8.elementsEqual(review.payload.channel.utf8)
+        else { return false }
+        return publicKey.isValidSignature(review.signature, for: try review.payload.signingBytes())
+    }
+
     func assess(
         installed: URL,
         candidate: URL,
@@ -100,11 +108,8 @@ struct UpdateAssessment {
         }
 
         func authenticatedReview() throws -> Review? {
-            guard let review, review.signature.count == 64,
-                !channel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                channel.utf8.elementsEqual(review.payload.channel.utf8),
-                review.payload.installed == old, review.payload.candidate == new,
-                publicKey.isValidSignature(review.signature, for: try review.payload.signingBytes())
+            guard let review, review.payload.installed == old, review.payload.candidate == new,
+                try authenticates(review)
             else { return nil }
             return review.payload
         }

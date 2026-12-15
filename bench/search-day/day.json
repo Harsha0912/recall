@@ -1,0 +1,445 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "id": "e01",
+      "at": 1796907780,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Station access",
+      "text": "Return the copper atlas to the map room before closing.",
+      "state": "active",
+      "group": "g01"
+    },
+    {
+      "id": "e02",
+      "at": 1796908320,
+      "kind": "screen",
+      "app": "TextEdit",
+      "title": "Method review",
+      "text": "We called it hill climbing. Try a small change, keep improvements and repeat until quality stops rising.",
+      "state": "active",
+      "group": "g02"
+    },
+    {
+      "id": "e03",
+      "at": 1796908620,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Trail guide",
+      "text": "Hill walking and climbing on the north side require a guide.",
+      "state": "active",
+      "group": "g03"
+    },
+    {
+      "id": "e04",
+      "at": 1796908920,
+      "kind": "screen",
+      "app": "Messages",
+      "title": "Lina",
+      "text": "Lina suggested using a paper ledger before the storage test.",
+      "state": "active",
+      "group": "g04"
+    },
+    {
+      "id": "e05",
+      "at": 1796909400,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Drive test",
+      "text": "Drive test completed. All four of the dummy archives were restored.",
+      "state": "active",
+      "group": "g05"
+    },
+    {
+      "id": "e06",
+      "at": 1796909580,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Storage follow-up",
+      "text": "Lina recommended a short integrity check after the Drive test.",
+      "state": "active",
+      "group": "g06"
+    },
+    {
+      "id": "e07",
+      "at": 1796910420,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Harbor review",
+      "text": "Harbor review for the west pier. We should consider delivery on Friday.",
+      "state": "active",
+      "group": "g07"
+    },
+    {
+      "id": "e08",
+      "at": 1796911920,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "East pier",
+      "text": "Harbor review for the east pier. Final delivery moved to Monday, confirmed by the dock team.",
+      "state": "active",
+      "group": "g08"
+    },
+    {
+      "id": "e09",
+      "at": 1796912100,
+      "kind": "screen",
+      "app": "Preview",
+      "title": "Visitor card",
+      "text": "Rooftop check-in uses gate Vermilion. Bring a pass.",
+      "state": "active",
+      "group": "g09"
+    },
+    {
+      "id": "e10",
+      "at": 1796912160,
+      "kind": "screen",
+      "app": "Preview",
+      "title": "Visitor card",
+      "text": "Rooftop check-in desk closes at noon. Bring a pass.",
+      "state": "active",
+      "group": "g10"
+    },
+    {
+      "id": "e11",
+      "at": 1796912520,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Crew briefing",
+      "text": "Before the bell, move the green cases to locker seven. Make sure the latch clicks.",
+      "state": "active",
+      "group": "g11"
+    },
+    {
+      "id": "e12",
+      "at": 1796912880,
+      "kind": "screen",
+      "app": "Messages",
+      "title": "Mara",
+      "text": "Mara · Conversation open · Museum pickup",
+      "state": "active",
+      "group": "g12"
+    },
+    {
+      "id": "e13",
+      "at": 1796913060,
+      "kind": "screen",
+      "app": "Messages",
+      "title": "Jon",
+      "text": "Draft to Jon: bring the linen banner. Unsent.",
+      "state": "active",
+      "group": "g13"
+    },
+    {
+      "id": "e14",
+      "at": 1796913600,
+      "kind": "screen",
+      "app": "Messages",
+      "title": "Priya",
+      "text": "Incoming from Priya: the violet crate has arrived.",
+      "state": "active",
+      "group": "g14"
+    },
+    {
+      "id": "e15",
+      "at": 1796914500,
+      "kind": "screen",
+      "app": "Messages",
+      "title": "Tariq",
+      "text": "Sent by me to Tariq: the courtyard opens at nine. Delivered.",
+      "state": "active",
+      "group": "g15"
+    },
+    {
+      "id": "e16",
+      "at": 1796915400,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Osprey review",
+      "text": "I propose using slate panels for Osprey. Let us revisit this later.",
+      "state": "active",
+      "group": "g16"
+    },
+    {
+      "id": "e17",
+      "at": 1796916000,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Orchid launch",
+      "text": "Orchid launch plan. Monday was the proposed date.",
+      "state": "active",
+      "group": "g17"
+    },
+    {
+      "id": "e18",
+      "at": 1796916720,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Orchid launch",
+      "text": "Decision recorded. Orchid launch moved from Monday to Thursday. Thursday is approved.",
+      "state": "active",
+      "group": "g18"
+    },
+    {
+      "id": "e19",
+      "at": 1796916900,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Orchid launch",
+      "text": "Orchid launch plan. Monday was the proposed date.",
+      "state": "active",
+      "group": "g19"
+    },
+    {
+      "id": "e20",
+      "at": 1796917380,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Courier notes",
+      "text": "The Jasper parcel goes to bin sixteen.",
+      "state": "superseded",
+      "group": "courier"
+    },
+    {
+      "id": "e21",
+      "at": 1796917380,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Courier notes",
+      "text": "Correction: the Jasper parcel goes to bin sixty, not sixteen.",
+      "state": "active",
+      "group": "courier"
+    },
+    {
+      "id": "e22",
+      "at": 1796918340,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Puzzle one",
+      "text": "Riverradish is the paused marker.",
+      "state": "paused",
+      "group": "g22"
+    },
+    {
+      "id": "e23",
+      "at": 1796918640,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Puzzle two",
+      "text": "Larchcobalt is the excluded marker.",
+      "state": "excluded",
+      "group": "g23"
+    },
+    {
+      "id": "e24",
+      "at": 1796919360,
+      "kind": "screen",
+      "app": "TextEdit",
+      "title": "Puzzle three",
+      "text": "Sunberrymint is the deleted marker.",
+      "state": "deleted",
+      "group": "g24"
+    },
+    {
+      "id": "e25",
+      "at": 1796919900,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Catalog",
+      "text": "Copper tubing, brackets, hinges and a brass lock are on order. The atlas of local plants is out of print.",
+      "state": "active",
+      "group": "g25"
+    },
+    {
+      "id": "e26",
+      "at": 1796920200,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Harbor review",
+      "text": "Harbor review for the west pier. Delivery moved to Tuesday.",
+      "state": "active",
+      "group": "g26"
+    },
+    {
+      "id": "e27",
+      "at": 1796921400,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Access policy",
+      "text": "If you have a pickup, read the booking guidelines.",
+      "state": "active",
+      "group": "g27"
+    },
+    {
+      "id": "e28",
+      "at": 1796921760,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Lina",
+      "text": "Lina wrote a post about long-distance travel.",
+      "state": "active",
+      "group": "g28"
+    },
+    {
+      "id": "e29",
+      "at": 1796922180,
+      "kind": "screen",
+      "app": "Mail",
+      "title": "Follow-up",
+      "text": "Can you check the locker after the bell?",
+      "state": "active",
+      "group": "g29"
+    },
+    {
+      "id": "e30",
+      "at": 1796922480,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Rooftop check-in",
+      "text": "Rooftop check-in volunteers must bring a pass to the desk.",
+      "state": "active",
+      "group": "g30"
+    },
+    {
+      "id": "e31",
+      "at": 1796922840,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Supplies",
+      "text": "Copper pipes and a roll of cable are due tomorrow. See the atlas for branch locations.",
+      "state": "active",
+      "group": "g31"
+    },
+    {
+      "id": "e32",
+      "at": 1796923020,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Continuous operations",
+      "text": "The continuous operations team handles the depot.",
+      "state": "active",
+      "group": "g32"
+    },
+    {
+      "id": "e33",
+      "at": 1796923200,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Drive test",
+      "text": "Open the Drive test dashboard for last month.",
+      "state": "active",
+      "group": "g33"
+    },
+    {
+      "id": "e34",
+      "at": 1796923800,
+      "kind": "screen",
+      "app": "Preview",
+      "title": "Freight form",
+      "text": "The glass meadow shipment needs dry ice.",
+      "state": "active",
+      "group": "g34"
+    },
+    {
+      "id": "e35",
+      "at": 1796923860,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Service plan",
+      "text": "We reduce delays by taking small steps, measuring each attempt and keeping changes that help.",
+      "state": "active",
+      "group": "g35"
+    },
+    {
+      "id": "e36",
+      "at": 1796924100,
+      "kind": "screen",
+      "app": "Messages",
+      "title": "Rosa",
+      "text": "Draft to Rosa: bring a coral ticket. Unsent.",
+      "state": "active",
+      "group": "g36"
+    },
+    {
+      "id": "e37",
+      "at": 1796924460,
+      "kind": "audio",
+      "app": "Meet",
+      "title": "Rowan review",
+      "text": "Rowan proposal to move check-in to the garden. We postponed the decision.",
+      "state": "active",
+      "group": "g37"
+    },
+    {
+      "id": "e38",
+      "at": 1796925540,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Poppy review",
+      "text": "Poppy review. The blue team approved an earlier train instead of the bus.",
+      "state": "active",
+      "group": "g38"
+    },
+    {
+      "id": "e39",
+      "at": 1796925840,
+      "kind": "screen",
+      "app": "Maps",
+      "title": "Crossing",
+      "text": "The eastern ferry stop is Bracken Square.",
+      "state": "active",
+      "group": "g39"
+    },
+    {
+      "id": "e40",
+      "at": 1796925900,
+      "kind": "screen",
+      "app": "Maps",
+      "title": "Crossing",
+      "text": "The eastern ferry stop is closed on Sunday.",
+      "state": "active",
+      "group": "g40"
+    },
+    {
+      "id": "e41",
+      "at": 1796926080,
+      "kind": "screen",
+      "app": "TextEdit",
+      "title": "Courier",
+      "text": "Glass plates for the banquet are packed separately from paper goods. The meadow is too wet for parking.",
+      "state": "active",
+      "group": "g41"
+    },
+    {
+      "id": "e42",
+      "at": 1796926320,
+      "kind": "screen",
+      "app": "Notes",
+      "title": "Poppy review",
+      "text": "Poppy review. The red team approved the bus instead of the train.",
+      "state": "active",
+      "group": "g42"
+    },
+    {
+      "id": "e43",
+      "at": 1796926440,
+      "kind": "screen",
+      "app": "Mail",
+      "title": "Holding",
+      "text": "Fogviolet is the archived test label.",
+      "state": "deleted",
+      "group": "g43"
+    },
+    {
+      "id": "e44",
+      "at": 1796926800,
+      "kind": "screen",
+      "app": "Safari",
+      "title": "Book list",
+      "text": "A map collection, an atlas and copper engravings.",
+      "state": "active",
+      "group": "g44"
+    }
+  ]
+}

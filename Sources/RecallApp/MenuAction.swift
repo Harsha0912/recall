@@ -20,6 +20,7 @@ enum MenuAction: Equatable {
     case openDataFolder
     case openSearchPage
     case copyContext
+    case pinFrontWindow
     case toggleLocalServer
     case toggleGoogleDrive
     case signInToGoogleDrive

@@ -52,9 +52,26 @@ final class SearchPanelModel: ObservableObject {
 
     var loading: Bool { completed != request }
 
+    var searchBy: SearchMode? {
+        get { request.phrase ? nil : request.mode }
+        set {
+            request.mode = newValue ?? .keyword
+            request.phrase = newValue == nil
+        }
+    }
+
     var filtered: Bool {
         period != .all || request.app != nil || request.speaker != nil
             || request.kind != .all || request.mode != .hybrid
+    }
+
+    var listTitle: String {
+        if request.phrase { return "Phrase matches · Previews may omit words" }
+        if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Top matches · \(period.rawValue)"
+        }
+        if period == .all { return "Latest moments · Type to search all of your history" }
+        return "Latest moments · \(period.rawValue)"
     }
 
     func update(_ state: MenuState, search: PanelSearch?) {

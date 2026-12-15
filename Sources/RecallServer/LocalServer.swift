@@ -46,7 +46,8 @@ public actor LocalServer: CaptureSource {
         server = HTTPServer(
             queries: queries,
             dataDirectory: context.dataDirectory,
-            allowedOrigins: settings.allowedOrigins ?? []
+            allowedOrigins: settings.allowedOrigins ?? [],
+            claudeHidden: context.config.claudeHidden
         )
     }
 

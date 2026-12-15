@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import RecallCore
@@ -5,7 +6,7 @@ import Testing
 
 @testable import RecallAudio
 
-private enum MicReplay {
+enum MicReplay {
     enum Failure: Error {
         case invalidDirectory, invalidFixture, inconsistentOutput, baselineFailed
     }
@@ -16,8 +17,14 @@ private enum MicReplay {
     static let names = ["control.wav", "included.wav", "allowed.wav"]
 
     static func fixtures() throws -> [[Float]] {
-        guard let path = ProcessInfo.processInfo.environment["RECALL_MIC_FIXTURE_DIR"],
-            path.hasPrefix("/"), !path.utf8.contains(0)
+        try fixtures(
+            at: ProcessInfo.processInfo.environment["RECALL_MIC_FIXTURE_DIR"],
+            files: names.map { ($0, nil) }
+        )
+    }
+
+    static func fixtures(at path: String?, files: [(String, String?)]) throws -> [[Float]] {
+        guard let path, path.hasPrefix("/"), !path.utf8.contains(0)
         else { throw Failure.invalidDirectory }
         let folder = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard folder >= 0 else { throw Failure.invalidDirectory }
@@ -25,7 +32,7 @@ private enum MicReplay {
         var info = stat()
         guard fstat(folder, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0
         else { throw Failure.invalidDirectory }
-        return try names.map { name in
+        return try files.map { name, digest in
             let file = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard file >= 0 else { throw Failure.invalidFixture }
             defer { close(file) }
@@ -41,6 +48,11 @@ private enum MicReplay {
                 return Darwin.read(file, base, buffer.count)
             }
             guard count == size else { throw Failure.invalidFixture }
+            if let digest {
+                let sha = SHA256.hash(data: Data(bytes.dropLast()))
+                guard sha.map({ String(format: "%02x", $0) }).joined() == digest
+                else { throw Failure.invalidFixture }
+            }
             return try decode(bytes.dropLast())
         }
     }

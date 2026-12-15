@@ -89,15 +89,21 @@
                 UpdateActivation(directory: session, key: sessionKey, installed: old.revision)
             }
             let app = bridge
-            let signed = try review(sequence)
+            let envelope = try review(sequence).encodedForStaging()
+            let file = folder.appendingPathComponent("review.json")
+            try envelope.write(to: file, options: .withoutOverwriting)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: file.path
+            )
             func publish() throws -> UpdateDelivery {
                 try UpdateDelivery(
                     activation: bridge,
                     coordinator: coordinator,
                     from: origin,
                     installed: installed,
-                    candidate: candidate,
-                    review: signed,
+                    stagedIn: folder,
                     segment: segment,
                     idle: { trigger == .daily }
                 )

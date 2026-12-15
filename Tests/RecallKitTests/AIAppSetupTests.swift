@@ -26,10 +26,22 @@ private struct AIProfiles {
             dataDirectory: root,
             claudeConfig: desktop,
             codexConfig: codex,
+            implicitDirectory: { root },
             installed: { _ in installed ? fake : nil },
             now: { time }
         )
         try writeCLI()
+    }
+
+    var relocated: AIAppSetup {
+        AIAppSetup(
+            recall: URL(fileURLWithPath: "/B/recall"),
+            dataDirectory: root,
+            claudeConfig: desktop,
+            codexConfig: codex,
+            installed: { [fake] _ in fake },
+            now: { [date] in date }
+        )
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: root) }
@@ -52,7 +64,15 @@ private struct AIProfiles {
             if [ -e override ]; then
                 cat override
             elif grep -q 'mcp_servers.recall' config.toml; then
+                if [ -e edited-profile ]; then mv edited-profile config.toml; fi
+                if [ -e competing-owner ] && grep -q '/B/recall' config.toml; then
+                    mv competing-owner mcp-codex.json
+                fi
+                if [ -e restore-moved ] && grep -q '/B/recall' config.toml; then
+                    mv restore-moved config.toml
+                fi
                 if [ -e reject ]; then exit 3; fi
+                if [ -e reject-moved ] && grep -q '/B/recall' config.toml; then exit 3; fi
                 args=$(sed -n 's/^args = //p' config.toml)
                 command=$(sed -n '/^\\[mcp_servers.recall]/,/^args/s/^command = //p' config.toml)
                 printf '[{"name":"recall","enabled":true,"transport":{"type":"stdio","command":%s,"args":%s}}]' "$command" "$args"
@@ -112,8 +132,8 @@ func aiSetupVerifiesOnlyCurrentClientAndRegistration(_ app: AIApp) async throws 
     #expect(await f.setup.status(app) == .registered)
 }
 
-@Test(arguments: AIApp.allCases)
-func aiSetupReconnectsAfterRecallMoves(_ app: AIApp) async throws {
+@Test(arguments: AIApp.allCases, [1, 60, 299, 300, 301])
+func aiSetupReconnectsAfterRecallMoves(_ app: AIApp, age: Int) async throws {
     let f = try AIProfiles()
     defer { f.cleanup() }
     let url = app == .claudeDesktop ? f.desktop : f.codex
@@ -121,25 +141,77 @@ func aiSetupReconnectsAfterRecallMoves(_ app: AIApp) async throws {
     #expect(try await f.setup.connect(app) == .registered)
     let owner = f.root.appendingPathComponent("mcp-\(app.rawValue).json")
     let id = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
-    let fake = f.fake
-    let moved = AIAppSetup(
-        recall: URL(fileURLWithPath: "/B/recall"),
-        dataDirectory: f.root,
-        claudeConfig: f.desktop,
-        codexConfig: f.codex,
-        installed: { _ in fake }
+    let client = app == .codex ? "codex-mcp-client" : "claude-ai"
+    try AIApp.recordInitialization(
+        registration: id,
+        client: client,
+        in: f.root,
+        at: f.date.addingTimeInterval(-Double(age))
     )
+    #expect(await f.setup.status(app) == (age <= 300 ? .connected : .registered))
+    let moved = f.relocated
+    let now = f.date
     #expect(await moved.status(app) == .available)
     #expect(try await moved.connect(app) == .registered)
     let text = try String(contentsOf: url, encoding: .utf8)
         .replacingOccurrences(of: "\\/", with: "/")
     #expect(text.contains("/B/recall"))
     #expect(!text.contains(old))
-    #expect(text.contains(id.uuidString))
     #expect(await moved.status(app) == .registered)
+    let replacement = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
+    #expect(replacement != id)
+    #expect(text.contains(replacement.uuidString))
+    try AIApp.recordInitialization(registration: id, client: client, in: f.root, at: now)
+    #expect(await moved.status(app) == .registered)
+    try AIApp.recordInitialization(registration: replacement, client: client, in: f.root, at: now)
+    #expect(await moved.status(app) == .connected)
     #expect(try await moved.disconnect(app) == .available)
     let after = try String(contentsOf: url, encoding: .utf8)
     #expect(!after.contains("recall"))
+}
+
+@Test(arguments: AIApp.allCases)
+func aiSetupCancelledMoveKeepsOriginalConnection(_ app: AIApp) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    #expect(try await f.setup.connect(app) == .registered)
+    let url = app == .codex ? f.codex : f.desktop
+    let original = try Data(contentsOf: url)
+    let owner = f.root.appendingPathComponent("mcp-\(app.rawValue).json")
+    let id = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
+    let client = app == .codex ? "codex-mcp-client" : "claude-ai"
+    try AIApp.recordInitialization(registration: id, client: client, in: f.root, at: f.date)
+    let moved = f.relocated
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await moved.connect(app)
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(try Data(contentsOf: url) == original)
+    #expect(await f.setup.status(app) == .connected)
+    #expect(await moved.status(app) == .available)
+}
+
+@Test(arguments: ["reject-moved", "restore-moved"])
+func codexFailedMoveRestoresOriginalConnection(interruption: String) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    #expect(try await f.setup.connect(.codex) == .registered)
+    let original = try Data(contentsOf: f.codex)
+    let owner = f.root.appendingPathComponent("mcp-codex.json")
+    let id = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
+    try AIApp.recordInitialization(registration: id, client: "codex", in: f.root, at: f.date)
+    let marker = f.root.appendingPathComponent(interruption)
+    try original.write(to: marker)
+    let moved = f.relocated
+    await #expect(throws: AISetupError.changed) { try await moved.connect(.codex) }
+    if interruption == "restore-moved" {
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+    #expect(try Data(contentsOf: f.codex) == original)
+    #expect(try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner)) == id)
+    #expect(await f.setup.status(.codex) == .connected)
+    #expect(await moved.status(.codex) == .available)
 }
 
 @Test func desktopSetupPreservesPreferencesAndEditedServers() async throws {
@@ -257,6 +329,37 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
     }
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(!FileManager.default.fileExists(atPath: f.desktop.path))
+}
+
+@Test func codexMovePreservesConcurrentPreferenceAndOriginalOwner() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    #expect(try await f.setup.connect(.codex) == .registered)
+    let owner = f.root.appendingPathComponent("mcp-codex.json")
+    let saved = try Data(contentsOf: owner)
+    let id = try JSONDecoder().decode(UUID.self, from: saved)
+    try AIApp.recordInitialization(registration: id, client: "codex", in: f.root, at: f.date)
+    let edited = try Data("model = \"local\"\n".utf8) + Data(contentsOf: f.codex)
+    try edited.write(to: f.root.appendingPathComponent("edited-profile"))
+    let moved = f.relocated
+    await #expect(throws: AISetupError.changed) { try await moved.connect(.codex) }
+    #expect(try Data(contentsOf: f.codex) == edited)
+    #expect(try Data(contentsOf: owner) == saved)
+    #expect(await f.setup.status(.codex) == .connected)
+    #expect(await moved.status(.codex) == .available)
+}
+
+@Test func codexMoveRejectsCompetingOwnerDuringVerification() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    #expect(try await f.setup.connect(.codex) == .registered)
+    let original = try Data(contentsOf: f.codex)
+    let competing = try JSONEncoder().encode(UUID())
+    try competing.write(to: f.root.appendingPathComponent("competing-owner"))
+    let moved = f.relocated
+    await #expect(throws: AISetupError.changed) { try await moved.connect(.codex) }
+    #expect(try Data(contentsOf: f.codex) == original)
+    #expect(try Data(contentsOf: f.root.appendingPathComponent("mcp-codex.json")) == competing)
 }
 
 @Test func aiSetupRetainsAConcurrentEdit() async throws {
@@ -394,4 +497,155 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(FileManager.default.fileExists(atPath: marker.path))
     #expect(!FileManager.default.fileExists(atPath: f.codex.path))
+}
+
+@Test func codexManualDefaultPreservesToolApprovalsAndNeverClaimsOwnership() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let original = Data(
+        """
+        model = "local"
+        [mcp_servers.recall]
+        command = "/Applications/Test Recall/recall"
+        args = ["mcp"]
+        [mcp_servers.recall.tools.search]
+        approval_mode = "prompt"
+        [mcp_servers.other]
+        command = "other"
+        """.utf8
+    )
+    try original.write(to: f.codex)
+    let owner = f.root.appendingPathComponent("mcp-codex.json")
+    #expect(await f.setup.status(.codex) == .unmanaged)
+    #expect(try await f.setup.connect(.codex) == .unmanaged)
+    #expect(try await f.setup.disconnect(.codex) == .unmanaged)
+    #expect(try Data(contentsOf: f.codex) == original)
+    #expect(!FileManager.default.fileExists(atPath: owner.path))
+
+    let id = UUID()
+    let saved = try JSONEncoder().encode(id)
+    try saved.write(to: owner)
+    try AIApp.recordInitialization(
+        registration: id,
+        client: "codex-mcp-client",
+        in: f.root,
+        at: f.date
+    )
+    #expect(await f.setup.status(.codex) == .conflict)
+    #expect(try await f.setup.disconnect(.codex) == .conflict)
+    #expect(try Data(contentsOf: owner) == saved)
+    #expect(try Data(contentsOf: f.codex) == original)
+}
+
+@Test(arguments: [false, true])
+func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let owner = f.root.appendingPathComponent("mcp-codex.json")
+    let saved: Data?
+    var original: Data
+    if managed {
+        #expect(try await f.setup.connect(.codex) == .registered)
+        saved = try Data(contentsOf: owner)
+        original = try Data(contentsOf: f.codex)
+    } else {
+        saved = nil
+        original = Data(
+            """
+            [mcp_servers.recall]
+            command = "/Applications/Test Recall/recall"
+            args = ["mcp"]
+            """.utf8
+        )
+    }
+    original += Data(
+        """
+
+        [mcp_servers.recall.tools.search]
+        approval_mode = "prompt"
+        [mcp_servers.recall.tools.get_timeline]
+        approval_mode = "prompt"
+        """.utf8
+    )
+    try original.write(to: f.codex)
+    let root = f.root
+    let fake = f.fake
+    let moved = AIAppSetup(
+        recall: root.appendingPathComponent("moved/recall"),
+        dataDirectory: root,
+        claudeConfig: f.desktop,
+        codexConfig: f.codex,
+        implicitDirectory: { root },
+        installed: { _ in fake }
+    )
+    func checkProfile() throws {
+        #expect(try Data(contentsOf: f.codex) == original)
+        if let saved {
+            #expect(try Data(contentsOf: owner) == saved)
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: owner.path))
+        }
+    }
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await moved.connect(.codex)
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    try checkProfile()
+    #expect(await moved.status(.codex) == .conflict)
+    #expect(try await moved.connect(.codex) == .conflict)
+    try checkProfile()
+    #expect(try await moved.disconnect(.codex) == .conflict)
+    try checkProfile()
+}
+
+@Test func codexManualDefaultRequiresUnambiguousLaunch() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let raw = Data("model = \"local\"\n".utf8)
+    try raw.write(to: f.codex)
+    let override = f.root.appendingPathComponent("override")
+    let transport: [String: Any] = [
+        "type": "stdio", "command": "/Applications/Test Recall/recall", "args": ["mcp"],
+        "env": NSNull(), "env_vars": [], "cwd": NSNull(),
+    ]
+    func listing(_ changes: [String: Any], duplicate: Bool = false) throws {
+        let entry: [String: Any] = [
+            "name": "recall", "enabled": true,
+            "transport": transport.merging(changes) { _, new in new },
+        ]
+        try JSONSerialization.data(withJSONObject: duplicate ? [entry, entry] : [entry]).write(
+            to: override
+        )
+    }
+    try listing([:])
+    #expect(await f.setup.status(.codex) == .unmanaged)
+    let root = f.root
+    let fake = f.fake
+    let custom = AIAppSetup(
+        recall: URL(fileURLWithPath: "/Applications/Test Recall/recall"),
+        dataDirectory: root.appendingPathComponent("custom"),
+        claudeConfig: f.desktop,
+        codexConfig: f.codex,
+        implicitDirectory: { root },
+        installed: { _ in fake }
+    )
+    #expect(try await custom.connect(.codex) == .conflict)
+    try listing([:], duplicate: true)
+    #expect(await f.setup.status(.codex) == .conflict)
+    for changes in [
+        ["command": "recall"], ["command": "/Other/recall"],
+        ["args": ["mcp", "--registration", UUID().uuidString]],
+        ["args": ["mcp", "--data-dir", "other"]],
+        ["env": ["RECALL_DATA_DIR": "other"]], ["env": ["HOME": "other"]],
+        ["env_vars": ["RECALL_DATA_DIR"]], ["cwd": "other"],
+        ["env": false], ["envVars": ["HOME"]], ["url": "other"],
+    ] as [[String: Any]] {
+        try listing(changes)
+        #expect(try await f.setup.connect(.codex) == .conflict)
+    }
+    #expect(try Data(contentsOf: f.codex) == raw)
+    #expect(
+        !FileManager.default.fileExists(atPath: root.appendingPathComponent("mcp-codex.json").path)
+    )
 }

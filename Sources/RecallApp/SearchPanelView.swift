@@ -89,17 +89,39 @@ struct SearchPanelView: View {
                 .accessibilityLabel("Clear search")
             }
             Divider().frame(height: 22)
+            periodMenu
             filters
         }
         .padding(.horizontal, 22)
         .frame(height: 70)
     }
 
-    private var filters: some View {
+    private var periodMenu: some View {
         Menu {
             Picker("When", selection: $model.period) {
                 ForEach(SearchPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar")
+                Text(model.period.rawValue)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(model.period == .all ? Color.secondary : Color.accentColor)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Choose how far back to search")
+        .accessibilityLabel("Time range, \(model.period.rawValue)")
+        .accessibilityIdentifier("recall.search.period")
+    }
+
+    private var filters: some View {
+        Menu {
             Picker("Source", selection: $model.request.kind) {
                 Text("Screen and audio").tag(SearchKind.all)
                 Text("Screen").tag(SearchKind.screen)
@@ -113,10 +135,11 @@ struct SearchPanelView: View {
                 Text("Anyone").tag(String?.none)
                 ForEach(model.speakers, id: \.self) { Text($0).tag(Optional($0)) }
             }
-            Picker("Search by", selection: $model.request.mode) {
-                Text("Words and meaning").tag(SearchMode.hybrid)
-                Text("Keywords").tag(SearchMode.keyword)
-                Text("Meaning").tag(SearchMode.meaning)
+            Picker("Search by", selection: $model.searchBy) {
+                Text("Words and meaning").tag(Optional(SearchMode.hybrid))
+                Text("Keywords").tag(Optional(SearchMode.keyword))
+                Text("Phrase (consecutive words)").tag(SearchMode?.none)
+                Text("Meaning").tag(Optional(SearchMode.meaning))
             }
             if model.filtered {
                 Divider()
@@ -134,7 +157,7 @@ struct SearchPanelView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Filter by date, source, app, speaker or search mode")
+        .help("Filter by source, app, speaker or search mode")
         .accessibilityLabel("Search filters")
         .onChange(of: model.request.kind) {
             if model.request.kind == .audio { model.request.app = nil }
@@ -161,7 +184,7 @@ struct SearchPanelView: View {
             if let app = model.request.app { chip(app) { model.request.app = nil } }
             if let speaker = model.request.speaker { chip(speaker) { model.request.speaker = nil } }
             if model.request.mode != .hybrid {
-                chip(model.request.mode.rawValue.capitalized) { model.request.mode = .hybrid }
+                chip(model.searchBy?.rawValue.capitalized ?? "Phrase") { model.searchBy = .hybrid }
             }
             Spacer(minLength: 0)
             Button("Reset", action: model.resetFilters).buttonStyle(.link)
@@ -195,7 +218,15 @@ struct SearchPanelView: View {
         } else if let error = model.error {
             message("Search unavailable", error, "exclamationmark.circle")
         } else if model.items.isEmpty {
-            if model.request.query.isEmpty && !model.filtered {
+            if model.request.phrase
+                && model.request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                message(
+                    "Enter a phrase",
+                    "Search consecutive words in screen text or speech.",
+                    "magnifyingglass"
+                )
+            } else if model.request.query.isEmpty && !model.filtered {
                 message(
                     "No moments yet",
                     model.paused
@@ -226,12 +257,9 @@ struct SearchPanelView: View {
 
     private var results: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(
-                model.request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? "Recent moments" : "Top matches"
-            )
-            .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            .padding(.leading, 23).padding(.top, 13)
+            Text(model.listTitle)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.leading, 23).padding(.top, 13)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
@@ -243,7 +271,7 @@ struct SearchPanelView: View {
                             } label: {
                                 SearchPanelRow(
                                     item: item,
-                                    query: model.request.query,
+                                    query: model.request.phrase ? "" : model.request.query,
                                     selected: model.selection == index
                                 )
                             }

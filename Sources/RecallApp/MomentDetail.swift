@@ -12,7 +12,6 @@ struct MomentDetail: View {
     var offloaded: OffloadedMedia?
 
     @State private var model = MomentDetailModel()
-    @State private var scrubIndex: Int?
 
     private var title: String {
         switch item.source {
@@ -45,7 +44,7 @@ struct MomentDetail: View {
                         switch item.source {
                         case .screen(let moment):
                             screenPreview
-                            textSection("On screen", text: moment.text)
+                            textSection("Captured text", text: moment.text)
                         case .audio(let record):
                             audioPlayer(record: record)
                             textSection("Transcript", text: record.text)
@@ -59,7 +58,6 @@ struct MomentDetail: View {
         .tint(.blue)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: identity) {
-            scrubIndex = nil
             await model.load(
                 item: item,
                 context: context,
@@ -67,8 +65,9 @@ struct MomentDetail: View {
                 canAccess: canAccess
             )
         }
-        .task(id: scrubIndex) {
-            guard scrubIndex == model.frameIndex, model.frame != nil, canAccess() else { return }
+        .task(id: model.scrubRevision) { [revision = model.scrubRevision] in
+            guard let revision, revision == model.scrubRevision, model.frame != nil, canAccess()
+            else { return }
             await model.loadFrame(context: context)
         }
         .onDisappear { model.stop() }
@@ -123,14 +122,12 @@ struct MomentDetail: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(.black.opacity(0.08))
-                if let image = model.image {
+                if let image = model.image, let label = model.frameAccessibilityLabel {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
                         .accessibilityIdentifier("recall.search.frame")
-                        .accessibilityLabel(
-                            "Screen at \(model.frame?.capturedAt.formatted() ?? "this moment")"
-                        )
+                        .accessibilityLabel(Text(label))
                 } else if model.waitingForFrames {
                     Label(
                         "Checking for a preview. Recent recordings can take a few minutes to appear.",
@@ -154,20 +151,20 @@ struct MomentDetail: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
             if let frames = model.snapshot?.frames, !frames.isEmpty {
                 HStack(spacing: 12) {
-                    Image(systemName: "film").foregroundStyle(.secondary)
+                    Text(MomentDetailModel.frameCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Slider(
                         value: Binding(
                             get: { Double(model.frameIndex) },
-                            set: {
-                                model.frameIndex = Int($0.rounded())
-                                scrubIndex = model.frameIndex
-                            }
+                            set: { model.scrub(to: Int($0.rounded())) }
                         ),
                         in: 0...Double(max(1, frames.count - 1)),
                         step: 1
                     )
                     .disabled(frames.count < 2)
-                    .accessibilityLabel("Recorded frames")
+                    .accessibilityLabel("Nearby frames")
                     .accessibilityIdentifier("recall.search.slider")
                     .accessibilityValue(
                         model.frame?.capturedAt.formatted(date: .omitted, time: .standard) ?? ""

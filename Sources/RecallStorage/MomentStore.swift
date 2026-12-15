@@ -6,9 +6,11 @@ public final class MomentStore: @unchecked Sendable {
     public static let highlightEnd = "**"
 
     let database: Database
+    let hidden: ShareFilter
 
-    init(database: Database) {
+    init(database: Database, hidden: ShareFilter = ShareFilter()) {
         self.database = database
+        self.hidden = hidden
     }
 
     public convenience init(databaseURL: URL, keyStore: KeyStore) throws {
@@ -86,10 +88,31 @@ public final class MomentStore: @unchecked Sendable {
         until: Date? = nil,
         mentioning words: [String] = []
     ) throws -> [SearchHit] {
-        guard let ftsQuery = SearchQuery.ftsQuery(from: query) else { return [] }
+        try search(
+            query,
+            limit: limit,
+            app: app,
+            since: since,
+            until: until,
+            mentioning: words,
+            phrase: false
+        )
+    }
+
+    package func search(
+        _ query: String,
+        limit: Int = 20,
+        app: String? = nil,
+        since: Date? = nil,
+        until: Date? = nil,
+        mentioning words: [String] = [],
+        phrase: Bool
+    ) throws -> [SearchHit] {
+        guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         return try database.locked {
             try search(
                 ftsQuery: ftsQuery,
+                phrase: phrase,
                 limit: limit,
                 app: app,
                 since: since,
@@ -101,12 +124,14 @@ public final class MomentStore: @unchecked Sendable {
 
     private func search(
         ftsQuery: String,
+        phrase: Bool,
         limit: Int,
         app: String?,
         since: Date?,
         until: Date?,
         words: [String]
     ) throws -> [SearchHit] {
+        let shown = try shownSQL("m.")
         let matches = """
             FROM moments_fts
             JOIN moments AS m ON m.rowid = moments_fts.rowid
@@ -115,6 +140,7 @@ public final class MomentStore: @unchecked Sendable {
               AND (?5 IS NULL OR m.timestamp >= ?5)
               AND (?6 IS NULL OR m.timestamp < ?6)
               AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
+              AND \(shown)
             """
         let sql: String
         if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil, words.isEmpty {
@@ -145,8 +171,8 @@ public final class MomentStore: @unchecked Sendable {
                 """
         }
         let statement = try database.prepare(sql)
-        try statement.bind(Self.highlightStart, at: 1)
-        try statement.bind(Self.highlightEnd, at: 2)
+        try statement.bind(phrase ? "" : Self.highlightStart, at: 1)
+        try statement.bind(phrase ? "" : Self.highlightEnd, at: 2)
         try statement.bind(ftsQuery, at: 3)
         try statement.bind(app, at: 4)
         try statement.bind(since?.timeIntervalSince1970, at: 5)

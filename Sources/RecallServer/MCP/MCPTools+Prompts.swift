@@ -15,13 +15,49 @@ extension MCPTools {
                     "required": .bool(false),
                 ])
             ]),
-        ])
+        ]),
+        .object([
+            "name": .string("week"),
+            "title": .string("Week review"),
+            "description": .string(
+                "Draft a week review from Recall's time per project and per day over 7 days."
+            ),
+            "arguments": .array([
+                .object([
+                    "name": .string("folders"),
+                    "description": .string(
+                        "Working directories of your projects, separated by commas."
+                    ),
+                    "required": .bool(false),
+                ])
+            ]),
+        ]),
+        .object([
+            "name": .string("now"),
+            "title": .string("Now"),
+            "description": .string(
+                "Give Claude Recall's note of what is on screen and searched in the last minutes."
+            ),
+            "arguments": .array([
+                .object([
+                    "name": .string("minutes"),
+                    "description": .string("How far back: 30, 60 or 120. Defaults to 30."),
+                    "required": .bool(false),
+                ])
+            ]),
+        ]),
     ]
+
+    static let messageEvidence = """
+        Open threads, drafts and seen times don't prove typing, authorship, active duration \
+        or decisions. Distinguish received from sent. Require independent evidence of the \
+        user's outgoing action in that thread at that time.
+        """
 
     static let standupAsk =
         "Draft my standup update from this Recall recap. Use three short parts: what I did, "
         + "what I'm doing next, and anything blocking me. Say only what the recap supports, "
-        + "and ask me for next steps and blockers if it doesn't show them."
+        + "and ask me for next steps and blockers if it doesn't show them. " + messageEvidence
 
     func standup(arguments: [String: JSONValue], now: Date) throws -> JSONValue {
         guard let queries else {
@@ -39,7 +75,69 @@ extension MCPTools {
                     "role": .string("user"),
                     "content": .object([
                         "type": .string("text"),
-                        "text": .string(Self.visible(text)),
+                        "text": .string(Self.outgoing(text)),
+                    ]),
+                ])
+            ]),
+        ])
+    }
+
+    static let weekAsk =
+        "Draft my week review from this Recall summary. Give the time per project, then a "
+        + "few lines on what each day was about. Say only what the summary supports, call "
+        + "times estimates from what was on screen, and ask me what was done, not just open. "
+        + messageEvidence
+
+    func week(arguments: [String: JSONValue], now: Date) throws -> JSONValue {
+        guard let queries else {
+            throw APIError.badRequest(Self.nothingRecorded(in: dataFolder))
+        }
+        let folders = try Self.strings(from: arguments)["folders"] ?? ""
+        let review = try queries.weekReview(folders: folders, now: now)
+        let text = Self.weekAsk + "\n\n" + review
+        return .object([
+            "description": .string("Week review"),
+            "messages": .array([
+                .object([
+                    "role": .string("user"),
+                    "content": .object([
+                        "type": .string("text"),
+                        "text": .string(Self.outgoing(text)),
+                    ]),
+                ])
+            ]),
+        ])
+    }
+
+    static let nowMinutes = [30, 60, 120]
+
+    static let nowAsk =
+        "Here is what I have been doing, from Recall's note of my screen. Use it as context "
+        + "for what I ask next, and don't summarize it back unless I ask. " + messageEvidence
+
+    func now(arguments: [String: JSONValue], now: Date) throws -> JSONValue {
+        guard let queries else {
+            throw APIError.badRequest(Self.nothingRecorded(in: dataFolder))
+        }
+        let given = try Self.strings(from: arguments)["minutes"]?
+            .trimmingCharacters(in: .whitespaces)
+        var minutes = RecallQueries.currentMinutes
+        if let given, !given.isEmpty {
+            guard let number = Int(given), Self.nowMinutes.contains(number) else {
+                throw APIError.badRequest("minutes must be 30, 60 or 120.")
+            }
+            minutes = number
+        }
+        let note = try queries.currentContext(QueryParameters([:], now: now), minutes: minutes)
+        let text = Self.nowAsk + "\n\n" + note
+        return .object([
+            "description": .string("Last \(minutes) minutes"),
+            "messages": .array([
+                .object([
+                    "role": .string("user"),
+                    "content": .object([
+                        "type": .string("text"),
+                        "text": .string(Self.outgoing(text)),
                     ]),
                 ])
             ]),

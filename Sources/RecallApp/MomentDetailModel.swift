@@ -11,9 +11,12 @@ import RecallStorage
 final class MomentDetailModel {
     var snapshot: MomentDetailSnapshot?
     var image: NSImage?
-    var frameIndex = 0 {
+    private(set) var scrubRevision: UUID?
+    private(set) var frameIndex = 0 {
         didSet {
             guard frameIndex != oldValue else { return }
+            image = nil
+            frameLoading = frame != nil
             imageID = UUID()
         }
     }
@@ -43,6 +46,14 @@ final class MomentDetailModel {
     var frame: FrameRecord? {
         guard let frames = snapshot?.frames, frames.indices.contains(frameIndex) else { return nil }
         return frames[frameIndex]
+    }
+
+    static let frameCaption = "Nearby frame"
+
+    var frameAccessibilityLabel: String? {
+        guard canShowDetails, image != nil, let frame else { return nil }
+        let time = frame.capturedAt.formatted(date: .abbreviated, time: .standard)
+        return "\(Self.frameCaption), \(time). The captured text may differ."
     }
 
     func load(
@@ -111,6 +122,13 @@ final class MomentDetailModel {
             loading = false
             message = "This moment is no longer available."
         }
+    }
+
+    func scrub(to index: Int) {
+        guard index != frameIndex, canShowDetails, snapshot?.frames.indices.contains(index) == true
+        else { return }
+        frameIndex = index
+        scrubRevision = UUID()
     }
 
     func loadFrame(context: CaptureContext) async {
@@ -225,6 +243,7 @@ final class MomentDetailModel {
     func stop() {
         canAccess = { false }
         momentID = nil
+        scrubRevision = nil
         waitingForFrames = false
         frameLoading = false
         loadID = UUID()

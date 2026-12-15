@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from uuid import UUID, uuid4
 
 
 PROTOCOL = "2025-11-25"
@@ -23,10 +24,10 @@ def request(server, method, params):
     return reply["result"]
 
 
-def check(server, data):
+def check(server, data, client):
     info = request(server, "initialize", {
         "protocolVersion": PROTOCOL, "capabilities": {},
-        "clientInfo": {"name": "recall-smoke", "version": "1"},
+        "clientInfo": {"name": client, "version": "1"},
     })
     if info["protocolVersion"] != PROTOCOL or info["serverInfo"]["name"] != "recall":
         sys.exit("Unexpected MCP server or protocol")
@@ -53,7 +54,7 @@ def timeout(signum, frame):
     sys.exit("MCP smoke test timed out")
 
 
-def run(executable, use_flag):
+def run(executable, use_flag, registration=None):
     with tempfile.TemporaryDirectory() as home:
         data = Path(home) / "empty history"
         fallback = Path(home) / "unused"
@@ -62,6 +63,15 @@ def run(executable, use_flag):
         command = [executable, "mcp"]
         if use_flag:
             command += ["--data-dir", data]
+        client = "recall-smoke"
+        expected = {"claude-status.json"}
+        if registration:
+            app, client, current = registration
+            owner = data / f"mcp-{app}.json"
+            active = uuid4()
+            owner.write_text(json.dumps(str(active)))
+            expected.add(owner.name)
+            command += ["--registration", str(active if current else uuid4())]
         env = {
             "HOME": home, "CFFIXED_USER_HOME": home, "TMPDIR": home,
             "RECALL_DATA_DIR": str(fallback if use_flag else data),
@@ -73,7 +83,7 @@ def run(executable, use_flag):
         ) as server:
             signal.alarm(15)
             try:
-                check(server, data)
+                check(server, data, client)
             finally:
                 signal.alarm(0)
                 if server.poll() is None:
@@ -82,11 +92,19 @@ def run(executable, use_flag):
                         server.wait(timeout=2)
                     except subprocess.TimeoutExpired:
                         server.kill()
-        if any(fallback.iterdir()) or {p.name for p in data.iterdir()} != {"claude-status.json"}:
+        if registration:
+            if UUID(json.loads(owner.read_text())) != active:
+                sys.exit("MCP changed the registration owner")
+            if current:
+                receipt = data / f"mcp-{app}-initialized.json"
+                if UUID(json.loads(receipt.read_text())["id"]) != active:
+                    sys.exit("Expected initialization from the current registration")
+                expected.add(receipt.name)
+        if any(fallback.iterdir()) or {p.name for p in data.iterdir()} != expected:
             sys.exit("Unexpected data or credential files")
         status = json.loads((data / "claude-status.json").read_text())
         calls = status["receipt"]["tools"]["get_current_context"]["calls"]
-        if status["client"] != "recall-smoke" or calls != 1:
+        if status["client"] != client or calls != 1:
             sys.exit("Expected one tool call from the test client")
 
 
@@ -94,8 +112,12 @@ if len(sys.argv) != 2:
     sys.exit("Usage: python3 scripts/test_mcp_stdio.py path/to/recall")
 signal.signal(signal.SIGALRM, timeout)
 try:
+    executable = Path(sys.argv[1]).absolute()
     for use_flag in (True, False):
-        run(Path(sys.argv[1]).absolute(), use_flag)
+        run(executable, use_flag)
+    for app, client in (("codex", "codex-mcp-client"), ("claudeDesktop", "claude-ai")):
+        for current in (False, True):
+            run(executable, True, (app, client, current))
 except (OSError, ValueError, KeyError, TypeError, AttributeError):
     sys.exit("Could not start Recall or read a valid MCP response")
-print("Recall MCP passed discovery and empty history via --data-dir and RECALL_DATA_DIR")
+print("Recall MCP passed discovery, empty history and stale and current registration checks")

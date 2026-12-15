@@ -21,6 +21,15 @@ public struct ServiceSearch: SearchProviding {
         self.unavailableReason = unavailableReason
     }
 
+    public func reading(_ database: RecallDatabase) -> any SearchProviding {
+        ServiceSearch(
+            database: database,
+            engine: engine,
+            isReady: isReady,
+            unavailableReason: unavailableReason
+        )
+    }
+
     private var readyEngine: (any EmbeddingEngine)? { isReady() ? engine : nil }
 
     public var supportedModes: [SearchMode] {
@@ -43,7 +52,11 @@ public struct ServiceSearch: SearchProviding {
             results: answer.items.map { item in
                 var result = Self.result(item)
                 if request.answerLines, case .screen(let moment) = item.source,
-                    let lines = AnswerLines.excerpt(of: moment.text, for: request.query)
+                    let lines = AnswerLines.excerpt(
+                        of: moment.text,
+                        for: request.query,
+                        preserving: item.snippet
+                    )
                 {
                     result.snippet = lines
                 }

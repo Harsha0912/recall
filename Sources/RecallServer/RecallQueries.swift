@@ -5,8 +5,8 @@ import RecallScreen
 import RecallStorage
 
 public struct RecallQueries: Sendable {
-    let database: RecallDatabase
-    let searcher: any SearchProviding
+    var database: RecallDatabase
+    var searcher: any SearchProviding
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
@@ -28,17 +28,34 @@ public struct RecallQueries: Sendable {
 
     static let defaultSpan: TimeInterval = 3_600
 
+    func hiding(_ filter: ShareFilter) -> RecallQueries {
+        var shared = self
+        shared.database = database.hiding(filter)
+        shared.searcher = searcher.reading(shared.database)
+        return shared
+    }
+
     public func search(
         _ parameters: QueryParameters,
         answerLines: Bool = false
     ) async throws -> SearchReply {
+        try await search(parameters, answerLines: answerLines, phrase: false)
+    }
+
+    func search(_ parameters: QueryParameters, answerLines: Bool, phrase: Bool) async throws
+        -> SearchReply
+    {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
         )
         guard let query = try parameters.string("q", maxLength: 500) else {
             throw APIError.badRequest("q is required: the words to look for.")
         }
-        let mode: SearchMode = try parameters.choice("mode") ?? searcher.supportedModes[0]
+        let selected: SearchMode? = try parameters.choice("mode")
+        if phrase && (!(searcher is ServiceSearch) || (selected != nil && selected != .keyword)) {
+            throw APIError.badRequest("Phrase search requires keyword search.")
+        }
+        let mode = selected ?? (phrase ? .keyword : searcher.supportedModes[0])
         guard searcher.supportedModes.contains(mode) else {
             let modes = searcher.supportedModes.map(\.rawValue).joined(separator: ", ")
             throw APIError.badRequest("mode=\(mode.rawValue) is not available now. Use \(modes).")
@@ -59,7 +76,8 @@ public struct RecallQueries: Sendable {
             limit: try parameters.limit(default: 20, max: 100),
             titleOrURLContains: try parameters.projectNames("cwd")
         )
-        request.answerLines = answerLines
+        request.phrase = phrase
+        request.answerLines = answerLines && !phrase
         return try await searcher.search(request)
     }
 
@@ -128,18 +146,20 @@ public struct RecallQueries: Sendable {
         guard date.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else {
             throw APIError.badRequest("date must look like 2026-11-28, today or yesterday.")
         }
-        let file = dataDirectory.appendingPathComponent("digests/\(date).md")
-        if let markdown = try? String(contentsOf: file, encoding: .utf8) {
-            return DigestResponse(date: date, markdown: markdown)
-        }
         guard let start = SinceParser.date(from: date, now: parameters.now),
             let end = Calendar.current.date(byAdding: .day, value: 1, to: start)
         else {
             throw APIError.badRequest("date must be a real day, like 2026-11-28.")
         }
+        let visits = try database.moments.windowVisits(from: start, to: end, limit: 500).map {
+            var visit = $0
+            visit.firstSeen = max(visit.firstSeen, start)
+            visit.lastSeen = min(visit.lastSeen, end.addingTimeInterval(-1))
+            return visit
+        }
         let recap = DayRecap.markdown(
             day: date,
-            visits: try database.moments.windowVisits(from: start, to: end, limit: 500),
+            visits: visits,
             moments: try database.moments.moments(from: start, to: end),
             away: try database.moments.awayStretches(from: start, to: end),
             searches: try searches(from: start, to: end, limit: 15),

@@ -44,6 +44,8 @@ public enum ConfigSummary {
         let callMode = keys.callModeCombo?.text ?? "off"
         let search = keys.searchCombo?.text ?? "off"
         let context = keys.contextCombo?.text ?? "off"
-        return "pause \(pause), call mode \(callMode), search \(search), context \(context)"
+        let pin = keys.pinCombo?.text ?? "off"
+        return "pause \(pause), call mode \(callMode), search \(search), context \(context), "
+            + "pin \(pin)"
     }
 }
