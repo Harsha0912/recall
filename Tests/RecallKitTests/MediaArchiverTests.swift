@@ -585,3 +585,115 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     #expect(drive.lastPathComponents.last == "a")
     #expect(DriveForgetList.pending(in: folder).isEmpty)
 }
+
+private let blankIDs = ["  ", "\\n\\t "]
+
+@Test func offloadKeepsMediaWhenTheUploadAndTheListingBothGiveABlankID() async throws {
+    for id in blankIDs {
+        let fixture = try ArchivingRetentionFixture()
+        let drive = ScriptedDrive([
+            (200, nil, listing()),
+            uploadStarted,
+            (200, nil, try fixture.copy(id: id)),
+            (200, nil, listing(try fixture.copy(id: id))),
+        ])
+
+        let result = try await fixture.archiver(drive).offload(fixture.job, now: fixture.now)
+        let report = result.archive
+
+        #expect(report.uploaded.isEmpty)
+        #expect(report.offloaded.isEmpty)
+        #expect(
+            report.errors == ["\(fixture.file): \(RestoreError.incompleteOnDrive(fixture.file))"]
+        )
+        #expect(drive.calls == ["GET", "POST", "PUT"])
+        #expect(fixture.fileExists)
+    }
+}
+
+@Test func offloadAndRestoreRefuseAListedCopyWithABlankID() async throws {
+    for id in blankIDs {
+        let fixture = try ArchivingRetentionFixture()
+        let page = listing(try fixture.copy(id: id))
+
+        let report = try await fixture.offload([(200, nil, page), (200, nil, page)])
+
+        #expect(report.alreadyThere.isEmpty)
+        #expect(report.offloaded.isEmpty)
+        #expect(
+            report.errors == ["\(fixture.file): \(RestoreError.incompleteOnDrive(fixture.file))"]
+        )
+        #expect(fixture.fileExists)
+
+        try FileManager.default.removeItem(at: try fixture.media.url(for: fixture.file))
+        let drive = ScriptedDrive([(200, nil, page)])
+        let restorer = MediaRestorer(
+            drive: DriveClient(transport: drive, accessToken: { "t" }),
+            mediaFolder: fixture.media
+        )
+        await #expect(throws: RestoreError.incompleteOnDrive(fixture.file)) {
+            try await restorer.restore(fixture.file)
+        }
+        #expect(drive.calls == ["GET"])
+    }
+}
+
+private struct ForgetFixture {
+    let archive = ArchiveFixture()
+    var folder: URL { archive.media.dataDirectory }
+
+    init(pending: [String]) throws {
+        try FileManager.default.createDirectory(
+            at: archive.media.dataDirectory,
+            withIntermediateDirectories: true
+        )
+        try DriveForgetList.add(pending, in: archive.media.dataDirectory)
+    }
+
+    func forget(_ answers: [(status: Int, location: String?, body: String)]) async throws
+        -> (report: ArchiveReport, drive: ScriptedDrive)
+    {
+        let drive = ScriptedDrive(answers)
+        return (try await archive.archiver(drive).forgetPending(), drive)
+    }
+}
+
+private func row(_ id: String, _ name: String) -> String {
+    #"{"id":"\#(id)","name":"\#(name)","size":"1","md5Checksum":"0"}"#
+}
+
+@Test func forgettingKeepsANameUntilEveryCopyWithThatNameIsGone() async throws {
+    for (first, second) in [(204, 500), (500, 204)] {
+        let fixture = try ForgetFixture(pending: ["a.enc", "c.enc"])
+        let page = listing(
+            row("a1", "a.enc"),
+            row("b1", "b.enc"),
+            row("a2", "a.enc"),
+            row("c1", "c.enc")
+        )
+
+        let (report, drive) = try await fixture.forget([
+            (200, nil, page),
+            (first, nil, ""),
+            (second, nil, ""),
+            (204, nil, ""),
+        ])
+
+        #expect(report.forgotten == ["a.enc", "c.enc"])
+        #expect(report.errors == ["a.enc: \(DriveError.http(status: 500))"])
+        #expect(drive.calls == ["GET", "DELETE", "DELETE", "DELETE"])
+        #expect(drive.lastPathComponents == ["files", "a1", "a2", "c1"])
+        #expect(DriveForgetList.pending(in: fixture.folder) == ["a.enc"])
+
+        let left = first == 500 ? "a1" : "a2"
+        let (retry, again) = try await fixture.forget([
+            (200, nil, listing(row(left, "a.enc"), row("b1", "b.enc"))),
+            (204, nil, ""),
+        ])
+
+        #expect(retry.forgotten == ["a.enc"])
+        #expect(retry.errors.isEmpty)
+        #expect(again.lastPathComponents == ["files", left])
+        #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+    }
+}

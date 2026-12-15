@@ -7,7 +7,7 @@ struct HookCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "hook",
         abstract: "Print context for an AI assistant's hooks, such as Claude Code's SessionStart.",
-        subcommands: [SessionStartHookCommand.self]
+        subcommands: [SessionStartHookCommand.self, PromptSubmitHookCommand.self]
     )
 }
 

@@ -15,7 +15,21 @@ struct ConnectCommand: ParsableCommand {
     @Option(help: "Assistant to connect. Its model may receive private Recall results.")
     var client: Client = .claude
 
+    @Flag(
+        help: ArgumentHelp(
+            "Also add a Claude Code UserPromptSubmit hook that adds up to 3 screen hits to "
+                + "a prompt that clearly asks about something you saw. Off unless given."
+        )
+    )
+    var promptHook = false
+
     @OptionGroup var data: DataOptions
+
+    func validate() throws {
+        if promptHook, client != .claude {
+            throw ValidationError("--prompt-hook works only with --client claude.")
+        }
+    }
 
     func run() throws {
         guard let recall = Self.recall(beside: Bundle.main.executableURL) else {
@@ -56,15 +70,25 @@ struct ConnectCommand: ParsableCommand {
             environment: ProcessInfo.processInfo.environment
         )
         do {
-            try setup.installHook(in: settings)
+            try setup.installHook(in: settings, promptHook: promptHook)
             print("Added a SessionStart hook to \(settings.path), so each new session starts")
             print("with a short note of what you were doing.")
+            print(Self.promptHookNote(promptHook))
         } catch {
-            print("Could not add the SessionStart hook to \(settings.path): \(error)")
+            print("Could not add the hooks to \(settings.path): \(error)")
             print("The MCP tools still work.")
         }
         print("Done. Start a new Claude Code session and ask it what you worked on today.")
         print("Then `recall status --claude` shows whether it asked Recall.")
+    }
+
+    static func promptHookNote(_ added: Bool) -> String {
+        if added {
+            return "Added a UserPromptSubmit hook that adds up to 3 screen hits to a prompt "
+                + "that clearly asks about something you saw. Run `recall connect` without "
+                + "--prompt-hook to remove it."
+        }
+        return "The Recall prompt hook is off. Add --prompt-hook to turn it on."
     }
 
     static func findClaude(path: String?) -> URL? {
