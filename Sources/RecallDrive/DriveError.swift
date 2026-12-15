@@ -3,6 +3,8 @@ public enum DriveError: Error, Equatable, Sendable, CustomStringConvertible {
     case driveFull
     case http(status: Int)
     case notHTTP
+    case incompleteListing
+    case invalidFileID
     case noUploadAddress
     case uploadMismatch(name: String)
     case downloadMismatch(name: String)
@@ -14,6 +16,8 @@ public enum DriveError: Error, Equatable, Sendable, CustomStringConvertible {
         case .driveFull: "Your Google Drive is full."
         case .http(let status): "Google Drive answered with HTTP \(status)."
         case .notHTTP: "Google Drive sent an answer that is not HTTP."
+        case .incompleteListing: "Google Drive returned an incomplete file list. Try again later."
+        case .invalidFileID: "Google Drive returned an invalid file ID."
         case .noUploadAddress: "Google Drive did not say where to send the upload."
         case .uploadMismatch(let name):
             "The copy of \(name) on Google Drive does not match the file on this Mac."
