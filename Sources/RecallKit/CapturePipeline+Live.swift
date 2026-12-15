@@ -14,7 +14,8 @@ extension CapturePipeline {
     public static func live(
         config: RecallConfig,
         store: MomentStore? = nil,
-        frames: RecentFrames? = nil
+        frames: RecentFrames? = nil,
+        shortestUpdateGap: TimeInterval = 0
     ) throws -> CapturePipeline {
         var reader = AccessibilityReader(
             exclusions: config.exclusions,
@@ -25,7 +26,8 @@ extension CapturePipeline {
             provider: reader,
             store: try store ?? openMoments(in: config.dataDirectory),
             exclusions: config.exclusions,
-            ocr: frames.map { OCRFallback(pixels: $0) }
+            ocr: frames.map { OCRFallback(pixels: $0) },
+            shortestUpdateGap: shortestUpdateGap
         )
     }
 

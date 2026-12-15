@@ -10,9 +10,14 @@ public final class CapturePipeline {
     private let redactor: Redactor
     public let ocr: OCRFallback?
     public var readsPixels = true
+    private let shortestUpdateGap: TimeInterval
+    private var heldBase: Moment?
     private var changeDetector = ChangeDetector()
     private var lastSaved: LastSaved?
-    private var lastSecrets: (window: [String?], secrets: [Redactor.Secret])?
+    private var lastSecrets: WindowSecrets?
+    private var pendingSecrets: WindowSecrets?
+
+    private typealias WindowSecrets = (window: [String?], secrets: [Redactor.Secret])
 
     private typealias LastSaved = (
         moment: Moment, snapshot: ScreenSnapshot, screen: String, onlyNewLines: Bool
@@ -23,18 +28,28 @@ public final class CapturePipeline {
         store: MomentStore,
         exclusions: ExclusionList,
         redactor: Redactor = Redactor(),
-        ocr: OCRFallback? = nil
+        ocr: OCRFallback? = nil,
+        shortestUpdateGap: TimeInterval = 0
     ) {
         self.provider = provider
         self.store = store
         self.exclusions = exclusions
         self.redactor = redactor
         self.ocr = ocr
+        self.shortestUpdateGap = shortestUpdateGap
     }
 
     @discardableResult
     public func captureOnce() throws -> CaptureOutcome {
-        guard var snapshot = try provider.snapshot() else {
+        let next: ScreenSnapshot?
+        do {
+            next = try provider.snapshot()
+        } catch {
+            try finishHeld()
+            throw error
+        }
+        guard var snapshot = next else {
+            try finishHeld()
             ocr?.leaveWindow()
             return .nothingOnScreen
         }
@@ -45,6 +60,7 @@ public final class CapturePipeline {
             exclusions: exclusions,
             isBrowser: snapshot.isBrowser
         ) {
+            try finishHeld()
             ocr?.leaveWindow()
             return .excluded(reason)
         }
@@ -56,14 +72,19 @@ public final class CapturePipeline {
             source = .ocr
         }
         if snapshot.text.isEmpty && snapshot.windowTitle.isEmpty {
+            try finishHeld()
             return .nothingOnScreen
         }
         guard changeDetector.hasChanged(snapshot) else {
-            return .unchanged
+            guard let base = heldBase else { return .unchanged }
+            if withinGap(snapshot, since: base) { return .held }
+            return try flushHeld().map(CaptureOutcome.updated) ?? .unchanged
         }
 
         let carried = carriedSecrets(in: snapshot)
         let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
+        let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
+        pendingSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
         guard let last = lastSaved, last.moment.source == source,
             let kind = MomentMerge.kind(
                 lastSaved: last.snapshot,
@@ -71,8 +92,9 @@ public final class CapturePipeline {
                 next: snapshot
             )
         else {
+            try flushHeld()
             try store.insert(moment)
-            remember(moment, from: snapshot, onlyNewLines: false, carrying: carried)
+            remember(moment, from: snapshot, onlyNewLines: false)
             return .saved(moment)
         }
 
@@ -81,22 +103,56 @@ public final class CapturePipeline {
         if added.isEmpty || grown.text.count <= MomentMerge.maximumMergedCharacters
             || (kind == .grown && grown.text == moment.text)
         {
-            try store.update(grown)
+            let base = heldBase ?? last.moment
+            let hold = kind == .grown && withinGap(snapshot, since: base)
+            if hold {
+                heldBase = base
+            } else {
+                guard try persist(grown) else { return .unchanged }
+            }
             remember(
                 grown,
                 from: snapshot,
                 screen: moment.text,
-                onlyNewLines: last.onlyNewLines,
-                carrying: carried
+                onlyNewLines: last.onlyNewLines
             )
-            return .updated(grown)
+            return hold ? .held : .updated(grown)
         }
 
         var rest = moment
         rest.text = added
+        try flushHeld()
         try store.insert(rest)
-        remember(rest, from: snapshot, screen: moment.text, onlyNewLines: true, carrying: carried)
+        remember(rest, from: snapshot, screen: moment.text, onlyNewLines: true)
         return .saved(rest)
+    }
+
+    private func withinGap(_ snapshot: ScreenSnapshot, since base: Moment) -> Bool {
+        let elapsed = snapshot.capturedAt.timeIntervalSince(base.updatedAt ?? base.timestamp)
+        return elapsed >= 0 && elapsed < shortestUpdateGap
+    }
+
+    func finishHeld() throws {
+        guard heldBase != nil else { return }
+        if try flushHeld() != nil { resetMerge() }
+    }
+
+    @discardableResult
+    private func flushHeld() throws -> Moment? {
+        guard heldBase != nil, let moment = lastSaved?.moment else { return nil }
+        return try persist(moment) ? moment : nil
+    }
+
+    private func persist(_ moment: Moment) throws -> Bool {
+        do {
+            let saved = try store.update(moment, replacing: heldBase ?? lastSaved?.moment)
+            heldBase = nil
+            if !saved { resetMerge() }
+            return saved
+        } catch {
+            resetMerge()
+            throw error
+        }
     }
 
     private func merged(
@@ -127,18 +183,26 @@ public final class CapturePipeline {
         _ moment: Moment,
         from snapshot: ScreenSnapshot,
         screen: String? = nil,
-        onlyNewLines: Bool,
-        carrying carried: [Redactor.Secret]
+        onlyNewLines: Bool
     ) {
+        lastSecrets = pendingSecrets
+        pendingSecrets = nil
         changeDetector.markSaved(snapshot)
         lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines)
-        let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
-        lastSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
     }
 
     private func carriedSecrets(in snapshot: ScreenSnapshot) -> [Redactor.Secret] {
-        guard let last = lastSecrets, last.window == Self.window(of: snapshot) else { return [] }
-        return last.secrets.filter { snapshot.text.contains($0.text) }
+        let window = Self.window(of: snapshot)
+        var carried: [Redactor.Secret] = []
+        if let lastSecrets, lastSecrets.window == window {
+            carried = lastSecrets.secrets
+        }
+        if let pendingSecrets, pendingSecrets.window == window {
+            for secret in pendingSecrets.secrets where !carried.contains(secret) {
+                carried.append(secret)
+            }
+        }
+        return carried.filter { snapshot.text.contains($0.text) }
     }
 
     private static func window(of snapshot: ScreenSnapshot) -> [String?] {
@@ -154,8 +218,14 @@ public final class CapturePipeline {
     private static let minimumCarriedLength = 8
 
     public func forgetLastSaved() {
-        lastSaved = nil
         lastSecrets = nil
+        pendingSecrets = nil
+        resetMerge()
+    }
+
+    func resetMerge() {
+        heldBase = nil
+        lastSaved = nil
         changeDetector = ChangeDetector()
         provider.forgetLastRead()
         ocr?.reset()

@@ -303,7 +303,7 @@ recall transcribe meeting.m4a --multilingual      # Parakeet v3
 recall transcribe --pending                       # transcribe recorded audio that has no text yet
 ```
 
-On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names start over when the app restarts.
+On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names start over when the app restarts. After a direct introduction such as "My name is Maya", `recall transcript` and `recall transcribe` may print "Speaker 2 (possibly Maya)" until five minutes of silence. JSON output and `--speaker` use the stored label.
 
 On the heavy tier, Recall labels each stretch of speech again with a slower, more accurate pass when the stretch ends (a pause, 10 minutes, or recording stops), so a name can change up to 10 minutes after it was said. The light tier skips that pass and keeps the live names, because the pass peaked near 1.1 GB of memory on the M5 Max.
 
@@ -509,7 +509,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/health` | none, and no token. Returns `{"status": "ok"}` |
 | `GET /v1/search` | `q` (required), `mode` (`hybrid`, `keyword`, `meaning`), `kind` (`screen`, `audio`, `all`), `app`, `speaker`, `since`, `until`, `limit` (20, at most 100) |
 | `GET /v1/timeline` | `since`, `until`, `limit` (30, at most 1000). Screen text and speech, newest first |
-| `GET /v1/transcript` | `since`, `until`, `speaker`, `limit` (500, at most 2000) |
+| `GET /v1/transcript` | `since` or `conversations`, `until`, `speaker`, `limit` (500, at most 2000). `conversations=1` starts at the latest speech group. A gap of at least five minutes separates groups. `app` and `windowTitle` give overlapping screen context. `sameWindow: true` repeats the preceding label. Without either, the window is unknown |
 | `GET /v1/digest` | `date` like `2026-11-28`. A short recap of that day's apps, windows, speech times and searches, without screen text or transcript excerpts |
 | `GET /v1/searches` | `since`, `until`, `limit` (20, at most 100). What was typed into web searches, newest first, each search once at the time it was first made. The last 24 hours by default |
 | `GET /v1/activity` | `since`, `until`, `limit` (20, at most 100). One entry per app, window and page with first and last seen, newest first, no screen text. The last 2 hours by default |

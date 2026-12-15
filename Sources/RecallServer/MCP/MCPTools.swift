@@ -210,13 +210,19 @@ struct MCPTools: Sendable {
             "get_transcript",
             "Speech with speaker labels, oldest first. Each page stops near 6 KB even "
                 + "if limit allows more. If hasMore use since=nextSince. Try since=15m "
-                + "for recent speech.",
+                + "for recent speech or conversations=1 for the last speech group. "
+                + "app/windowTitle mark overlapping screen context only. "
+                + "sameWindow repeats it. Otherwise unknown.",
             properties: [
                 "since": text("2h (default 1h before until)."),
                 "until": text("30m (default now)."),
                 "speaker": text("Speaker label filter"),
                 "limit": count(
                     "Most segments a page, 500 default, max 2000. Most pages stop at 6 KB first."
+                ),
+                "conversations": count(
+                    "Instead of since, start at the Nth last speech group before until. "
+                        + "Gaps of at least 5 min separate groups."
                 ),
             ]
         ),

@@ -29,12 +29,14 @@ public struct FileTranscriber: Sendable {
             FileHandle.standardError.write(Data("No speaker labels: \(failure)\n".utf8))
         }
         var labels = SpeakerLabels(stream: stream)
+        var previous: TranscriptRedactor.Spoken?
         return transcriber.records(
             from: heard,
             stream: stream,
             startedAt: startedAt,
             audioSegmentID: nil,
-            labels: &labels
+            labels: &labels,
+            previous: &previous
         )
     }
 

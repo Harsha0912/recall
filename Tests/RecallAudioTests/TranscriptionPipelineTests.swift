@@ -171,3 +171,63 @@ private func chunk(
     #expect(await pipeline.counts().failed == 1)
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == [segment.id])
 }
+
+@Test func aPasswordSpokenInTheNextChunkIsMasked() async throws {
+    let database = try makeTestDatabase()
+    let engine = ScriptedEngine { samples in
+        samples[0] < 0.15
+            ? [TranscriptSegment(start: 0.2, end: 0.9, text: "my password is")]
+            : [TranscriptSegment(start: 0.1, end: 0.8, text: "hunter2 correct horse")]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: nil
+    )
+
+    for index in 1...2 {
+        let samples = [Float](repeating: Float(index) / 10, count: 16_000)
+        try await pipeline.handle(chunk(samples, stream: .mic, at: Double(index)))
+    }
+    await pipeline.waitUntilIdle()
+
+    let texts = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+        .map(\.text)
+    #expect(texts.first == "my password is")
+    #expect(texts.count == 2)
+    #expect(!texts.joined().contains("hunter2"))
+}
+
+@Test func theNextSegmentReceivesOnlyTheEndOfTheMaskedTranscript() async throws {
+    let engine = ScriptedEngine { _ in
+        [
+            TranscriptSegment(
+                start: 0,
+                end: 1,
+                text: "earlier unrelated words my password is hunter2 and my password is."
+            )
+        ]
+    }
+    let transcriber = ChunkTranscriber(engine: engine, diarizer: nil)
+    let heard = try await transcriber.listen(to: loudSecond)
+    var labels = SpeakerLabels(stream: .mic)
+    var previous: TranscriptRedactor.Spoken?
+    _ = transcriber.records(
+        from: heard,
+        stream: .mic,
+        startedAt: start,
+        audioSegmentID: nil,
+        labels: &labels,
+        previous: &previous
+    )
+
+    let cue = try #require(previous)
+    #expect(cue.text == "my password is [REDACTED:password] and my password is")
+    let next = transcriber.redactor.redact(
+        "hunter3",
+        startingAt: start.addingTimeInterval(2),
+        after: cue
+    )
+    #expect(next == "[REDACTED:password]")
+}
