@@ -15,7 +15,23 @@ extension MCPTools {
                     "required": .bool(false),
                 ])
             ]),
-        ])
+        ]),
+        .object([
+            "name": .string("week"),
+            "title": .string("Week review"),
+            "description": .string(
+                "Draft a week review from Recall's time per project and per day over 7 days."
+            ),
+            "arguments": .array([
+                .object([
+                    "name": .string("folders"),
+                    "description": .string(
+                        "Working directories of your projects, separated by commas."
+                    ),
+                    "required": .bool(false),
+                ])
+            ]),
+        ]),
     ]
 
     static let messageEvidence = """
@@ -40,6 +56,33 @@ extension MCPTools {
         let text = Self.standupAsk + "\n\n" + digest.markdown
         return .object([
             "description": .string("Standup for \(date)"),
+            "messages": .array([
+                .object([
+                    "role": .string("user"),
+                    "content": .object([
+                        "type": .string("text"),
+                        "text": .string(Self.visible(text)),
+                    ]),
+                ])
+            ]),
+        ])
+    }
+
+    static let weekAsk =
+        "Draft my week review from this Recall summary. Give the time per project, then a "
+        + "few lines on what each day was about. Say only what the summary supports, call "
+        + "times estimates from what was on screen, and ask me what was done, not just open. "
+        + messageEvidence
+
+    func week(arguments: [String: JSONValue], now: Date) throws -> JSONValue {
+        guard let queries else {
+            throw APIError.badRequest(Self.nothingRecorded(in: dataFolder))
+        }
+        let folders = try Self.strings(from: arguments)["folders"] ?? ""
+        let review = try queries.weekReview(folders: folders, now: now)
+        let text = Self.weekAsk + "\n\n" + review
+        return .object([
+            "description": .string("Week review"),
             "messages": .array([
                 .object([
                     "role": .string("user"),
