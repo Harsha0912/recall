@@ -49,6 +49,17 @@ package enum Schema {
         sharedText,
         secureDelete,
         "CREATE TABLE away (started_at REAL NOT NULL, ended_at REAL NOT NULL);",
+        """
+        CREATE TABLE pins (
+            id    INTEGER PRIMARY KEY,
+            time  REAL NOT NULL,
+            app   TEXT NOT NULL,
+            title TEXT NOT NULL,
+            url   TEXT,
+            note  TEXT
+        );
+        CREATE INDEX pins_by_time ON pins(time);
+        """,
     ]
 
     package static var latestVersion: Int { migrations.count }
