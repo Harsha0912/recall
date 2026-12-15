@@ -125,3 +125,34 @@ private func scratchDatabase() throws -> RecallDatabase {
         #expect(!output.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x07 })
     }
 }
+
+@Test func plainTextSuggestsANameButJSONKeepsTheOriginalSpeaker() throws {
+    let start = Date(timeIntervalSince1970: 0)
+    let records = [
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start,
+            endedAt: start.addingTimeInterval(1),
+            speaker: "Me",
+            text: "Hi, my name is Jordan."
+        ),
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start.addingTimeInterval(1),
+            endedAt: start.addingTimeInterval(2),
+            speaker: "Me",
+            text: "Let's start."
+        ),
+    ]
+
+    let text = TranscriptFormatter.fileText(records, fileStart: start)
+
+    #expect(text.contains("Me (possibly Jordan): Let's start."))
+    let listed = TranscriptFormatter.text(records, timeZone: .gmt)
+    #expect(listed.contains("Me (possibly Jordan) (mic)  Let's start."))
+    let json = try TranscriptFormatter.json(records)
+    let rows = try #require(
+        JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: String]]
+    )
+    #expect(rows.map { $0["speaker"] } == ["Me", "Me"])
+}

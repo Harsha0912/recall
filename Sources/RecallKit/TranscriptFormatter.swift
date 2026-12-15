@@ -1,4 +1,5 @@
 import Foundation
+import RecallAudio
 import RecallStorage
 
 public enum TranscriptFormatter {
@@ -6,6 +7,7 @@ public enum TranscriptFormatter {
         -> String
     {
         guard !records.isEmpty else { return "No transcript." }
+        let records = SpeakerIntroductions.named(records)
         let formatter = dateFormatter(timeZone, format: SinceParser.displayFormat)
         return records.map { record in
             let time = formatter.string(from: record.startedAt)
@@ -18,7 +20,7 @@ public enum TranscriptFormatter {
 
     public static func fileText(_ records: [TranscriptRecord], fileStart: Date) -> String {
         guard !records.isEmpty else { return "No speech found." }
-        return records.map { record in
+        return SpeakerIntroductions.named(records).map { record in
             let start = offset(record.startedAt.timeIntervalSince(fileStart))
             let end = offset(record.endedAt.timeIntervalSince(fileStart))
             let speaker = TerminalText.clean(record.speaker ?? "Unknown speaker")
