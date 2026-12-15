@@ -1202,6 +1202,11 @@ func denseContextKeepsTheWarningAndRecentWindows(withResearch: Bool) throws {
 
 @Test func compactContextKeepsCallTimesAlongsideRecentWork() {
     let call = "Last call: Google Meet, 09:24 to 09:30, 6 min, 2 speakers"
+    let project = RecallQueries.ProjectNote(
+        last: "Last time in this project (password=demo, maritime-scheduling-workbench): "
+            + "Mon Dec 14, 09:12 to 09:14",
+        windows: []
+    )
     let title = "Atlas " + String(repeating: "図", count: 70)
     let warning = "Note: recording is paused, so recent work may be missing."
     let visits = [
@@ -1226,13 +1231,19 @@ func denseContextKeepsTheWarningAndRecentWindows(withResearch: Bool) throws {
         onScreen: spanOnScreen(visits),
         searches: [],
         nowLine: "Now: Notes: " + title,
+        pinned: ["09:20 Safari: Ferry map"],
         lastCall: call,
+        project: project,
         byteLimit: RecallQueries.assistantByteLimit,
         warning: warning,
         now: at(9, 40),
         timeZone: utc
     )
     #expect(note.split(separator: "\n").filter { $0 == call }.count == 1)
+    #expect(note.contains("maritime-scheduling-workbench): Mon Dec 14, 09:12 to 09:14"))
+    #expect(note.contains("[REDACTED:password]"))
+    #expect(!note.contains("password=demo"))
+    #expect(note.contains("Ferry map"))
     #expect(note.contains(warning))
     #expect(note.contains("Now: Notes: Atlas"))
     #expect(note.contains("Safari: Transit"))

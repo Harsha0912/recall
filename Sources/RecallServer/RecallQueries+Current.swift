@@ -538,8 +538,7 @@ extension RecallQueries {
             return result
         }
 
-        var compact = [nowLine, pinned.first.map { "Pinned: \($0)" }, project?.last]
-            .compactMap { $0 }
+        var compact = [nowLine, pinned.first.map { "Pinned: \($0)" }].compactMap { $0 }
         compact += sessionNote.prefix(2)
         if let topic = reading.first {
             compact.append("Researching: " + DayRecap.oneLine(topic.label))
@@ -553,7 +552,8 @@ extension RecallQueries {
                 compact += recent
             }
         }
-        let header = [opening, warning, lastCall].compactMap { $0 }
+        let projectLine = project.map { MCPTools.outgoing($0.last) }
+        let header = [opening, warning, projectLine, lastCall].compactMap { $0 }
         return compactNote(header: header, parts: compact, byteLimit: byteLimit)
     }
 
