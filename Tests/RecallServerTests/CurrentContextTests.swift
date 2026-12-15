@@ -1194,7 +1194,47 @@ func denseContextKeepsTheWarningAndRecentWindows(withResearch: Bool) throws {
         timeZone: utc
     )
     #expect(note.contains("09:00 to 09:40: topic"))
+    #expect(note.contains("Last call: Zoom, 09:00 to 09:30, 30 min\n"))
     #expect(note.contains("left out"))
     #expect(note.contains("Nothing was recorded in the last 30 minutes."))
+    #expect(note.utf8.count < 600)
+}
+
+@Test func compactContextKeepsCallTimesAlongsideRecentWork() {
+    let call = "Last call: Google Meet, 09:24 to 09:30, 6 min, 2 speakers"
+    let title = "Atlas " + String(repeating: "図", count: 70)
+    let warning = "Note: recording is paused, so recent work may be missing."
+    let visits = [
+        WindowVisit(
+            app: "Notes",
+            windowTitle: title,
+            url: nil,
+            firstSeen: at(9, 35),
+            lastSeen: at(9, 39)
+        ),
+        WindowVisit(
+            app: "Safari",
+            windowTitle: "Transit",
+            url: nil,
+            firstSeen: at(9, 31),
+            lastSeen: at(9, 34)
+        ),
+    ]
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        nowLine: "Now: Notes: " + title,
+        lastCall: call,
+        byteLimit: RecallQueries.assistantByteLimit,
+        warning: warning,
+        now: at(9, 40),
+        timeZone: utc
+    )
+    #expect(note.split(separator: "\n").filter { $0 == call }.count == 1)
+    #expect(note.contains(warning))
+    #expect(note.contains("Now: Notes: Atlas"))
+    #expect(note.contains("Safari: Transit"))
     #expect(note.utf8.count < 600)
 }

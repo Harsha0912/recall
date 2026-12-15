@@ -553,7 +553,7 @@ extension RecallQueries {
                 compact += recent
             }
         }
-        let header = [opening, warning].compactMap { $0 }
+        let header = [opening, warning, lastCall].compactMap { $0 }
         return compactNote(header: header, parts: compact, byteLimit: byteLimit)
     }
 
