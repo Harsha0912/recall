@@ -159,3 +159,54 @@ func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
         .appendingPathComponent(".absent.row")
     #expect(try PendingMediaRows.unlinkPending(missing) == false)
 }
+
+@Test func invalidMediaRootRollsBackAndMissingRootAllowsRetry() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let media = MediaFolder(dataDirectory: folder)
+    let deleter = RecentDeleter(database: database, mediaFolder: media)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let pin = try database.pins.insert(Pin(time: now, app: "Notes", title: "Fixture"))
+    let invalid = folder.appendingPathComponent(MediaFolder.folderName, isDirectory: false)
+    let sentinel = Data([9, 7])
+    try sentinel.write(to: invalid)
+    do {
+        try deleter.deleteLast(minutes: 5, now: now)
+        Issue.record("A regular file was accepted as an empty media directory")
+    } catch let error as POSIXError {
+        #expect(error.code == .ENOTDIR)
+    }
+    #expect(try database.pins.newest() == [pin])
+    #expect(try Data(contentsOf: invalid) == sentinel)
+
+    try FileManager.default.removeItem(at: invalid)
+    let report = try deleter.deleteLast(minutes: 5, now: now)
+    #expect(report.filesDeleted == 0)
+    #expect(report.fileErrors.isEmpty)
+    #expect(try database.pins.newest().isEmpty)
+}
+
+@Test func recentDeleteSkipsLinkedSubdirectories() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let media = MediaFolder(dataDirectory: folder)
+    let other = folder.appendingPathComponent("unrelated")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: media.root, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(
+        at: media.root.appendingPathComponent("link"),
+        withDestinationURL: other
+    )
+    let original = other.appendingPathComponent("clip.mp4.enc")
+    let sidecar = other.appendingPathComponent(".clip.row")
+    let sentinel = Data([9, 7])
+    try sentinel.write(to: original)
+    try sentinel.write(to: sidecar)
+    let deleter = RecentDeleter(database: database, mediaFolder: media)
+    let report = try deleter.deleteLast(minutes: 5)
+    #expect(report.filesDeleted == 0)
+    #expect(try Data(contentsOf: original) == sentinel)
+    #expect(try Data(contentsOf: sidecar) == sentinel)
+}

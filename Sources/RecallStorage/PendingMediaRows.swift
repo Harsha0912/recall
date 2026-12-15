@@ -83,7 +83,10 @@ public enum PendingMediaRows {
     public static func discard(in folder: MediaFolder, writtenSince start: Date) -> Int {
         discard(
             in: folder,
-            writtenSince: start,
+            paths: MediaSweep.files(under: folder.root),
+            isRecent: {
+                (modified(folder.root.appendingPathComponent($0)) ?? .distantFuture) >= start
+            },
             deleting: [],
             remove: { (try? unlinkPending($0)) == true }
         ) { [] }
@@ -102,8 +105,62 @@ public enum PendingMediaRows {
         deleting: Set<String>,
         remove: (URL) throws -> Bool,
         preserving savedFiles: () throws -> Set<String>
+    ) throws -> Int {
+        let root = folder.dataDirectory.appendingPathComponent(
+            MediaFolder.folderName,
+            isDirectory: false
+        )
+        let files = try deletionFiles(under: root, writtenSince: start)
+        return try discard(
+            in: folder,
+            paths: files.paths,
+            isRecent: files.recent.contains,
+            deleting: deleting,
+            remove: remove,
+            preserving: savedFiles
+        )
+    }
+
+    private static func deletionFiles(under root: URL, writtenSince start: Date) throws
+        -> (paths: [String], recent: Set<String>)
+    {
+        var paths: [String] = []
+        var recent: Set<String> = []
+        var remaining = [""]
+        while let path = remaining.popLast() {
+            let url = path.isEmpty ? root : root.appendingPathComponent(path, isDirectory: false)
+            var entry = stat()
+            guard lstat(url.path, &entry) == 0 else {
+                let code = errno
+                if path.isEmpty && code == ENOENT { return ([], []) }
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            let kind = entry.st_mode & S_IFMT
+            if kind == S_IFDIR {
+                let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+                for name in names {
+                    remaining.append(path.isEmpty ? name : "\(path)/\(name)")
+                }
+            } else if path.isEmpty {
+                throw POSIXError(.ENOTDIR)
+            } else if kind == S_IFREG {
+                paths.append(path)
+                let stamp = entry.st_mtimespec
+                let time = Double(stamp.tv_sec) + Double(stamp.tv_nsec) / 1_000_000_000
+                if time >= start.timeIntervalSince1970 { recent.insert(path) }
+            }
+        }
+        return (paths, recent)
+    }
+
+    private static func discard(
+        in folder: MediaFolder,
+        paths: [String],
+        isRecent: (String) -> Bool,
+        deleting: Set<String>,
+        remove: (URL) throws -> Bool,
+        preserving savedFiles: () throws -> Set<String>
     ) rethrows -> Int {
-        let paths = MediaSweep.files(under: folder.root)
         let pending = Set(paths.filter(isSidecar))
         guard !pending.isEmpty else { return 0 }
         let saved = try savedFiles().union(deleting)
@@ -121,9 +178,7 @@ public enum PendingMediaRows {
         var removed = 0
         for sidecar in pending {
             let siblings = grouped[sidecar] ?? []
-            let recent = siblings.contains {
-                (modified(folder.root.appendingPathComponent($0)) ?? .distantFuture) >= start
-            }
+            let recent = siblings.contains(where: isRecent)
             guard recent || retiring.contains("\(MediaFolder.folderName)/\(sidecar)") else {
                 continue
             }

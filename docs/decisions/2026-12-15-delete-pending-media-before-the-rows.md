@@ -10,7 +10,7 @@ Recovery that read a sidecar before waiting for the lock checks it again inside 
 
 ## What it costs
 
-The write lock covers the media scan. If sidecars exist, deletion also checks the paths of saved recordings. A failed lock or an aborted SQL delete leaves the files intact and the caller reports failure. Retry the delete once the database is available. If the transaction fails after the discard, unsaved pending media can already be gone. Files for committed rows remain intact.
+The write lock covers the media scan. A missing media root counts as empty. A non-directory root or a failed directory or metadata read aborts the transaction before any pending files are removed. The scan skips links inside the media folder. If sidecars exist, deletion also checks the paths of saved recordings. A failed lock or an aborted SQL delete leaves the files intact and the caller reports failure. Retry the delete once the database is available. If the transaction fails after the discard, unsaved pending media can already be gone. Files for committed rows remain intact.
 
 ## Where to look
 
