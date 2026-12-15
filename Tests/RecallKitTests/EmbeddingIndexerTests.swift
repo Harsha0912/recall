@@ -107,15 +107,17 @@ import Testing
 @Test func theRunningIndexerCatchesUpInTheBackground() async throws {
     let fixture = try MeaningFixture()
     try fixture.addMoment("written long ago", minutes: -600_000)
+    let rests = IndexerRests()
     let indexer = EmbeddingIndexer(
         database: fixture.database,
         engine: fixture.engine,
         battery: .never,
-        idleSleep: .milliseconds(20)
+        idleSleep: .milliseconds(20),
+        sleep: { await rests.sleep($0) }
     )
 
     try await indexer.start()
-    try await waitFor { try fixture.database.embeddings.vectorCount() > 0 }
+    try await rests.until { try fixture.database.embeddings.vectorCount() > 0 }
     await indexer.stop()
 
     #expect(try fixture.database.embeddings.vectorCount() == 1)
@@ -124,15 +126,17 @@ import Testing
 @Test func onLowBatteryTheIndexerWaits() async throws {
     let fixture = try MeaningFixture()
     try fixture.addMoment("written long ago", minutes: -600_000)
+    let rests = IndexerRests()
     let indexer = EmbeddingIndexer(
         database: fixture.database,
         engine: fixture.engine,
         battery: BatteryCheck { true },
-        idleSleep: .milliseconds(10)
+        idleSleep: .milliseconds(10),
+        sleep: { await rests.sleep($0) }
     )
 
     try await indexer.start()
-    try await waitFor { await indexer.statusLine().hasPrefix("waiting: on battery") }
+    await rests.until { await indexer.statusLine().hasPrefix("waiting: on battery") }
     let line = await indexer.statusLine()
     await indexer.stop()
 
@@ -140,12 +144,13 @@ import Testing
     #expect(try fixture.database.embeddings.vectorCount() == 0)
 }
 
-private func runningIndexer(_ fixture: MeaningFixture) -> EmbeddingIndexer {
+private func runningIndexer(_ fixture: MeaningFixture, rests: IndexerRests) -> EmbeddingIndexer {
     EmbeddingIndexer(
         database: fixture.database,
         engine: fixture.engine,
         battery: .never,
         idleSleep: .milliseconds(20),
+        sleep: { await rests.sleep($0) },
         now: { MeaningFixture.start.addingTimeInterval(86_400) }
     )
 }
@@ -155,13 +160,14 @@ private func runningIndexer(_ fixture: MeaningFixture) -> EmbeddingIndexer {
     for offset in 0..<100 {
         try fixture.addMoment("old note \(offset)", minutes: Double(offset) - 1_000)
     }
-    let indexer = runningIndexer(fixture)
+    let rests = IndexerRests()
+    let indexer = runningIndexer(fixture, rests: rests)
     try await indexer.start()
-    try await waitFor { await indexer.statusLine() == "100 indexed, 0 waiting, 0 failed" }
+    await rests.until { await indexer.statusLine() == "100 indexed, 0 waiting, 0 failed" }
 
     try fixture.addMoment("a new note about pottery")
     try fixture.addTranscript("we talked about pottery")
-    try await waitFor {
+    try await rests.until {
         try fixture.database.embeddings.counts(model: fixture.engine.modelID).pendingTotal == 0
     }
     await indexer.stop()
@@ -174,14 +180,15 @@ private func runningIndexer(_ fixture: MeaningFixture) -> EmbeddingIndexer {
     let fixture = try MeaningFixture()
     var moment = try fixture.addMoment("hello")
     try fixture.addMoment("a later note", minutes: 5)
-    let indexer = runningIndexer(fixture)
+    let rests = IndexerRests()
+    let indexer = runningIndexer(fixture, rests: rests)
     try await indexer.start()
-    try await waitFor { await indexer.statusLine() == "2 indexed, 0 waiting, 0 failed" }
+    await rests.until { await indexer.statusLine() == "2 indexed, 0 waiting, 0 failed" }
 
     moment.text = "hello and a longer reply about pottery classes"
     moment.updatedAt = moment.timestamp.addingTimeInterval(10)
     try fixture.database.moments.update(moment)
-    try await waitFor {
+    try await rests.until {
         try fixture.database.embeddings.counts(model: fixture.engine.modelID).indexedMoments == 2
     }
     await indexer.stop()

@@ -132,15 +132,17 @@ private func settledMoment(_ text: String) -> Moment {
     try fixture.database.moments.insert(settledMoment("notes \(crashMarker) more notes"))
     let worker = try CrashingWorker()
     let engine = worker.engine()
+    let rests = IndexerRests()
     let indexer = EmbeddingIndexer(
         database: fixture.database,
         engine: engine,
         battery: .never,
-        idleSleep: .milliseconds(50)
+        idleSleep: .milliseconds(50),
+        sleep: { await rests.sleep($0) }
     )
 
     try await indexer.start()
-    try await waitFor { await indexer.statusLine().contains("1 failed") }
+    await rests.until { await indexer.statusLine().contains("1 failed") }
     let line = await indexer.statusLine()
     await indexer.stop()
     await engine.stop()
