@@ -153,7 +153,7 @@ The menu shows recording status, whether private windows are included and an act
 | General | Check the version and change **Open at Login**. |
 | Recording | Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
 | AI Apps | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
-| Storage | Open the data folder and manage Google Drive when available. |
+| Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
 | Permissions | Check macOS access or request missing permissions. |
 | Advanced | Review shortcuts or enable the optional local server. |
 | Diagnostics | See today's activity, recorder details and errors. |
@@ -193,6 +193,8 @@ Recall.app holds some recordings in memory before it saves them: the audio chunk
 - `recall delete` runs in another process. If Recall.app is running with the same data folder, the command asks it through `control.json` to drop what it holds, and waits up to 3 seconds for the answer in `app-status.json`. Then it prints "Recall.app dropped the audio and video it held in memory." and deletes.
 - If Recall.app is not running, nothing is in memory and the command deletes straight away.
 - If the app runs but does not answer within 3 seconds, the command still deletes what is saved, and prints a warning that the app did not confirm. Audio or video the app saves from memory after that point can survive the delete. Run `recall pause`, run the same `recall delete` again, then `recall resume`.
+
+When Google Drive backup is on, deleting audio or video queues removal of matching Drive copies. The result says when removal is pending. Retries require Drive backup to be on and connected. Recall cannot remove copies you have shared elsewhere. The command reports failure if a media file or upgrade backup could not be removed, or if the Drive request could not be queued.
 
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 

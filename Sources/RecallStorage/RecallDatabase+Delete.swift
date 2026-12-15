@@ -50,6 +50,7 @@ extension RecallDatabase {
         discardPendingIn folder: MediaFolder?,
         removePending: (URL) throws -> Bool
     ) throws -> DeletedRecords {
+        guard start < end else { throw StorageError.invalidDeletionRange }
         var deleted = try inTransaction {
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()

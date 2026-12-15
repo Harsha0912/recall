@@ -2,8 +2,9 @@ import Foundation
 import RecallCore
 import RecallEmbeddings
 import RecallKit
-import RecallStorage
 import Testing
+
+@testable import RecallStorage
 
 @Test func fusionRewardsItemsNearTheTopOfBothLists() {
     let fused = RankFusion.fuse([["a", "b", "c"], ["d", "b", "e"]])
@@ -283,4 +284,60 @@ import Testing
         let result = try await service.search(request)
         #expect(result.items.map(\.text) == [strongest])
     }
+}
+
+@Test(arguments: [SearchKind.all, .screen], ["orchard", "absent"])
+func hybridFallbackDiscardsPartialMeaningResults(kind: SearchKind, query: String) async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try fixture.addMoment("orchard schedule")
+    try fixture.addMoment("telescope repair", minutes: 2)
+    try fixture.addTranscript("orchard meeting")
+    try await fixture.indexEverything()
+    let service = fixture.service()
+    var request = SearchRequest(query: query, mode: .keyword, kind: kind)
+    let keyword = try await service.search(request)
+    #expect(keyword.items.isEmpty == (query == "absent"))
+    request.mode = .hybrid
+    let healthy = try await service.search(request)
+    try #require(healthy.items.contains { $0.foundBy == [.meaning] })
+
+    let database = fixture.database.database
+    try database.locked {
+        try database.execute("CREATE TEMP TABLE transcript_embeddings (missing_columns INTEGER)")
+    }
+    let fallback = try await service.search(request)
+    #expect(fallback.mode == .keyword)
+    #expect(fallback.note == "Keyword search only. Meaning search failed.")
+    #expect(fallback.items == keyword.items)
+    request.mode = .meaning
+    await #expect(throws: StorageError.self) { try await service.search(request) }
+}
+
+private struct CancelledQueryEngine: EmbeddingEngine {
+    let cancelBeforeFailure: Bool
+    let modelID = "cancelled-query"
+    let dimensions = 1
+    let maxCharacters = 100
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        if cancelBeforeFailure {
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw URLError(.cancelled)
+        }
+        throw CancellationError()
+    }
+}
+
+@Test(arguments: [false, true])
+func hybridFallbackPropagatesCancellation(cancelBeforeFailure: Bool) async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try fixture.addMoment("orchard schedule")
+    let engine = CancelledQueryEngine(cancelBeforeFailure: cancelBeforeFailure)
+    let service = fixture.service(engine: engine)
+    let task = Task { try await service.search(SearchRequest(query: "orchard")) }
+    await #expect(throws: CancellationError.self) { try await task.value }
 }

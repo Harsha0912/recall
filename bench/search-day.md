@@ -10,7 +10,7 @@ Use `requests.json` for the baseline. For a fixed-query run, send each query unm
 
 ## Run the offline comparison
 
-The Swift test creates one encrypted temporary database with an in-memory key. It calls the panel search service and MCP handler in process with meaning search unavailable. The panel requests a result limit of 40 and uses its normal prefix and speech grouping rules. MCP requests five results. Both report the complete result order. The scorer uses all rows for safety and duplicate checks and the first five for ranking. Before scoring, the test checks source text or a matching excerpt at each returned time. The test reads the input files only. The Python scorer reads the expected answers separately.
+The Swift test creates one encrypted temporary database with an in-memory key. By default it calls the panel search service and MCP handler in process with meaning search unavailable. The panel requests a result limit of 40 and uses its normal prefix and speech grouping rules. MCP requests five results. Both report the complete result order. The scorer uses all rows for safety and duplicate checks and the first five for ranking. Before scoring, the test checks source text or a matching excerpt at each returned time. The test reads the input files only. The Python scorer reads the expected answers separately.
 
 From the repository root, use a disposable directory for the two result lines. Run the scorer only if the Swift test exits successfully.
 
@@ -24,6 +24,12 @@ grep '^SEARCH_DAY ' "$evidence/base.log" | python3 -IB scripts/score_search_day.
 After freezing the candidate, repeat with `held` for the environment variable, log prefix and score command. A successful Swift run verifies the calls completed. Use the separate scorer exit code to judge relevance. Record the revision and changes with the two logs. A compiler error, failed test or missing row invalidates the run.
 
 The panel runs first on each query. Its timer stops when the service returns, before identity checks. The MCP timer includes decoding and checking the excerpt against its source. Compare each path against its own baseline. The client order and different timer boundaries preclude a direct speed comparison. Measure rendered panel latency, cold stdio startup, the default preview, tokens, and time to reach the actual frame or audio separately. Never use a personal installation for this test.
+
+## Compare installed models
+
+Leave `RECALL_SEARCH_DAY_MODEL` unset for the keyword baseline. To measure hybrid search, repeat the same commands with `RECALL_SEARCH_DAY_MODEL=light` or `RECALL_SEARCH_DAY_MODEL=heavy` before `taskpolicy`. Use a separate evidence directory for each configuration. The selected model must already be installed in Recall’s models folder or the directory set by `RECALL_MODELS_DIR`. The test disables model downloads, checks that all 32 screens and seven transcripts were indexed, and fails if either path falls back to keywords.
+
+Keep the `SEARCH_MODEL` line and any `SEARCH_WEAK` lines with the log. A weak warning means the service returned potentially unrelated matches. The scorer still counts every returned hit, including hits on negative controls. Only pipe the two `SEARCH_DAY` lines to the scorer.
 
 ## Score
 
