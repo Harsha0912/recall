@@ -21,7 +21,7 @@ enum DeleteDialogs {
     static func showResult(_ text: String, failed: Bool) {
         let alert = NSAlert()
         alert.alertStyle = failed ? .critical : .informational
-        alert.messageText = failed ? "Recall could not delete everything" : "Deleted"
+        alert.messageText = failed ? "Recall could not delete everything" : "Deletion result"
         alert.informativeText = text
         alert.addButton(withTitle: "OK")
         show(alert)

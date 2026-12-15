@@ -124,14 +124,14 @@ extension AppDelegate {
                     .value
                 await localServer?.clearFrameCache()
                 searchPanel.dismiss()
-                logger.log("delete last \(minutes) min: \(report.summary, privacy: .public)")
+                logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
                 let failures = report.fileErrors.joined(separator: "\n")
                 DeleteDialogs.showResult(
                     report.fileErrors.isEmpty ? report.summary : report.summary + "\n" + failures,
-                    failed: !report.fileErrors.isEmpty
+                    failed: report.hasFailures
                 )
             } catch {
-                logger.error("delete failed: \(String(describing: error), privacy: .public)")
+                logger.error("delete failed: \(String(describing: error), privacy: .private)")
                 DeleteDialogs.showResult(
                     "Deletion did not finish. Some recordings may remain. Try again.\n\(error)",
                     failed: true

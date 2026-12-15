@@ -192,6 +192,8 @@ Recall.app holds some recordings in memory before it saves them: the audio chunk
 - If Recall.app is not running, nothing is in memory and the command deletes straight away.
 - If the app runs but does not answer within 3 seconds, the command still deletes what is saved, and prints a warning that the app did not confirm. Audio or video the app saves from memory after that point can survive the delete. Run `recall pause`, run the same `recall delete` again, then `recall resume`.
 
+When Google Drive backup is on, deleting audio or video queues removal of matching Drive copies. The result says when removal is pending. Retries require Drive backup to be on and connected. Recall cannot remove copies you have shared elsewhere. The command reports failure if a media file or upgrade backup could not be removed, or if the Drive request could not be queued.
+
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 
 After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
