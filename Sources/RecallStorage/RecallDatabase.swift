@@ -41,6 +41,7 @@ public final class RecallDatabase: @unchecked Sendable {
         transcripts = other.transcripts
         video = other.video
         embeddings = other.embeddings
+        pins = other.pins
     }
 
     public func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
