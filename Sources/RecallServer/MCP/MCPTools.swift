@@ -189,7 +189,7 @@ struct MCPTools: Sendable {
                     "Working directory filters title or URL by Git repo folder or remote name. No speech."
                 ),
                 "group": choice(
-                    "day lists the same lines under local day headings, best day first. Max 1.5 KB.",
+                    "day lists the same lines under local day headings, best day first.",
                     ["day"]
                 ),
             ],

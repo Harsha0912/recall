@@ -42,7 +42,7 @@ private func answer(_ tools: MCPTools, _ arguments: [String: JSONValue]) async t
     return try #require(blocks.first?.objectValue?["text"]?.stringValue)
 }
 
-private let tails: Set<String> = [MCPSearchLines.dayHint, MCPSearchPreview.hint, "No results."]
+private let tails: Set<String> = [MCPSearchPreview.hint, "No results."]
 
 private func hitBody(_ text: String) -> String {
     text.split(separator: "\n").map(String.init)
@@ -146,10 +146,9 @@ private func ungrouped(_ text: String) -> [String] {
     var asLines = grouped
     asLines["format"] = "lines"
     #expect(try await answer(tools, asLines) == text)
-    #expect(hitBody(text).utf8.count <= DayGrouping.budget)
-    #expect(text.hasSuffix(MCPSearchLines.dayHint))
+    #expect(!text.contains(MCPSearchPreview.hint))
     let shown = ungrouped(text)
-    try #require(!shown.isEmpty && shown.count < lines.count)
+    #expect(shown.count == lines.count)
     var numbers: [Int] = []
     for line in shown {
         let number = try #require(Int(line.prefix { $0.isNumber }))

@@ -1,9 +1,6 @@
 import Foundation
-import RecallKit
 
 enum MCPSearchLines {
-    static let dayHint = "Grouped by day, cut at 1.5 KB. Narrow q, since or until for more."
-
     static func text(
         _ reply: SearchReply,
         preview: Bool,
@@ -44,14 +41,15 @@ enum MCPSearchLines {
             let time = clock.string(from: hit.startedAt)
             return (date: hit.startedAt, line: line(hit, number: index + 1, time: time))
         }
-        let budget = preview ? MCPSearchPreview.budget : DayGrouping.budget
-        let grouped = DayGrouping.group(hits, timeZone: timeZone, budget: budget) { start in
+        let budget = preview ? MCPSearchPreview.budget : nil
+        let days = DayGrouping.group(hits, timeZone: timeZone, budget: budget) { start in
             day.string(from: start)
         }
-        var kept = grouped.days.flatMap { [day.string(from: $0.start)] + $0.lines }
+        let shown = days.reduce(0) { $0 + $1.lines.count }
+        var kept = days.flatMap { [day.string(from: $0.start)] + $0.lines }
         if hits.isEmpty { kept.append("No results.") }
         if let note = reply.note { kept.append("Note: " + flat(note)) }
-        if grouped.shown < hits.count { kept.append(preview ? MCPSearchPreview.hint : dayHint) }
+        if shown < hits.count { kept.append(MCPSearchPreview.hint) }
         return kept.joined(separator: "\n")
     }
 
