@@ -110,3 +110,14 @@ private func callTools() async throws -> (TestServer, MCPTools) {
     #expect(since.error == message)
     #expect(count.error == message)
 }
+
+@Test func getTranscriptFindsNoCallInAnAppHiddenFromClaude() async throws {
+    let (test, _) = try await callTools()
+    defer { test.stop() }
+    let hidden = test.queries.hiding(ShareFilter(bundleIDs: ["us.zoom.xos"]))
+    let tools = MCPTools(queries: hidden, dataFolder: test.folder.path)
+
+    let call = try await read(tools, ["call": .string(at(10_000))])
+
+    #expect(call.error?.hasPrefix("No call starts within 5 min of call=") == true)
+}
