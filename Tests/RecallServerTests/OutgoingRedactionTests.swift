@@ -50,12 +50,18 @@ private func promptText(_ server: MCPServer, _ params: String) async throws -> S
 @Test func theStandupPromptMasksACardNumberInTheRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let digests = test.folder.appendingPathComponent("digests")
-    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
-    try "# Paid with card \(card)".write(
-        to: digests.appendingPathComponent("2026-11-28.md"),
-        atomically: true,
-        encoding: .utf8
+    let noon = try #require(
+        Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 12))
+    )
+    try test.database.moments.insert(
+        Moment(
+            timestamp: noon,
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Paid with card \(card)",
+            text: "pay",
+            source: .accessibility
+        )
     )
     let server = MCPServer(queries: test.queries)
 
@@ -64,7 +70,7 @@ private func promptText(_ server: MCPServer, _ params: String) async throws -> S
         #"{"name":"standup","arguments":{"date":"2026-11-28"}}"#
     )
 
-    #expect(text.hasSuffix("# Paid with card \(mask)"))
+    #expect(text.contains("- Safari: Paid with card \(mask)"))
     #expect(!text.contains(card))
 }
 

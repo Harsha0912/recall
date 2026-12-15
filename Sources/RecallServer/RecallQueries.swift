@@ -146,10 +146,6 @@ public struct RecallQueries: Sendable {
         guard date.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else {
             throw APIError.badRequest("date must look like 2026-11-28, today or yesterday.")
         }
-        let file = dataDirectory.appendingPathComponent("digests/\(date).md")
-        if let markdown = try? String(contentsOf: file, encoding: .utf8) {
-            return DigestResponse(date: date, markdown: markdown)
-        }
         guard let start = SinceParser.date(from: date, now: parameters.now),
             let end = Calendar.current.date(byAdding: .day, value: 1, to: start)
         else {
