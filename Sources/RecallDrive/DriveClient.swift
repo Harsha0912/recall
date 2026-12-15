@@ -64,11 +64,12 @@ public struct DriveClient: Sendable {
             var query = [
                 "spaces": Self.appFolder,
                 "pageSize": "1000",
-                "fields": "nextPageToken,files(\(Self.fileFields))",
+                "fields": "nextPageToken,incompleteSearch,files(\(Self.fileFields))",
             ]
             query["pageToken"] = pageToken
             let (body, _) = try await send(try await request("GET", Self.filesPath, query))
             let page = try JSONDecoder().decode(Page.self, from: body)
+            guard page.incompleteSearch != true else { throw DriveError.incompleteListing }
             files += page.files
             pageToken = page.nextPageToken
         } while pageToken != nil
@@ -92,6 +93,9 @@ public struct DriveClient: Sendable {
     }
 
     public func delete(id: String) async throws {
+        guard !id.isEmpty, id != ".", id != "..", !id.contains("/"),
+            id.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil
+        else { throw DriveError.invalidFileID }
         let call = try await request("DELETE", Self.filesPath + "/" + id, [:])
         let (body, response) = try await transport.data(for: call)
         if (response as? HTTPURLResponse)?.statusCode == 404 { return }
@@ -101,6 +105,7 @@ public struct DriveClient: Sendable {
     private struct Page: Decodable {
         var files: [DriveFile]
         var nextPageToken: String?
+        var incompleteSearch: Bool?
     }
 
     private func request(_ method: String, _ path: String, _ query: [String: String])

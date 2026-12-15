@@ -751,3 +751,50 @@ private func row(_ id: String, _ name: String) -> String {
     #expect(!deletion.summary.contains("Google Drive"))
     #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
 }
+
+@Test(arguments: [false, true])
+func incompleteDriveListingKeepsAllPendingNames(latePage: Bool) async throws {
+    let fixture = try ForgetFixture(pending: ["a.enc", "b.enc"])
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    var answers: [(Int, String?, String)] = []
+    if latePage {
+        answers.append((200, nil, listing(row("a", "a.enc"), next: "p2")))
+    }
+    answers.append((200, nil, #"{"incompleteSearch":true,"files":[]}"#))
+    let drive = ScriptedDrive(answers)
+    await #expect(throws: DriveError.incompleteListing) {
+        try await fixture.archive.archiver(drive).forgetPending()
+    }
+    #expect(drive.calls == (latePage ? ["GET", "GET"] : ["GET"]))
+    #expect(DriveForgetList.pending(in: fixture.folder) == ["a.enc", "b.enc"])
+
+    let (retry, complete) = try await fixture.forget([
+        (200, nil, listing(row("a", "a.enc"), next: "p2")),
+        (200, nil, listing(row("b", "b.enc"))),
+        (204, nil, ""), (204, nil, ""),
+    ])
+    #expect(complete.calls == ["GET", "GET", "DELETE", "DELETE"])
+    #expect(retry.errors.isEmpty)
+    #expect(Set(retry.forgotten) == ["a.enc", "b.enc"])
+    #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+}
+
+@Test(arguments: ["", " ", "\\n\\t"])
+func forgettingABlankDriveIDWaitsForAValidCopy(id: String) async throws {
+    let fixture = try ForgetFixture(pending: ["a.enc"])
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let (failed, first) = try await fixture.forget([
+        (200, nil, listing(row(id, "a.enc"))), (404, nil, ""),
+    ])
+    #expect(first.calls == ["GET"])
+    #expect(failed.forgotten.isEmpty)
+    #expect(failed.errors.count == 1)
+    #expect(DriveForgetList.pending(in: fixture.folder) == ["a.enc"])
+
+    let (retry, second) = try await fixture.forget([
+        (200, nil, listing(row("a", "a.enc"))), (404, nil, ""),
+    ])
+    #expect(second.calls == ["GET", "DELETE"])
+    #expect(retry.errors.isEmpty)
+    #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+}
