@@ -20,6 +20,39 @@ def git(*args):
     ).strip()
 
 
+def evaluate(report, output, exit_code, included=False, object_pairs_hook=None):
+    report["test_exit"] = exit_code
+    rows = [line[len(PREFIX):] for line in output.splitlines() if line.startswith(PREFIX)]
+    if len(rows) != 1:
+        report["failure"] = "missing_or_duplicate_fixture_report"
+        return report
+    counts = json.loads(rows[0], object_pairs_hook=object_pairs_hook)
+    required = {
+        "queries", "search_correct", "mcp_correct", "missing_events",
+        "storage_and_exclusion", "excluded_hits", "elapsed_us", "cpu_us",
+    }
+    if included:
+        required.add("included_asr_words")
+    if not (isinstance(counts, dict) and required <= counts.keys()
+            and counts.keys() <= required | {"test_process_peak_rss_bytes"}
+            and all(type(n) is int and n >= 0 for n in counts.values())):
+        report["failure"] = "invalid_counts"
+        return report
+    if included and counts["included_asr_words"] != len(WORDS):
+        report["failure"] = "invalid_counts"
+        return report
+    if "test_process_peak_rss_bytes" not in counts:
+        report["skipped"].append("test_process_peak_rss")
+    report["offline"] = counts
+    if (exit_code == 0 and counts["storage_and_exclusion"] == 1
+            and counts["queries"] == counts["search_correct"] == counts["mcp_correct"] == 4
+            and counts["missing_events"] == counts["excluded_hits"] == 0):
+        report["status"] = "pass"
+    else:
+        report["failure"] = "test_or_counts_failed"
+    return report
+
+
 def run(asr_input=None):
     report = {
         "fixture": "workday-v1",
@@ -66,35 +99,7 @@ def run(asr_input=None):
                     except ProcessLookupError:
                         pass
                 raise
-        report["test_exit"] = result.returncode
-        rows = [line[len(PREFIX):] for line in output.splitlines() if line.startswith(PREFIX)]
-        if len(rows) != 1:
-            report["failure"] = "missing_or_duplicate_fixture_report"
-            return report
-        counts = json.loads(rows[0])
-        required = {
-            "queries", "search_correct", "mcp_correct", "missing_events",
-            "storage_and_exclusion", "excluded_hits", "elapsed_us", "cpu_us",
-        }
-        if asr_input is not None:
-            required.add("included_asr_words")
-        if not (isinstance(counts, dict) and required <= counts.keys()
-                and counts.keys() <= required | {"test_process_peak_rss_bytes"}
-                and all(type(n) is int and n >= 0 for n in counts.values())):
-            report["failure"] = "invalid_counts"
-            return report
-        if asr_input is not None and counts["included_asr_words"] != len(WORDS):
-            report["failure"] = "invalid_counts"
-            return report
-        if "test_process_peak_rss_bytes" not in counts:
-            report["skipped"].append("test_process_peak_rss")
-        report["offline"] = counts
-        if (result.returncode == 0 and counts["storage_and_exclusion"] == 1
-                and counts["queries"] == counts["search_correct"] == counts["mcp_correct"] == 4
-                and counts["missing_events"] == counts["excluded_hits"] == 0):
-            report["status"] = "pass"
-        else:
-            report["failure"] = "test_or_counts_failed"
+        return evaluate(report, output, result.returncode, asr_input is not None)
     except subprocess.TimeoutExpired:
         report["failure"] = "timeout"
     except (ValueError, OSError, subprocess.CalledProcessError):
