@@ -14,6 +14,10 @@ struct PinsCommand: ParsableCommand {
     @Option(help: "Show at most this many pins.")
     var limit = 50
 
+    func validate() throws {
+        guard limit > 0 else { throw ValidationError("--limit must be at least 1.") }
+    }
+
     func run() throws {
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
             print("No pins yet.")
