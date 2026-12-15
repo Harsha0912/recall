@@ -90,8 +90,10 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         }
     }
 
+    static let recallBundleID = "io.github.harsha0912.recall"
+
     package static func isRecall(bundleID: String) -> Bool {
-        bundleID.caseInsensitiveCompare("io.github.harsha0912.recall") == .orderedSame
+        bundleID.caseInsensitiveCompare(recallBundleID) == .orderedSame
     }
 
     private func readWindow(
