@@ -2,6 +2,7 @@ import Foundation
 
 struct Router: Sendable {
     let queries: RecallQueries
+    let claude: RecallQueries
     let mcp: MCPServer
     let requestGuard: RequestGuard
     let searchPage: SearchPageRoutes
@@ -24,6 +25,7 @@ struct Router: Sendable {
                 return HTTPResponse(status: 204)
             }
             let parameters = QueryParameters(request.query, now: now())
+            let queries = authorized == nil ? self.queries : claude
             if let page = try searchPage.respond(to: request, authorizedToken: authorized) {
                 return page
             }

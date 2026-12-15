@@ -31,6 +31,8 @@ extension RedactionRule {
         passwordSentence,
         passwordFlag,
         passwordElement,
+        pinSentence,
+        cardNumberSentence,
         cardNumber,
     ]
 

@@ -69,6 +69,11 @@ private func redactedAfter(
     #expect(!text.contains("481592"))
 }
 
+@Test(arguments: ["my PIN is.", "security code:"])
+func aNumericCodeAfterAPauseUsesTheSharedPINRule(cue: String) {
+    #expect(redactedAfter(cue, "4815") == RedactionRule.pinSentence.mask)
+}
+
 @Test func ordinarySpeechInTheNextSegmentIsKept() {
     let text = "the weather was nice"
 

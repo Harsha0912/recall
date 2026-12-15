@@ -30,6 +30,8 @@ extension AppDelegate {
             openSearchPage()
         case .copyContext:
             copyContext()
+        case .pinFrontWindow:
+            pinFrontWindow()
         case .toggleLocalServer:
             toggleLocalServer()
         case .toggleGoogleDrive:
@@ -76,6 +78,7 @@ extension AppDelegate {
             ("Call mode", settings.callModeCombo, .control(.toggleCallMode)),
             ("Search", settings.searchCombo, .openSearchPage),
             ("Context", settings.contextCombo, .copyContext),
+            ("Pin", settings.pinCombo, .pinFrontWindow),
         ]
         for (name, combo, action) in wanted {
             guard let combo else {

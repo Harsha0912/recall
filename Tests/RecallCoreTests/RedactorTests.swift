@@ -37,6 +37,15 @@ func masksLuhnValidCardNumbers(input: String, expected: String) {
 }
 
 @Test(arguments: [
+    ("password is 4111 1111 1111 1111", "password is [REDACTED:password]"),
+    ("app --password 4111 1111 1111 1111 -v", "app --password [REDACTED:password] -v"),
+    ("my password is 4815 1623 2342", "my password is [REDACTED:password]"),
+])
+func masksEveryGroupOfANumberAfterAPasswordCue(input: String, expected: String) {
+    #expect(redactor.redact(input) == expected)
+}
+
+@Test(arguments: [
     FakeSecrets.gitHub, FakeSecrets.gitHubFineGrained, FakeSecrets.openAI,
     FakeSecrets.anthropic, FakeSecrets.aws, FakeSecrets.google, FakeSecrets.slack,
     FakeSecrets.huggingFace, FakeSecrets.stripe, FakeSecrets.sendGrid, FakeSecrets.npm,
@@ -179,4 +188,12 @@ func leavesOrdinaryTextAlone(text: String) {
     let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
     let secrets = Redactor().secrets(in: "api_key:\n\(value)\nhello")
     #expect(secrets == [Redactor.Secret(text: value, mask: "[REDACTED:api-key]")])
+}
+
+@Test func skipsRuleWhenRequiredTextIsMissing() {
+    let rule = RedactionRule(name: "Test", label: "test", regex: "abc", requiredText: "zzz")
+    let redactor = Redactor(rules: [rule])
+
+    #expect(redactor.redact("abc") == "abc")
+    #expect(redactor.redact("abc zzz") == "[REDACTED:test] zzz")
 }

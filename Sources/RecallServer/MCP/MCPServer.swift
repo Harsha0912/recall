@@ -161,6 +161,8 @@ public struct MCPServer: Sendable {
         the user had open about the project you are working in, pass your working directory \
         as cwd to get_recent_activity or search. \
         Then start with a narrow search or a short time range and widen only if needed. \
+        For possible follow-ups, you can use get_open_threads. Check the evidence and \
+        decide whether anything still needs attention. \
         Times in answers are ISO 8601 in UTC; the user's time \
         zone is \(timeZone.identifier). A date like 2026-11-28, today or yesterday starts \
         at midnight in \(timeZone.identifier). For since and until, use ISO 8601, \
@@ -178,7 +180,15 @@ public struct MCPServer: Sendable {
         -> JSONRPCReply
     {
         guard let name = params["name"]?.stringValue, MCPTools.names.contains(name) else {
-            return .failure(id: id, code: -32_602, message: "Unknown tool.")
+            let asked = params["name"]?.stringValue.map {
+                " " + MCPTools.quoted(String($0.prefix(100)))
+            }
+            let tools = MCPTools.names.joined(separator: ", ")
+            return .failure(
+                id: id,
+                code: -32_602,
+                message: "Unknown tool\(asked ?? ""). Tools: \(tools)."
+            )
         }
         let arguments = params["arguments"]?.objectValue ?? [:]
         return .success(id: id, result: await run(name, arguments: arguments, tools: tools))
@@ -226,12 +236,19 @@ public struct MCPServer: Sendable {
     private func getPrompt(id: JSONValue, params: [String: JSONValue], tools: MCPTools)
         -> JSONRPCReply
     {
-        guard params["name"]?.stringValue == "standup" else {
-            return .failure(id: id, code: -32_602, message: "Unknown prompt.")
-        }
         let arguments = params["arguments"]?.objectValue ?? [:]
+        let now = Date()
         do {
-            return .success(id: id, result: try tools.standup(arguments: arguments, now: Date()))
+            switch params["name"]?.stringValue {
+            case "standup":
+                return .success(id: id, result: try tools.standup(arguments: arguments, now: now))
+            case "week":
+                return .success(id: id, result: try tools.week(arguments: arguments, now: now))
+            case "now":
+                return .success(id: id, result: try tools.now(arguments: arguments, now: now))
+            default:
+                return .failure(id: id, code: -32_602, message: "Unknown prompt.")
+            }
         } catch let error as APIError {
             return .failure(id: id, code: -32_602, message: error.message)
         } catch {

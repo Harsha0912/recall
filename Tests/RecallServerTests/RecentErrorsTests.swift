@@ -131,3 +131,27 @@ private func search(
     let missing = [moment(3, "Notes", "x"), page(0, "404 Not Found", "https://a.example/x")]
     #expect(!RecallQueries.errorNote(missing, limit: 5, timeZone: utc).contains("then read"))
 }
+
+@Test func recentErrorsScanAWindowAgainOnlyWhenItsTextChanges() {
+    let chat = String(repeating: "a long chat line\n", count: 1_000) + "TypeError: x is undefined"
+    let edited = chat + "\nReferenceError: y is not defined"
+    let moments =
+        [moment(55, "Slack", edited, title: "Chat")]
+        + (1...50).reversed().map { moment(Double($0), "Slack", chat, title: "Chat") }
+        + [moment(0, "Terminal", "npm ERR! code ENOENT")]
+    var scans = 0
+
+    let note = RecallQueries.errorNote(moments, limit: 5, timeZone: utc) { text, title in
+        scans += 1
+        return ErrorLineDetector.errors(in: text, title: title)
+    }
+
+    #expect(scans == 3)
+    #expect(
+        note.split(separator: "\n").dropFirst().map(String.init) == [
+            "10:55 Slack: TypeError: x is undefined",
+            "10:55 Slack: ReferenceError: y is not defined",
+            "10:00 Terminal: npm ERR! code ENOENT",
+        ]
+    )
+}

@@ -27,13 +27,14 @@ struct MCPTools: Sendable {
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
-        "get_recent_activity", "get_current_context", "get_recent_errors",
+        "get_recent_activity", "get_current_context", "get_recent_errors", "get_open_threads",
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
         guard let queries else { return Self.errorResult(Self.nothingRecorded(in: dataFolder)) }
         var arguments = arguments
         let format = name == "search" ? arguments.removeValue(forKey: "format") : nil
+        let group = name == "search" ? arguments.removeValue(forKey: "group") : nil
         do {
             let phrase = name == "search" ? arguments.removeValue(forKey: "phrase") : nil
             let parameters = QueryParameters(try Self.strings(from: arguments))
@@ -45,12 +46,16 @@ struct MCPTools: Sendable {
                 case .some(.bool(let flag)): contiguous = flag
                 default: throw APIError.badRequest("phrase must be a boolean.")
                 }
+                let byDay = try Self.groupsByDay(group, format: format)
                 let reply = try await queries.search(
                     parameters,
                     answerLines: true,
                     phrase: contiguous
                 )
                 let preview = arguments["limit"] == nil
+                if byDay {
+                    return Self.content(MCPSearchLines.text(reply, preview: preview, byDay: true))
+                }
                 switch format {
                 case nil, .some(.string("json")):
                     return try Self.result(reply, previewSearch: preview)
@@ -64,15 +69,29 @@ struct MCPTools: Sendable {
             case "get_recent_activity":
                 return try Self.textResult(queries.recentActivityNote(parameters))
             case "get_current_context":
-                return try Self.textResult(queries.currentContext(parameters))
+                return try Self.content(queries.currentContext(parameters))
             case "get_recent_errors":
                 return try Self.textResult(queries.recentErrors(parameters))
+            case "get_open_threads":
+                return try Self.textResult(queries.openThreads(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
             return Self.errorResult(error.message)
         } catch {
             return Self.errorResult("\(error)")
+        }
+    }
+
+    private static func groupsByDay(_ group: JSONValue?, format: JSONValue?) throws -> Bool {
+        switch group {
+        case nil: return false
+        case .some(.string("day")):
+            guard format == nil || format == .string("lines") else {
+                throw APIError.badRequest("group=day answers in lines. Omit format or use lines.")
+            }
+            return true
+        default: throw APIError.badRequest("group must be day.")
         }
     }
 
@@ -171,6 +190,10 @@ struct MCPTools: Sendable {
                 "cwd": text(
                     "Working directory filters title or URL by Git repo folder or remote name. No speech."
                 ),
+                "group": choice(
+                    "day lists the same lines under local day headings, best day first.",
+                    ["day"]
+                ),
             ],
             required: ["q"]
         ),
@@ -185,19 +208,21 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_transcript",
-            "Speech with speaker labels, oldest first, ~6 KB/page. If hasMore use "
-                + "since=nextSince. Try since=15m for recent speech.",
+            "Speech with speaker labels, oldest first. Each page stops near 6 KB even "
+                + "if limit allows more. If hasMore use since=nextSince. Try since=15m "
+                + "for recent speech.",
             properties: [
                 "since": text("2h (default 1h before until)."),
                 "until": text("30m (default now)."),
                 "speaker": text("Speaker label filter"),
-                "limit": count("500 segments default, max 2000."),
+                "limit": count(
+                    "Most segments a page, 500 default, max 2000. Most pages stop at 6 KB first."
+                ),
             ]
         ),
         tool(
             "get_digest",
-            "Saved daily digest if available, else apps, windows and searches without "
-                + "screen text.",
+            "Recap of a day's apps, windows and searches without screen text.",
             properties: ["date": text("2026-11-28, today or yesterday.")],
             required: ["date"]
         ),
@@ -228,9 +253,11 @@ struct MCPTools: Sendable {
             "get_current_context",
             "Call first unless a timestamped Recall session-start note is in context "
                 + "for the first user message. Call again for later questions. Plain text "
-                + "up to 1.3 KB. Last 3 work sessions in 4 hours (or last active day), top "
-                + "3 search topics over 3 days, then apps, windows, pages and web searches "
-                + "in the last 30 minutes, newest first. No screen text.",
+                + "up to 1.3 KB. Up to 3 pins from 7 days, last 3 work sessions in 4 hours "
+                + "(or last active day), top 3 search topics over 3 days, then windows and "
+                + "pages in the last 30 minutes (newest, then longest on screen) and web "
+                + "searches, newest first. "
+                + "No screen text.",
             properties: [:]
         ),
         tool(
@@ -242,6 +269,15 @@ struct MCPTools: Sendable {
                 "since": text("Default 2h before until."),
                 "until": text("30m (default now)."),
                 "limit": count("5 lines default, max 20."),
+            ]
+        ),
+        tool(
+            "get_open_threads",
+            "Up to 5 possible follow-ups from speech and screen errors, newest first. "
+                + "Verify each candidate in context before recommending action.",
+            properties: [
+                "since": text("Default 1h before until, max 4h, like 2h."),
+                "until": text("30m (default now)."),
             ]
         ),
     ]

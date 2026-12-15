@@ -10,11 +10,13 @@ extension MomentStore {
         withText: Bool = true
     ) throws -> [Moment] {
         try database.locked {
+            let shown = try shownSQL("m.")
             let order = newestFirst ? "timestamp DESC" : "timestamp"
             let statement = try database.prepare(
                 """
                 SELECT \(withText ? Self.columns : Self.columnsWithoutText)
-                FROM moments AS m WHERE \(Self.overlapsSQL) ORDER BY m.\(order) LIMIT ?3
+                FROM moments AS m WHERE \(Self.overlapsSQL) AND \(shown)
+                ORDER BY m.\(order) LIMIT ?3
                 """
             )
             try TimeRange.bind(start, end, to: statement)
@@ -34,11 +36,13 @@ extension MomentStore {
         limit: Int
     ) throws -> [Moment] {
         try database.locked {
+            let shown = try shownSQL("m.")
             let statement = try database.prepare(
                 """
                 SELECT \(Self.columns) FROM moments AS m
                 WHERE m.timestamp >= ?1 AND m.timestamp < ?2
                   AND (?3 IS NULL OR m.app_name = ?3 COLLATE NOCASE OR m.bundle_id = ?3)
+                  AND \(shown)
                 ORDER BY m.timestamp DESC LIMIT ?4
                 """
             )
@@ -56,11 +60,13 @@ extension MomentStore {
 
     public func newestMoments(since start: Date, limit: Int) throws -> [Moment] {
         try database.locked {
+            let shown = try shownSQL("")
             let statement = try database.prepare(
                 """
                 SELECT id, timestamp, app_name, bundle_id, window_title,
                        url, text, source, updated_at
-                FROM moments WHERE timestamp >= ?1 ORDER BY timestamp DESC LIMIT ?2
+                FROM moments WHERE timestamp >= ?1 AND \(shown)
+                ORDER BY timestamp DESC LIMIT ?2
                 """
             )
             try statement.bind(start, at: 1)

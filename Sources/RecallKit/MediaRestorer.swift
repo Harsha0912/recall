@@ -24,7 +24,8 @@ extension DriveFile {
         let copies = listed.filter { $0.name == file }
         guard let copy = copies.first else { throw RestoreError.notOnDrive(file) }
         guard copies.count == 1 else { throw RestoreError.severalOnDrive(file) }
-        guard !copy.id.isEmpty, (copy.size ?? 0) > 0, !(copy.md5Checksum ?? "").isEmpty else {
+        let id = copy.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, (copy.size ?? 0) > 0, !(copy.md5Checksum ?? "").isEmpty else {
             throw RestoreError.incompleteOnDrive(file)
         }
         return copy
