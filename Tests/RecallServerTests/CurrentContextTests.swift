@@ -419,6 +419,113 @@ private func header(_ minutes: Int) -> String {
     #expect(busy.contains("older entries left out"))
 }
 
+private func zoomCall(from start: Date, to end: Date) -> [Moment] {
+    [
+        Moment(
+            timestamp: start,
+            appName: "zoom.us",
+            bundleID: "us.zoom.xos",
+            windowTitle: "Zoom Meeting",
+            text: "",
+            source: .accessibility,
+            updatedAt: end
+        )
+    ]
+}
+
+private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
+    let speakers: [String?] = ["Ana", "Ben", "", nil, "Ana", " "]
+    return speakers.enumerated().map { index, speaker in
+        TranscriptRecord(
+            stream: .system,
+            startedAt: at(hour, minute + index * 5),
+            endedAt: at(hour, minute + index * 5 + 4),
+            speaker: speaker,
+            text: "secret plans"
+        )
+    }
+}
+
+@Test func currentContextNamesACallThatEndedHalfAnHourAgo() throws {
+    let line = try #require(
+        RecallQueries.lastCallLine(
+            moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+            transcripts: callSpeech(from: 9, 0),
+            now: at(10, 0),
+            clock: DayRecap.clockFormatter(utc)
+        )
+    )
+
+    #expect(line == "Last call: Zoom, 09:00 to 09:30, 30 min, 2 speakers")
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [],
+        searches: [],
+        lastCall: line,
+        timeZone: utc
+    )
+    #expect(note.hasPrefix(line + "\n"))
+    #expect(!note.contains("secret plans"))
+}
+
+@Test func currentContextLeavesOutACallThatEndedThreeHoursAgo() {
+    let line = RecallQueries.lastCallLine(
+        moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+        transcripts: callSpeech(from: 9, 0),
+        now: at(12, 30),
+        clock: DayRecap.clockFormatter(utc)
+    )
+
+    #expect(line == nil)
+}
+
+@Test func currentContextHasNoCallLineWithoutACall() {
+    let moments = [
+        Moment(
+            timestamp: at(9, 0),
+            appName: "Xcode",
+            bundleID: "com.apple.dt.Xcode",
+            windowTitle: "Main.swift",
+            text: "",
+            source: .accessibility,
+            updatedAt: at(9, 30)
+        )
+    ]
+    let line = RecallQueries.lastCallLine(
+        moments: moments,
+        transcripts: callSpeech(from: 9, 0),
+        now: at(10, 0),
+        clock: DayRecap.clockFormatter(utc)
+    )
+
+    #expect(line == nil)
+}
+
+@Test func currentContextStaysUnderTheLimitWithTheCallLine() {
+    let line = "Last call: Google Meet, 08:00 to 09:40, 100 min, 12 speakers"
+    let visits = (0..<100).map { index in
+        WindowVisit(
+            app: "Safari",
+            windowTitle: "\(String(repeating: "日", count: 30)) \(index)",
+            url: nil,
+            firstSeen: at(8, 0),
+            lastSeen: at(8, index)
+        )
+    }
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        searches: [],
+        lastCall: line,
+        timeZone: utc
+    )
+
+    #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(note.hasPrefix(line + "\n"))
+    #expect(note.contains("older entries left out"))
+}
+
 @Test func researchingLabelsStayUnderTheirByteLimit() {
     let label = RecallQueries.shortLabel(String(repeating: "😀", count: 80))
 

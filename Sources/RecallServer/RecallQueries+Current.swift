@@ -14,6 +14,8 @@ extension RecallQueries {
     static let readingLabelBytes = 60
     static let readingPageBytes = 40
     static let readingKeptRecentLines = 5
+    static let lastCallHours = 2
+    static let callLeadInHours = 3
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly([])
@@ -92,6 +94,15 @@ extension RecallQueries {
         if sessions.isEmpty {
             (sessions, lastActiveDay) = try lastActiveDaySessions(before: sessionStart)
         }
+        let callStart = until.addingTimeInterval(
+            TimeInterval(-3_600 * (Self.lastCallHours + Self.callLeadInHours))
+        )
+        let lastCall = Self.lastCallLine(
+            moments: readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= callStart },
+            transcripts: try database.transcripts.segments(from: callStart, to: until),
+            now: until,
+            clock: DayRecap.clockFormatter(.current)
+        )
         return Self.currentContext(
             minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
@@ -109,6 +120,7 @@ extension RecallQueries {
                 limit: Self.readingLimit
             ),
             handles: Handles.find(in: recent),
+            lastCall: lastCall,
             timeZone: .current
         )
     }
@@ -130,6 +142,37 @@ extension RecallQueries {
         return (SessionSplitter.split(moments), day)
     }
 
+    static func lastCallLine(
+        moments: [Moment],
+        transcripts: [TranscriptRecord],
+        now: Date,
+        clock: DateFormatter
+    ) -> String? {
+        let recent = now.addingTimeInterval(TimeInterval(-3_600 * lastCallHours))
+        let spans = CallSpanDetector.spans(moments: moments, transcripts: transcripts)
+        guard let span = spans.filter({ $0.end >= recent }).max(by: { $0.end < $1.end }) else {
+            return nil
+        }
+        let names: [CallPlatform: String] = [
+            .zoom: "Zoom",
+            .teams: "Teams",
+            .faceTime: "FaceTime",
+            .meet: "Google Meet",
+        ]
+        let inside = transcripts.filter { line in
+            line.startedAt >= span.start && line.startedAt <= span.end
+        }
+        let speakers = Set(
+            inside.compactMap { $0.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        let minutes = Int((span.duration / 60).rounded())
+        let people = speakers.count == 1 ? "1 speaker" : "\(speakers.count) speakers"
+        let name = names[span.platform] ?? span.platform.rawValue
+        return "Last call: \(name), \(clock.string(from: span.start)) to "
+            + "\(clock.string(from: span.end)), \(minutes) min, \(people)"
+    }
+
     static func currentContext(
         minutes: Int,
         visits: [WindowVisit],
@@ -139,6 +182,7 @@ extension RecallQueries {
         lastActiveDay: Date? = nil,
         reading: [ReadingCluster] = [],
         handles: [Handle] = [],
+        lastCall: String? = nil,
         timeZone: TimeZone
     ) -> String {
         let clock = DayRecap.clockFormatter(timeZone)
@@ -170,7 +214,7 @@ extension RecallQueries {
             readingLines(reading, timeZone: timeZone, evidence: evidence)
         }
         func full(evidence: Int, shown: [String]) -> String {
-            let top = sessionNote + readingByEvidence[evidence]
+            let top = sessionNote + [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
                     .joined(separator: "\n")
