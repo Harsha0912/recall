@@ -38,9 +38,23 @@ PROFILE = ('(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
            f'(deny file-read-data (literal {json.dumps(str(KEY), ensure_ascii=False)}))')
 
 
+def child_profile():
+    cache = Path.home() / "Library" / "Caches"
+    writable = [ROOT / ".build", Path("/tmp"), cache / "org.swift.swiftpm", cache / "clang",
+                cache / "org.llvm.clang"]
+    if sys.platform == "darwin":
+        for key in ("DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR"):
+            value = subprocess.check_output(["/usr/bin/getconf", key], text=True).strip()
+            if not Path(value).is_absolute() or Path(value).resolve() == Path("/"):
+                raise ValueError
+            writable.append(Path(value))
+    paths = "".join(f'(subpath {json.dumps(str(p.resolve()), ensure_ascii=False)})' for p in writable)
+    return PROFILE + f'(deny file-write*)(allow file-write* (literal "/dev/null"){paths})'
+
+
 def invoke(command, env, timeout, data=b""):
     with tempfile.TemporaryFile() as log, subprocess.Popen(
-        ["/usr/bin/sandbox-exec", "-p", PROFILE, *command], cwd=ROOT, env=env,
+        ["/usr/bin/sandbox-exec", "-p", child_profile(), *command], cwd=ROOT, env=env,
         stdin=subprocess.PIPE, stdout=log, start_new_session=True,
         stderr=subprocess.DEVNULL if data else subprocess.STDOUT,
     ) as child:
@@ -69,12 +83,14 @@ def controls(name, env):
 
 def swift(split, tests, env):
     command = ["taskpolicy", "-b", "nice", "-n", "10", "swift", "test",
-               "--disable-automatic-resolution", "--skip-update", "-j", "6", "--no-parallel",
+               "--disable-sandbox", "--disable-automatic-resolution", "--skip-update",
+               "-j", "6", "--no-parallel",
                "--filter", "|".join(tests)]
     code, raw = invoke(command, dict(env, RECALL_SEARCH_DAY=split), 1800)
     output = raw.decode("utf-8", errors="replace")
-    passed = re.findall(r"Test (\w+)\(.*?\) passed after ", output)
-    if code or sorted(passed) != sorted(tests) or "SEARCH_MODEL " in output:
+    passed = re.findall(r"Test (\w+)\([^)\n]*\)(?: with (\d+) test cases?)? passed after ", output)
+    expected = [(name, "2" if name == "timedHideReloadsAllExistingReaders" else "") for name in tests]
+    if code or sorted(passed) != sorted(expected) or "SEARCH_MODEL " in output:
         raise ValueError
     return output
 
@@ -222,7 +238,7 @@ def run(full):
         if full and before["dirty"]:
             raise ValueError
         env = {k: v for k, v in os.environ.items() if not k.startswith("RECALL_")}
-        env.update(TZ="UTC", NO_COLOR="1")
+        env.update(TZ="UTC", NO_COLOR="1", GIT_ALLOW_PROTOCOL="file")
         if full:
             env.update({"RECALL_" + key: "1" for key in FLAGS})
         stage = "grader_controls"

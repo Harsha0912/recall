@@ -91,6 +91,8 @@ class OfflineTests(unittest.TestCase):
         replay = test_verify_audio_replay.PairedReplayTests()
         replay.setUp()
         base = output() + "".join(f"Test {name}() passed after 0.2s.\n" for name in runner.EXTRA)
+        base = base.replace("timedHideReloadsAllExistingReaders()",
+                            "timedHideReloadsAllExistingReaders(removedEarly:) with 2 test cases")
         base += "".join("REPLAY " + json.dumps(r) + "\n" for r in replay.rows.values())
         for prefix, counts in runner.SAMPLES.items():
             for size, count in counts.items():
@@ -135,6 +137,9 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(trial(second=held.replace('["a"]', '["b"]'))["failure"], "score_failed")
         self.assertEqual(trial(first=base.replace("REPLAY ", "", 1))["failure"], "pcm_replay")
         self.assertEqual(trial(tokens=[])["failure"], "token_scores_or_cache")
+        for partial in ("", " with 1 test case", " with 3 test cases"):
+            self.assertEqual(trial(first=base.replace(" with 2 test cases", partial))["failure"],
+                             "base_swift")
 
         for change in (dict(calls=0, within_budget=0), dict(group="stress"), dict(rounds=4),
                        dict(cases=0, success=0), dict(hits=0), dict(mode="json"), dict(calls=25.0),
@@ -167,22 +172,30 @@ from pathlib import Path
 folder = Path("bench/search-day")
 for name in ("requests", "held", "day"):
     (folder / (name + ".json")).open("rb").close()
-try:
-    (folder / "truth.json").open("rb").close()
-except PermissionError:
-    raise SystemExit(0)
-raise SystemExit(1)
+for name, mode in (("truth", "rb"), ("requests", "r+b")):
+    try:
+        (folder / (name + ".json")).open(mode).close()
+    except PermissionError:
+        continue
+    raise SystemExit(1)
 """
         status, _ = runner.invoke([sys.executable, "-IB", "-c", code], {}, 15)
         self.assertEqual(status, 0)
 
     def test_timeout_stops_group_without_emitting_child_text(self):
-        with patch.object(subprocess, "Popen") as launch, patch.object(os, "killpg") as kill:
+        with (
+            patch.object(runner, "child_profile", return_value="test-profile"),
+            patch.object(subprocess, "Popen") as launch,
+            patch.object(os, "killpg") as kill,
+        ):
             child = launch.return_value.__enter__.return_value
             child.pid = 123
             child.communicate.side_effect = subprocess.TimeoutExpired("child-output", 1800)
             result = runner.run(False)
             self.assertEqual(result["failure"], "base_swift_timeout")
+            command = launch.call_args.args[0]
+            self.assertEqual(command[:3], ["/usr/bin/sandbox-exec", "-p", "test-profile"])
+            self.assertIn("--disable-sandbox", command[3:])
             self.assertTrue(launch.call_args.kwargs["start_new_session"])
             kill.assert_called_once_with(123, signal.SIGKILL)
             self.assertNotIn("child-output", json.dumps(result))
