@@ -331,3 +331,16 @@ func carriedKeyStartDoesNotHideTheRestOfTheKey(joiner: String) throws {
 
     #expect(provider.forgetCount == 1)
 }
+
+@Test func carriedPasswordStaysMaskedWhenItContainsAnotherSecret() throws {
+    let value = "alpha." + "41111111" + "11111111"
+    let (pipeline, _) = try makePipeline([
+        makeSnapshot("password is \(value)", at: 1_800_000_000),
+        makeSnapshot("Next\n\(value)\nDone", at: 1_800_000_005),
+    ])
+    try pipeline.captureOnce()
+    let next = try #require(savedText(try pipeline.captureOnce()))
+    #expect(!next.contains("alpha."))
+    #expect(!next.contains("41111111"))
+    #expect(next.contains("Done"))
+}
