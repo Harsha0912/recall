@@ -24,7 +24,7 @@ private func moment(_ time: Date, _ app: String, _ text: String, bundleID: Strin
     )
 }
 
-private let pinHeader = "Pinned in the last 7 days, newest first, times in \(utc.identifier):"
+private let pinHeader = "Pinned in the last 7 days, newest first:"
 
 @Test func lastErrorLineNamesTheNewestErrorOnScreen() {
     let newestFirst = [
@@ -86,7 +86,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first, times in \(utc
             pinHeader,
             "10:05 Safari: Docs (example.com)",
             "Last error: 10:15 Terminal: TypeError: x is undefined",
-            "Work sessions in the last 4 hours, newest first, times in \(utc.identifier):",
+            "Work sessions in the last 4 hours, newest first:",
         ]
     )
 }

@@ -437,7 +437,9 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(resources?.map { $0["uri"] as? String } == ["recall://context/current"])
     let contents = (read["result"] as? [String: Any])?["contents"] as? [[String: Any]]
     #expect(contents?.first?["uri"] as? String == "recall://context/current")
-    #expect(contents?.first?["text"] as? String == toolText(tool))
+    let resource = contents?.first?["text"] as? String ?? ""
+    let body = { (text: String) in text.split(separator: "\n").dropFirst() }
+    #expect(body(resource) == body(toolText(tool)))
     #expect(toolText(tool).contains("Last 30 minutes"))
     #expect((missing["error"] as? [String: Any])?["code"] as? Int == -32_002)
 }
