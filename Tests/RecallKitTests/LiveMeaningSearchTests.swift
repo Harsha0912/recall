@@ -86,6 +86,29 @@ func liveQueriesKeywordMissesAndMeaningFinds(tier: HardwareTier) async throws {
 }
 
 @Test(.enabled(if: liveModels), arguments: [HardwareTier.light, .heavy])
+func liveWeakMatchNoteSplitsLabelledQuestionsFromNonsense(tier: HardwareTier) async throws {
+    let engine = try #require(EmbeddingEngines.engine(for: tier, folder: .standard()))
+    let fixture = try labelledFixture()
+    try await EmbeddingIndexer(database: fixture.database, engine: engine, battery: .never)
+        .indexAll(now: { MeaningFixture.start.addingTimeInterval(86_400 * 60) })
+    let service = SearchService(database: fixture.database, engine: engine)
+
+    var flagged: [String] = []
+    for question in MeaningSearchSamples.questions {
+        let request = SearchRequest(query: question.query, mode: .meaning, kind: .screen, limit: 5)
+        if try await service.search(request).note != nil {
+            flagged.append(question.query)
+        }
+    }
+    for query in ["zxqvbn flurbleglorp", "qwpz vrrkl mmnt", "blorptastic znarf"] {
+        let request = SearchRequest(query: query, mode: .meaning, kind: .screen, limit: 5)
+        let note = try await service.search(request).note
+        #expect(note != nil, "\(engine.modelID): \(query)")
+    }
+    #expect(flagged.isEmpty, "\(engine.modelID) called these weak: \(flagged)")
+}
+
+@Test(.enabled(if: liveModels), arguments: [HardwareTier.light, .heavy])
 func liveEmbeddingSpeed(tier: HardwareTier) async throws {
     let engine = try #require(EmbeddingEngines.engine(for: tier, folder: .standard()))
     try await engine.prepare()
