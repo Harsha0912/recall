@@ -120,7 +120,7 @@ private func lines(_ note: String) -> [String] {
     }
     let label = String(repeating: "😀", count: 15)
     let project = RecallQueries.ProjectNote(
-        last: "\(lastTime) (atlas): Mon Dec 14, 09:00 to 10:30: \(label)",
+        last: "\(lastTime) (\(label)): Mon Dec 14, 09:00 to 10:30",
         windows: (0..<3).map { "Xcode: \(label) \($0) (12 min)" }
     )
 

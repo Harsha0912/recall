@@ -212,18 +212,14 @@ extension RecallQueries {
         }
         let session = SessionSplitter.split(sameDay).last { $0.momentIDs.contains(newest.id) }
         let clock = DayRecap.clockFormatter(timeZone)
-        func field(_ text: String) -> String {
-            shortLabel(MCPTools.outgoing(text), bytes: pinFieldBytes)
-        }
+        let name = shortLabel(MCPTools.outgoing(project.name), bytes: pinFieldBytes)
         var last =
-            "Last time in this project (\(field(project.name))): "
-            + dayFormatter(timeZone).string(from: newest.timestamp)
+            "Last time in this project (\(name)): "
+            + dayFormatter(timeZone).string(from: newest.timestamp) + ", "
         if let session {
-            last +=
-                ", \(clock.string(from: session.start)) to \(clock.string(from: session.end)): "
-                + field(session.name)
+            last += "\(clock.string(from: session.start)) to \(clock.string(from: session.end))"
         } else {
-            last += " " + clock.string(from: newest.timestamp)
+            last += clock.string(from: newest.timestamp)
         }
         let dwell = DwellEstimator.seconds(for: moments, away: away)
         var totals: [DayRecap.WindowKey: TimeInterval] = [:]

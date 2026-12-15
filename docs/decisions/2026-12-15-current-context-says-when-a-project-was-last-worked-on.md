@@ -5,7 +5,7 @@ Rank 34 in the feature ideas: opening Claude Code in repo A should brief Claude 
 ## What we chose
 
 - `cwd` is read with `parameters.projectNames("cwd")`, the same rule as the `cwd` filter on `search` and `get_recent_activity`: the repository folder name and the `origin` remote name. A moment belongs to the project by `WeekReview.key`, the rule the `week` prompt uses: its window title or URL contains one of the names, ignoring case.
-- With `cwd`, the note gets a "Last time in this project" section after the work session lines. Its first line gives the day of the newest moment that names the project and the start, end and name of the `SessionSplitter` session that holds it (the sessions of that day only, so a week of moments is never split). Its second line lists the 3 windows that name the project and were on screen longest in the last 7 days, using `DwellEstimator.seconds` over all 7 days of moments with away stretches removed, so a window's time ends when the next window comes up, even if that window is about something else.
+- With `cwd`, the note gets a "Last time in this project" section after the work session lines. Its first line gives the day of the newest moment that names the project and the start and end of the `SessionSplitter` session that holds it, without the session's name, which the top windows already say better (the sessions of that day only, so a week of moments is never split). Its second line lists the 3 windows that name the project and were on screen longest in the last 7 days, using `DwellEstimator.seconds` over all 7 days of moments with away stretches removed, so a window's time ends when the next window comes up, even if that window is about something else.
 - When no moment in 7 days names the project, nothing is added: no empty heading and no "nothing found" line.
 - Without `cwd` the note is the same as before, and the hook, the `now` prompt, the context resource and `recall context` are unchanged.
 - Moments are read from the queries' own database, which the MCP server opens with the hide-from-Claude filter, so a hidden app or site never names a project window or the last session. Every name goes through `MCPTools.outgoing` and is cut to 60 bytes before the size is measured, and the whole note goes through `MCPTools.outgoing` again at the end.
@@ -13,7 +13,7 @@ Rank 34 in the feature ideas: opening Claude Code in repo A should brief Claude 
 
 ## How it fits in 1,300 bytes
 
-The section is at most two lines of about 200 and 260 bytes, since each name is cut to 60 bytes. When the note is too long, the order of trimming is:
+The section is at most two lines of about 140 and 260 bytes, since each name is cut to 60 bytes. When the note is too long, the order of trimming is:
 
 1. pages read after topics (as before),
 2. the 30-minute window and search lines, oldest first (as before),
