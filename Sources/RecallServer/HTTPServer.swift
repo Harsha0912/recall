@@ -1,16 +1,24 @@
 import CryptoKit
 import Foundation
+import RecallCore
 import RecallKit
 import RecallStorage
 
 public final class HTTPServer: Sendable {
     private let queries: RecallQueries
+    private let claude: RecallQueries
     private let token: ServerToken
     private let allowedOrigins: [String]
     private let listener = LockedListener()
 
-    public init(queries: RecallQueries, dataDirectory: URL, allowedOrigins: [String] = []) {
+    public init(
+        queries: RecallQueries,
+        dataDirectory: URL,
+        allowedOrigins: [String] = [],
+        claudeHidden: ShareFilter
+    ) {
         self.queries = queries
+        self.claude = queries.hiding(claudeHidden)
         self.token = ServerToken(dataDirectory: dataDirectory)
         self.allowedOrigins = allowedOrigins
     }
@@ -25,7 +33,8 @@ public final class HTTPServer: Sendable {
         )
         let router = Router(
             queries: queries,
-            mcp: MCPServer(queries: queries),
+            claude: claude,
+            mcp: MCPServer(queries: claude),
             requestGuard: RequestGuard(
                 port: { [weak listener] in listener?.port(for: attempt) },
                 allowedOrigins: allowedOrigins,

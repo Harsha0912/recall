@@ -65,6 +65,7 @@ public struct RetentionJob: Sendable {
                 report.textRecords =
                     try database.moments.delete(from: .distantPast, to: textCutoff)
                     + database.transcripts.delete(from: .distantPast, to: textCutoff)
+                try database.pins.delete(from: .distantPast, to: textCutoff)
             }
             return report
         }

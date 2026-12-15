@@ -4,9 +4,9 @@ RECAL-80. On PR 514, `theRunningIndexerSurvivesACrashingRowAndReportsTheFailedCo
 
 ## What we chose
 
-`EmbeddingIndexer` already takes the `sleep` it calls when it has nothing to do, when the battery is low, after an error and while the model fails to load. `IndexerRests` in the tests passes a `sleep` that counts each call before it sleeps. `rests.until { condition }` checks the condition, and if it does not hold yet, waits for the next rest and checks again. A rest is the loop's own signal that it has finished a turn, so the wait is as long as the loop needs, however slowly it is scheduled.
+`EmbeddingIndexer` already takes the `sleep` it calls when it has nothing to do, when the battery is low, after an error and while the model fails to load. `IndexerRests` in the tests passes a `sleep` that signals each call before it sleeps. `rests.until { condition }` checks the condition, and if it does not hold yet, waits for the next rest and checks again. A rest is the loop's own signal that it has finished a turn, so a slow turn does not consume multiple attempts. The stream keeps one pending signal if the loop rests while the test checks the condition.
 
-The wait gives up after `IndexerRests.patience` (10) rests without the condition, and the test's own expectations then fail. `aBrokenWorkerMarksNothingAndBacksOffUntilAGoodRoundResetsIt` waits for its fourth rest by design. In every other test the condition holds by the second rest after the change it waits for:
+The wait gives up after `IndexerRests.patience` (10) rests without the condition, and records a test failure. `aBrokenWorkerMarksNothingAndBacksOffUntilAGoodRoundResetsIt` waits for its fourth rest by design. In every other test the condition holds by the second rest after the change it waits for:
 
 - A round that embedded or failed rows never rests. The loop updates the status line after that round and rests only after the next, empty round. So at the first rest the crashing row is already marked and counted.
 - A row added while the loop is running may miss the round that ends at the next rest. The round after that rest started after the row was added.
@@ -22,7 +22,7 @@ The indexer runs at background priority on purpose, so it never competes with ca
 
 ## What it costs
 
-If the loop hangs inside a round and never rests, the test hangs until CI's job timeout instead of failing after a minute. The old test would have failed then too, just sooner.
+Each wait also starts a 180-second timer. If the loop never rests, the timer closes the stream so the wait reports a failure. The test can then stop the indexer. A successful wait cancels the timer.
 
 ## Where to look
 

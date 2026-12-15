@@ -74,6 +74,11 @@ public struct Redactor: Sendable {
     }
 
     private func apply(_ rule: RedactionRule, to text: String) -> (String, [String]) {
+        if let required = rule.requiredText,
+            (text as NSString).range(of: required, options: .literal).location == NSNotFound
+        {
+            return (text, [])
+        }
         let original = text as NSString
         let bridged = original as String
         var secrets: [NSRange] = []

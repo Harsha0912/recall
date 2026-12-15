@@ -195,6 +195,59 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.compactMap { $0["text"] as? String } == ["at 100.1", "at 100.4", "at 100.9"])
     #expect(json?["hasMore"] as? Bool == true)
     #expect(json?["nextSince"] as? String == Date(timeIntervalSince1970: 200).ISO8601Format())
+    #expect(json?["note"] == nil)
+}
+
+@Test func transcriptOmitsBudgetNoteWhenTheLimitSplitsASecond() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for seconds in [100.0, 101.1, 101.2] {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: seconds),
+                endedAt: Date(timeIntervalSince1970: seconds + 0.1),
+                speaker: "me",
+                text: "short"
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 10).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 300).ISO8601Format()
+
+    let (_, json) = try await test.get("/v1/transcript?since=\(since)&until=\(until)&limit=2")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.count == 1)
+    #expect(json?["hasMore"] as? Bool == true)
+    #expect(json?["nextSince"] as? String == Date(timeIntervalSince1970: 101).ISO8601Format())
+    #expect(json?["note"] == nil)
+}
+
+@Test func transcriptSaysWhenTheByteBudgetEndsThePageBeforeTheLimit() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for index in 0..<20 {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: 10_000 + Double(index * 10)),
+                endedAt: Date(timeIntervalSince1970: 10_005 + Double(index * 10)),
+                speaker: "me",
+                text: String(repeating: "word ", count: 200)
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 10_000).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 20_000).ISO8601Format()
+
+    let (_, json) = try await test.get("/v1/transcript?since=\(since)&until=\(until)&limit=2000")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.count < 20)
+    #expect(json?["hasMore"] as? Bool == true)
+    #expect(json?["nextSince"] as? String != nil)
+    #expect(json?["note"] as? String == RecallQueries.transcriptPageNote)
 }
 
 @Test func transcriptFiltersBySpeaker() async throws {
@@ -237,13 +290,12 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(nextSince == Date(timeIntervalSince1970: 1_005).ISO8601Format())
     #expect(secondEntries.compactMap { $0["text"] as? String } == ["second"])
     #expect(second?["hasMore"] as? Bool == false)
+    #expect(second?["note"] == nil)
 }
 
-@Test func digestReadsTheFileAndOtherwiseBuildsARecap() async throws {
+@Test func digestIgnoresAPlaintextFileAndBuildsTheRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-
-    let missing = try await test.get("/v1/digest?date=2026-11-28")
     let digests = test.folder.appendingPathComponent("digests")
     try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
     try "# A quiet day".write(
@@ -251,13 +303,14 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
         atomically: true,
         encoding: .utf8
     )
-    let found = try await test.get("/v1/digest?date=2026-11-28")
 
-    #expect(missing.status == 200)
-    let empty = missing.json?["markdown"] as? String
-    #expect(empty?.hasSuffix("Nothing was recorded on this day.") == true)
-    #expect(found.status == 200)
-    #expect(found.json?["markdown"] as? String == "# A quiet day")
+    let (status, json) = try await test.get("/v1/digest?date=2026-11-28")
+
+    #expect(status == 200)
+    let markdown = try #require(json?["markdown"] as? String)
+    #expect(markdown.hasPrefix("# Recap for 2026-11-28"))
+    #expect(markdown.hasSuffix("Nothing was recorded on this day."))
+    #expect(!markdown.contains("A quiet day"))
 }
 
 @Test func theRecapListsTheDaysAppsAndWindows() async throws {

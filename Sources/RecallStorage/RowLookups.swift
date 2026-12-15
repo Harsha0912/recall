@@ -5,11 +5,12 @@ extension MomentStore {
     public func moments(rowIDs: [Int64]) throws -> [Int64: Moment] {
         guard !rowIDs.isEmpty else { return [:] }
         return try database.locked {
+            let shown = try shownSQL("m.")
             let placeholders = Array(repeating: "?", count: rowIDs.count).joined(separator: ", ")
             let statement = try database.prepare(
                 """
                 SELECT \(Self.columns), m.rowid
-                FROM moments AS m WHERE m.rowid IN (\(placeholders))
+                FROM moments AS m WHERE m.rowid IN (\(placeholders)) AND \(shown)
                 """
             )
             for (index, rowID) in rowIDs.enumerated() {

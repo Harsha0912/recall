@@ -1,11 +1,9 @@
-import Foundation
+import Testing
 
-final class IndexerRests: @unchecked Sendable {
+final class IndexerRests: Sendable {
     static let patience = 10
 
-    private let lock = NSLock()
-    private var count = 0
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private let rests = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
     func sleep(_ duration: Duration) async {
         record()
@@ -13,36 +11,25 @@ final class IndexerRests: @unchecked Sendable {
     }
 
     func record() {
-        let woken = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            count += 1
-            defer { waiting = [] }
-            return waiting
-        }
-        for continuation in woken {
-            continuation.resume()
-        }
+        rests.continuation.yield()
     }
 
     func until(_ condition: () async throws -> Bool) async rethrows {
+        let timeout = Task { [signal = rests.continuation] in
+            try await Task.sleep(for: .seconds(180))
+            signal.finish()
+        }
+        defer { timeout.cancel() }
+
+        var events = rests.stream.makeAsyncIterator()
+        if try await condition() { return }
         for _ in 0..<Self.patience {
-            let seen = lock.withLock { count }
-            if try await condition() {
+            guard await events.next() != nil else {
+                Issue.record("Indexer stopped reporting progress or the wait exceeded 180 seconds")
                 return
             }
-            await rest(after: seen)
+            if try await condition() { return }
         }
-    }
-
-    private func rest(after seen: Int) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let rested = lock.withLock { () -> Bool in
-                guard count == seen else { return true }
-                waiting.append(continuation)
-                return false
-            }
-            if rested {
-                continuation.resume()
-            }
-        }
+        Issue.record("Indexer did not reach the expected state after ten rests")
     }
 }
