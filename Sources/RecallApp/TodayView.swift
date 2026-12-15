@@ -175,7 +175,7 @@ private struct SessionRow: View {
         .padding(.vertical, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(session.name), from \(start) to \(end), \(session.apps.joined(separator: ", "))"
+            (["\(session.name), from \(start) to \(end)"] + session.apps).joined(separator: ", ")
         )
     }
 }

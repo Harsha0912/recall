@@ -142,7 +142,7 @@ recall quit                    # Quit Recall
 
 The menu has:
 
-- **Open Recall…** opens the Recall window. Its Today page shows how long Recall recorded today, your work sessions with their top apps, and the time spent in each app. While the window is open, Recall has a Dock icon. Opening Recall again from Finder or the Dock brings the window back.
+- **Open Recall…** opens the Recall window. Its Today page shows how long Recall recorded today, your work sessions with their top apps, and the time spent in each app. While the window is open, Recall has a Dock icon and its own menu, so Command-Q quits it and Command-W closes the window. Opening Recall again from Finder or the Dock brings the window back.
 - **Open search…** opens the native search panel. Press Control-Option-Command-F from any app to bring the same panel to the front. Search works with the local server off and leaves its setting alone.
 - Connect to Claude Code…, which shows the `claude mcp add` command for this Mac (see "Use Recall from Claude Code, Claude Desktop or Codex") and copies it for you to paste into Terminal.
 - Pause recording, or Resume recording when paused.
