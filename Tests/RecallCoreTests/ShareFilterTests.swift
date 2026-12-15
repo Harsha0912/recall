@@ -60,4 +60,3 @@ private let filter = ShareFilter(
     #expect(config.exclusions == base.exclusions)
     #expect(try UserSettings.decode(from: Data("{}".utf8)).applied(to: base).claudeHidden.isEmpty)
 }
-
