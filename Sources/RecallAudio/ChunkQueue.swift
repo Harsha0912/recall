@@ -1,4 +1,5 @@
 import Foundation
+import RecallStorage
 import os
 
 final class ChunkQueue: Sendable {
@@ -15,7 +16,7 @@ final class ChunkQueue: Sendable {
 
     private struct Waiting {
         var generation = 0
-        var segmentIDs: Set<Int64> = []
+        var segments: Set<AudioSegment.Identity> = []
         var handingOver = false
         var handOverWaiters: [CheckedContinuation<Void, Never>] = []
     }
@@ -54,7 +55,7 @@ final class ChunkQueue: Sendable {
             await handler.finishStretches()
         case .chunk(let chunk):
             let handsOver = waiting.withLock { state in
-                if let id = chunk.audioSegmentID { state.segmentIDs.remove(id) }
+                if let identity = chunk.audioSegment?.identity { state.segments.remove(identity) }
                 state.handingOver = entry.generation == state.generation
                 return state.handingOver
             }
@@ -78,12 +79,12 @@ final class ChunkQueue: Sendable {
     @discardableResult
     func send(_ chunk: AudioChunk) -> Bool {
         let generation = waiting.withLock { state in
-            if let id = chunk.audioSegmentID { state.segmentIDs.insert(id) }
+            if let identity = chunk.audioSegment?.identity { state.segments.insert(identity) }
             return state.generation
         }
         if case .dropped = continuation.yield(Entry(work: .chunk(chunk), generation: generation)) {
-            if let id = chunk.audioSegmentID {
-                waiting.withLock { _ = $0.segmentIDs.remove(id) }
+            if let identity = chunk.audioSegment?.identity {
+                waiting.withLock { _ = $0.segments.remove(identity) }
             }
             AudioLog.logger.error("chunk handler is behind; a chunk was not handed over")
             return false
@@ -97,19 +98,19 @@ final class ChunkQueue: Sendable {
     }
 
     @discardableResult
-    func discardWaiting() -> [Int64] {
+    func discardWaiting() -> Set<AudioSegment.Identity> {
         waiting.withLock { state in
             state.generation += 1
-            defer { state.segmentIDs = [] }
-            return state.segmentIDs.sorted()
+            defer { state.segments = [] }
+            return state.segments
         }
     }
 
-    func dropWaiting() async -> [Int64] {
+    func dropWaiting() async -> Set<AudioSegment.Identity> {
         let skipped = discardWaiting()
         await waitForHandOver()
         let fromHandler = await handler.discardWaiting()
-        return Array(Set(skipped).union(fromHandler)).sorted()
+        return skipped.union(fromHandler)
     }
 
     private func waitForHandOver() async {

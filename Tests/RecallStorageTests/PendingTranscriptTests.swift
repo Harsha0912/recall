@@ -40,9 +40,8 @@ private func transcript(of segment: AudioSegment, text: String = "hi") -> Transc
 
     #expect(try database.transcripts.pendingAudioSegments() == [waiting, other])
     #expect(try database.transcripts.pendingAudioSegments(stream: .mic) == [waiting])
-    #expect(
-        try database.transcripts.pendingAudioSegments(excluding: [waiting.id ?? 0]) == [other]
-    )
+    let identity = try #require(waiting.identity)
+    #expect(try database.transcripts.pendingAudioSegments(excluding: [identity]) == [other])
     #expect(try database.transcripts.pendingAudioSegments(limit: 1) == [waiting])
 }
 

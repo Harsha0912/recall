@@ -15,16 +15,16 @@ extension StreamWorker {
                 excluding: skippedSegments,
                 limit: 1
             )
-            guard let segment = pending.first, let id = segment.id else { return false }
-            let wasDeferred = deferredSegments.remove(id) != nil
-            segmentInProgress = id
+            guard let segment = pending.first, let identity = segment.identity else { return false }
+            let wasDeferred = deferredSegments.remove(identity) != nil
+            segmentInProgress = identity
             defer { segmentInProgress = nil }
             let samples: [Float]
             do {
                 samples = try storedAudio.samples(of: segment)
             } catch {
                 try saver.requireSource(segment)
-                skippedSegments.insert(id)
+                skippedSegments.insert(identity)
                 record(failure: error.localizedDescription)
                 return true
             }
@@ -36,7 +36,7 @@ extension StreamWorker {
                     audioSegment: segment
                 )
             } catch TranscriptionError.noTextForSound where wasDeferred {
-                skippedSegments.insert(id)
+                skippedSegments.insert(identity)
                 return true
             } catch TranscriptionError.noTextForSound {
                 try saver.save(

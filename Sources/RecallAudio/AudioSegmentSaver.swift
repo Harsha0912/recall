@@ -60,11 +60,15 @@ struct AudioSegmentSaver: Sendable {
         }
     }
 
-    func delete(segmentIDs: [Int64]) {
-        for id in segmentIDs {
+    func delete(segments: Set<AudioSegment.Identity>) {
+        for identity in segments {
             do {
-                guard let segment = try database.audioSegments.delete(id: id) else { continue }
-                try mediaFiles.store().delete(segment.file)
+                let removed = try database.inTransaction {
+                    let current = try database.audioSegments.segment(id: identity.id)
+                    guard current?.identity == identity else { return false }
+                    return try database.audioSegments.delete(id: identity.id) != nil
+                }
+                if removed { try mediaFiles.store().delete(identity.file) }
             } catch {
                 AudioLog.logger.error(
                     "could not delete dropped audio: \(String(describing: error), privacy: .public)"
