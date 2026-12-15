@@ -1,11 +1,11 @@
 import Foundation
 import RecallCore
-import RecallKit
-import RecallStorage
 import RecallTestSupport
 import Testing
 
+@testable import RecallKit
 @testable import RecallServer
+@testable import RecallStorage
 
 private let utc = TimeZone(identifier: "UTC") ?? .current
 
