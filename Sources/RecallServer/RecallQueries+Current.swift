@@ -28,7 +28,7 @@ extension RecallQueries {
                 timeZone: .current
             )
         }
-        return ([warning].compactMap { $0 } + [note]).joined(separator: "\n")
+        return MCPTools.outgoing(([warning].compactMap { $0 } + [note]).joined(separator: "\n"))
     }
 
     public static func clockTime(_ date: Date, timeZone: TimeZone) -> String {

@@ -61,7 +61,7 @@ extension MCPTools {
                     "role": .string("user"),
                     "content": .object([
                         "type": .string("text"),
-                        "text": .string(Self.visible(text)),
+                        "text": .string(Self.outgoing(text)),
                     ]),
                 ])
             ]),
@@ -88,7 +88,7 @@ extension MCPTools {
                     "role": .string("user"),
                     "content": .object([
                         "type": .string("text"),
-                        "text": .string(Self.visible(text)),
+                        "text": .string(Self.outgoing(text)),
                     ]),
                 ])
             ]),

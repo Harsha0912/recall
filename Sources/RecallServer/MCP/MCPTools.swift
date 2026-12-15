@@ -69,7 +69,7 @@ struct MCPTools: Sendable {
             case "get_recent_activity":
                 return try Self.textResult(queries.recentActivityNote(parameters))
             case "get_current_context":
-                return try Self.textResult(queries.currentContext(parameters))
+                return try Self.content(queries.currentContext(parameters))
             case "get_recent_errors":
                 return try Self.textResult(queries.recentErrors(parameters))
             default: return try Self.result(queries.digest(parameters))
