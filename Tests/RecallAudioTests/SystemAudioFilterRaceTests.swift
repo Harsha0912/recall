@@ -228,6 +228,45 @@ private struct FilterRace {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SystemAudioFilterRaceTests {
+    @Test(arguments: [false, true])
+    func recoveryReleasesOnlyPacketsCoveredByTheSurvey(playbackReturns: Bool) async throws {
+        let rig = FilterRace(playing: true)
+        rig.survey.set(AudioSilence(bundleIDs: [excluded.bundleID], whilePlaying: [guarded]))
+        try await rig.start()
+        #expect(await rig.source.current == .hearingNothing)
+        rig.source.resume.send()
+        rig.at(0.75)
+        rig.watch.set([process(playing: false)])
+        rig.at(1)
+        await rig.input.refreshFilter()
+        let sounds = [call.processID: allowedLevel, excluded.processID: privateLevel]
+        rig.at(1.125)
+        await rig.source.emit(sounds)
+        rig.at(1.25)
+        #expect(rig.output.samples.isEmpty)
+        let callback = try #require(await rig.source.callback)
+        let count = AudioChunk.transcriptionSampleRate / 10
+        rig.survey.onNextAnswer {
+            rig.at(1.375)
+            callback(
+                AudioSamples(
+                    samples: Array(repeating: allowedLevel / 2, count: count),
+                    startedAt: rig.clock.wall(at: 1.25),
+                    heardAt: rig.clock.heard(at: rig.clock.wall(at: 1.25))
+                )
+            )
+        }
+        await rig.input.refreshFilter()
+        let first = Array(repeating: allowedLevel, count: count)
+        #expect(rig.output.samples == first)
+        rig.at(1.5)
+        if playbackReturns { rig.watch.set([process(playing: true)]) }
+        await rig.input.refreshFilter()
+        await rig.input.stop()
+        let next = playbackReturns ? [] : Array(repeating: allowedLevel / 2, count: count)
+        #expect(rig.output.samples == first + next)
+    }
+
     @Test func exclusionAddedWhileStillMutedDropsAudioFromBeforePlayback() async throws {
         let rig = FilterRace()
         try await rig.start()

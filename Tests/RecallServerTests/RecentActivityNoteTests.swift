@@ -159,3 +159,14 @@ func recentActivityShowsMinutesOnScreenForADayOrLess(since: String, expected: [S
     #expect(lines.first?.hasPrefix(expected[0]) == true)
     #expect(lines.dropFirst().map { String($0.dropFirst(21)) } == Array(expected.dropFirst()))
 }
+
+@Test func recentActivityCountsOnlyTimeInsideTheRequestedRange() throws {
+    let queries = try workdayQueries()
+    let parameters = QueryParameters([
+        "since": "2025-11-28T09:01:00Z", "until": "2025-11-28T09:02:00Z",
+    ])
+
+    let note = try queries.recentActivityNote(parameters)
+
+    #expect(note.contains("Xcode: Main.swift (1 min on screen)"))
+}

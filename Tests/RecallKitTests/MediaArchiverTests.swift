@@ -326,7 +326,13 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     let fixture = try ArchivingRetentionFixture()
     try GoogleDriveSwitch.set(true, in: fixture.folder)
     let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
-    _ = try deleter.delete(from: .distantPast, to: .distantFuture)
+    let deletion = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(deletion.summary.contains("1 video record and 0 frames."))
+    #expect(deletion.summary.contains("Removal of matching copies on Google Drive is pending."))
+    #expect(!deletion.hasFailures)
+    #expect(deletion.summary.contains("Copies shared outside Recall are unaffected."))
+    #expect(!deletion.summary.contains(fixture.file))
+    #expect(DriveForgetList.pending(in: fixture.folder) == [fixture.file])
     let listed = #"{"id":"a","name":"\#(fixture.file)","size":"1","md5Checksum":"0"}"#
     let drive = ScriptedDrive([(200, nil, #"{"files":[\#(listed)]}"#), (204, nil, "")])
 
@@ -336,6 +342,26 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     #expect(report.forgotten == [fixture.file])
     #expect(drive.calls == ["GET", "DELETE"])
     #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+}
+
+@Test func deletionOnlyReportsDriveWorkThatWasQueued() throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    try GoogleDriveSwitch.set(true, in: fixture.folder)
+
+    let empty = try deleter.delete(from: fixture.now, to: .distantFuture)
+    #expect(!empty.summary.contains("Google Drive"))
+    #expect(empty.fileErrors.isEmpty)
+
+    try FileManager.default.createDirectory(
+        at: fixture.folder.appendingPathComponent(DriveForgetList.fileName),
+        withIntermediateDirectories: false
+    )
+    let failed = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(!failed.summary.contains("is pending"))
+    #expect(failed.hasFailures)
+    #expect(failed.fileErrors.contains { $0.contains("Google Drive") })
 }
 
 @Test func backingUpKeepsANameToForgetUntilItsCopyIsGone() async throws {
@@ -696,4 +722,32 @@ private func row(_ id: String, _ name: String) -> String {
         #expect(again.lastPathComponents == ["files", left])
         #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
     }
+}
+
+@Test func driveForgetTurnOffWaitsForDeletionsQueuedAfterTheSnapshot() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    try DriveForgetList.add(["first.enc"], in: folder)
+    let snapshot = try DriveForgetList.loadPending(in: folder)
+    let queued = try DriveForgetList.addIfEnabled(["late.enc"], in: folder)
+    try DriveForgetList.remove(snapshot, in: folder)
+
+    #expect(queued)
+    let premature = try DriveForgetList.turnOffIfEmpty(in: folder)
+    #expect(!premature)
+    #expect(GoogleDriveSwitch.isOn(in: folder))
+    #expect(try DriveForgetList.loadPending(in: folder) == ["late.enc"])
+
+    try DriveForgetList.remove(["late.enc"], in: folder)
+    let finished = try DriveForgetList.turnOffIfEmpty(in: folder)
+    #expect(finished)
+    #expect(!GoogleDriveSwitch.isOn(in: folder))
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    let deletion = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(deletion.filesDeleted == 1)
+    #expect(!deletion.hasFailures)
+    #expect(!deletion.summary.contains("Google Drive"))
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
 }

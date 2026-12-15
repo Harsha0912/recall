@@ -19,7 +19,6 @@ public struct RecallConfig: Equatable, Codable, Sendable {
     public var alwaysBrowserBundleIDs: [String]
     public var neverBrowserBundleIDs: [String]
     public var claudeHidden = ShareFilter()
-    public var claudeScreenText = false
 
     public var hotKeys: HotKeySettings
 

@@ -60,7 +60,7 @@ extension AppHideDuration {
 extension FrontApp {
     static let sharingScope =
         "Claude and other Recall MCP clients, recall context, recall search and the full-token API respect these screen filters. "
-        + "Restart existing MCP sessions and reopen Recall to apply changes. Recording, audio transcripts and local search stay available.\n\n"
+        + "Changes apply on the next request or context copy. Recording, audio transcripts and local search stay available.\n\n"
         + "Timed filters protect screen data recorded during the hidden interval forever, even after removal. Until Tomorrow ends at local midnight. Always hides past and future screen data while active. Changing or removing Always can reveal earlier history."
 
     func hideNotice(_ duration: AppHideDuration?) -> String {

@@ -997,7 +997,7 @@ private func frontMoment(_ title: String, url: String?, seen minute: Int) -> Mom
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-current-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
-    let (_, queries) = try openQueries(in: folder)
+    let (database, queries) = try openQueries(in: folder)
     let now = Date()
     try AppStatusFile.write(
         AppStatus(
@@ -1015,4 +1015,23 @@ private func frontMoment(_ title: String, url: String?, seen minute: Int) -> Mom
     let lines = note.components(separatedBy: "\n")
     #expect(lines.first == RecallQueries.openingLine(at: now, timeZone: .current))
     #expect(lines.dropFirst().first == "Note: recording is paused, so recent work may be missing.")
+
+    for index in 1...45 {
+        let time = now.addingTimeInterval(-Double(index * 35))
+        try database.moments.insert(
+            Moment(
+                timestamp: time,
+                appName: "Notes",
+                bundleID: "test.notes",
+                windowTitle: "Synthetic \(index) " + String(repeating: "界", count: 5),
+                text: "Synthetic content",
+                source: .accessibility,
+                updatedAt: time.addingTimeInterval(30)
+            )
+        )
+    }
+    let full = try queries.currentContext(QueryParameters([:], now: now))
+    #expect(full.contains("recording is paused"))
+    #expect(full.contains("more entries left out"))
+    #expect(full.utf8.count <= RecallQueries.currentByteLimit)
 }

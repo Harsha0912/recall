@@ -97,7 +97,15 @@ public struct MCPServer: Sendable {
         case .findings(let session):
             return FindingTool.reply(to: method, id: id, params: params, session: session)
         case .history(let tools):
-            return await historyReply(to: method, id: id, params: params, tools: tools)
+            do {
+                let current = MCPTools(
+                    queries: try tools.queries?.refreshingClaudeFilter(),
+                    dataFolder: tools.dataFolder
+                )
+                return await historyReply(to: method, id: id, params: params, tools: current)
+            } catch {
+                return .failure(id: id, code: -32_603, message: "Cannot read the sharing settings.")
+            }
         }
     }
 

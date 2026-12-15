@@ -60,3 +60,30 @@ private let filter = ShareFilter(
     #expect(config.exclusions == base.exclusions)
     #expect(try UserSettings.decode(from: Data("{}".utf8)).applied(to: base).claudeHidden.isEmpty)
 }
+
+@Test(arguments: [false, true])
+func retiredScreenTextSwitchDoesNotPreventLoadingPrivacyRules(_ value: Bool) throws {
+    let data = Data(
+        """
+        {"claudeScreenText":\(value),"claudeHiddenBundleIDs":["example.notes"],
+        "aiHiddenIntervals":[{"bundleID":"example.editor","start":1,"end":5}]}
+        """.utf8
+    )
+    let loaded = try UserSettings.decode(from: data)
+    let config = try loaded.applied(
+        to: RecallConfig(dataDirectory: URL(filePath: "/tmp/recall-share-filter"))
+    )
+    #expect(config.claudeHidden.hides(bundleID: "example.notes", url: nil))
+    #expect(
+        config.claudeHidden.hides(
+            bundleID: "example.editor",
+            url: nil,
+            at: Date(timeIntervalSinceReferenceDate: 3)
+        )
+    )
+    #expect(
+        !String(decoding: try JSONEncoder().encode(loaded), as: UTF8.self).contains(
+            "claudeScreenText"
+        )
+    )
+}

@@ -7,8 +7,9 @@ enum MenuModel {
     static let pauseChoices = [(15, "15 Minutes"), (60, "1 Hour")]
     static let hotKeyPauseMinutes = 60
 
-    static func entries(for state: MenuState) -> [MenuEntry] {
+    static func entries(for state: MenuState, now: Date = Date()) -> [MenuEntry] {
         var entries: [MenuEntry] = [.info(state.menuStatus)]
+        if let ages = state.savedAges(at: now) { entries.append(.info(ages)) }
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
@@ -103,6 +104,30 @@ enum MenuModel {
 }
 
 extension MenuState {
+    func savedAges(at now: Date) -> String? {
+        guard isDatabaseOpen, phase == .recording, menuWarning == nil, control.recordsScreen
+        else { return nil }
+        func age(_ date: Date?) -> String? {
+            guard let date, date <= now else { return nil }
+            let seconds = now.timeIntervalSince(date)
+            if seconds < 60 { return "\(Int(seconds))s" }
+            if seconds < 3600 { return "\(Int(seconds / 60))m" }
+            if seconds < 86400 { return "\(Int(seconds / 3600))h" }
+            let days = Int(seconds / 86400)
+            if days < 100 { return "\(days)d" }
+            if days < 365 { return "\(days / 7)w" }
+            return "\(days / 365)y"
+        }
+        var ages: [String] = []
+        if let screen = age(lastScreenText) { ages.append("Screen \(screen)") }
+        if sourceLines.contains(where: { $0.hasPrefix("Audio: mic recording") }),
+            let mic = age(lastMicEnd)
+        {
+            ages.append("Mic \(mic)")
+        }
+        return ages.isEmpty ? nil : ages.joined(separator: " · ") + " ago"
+    }
+
     var permissionProblem: String? { permissionProblem(compact: false) }
 
     private func permissionProblem(compact: Bool) -> String? {

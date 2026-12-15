@@ -55,14 +55,26 @@ jobs:
         run: |
           set -euo pipefail
           probes='updateProcessHealth'
+          audio=(
+            aMicrophoneInUseIsRetriedWithGrowingWaits
+            aMissingPermissionIsReportedAndCheckedCalmly
+            aDeviceChangeSavesTheChunkAndStartsAgain
+            pauseDropsTheChunksWaitingForTranscription
+          )
+          for test_name in "${audio[@]}"; do
+            probes="$probes|$test_name"
+          done
           legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
           log="$RUNNER_TEMP/swift-tests.log"
           swift test -Xswiftc -enable-incremental-file-hashing --skip "$probes|$legacy" 2>&1 | tee "$log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
-          log="$RUNNER_TEMP/update-process-tests.log"
+          log="$RUNNER_TEMP/process-and-audio-tests.log"
           swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
           grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
           grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
+          for test_name in "${audio[@]}"; do
+            grep -F "Test $test_name() passed" "$log"
+          done
           log="$RUNNER_TEMP/legacy-frame-tests.log"
           swift test --skip-build --no-parallel --filter "$legacy" 2>&1 | tee "$log"
           grep -F 'Test exactFrameRejectsInconsistentClocks() passed' "$log"

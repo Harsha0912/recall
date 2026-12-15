@@ -33,12 +33,13 @@ public struct RecentDeleter: Sendable {
                 report.fileErrors.append("\(file): \(error)")
             }
         }
-        if GoogleDriveSwitch.isOn(in: mediaFolder.dataDirectory) {
-            do {
-                try DriveForgetList.add(files, in: mediaFolder.dataDirectory)
-            } catch {
-                report.fileErrors.append("copies on Google Drive: \(error)")
-            }
+        do {
+            report.driveRemovalQueued = try DriveForgetList.addIfEnabled(
+                files,
+                in: mediaFolder.dataDirectory
+            )
+        } catch {
+            report.fileErrors.append("copies on Google Drive: \(error)")
         }
         return report
     }
@@ -48,21 +49,36 @@ public struct DeletionReport: Equatable, Sendable {
     public var records: DeletedRecords
     public var filesDeleted = 0
     public var fileErrors: [String] = []
+    fileprivate var driveRemovalQueued = false
 
     public init(records: DeletedRecords) {
         self.records = records
     }
 
+    public var hasFailures: Bool {
+        !fileErrors.isEmpty || !records.backupErrors.isEmpty
+    }
+
     public var summary: String {
+        func count(_ value: Int, _ unit: String) -> String {
+            "\(value) \(unit)" + (value == 1 ? "" : "s")
+        }
         let counts =
-            "\(records.moments) screen moments, \(records.transcriptSegments) transcript "
-            + "segments, \(records.audioSegments.count) audio files, "
-            + "\(records.videoSegments.count) video files and \(records.frames) frames"
+            count(records.moments, "screen moment") + ", "
+            + count(records.transcriptSegments, "transcript segment") + ", "
+            + count(records.audioSegments.count, "audio record") + ", "
+            + count(records.videoSegments.count, "video record") + " and "
+            + count(records.frames, "frame")
+        var notes = backupNote
+        if driveRemovalQueued {
+            notes += " Removal of matching copies on Google Drive is pending."
+        }
+        notes += " Copies shared outside Recall are unaffected."
         guard records.purged else {
             return "Removed \(counts). The text is gone from search, but scrubbing it from "
-                + "the database file did not finish. Recall will finish it later." + backupNote
+                + "the database file did not finish. Recall will finish it later." + notes
         }
-        return "Deleted \(counts)." + backupNote
+        return "Deleted \(counts)." + notes
     }
 
     var backupNote: String {
