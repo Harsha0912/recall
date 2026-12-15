@@ -34,6 +34,7 @@ struct MCPTools: Sendable {
         guard let queries else { return Self.errorResult(Self.nothingRecorded(in: dataFolder)) }
         var arguments = arguments
         let format = name == "search" ? arguments.removeValue(forKey: "format") : nil
+        let group = name == "search" ? arguments.removeValue(forKey: "group") : nil
         do {
             let phrase = name == "search" ? arguments.removeValue(forKey: "phrase") : nil
             let parameters = QueryParameters(try Self.strings(from: arguments))
@@ -45,12 +46,16 @@ struct MCPTools: Sendable {
                 case .some(.bool(let flag)): contiguous = flag
                 default: throw APIError.badRequest("phrase must be a boolean.")
                 }
+                let byDay = try Self.groupsByDay(group, format: format)
                 let reply = try await queries.search(
                     parameters,
                     answerLines: true,
                     phrase: contiguous
                 )
                 let preview = arguments["limit"] == nil
+                if byDay {
+                    return Self.content(MCPSearchLines.text(reply, preview: preview, byDay: true))
+                }
                 switch format {
                 case nil, .some(.string("json")):
                     return try Self.result(reply, previewSearch: preview)
@@ -73,6 +78,18 @@ struct MCPTools: Sendable {
             return Self.errorResult(error.message)
         } catch {
             return Self.errorResult("\(error)")
+        }
+    }
+
+    private static func groupsByDay(_ group: JSONValue?, format: JSONValue?) throws -> Bool {
+        switch group {
+        case nil: return false
+        case .some(.string("day")):
+            guard format == nil || format == .string("lines") else {
+                throw APIError.badRequest("group=day answers in lines. Omit format or use lines.")
+            }
+            return true
+        default: throw APIError.badRequest("group must be day.")
         }
     }
 
@@ -170,6 +187,10 @@ struct MCPTools: Sendable {
                 ),
                 "cwd": text(
                     "Working directory filters title or URL by Git repo folder or remote name. No speech."
+                ),
+                "group": choice(
+                    "day lists the same lines under local day headings, best day first.",
+                    ["day"]
                 ),
             ],
             required: ["q"]
