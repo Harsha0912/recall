@@ -60,6 +60,7 @@ jobs:
             aMissingPermissionIsReportedAndCheckedCalmly
             aDeviceChangeSavesTheChunkAndStartsAgain
             pauseDropsTheChunksWaitingForTranscription
+            discardingAlsoDropsChunksWaitingForTheHandler
           )
           for test_name in "${audio[@]}"; do
             probes="$probes|$test_name"
