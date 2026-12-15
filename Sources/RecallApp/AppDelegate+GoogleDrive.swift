@@ -84,7 +84,7 @@ extension AppDelegate {
                 )
             } catch {
                 let reason = String(describing: error)
-                logger.error("google drive backup: \(reason, privacy: .public)")
+                logger.error("google drive backup: \(reason, privacy: .private)")
             }
         }
     }
@@ -185,13 +185,11 @@ extension AppDelegate {
             do {
                 let drive = DriveClient(accessToken: { try await session.accessToken() })
                 if deleteCopies {
+                    let pending = try DriveForgetList.loadPending(in: dataDirectory)
                     for file in try await drive.list() {
                         try await drive.delete(id: file.id)
                     }
-                    try DriveForgetList.remove(
-                        DriveForgetList.pending(in: dataDirectory),
-                        in: dataDirectory
-                    )
+                    try DriveForgetList.remove(pending, in: dataDirectory)
                 } else {
                     let media = MediaFolder(dataDirectory: dataDirectory)
                     let archiver = MediaArchiver(drive: drive, mediaFolder: media)
@@ -206,12 +204,15 @@ extension AppDelegate {
                         return
                     }
                 }
-                try GoogleDriveSwitch.set(false, in: dataDirectory)
+                guard try DriveForgetList.turnOffIfEmpty(in: dataDirectory) else {
+                    await showGoogleDrive(note: Self.forgetFailedNote)
+                    return
+                }
                 try await session.signOut()
                 logger.log("google drive: signed out, deleted copies \(deleteCopies)")
             } catch {
                 let reason = String(describing: error)
-                logger.error("google drive turn off: \(reason, privacy: .public)")
+                logger.error("google drive turn off: \(reason, privacy: .private)")
                 note = "Recall could not turn off Google Drive: \(error)"
             }
             await showGoogleDrive(note: note)
