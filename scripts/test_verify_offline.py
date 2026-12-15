@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -181,6 +182,23 @@ for name, mode in (("truth", "rb"), ("requests", "r+b")):
 """
         status, _ = runner.invoke([sys.executable, "-IB", "-c", code], {}, 15)
         self.assertEqual(status, 0)
+
+    @unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "macOS sandbox required")
+    def test_checkout_in_temporary_storage_is_still_read_only_outside_build(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(runner, "ROOT", Path(folder).resolve()):
+            (runner.ROOT / ".build").mkdir()
+            code = """
+from pathlib import Path
+Path(".build/result").write_text("ok")
+try:
+    Path("fixture").write_text("changed")
+except PermissionError:
+    raise SystemExit(0)
+raise SystemExit(1)
+"""
+            status, _ = runner.invoke([sys.executable, "-IB", "-c", code], {}, 15)
+            self.assertEqual(status, 0)
+            self.assertFalse((runner.ROOT / "fixture").exists())
 
     def test_timeout_stops_group_without_emitting_child_text(self):
         with (

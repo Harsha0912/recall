@@ -40,7 +40,7 @@ PROFILE = ('(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
 
 def child_profile():
     cache = Path.home() / "Library" / "Caches"
-    writable = [ROOT / ".build", Path("/tmp"), cache / "org.swift.swiftpm", cache / "clang",
+    writable = [Path("/tmp"), cache / "org.swift.swiftpm", cache / "clang",
                 cache / "org.llvm.clang"]
     if sys.platform == "darwin":
         for key in ("DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR"):
@@ -49,7 +49,10 @@ def child_profile():
                 raise ValueError
             writable.append(Path(value))
     paths = "".join(f'(subpath {json.dumps(str(p.resolve()), ensure_ascii=False)})' for p in writable)
-    return PROFILE + f'(deny file-write*)(allow file-write* (literal "/dev/null"){paths})'
+    checkout = json.dumps(str(ROOT), ensure_ascii=False)
+    build = json.dumps(str(ROOT / ".build"), ensure_ascii=False)
+    return (PROFILE + f'(deny file-write*)(allow file-write* (literal "/dev/null"){paths})'
+            f'(deny file-write* (subpath {checkout}))(allow file-write* (subpath {build}))')
 
 
 def invoke(command, env, timeout, data=b""):
