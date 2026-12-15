@@ -433,6 +433,41 @@ func aFailedOrSupersededWriteStillMasksTheNextScreen(abort: Bool) throws {
     #expect(!recovered.text.contains(value))
 }
 
+@Test(arguments: [true, false])
+func aFailedWindowSwitchKeepsEachWindowsOwnMask(returnToFirst: Bool) throws {
+    let first = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    let second = "P2gW9jK8aB7zY6mC5uR4sN3x"
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("api_key:\n\(first)", title: "First", at: 0),
+        makeSnapshot("api_key:\n\(second)", title: "Second", at: 2),
+        makeSnapshot(
+            "\(returnToFirst ? first : second)\nRecovered",
+            title: returnToFirst ? "First" : "Second",
+            at: 4
+        ),
+    ])
+    try pipeline.captureOnce()
+    try store.database.execute(
+        """
+        CREATE TEMP TRIGGER abort_switch BEFORE INSERT ON moments
+        BEGIN SELECT RAISE(ABORT, 'fixture abort'); END
+        """
+    )
+    do {
+        try pipeline.captureOnce()
+        Issue.record("The new window insert did not abort")
+    } catch StorageError.sqlite(_, let message) {
+        #expect(message.contains("fixture abort"))
+    }
+    try store.database.execute("DROP TRIGGER abort_switch")
+
+    try pipeline.captureOnce()
+    let recovered = try #require(try store.search("Recovered").first?.moment)
+    #expect(recovered.text.contains("[REDACTED:api-key]"))
+    #expect(!recovered.text.contains(first))
+    #expect(!recovered.text.contains(second))
+}
+
 @Test func resumingAfterStopKeepsMaskingWhenTheLabelScrolledAway() async throws {
     let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
     let (pipeline, store) = try makeHoldingPipeline([

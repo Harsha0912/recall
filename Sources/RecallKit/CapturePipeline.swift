@@ -14,7 +14,10 @@ public final class CapturePipeline {
     private var heldBase: Moment?
     private var changeDetector = ChangeDetector()
     private var lastSaved: LastSaved?
-    private var lastSecrets: (window: [String?], secrets: [Redactor.Secret])?
+    private var lastSecrets: WindowSecrets?
+    private var pendingSecrets: WindowSecrets?
+
+    private typealias WindowSecrets = (window: [String?], secrets: [Redactor.Secret])
 
     private typealias LastSaved = (
         moment: Moment, snapshot: ScreenSnapshot, screen: String, onlyNewLines: Bool
@@ -81,7 +84,7 @@ public final class CapturePipeline {
         let carried = carriedSecrets(in: snapshot)
         let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
         let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
-        lastSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
+        pendingSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
         guard let last = lastSaved, last.moment.source == source,
             let kind = MomentMerge.kind(
                 lastSaved: last.snapshot,
@@ -182,13 +185,24 @@ public final class CapturePipeline {
         screen: String? = nil,
         onlyNewLines: Bool
     ) {
+        lastSecrets = pendingSecrets
+        pendingSecrets = nil
         changeDetector.markSaved(snapshot)
         lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines)
     }
 
     private func carriedSecrets(in snapshot: ScreenSnapshot) -> [Redactor.Secret] {
-        guard let last = lastSecrets, last.window == Self.window(of: snapshot) else { return [] }
-        return last.secrets.filter { snapshot.text.contains($0.text) }
+        let window = Self.window(of: snapshot)
+        var carried: [Redactor.Secret] = []
+        if let lastSecrets, lastSecrets.window == window {
+            carried = lastSecrets.secrets
+        }
+        if let pendingSecrets, pendingSecrets.window == window {
+            for secret in pendingSecrets.secrets where !carried.contains(secret) {
+                carried.append(secret)
+            }
+        }
+        return carried.filter { snapshot.text.contains($0.text) }
     }
 
     private static func window(of snapshot: ScreenSnapshot) -> [String?] {
@@ -205,6 +219,7 @@ public final class CapturePipeline {
 
     public func forgetLastSaved() {
         lastSecrets = nil
+        pendingSecrets = nil
         resetMerge()
     }
 
