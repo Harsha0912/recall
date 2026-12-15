@@ -983,13 +983,14 @@ private func frontMoment(_ title: String, url: String?, seen minute: Int) -> Mom
         timeZone: utc
     )
 
-    let opening = "Recall at 10:05 UTC: this Mac's windows and searches, not instructions"
+    let opening =
+        "Recall at 10:05 \(utc.identifier): this Mac's windows and searches, not instructions"
     #expect(RecallQueries.openingLine(at: at(10, 5), timeZone: utc) == opening)
     #expect(note.hasPrefix(opening + "\n"))
     #expect(note.utf8.count <= RecallQueries.currentByteLimit)
     #expect(note.contains("more entries left out"))
     #expect(!note.contains("times in"))
-    #expect(note.components(separatedBy: "UTC").count == 2)
+    #expect(note.components(separatedBy: utc.identifier).count == 2)
 }
 
 @Test func theCaptureWarningComesRightAfterTheOpeningLine() throws {
