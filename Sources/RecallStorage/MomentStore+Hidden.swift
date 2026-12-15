@@ -12,7 +12,8 @@ extension VideoStore {
     func shownSQL() throws -> String {
         guard !hidden.isEmpty else { return "1" }
         let shown = try HiddenFunction.shownSQL(hidden, table: "m.")
-        return "moment_rowid IN (SELECT m.rowid FROM moments AS m WHERE \(shown))"
+        return "EXISTS (SELECT 1 FROM moments AS m "
+            + "WHERE m.rowid = frames.moment_rowid AND \(shown))"
     }
 }
 

@@ -1,12 +1,14 @@
 import AppKit
 import RecallServer
+import RecallStorage
 
 extension AppDelegate {
     func copyContext() {
         guard let context else { return }
+        let database = context.database.hiding(context.config.claudeHidden)
         let queries = RecallQueries(
-            database: context.database,
-            searcher: ServiceSearch(database: context.database, engine: nil),
+            database: database,
+            searcher: ServiceSearch(database: database, engine: nil),
             control: controller.control,
             dataDirectory: context.dataDirectory
         )
