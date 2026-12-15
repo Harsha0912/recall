@@ -33,6 +33,7 @@ enum AIAppChange: Equatable {
 final class AIAppsModel {
     private let setup: any AIAppManaging
     private(set) var states: [AIApp: AIAppState] = [:]
+    private(set) var failures: [AIApp: String] = [:]
     private(set) var removed: Set<AIApp> = []
     private(set) var pending: AIAppChange?
     private(set) var busy = false
@@ -46,6 +47,7 @@ final class AIAppsModel {
         busy = true
         for app in AIApp.allCases {
             states[app] = await setup.detect(app)
+            failures[app] = nil
         }
         busy = false
     }
@@ -54,6 +56,7 @@ final class AIAppsModel {
         guard !busy, pending == nil else { return }
         busy = true
         states[app] = await setup.status(app)
+        if states[app] != .unavailable { failures[app] = nil }
         if states[app] != .available { removed.remove(app) }
         busy = false
     }
@@ -80,6 +83,7 @@ final class AIAppsModel {
         pending = nil
         busy = true
         let app = change.app
+        failures[app] = nil
         do {
             switch change {
             case .connect:
@@ -91,6 +95,8 @@ final class AIAppsModel {
             }
         } catch {
             states[app] = .unavailable
+            let reason = (error as? AISetupError)?.errorDescription ?? "Check the app’s settings."
+            failures[app] = "\(change.title) failed. \(reason)"
         }
         busy = false
     }
