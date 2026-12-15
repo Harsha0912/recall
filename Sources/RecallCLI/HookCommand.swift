@@ -43,7 +43,8 @@ struct SessionStartHookCommand: ParsableCommand {
 
     static func folder(in input: Data) -> String? {
         let object = try? JSONSerialization.jsonObject(with: input) as? [String: Any]
-        return (object?["cwd"] as? String).filter { $0.count <= 1_000 }
+        guard let folder = object?["cwd"] as? String, folder.count <= 1_000 else { return nil }
+        return folder
     }
 
     static func brief(_ context: String) -> String {
