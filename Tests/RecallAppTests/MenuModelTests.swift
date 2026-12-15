@@ -687,3 +687,17 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.lastScreenText = now.addingTimeInterval(1)
     #expect(state.savedAges(at: now) == nil)
 }
+
+@Test func lowDiskShowsALineThatOpensStorage() {
+    var state = MenuState()
+    #expect(!buttons(MenuModel.entries(for: state)).contains { $0.action == .settings(.storage) })
+
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.lastScreenText = Date()
+    state.diskSpace = .nearlyFull
+    let entries = MenuModel.entries(for: state)
+    let line = buttons(entries).first { $0.action == .settings(.storage) }
+    #expect(line?.title == "Free Up Disk Space…")
+    #expect(infoLines(entries) == ["Paused: Disk Almost Full"])
+}

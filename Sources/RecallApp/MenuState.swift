@@ -28,6 +28,7 @@ struct MenuState: Equatable {
     var pausedUntil: Date?
     var isAway = false
     var isAsleep = false
+    var diskSpace = DiskSpace.enough
     var lastTick: TickResult?
     var openFailure: String?
     var isDatabaseOpen = false

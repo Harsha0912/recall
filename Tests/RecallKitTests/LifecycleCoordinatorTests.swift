@@ -263,3 +263,31 @@ import Testing
     #expect(rig.coordinator.status.subsystems.capture == "stopped")
     await rig.finish()
 }
+
+@MainActor
+@Test func diskSpaceChangesReachRunningSourcesAndRecover() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+
+    rig.coordinator.setDiskSpace(.nearlyFull)
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.isStopped == true)
+    #expect(rig.coordinator.status.note == DiskSpace.nearlyFull.note)
+
+    rig.coordinator.setDiskSpace(.enough)
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.isStopped == false)
+    #expect(await rig.source.lastApplied?.recordsScreenPixels == true)
+    await rig.finish()
+}
+
+@MainActor
+@Test func sourcesStartingWhileTheDiskIsLowStartWithoutVideo() async throws {
+    let rig = try LifecycleRig()
+    rig.coordinator.setDiskSpace(.low)
+    await rig.started()
+
+    #expect(await rig.source.lastApplied?.recordsScreenPixels == false)
+    #expect(await rig.source.lastApplied?.recordsScreen == true)
+    await rig.finish()
+}

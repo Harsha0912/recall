@@ -372,6 +372,14 @@ public final class LifecycleCoordinator {
         )
     }
 
+    public func setDiskSpace(_ space: DiskSpace) {
+        guard gate.setDiskSpace(space) else { return }
+        status.note = space.note
+        publish()
+        guard running, !asleep else { return }
+        enqueue { [control] in await $0.follow(control) }
+    }
+
     private func setAway(_ reason: AwayReason, _ active: Bool) {
         if reason == .screenLocked, !active {
             lockNoticed = false

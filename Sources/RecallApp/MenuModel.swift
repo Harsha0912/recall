@@ -13,6 +13,9 @@ enum MenuModel {
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
+        if let line = state.diskSpace.menuLine {
+            entries.append(.button(MenuButton(title: line, action: .settings(.storage))))
+        }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         entries += [
             .separator,
@@ -105,7 +108,8 @@ enum MenuModel {
 
 extension MenuState {
     func savedAges(at now: Date) -> String? {
-        guard isDatabaseOpen, phase == .recording, menuWarning == nil, control.recordsScreen
+        guard isDatabaseOpen, phase == .recording, menuWarning == nil, control.recordsScreen,
+            diskSpace != .nearlyFull
         else { return nil }
         func age(_ date: Date?) -> String? {
             guard let date, date <= now else { return nil }
@@ -183,7 +187,7 @@ extension MenuState {
         case .upgrading(let progress): "Upgrading Database (\(progress.percent)%)"
         case .asleep: "Paused While Asleep"
         case .away: "Paused While Locked"
-        default: stateLine
+        default: diskSpace == .nearlyFull ? "Paused: Disk Almost Full" : stateLine
         }
     }
 

@@ -61,6 +61,7 @@ extension AppDelegate {
         scrubFreePagesIfDue()
         finishPendingPurge()
         readTodayIfDue()
+        checkDiskSpaceIfDue()
         noteTimeAway()
         checkForUpdate()
     }
@@ -83,6 +84,22 @@ extension AppDelegate {
                 try moments.recordAway(from: since, to: lastInput)
             } catch {
                 logger.error("time away: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    private func checkDiskSpaceIfDue(now: Date = Date()) {
+        if let last = diskCheckedAt, now.timeIntervalSince(last) < 60 { return }
+        diskCheckedAt = now
+        let directory = dataDirectory
+        Task {
+            let free = await Task.detached(priority: .utility) {
+                DatabaseUpgrade.availableBytes(in: directory)
+            }.value
+            let space = awayGate.diskSpace.next(freeBytes: free)
+            lifecycleCoordinator.setDiskSpace(space)
+            if controller.state.diskSpace != space {
+                controller.update { $0.diskSpace = space }
             }
         }
     }

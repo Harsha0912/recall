@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
+    var diskCheckedAt: Date?
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
