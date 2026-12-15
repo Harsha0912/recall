@@ -5,9 +5,10 @@ import SwiftUI
 final class HomeWindow: NSObject, NSWindowDelegate {
     let today: TodayModel
     private let claude: ClaudeModel
+    private let storage: StorageModel
     private let act: @MainActor (MenuAction) -> Void
     private lazy var window: NSWindow = {
-        let view = HomeView(today: today, claude: claude, act: act)
+        let view = HomeView(today: today, claude: claude, storage: storage, act: act)
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: controller)
@@ -24,10 +25,12 @@ final class HomeWindow: NSObject, NSWindowDelegate {
     init(
         today: TodayModel,
         claude: ClaudeModel,
+        storage: StorageModel,
         act: @escaping @MainActor (MenuAction) -> Void
     ) {
         self.today = today
         self.claude = claude
+        self.storage = storage
         self.act = act
     }
 
@@ -80,6 +83,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
 private struct HomeView: View {
     let today: TodayModel
     let claude: ClaudeModel
+    let storage: StorageModel
     let act: @MainActor (MenuAction) -> Void
     @State private var page: HomePage? = .today
 
@@ -94,6 +98,7 @@ private struct HomeView: View {
             case .today: TodayView(model: today, act: act)
             case .search: SearchLauncher(openSearch: { act(.openSearchPage) })
             case .claude: ClaudeView(model: claude, state: today.state, act: act)
+            case .storage: StorageView(model: storage, state: today.state, act: act)
             }
         }
         .frame(minWidth: 720, minHeight: 460)
