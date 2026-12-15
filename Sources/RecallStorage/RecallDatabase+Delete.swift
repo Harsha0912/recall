@@ -2,6 +2,7 @@ import Foundation
 
 public struct DeletedRecords: Equatable, Sendable {
     public var moments: Int
+    public var pins = 0
     public var transcriptSegments: Int
     public var frames: Int
     public var audioSegments: [AudioSegment]
@@ -60,7 +61,7 @@ extension RecallDatabase {
             deleted.moments = try moments.delete(from: start, to: end)
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
-            try pins.delete(from: start, to: end)
+            deleted.pins = try pins.delete(from: start, to: end)
             if let folder {
                 let files = deleted.audioSegments.map(\.file) + deleted.videoSegments.map(\.file)
                 deleted.pendingFilesDeleted = try PendingMediaRows.discard(
