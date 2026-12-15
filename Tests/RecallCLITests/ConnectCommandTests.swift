@@ -83,3 +83,18 @@ import Testing
     )
     #expect(ClaudeSetup.usualFolders(path: nil, home: home).first == "/Users/a/.local/bin")
 }
+
+@Test func promptHookIsOffUnlessAskedForAndOnlyForClaude() throws {
+    let plain = try #require(try RecallCommand.parseAsRoot(["connect"]) as? ConnectCommand)
+    let asked = try #require(
+        try RecallCommand.parseAsRoot(["connect", "--prompt-hook"]) as? ConnectCommand
+    )
+
+    #expect(!plain.promptHook)
+    #expect(asked.promptHook)
+    #expect(throws: (any Error).self) {
+        try RecallCommand.parseAsRoot(["connect", "--client", "codex", "--prompt-hook"])
+    }
+    #expect(ConnectCommand.promptHookNote(true).contains("without --prompt-hook to remove"))
+    #expect(ConnectCommand.promptHookNote(false).contains("Add --prompt-hook"))
+}

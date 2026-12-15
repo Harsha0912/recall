@@ -3,10 +3,12 @@ import Foundation
 extension MomentStore {
     public func appCount(from start: Date, to end: Date) throws -> Int {
         try database.locked {
+            let shown = try shownSQL("")
             let statement = try database.prepare(
                 """
                 SELECT count(DISTINCT app_name) FROM moments
                 WHERE app_name != '' AND timestamp >= ?1 AND timestamp < ?2
+                AND \(shown)
                 """
             )
             try statement.bind(start, at: 1)
@@ -21,10 +23,12 @@ extension MomentStore {
         limit: Int
     ) throws -> [(url: String, seenAt: Date)] {
         try database.locked {
+            let shown = try shownSQL("")
             let statement = try database.prepare(
                 """
                 SELECT url, min(timestamp) FROM moments
                 WHERE url IS NOT NULL AND timestamp >= ?1 AND timestamp < ?2
+                AND \(shown)
                 GROUP BY url ORDER BY min(timestamp) DESC LIMIT ?3
                 """
             )
@@ -47,12 +51,13 @@ extension MomentStore {
         mentioning words: [String] = []
     ) throws -> [WindowVisit] {
         try database.locked {
+            let shown = try shownSQL("")
             let statement = try database.prepare(
                 """
                 SELECT app_name, window_title, url,
                        max(min(timestamp), ?1), min(max(coalesce(updated_at, timestamp)), ?2)
                 FROM moments WHERE \(Self.overlapsSQL)
-                AND \(MentionFilter.sql(firstParameter: 4))
+                AND \(MentionFilter.sql(firstParameter: 4)) AND \(shown)
                 GROUP BY app_name, window_title, url
                 ORDER BY max(coalesce(updated_at, timestamp)) DESC LIMIT ?3
                 """
@@ -79,9 +84,10 @@ extension MomentStore {
 
     public func appNames(limit: Int) throws -> [String] {
         try database.locked {
+            let shown = try shownSQL("")
             let statement = try database.prepare(
                 """
-                SELECT app_name FROM moments WHERE app_name != ''
+                SELECT app_name FROM moments WHERE app_name != '' AND \(shown)
                 GROUP BY app_name ORDER BY max(timestamp) DESC LIMIT ?
                 """
             )

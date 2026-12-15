@@ -11,6 +11,8 @@ public struct RedactionRule: Sendable {
 
     public let secretParts: @Sendable (String) -> [Range<String.Index>]
 
+    public let requiredText: String?
+
     public var mask: String { "[REDACTED:\(label)]" }
 
     public init(
@@ -19,6 +21,7 @@ public struct RedactionRule: Sendable {
         regex: String,
         caseInsensitive: Bool = false,
         secretGroup: Int = 0,
+        requiredText: String? = nil,
         isSecret: @escaping @Sendable (String) -> Bool = { _ in true }
     ) {
         self.init(
@@ -27,6 +30,7 @@ public struct RedactionRule: Sendable {
             regex: regex,
             caseInsensitive: caseInsensitive,
             secretGroup: secretGroup,
+            requiredText: requiredText,
             secretParts: { candidate in
                 isSecret(candidate) ? [candidate.startIndex..<candidate.endIndex] : []
             }
@@ -39,6 +43,7 @@ public struct RedactionRule: Sendable {
         regex: String,
         caseInsensitive: Bool = false,
         secretGroup: Int = 0,
+        requiredText: String? = nil,
         secretParts: @escaping @Sendable (String) -> [Range<String.Index>]
     ) {
         let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
@@ -51,5 +56,6 @@ public struct RedactionRule: Sendable {
         self.label = label
         self.secretGroup = secretGroup
         self.secretParts = secretParts
+        self.requiredText = requiredText
     }
 }

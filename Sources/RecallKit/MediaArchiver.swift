@@ -100,17 +100,17 @@ public struct MediaArchiver: Sendable {
         -> ArchiveReport
     {
         var report = ArchiveReport()
-        var handled = pending.subtracting(stored.map(\.name))
+        var failed: Set<String> = []
         for copy in stored where pending.contains(copy.name) {
             do {
                 try await drive.delete(id: copy.id)
                 report.forgotten.append(copy.name)
-                handled.insert(copy.name)
             } catch {
+                failed.insert(copy.name)
                 report.errors.append("\(copy.name): \(error)")
             }
         }
-        try DriveForgetList.remove(handled, in: mediaFolder.dataDirectory)
+        try DriveForgetList.remove(pending.subtracting(failed), in: mediaFolder.dataDirectory)
         return report
     }
 
