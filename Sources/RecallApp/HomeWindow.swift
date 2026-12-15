@@ -10,7 +10,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
         let view = HomeView(today: today, claude: claude, openSearch: openSearch)
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.minSize]
-        let window = HomeNSWindow(contentViewController: controller)
+        let window = NSWindow(contentViewController: controller)
         window.title = "Recall"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
@@ -20,6 +20,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
         _ = window.setFrameAutosaveName("RecallHome")
         return window
     }()
+    private lazy var menu = HomeMenu.make()
 
     init(
         today: TodayModel,
@@ -33,6 +34,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
 
     func show() {
         NSApp.setActivationPolicy(.regular)
+        NSApp.mainMenu = menu
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
@@ -43,18 +45,8 @@ final class HomeWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        NSApp.mainMenu = nil
         NSApp.setActivationPolicy(.accessory)
-    }
-}
-
-private final class HomeNSWindow: NSWindow {
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
-            performClose(nil)
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
     }
 }
 

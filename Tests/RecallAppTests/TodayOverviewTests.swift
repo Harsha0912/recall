@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RecallCore
 import Testing
@@ -128,4 +129,21 @@ private func notice(
     _ today: TodayOverview?
 ) -> TodayOverview.Notice? {
     TodayOverview.notice(isOpen: open, failed: failed, isPaused: paused, overview: today)
+}
+
+@MainActor @Test func homeMenuQuitsClosesAndEdits() {
+    let bar = HomeMenu.make()
+    #expect(bar.items.map(\.title) == ["Recall", "File", "Edit"])
+    let items = bar.items.compactMap(\.submenu).flatMap(\.items)
+    #expect(items.map(\.keyEquivalent) == ["q", "w", "x", "c", "v", "a"])
+    let actions: [Selector?] = [
+        #selector(NSApplication.terminate(_:)),
+        #selector(NSWindow.performClose(_:)),
+        #selector(NSText.cut(_:)),
+        #selector(NSText.copy(_:)),
+        #selector(NSText.paste(_:)),
+        #selector(NSText.selectAll(_:)),
+    ]
+    #expect(items.map(\.action) == actions)
+    #expect(items.allSatisfy { $0.target == nil })
 }
