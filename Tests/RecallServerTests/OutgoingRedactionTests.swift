@@ -89,3 +89,25 @@ private func promptText(_ server: MCPServer, _ params: String) async throws -> S
     #expect(text.contains("Pay \(mask)"))
     #expect(!text.contains(card))
 }
+
+@Test func theNowPromptMasksACardNumberInAWindowTitle() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-60),
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Checkout \(card)",
+            url: "https://shop.example/pay",
+            text: "pay",
+            source: .accessibility
+        )
+    )
+    let server = MCPServer(queries: test.queries)
+
+    let text = try await promptText(server, #"{"name":"now"}"#)
+
+    #expect(text.contains("Safari: Checkout \(mask)"))
+    #expect(!text.contains(card))
+}

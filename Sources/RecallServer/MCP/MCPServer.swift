@@ -234,6 +234,8 @@ public struct MCPServer: Sendable {
                 return .success(id: id, result: try tools.standup(arguments: arguments, now: now))
             case "week":
                 return .success(id: id, result: try tools.week(arguments: arguments, now: now))
+            case "now":
+                return .success(id: id, result: try tools.now(arguments: arguments, now: now))
             default:
                 return .failure(id: id, code: -32_602, message: "Unknown prompt.")
             }
