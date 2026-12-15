@@ -36,14 +36,17 @@ public struct SearchService: Sendable {
         }
         if mode != .keyword, let engine {
             do {
-                try await addMeaningResults(for: request, engine: engine, to: &lists)
+                var combined = lists
+                try await addMeaningResults(for: request, engine: engine, to: &combined)
                 let counts = try database.embeddings.counts(model: engine.modelID)
+                lists = combined
                 if counts.indexedMoments == 0, counts.indexedTranscripts == 0 {
                     note = "Nothing is indexed for meaning search yet. Run `recall index run`."
                 }
             } catch let error where mode == .hybrid && !(error is CancellationError) {
+                try Task.checkCancellation()
                 mode = .keyword
-                note = "Keyword search only. Meaning search failed: \(error)"
+                note = "Keyword search only. Meaning search failed."
             }
         }
         let items = lists.fused(limit: request.limit)
