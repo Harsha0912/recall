@@ -1,8 +1,10 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import RecallServer
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 @testable import RecallApp
@@ -158,6 +160,25 @@ struct PanelSearchFixture {
         #expect(error.localizedDescription.contains("private engine detail") == false)
         #expect(error.localizedDescription.contains("keyword search"))
     }
+}
+
+@Test func panelShowsTheWeakMatchNoteInsteadOfSayingItIsIndexing() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(0)
+    let engine = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
+    let now = fixture.start.addingTimeInterval(86_400)
+    try await EmbeddingIndexer(database: fixture.context.database, engine: engine, battery: .never)
+        .indexAll(now: { now })
+    let search = PanelSearch(
+        context: fixture.context,
+        search: ServiceSearch(database: fixture.context.database, engine: engine)
+    )
+
+    let answer = try await search.results(RecallKit.SearchRequest(query: "zxqvbn flurbleglorp"))
+
+    #expect(answer.items.count == 1)
+    #expect(answer.note == SearchService.weakMatchNote)
 }
 
 @Test func panelFilterChoicesComeFromStoredNames() async throws {

@@ -7,21 +7,24 @@ enum DayRecap {
     static let appLimit = 8
     static let windowLimit = 8
     static let titleLimit = 80
+    static let talkLimit = 6
+    static let talkGap: TimeInterval = 300
 
     static func markdown(
         day: String,
         visits: [WindowVisit],
         moments: [Moment],
         away: [DateInterval] = [],
+        speech: [TranscriptRecord] = [],
         searches: [WebSearchList.Search],
         timeZone: TimeZone
     ) -> String {
         var lines = [
             "# Recap for \(day)",
             "",
-            "Built by rules from the apps, windows and searches Recall saw. No model wrote it.",
+            "Built by rules from apps, windows, speech and searches Recall saw. No model wrote it.",
         ]
-        guard !visits.isEmpty || !searches.isEmpty else {
+        guard !visits.isEmpty || !speech.isEmpty || !searches.isEmpty else {
             return (lines + ["", "Nothing was recorded on this day."]).joined(separator: "\n")
         }
         let clock = clockFormatter(timeZone)
@@ -61,11 +64,48 @@ enum DayRecap {
             lines.append(line + ", \(onScreen(seen(visit)))")
         }
 
+        let talks = conversations(speech)
+        if !talks.isEmpty {
+            lines += ["", "## Speech", ""]
+            let kept = talks.sorted { ($1.count, $0[0].startedAt) < ($0.count, $1[0].startedAt) }
+                .prefix(talkLimit)
+                .sorted { $0[0].startedAt < $1[0].startedAt }
+            for talk in kept {
+                let end = talk.map(\.endedAt).max() ?? .distantPast
+                let labels = Set(
+                    talk.compactMap { $0.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                )
+                var line = "- \(span(talk[0].startedAt, end)): \(talk.count) "
+                line += talk.count == 1 ? "line" : "lines"
+                if labels.count > 1 { line += ", \(labels.count) speaker labels" }
+                lines.append(line)
+            }
+            if talks.count > kept.count {
+                lines.append("- and \(talks.count - kept.count) more")
+            }
+            lines += ["", "Use get_transcript with since and until to read speech by start time."]
+        }
+
         if !searches.isEmpty {
             lines += ["", "## Searches", ""]
             lines += searches.map { "- \(oneLine($0.query)) (\(oneLine($0.site)))" }
         }
         return lines.joined(separator: "\n")
+    }
+
+    static func conversations(_ speech: [TranscriptRecord]) -> [[TranscriptRecord]] {
+        var talks: [[TranscriptRecord]] = []
+        var lastEnd = Date.distantPast
+        for record in speech.sorted(by: { $0.startedAt < $1.startedAt }) {
+            if talks.isEmpty || record.startedAt.timeIntervalSince(lastEnd) >= talkGap {
+                talks.append([record])
+            } else {
+                talks[talks.count - 1].append(record)
+            }
+            lastEnd = max(lastEnd, record.endedAt)
+        }
+        return talks
     }
 
     struct WindowKey: Hashable {

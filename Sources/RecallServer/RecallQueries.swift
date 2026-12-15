@@ -176,11 +176,22 @@ public struct RecallQueries: Sendable {
             visit.lastSeen = min(visit.lastSeen, end.addingTimeInterval(-1))
             return visit
         }
+        let speech = try database.transcripts.segments(from: start, to: end, withTextOnly: true).map
+        {
+            var segment = $0
+            segment.startedAt = max(segment.startedAt, start)
+            segment.endedAt = max(
+                segment.startedAt,
+                min(segment.endedAt, end.addingTimeInterval(-1))
+            )
+            return segment
+        }
         let recap = DayRecap.markdown(
             day: date,
             visits: visits,
             moments: try database.moments.moments(from: start, to: end),
             away: try database.moments.awayStretches(from: start, to: end),
+            speech: speech,
             searches: try searches(from: start, to: end, limit: 15),
             timeZone: .current
         )

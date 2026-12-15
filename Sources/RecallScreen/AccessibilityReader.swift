@@ -55,50 +55,45 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         guard Self.isTrusted else {
             throw ReadError.notTrusted
         }
-        guard let app = NSWorkspace.shared.frontmostApplication,
-            let found = focusedWindow(of: app)
-        else {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
             return nil
         }
-        var snapshot = found.snapshot
-        let listed = exclusions.exclusionReason(
-            bundleID: snapshot.bundleID,
-            windowTitle: snapshot.windowTitle,
-            url: nil
-        )
-        if snapshot.isBrowser == true, listed == nil {
-            snapshot.url = urlReader.url(in: found.window)
+        return readWindow(of: app) { window, _, initial in
+            var snapshot = initial
+            let listed = exclusions.exclusionReason(
+                bundleID: snapshot.bundleID,
+                windowTitle: snapshot.windowTitle,
+                url: nil
+            )
+            if snapshot.isBrowser == true, listed == nil {
+                snapshot.url = urlReader.url(in: window)
+            }
+            return snapshot
         }
-        return snapshot
     }
 
     func snapshot(of app: NSRunningApplication) -> ScreenSnapshot? {
-        guard let found = focusedWindow(of: app) else {
-            return nil
-        }
-        let appElement = found.appElement
-        return readContent(
-            in: found.window,
-            snapshot: found.snapshot,
-            launchDate: found.snapshot.bundleID == "com.google.Chrome" ? app.launchDate : nil
-        ) {
-            guard app.isActive, !app.isTerminated else { return .invalidUIElement }
-            self.verification?.record(.documentRequested)
-            return AXUIElementSetAttributeValue(
-                appElement,
-                "AXEnhancedUserInterface" as CFString,
-                kCFBooleanTrue
-            )
+        readWindow(of: app) { window, appElement, snapshot in
+            readContent(
+                in: window,
+                snapshot: snapshot,
+                launchDate: snapshot.bundleID == "com.google.Chrome" ? app.launchDate : nil
+            ) {
+                guard app.isActive, !app.isTerminated else { return .invalidUIElement }
+                self.verification?.record(.documentRequested)
+                return AXUIElementSetAttributeValue(
+                    appElement,
+                    "AXEnhancedUserInterface" as CFString,
+                    kCFBooleanTrue
+                )
+            }
         }
     }
 
-    private struct FocusedWindow {
-        let appElement: AXUIElement
-        let window: AXElementNode
-        let snapshot: ScreenSnapshot
-    }
-
-    private func focusedWindow(of app: NSRunningApplication) -> FocusedWindow? {
+    private func readWindow(
+        of app: NSRunningApplication,
+        read: (AXElementNode, AXUIElement, ScreenSnapshot) -> ScreenSnapshot
+    ) -> ScreenSnapshot? {
         guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
             let bundleID = app.bundleIdentifier
         else {
@@ -115,28 +110,48 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return nil
         }
 
-        guard let windowTitle = Self.windowTitle(from: window.readString(kAXTitleAttribute))
-        else {
-            return nil
-        }
-
         let appName = app.localizedName ?? bundleID
-        var snapshot = ScreenSnapshot(
-            appName: appName,
-            bundleID: bundleID,
-            windowTitle: windowTitle,
-            text: "",
-            capturedAt: Date(),
-            window: window.frame.map {
-                WindowPlace(processID: app.processIdentifier, frame: $0, title: windowTitle)
+        return Self.readWithSteadyTitle(
+            title: { window.readString(kAXTitleAttribute) },
+            discard: { textReuse.forget() },
+            read: { windowTitle in
+                var snapshot = ScreenSnapshot(
+                    appName: appName,
+                    bundleID: bundleID,
+                    windowTitle: windowTitle,
+                    text: "",
+                    capturedAt: Date(),
+                    window: window.frame.map {
+                        WindowPlace(processID: app.processIdentifier, frame: $0, title: windowTitle)
+                    }
+                )
+
+                let isBrowser =
+                    detection.kind(processID: app.processIdentifier, bundleID: bundleID)
+                    == .browser
+                snapshot.isBrowser = isBrowser
+                return read(window, appElement, snapshot)
             }
         )
+    }
 
-        let isBrowser =
-            detection.kind(processID: app.processIdentifier, bundleID: bundleID)
-            == .browser
-        snapshot.isBrowser = isBrowser
-        return FocusedWindow(appElement: appElement, window: window, snapshot: snapshot)
+    static func readWithSteadyTitle(
+        title readTitle: () -> AttributeRead,
+        discard: () -> Void = {},
+        read: (String) -> ScreenSnapshot
+    ) -> ScreenSnapshot? {
+        for _ in 0..<2 {
+            guard let before = windowTitle(from: readTitle()) else {
+                discard()
+                return nil
+            }
+            let snapshot = read(before)
+            if windowTitle(from: readTitle()) == before {
+                return snapshot
+            }
+            discard()
+        }
+        return nil
     }
 
     func readContent<Node: AccessibilityNode>(
