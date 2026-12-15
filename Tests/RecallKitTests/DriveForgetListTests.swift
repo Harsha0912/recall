@@ -62,3 +62,33 @@ func driveForgetReadFailurePreservesQueueAndStopsBackup(_ malformed: Data) async
     #expect(drive.calls.isEmpty)
     #expect(try Data(contentsOf: queue) == malformed)
 }
+
+@Test func driveRecoveryPreservesLaterRequestsAndRejectsCorruption() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let queue = folder.appendingPathComponent(DriveForgetList.fileName)
+    let recovery = folder.appendingPathComponent(DriveForgetList.recoveryFileName)
+    func recover(_ name: String) throws {
+        try Data([0xff]).write(to: queue)
+        #expect(throws: (any Error).self) {
+            try DriveForgetList.addIfEnabled([name], in: folder)
+        }
+        try Data().write(to: queue)
+    }
+    try recover("first.enc")
+    let first = try DriveForgetList.snapshot(in: folder)
+    #expect(first.contains("first.enc"))
+    try recover("late.enc")
+    try DriveForgetList.acknowledge(first, in: folder)
+    let remaining = try DriveForgetList.snapshot(in: folder)
+    #expect(!remaining.contains("first.enc"))
+    #expect(remaining.contains("late.enc"))
+    #expect(try !DriveForgetList.turnOffIfEmpty(in: folder))
+
+    try Data([0xff]).write(to: recovery)
+    #expect(throws: DecodingError.self) { try DriveForgetList.snapshot(in: folder) }
+    #expect(throws: DecodingError.self) { try DriveForgetList.turnOffIfEmpty(in: folder) }
+    #expect(GoogleDriveSwitch.isOn(in: folder))
+    #expect(try Data(contentsOf: recovery) == Data([0xff]))
+}
