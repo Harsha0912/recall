@@ -129,7 +129,11 @@ public struct RecallQueries: Sendable {
                 limit: fetch,
                 withTextOnly: true
             )
-            let page = RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
+            let page = RecordPage(
+                sorted: segments.map(RecordEntry.init(transcript:)),
+                limit: limit,
+                budgetNote: Self.transcriptPageNote
+            )
             if segments.count < fetch || page.entries.count < fetch {
                 return page
             }
@@ -148,6 +152,9 @@ public struct RecallQueries: Sendable {
         let since = try database.transcripts.speechGroupStart(count, before: until) ?? until
         return (since, until)
     }
+
+    static let transcriptPageNote =
+        "Page ended near 6 KB, before limit. Next: since=nextSince, same until and speaker."
 
     public func digest(_ parameters: QueryParameters) throws -> DigestResponse {
         try parameters.requireOnly(["date"])
