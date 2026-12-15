@@ -16,9 +16,9 @@ enum PermissionSteps {
         Recall uses three macOS permissions. Each one is a switch in
         System Settings > Privacy & Security.
 
-        The quickest way: click the Recall icon in the menu bar and pick
-        Settings > "Request permissions…". Recall asks for each missing one and opens
-        the right page of System Settings.
+        Click the Recall icon in the menu bar and choose Settings… > Permissions.
+        Choose Request Missing Permissions… to request access. Recall opens
+        System Settings if needed.
 
         Accessibility (screen text):
           1. Open System Settings > Privacy & Security > Accessibility.
@@ -32,8 +32,7 @@ enum PermissionSteps {
 
         Microphone (audio):
           1. Open System Settings > Privacy & Security > Microphone.
-          2. Turn on Recall. It is listed once Recall has asked once, which
-             "Request permissions…" does.
+          2. Turn on Recall. It appears after Recall first requests microphone access.
 
         For the recall command in a terminal:
           macOS asks about the terminal app, not about recall. For

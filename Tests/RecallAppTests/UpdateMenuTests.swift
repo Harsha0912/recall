@@ -20,16 +20,8 @@ struct UpdateMenuTests {
         return state
     }
 
-    private func settingsItems(in entries: [MenuEntry]) throws -> [MenuEntry] {
-        let submenu = entries.compactMap { entry -> [MenuEntry]? in
-            guard case .submenu("Settings", let items) = entry else { return nil }
-            return items
-        }.first
-        return try #require(submenu)
-    }
-
     private func expectDisabled(_ state: MenuState, with line: String) throws {
-        let settings = try settingsItems(in: MenuModel.entries(for: state, now: now))
+        let settings = SettingsSection.general.entries(for: state, now: now)
         #expect(
             settings.contains(
                 .button(
@@ -45,23 +37,14 @@ struct UpdateMenuTests {
         state.updates = nil
         state.googleDrive = GoogleDriveStatus(isOn: true, needsSignIn: true, note: "Drive is full.")
 
-        let settings = try settingsItems(in: MenuModel.entries(for: state, now: now))
+        let settings = SettingsSection.general.entries(for: state, now: now)
 
         #expect(
-            settings == [
-                .button(MenuButton(title: "AI Apps…", action: .openAIApps)),
-                .button(
-                    MenuButton(title: "Unverified browser audio…", action: .browserAudioSettings)
-                ),
-                .loginItem,
-                .button(MenuButton(title: "Request permissions…", action: .requestPermissions)),
-                .button(
-                    MenuButton(
-                        title: "Open Accessibility Settings…",
-                        action: .openAccessibilitySettings
-                    )
-                ),
-                .button(MenuButton(title: "Open data folder", action: .openDataFolder)),
+            settings == [.info("Recall \(RecallVersion.current) (verification only, 1234abcd)")]
+        )
+        #expect(
+            SettingsSection.storage.entries(for: state) == [
+                .button(MenuButton(title: "Open Data Folder", action: .openDataFolder)),
                 .button(
                     MenuButton(
                         title: "Keep old video and audio on Google Drive",
@@ -90,19 +73,18 @@ struct UpdateMenuTests {
             nextCheck: now.addingTimeInterval(6 * 60 * 60)
         )
 
-        let entries = MenuModel.entries(for: state, now: now)
-        let settings = try settingsItems(in: entries)
+        let settings = SettingsSection.general.entries(for: state, now: now)
         let relative = RelativeDateTimeFormatter().localizedString(fromTimeInterval: 6 * 60 * 60)
 
         #expect(
-            entries.first == .info("Recall \(RecallVersion.current) (verification only, 1234abcd)")
+            settings.first == .info("Recall \(RecallVersion.current) (verification only, 1234abcd)")
         )
         #expect(
             settings.contains(.button(MenuButton(title: "Update Now", action: .updateNow(offerID))))
         )
         #expect(settings.contains(.info("Candidate revision 5678efab")))
         #expect(settings.contains(.info("Next daily update check \(relative)")))
-        #expect(settings.contains(.info("Drive is full.")))
+        #expect(SettingsSection.storage.entries(for: state).contains(.info("Drive is full.")))
     }
 
     @Test(arguments: [
@@ -116,7 +98,7 @@ struct UpdateMenuTests {
         var state = recordingState
         state.updates = UpdateMenuState(id: offerID, candidateRevision: revision, nextCheck: now)
 
-        let settings = try settingsItems(in: MenuModel.entries(for: state, now: now))
+        let settings = SettingsSection.general.entries(for: state, now: now)
 
         #expect(
             settings.contains(
@@ -143,7 +125,7 @@ struct UpdateMenuTests {
         )
 
         try expectDisabled(state, with: "Checking for updates…")
-        let settings = try settingsItems(in: MenuModel.entries(for: state, now: now))
+        let settings = SettingsSection.general.entries(for: state, now: now)
         #expect(settings.contains(.info("Daily update check due")))
     }
 

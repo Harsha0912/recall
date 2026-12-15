@@ -18,12 +18,27 @@ extension AppDelegate {
         case .requestPermissions:
             Task {
                 let stillMissing = await PermissionRequester.requestMissing()
+                settingsWindow?.model.refresh()
+                refreshSourceLines()
                 logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
             }
-        case .openAccessibilitySettings:
-            if let url = Permission.accessibility.settingsURL {
-                NSWorkspace.shared.open(url)
+        case .settings(let section):
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
             }
+            if settingsWindow == nil {
+                let model = SettingsModel(
+                    dataDirectory: dataDirectory,
+                    usage: { [dataDirectory] in
+                        (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?
+                            .line
+                    },
+                    handle: { [weak self] in self?.handle($0) }
+                )
+                settingsWindow = SettingsWindow(model: model)
+            }
+            settingsWindow?.model.hotKeys = statusWriter.hotKeys ?? []
+            settingsWindow?.show(section, state: controller.state)
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
@@ -32,6 +47,8 @@ extension AppDelegate {
             copyContext()
         case .pinFrontWindow:
             pinFrontWindow()
+        case .setAppHide(let app, let duration):
+            setAppHide(app, duration: duration)
         case .toggleLocalServer:
             toggleLocalServer()
         case .toggleGoogleDrive:
@@ -68,7 +85,7 @@ extension AppDelegate {
         } catch {
             logger.error("hot keys unavailable: \(String(describing: error), privacy: .public)")
             controller.update {
-                $0.searchShortcutIssue = "Shortcuts unavailable. Use Open search above."
+                $0.searchShortcutIssue = "Shortcuts unavailable. Choose Search Recall in the menu."
             }
             statusWriter.hotKeys = ["unavailable: \(error)"]
             return
@@ -92,6 +109,7 @@ extension AppDelegate {
                 case .control(.togglePause): controller.update { $0.pauseHotKey = combo }
                 case .openSearchPage: controller.update { $0.searchHotKey = combo }
                 case .copyContext: controller.update { $0.contextHotKey = combo }
+                case .pinFrontWindow: controller.update { $0.pinHotKey = combo }
                 default: break
                 }
             } catch {

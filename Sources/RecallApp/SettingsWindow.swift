@@ -1,0 +1,239 @@
+import AppKit
+import RecallCore
+import RecallKit
+import SwiftUI
+
+@MainActor
+@Observable
+final class SettingsModel {
+    var section = SettingsSection.general
+    var state = MenuState()
+    var loginStatus = LoginItemStatus.notFound
+    var permissions: PermissionReport?
+    var receipt: String?
+    var hiddenApps: [ActiveAppHide] = []
+    var hiddenAppsUnavailable = false
+    private let dataDirectory: URL
+    var hotKeys: [String] = []
+    var presentation = UUID()
+    private let check: () -> PermissionReport
+    private let login: LoginItem
+    private let usage: () -> String?
+    let handle: (MenuAction) -> Void
+
+    init(
+        login: LoginItem = .system,
+        check: @escaping () -> PermissionReport = Permissions.current,
+        dataDirectory: URL,
+        usage: @escaping () -> String?,
+        handle: @escaping (MenuAction) -> Void
+    ) {
+        self.dataDirectory = dataDirectory
+        self.check = check
+        self.login = login
+        self.usage = usage
+        self.handle = handle
+    }
+
+    func refresh() {
+        switch section {
+        case .general: loginStatus = login.status
+        case .permissions: permissions = check()
+        case .aiApps: receipt = usage()
+        case .hiddenApps:
+            do {
+                hiddenApps = try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
+                    .activeAppHides()
+                hiddenAppsUnavailable = false
+            } catch {
+                hiddenApps = []
+                hiddenAppsUnavailable = true
+            }
+        default: break
+        }
+    }
+
+    var entries: [MenuEntry] {
+        var snapshot = state
+        snapshot.claudeLine = receipt
+        var entries = section.entries(for: snapshot)
+        if section == .advanced {
+            entries += hotKeys.filter { !$0.hasPrefix("Search ") || state.searchHotKey == nil }.map(
+                MenuEntry.info
+            )
+        }
+        return entries
+    }
+
+    func setLogin(_ enabled: Bool) {
+        do {
+            try login.setEnabled(enabled)
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.messageText = "Recall could not change Open at Login."
+            alert.runModal()
+        }
+        refresh()
+    }
+}
+
+@MainActor
+final class SettingsWindow: NSWindow {
+    let model: SettingsModel
+
+    init(model: SettingsModel) {
+        self.model = model
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            backing: .buffered,
+            defer: true
+        )
+        title = "Recall Settings"
+        isReleasedWhenClosed = false
+        contentView = NSHostingView(rootView: SettingsView(model: model))
+        contentMinSize = NSSize(width: 620, height: 360)
+        center()
+    }
+
+    func show(_ section: SettingsSection, state: MenuState) {
+        model.state = state
+        model.presentation = UUID()
+        model.section = section
+        if isKeyWindow { model.refresh() }
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        model.refresh()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "w": performClose(nil)
+            case "c":
+                return firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil) ?? false
+            default: return super.performKeyEquivalent(with: event)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+private struct SettingsView: View {
+    let model: SettingsModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            List(
+                SettingsSection.allCases,
+                selection: Binding<SettingsSection?>(
+                    get: { model.section },
+                    set: { if let section = $0 { model.section = section } }
+                )
+            ) { section in
+                Label(section.rawValue, systemImage: section.symbol)
+                    .padding(.vertical, 4)
+            }
+            .listStyle(.sidebar)
+            .frame(width: 178)
+            .accessibilityLabel("Settings sections")
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.section.rawValue)
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    .padding([.horizontal, .top], 20)
+                Form {
+                    if model.section == .general { login }
+                    if model.section == .permissions { permissionRows }
+                    ForEach(Array(model.entries.enumerated()), id: \.offset) { _, entry in
+                        switch entry {
+                        case .info(let text):
+                            Text(verbatim: text)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        case .button(let item):
+                            control(item).disabled(!item.isEnabled)
+                        default: EmptyView()
+                        }
+                    }
+                    if model.section == .hiddenApps { HiddenAppsSection(model: model) }
+                    if model.section == .storage && model.state.googleDrive != nil {
+                        Text(
+                            "When the archive is on, Recall checks the encrypted copy on Drive before removing older video and audio from this Mac."
+                        )
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .formStyle(.grouped)
+                .id(model.section)
+                .id(model.presentation)
+            }
+        }
+        .onChange(of: model.section) { model.refresh() }
+    }
+
+    @ViewBuilder private var login: some View {
+        Toggle(
+            "Open at Login",
+            isOn: Binding(
+                get: { model.loginStatus == .enabled || model.loginStatus == .requiresApproval },
+                set: { model.setLogin($0) }
+            )
+        )
+        .disabled(model.loginStatus == .notFound)
+        if model.loginStatus == .requiresApproval || model.loginStatus == .notFound {
+            Text(LoginItem.describe(model.loginStatus))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var permissionRows: some View {
+        if let permissions = model.permissions {
+            ForEach(OnboardingStep.steps(for: permissions)) { step in
+                LabeledContent(step.title) {
+                    Text(step.isDone ? "Granted" : "Not granted")
+                    Button("Review…") {
+                        if let url = step.permission.settingsURL { NSWorkspace.shared.open(url) }
+                    }
+                    .accessibilityLabel("Review \(step.title) in System Settings")
+                }
+                if !step.isDone, let note = step.note {
+                    Text(note).foregroundStyle(.secondary).fixedSize(
+                        horizontal: false,
+                        vertical: true
+                    )
+                }
+            }
+        }
+        Button("Recheck Permissions") { model.refresh() }
+    }
+
+    @ViewBuilder private func control(_ item: MenuButton) -> some View {
+        switch item.action {
+        case .control(.toggleCallMode), .control(.toggleVisualRecord), .toggleGoogleDrive,
+            .toggleLocalServer:
+            Toggle(
+                item.title,
+                isOn: Binding(
+                    get: { item.isChecked },
+                    set: { if $0 != item.isChecked { model.handle(item.action) } }
+                )
+            )
+        default:
+            HStack {
+                Button(item.title) { model.handle(item.action) }
+                if let shortcut = item.shortcut {
+                    Spacer()
+                    Text(shortcut.symbols).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}

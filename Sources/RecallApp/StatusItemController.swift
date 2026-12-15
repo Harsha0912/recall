@@ -5,17 +5,15 @@ import RecallCore
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private let onAction: (MenuAction) -> Void
+    private let renderer: StatusMenuRenderer
     private var state = MenuState()
     private var lastIcon: StatusIconModel?
-    private var actions: [MenuAction] = []
     private var watchedWindow: NSWindow?
     private var occlusionWatch: NSObjectProtocol?
     var onShownChange: (Bool) -> Void = { _ in }
-    var claudeLine: () -> String? = { nil }
 
     init(onAction: @escaping (MenuAction) -> Void) {
-        self.onAction = onAction
+        renderer = StatusMenuRenderer(onAction: onAction)
         super.init()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -84,21 +82,57 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        actions = []
         var shown = state
-        shown.claudeLine = claudeLine()
-        for entry in MenuModel.entries(for: shown) {
-            menu.addItem(makeItem(entry))
+        shown.frontApp = Self.frontApp()
+        renderer.populate(menu, state: shown)
+    }
+
+    private static func frontApp() -> FrontApp? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            let bundleID = app.bundleIdentifier, bundleID != Bundle.main.bundleIdentifier
+        else { return nil }
+        return FrontApp(name: app.localizedName ?? bundleID, bundleID: bundleID)
+    }
+}
+
+@MainActor
+final class StatusMenuRenderer: NSObject {
+    private let onAction: (MenuAction) -> Void
+
+    init(onAction: @escaping (MenuAction) -> Void) {
+        self.onAction = onAction
+    }
+
+    func populate(_ menu: NSMenu, state: MenuState) {
+        menu.removeAllItems()
+        menu.autoenablesItems = false
+        menu.minimumWidth = 288
+        for entry in MenuModel.entries(for: state) {
+            let item = makeItem(entry)
+            menu.addItem(item)
+            if menu.numberOfItems == 1 {
+                let symbol =
+                    switch state.phase {
+                    case .paused, .away, .asleep: "pause.circle"
+                    case .needsPermission, .error: "exclamationmark.triangle"
+                    case .recording:
+                        state.permissionProblem == nil
+                            ? "record.circle" : "exclamationmark.triangle"
+                    case .starting, .upgrading: "clock"
+                    }
+                item.image = image(symbol)
+            }
         }
+    }
+
+    private func image(_ name: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
 
     private func makeItem(_ entry: MenuEntry) -> NSMenuItem {
         switch entry {
         case .separator:
             return .separator()
-        case .loginItem:
-            return LoginItemMenuItem.make()
         case .submenu(let title, let entries):
             let submenu = NSMenu(title: title)
             submenu.autoenablesItems = false
@@ -106,6 +140,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 submenu.addItem(makeItem(entry))
             }
             let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            if case .button(let first) = entries.first {
+                switch first.action {
+                case .control(.pauseFor): parent.image = image("clock")
+                case .setAppHide(let app, _):
+                    parent.image = image("eye.slash")
+                    parent.title = app.compactHideTitle
+                    submenu.title = parent.title
+                    parent.toolTip =
+                        "Hide screen data for \(app.name) from AI. " + FrontApp.sharingScope
+                    parent.setAccessibilityLabel("Hide screen data for \(app.name) from AI")
+                    parent.setAccessibilityHelp(parent.toolTip)
+                case .deleteLast: parent.image = image("trash")
+                default: break
+                }
+            }
             parent.submenu = submenu
             parent.isEnabled = submenu.items.contains { $0.isEnabled }
             return parent
@@ -119,22 +168,32 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 action: #selector(clicked),
                 keyEquivalent: ""
             )
+            switch button.action {
+            case .openSearchPage: line.image = image("magnifyingglass")
+            case .pinFrontWindow: line.image = image("pin")
+            case .control(.pause): line.image = image("pause")
+            case .control(.resume): line.image = image("play")
+            case .settings(.general): line.image = image("gearshape")
+            case .settings: line.image = image("exclamationmark.triangle")
+            case .retry: line.image = image("arrow.clockwise")
+            case .quit: line.image = image("power")
+            default: break
+            }
             line.target = self
-            line.tag = actions.count
+            line.representedObject = button.action
             line.state = button.isChecked ? .on : .off
             line.isEnabled = button.isEnabled
             if let shortcut = button.shortcut {
                 line.keyEquivalent = shortcut.key.lowercased()
                 line.keyEquivalentModifierMask = Self.modifiers(of: shortcut)
             }
-            actions.append(button.action)
             return line
         }
     }
 
     @objc private func clicked(_ sender: NSMenuItem) {
-        guard actions.indices.contains(sender.tag) else { return }
-        onAction(actions[sender.tag])
+        guard let action = sender.representedObject as? MenuAction else { return }
+        onAction(action)
     }
 
     private static func modifiers(of combo: HotKeyCombo) -> NSEvent.ModifierFlags {

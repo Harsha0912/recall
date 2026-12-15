@@ -30,9 +30,17 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         try lock.withLock {
             stopLocked()
             starts += 1
+            let device = MicrophoneDevice.watchedBuiltIn(
+                watch: { watchDefaultInput(onStop: onStop) },
+                unwatch: removeDefaultInputListener
+            )
+            defer {
+                if self.engine == nil { removeDefaultInputListener() }
+            }
             let engine = AVAudioEngine()
             let input = engine.inputNode
-            let usesBuiltIn = Self.useBuiltInInsteadOfBluetooth(input)
+            let usesBuiltIn = device.map { Self.select($0, on: input) } ?? false
+            if !usesBuiltIn { removeDefaultInputListener() }
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 throw AudioInputError.noDevice("microphone")
@@ -101,9 +109,6 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 throw error
             }
             self.engine = engine
-            if usesBuiltIn {
-                watchDefaultInput(onStop: onStop)
-            }
         }
     }
 
@@ -115,10 +120,9 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         lock.withLock { batcher?.discard() }
     }
 
-    private static func useBuiltInInsteadOfBluetooth(_ input: AVAudioInputNode) -> Bool {
-        guard var device = MicrophoneDevice.builtInInsteadOfBluetooth(),
-            let unit = input.audioUnit
-        else { return false }
+    private static func select(_ id: AudioDeviceID, on input: AVAudioInputNode) -> Bool {
+        guard let unit = input.audioUnit else { return false }
+        var device = id
         let status = AudioUnitSetProperty(
             unit,
             kAudioOutputUnitProperty_CurrentDevice,
@@ -135,12 +139,12 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         return true
     }
 
-    private func watchDefaultInput(onStop: @escaping @Sendable (String) -> Void) {
+    private func watchDefaultInput(onStop: @escaping @Sendable (String) -> Void) -> Bool {
         let start = starts
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self else { return }
             let stopped = self.lock.withLock {
-                guard self.starts == start else { return false }
+                guard self.starts == start, self.defaultInputListener != nil else { return false }
                 self.stopLocked()
                 return true
             }
@@ -155,13 +159,15 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             listenerQueue,
             block
         )
-        if status == noErr {
-            defaultInputListener = block
+        guard status == noErr else {
+            AudioLog.logger.error("cannot watch default input: \(status, privacy: .public)")
+            return false
         }
+        defaultInputListener = block
+        return true
     }
 
-    private func stopLocked() {
-        removeObserver()
+    private func removeDefaultInputListener() {
         if let defaultInputListener {
             var defaultInput = MicrophoneDevice.address(kAudioHardwarePropertyDefaultInputDevice)
             AudioObjectRemovePropertyListenerBlock(
@@ -172,6 +178,11 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             )
             self.defaultInputListener = nil
         }
+    }
+
+    private func stopLocked() {
+        removeObserver()
+        removeDefaultInputListener()
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()

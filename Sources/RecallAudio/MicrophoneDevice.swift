@@ -15,11 +15,31 @@ struct MicrophoneDevice: Equatable, Sendable {
         return inputs.first { $0.transport == kAudioDeviceTransportTypeBuiltIn }?.id
     }
 
-    static func builtInInsteadOfBluetooth() -> AudioDeviceID? {
-        builtInInsteadOfBluetooth(
-            defaultInput: number(kAudioHardwarePropertyDefaultInputDevice, of: system),
-            inputs: inputs()
-        )
+    static func watchedBuiltIn(
+        defaultInput: () -> AudioDeviceID? = {
+            number(kAudioHardwarePropertyDefaultInputDevice, of: system)
+        },
+        availableInputs: () -> [MicrophoneDevice] = inputs,
+        watch: () -> Bool,
+        unwatch: () -> Void
+    ) -> AudioDeviceID? {
+        guard let original = defaultInput(),
+            let device = builtInInsteadOfBluetooth(
+                defaultInput: original,
+                inputs: availableInputs()
+            ),
+            watch()
+        else { return nil }
+        let current = defaultInput()
+        if current == original { return device }
+        if let replacement = builtInInsteadOfBluetooth(
+            defaultInput: current,
+            inputs: availableInputs()
+        ) {
+            return replacement
+        }
+        unwatch()
+        return nil
     }
 
     static let system = AudioObjectID(kAudioObjectSystemObject)
