@@ -6,6 +6,7 @@ import RecallStorage
 extension RecallQueries {
     static let currentMinutes = 30
     static let currentByteLimit = 1_300
+    static let currentMinimumOnScreen: TimeInterval = 15
     static let sessionHours = 4
     static let sessionLimit = 3
     static let readingDays = 3
@@ -88,6 +89,7 @@ extension RecallQueries {
             to: until,
             withText: false
         )
+        let away = try database.moments.awayStretches(from: readingStart, to: until)
         let recent = readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= sessionStart }
         var sessions = SessionSplitter.split(recent)
         var lastActiveDay: Date?
@@ -110,16 +112,17 @@ extension RecallQueries {
         return Self.currentContext(
             minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
+            onScreen: DayRecap.dwellByWindow(
+                readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= since },
+                away: away
+            ),
             searches: try searches(from: since, to: until, limit: 20),
             searchedBefore: searchedBefore,
             sessions: sessions,
             lastActiveDay: lastActiveDay,
             reading: ReadingRanker.rank(
                 recentSearches.map { (query: $0.query, date: $0.searchedAt) },
-                pages: Self.readingPages(
-                    readMoments,
-                    away: try database.moments.awayStretches(from: readingStart, to: until)
-                ),
+                pages: Self.readingPages(readMoments, away: away),
                 now: until,
                 limit: Self.readingLimit
             ),
@@ -194,6 +197,7 @@ extension RecallQueries {
     static func currentContext(
         minutes: Int,
         visits: [WindowVisit],
+        onScreen: [DayRecap.WindowKey: TimeInterval] = [:],
         searches: [WebSearchList.Search],
         searchedBefore: Set<String> = [],
         sessions: [WorkSession] = [],
@@ -207,27 +211,39 @@ extension RecallQueries {
         let sessionNote =
             sessionLines(sessions, lastActiveDay: lastActiveDay, clock: clock, timeZone: timeZone)
             + handleLines(handles, clock: clock)
-        let pages = visits.filter { visit in
+        func seconds(_ visit: WindowVisit) -> TimeInterval {
+            let key = DayRecap.WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url)
+            return onScreen[key] ?? 0
+        }
+        let titled = visits.filter { visit in
             !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
                 && !isResultsPage(visit, of: searches)
-        }.map { visit -> (at: Date, line: String) in
+        }
+        let newest = titled.max { $0.lastSeen < $1.lastSeen }
+        let longest = titled.filter { visit in
+            visit != newest && seconds(visit) >= currentMinimumOnScreen
+        }.sorted { first, second in
+            (seconds(first), first.lastSeen) > (seconds(second), second.lastSeen)
+        }
+        let pages = ([newest].compactMap { $0 } + longest).map { visit -> String in
             let title = DayRecap.title(visit.windowTitle, app: visit.app)
             var line = "\(DayRecap.oneLine(visit.app)): \(DayRecap.oneLine(title))"
             if let host = host(of: visit), !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"
             }
-            return (at: visit.lastSeen, line: line)
+            let minutes = Int((seconds(visit) / 60).rounded())
+            let time = minutes < 1 ? "<1 min" : "\(minutes) min"
+            return "\(clock.string(from: visit.lastSeen)) \(line) (\(time))"
         }
         let fresh = searches.filter { !searchedBefore.contains($0.query.lowercased()) }
         let typed = fresh.map { search -> (at: Date, line: String) in
             let line =
                 "searched \"\(DayRecap.oneLine(search.query))\" on \(DayRecap.oneLine(search.site))"
             return (at: search.searchedAt, line: line)
-        }
-        let entries = (pages + typed).sorted { first, second in
+        }.sorted { first, second in
             first.at != second.at ? first.at > second.at : first.line < second.line
         }
-        let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
+        let all = pages + typed.map { "\(clock.string(from: $0.at)) \($0.line)" }
         let readingByEvidence = (0...reading.count).map { evidence in
             readingLines(reading, timeZone: timeZone, evidence: evidence)
         }
@@ -239,8 +255,9 @@ extension RecallQueries {
             }
             let header =
                 (top + [
-                    "Last \(minutes) minutes of windows and pages opened and searches made, "
-                        + "newest first, times in \(timeZone.identifier), no screen text:"
+                    "Last \(minutes) minutes of windows and pages opened, the newest first "
+                        + "and then the longest on screen, then searches made, newest first, "
+                        + "times in \(timeZone.identifier), no screen text:"
                 ]).joined(separator: "\n")
             return note(header, shown, leftOut: all.count - shown.count)
         }
@@ -377,7 +394,7 @@ extension RecallQueries {
 
     private static func note(_ header: String, _ lines: [String], leftOut: Int) -> String {
         let more =
-            "\(leftOut) older entries left out; get_recent_activity and get_web_searches "
+            "\(leftOut) more entries left out; get_recent_activity and get_web_searches "
             + "list them."
         return ([header] + lines + (leftOut > 0 ? [more] : [])).joined(separator: "\n")
     }

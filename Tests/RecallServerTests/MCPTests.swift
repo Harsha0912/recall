@@ -376,7 +376,7 @@ private func toolText(_ reply: [String: Any]) -> String {
 
     let text = toolText(reply)
     #expect((reply["result"] as? [String: Any])?["isError"] == nil)
-    #expect(text.contains("Last 30 minutes of windows and pages opened and searches made"))
+    #expect(text.contains("Last 30 minutes of windows and pages opened, the newest first"))
     #expect(text.contains(#"searched "swift actors" on www.google.com"#))
     let notes = try #require(text.range(of: "Notes: Groceries"))
     let budget = try #require(text.range(of: "Safari: Budget sheet (example.com)"))
@@ -440,7 +440,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     )
 
     let text = toolText(reply)
-    #expect(text.contains("Last 30 minutes of windows and pages opened and searches made"))
+    #expect(text.contains("Last 30 minutes of windows and pages opened, the newest first"))
     #expect(!text.contains(#"searched "swift actors""#))
     #expect(!text.contains("Google Search"))
 }
