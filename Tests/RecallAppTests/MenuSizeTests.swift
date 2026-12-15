@@ -11,6 +11,8 @@ import Testing
     state.isDatabaseOpen = true
     state.lastTick = .recording
     state.recordsPrivateWindows = true
+    state.lastScreenText = Date().addingTimeInterval(-50)
+    state.lastMicEnd = Date().addingTimeInterval(-1200)
     state.searchHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+F")
     state.pauseHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+R")
     state.contextHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+K")
@@ -26,11 +28,20 @@ import Testing
         return menu.size
     }
     let normal = size()
+    state.lastScreenText = Date().addingTimeInterval(-888 * 86400)
+    state.lastMicEnd = Date().addingTimeInterval(-888 * 86400)
+    #expect(size() == normal)
     state.pinHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+P")
     let pinned = size()
     #expect(pinned.width == normal.width)
-    state.frontApp = FrontApp(name: String(repeating: "Long app ", count: 100), bundleID: "test")
-    let withApp = size()
+    let target = FrontApp(name: String(repeating: "Long app ", count: 100), bundleID: "test")
+    state.frontApp = target
+    let combined = NSMenu()
+    renderer.populate(combined, state: state)
+    #expect(combined.item(withTitle: "Screen 2y · Mic 2y ago") != nil)
+    #expect(combined.item(withTitle: "Pin This Window")?.keyEquivalent == "p")
+    #expect(combined.item(withTitle: target.compactHideTitle)?.submenu != nil)
+    let withApp = combined.size
     #expect(withApp.width == normal.width)
     #expect(withApp.height < 800 - 32)
     state.frontApp = nil

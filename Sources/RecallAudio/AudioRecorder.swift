@@ -89,6 +89,8 @@ public actor AudioRecorder: CaptureSource {
         }
     }
 
+    public nonisolated var lastSavedMicrophoneEnd: Date? { saver.lastMicEnd }
+
     public func start() async throws {
         saver.removeLeftovers()
         queue = ChunkQueue(handler: chunkHandler)
@@ -123,6 +125,7 @@ public actor AudioRecorder: CaptureSource {
             await recorder.discardOpenChunk()
         }
         await chunkHandler.discardBuffered()
+        saver.forgetMicEnd()
     }
 
     public func isHoldingAudio() async -> Bool {
@@ -184,6 +187,7 @@ public actor AudioRecorder: CaptureSource {
         }
         if state.paused, let queue {
             saver.delete(segmentIDs: await queue.dropWaiting())
+            saver.forgetMicEnd()
         }
         if !streamsOn.subtracting(nowOn).isEmpty {
             queue?.finishStretches()

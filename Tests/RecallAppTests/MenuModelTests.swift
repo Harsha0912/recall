@@ -660,3 +660,30 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(state.menuStatus == "Recording")
     #expect(state.menuWarning == nil)
 }
+
+@Test func theMenuShowsOnlyKnownSaveAgesWhileRecordingWithoutWarnings() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.sourceLines = ["Audio: mic recording, system recording"]
+    state.lastScreenText = now.addingTimeInterval(-8)
+    state.lastMicEnd = now.addingTimeInterval(-120)
+    let entries = MenuModel.entries(for: state, now: now)
+    #expect(infoLines(entries) == ["Recording", "Screen 8s · Mic 2m ago"])
+    #expect(state.savedAges(at: now.addingTimeInterval(60)) == "Screen 1m · Mic 3m ago")
+    state.control.paused = true
+    #expect(state.savedAges(at: now) == nil)
+    state.control.paused = false
+    state.isAway = true
+    #expect(state.savedAges(at: now) == nil)
+    state.isAway = false
+    state.sourceLines = ["Audio: mic needs Microphone permission"]
+    #expect(state.savedAges(at: now) == nil)
+    state.sourceLines = ["Audio: system recording"]
+    #expect(state.savedAges(at: now) == "Screen 8s ago")
+    #expect(state.savedAges(at: now.addingTimeInterval(100 * 86400)) == "Screen 14w ago")
+    #expect(state.savedAges(at: now.addingTimeInterval(888 * 86400)) == "Screen 2y ago")
+    state.lastScreenText = now.addingTimeInterval(1)
+    #expect(state.savedAges(at: now) == nil)
+}
