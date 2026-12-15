@@ -6,6 +6,7 @@ public final class RecallDatabase: @unchecked Sendable {
     public let transcripts: TranscriptStore
     public let video: VideoStore
     public let embeddings: EmbeddingStore
+    public let pins: PinStore
 
     let database: Database
     let fileURL: URL
@@ -28,6 +29,7 @@ public final class RecallDatabase: @unchecked Sendable {
         transcripts = TranscriptStore(database: database)
         video = VideoStore(database: database)
         embeddings = EmbeddingStore(database: database)
+        pins = PinStore(database: database)
     }
 
     public func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
