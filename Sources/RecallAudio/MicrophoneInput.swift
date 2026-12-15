@@ -7,6 +7,9 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
+    private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private var starts = 0
+    private let listenerQueue = DispatchQueue(label: "io.github.harsha0912.recall.audio-input")
     private var batcher: AudioSampleBatcher?
 
     private let isAway: @Sendable () -> Bool
@@ -26,11 +29,19 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
     ) async throws {
         try lock.withLock {
             stopLocked()
+            starts += 1
             let engine = AVAudioEngine()
             let input = engine.inputNode
+            let usesBuiltIn = Self.useBuiltInInsteadOfBluetooth(input)
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 throw AudioInputError.noDevice("microphone")
+            }
+            let deviceRate = input.inputFormat(forBus: 0).sampleRate
+            guard !usesBuiltIn || format.sampleRate == deviceRate else {
+                throw AudioInputError.unsupportedFormat(
+                    "\(format.sampleRate) Hz from a \(deviceRate) Hz microphone"
+                )
             }
             if let unit = input.audioUnit {
                 var frames = Self.ioBufferFrames
@@ -90,6 +101,9 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 throw error
             }
             self.engine = engine
+            if usesBuiltIn {
+                watchDefaultInput(onStop: onStop)
+            }
         }
     }
 
@@ -101,8 +115,63 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         lock.withLock { batcher?.discard() }
     }
 
+    private static func useBuiltInInsteadOfBluetooth(_ input: AVAudioInputNode) -> Bool {
+        guard var device = MicrophoneDevice.builtInInsteadOfBluetooth(),
+            let unit = input.audioUnit
+        else { return false }
+        let status = AudioUnitSetProperty(
+            unit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &device,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        if status != noErr {
+            AudioLog.logger.error("built-in mic not selected: \(status, privacy: .public)")
+            return false
+        }
+        AudioLog.logger.info("mic uses the built-in microphone, the default input is Bluetooth")
+        return true
+    }
+
+    private func watchDefaultInput(onStop: @escaping @Sendable (String) -> Void) {
+        let start = starts
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            let stopped = self.lock.withLock {
+                guard self.starts == start else { return false }
+                self.stopLocked()
+                return true
+            }
+            if stopped {
+                onStop("the audio device changed")
+            }
+        }
+        var defaultInput = MicrophoneDevice.address(kAudioHardwarePropertyDefaultInputDevice)
+        let status = AudioObjectAddPropertyListenerBlock(
+            MicrophoneDevice.system,
+            &defaultInput,
+            listenerQueue,
+            block
+        )
+        if status == noErr {
+            defaultInputListener = block
+        }
+    }
+
     private func stopLocked() {
         removeObserver()
+        if let defaultInputListener {
+            var defaultInput = MicrophoneDevice.address(kAudioHardwarePropertyDefaultInputDevice)
+            AudioObjectRemovePropertyListenerBlock(
+                MicrophoneDevice.system,
+                &defaultInput,
+                listenerQueue,
+                defaultInputListener
+            )
+            self.defaultInputListener = nil
+        }
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
