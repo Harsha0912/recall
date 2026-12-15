@@ -195,6 +195,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.compactMap { $0["text"] as? String } == ["at 100.1", "at 100.4", "at 100.9"])
     #expect(json?["hasMore"] as? Bool == true)
     #expect(json?["nextSince"] as? String == Date(timeIntervalSince1970: 200).ISO8601Format())
+    #expect(json?["note"] == nil)
 }
 
 @Test func transcriptSaysWhenTheByteBudgetEndsThePageBeforeTheLimit() async throws {
