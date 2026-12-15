@@ -4,7 +4,7 @@ import RecallKit
 import RecallStorage
 
 public struct RecordEntry: Codable, Equatable, Sendable {
-    public static let maxTextLength = 2_000
+    public static let maxTextLength = TimelineText.limit
     public static let pageByteBudget = 6_000
 
     static func pageCount(of all: [RecordEntry], limit: Int) -> Int {
@@ -55,8 +55,13 @@ public struct RecordEntry: Codable, Equatable, Sendable {
         kind = .screen
         startedAt = moment.timestamp
         endedAt = moment.updatedAt
-        text = String(moment.text.prefix(Self.maxTextLength))
-        truncated = moment.text.count > Self.maxTextLength ? true : nil
+        if moment.text.count > Self.maxTextLength {
+            let masked = MCPTools.outgoing(moment.text)
+            text = TimelineText.clip(masked)
+            truncated = text != masked ? true : nil
+        } else {
+            text = moment.text
+        }
         app = moment.appName
         windowTitle = moment.windowTitle
         url = moment.url
