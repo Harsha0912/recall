@@ -16,7 +16,7 @@ enum MenuAction: Equatable {
     case openAIApps
     case browserAudioSettings
     case requestPermissions
-    case openAccessibilitySettings
+    case settings(SettingsSection)
     case openDataFolder
     case openSearchPage
     case copyContext
@@ -34,7 +34,6 @@ enum MenuEntry: Equatable {
     case info(String)
     case button(MenuButton)
     case separator
-    case loginItem
     case submenu(String, [MenuEntry])
 }
 

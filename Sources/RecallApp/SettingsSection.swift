@@ -1,0 +1,168 @@
+import Foundation
+import RecallCore
+import RecallKit
+
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case general = "General"
+    case recording = "Recording"
+    case aiApps = "AI Apps"
+    case storage = "Storage"
+    case permissions = "Permissions"
+    case advanced = "Advanced"
+    case diagnostics = "Diagnostics"
+
+    var id: Self { self }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .recording: "record.circle"
+        case .aiApps: "sparkles"
+        case .storage: "externaldrive"
+        case .permissions: "hand.raised"
+        case .advanced: "slider.horizontal.3"
+        case .diagnostics: "waveform.path.ecg"
+        }
+    }
+
+    func entries(for state: MenuState, now: Date = .now) -> [MenuEntry] {
+        var entries: [MenuEntry] = []
+        func button(_ title: String, _ action: MenuAction, checked: Bool = false) {
+            entries.append(.button(MenuButton(title: title, action: action, isChecked: checked)))
+        }
+        switch self {
+        case .general:
+            entries.append(
+                .info("Recall \(RecallVersion.current)\(state.buildStamp?.suffix ?? "")")
+            )
+            if let updates = state.updates {
+                entries += updateItems(updates, state: state, now: now)
+            }
+        case .recording:
+            button(
+                "System Audio (Call Mode)",
+                .control(.toggleCallMode),
+                checked: state.control.callMode
+            )
+            button(
+                "Save Screen Video",
+                .control(.toggleVisualRecord),
+                checked: state.control.visualRecordEnabled
+            )
+            entries.append(.info("Turning off video still allows screen text capture."))
+            if let records = state.recordsPrivateWindows {
+                entries.append(
+                    .info(records ? "Private windows included" : "Private windows excluded")
+                )
+            }
+            button("Review Unverified Browser Audio…", .browserAudioSettings)
+        case .aiApps:
+            button("Manage Codex and Claude Desktop…", .openAIApps)
+            button("Connect to Claude Code…", .connectClaude)
+            if let line = state.claudeLine { entries.append(.info(line)) }
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Copy Context for Claude",
+                        action: .copyContext,
+                        isEnabled: state.isDatabaseOpen && state.openFailure == nil && !state.isAway
+                            && !state.isAsleep,
+                        shortcut: state.contextHotKey
+                    )
+                )
+            )
+        case .storage:
+            button("Open Data Folder", .openDataFolder)
+            if let drive = state.googleDrive {
+                button(
+                    "Keep old video and audio on Google Drive",
+                    .toggleGoogleDrive,
+                    checked: drive.isOn
+                )
+                if drive.needsSignIn {
+                    button("Sign in to Google Drive again…", .signInToGoogleDrive)
+                }
+                if let note = drive.note { entries.append(.info(note)) }
+            }
+        case .permissions:
+            button("Request Missing Permissions…", .requestPermissions)
+        case .advanced:
+            button("Local Server", .toggleLocalServer, checked: state.isServerEnabled)
+            entries.append(.info("Search Recall works without the local server."))
+            if let shortcut = state.searchHotKey {
+                entries.append(.info("Search Shortcut  \(shortcut.symbols)"))
+            }
+            if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
+        case .diagnostics:
+            entries.append(.info(state.stateLine))
+            if let today = state.today {
+                entries.append(.info(today.line))
+            } else if let count = state.momentCount {
+                entries.append(.info("\(count) moments saved"))
+            }
+            if let permission = state.permissionProblem { entries.append(.info(permission)) }
+            if let issue = state.audioIssue {
+                entries.append(.info(issue.rawValue))
+                if issue == .limited {
+                    entries.append(
+                        .info(
+                            "A privacy check can mute all system audio, including calls. If a browser is involved, save your work and quit the browser completely before reopening it."
+                        )
+                    )
+                }
+            }
+            if state.permissionProblem != nil || state.audioIssue == .unavailable {
+                button("Review Permissions…", .settings(.permissions))
+            }
+            if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
+            if let note = state.googleDrive?.note { entries.append(.info(note)) }
+            entries += state.sourceLines.map(MenuEntry.info)
+        }
+        return entries
+    }
+
+    private func updateItems(
+        _ updates: UpdateMenuState,
+        state: MenuState,
+        now: Date
+    ) -> [MenuEntry] {
+        let status = updates.availability(in: state)
+        var entries: [MenuEntry] = [
+            .button(
+                MenuButton(
+                    title: "Update Now",
+                    action: .updateNow(updates.id),
+                    isEnabled: status == .ready && !updates.isChecking
+                )
+            )
+        ]
+        let statusLine: String? =
+            switch status {
+            case .ready: nil
+            case .call: "Update deferred until call mode is off"
+            case .unsafeCapture: "Update deferred until capture is safe"
+            case .paused: "Update deferred until recording resumes"
+            case .uncertain: "Update unavailable until Recall can check safely"
+            case .busy: "Updater busy. Try again in a moment."
+            }
+        if updates.isChecking {
+            entries.append(.info("Checking for updates…"))
+        } else if let statusLine {
+            entries.append(.info(statusLine))
+        }
+        let revision = updates.candidateRevision
+        if revision.wholeMatch(of: /[0-9a-f]{40}/) != nil {
+            entries.append(.info("Candidate revision \(revision.prefix(8))"))
+        }
+        if updates.nextCheck <= now {
+            entries.append(.info("Daily update check due"))
+        } else {
+            let relative = RelativeDateTimeFormatter().localizedString(
+                for: updates.nextCheck,
+                relativeTo: now
+            )
+            entries.append(.info("Next daily update check \(relative)"))
+        }
+        return entries
+    }
+}
