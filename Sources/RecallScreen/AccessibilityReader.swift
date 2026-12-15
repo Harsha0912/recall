@@ -51,7 +51,54 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         return snapshot(of: app)
     }
 
+    public func frontWindow() throws -> ScreenSnapshot? {
+        guard Self.isTrusted else {
+            throw ReadError.notTrusted
+        }
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            let found = focusedWindow(of: app)
+        else {
+            return nil
+        }
+        var snapshot = found.snapshot
+        let listed = exclusions.exclusionReason(
+            bundleID: snapshot.bundleID,
+            windowTitle: snapshot.windowTitle,
+            url: nil
+        )
+        if snapshot.isBrowser == true, listed == nil {
+            snapshot.url = urlReader.url(in: found.window)
+        }
+        return snapshot
+    }
+
     func snapshot(of app: NSRunningApplication) -> ScreenSnapshot? {
+        guard let found = focusedWindow(of: app) else {
+            return nil
+        }
+        let appElement = found.appElement
+        return readContent(
+            in: found.window,
+            snapshot: found.snapshot,
+            launchDate: found.snapshot.bundleID == "com.google.Chrome" ? app.launchDate : nil
+        ) {
+            guard app.isActive, !app.isTerminated else { return .invalidUIElement }
+            self.verification?.record(.documentRequested)
+            return AXUIElementSetAttributeValue(
+                appElement,
+                "AXEnhancedUserInterface" as CFString,
+                kCFBooleanTrue
+            )
+        }
+    }
+
+    private struct FocusedWindow {
+        let appElement: AXUIElement
+        let window: AXElementNode
+        let snapshot: ScreenSnapshot
+    }
+
+    private func focusedWindow(of app: NSRunningApplication) -> FocusedWindow? {
         guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
             let bundleID = app.bundleIdentifier
         else {
@@ -89,19 +136,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             detection.kind(processID: app.processIdentifier, bundleID: bundleID)
             == .browser
         snapshot.isBrowser = isBrowser
-        return readContent(
-            in: window,
-            snapshot: snapshot,
-            launchDate: bundleID == "com.google.Chrome" ? app.launchDate : nil
-        ) {
-            guard app.isActive, !app.isTerminated else { return .invalidUIElement }
-            self.verification?.record(.documentRequested)
-            return AXUIElementSetAttributeValue(
-                appElement,
-                "AXEnhancedUserInterface" as CFString,
-                kCFBooleanTrue
-            )
-        }
+        return FocusedWindow(appElement: appElement, window: window, snapshot: snapshot)
     }
 
     func readContent<Node: AccessibilityNode>(

@@ -17,7 +17,10 @@ struct TestServer {
     let mediaKey: Data
     let now = Date()
 
-    static func start(allowedOrigins: [String] = []) async throws -> TestServer {
+    static func start(
+        allowedOrigins: [String] = [],
+        claudeHidden: ShareFilter = ShareFilter()
+    ) async throws -> TestServer {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-server-tests-\(UUID().uuidString)")
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
@@ -38,7 +41,8 @@ struct TestServer {
         let server = HTTPServer(
             queries: queries,
             dataDirectory: folder,
-            allowedOrigins: allowedOrigins
+            allowedOrigins: allowedOrigins,
+            claudeHidden: claudeHidden
         )
         let port = try await server.start(port: 0)
         let token = try ServerToken(dataDirectory: folder).loadOrCreate()

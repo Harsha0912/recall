@@ -116,3 +116,16 @@ private func panelItem(_ name: String) -> SearchItem {
     model.accept(result, for: model.request)
     #expect(model.detail == nil)
 }
+
+@MainActor @Test func panelTitleNamesTheTimeRangeItShows() {
+    let model = SearchPanelModel()
+    #expect(model.listTitle == "Latest moments · Type to search all of your history")
+    model.request.query = "invoice"
+    #expect(model.listTitle == "Top matches · Any time")
+    model.period = .week
+    #expect(model.listTitle == "Top matches · Past week")
+    model.request.query = "  "
+    #expect(model.listTitle == "Latest moments · Past week")
+    model.searchBy = nil
+    #expect(model.listTitle == "Phrase matches · Previews may omit words")
+}
