@@ -51,16 +51,19 @@ public struct RecordEntry: Codable, Equatable, Sendable {
     public var speaker: String?
     public var stream: String?
 
-    init(moment: Moment) {
+    init(moment: Moment, headAndTail: Bool = true) {
         kind = .screen
         startedAt = moment.timestamp
         endedAt = moment.updatedAt
-        if moment.text.count > Self.maxTextLength {
+        if moment.text.count <= Self.maxTextLength {
+            text = moment.text
+        } else if headAndTail {
             let masked = MCPTools.outgoing(moment.text)
             text = TimelineText.clip(masked)
             truncated = text != masked ? true : nil
         } else {
-            text = moment.text
+            text = String(moment.text.prefix(Self.maxTextLength))
+            truncated = true
         }
         app = moment.appName
         windowTitle = moment.windowTitle

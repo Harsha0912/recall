@@ -7,7 +7,7 @@ import Testing
 
 private let card = "4111 1111 1111 1111"
 
-private func screen(_ text: String) -> RecordEntry {
+private func screen(_ text: String, headAndTail: Bool = true) -> RecordEntry {
     RecordEntry(
         moment: Moment(
             timestamp: Date(timeIntervalSince1970: 1_000),
@@ -16,7 +16,8 @@ private func screen(_ text: String) -> RecordEntry {
             windowTitle: "Checkout",
             text: text,
             source: .accessibility
-        )
+        ),
+        headAndTail: headAndTail
     )
 }
 
@@ -46,4 +47,13 @@ private func screen(_ text: String) -> RecordEntry {
 
     #expect(entry.text == "Order total\nThanks for your order")
     #expect(entry.truncated == nil)
+}
+
+@Test func theSearchPageStillGetsTheFirstCharactersUnmasked() {
+    let text = card + " " + String(repeating: "b", count: 3_000)
+    let entry = screen(text, headAndTail: false)
+
+    #expect(entry.text == String(text.prefix(RecordEntry.maxTextLength)))
+    #expect(entry.text.hasPrefix(card))
+    #expect(entry.truncated == true)
 }
