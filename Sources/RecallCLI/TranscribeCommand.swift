@@ -136,7 +136,7 @@ struct TranscribeCommand: AsyncParsableCommand {
                     .save(
                         records,
                         stream: stream,
-                        audioSegmentID: nil,
+                        audioSegment: nil,
                         startedAt: startedAt,
                         endedAt: startedAt
                     )
