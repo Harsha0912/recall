@@ -468,13 +468,48 @@ private func toolText(_ reply: [String: Any]) -> String {
     let capabilities = (initialize["result"] as? [String: Any])?["capabilities"] as? [String: Any]
     #expect(capabilities?["prompts"] != nil)
     let prompts = (list["result"] as? [String: Any])?["prompts"] as? [[String: Any]]
-    #expect(prompts?.map { $0["name"] as? String } == ["standup"])
+    #expect(prompts?.map { $0["name"] as? String } == ["standup", "week"])
     let result = try #require(reply["result"] as? [String: Any])
     let messages = try #require(result["messages"] as? [[String: Any]])
     let content = messages.first?["content"] as? [String: Any]
     let text = try #require(content?["text"] as? String)
     #expect(text.hasPrefix(MCPTools.standupAsk))
     #expect(text.hasSuffix("# A quiet day"))
+}
+
+@Test func theWeekPromptSplitsTodaysTimeByTheFoldersGiven() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let today = Calendar.current.startOfDay(for: Date())
+    try test.database.moments.insert(
+        Moment(
+            timestamp: today,
+            appName: "Xcode",
+            bundleID: "com.apple.dt.Xcode",
+            windowTitle: "alpha - main.swift",
+            text: "secret screen words",
+            source: .accessibility,
+            updatedAt: today.addingTimeInterval(600)
+        )
+    )
+    let server = MCPServer(queries: test.queries)
+
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"prompts/get","#
+            + #""params":{"name":"week","arguments":{"folders":"/Users/sam/Code/alpha"}}}"#
+    )
+
+    let result = try #require(reply["result"] as? [String: Any])
+    #expect(result["description"] as? String == "Week review")
+    let messages = try #require(result["messages"] as? [[String: Any]])
+    let content = messages.first?["content"] as? [String: Any]
+    let text = try #require(content?["text"] as? String)
+    #expect(text.hasPrefix(MCPTools.weekAsk))
+    #expect(text.contains("Distinguish received from sent"))
+    #expect(text.contains("- alpha: about 10 min\n- Total: about 10 min"))
+    #expect(text.contains("about 10 min, mostly Xcode"))
+    #expect(!text.contains("secret screen words"))
 }
 
 @Test func unknownPromptsAndBadDatesAreErrors() async throws {

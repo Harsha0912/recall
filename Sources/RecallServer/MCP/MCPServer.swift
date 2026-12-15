@@ -226,12 +226,17 @@ public struct MCPServer: Sendable {
     private func getPrompt(id: JSONValue, params: [String: JSONValue], tools: MCPTools)
         -> JSONRPCReply
     {
-        guard params["name"]?.stringValue == "standup" else {
-            return .failure(id: id, code: -32_602, message: "Unknown prompt.")
-        }
         let arguments = params["arguments"]?.objectValue ?? [:]
+        let now = Date()
         do {
-            return .success(id: id, result: try tools.standup(arguments: arguments, now: Date()))
+            switch params["name"]?.stringValue {
+            case "standup":
+                return .success(id: id, result: try tools.standup(arguments: arguments, now: now))
+            case "week":
+                return .success(id: id, result: try tools.week(arguments: arguments, now: now))
+            default:
+                return .failure(id: id, code: -32_602, message: "Unknown prompt.")
+            }
         } catch let error as APIError {
             return .failure(id: id, code: -32_602, message: error.message)
         } catch {
