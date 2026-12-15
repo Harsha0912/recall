@@ -148,3 +148,39 @@ private func lines(_ note: String) -> [String] {
     #expect(note.contains("Top windows here over 7 days: " + windows))
     #expect(note.contains("more entries left out"))
 }
+
+@Test func projectContextRequiresACompleteNameInTheTitleOrURL() {
+    let project = WeekReview.Project(name: "app", words: ["app", "team-app"])
+    func matches(_ title: String, _ url: String? = nil) -> Bool {
+        let moment = Moment(
+            timestamp: Date(),
+            appName: "Browser",
+            bundleID: "com.example.Browser",
+            windowTitle: title,
+            url: url,
+            text: "",
+            source: .accessibility
+        )
+        return RecallQueries.projectNote(
+            moments: [moment],
+            away: [],
+            project: project,
+            timeZone: .current
+        ) != nil
+    }
+
+    #expect(!matches("WhatsApp"))
+    #expect(!matches("Store", "https://apple.com"))
+    #expect(!matches("my-app-tools"))
+    #expect(!matches("app_server"))
+    #expect(!matches("Project", "https://example.com/team/app2"))
+    #expect(!matches("app.xcodeproj.backup"))
+    #expect(!matches("app.gitlab"))
+    #expect(!matches("app界"))
+    #expect(matches("app.xcodeproj — Xcode"))
+    #expect(matches("team-app.xcworkspace"))
+    #expect(matches("Remote", "https://example.com/team/app.git"))
+    #expect(matches("WhatsApp — APP"))
+    #expect(matches("File.swift — team-app"))
+    #expect(matches("Pull request", "https://example.com/team/App/pull/1"))
+}
