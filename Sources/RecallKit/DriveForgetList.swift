@@ -53,7 +53,9 @@ public enum DriveForgetList {
     package static func turnOffIfEmpty(in directory: URL, database: RecallDatabase? = nil) throws
         -> Bool
     {
-        try ProcessLock.driveForget.held(in: directory) {
+        let transfer = try DriveTransfer.begin(in: directory)
+        defer { try? transfer.close() }
+        return try ProcessLock.driveForget.held(in: directory) {
             guard try snapshotLocked(in: directory, database: database).isEmpty else {
                 return false
             }

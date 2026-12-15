@@ -961,3 +961,58 @@ private func verifyDriveRetryAfterLocalCommit(_ fixture: ArchivingRetentionFixtu
     _ = try await fixture.archiver(drive).forgetPending(database: fixture.database)
     #expect(drive.calls.isEmpty)
 }
+
+private struct DelayedUpload: DriveTransport {
+    let base: ScriptedDrive
+    let whilePending: @Sendable () async throws -> Void
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await base.data(for: request)
+    }
+
+    func upload(for request: URLRequest, fromFile file: URL) async throws -> (Data, URLResponse) {
+        try await whilePending()
+        return try await base.upload(for: request, fromFile: file)
+    }
+
+    func download(for request: URLRequest) async throws -> (URL, URLResponse) {
+        try await base.download(for: request)
+    }
+}
+
+@Test(arguments: [false, true])
+private func deletionSurvivesAnEarlierUpload(overlappingRetry: Bool) async throws {
+    let f = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: f.folder) }
+    try GoogleDriveSwitch.set(true, in: f.folder)
+    let copy = try f.copy(id: "late")
+    let sender = ScriptedDrive([(200, nil, listing()), uploadStarted, (200, nil, copy)])
+    let concurrent = ScriptedDrive([(200, nil, listing())])
+    let second = f.archiver(concurrent)
+    let delayed = DelayedUpload(base: sender) {
+        [database = f.database, media = f.media, file = f.file] in
+        _ = try RecentDeleter(database: database, mediaFolder: media)
+            .delete(from: .distantPast, to: .distantFuture)
+        try #require(try database.pendingDriveRemovals().keys.sorted() == [file])
+        if overlappingRetry {
+            await #expect(throws: DriveTransfer.busy) {
+                try await second.forgetPending(database: database)
+            }
+            #expect(throws: DriveTransfer.busy) {
+                try DriveForgetList.turnOffIfEmpty(in: media.dataDirectory, database: database)
+            }
+            #expect(concurrent.calls.isEmpty)
+        }
+    }
+    let first = MediaArchiver(
+        drive: DriveClient(transport: delayed, accessToken: { "fixture" }),
+        mediaFolder: f.media
+    )
+    let upload = try await first.backUp(f.database, finishedBefore: f.now)
+    try #require(upload.uploaded == [f.file])
+    let final = ScriptedDrive([(200, nil, listing(copy)), (204, nil, "")])
+    let report = try await f.archiver(final).forgetPending(database: f.database)
+    #expect(report.forgotten == [f.file])
+    #expect(final.calls == ["GET", "DELETE"])
+    #expect(try f.database.pendingDriveRemovals().isEmpty)
+}

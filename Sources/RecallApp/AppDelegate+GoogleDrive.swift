@@ -190,6 +190,8 @@ extension AppDelegate {
             do {
                 let drive = DriveClient(accessToken: { try await session.accessToken() })
                 if deleteCopies {
+                    let transfer = try DriveTransfer.begin(in: dataDirectory)
+                    defer { try? transfer.close() }
                     let pending = try DriveForgetList.snapshot(
                         in: dataDirectory,
                         database: database
