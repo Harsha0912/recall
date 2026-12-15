@@ -36,6 +36,27 @@ private func scratchDatabase() throws -> RecallDatabase {
     return try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
 }
 
+@Test func aWordCannotExtendPastTheEndOfItsFileOrChunk() async throws {
+    let start = Date(timeIntervalSince1970: 10_000)
+    let transcriber = FileTranscriber(engine: HalfSecondEngine(), makeDiarizer: { nil })
+    let records = try await transcriber.transcribeWhole(
+        [Float](repeating: 0.2, count: 6_400),
+        stream: .system,
+        startedAt: start
+    )
+    #expect(records.map(\.text) == ["chunk"])
+    #expect(records.first?.endedAt == start + 0.4)
+
+    let chunks = try await transcriber.transcribeInChunks(
+        [Float](repeating: 0.2, count: 38_400),
+        chunkSeconds: 2,
+        stream: .mic,
+        startedAt: start,
+        database: try scratchDatabase()
+    )
+    #expect(chunks.map(\.endedAt) == [start + 0.5, start + 2.4])
+}
+
 @Test func aFileIsCutIntoChunksAtTheRightTimes() async throws {
     let start = Date(timeIntervalSince1970: 10_000)
     let fiveSeconds = [Float](repeating: 0.2, count: 5 * 16_000)

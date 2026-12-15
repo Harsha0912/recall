@@ -56,6 +56,56 @@ private func chunk(
     #expect(saved.first?.endedAt == start.addingTimeInterval(30.9))
 }
 
+@Test(arguments: [0.0, 0.04, 0.08])
+func aPaddedWordDoesNotExtendTheTranscriptIntoAGap(overrun: Double) async throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let engine = ScriptedEngine { _ in
+        [TranscriptSegment(start: 0.25, end: 1 + overrun, text: "atlas")]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio()
+    )
+
+    try await pipeline.handle(chunk(segment: segment.id))
+    await pipeline.waitUntilIdle()
+    let saved = try database.transcripts.segments(from: start, to: start + 2)
+    #expect(saved.map(\.text) == ["atlas"])
+    #expect(saved.first?.startedAt == start + 0.25)
+    #expect(saved.first?.endedAt == segment.endedAt)
+    #expect(try database.transcripts.segments(from: start + 1.02, to: start + 1.06).isEmpty)
+    let removed = try database.deleteRecords(from: start + 1.02, to: start + 1.06)
+    #expect(removed.transcriptSegments == 0)
+    #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+}
+
+@Test func catchUpKeepsTheOriginalMaskingWindowWhenAWordOverruns() async throws {
+    let database = try makeTestDatabase()
+    let first = try insertAudioSegment(database, startedAt: start, seconds: 0.96)
+    let engine = ScriptedEngine { samples in
+        samples[0] < 0.15
+            ? [TranscriptSegment(start: 0, end: 1.04, text: "my password is")]
+            : [TranscriptSegment(start: 0, end: 0.8, text: "hunter2")]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio(level: 0.1)
+    )
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+    try await pipeline.handle(chunk(at: 11))
+    await pipeline.waitUntilIdle()
+
+    let rows = try database.transcripts.segments(from: start, to: start + 12)
+    #expect(rows.first?.endedAt == first.endedAt)
+    #expect(rows.map(\.text) == ["my password is", "[REDACTED:password]"])
+}
+
 @Test func chunksOfOneStreamAreSavedInOrder() async throws {
     let database = try makeTestDatabase()
     let engine = ScriptedEngine { samples in

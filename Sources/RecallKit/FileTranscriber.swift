@@ -30,10 +30,12 @@ public struct FileTranscriber: Sendable {
         }
         var labels = SpeakerLabels(stream: stream)
         var previous: TranscriptRedactor.Spoken?
+        let duration = Double(samples.count) / Double(AudioChunk.transcriptionSampleRate)
         return transcriber.records(
             from: heard,
             stream: stream,
             startedAt: startedAt,
+            audioEnd: startedAt.addingTimeInterval(duration),
             audioSegmentID: nil,
             labels: &labels,
             previous: &previous
