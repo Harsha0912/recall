@@ -33,6 +33,7 @@ struct HomeView: View {
                 .disabled(!state.isDatabaseOpen)
             }
             .controlSize(.large)
+            if !state.isAway { capturing(CaptureLine.lines(state.sourceLines)) }
             Spacer(minLength: 0)
         }
         .padding(28)
@@ -59,6 +60,27 @@ struct HomeView: View {
                 Button("Resume") { act(.control(.resume)) }
             } else {
                 Button("Pause") { act(.control(.pause)) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func capturing(_ lines: [CaptureLine]) -> some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("What Recall is capturing").font(.headline)
+                Grid(
+                    alignment: .leadingFirstTextBaseline,
+                    horizontalSpacing: 16,
+                    verticalSpacing: 6
+                ) {
+                    ForEach(lines, id: \.source) { line in
+                        GridRow {
+                            Text(line.source).fontWeight(.medium)
+                            Text(line.status).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                }
             }
         }
     }
