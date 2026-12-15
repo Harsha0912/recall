@@ -24,3 +24,12 @@ import Testing
     let carried = [Redactor.Secret(text: "🗂️🗂️", mask: "•")]
     #expect(redactor.redact("🗂️🗂️🗂️ ok", carrying: carried) == "• ok")
 }
+
+@Test func duplicatedSecretsUseTheFirstMask() {
+    let redactor = Redactor(rules: [])
+    let carried = [
+        Redactor.Secret(text: "repeated", mask: "first"),
+        Redactor.Secret(text: "repeated", mask: "second"),
+    ]
+    #expect(redactor.redact("repeated repeated", carrying: carried) == "first first")
+}

@@ -12,7 +12,8 @@ struct CarriedMasks {
         guard !secrets.isEmpty else { return }
         let source = text as NSString
         var found: [Span] = []
-        for secret in secrets where !secret.text.isEmpty {
+        var seen: Set<String> = []
+        for secret in secrets where !secret.text.isEmpty && seen.insert(secret.text).inserted {
             var start = 0
             while start < source.length {
                 let remaining = NSRange(location: start, length: source.length - start)
