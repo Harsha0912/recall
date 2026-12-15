@@ -109,8 +109,8 @@ public struct RecallQueries: Sendable {
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
-        try parameters.requireOnly(["since", "until", "speaker", "limit"])
-        let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
+        try parameters.requireOnly(["since", "until", "speaker", "limit", "conversations"])
+        let range = try speechRange(parameters)
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
         var fetch = limit + 1
@@ -125,6 +125,37 @@ public struct RecallQueries: Sendable {
             let page = RecordPage(sorted: segments.map(RecordEntry.init(transcript:)), limit: limit)
             if segments.count < fetch || page.entries.count < fetch {
                 return page
+            }
+            fetch *= 2
+        }
+    }
+
+    private func speechRange(_ parameters: QueryParameters) throws -> (since: Date, until: Date) {
+        guard let count = try parameters.wholeNumber("conversations") else {
+            return try parameters.timeRange(defaultSpan: Self.defaultSpan)
+        }
+        guard try parameters.string("since") == nil else {
+            throw APIError.badRequest("Use since or conversations, not both.")
+        }
+        let until = try parameters.time("until") ?? parameters.now
+        let since = try conversationStart(count, before: until) ?? until
+        return (since, until)
+    }
+
+    private func conversationStart(_ count: Int, before until: Date) throws -> Date? {
+        var fetch = 500
+        while true {
+            let newestFirst = try database.transcripts.segments(
+                from: .distantPast,
+                to: until,
+                limit: fetch,
+                newestFirst: true,
+                withTextOnly: true
+            )
+            let starts = Conversations.starts(newestFirst.reversed())
+            let complete = newestFirst.count < fetch
+            if complete || starts.count > count {
+                return starts.isEmpty ? nil : starts[max(0, starts.count - count)]
             }
             fetch *= 2
         }

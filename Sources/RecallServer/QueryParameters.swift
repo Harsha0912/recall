@@ -37,11 +37,15 @@ public struct QueryParameters: Sendable {
     }
 
     func limit(default fallback: Int, max: Int) throws -> Int {
-        guard let text = try string("limit") else { return fallback }
+        min(try wholeNumber("limit") ?? fallback, max)
+    }
+
+    func wholeNumber(_ name: String) throws -> Int? {
+        guard let text = try string(name) else { return nil }
         guard let number = Int(text), number >= 1 else {
-            throw APIError.badRequest("limit must be a whole number of 1 or more.")
+            throw APIError.badRequest("\(name) must be a whole number of 1 or more.")
         }
-        return min(number, max)
+        return number
     }
 
     func choice<Choice: RawRepresentable & CaseIterable>(_ name: String) throws -> Choice?

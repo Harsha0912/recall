@@ -186,12 +186,16 @@ struct MCPTools: Sendable {
         tool(
             "get_transcript",
             "Speech with speaker labels, oldest first, ~6 KB/page. If hasMore use "
-                + "since=nextSince. Try since=15m for recent speech.",
+                + "since=nextSince. Try conversations=1 for the last conversation.",
             properties: [
                 "since": text("2h (default 1h before until)."),
                 "until": text("30m (default now)."),
                 "speaker": text("Speaker label filter"),
                 "limit": count("500 segments default, max 2000."),
+                "conversations": count(
+                    "Instead of since, start at the Nth last conversation before until. "
+                        + "A 5 min silence ends one."
+                ),
             ]
         ),
         tool(

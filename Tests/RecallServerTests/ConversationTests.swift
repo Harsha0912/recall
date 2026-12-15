@@ -1,0 +1,121 @@
+import Foundation
+import RecallCore
+import RecallStorage
+import Testing
+
+@testable import RecallServer
+
+private typealias Read = (texts: [String], error: String?)
+
+private func speech(_ start: Double, _ end: Double, _ text: String = "") -> TranscriptRecord {
+    TranscriptRecord(
+        stream: .mic,
+        startedAt: Date(timeIntervalSince1970: start),
+        endedAt: Date(timeIntervalSince1970: end),
+        speaker: "me",
+        text: text.isEmpty ? "at \(start)" : text
+    )
+}
+
+private func at(_ seconds: Double) -> String {
+    Date(timeIntervalSince1970: seconds).ISO8601Format()
+}
+
+private func transcript(_ tools: MCPTools, _ args: [String: JSONValue]) async throws -> Read {
+    let result = await tools.call("get_transcript", arguments: args)
+    guard case .array(let blocks) = result.objectValue?["content"] else {
+        throw APIError.badRequest("Missing content")
+    }
+    let text = try #require(blocks.first?.objectValue?["text"]?.stringValue)
+    if result.objectValue?["isError"] == .bool(true) { return ([], text) }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let page = try decoder.decode(RecordPage.self, from: Data(text.utf8))
+    return (page.entries.map(\.text), nil)
+}
+
+@Test func aSilenceOfFiveMinutesOrMoreStartsANewConversation() {
+    #expect(Conversations.starts([]) == [])
+    #expect(Conversations.silence == 300)
+
+    let starts = Conversations.starts([
+        speech(0, 10),
+        speech(310, 320),
+        speech(619.9, 630),
+        speech(1_000, 2_000),
+        speech(1_010, 1_015),
+        speech(2_100, 2_110),
+        speech(2_410, 2_420),
+    ])
+
+    #expect(starts == [0, 310, 1_000, 2_410].map(Date.init(timeIntervalSince1970:)))
+}
+
+@Test func getTranscriptReadsTheLastConversations() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for record in [
+        speech(1_000, 1_005, "first hello"),
+        speech(1_100, 1_105, "first bye"),
+        speech(1_500, 1_505, "second hello"),
+        speech(1_600, 1_605, "second bye"),
+    ] {
+        try test.database.transcripts.insert(record)
+    }
+    let tools = MCPTools(queries: test.queries, dataFolder: test.folder.path)
+    func read(_ count: Int, until: Double) async throws -> Read {
+        try await transcript(tools, ["conversations": .integer(count), "until": .string(at(until))])
+    }
+
+    let last = try await read(1, until: 2_000)
+    let two = try await read(2, until: 2_000)
+    let all = try await read(9, until: 2_000)
+    let earlier = try await read(1, until: 1_400)
+    let none = try await read(1, until: 900)
+
+    #expect(last.texts == ["second hello", "second bye"])
+    #expect(two.texts == ["first hello", "first bye", "second hello", "second bye"])
+    #expect(all.texts == two.texts)
+    #expect(earlier.texts == ["first hello", "first bye"])
+    #expect(none.texts == [] && none.error == nil)
+}
+
+@Test func getTranscriptLastConversationEndsAtNowByDefault() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let tools = MCPTools(queries: test.queries, dataFolder: test.folder.path)
+
+    let last = try await transcript(tools, ["conversations": .integer(1)])
+
+    #expect(last.texts == ["the budget looks fine to me"])
+}
+
+@Test func getTranscriptRejectsBadConversations() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let tools = MCPTools(queries: test.queries, dataFolder: test.folder.path)
+
+    let both = try await transcript(tools, ["conversations": .integer(1), "since": "2h"])
+    let zero = try await transcript(tools, ["conversations": .integer(0)])
+
+    #expect(both.error == "Use since or conversations, not both.")
+    #expect(zero.error == "conversations must be a whole number of 1 or more.")
+}
+
+@Test func getTranscriptFindsTheStartOfAConversationLongerThanOneRead() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try test.database.transcripts.insert(speech(0, 5, "before"))
+    for index in 0..<700 {
+        let start = 1_000 + Double(index) * 10
+        try test.database.transcripts.insert(speech(start, start + 5))
+    }
+    let tools = MCPTools(queries: test.queries, dataFolder: test.folder.path)
+
+    let last = try await transcript(
+        tools,
+        ["conversations": .integer(1), "until": .string(at(10_000))]
+    )
+
+    #expect(last.texts.first == "at 1000.0")
+}
