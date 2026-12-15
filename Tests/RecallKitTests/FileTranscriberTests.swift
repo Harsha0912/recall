@@ -73,6 +73,51 @@ private func scratchDatabase() throws -> RecallDatabase {
     #expect(records.map(\.startedAt) == [0.0, 2, 4].map { start.addingTimeInterval($0) })
 }
 
+private actor MarkerEngine: TranscriptionEngine {
+    let tier = HardwareTier.light
+    private(set) var chunks: [[Float]] = []
+
+    func prepare() async throws {}
+
+    func transcribe(samples: [Float]) async throws -> [TranscriptSegment] {
+        chunks.append(samples)
+        guard samples.count >= 4_800 else { return [] }
+        guard let index = samples.firstIndex(of: -1) else {
+            return [TranscriptSegment(start: 0, end: 0.1, text: "before")]
+        }
+        let offset = Double(index) / 16_000
+        return [TranscriptSegment(start: offset, end: offset + 0.05, text: "marker")]
+    }
+}
+
+@Test(arguments: [0, 1, 3_200, 4_799, 4_800])
+func chunkedFileKeepsTheFinalCueAtItsOriginalTime(tail: Int) async throws {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    var samples = (0..<(64_000 + tail)).map { Float($0) / 80_000 }
+    let marker = samples.count - 1_600
+    samples[marker] = -1
+    let engine = MarkerEngine()
+    let transcriber = FileTranscriber(engine: engine, makeDiarizer: { nil })
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let records = try await transcriber.transcribeInChunks(
+        samples,
+        chunkSeconds: 2,
+        stream: .system,
+        startedAt: start,
+        database: try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    )
+
+    let chunks = await engine.chunks
+    let sizes = chunks.map(\.count)
+    #expect(sizes == (tail < 4_800 ? [32_000, 32_000 + tail] : [32_000, 32_000, tail]))
+    #expect(chunks.joined().elementsEqual(samples))
+    let cues = records.filter { $0.text == "marker" }
+    try #require(cues.count == 1)
+    let expected = start.addingTimeInterval(Double(marker) / 16_000)
+    #expect(abs(cues[0].startedAt.timeIntervalSince(expected)) < 1.0 / 16_000)
+}
+
 @Test func theChunkedRunEndsWithTheOfflineLabels() async throws {
     let fourSeconds = [Float](repeating: 0.2, count: 4 * 16_000)
     let transcriber = FileTranscriber(

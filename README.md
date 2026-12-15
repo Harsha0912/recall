@@ -304,7 +304,7 @@ recall transcript search budget                   # find words in everything sai
 recall transcribe meeting.m4a                     # who said what, with times from the start of the file
 recall transcribe meeting.m4a --json              # the same as JSON
 recall transcribe meeting.m4a --save              # also store it, so `recall transcript` finds it
-recall transcribe meeting.m4a --chunk-seconds 30  # feed it in 30 s chunks, the way the app does
+recall transcribe meeting.m4a --chunk-seconds 30  # keep a final piece under 0.3 s with the previous 30 s chunk
 recall transcribe meeting.m4a --multilingual      # Parakeet v3
 recall transcribe --pending                       # transcribe recorded audio that has no text yet
 ```
