@@ -3,7 +3,15 @@ import RecallKit
 
 @MainActor
 enum DeleteDialogs {
-    static func confirm(minutes: Int) -> Bool {
+    static func confirm(
+        minutes: Int,
+        isCurrent: () -> Bool,
+        ask: @MainActor (Int) -> NSApplication.ModalResponse = prompt
+    ) -> Bool {
+        isCurrent() && ask(minutes) == .alertSecondButtonReturn && isCurrent()
+    }
+
+    private static func prompt(minutes: Int) -> NSApplication.ModalResponse {
         let span = RecentDuration.phrase(minutes: minutes)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -15,7 +23,7 @@ enum DeleteDialogs {
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
-        return show(alert) == .alertSecondButtonReturn
+        return show(alert)
     }
 
     static func showResult(_ text: String, failed: Bool) {

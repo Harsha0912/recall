@@ -15,7 +15,7 @@ extension AppDelegate {
         }
     }
 
-    private func canAccess(_ context: CaptureContext) -> Bool {
+    func canAccess(_ context: CaptureContext) -> Bool {
         !awayGate.isAway && !controller.state.isAway && !controller.state.isAsleep
             && controller.state.isDatabaseOpen && self.context?.database === context.database
             && self.context?.mediaFiles === context.mediaFiles

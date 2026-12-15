@@ -156,6 +156,7 @@ actor StreamWorker {
             from: heard,
             stream: stream,
             startedAt: startedAt,
+            audioEnd: endedAt,
             audioSegmentID: audioSegmentID,
             labels: &labels,
             previous: &lastSpoken

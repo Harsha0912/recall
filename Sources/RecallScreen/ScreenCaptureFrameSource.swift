@@ -22,7 +22,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var surveyFailed = false
     private var receivedAtLastSurvey = 0
     private var streamsResting = false
-    private var lastSurveyAt = ContinuousClock.now
+    private(set) var lastSurveyAt = ContinuousClock.now
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private let detection: BrowserDetection
     private var windowEvents: BrowserWindowEvents?
@@ -62,7 +62,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
             ledger: settings.ledger
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
-        await beginFlow(flow, plan: plan, displays: content.displays.map(\.displayID))
+        await beginFlow(
+            flow,
+            plan: plan,
+            displays: content.displays.map(\.displayID),
+            startedAt: startedAt
+        )
         Self.log(plan)
         do {
             for display in content.displays {
@@ -85,8 +90,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watchForChanges(flow: flow, onStop: onStop)
     }
 
-    func beginFlow(_ flow: FrameFlow, plan: CaptureFilterPlan, displays: [UInt32]) async {
+    func beginFlow(
+        _ flow: FrameFlow,
+        plan: CaptureFilterPlan,
+        displays: [UInt32],
+        startedAt: ContinuousClock.Instant = .now
+    ) async {
         self.flow = flow
+        lastSurveyAt = startedAt
         await flow.started(plan: plan, displays: displays)
     }
 

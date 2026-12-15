@@ -30,10 +30,12 @@ public struct FileTranscriber: Sendable {
         }
         var labels = SpeakerLabels(stream: stream)
         var previous: TranscriptRedactor.Spoken?
+        let duration = Double(samples.count) / Double(AudioChunk.transcriptionSampleRate)
         return transcriber.records(
             from: heard,
             stream: stream,
             startedAt: startedAt,
+            audioEnd: startedAt.addingTimeInterval(duration),
             audioSegmentID: nil,
             labels: &labels,
             previous: &previous
@@ -56,14 +58,19 @@ public struct FileTranscriber: Sendable {
         )
         let rate = AudioChunk.transcriptionSampleRate
         let chunkLength = max(rate, Int(chunkSeconds * Double(rate)))
-        for first in stride(from: 0, to: samples.count, by: chunkLength) {
-            let last = min(samples.count, first + chunkLength)
+        var first = 0
+        while first < samples.count {
+            let boundary = first + min(chunkLength, samples.count - first)
+            let last =
+                samples.count - boundary < ParakeetEngine.minimumSamples
+                ? samples.count : boundary
             let chunk = AudioChunk(
                 stream: stream,
                 startedAt: startedAt.addingTimeInterval(Double(first) / Double(rate)),
                 samples: Array(samples[first..<last])
             )
             try await pipeline.handle(chunk)
+            first = last
         }
         await pipeline.finishStretches()
 

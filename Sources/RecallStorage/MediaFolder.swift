@@ -27,6 +27,7 @@ public struct MediaFolder: Equatable, Sendable {
     public func url(for relativePath: String) throws -> URL {
         let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.first == Substring(Self.folderName), parts.count > 1,
+            !relativePath.utf8.contains(0),
             !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
         else {
             throw EncryptedFileError.invalidPath(relativePath)
@@ -64,12 +65,7 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     public func delete(_ relativePath: String) throws {
-        let url = try url(for: relativePath)
-        do {
-            try FileManager.default.removeItem(at: url)
-        } catch CocoaError.fileNoSuchFile {
-            return
-        }
+        _ = try PendingMediaRows.unlinkPending(url(for: relativePath))
     }
 
     public func hasFiles() -> Bool {

@@ -29,7 +29,7 @@ public struct Redactor: Sendable {
         redactCollectingSecrets(text, carrying: secrets).text
     }
 
-    private func redactCollectingSecrets(_ text: String, carrying: [Secret] = []) -> (
+    package func redactCollectingSecrets(_ text: String, carrying: [Secret] = []) -> (
         text: String, secrets: [Secret]
     ) {
         var carried = CarriedMasks(carrying, in: text)
@@ -44,7 +44,10 @@ public struct Redactor: Sendable {
     }
 
     public func redactURL(_ url: String) -> String {
-        let escaped = redact(url)
+        redactEscapes(redacted: redact(url))
+    }
+
+    package func redactEscapes(redacted escaped: String) -> String {
         var current = escaped
         var masked = false
         for _ in 0..<3 {
