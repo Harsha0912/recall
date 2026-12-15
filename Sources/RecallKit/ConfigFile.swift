@@ -25,6 +25,12 @@ public enum ConfigFile {
         }
     }
 
+    package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
+        guard let data = try read(url(in: directory)) else { return nil }
+        let defaults = RecallConfig(dataDirectory: directory)
+        return try UserSettings.decode(from: data).applied(to: defaults).claudeHidden
+    }
+
     public static func setServerEnabled(_ enabled: Bool, dataDirectory: URL) throws {
         try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             _ = try load(dataDirectory: dataDirectory)
