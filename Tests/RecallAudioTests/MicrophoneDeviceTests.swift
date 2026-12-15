@@ -1,0 +1,129 @@
+import CoreAudio
+import Testing
+
+@testable import RecallAudio
+
+private let builtIn = MicrophoneDevice(id: 1, transport: kAudioDeviceTransportTypeBuiltIn)
+private let airPods = MicrophoneDevice(id: 2, transport: kAudioDeviceTransportTypeBluetooth)
+private let lowEnergy = MicrophoneDevice(id: 3, transport: kAudioDeviceTransportTypeBluetoothLE)
+private let usb = MicrophoneDevice(id: 4, transport: kAudioDeviceTransportTypeUSB)
+
+@Test(arguments: [airPods, lowEnergy])
+func aBluetoothDefaultInputIsReplacedByTheBuiltInMicrophone(bluetooth: MicrophoneDevice) {
+    #expect(
+        MicrophoneDevice.builtInInsteadOfBluetooth(
+            defaultInput: bluetooth.id,
+            inputs: [usb, bluetooth, builtIn]
+        ) == builtIn.id
+    )
+}
+
+@Test(arguments: [builtIn, usb])
+func aDefaultInputThatIsNotBluetoothIsKept(device: MicrophoneDevice) {
+    #expect(
+        MicrophoneDevice.builtInInsteadOfBluetooth(
+            defaultInput: device.id,
+            inputs: [builtIn, airPods, usb]
+        ) == nil
+    )
+}
+
+@Test func aBluetoothDefaultInputIsKeptWhenTheMacHasNoBuiltInMicrophone() {
+    #expect(
+        MicrophoneDevice.builtInInsteadOfBluetooth(
+            defaultInput: airPods.id,
+            inputs: [airPods, usb]
+        ) == nil
+    )
+}
+
+@Test func anUnknownDefaultInputIsKept() {
+    #expect(
+        MicrophoneDevice.builtInInsteadOfBluetooth(defaultInput: nil, inputs: [builtIn, airPods])
+            == nil
+    )
+}
+
+@Test(arguments: [airPods, usb])
+func aSwitchDuringEnumerationUsesTheNewDefault(initial: MicrophoneDevice) throws {
+    let replacement = initial == usb ? airPods : usb
+    var current = initial
+    var listening = false
+    var reads = 0
+    let startup = MicrophoneDevice.startup(
+        defaultInput: {
+            #expect(listening)
+            return current.id
+        },
+        availableInputs: {
+            #expect(listening)
+            let snapshot = [current, builtIn]
+            current = replacement
+            reads += 1
+            return snapshot
+        },
+        watch: {
+            listening = true
+            return true
+        }
+    )
+    let route = try #require(startup)
+    #expect(reads == 2)
+    #expect(route.observed == replacement.id)
+    #expect(route.builtIn == (replacement == airPods ? builtIn.id : nil))
+    #expect(listening)
+    route.handOffToEngine(
+        pinned: route.builtIn != nil,
+        unwatch: { listening = false },
+        current: { current.id },
+        changed: { Issue.record("The route was already updated") }
+    )
+    #expect(listening == (replacement == airPods))
+}
+
+@Test func failedListenerRegistrationLeavesTheEngineOnTheDefaultInput() {
+    var attempts = 0
+    let startup = MicrophoneDevice.startup(
+        defaultInput: {
+            Issue.record("Discovery started without a listener")
+            return airPods.id
+        },
+        availableInputs: { [airPods, builtIn] },
+        watch: {
+            attempts += 1
+            return false
+        }
+    )
+    #expect(attempts == 1)
+    #expect(startup == nil)
+}
+
+@Test(arguments: [airPods, lowEnergy])
+func aWatchedBluetoothInputUsesTheBuiltInMicrophone(current: MicrophoneDevice) {
+    let startup = MicrophoneDevice.startup(
+        defaultInput: { current.id },
+        availableInputs: { [airPods, lowEnergy, builtIn] },
+        watch: { true }
+    )
+    #expect(startup?.builtIn == builtIn.id)
+}
+
+@Test(arguments: [airPods, usb])
+func aSwitchBeforeEngineOwnershipRequestsARestart(initial: MicrophoneDevice) throws {
+    let startup = MicrophoneDevice.startup(
+        defaultInput: { initial.id },
+        availableInputs: { [usb, airPods, builtIn] },
+        watch: { true }
+    )
+    let route = try #require(startup)
+    var listening = true
+    var changes = 0
+    route.handOffToEngine(
+        pinned: route.builtIn != nil,
+        unwatch: { listening = false },
+        current: { initial == usb ? airPods.id : usb.id },
+        changed: { changes += 1 }
+    )
+    #expect(changes == 1)
+    #expect(listening == (initial == airPods))
+}
