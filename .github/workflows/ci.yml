@@ -42,8 +42,8 @@ jobs:
       - name: Test the offline release report
         run: /usr/bin/python3 -IB scripts/test_release_readiness.py
 
-      - name: Test search page time filters
-        run: node --test scripts/search-page-filters.test.mjs
+      - name: Test search page filters and selection
+        run: node --test scripts/search-page-*.test.mjs
 
       - name: Restore the build folder
         uses: actions/cache/restore@v6
