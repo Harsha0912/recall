@@ -190,7 +190,7 @@ recall delete --last 1d --yes    # deletes the last 24 hours
 Recall.app holds some recordings in memory before it saves them: the audio chunk in progress, chunks waiting for transcription, and the 5-minute video file in progress. A delete drops those first, then deletes what is saved, so the deleted minutes cannot be saved a moment later.
 
 - The menu does both steps inside the app.
-- `recall delete` runs in another process. If Recall.app is running with the same data folder, the command asks it through `control.json` to drop what it holds, and waits up to 3 seconds for the answer in `app-status.json`. Then it prints "Recall.app dropped the audio and video it held in memory." and deletes.
+- `recall delete` runs in another process. If Recall.app is running with the same data folder, the command asks it through `control.json` to drop what it holds, and waits up to 3 seconds for the answer in `app-status.json`. If a source is still stopping after its timeout, the app asks it to discard its buffers but withholds confirmation. Only a confirmed request prints "Recall.app dropped the audio and video it held in memory."
 - If Recall.app is not running, nothing is in memory and the command deletes straight away.
 - If the app runs but does not answer within 3 seconds, the command still deletes what is saved, and prints a warning that the app did not confirm. Audio or video the app saves from memory after that point can survive the delete. Run `recall pause`, run the same `recall delete` again, then `recall resume`.
 
