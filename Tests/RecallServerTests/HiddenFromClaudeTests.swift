@@ -115,3 +115,37 @@ private func expectOnlyTheSharedApp(_ text: String) {
 
     expectOnlyTheSharedApp(text)
 }
+
+@Test func theNowLineSkipsAHiddenAppThatIsInFront() throws {
+    let folder = temporaryFolder()
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let now = Date()
+    let moments: [(String, String, Double)] = [
+        ("Notes", "com.apple.Notes", -300),
+        ("Vault", "com.example.Vault", -60),
+    ]
+    for (app, bundleID, offset) in moments {
+        try database.moments.insert(
+            Moment(
+                timestamp: now.addingTimeInterval(offset),
+                appName: app,
+                bundleID: bundleID,
+                windowTitle: "\(app) window",
+                text: "",
+                source: .accessibility
+            )
+        )
+    }
+    let shared = database.hiding(hidden)
+    let queries = RecallQueries(
+        database: shared,
+        searcher: ServiceSearch(database: shared, engine: nil),
+        control: RecordingControl(dataDirectory: folder),
+        dataDirectory: folder
+    )
+
+    let note = try queries.currentContext(minutes: 30, until: now)
+
+    #expect(note.hasPrefix("Now: Notes: Notes window\n"))
+    #expect(!note.contains("Vault"))
+}

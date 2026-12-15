@@ -131,6 +131,7 @@ extension RecallQueries {
                 limit: Self.readingLimit
             ),
             handles: Handles.find(in: recent),
+            nowLine: Self.nowLine(readMoments.last, since: since),
             lastCall: lastCall,
             timeZone: .current
         )
@@ -151,6 +152,16 @@ extension RecallQueries {
         let day = Calendar.current.startOfDay(for: newest.timestamp)
         let moments = try database.moments.moments(from: day, to: end, withText: false)
         return (SessionSplitter.split(moments), day)
+    }
+
+    static func nowLine(_ moment: Moment?, since: Date) -> String? {
+        guard let moment, (moment.updatedAt ?? moment.timestamp) >= since else { return nil }
+        let title = DayRecap.title(moment.windowTitle, app: moment.appName)
+        var line = "Now: \(DayRecap.oneLine(moment.appName)): \(DayRecap.oneLine(title))"
+        if let host = moment.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
+            line += " (\(DayRecap.oneLine(host)))"
+        }
+        return line
     }
 
     static func lastCallLine(
@@ -208,6 +219,7 @@ extension RecallQueries {
         lastActiveDay: Date? = nil,
         reading: [ReadingCluster] = [],
         handles: [Handle] = [],
+        nowLine: String? = nil,
         lastCall: String? = nil,
         timeZone: TimeZone
     ) -> String {
@@ -252,7 +264,8 @@ extension RecallQueries {
             readingLines(reading, timeZone: timeZone, evidence: evidence)
         }
         func full(evidence: Int, shown: [String]) -> String {
-            let top = sessionNote + [lastCall].compactMap { $0 } + readingByEvidence[evidence]
+            var top = [nowLine].compactMap { $0 } + sessionNote
+            top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
                     .joined(separator: "\n")
