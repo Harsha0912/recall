@@ -6,7 +6,7 @@ This is the second step of "pins / remember this" (RECAL-119). It adds a fifth s
 
 - The default is `ctrl+opt+cmd+P`, next to the other four on ctrl+opt+cmd. Like them, `""` turns it off and another combo moves it.
 - `AccessibilityReader.frontWindow()` reads the same app name, window title and browser detection that capture uses for moments, through the shared `focusedWindow(of:)`. For a browser it reads the address with `BrowserURLReader`, as capture does. It never walks the page for text, so a pin holds no screen text.
-- `FrontWindowPin.pin(for:exclusions:)` turns that read into a `Pin`, or nothing. It asks `ScreenPrivacy.reason`, the same check `CapturePipeline` uses, so a blocked app, a blocked site, a private window, and a browser page whose address could not be read get no pin. A pin would otherwise keep a title that capture deliberately left out.
+- `FrontWindowPin.pin(for:exclusions:)` turns that read into a `Pin`, or nothing. It asks `ScreenPrivacy.reason`, the same check `CapturePipeline` uses, so a blocked app, a blocked site, a private window, and a browser page whose address could not be read get no pin. A pin would otherwise keep a title that capture deliberately left out. The title and address go through `Redactor.redactURL`, as a moment's do, so a card number or token in them is masked.
 - The status item flashes after a pin is saved, as it does after the context shortcut copies. Nothing else is shown.
 - Pinning still works while recording is paused, because the user pressed the key on purpose.
 

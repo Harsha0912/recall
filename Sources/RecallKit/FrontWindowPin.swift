@@ -12,11 +12,12 @@ public enum FrontWindowPin {
             isBrowser: window.isBrowser
         )
         guard blocked == nil else { return nil }
+        let redactor = Redactor()
         return Pin(
             time: window.capturedAt,
             app: window.appName,
-            title: window.windowTitle,
-            url: window.url
+            title: redactor.redactURL(window.windowTitle),
+            url: window.url.map(redactor.redactURL)
         )
     }
 }

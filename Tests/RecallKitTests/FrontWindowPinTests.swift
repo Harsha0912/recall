@@ -47,6 +47,19 @@ private func window(
     #expect(editor?.note == nil)
 }
 
+@Test func pinMasksSecretsInTheTitleAndURLAsCaptureDoes() {
+    let search = window(
+        title: "4111 1111 1111 1111 - Search",
+        url: "https://www.google.com/search?q=4111+1111+1111+1111",
+        isBrowser: true
+    )
+    let pin = FrontWindowPin.pin(for: search, exclusions: exclusions)
+    #expect(pin?.title.contains("[REDACTED:card]") == true)
+    #expect(pin?.url?.contains("[REDACTED:card]") == true)
+    #expect(pin?.title.contains("1111") == false)
+    #expect(pin?.url?.contains("1111") == false)
+}
+
 @Test func pinSkipsWindowsThatCaptureWouldNotRecord() {
     let skipped = [
         window(bundleID: "com.example.vault"),
