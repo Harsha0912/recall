@@ -8,12 +8,13 @@ final class ContextPreviewController: NSObject, NSWindowDelegate {
     private var previous: NSRunningApplication?
 
     func show() -> ContextPreviewModel {
+        let earlier = previous
         dismiss()
-        if let front = NSWorkspace.shared.frontmostApplication,
-            front != NSRunningApplication.current
-        {
-            previous = front
-        }
+        previous = Self.returnTarget(
+            front: NSWorkspace.shared.frontmostApplication,
+            current: NSRunningApplication.current,
+            earlier: earlier
+        )
         let model = ContextPreviewModel()
         self.model = model
         let window = ContextWindow(
@@ -60,6 +61,11 @@ final class ContextPreviewController: NSObject, NSWindowDelegate {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         return model
+    }
+
+    nonisolated static func returnTarget<App: Equatable>(front: App?, current: App, earlier: App?) -> App? {
+        guard let front, front != current else { return earlier }
+        return front
     }
 
     private func handle(_ code: UInt16) -> Bool {

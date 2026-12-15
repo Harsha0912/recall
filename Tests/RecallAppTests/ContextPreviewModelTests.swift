@@ -52,3 +52,13 @@ import Testing
     model.show("Second")
     #expect(model.phase == .ready("First"))
 }
+
+@MainActor @Test func contextPreviewReturnsToTheAppItCameFrom() {
+    func target(_ front: String?, earlier: String?) -> String? {
+        ContextPreviewController.returnTarget(front: front, current: "Recall", earlier: earlier)
+    }
+    #expect(target("Notes", earlier: nil) == "Notes")
+    #expect(target("Recall", earlier: "Notes") == "Notes")
+    #expect(target("Mail", earlier: "Notes") == "Mail")
+    #expect(target(nil, earlier: nil) == nil)
+}
