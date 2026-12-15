@@ -20,6 +20,8 @@ extension RecallQueries {
     static let pinDays = 7
     static let pinLimit = 3
     static let pinFieldBytes = 60
+    static let errorScanLimit = 200
+    static let errorTextBytes = 100
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try currentContext(parameters, minutes: Self.currentMinutes)
@@ -144,6 +146,15 @@ extension RecallQueries {
                 now: until,
                 timeZone: .current
             ),
+            lastError: Self.lastErrorLine(
+                try database.moments.moments(
+                    from: since,
+                    to: until,
+                    limit: Self.errorScanLimit,
+                    newestFirst: true
+                ),
+                timeZone: .current
+            ),
             lastCall: lastCall,
             timeZone: .current
         )
@@ -198,6 +209,18 @@ extension RecallQueries {
             }
             return line
         }
+    }
+
+    static func lastErrorLine(_ newestFirst: [Moment], timeZone: TimeZone) -> String? {
+        for moment in newestFirst {
+            let errors = ErrorLineDetector.errors(in: moment.text, title: moment.windowTitle)
+            guard let error = errors.first else { continue }
+            let time = DayRecap.clockFormatter(timeZone).string(from: moment.timestamp)
+            let app = shortLabel(MCPTools.outgoing(moment.appName), bytes: pinFieldBytes)
+            let text = shortLabel(MCPTools.outgoing(error), bytes: errorTextBytes)
+            return "Last error: \(time) \(app): \(text)"
+        }
+        return nil
     }
 
     static func lastCallLine(
@@ -257,6 +280,7 @@ extension RecallQueries {
         handles: [Handle] = [],
         nowLine: String? = nil,
         pinned: [String] = [],
+        lastError: String? = nil,
         lastCall: String? = nil,
         timeZone: TimeZone
     ) -> String {
@@ -308,8 +332,10 @@ extension RecallQueries {
             return [header] + pinned.prefix(count)
         }
         var pins = pinned.count
+        var error = lastError
         func full(evidence: Int, shown: [String]) -> String {
-            var top = [nowLine].compactMap { $0 } + pinNote(pins) + sessionNote
+            var top = [nowLine].compactMap { $0 } + pinNote(pins) + [error].compactMap { $0 }
+            top += sessionNote
             top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
@@ -338,6 +364,9 @@ extension RecallQueries {
         var shown = all
         while !shown.isEmpty, !fits(evidence: evidence, shown: shown) {
             shown.removeLast()
+        }
+        if error != nil, !fits(evidence: evidence, shown: shown) {
+            error = nil
         }
         while pins > 0, !fits(evidence: evidence, shown: shown) {
             pins -= 1
