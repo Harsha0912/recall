@@ -4,6 +4,8 @@ import RecallKit
 import RecallStorage
 
 extension RecallQueries {
+    static let recentActivitySpan: TimeInterval = 7_200
+
     public func apps(_ parameters: QueryParameters) throws -> NameList {
         try parameters.requireOnly(["limit"])
         let limit = try parameters.limit(default: 100, max: 500)
@@ -56,7 +58,7 @@ extension RecallQueries {
 
     public func recentActivity(_ parameters: QueryParameters) throws -> ActivityList {
         try parameters.requireOnly(["since", "until", "limit", "cwd"])
-        let range = try parameters.timeRange(defaultSpan: 7_200)
+        let range = try parameters.timeRange(defaultSpan: Self.recentActivitySpan)
         let limit = try parameters.limit(default: 20, max: 100)
         let windows = try database.moments.windowVisits(
             from: range.since,

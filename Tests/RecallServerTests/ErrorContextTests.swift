@@ -35,7 +35,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
 
     #expect(
         RecallQueries.lastErrorLine(newestFirst, timeZone: utc)
-            == "Last error: 10:15 Terminal: TypeError: x is undefined"
+            == "Last error (screen text): 10:15 Terminal: TypeError: x is undefined"
     )
 }
 
@@ -60,7 +60,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
 
     let line = try #require(RecallQueries.lastErrorLine(newestFirst, timeZone: utc))
 
-    #expect(line.hasPrefix("Last error: 10:15 Terminal: Error: xxx"))
+    #expect(line.hasPrefix("Last error (screen text): 10:15 Terminal: Error: xxx"))
     #expect(!line.contains("4111"))
     #expect(!line.contains("1111"))
 }
@@ -75,7 +75,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
         sessions: [session],
         nowLine: "Now: Xcode: Main.swift",
         pinned: ["10:05 Safari: Docs (example.com)"],
-        lastError: "Last error: 10:15 Terminal: TypeError: x is undefined",
+        lastError: "Last error (screen text): 10:15 Terminal: TypeError: x is undefined",
         timeZone: utc
     )
 
@@ -85,7 +85,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
             "Now: Xcode: Main.swift",
             pinHeader,
             "10:05 Safari: Docs (example.com)",
-            "Last error: 10:15 Terminal: TypeError: x is undefined",
+            "Last error (screen text): 10:15 Terminal: TypeError: x is undefined",
             "Work sessions in the last 4 hours, newest first:",
         ]
     )
@@ -95,7 +95,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
     let long = String(repeating: "😀", count: 100)
     let error = try #require(
         RecallQueries.lastErrorLine(
-            [moment(at(10, 15), long, "Error: " + long)],
+            [moment(at(10, 15), long, "Error: " + String(repeating: "日", count: 100))],
             timeZone: utc
         )
     )
@@ -125,7 +125,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
         timeZone: utc
     )
 
-    #expect(error.utf8.count < 200)
+    #expect(error.utf8.count == 200)
     #expect(note.utf8.count <= RecallQueries.currentByteLimit)
     #expect(note.contains("\n" + error + "\n"))
     #expect(note.contains("more entries left out"))
@@ -133,7 +133,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
 
 @Test func currentContextDropsTheErrorBeforeThePins() {
     let pinned = (0..<3).map { "10:0\($0) Notes: " + String(repeating: "x", count: 360) }
-    let error = "Last error: 10:15 Terminal: " + String(repeating: "y", count: 100)
+    let error = "Last error (screen text): 10:15 Terminal: " + String(repeating: "y", count: 100)
 
     let note = RecallQueries.currentContext(
         minutes: 30,
@@ -185,7 +185,7 @@ private let pinHeader = "Pinned in the last 7 days, newest first:"
 
     let note = try queries.currentContext(minutes: 30, until: now)
 
-    #expect(note.contains("Last error: "))
+    #expect(note.contains("Last error (screen text): "))
     #expect(note.contains(" Terminal: TypeError: shown error"))
     #expect(!note.contains("hidden error"))
     #expect(!note.contains("Vault"))

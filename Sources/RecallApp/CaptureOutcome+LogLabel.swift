@@ -7,6 +7,7 @@ extension CaptureOutcome {
         case .updated: "updated"
         case .excluded: "excluded"
         case .unchanged: "unchanged"
+        case .held: "held"
         case .nothingOnScreen: "nothing on screen"
         }
     }

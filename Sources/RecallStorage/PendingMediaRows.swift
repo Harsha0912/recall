@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RecallCore
 
@@ -80,23 +81,136 @@ public enum PendingMediaRows {
     }
 
     public static func discard(in folder: MediaFolder, writtenSince start: Date) -> Int {
-        let paths = MediaSweep.files(under: folder.root)
+        let targets = discardTargets(
+            paths: MediaSweep.files(under: folder.root),
+            isRecent: {
+                (modified(folder.root.appendingPathComponent($0)) ?? .distantFuture) >= start
+            },
+            deleting: [],
+            validate: { _ in }
+        ) { [] }
         var removed = 0
-        for sidecar in paths where isSidecar(sidecar) {
-            let directory = (sidecar as NSString).deletingLastPathComponent
-            let prefix = directory.isEmpty ? "" : directory + "/"
-            let media = prefix + mediaName(forSidecar: sidecar)
-            let siblings = paths.filter { $0.hasPrefix(media) && !isSidecar($0) }
-            let urls = siblings.map { folder.root.appendingPathComponent($0) }
-            guard urls.contains(where: { (modified($0) ?? .distantFuture) >= start }) else {
-                continue
-            }
-            for url in urls + [folder.root.appendingPathComponent(sidecar)]
-            where (try? FileManager.default.removeItem(at: url)) != nil {
-                removed += 1
-            }
+        for path in targets
+        where (try? unlinkPending(folder.root.appendingPathComponent(path))) == true {
+            removed += 1
         }
         return removed
+    }
+
+    static func unlinkPending(_ url: URL) throws -> Bool {
+        guard Darwin.unlink(url.path) != 0 else { return true }
+        let code = errno
+        guard code != ENOENT else { return false }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
+    static func discard(
+        in folder: MediaFolder,
+        writtenSince start: Date,
+        before end: Date,
+        deleting: Set<String>,
+        remove: (URL) throws -> Bool,
+        preserving savedFiles: () throws -> Set<String>
+    ) throws -> Int {
+        let root = folder.dataDirectory.appendingPathComponent(
+            MediaFolder.folderName,
+            isDirectory: false
+        )
+        let files = try deletionFiles(under: root, writtenSince: start, before: end)
+        let targets = try discardTargets(
+            paths: files.paths,
+            isRecent: files.recent.contains,
+            deleting: deleting,
+            validate: { siblings in
+                if siblings.count > 1 { throw POSIXError(.EINVAL) }
+            },
+            preserving: savedFiles
+        )
+        guard files.locked.isDisjoint(with: targets) else { throw POSIXError(.EPERM) }
+        var removed = 0
+        for path in targets {
+            if try remove(root.appendingPathComponent(path)) { removed += 1 }
+        }
+        return removed
+    }
+
+    private static func deletionFiles(under root: URL, writtenSince start: Date, before end: Date)
+        throws
+        -> (paths: [String], recent: Set<String>, locked: Set<String>)
+    {
+        var paths: [String] = []
+        var recent: Set<String> = []
+        var locked: Set<String> = []
+        let protectedFlags = UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND)
+        var remaining = [""]
+        while let path = remaining.popLast() {
+            let url = path.isEmpty ? root : root.appendingPathComponent(path, isDirectory: false)
+            var entry = stat()
+            guard lstat(url.path, &entry) == 0 else {
+                let code = errno
+                if path.isEmpty && code == ENOENT { return ([], [], []) }
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            let kind = entry.st_mode & S_IFMT
+            if kind == S_IFDIR {
+                let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+                for name in names {
+                    remaining.append(path.isEmpty ? name : "\(path)/\(name)")
+                }
+            } else if path.isEmpty {
+                throw POSIXError(.ENOTDIR)
+            } else if kind == S_IFREG {
+                paths.append(path)
+                if entry.st_flags & protectedFlags != 0 { locked.insert(path) }
+                let stamp = entry.st_mtimespec
+                let time = Double(stamp.tv_sec) + Double(stamp.tv_nsec) / 1_000_000_000
+                if time >= start.timeIntervalSince1970
+                    && (end == .distantFuture || time < end.timeIntervalSince1970)
+                {
+                    recent.insert(path)
+                }
+            }
+        }
+        return (paths, recent, locked)
+    }
+
+    private static func discardTargets(
+        paths: [String],
+        isRecent: (String) -> Bool,
+        deleting: Set<String>,
+        validate: ([String]) throws -> Void,
+        preserving savedFiles: () throws -> Set<String>
+    ) rethrows -> [String] {
+        let pending = Set(paths.filter(isSidecar))
+        guard !pending.isEmpty else { return [] }
+        let saved = try savedFiles().union(deleting)
+        let retiring = Set(deleting.map { sidecarPath(for: $0) })
+        var grouped: [String: [String]] = [:]
+        for path in paths where !(path as NSString).lastPathComponent.hasPrefix(".") {
+            let relative = "\(MediaFolder.folderName)/\(path)"
+            let sidecar = String(
+                sidecarPath(for: relative).dropFirst(MediaFolder.folderName.count + 1)
+            )
+            if pending.contains(sidecar) {
+                grouped[sidecar, default: []].append(path)
+            }
+        }
+        var targets: [String] = []
+        for sidecar in pending {
+            let siblings = grouped[sidecar] ?? []
+            let recent = siblings.contains(where: isRecent)
+            guard recent || retiring.contains("\(MediaFolder.folderName)/\(sidecar)") else {
+                continue
+            }
+            try validate(siblings)
+            if recent {
+                for path in siblings where !saved.contains("\(MediaFolder.folderName)/\(path)") {
+                    targets.append(path)
+                }
+            }
+            targets.append(sidecar)
+        }
+        return targets
     }
 
     private static func modified(_ url: URL) -> Date? {

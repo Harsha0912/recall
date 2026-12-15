@@ -2,11 +2,26 @@ import Foundation
 import RecallStorage
 
 extension RecallQueries {
+    static let onScreenSpanLimit: TimeInterval = 86_400
+
     public func recentActivityNote(_ parameters: QueryParameters) throws -> String {
-        Self.activityNote(try recentActivity(parameters).windows, timeZone: .current)
+        let windows = try recentActivity(parameters).windows
+        let range = try parameters.timeRange(defaultSpan: Self.recentActivitySpan)
+        var onScreen: [DayRecap.WindowKey: TimeInterval]?
+        if range.until.timeIntervalSince(range.since) <= Self.onScreenSpanLimit {
+            onScreen = DayRecap.dwellByWindow(
+                try database.moments.moments(from: range.since, to: range.until, withText: false),
+                away: try database.moments.awayStretches(from: range.since, to: range.until)
+            )
+        }
+        return Self.activityNote(windows, onScreen: onScreen, timeZone: .current)
     }
 
-    static func activityNote(_ windows: [WindowVisit], timeZone: TimeZone) -> String {
+    static func activityNote(
+        _ windows: [WindowVisit],
+        onScreen: [DayRecap.WindowKey: TimeInterval]? = nil,
+        timeZone: TimeZone
+    ) -> String {
         guard !windows.isEmpty else { return "No windows were recorded in that time." }
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
@@ -29,10 +44,20 @@ extension RecallQueries {
             if let host, !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"
             }
+            if let onScreen {
+                let key = DayRecap.WindowKey(
+                    app: visit.app,
+                    title: visit.windowTitle,
+                    url: visit.url
+                )
+                line += " (\(DayRecap.shortOnScreen(onScreen[key] ?? 0)) on screen)"
+            }
             return line
         }
+        let columns =
+            onScreen == nil ? "first and last seen" : "first and last seen, time on screen"
         let header =
-            "Windows, most recent first, first and last seen, times in \(timeZone.identifier), "
+            "Windows, most recent first, \(columns), times in \(timeZone.identifier), "
             + "no screen text:"
         return ([header] + lines).joined(separator: "\n")
     }

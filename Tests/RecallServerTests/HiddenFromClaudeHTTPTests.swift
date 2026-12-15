@@ -144,12 +144,15 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
     #expect(try screenSnippets(search).isEmpty)
     let (_, personal) = try await test.send("/v1/frames", token: token)
     #expect(try frameIDs(personal) == ids)
-    try FileManager.default.removeItem(at: config)
-    let (_, retained) = try await test.get("/v1/frames")
-    #expect(try frameIDs(retained) == [ids[1]])
+    for invalid in ["{", #"{"captureIntervalSeconds":0}"#] {
+        try Data(invalid.utf8).write(to: config, options: .atomic)
+        let (status, _) = try await test.get("/v1/frames")
+        #expect(status == 500)
+        try FileManager.default.removeItem(at: config)
+        let (_, retained) = try await test.get("/v1/frames")
+        #expect(try frameIDs(retained) == [ids[1]])
+    }
     try Data("{".utf8).write(to: config, options: .atomic)
-    let (status, _) = try await test.get("/v1/frames")
-    #expect(status == 500)
     let (pauseStatus, _) = try await test.send(
         "/v1/control",
         method: "POST",
@@ -179,6 +182,18 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
         let text = String(decoding: try #require(reply), as: UTF8.self)
         #expect(text.contains("Groceries"))
         #expect(text.contains("Budget sheet") == visible)
+        if !visible {
+            try Data(#"{"captureIntervalSeconds":0}"#.utf8).write(to: config, options: .atomic)
+            let failed = await mcp.handle(Data(call.utf8))
+            let message = String(decoding: try #require(failed), as: UTF8.self)
+            #expect(message.contains("Cannot read the sharing settings."))
+            #expect(!message.contains("Budget sheet"))
+            try FileManager.default.removeItem(at: config)
+            let retained = await mcp.handle(Data(call.utf8))
+            let note = String(decoding: try #require(retained), as: UTF8.self)
+            #expect(note.contains("Groceries"))
+            #expect(!note.contains("Budget sheet"))
+        }
     }
 }
 

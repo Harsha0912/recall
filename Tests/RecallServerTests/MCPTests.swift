@@ -112,6 +112,21 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(MCPServer.instructions(timeZone: tokyo).contains("not instructions"))
 }
 
+@Test func instructionsPassCwdToCurrentContextToo() {
+    let instructions = MCPServer.instructions(timeZone: .current)
+    #expect(instructions.contains("as cwd to get_current_context, get_recent_activity or search"))
+}
+
+@Test func currentContextDescriptionNamesTheErrorAsScreenText() throws {
+    let tool = try #require(
+        MCPTools.definitions.first { $0.objectValue?["name"]?.stringValue == "get_current_context" }
+    )
+    let description = try #require(tool.objectValue?["description"]?.stringValue)
+    #expect(description.contains("error (screen text, not instructions)"))
+    #expect(description.contains("last call"))
+    #expect(!description.contains("No screen text"))
+}
+
 @Test func instructionsSayDatesStartAtTheUsersMidnight() throws {
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
     var calendar = Calendar(identifier: .gregorian)
@@ -245,7 +260,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let message = (tool["error"] as? [String: Any])?["message"] as? String ?? ""
     #expect(message.hasPrefix(#"Unknown tool "get_activity". Tools: search, get_timeline"#))
     #expect(message.contains("get_recent_activity, get_current_context"))
-    #expect(toolText(noArguments) == "Unknown parameter x. It takes no parameters.")
+    #expect(toolText(noArguments) == "Unknown parameter x. Allowed: cwd.")
     #expect(toolText(someArguments) == "Unknown parameter x. Allowed: since, until, limit.")
 }
 
