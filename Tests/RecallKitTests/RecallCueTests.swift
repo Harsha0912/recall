@@ -52,7 +52,10 @@ func recallCueIgnoresQuotesWithoutARecallOrRequestWord(prompt: String) {
 @Test(arguments: [
     ("what were yesterday's standup notes", ["standup", "notes"]),
     ("find yesterday's standup notes", ["standup", "notes"]),
-    ("what was that Swift concurrency article I was reading?", ["swift", "concurrency", "article"]),
+    (
+        "what was that Swift concurrency article I was reading?",
+        ["swift", "concurrency", "article"]
+    ),
     (
         "what was that article I was reading yesterday about rust lifetimes",
         ["article", "rust", "lifetimes"]
