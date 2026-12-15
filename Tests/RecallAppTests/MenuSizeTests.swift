@@ -27,6 +27,8 @@ import Testing
     }
     let normal = size()
     state.pinHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+P")
+    let pinned = size()
+    #expect(pinned.width == normal.width)
     state.frontApp = FrontApp(name: String(repeating: "Long app ", count: 100), bundleID: "test")
     let withApp = size()
     #expect(withApp.width == normal.width)
@@ -58,7 +60,17 @@ import Testing
         #expect(measured.width == normal.width)
         #expect(measured.height > 0 && measured.height < 800 - 32)
     }
-    print("Menu sizes in points", normal, limited, long, permission, failure, paused)
+    print(
+        "Menu sizes in points",
+        normal,
+        pinned,
+        withApp,
+        limited,
+        long,
+        permission,
+        failure,
+        paused
+    )
 }
 
 @MainActor @Test func nativeMenuRoutesActionsAndRegisteredShortcuts() throws {

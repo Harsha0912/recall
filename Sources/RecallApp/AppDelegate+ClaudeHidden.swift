@@ -79,7 +79,7 @@ extension FrontApp {
         let font = NSFont.menuFont(ofSize: 0)
         while !short.isEmpty {
             let title = "Hide \(short)\(short == singleLine ? "" : "…") from AI"
-            if (title as NSString).size(withAttributes: [.font: font]).width <= 188 { return title }
+            if (title as NSString).size(withAttributes: [.font: font]).width <= 158 { return title }
             short.removeLast()
         }
         return "Hide App from AI"
