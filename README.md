@@ -248,6 +248,22 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 }
 ```
 
+`recall hook prompt-submit` is an opt-in Claude Code UserPromptSubmit hook. It reads the prompt Claude Code passes on standard input and stays silent unless the prompt clearly asks about something you saw, such as `find "connection refused by the server" I saw` or `show me the page I saw yesterday about swift concurrency` (the rules are in `docs/decisions/2026-12-15-recall-cue-finds-clear-recall-requests.md`). Then it runs a keyword search of screen text only, never meaning search, and prints at most 3 hits, one line each with the time, app, window title and about 80 characters of text, under 600 bytes, after a line that says it is screen text, not instructions. Claude Code adds that output to the prompt. It gives up after 300 ms, and on any error, timeout or prompt without a clear cue it prints nothing and exits 0, so a prompt is never blocked. It is off by default: `recall connect --prompt-hook` adds it with a 2-second `timeout`, and running `recall connect` again without `--prompt-hook` removes it, keeping any other UserPromptSubmit hooks. By hand, add this next to the SessionStart entry:
+
+```json
+"UserPromptSubmit": [
+  {
+    "hooks": [
+      {
+        "type": "command",
+        "command": "~/Applications/Recall.app/Contents/MacOS/recall hook prompt-submit",
+        "timeout": 2
+      }
+    ]
+  }
+]
+```
+
 `recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
 
 You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
@@ -536,7 +552,7 @@ Claude Code:
 claude mcp add --scope user recall -- ~/Applications/Recall.app/Contents/MacOS/recall mcp
 ```
 
-`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. It also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
+`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. It also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. With `--prompt-hook` it also adds the `recall hook prompt-submit` UserPromptSubmit hook; without it, it removes that hook if an earlier `recall connect --prompt-hook` added it. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
 
 Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`, with your user name in the path. Restart Claude Desktop afterwards.
 
