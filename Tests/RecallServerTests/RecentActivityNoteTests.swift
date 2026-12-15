@@ -60,6 +60,42 @@ private let utc = TimeZone(identifier: "UTC") ?? .current
     )
 }
 
+@Test func recentActivityKeepsTemporaryVisitsThatStartedBeforeTheNoiseWindow() {
+    let latest = visit("Sign in", secondsAgo: 0)
+    var earlier = visit("SIGN IN...", secondsAgo: 40)
+    earlier.firstSeen = at(9, 30)
+    let visits = [latest, visit("Sign in…", secondsAgo: 20), earlier]
+    let note = RecallQueries.activityNote(visits, timeZone: utc)
+    #expect(
+        note.split(separator: "\n").dropFirst() == [
+            "11-28 10:00 to 10:00 Safari: Sign in (example.org)",
+            "11-28 09:30 to 09:59 Safari: SIGN IN... (example.org)",
+        ]
+    )
+}
+
+@Test func messagesPhoneTitlesStayVisibleInActivityAndSearch() {
+    let title = "+1 (202) 555-0148"
+    let window = WindowVisit(
+        app: "Messages",
+        windowTitle: title,
+        url: nil,
+        firstSeen: at(9, 0),
+        lastSeen: at(9, 1)
+    )
+    let note = MCPTools.outgoing(RecallQueries.activityNote([window], timeZone: utc))
+    #expect(note.contains(title))
+    let hit = SearchResult(
+        kind: .screen,
+        startedAt: at(9, 0),
+        snippet: "Draft",
+        app: "Messages",
+        windowTitle: title
+    )
+    let reply = SearchReply(mode: .keyword, results: [hit])
+    #expect(MCPSearchLines.text(reply, preview: false, timeZone: utc).contains(title))
+}
+
 @Test func recentActivityKeepsDistinctAppsSitesAndSpecificTitles() {
     let visits = [
         visit("Sign in", secondsAgo: 0),
