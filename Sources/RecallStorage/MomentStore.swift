@@ -204,7 +204,8 @@ public final class MomentStore: @unchecked Sendable {
 
     public func count() throws -> Int {
         try database.locked {
-            let statement = try database.prepare("SELECT count(*) FROM moments")
+            let clause = hidden.isEmpty ? "" : " WHERE \(try shownSQL(""))"
+            let statement = try database.prepare("SELECT count(*) FROM moments\(clause)")
             return try statement.step() ? statement.int(at: 0) : 0
         }
     }

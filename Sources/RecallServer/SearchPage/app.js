@@ -117,7 +117,7 @@ async function showStartingPoints() {
   results.replaceChildren(...sections);
   if (recording.status === "fulfilled" && recording.value.paused) {
     status.textContent = "Recall is paused, so nothing new is saved. "
-      + "Choose Resume recording in the Recall menu to start again.";
+      + "Choose Resume Recording in the Recall menu to start again.";
   } else if (activity.status === "fulfilled" && activity.value.windows.length === 0
     && queries.length === 0) {
     status.textContent = "Nothing saved in the last 2 hours. Search to look further back.";

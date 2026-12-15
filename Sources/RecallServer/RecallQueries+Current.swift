@@ -218,6 +218,40 @@ extension RecallQueries {
         )
     }
 
+    private static func mentionsProject(_ words: [String], in text: String) -> Bool {
+        func partOfName(_ character: Character) -> Bool {
+            character.isLetter || character.isNumber || character == "-" || character == "_"
+                || character == "."
+        }
+
+        func endsName(_ tail: Substring) -> Bool {
+            guard let next = tail.first, partOfName(next) else { return true }
+            guard next == "." else { return false }
+            for suffix in [".git", ".xcodeproj", ".xcworkspace"] where tail.hasPrefix(suffix) {
+                guard let after = tail.dropFirst(suffix.count).first else { return true }
+                return !partOfName(after)
+            }
+            return false
+        }
+
+        let text = text.lowercased()
+        for word in words where !word.isEmpty {
+            var start = text.startIndex
+            while start < text.endIndex,
+                let match = text.range(of: word, range: start..<text.endIndex)
+            {
+                let left = match.lowerBound
+                if left == text.startIndex || !partOfName(text[text.index(before: left)]),
+                    endsName(text[match.upperBound...])
+                {
+                    return true
+                }
+                start = text.index(after: left)
+            }
+        }
+        return false
+    }
+
     static func projectNote(
         moments: [Moment],
         away: [DateInterval],
@@ -225,7 +259,9 @@ extension RecallQueries {
         timeZone: TimeZone
     ) -> ProjectNote? {
         let matching = moments.indices.filter { index in
-            WeekReview.key(moments[index], projects: [project]) != nil
+            let moment = moments[index]
+            return mentionsProject(project.words, in: moment.windowTitle)
+                || mentionsProject(project.words, in: moment.url ?? "")
         }
         guard
             let newest = matching.map({ moments[$0] }).max(by: { $0.timestamp < $1.timestamp })

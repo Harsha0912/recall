@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import RecallServer
 import RecallStorage
@@ -98,10 +99,10 @@ private struct SearchDay: Decodable {
         }
     }
 
-    func search(_ server: MCPServer, query: String) async throws -> [String] {
+    func search(_ server: MCPServer, prompt: Query, mode: SearchMode) async throws -> [String] {
         let request: [String: Any] = [
             "jsonrpc": "2.0", "method": "tools/call", "id": 1,
-            "params": ["name": "search", "arguments": ["q": query, "limit": 5]],
+            "params": ["name": "search", "arguments": ["q": prompt.query, "limit": 5]],
         ]
         let data = try JSONSerialization.data(withJSONObject: request)
         let response = try #require(await server.handle(data))
@@ -115,7 +116,8 @@ private struct SearchDay: Decodable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let page = try decoder.decode(SearchReply.self, from: Data(text.utf8))
-        try #require(page.mode == .keyword && page.results.count <= 5)
+        try #require(page.mode == mode && page.results.count <= 5)
+        if page.note == SearchService.weakMatchNote { print("SEARCH_WEAK mcp \(prompt.id)") }
         return try page.results.map { hit in
             let id = try identify(hit.startedAt, hit.kind.rawValue)
             let event = try #require(events.first { $0.id == id })
@@ -125,6 +127,23 @@ private struct SearchDay: Decodable {
             return id
         }
     }
+}
+
+private func searchDayEngine(in database: RecallDatabase) async throws -> (any EmbeddingEngine)? {
+    guard let value = ProcessInfo.processInfo.environment["RECALL_SEARCH_DAY_MODEL"] else {
+        return nil
+    }
+    let tier = try #require(HardwareTier(rawValue: value))
+    let folder = ModelFolder(root: ModelFolder.standard().root) { _ in
+        throw URLError(.notConnectedToInternet)
+    }
+    let engine = try #require(EmbeddingEngines.installedEngine(for: tier, folder: folder))
+    let indexer = EmbeddingIndexer(database: database, engine: engine, battery: .never)
+    try await indexer.indexAll(now: { Date(timeIntervalSince1970: 1_798_000_000) })
+    let counts = try database.embeddings.counts(model: engine.modelID)
+    try #require(counts.indexedMoments == 32 && counts.indexedTranscripts == 7)
+    print("SEARCH_MODEL \(engine.modelID)")
+    return engine
 }
 
 @Test func syntheticSearchDay() async throws {
@@ -142,9 +161,13 @@ private struct SearchDay: Decodable {
     defer { test.clean() }
     let context = test.context
     try day.seed(context.database)
+    let engine = try await searchDayEngine(in: context.database)
+    let mode: SearchMode = engine == nil ? .keyword : .hybrid
+    let search = ServiceSearch(database: context.database, engine: engine)
+    let panel = PanelSearch(context: context, search: search)
     let service = RecallQueries(
         database: context.database,
-        searcher: ServiceSearch(database: context.database, engine: nil),
+        searcher: search,
         control: RecordingControl(dataDirectory: context.dataDirectory),
         dataDirectory: context.dataDirectory
     )
@@ -153,13 +176,14 @@ private struct SearchDay: Decodable {
     var mcpRows: [SearchDay.Row] = []
     for request in queries {
         let start = ContinuousClock.now
-        let response = try await test.search.results(.init(query: request.query, limit: 40))
+        let response = try await panel.results(.init(query: request.query, limit: 40))
         let elapsed = start.duration(to: .now)
-        try #require(response.mode == .keyword)
+        try #require(response.mode == mode)
+        if response.note == SearchService.weakMatchNote { print("SEARCH_WEAK panel \(request.id)") }
         let sourceIDs = try response.items.map(day.identify)
         panelRows.append(.init(request.id, sourceIDs, elapsed))
         let sent = ContinuousClock.now
-        let hits = try await day.search(server, query: request.query)
+        let hits = try await day.search(server, prompt: request, mode: mode)
         mcpRows.append(.init(request.id, hits, sent.duration(to: .now)))
     }
     for (path, rows) in [("panel", panelRows), ("mcp", mcpRows)] {

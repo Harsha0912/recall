@@ -111,3 +111,83 @@ test("closing the scrubber discards a pending image", async () => {
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(byId("frame-area").text, /No screen text/);
 });
+
+const { showTranscript } = await import("../Sources/RecallServer/SearchPage/transcript.js");
+const mic = {
+  kind: "audio", stream: "mic", startedAt: "2026-01-01T00:00:00Z",
+  endedAt: "2026-01-01T00:00:01Z", text: "please open the map now",
+};
+const audio = {
+  kind: "audio", stream: "mic", startedAt: mic.startedAt, endedAt: mic.endedAt,
+  snippet: "please **open** the map now",
+};
+
+async function highlighted(entries, result = audio, page = {}) {
+  const area = new Element();
+  const done = showTranscript(area, result, () => true);
+  pending.get("/v1/context").resolve(Response.json({ transcript: { entries, hasMore: false, ...page } }));
+  pending.clear();
+  await done;
+  const rows = area.children[0].children;
+  assert.equal(rows.length, entries.length);
+  const hits = rows.filter(row => row.class === "hit");
+  assert.deepEqual(rows.filter(row => row["aria-current"] === "true"), hits);
+  return hits.map(row => rows.indexOf(row));
+}
+
+test("only the matching stream, speaker and end time are current", async () => {
+  const system = { ...mic, stream: "system" };
+  const other = { ...mic, speaker: "Other" };
+  const longer = { ...mic, endedAt: "2026-01-01T00:00:03Z" };
+  assert.deepEqual(await highlighted([system, mic, other, longer]), [1]);
+  assert.deepEqual(await highlighted([system, other, longer]), []);
+});
+
+test("ambiguous and changed speech have no current row", async () => {
+  assert.deepEqual(await highlighted([mic, mic]), []);
+  assert.deepEqual(await highlighted([{ ...mic, text: "close the map" }]), []);
+  assert.deepEqual(await highlighted([mic], { ...audio, stream: undefined }), []);
+  assert.deepEqual(await highlighted([mic], { ...audio, kind: "screen" }), []);
+});
+
+test("search excerpts can be bolded or clipped within longer speech", async () => {
+  for (const snippet of ["…**open** the map…", "please open…", "…map now", "…**map** now", "please **open**…"]) {
+    assert.deepEqual(await highlighted([mic], { ...audio, snippet }), [0]);
+  }
+  assert.deepEqual(await highlighted([mic], { ...audio, snippet: "…" }), []);
+});
+
+test("a later page must begin after the selected second", async () => {
+  const page = { hasMore: true, nextSince: mic.endedAt };
+  assert.deepEqual(await highlighted([mic], audio, page), [0]);
+  assert.deepEqual(await highlighted([mic], audio, { ...page, nextSince: mic.startedAt }), []);
+  assert.deepEqual(await highlighted([mic], audio, { hasMore: true }), []);
+});
+
+test("Unicode speech matches across equivalent accent forms without a speaker name", async () => {
+  for (const words of ["café", "地図を開く", "👩🏽‍💻", "తెలుగు"]) {
+    const entry = { ...mic, text: words.normalize("NFD") };
+    const result = { ...audio, snippet: `**${words}**` };
+    assert.deepEqual(await highlighted([entry], result), [0]);
+  }
+});
+
+test("a complete excerpt cannot match a fragment of changed speech", async () => {
+  for (const [original, changed] of [
+    ["open", "do not open"], ["打开", "不要打开"], ["👩", "👩🏽‍💻"],
+  ]) {
+    for (const snippet of [original, `**${original}**`]) {
+      assert.deepEqual(await highlighted([{ ...mic, text: changed }], { ...audio, snippet }), []);
+    }
+  }
+  assert.deepEqual(await highlighted([mic], { ...audio, snippet: "**open**…" }), []);
+  assert.deepEqual(await highlighted([mic], { ...audio, snippet: "…**open**" }), []);
+});
+
+test("meaning search may return an interior chunk without highlighting", async () => {
+  const chunk = "open the map now ".repeat(10);
+  const entry = { ...mic, text: "earlier ".repeat(180) + chunk };
+  assert.deepEqual(await highlighted([entry], { ...audio, snippet: chunk.slice(0, 160) + "…" }), [0]);
+  const multiline = { ...mic, text: "first line\nopen the map" };
+  assert.deepEqual(await highlighted([multiline], { ...audio, snippet: "open the map" }), [0]);
+});
