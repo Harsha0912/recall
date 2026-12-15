@@ -11,6 +11,7 @@ actor StreamWorker {
     let relabeler: StretchRelabeler?
     private let capacity: Int
 
+    var stretchGeneration = 0
     var labels: SpeakerLabels
     private var lastSpoken: TranscriptRedactor.Spoken?
     private var queue: [AudioChunk] = []

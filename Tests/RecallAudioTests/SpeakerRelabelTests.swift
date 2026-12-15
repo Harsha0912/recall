@@ -141,6 +141,49 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
     #expect(await pipeline.counts().relabeledStretches == 2)
 }
 
+@Test(arguments: [false, true])
+func discardInvalidatesInFlightSpeakerTurns(atBreak: Bool) async throws {
+    actor InterruptedDiarizer: Diarizer {
+        weak var target: TranscriptionPipeline?
+        var calls = 0
+
+        func interrupt(_ pipeline: TranscriptionPipeline) { target = pipeline }
+        func prepare() async throws {}
+        func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
+            calls += 1
+            if calls == 1 { await target?.discardBuffered() }
+            return [SpeakerTurn(start: 0, end: 1, speakerID: "old")]
+        }
+    }
+
+    let database = try makeTestDatabase()
+    let offline = InterruptedDiarizer()
+    let pipeline = TranscriptionPipeline(
+        engine: ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "map")] },
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in offline },
+        database: database,
+        storedAudio: nil
+    )
+    await offline.interrupt(pipeline)
+    func submit(_ time: Date) async throws {
+        try await pipeline.handle(AudioChunk(stream: .system, startedAt: time, samples: loudSecond))
+    }
+    try await submit(stretchStart)
+    if atBreak { try await submit(stretchStart + 60) }
+    await pipeline.finishStretches()
+
+    #expect(await offline.calls == 1)
+    #expect(await pipeline.counts().relabeledStretches == 0)
+    let kept = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(kept.count == (atBreak ? 2 : 1))
+    #expect(kept.allSatisfy { $0.speaker == nil })
+
+    try await submit(stretchStart + 120)
+    await pipeline.finishStretches()
+    #expect(await pipeline.counts().relabeledStretches == 1)
+}
+
 @Test func discardingDropsTheOpenStretchWithoutRelabelling() async throws {
     let database = try makeTestDatabase()
     let engine = ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] }
