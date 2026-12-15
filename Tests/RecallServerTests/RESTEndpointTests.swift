@@ -346,6 +346,99 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.allSatisfy { $0["sameWindow"] == nil })
 }
 
+@Test func sparseTranscriptPagesIgnoreIdleWindowsAndWithholdIncompleteLabels() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    func date(_ seconds: Int) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
+    func window(_ time: Int, _ name: String) throws {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: date(time),
+                appName: name,
+                bundleID: "example.\(name)",
+                windowTitle: name,
+                text: "screen",
+                source: .accessibility
+            )
+        )
+    }
+    func speech(_ start: Int, _ end: Int, _ speaker: String) throws {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: date(start),
+                endedAt: date(end),
+                speaker: speaker,
+                text: "line \(start)"
+            )
+        )
+    }
+    let cap = RecallQueries.transcriptWindowLimit
+    try test.database.inTransaction {
+        try window(101, "Notes")
+        for index in 0..<cap { try window(200 + index, "Editor") }
+        try window(200 + cap, "Other")
+        try window(3_000_001, "Browser")
+        try speech(100, 105, "sparse")
+        try speech(3_000_000, 3_000_005, "sparse")
+        try speech(200, 201 + cap, "busy")
+    }
+    let path =
+        "/v1/transcript?since=\(date(90).ISO8601Format())&until=\(date(3_000_010).ISO8601Format())"
+    let (_, sparse) = try await test.get(path + "&speaker=sparse")
+    let lines = try #require(sparse?["entries"] as? [[String: Any]])
+    #expect(lines.compactMap { $0["app"] as? String } == ["Notes", "Browser"])
+
+    let (_, first) = try await test.get(path + "&limit=1")
+    let page = try #require(first?["entries"] as? [[String: Any]])
+    #expect(page.compactMap { $0["app"] as? String } == ["Notes"])
+    #expect(first?["nextSince"] as? String == date(200).ISO8601Format())
+
+    let (_, exact) = try await test.get(
+        "/v1/transcript?since=\(date(200).ISO8601Format())&until=\(date(200 + cap).ISO8601Format())"
+    )
+    let complete = try #require(exact?["entries"] as? [[String: Any]])
+    #expect(complete.compactMap { $0["app"] as? String } == ["Editor"])
+
+    let (_, overflow) = try await test.get(path + "&speaker=busy")
+    let unlabeled = try #require(overflow?["entries"] as? [[String: Any]])
+    #expect(unlabeled.compactMap { $0["text"] as? String } == ["line 200"])
+    #expect(
+        unlabeled.allSatisfy {
+            $0["app"] == nil && $0["windowTitle"] == nil && $0["sameWindow"] == nil
+        }
+    )
+}
+
+@Test func transcriptIgnoresScreenEvidenceAtAndAfterUntil() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
+    try test.database.transcripts.insert(
+        TranscriptRecord(stream: .mic, startedAt: date(100), endedAt: date(120), text: "speech")
+    )
+    for time in [110.0, 115.0] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: date(time),
+                appName: "Notes",
+                bundleID: "example.Notes",
+                windowTitle: "Later",
+                text: "screen",
+                source: .accessibility
+            )
+        )
+    }
+    let path = "/v1/transcript?since=\(date(90).ISO8601Format())&until="
+    let (_, clipped) = try await test.get(path + date(110).ISO8601Format())
+    let rows = try #require(clipped?["entries"] as? [[String: Any]])
+    #expect(rows.compactMap { $0["text"] as? String } == ["speech"])
+    #expect(rows.first?["app"] == nil && rows.first?["windowTitle"] == nil)
+    let (_, full) = try await test.get(path + date(121).ISO8601Format())
+    let later = try #require(full?["entries"] as? [[String: Any]])
+    #expect(later.first?["windowTitle"] as? String == "Later")
+}
+
 @Test func transcriptPagesOnPastALineThatRunsIntoTheNextSecond() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

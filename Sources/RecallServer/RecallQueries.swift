@@ -129,24 +129,40 @@ public struct RecallQueries: Sendable {
                 limit: fetch,
                 withTextOnly: true
             )
-            let entries = try withWindows(segments.map(RecordEntry.init(transcript:)))
-            let page = RecordPage(
+            var entries = segments.map(RecordEntry.init(transcript:))
+            let count = RecordEntry.pageCount(of: entries, limit: limit)
+            if count == fetch {
+                fetch *= 2
+                continue
+            }
+            let labeled = try withWindows(Array(entries.prefix(count)), until: range.until)
+            entries.replaceSubrange(0..<count, with: labeled)
+            return RecordPage(
                 sorted: entries,
                 limit: limit,
                 budgetNote: Self.transcriptPageNote
             )
-            if segments.count < fetch || page.entries.count < fetch {
-                return page
-            }
-            fetch *= 2
         }
     }
 
-    private func withWindows(_ entries: [RecordEntry]) throws -> [RecordEntry] {
-        guard let first = entries.first, let end = entries.compactMap(\.endedAt).max() else {
-            return entries
+    static let transcriptWindowLimit = 256
+
+    private func withWindows(_ entries: [RecordEntry], until: Date) throws -> [RecordEntry] {
+        var intervals: [DateInterval] = []
+        for entry in entries {
+            let end = min(entry.endedAt ?? entry.startedAt, until)
+            guard entry.startedAt < end else { continue }
+            if let last = intervals.last, entry.startedAt <= last.end {
+                intervals[intervals.count - 1].end = max(last.end, end)
+            } else {
+                intervals.append(DateInterval(start: entry.startedAt, end: end))
+            }
         }
-        let moments = try database.moments.moments(from: first.startedAt, to: end, withText: false)
+        let moments = try database.moments.windowObservations(
+            during: intervals,
+            limit: Self.transcriptWindowLimit + 1
+        )
+        guard moments.count <= Self.transcriptWindowLimit else { return entries }
         var remaining = moments[...]
         struct WindowLabel: Equatable {
             let app: String
@@ -159,9 +175,14 @@ public struct RecallQueries: Sendable {
             {
                 remaining.removeFirst()
             }
+            let end = min(entry.endedAt ?? entry.startedAt, until)
+            guard end > entry.startedAt else {
+                previous = nil
+                return entry
+            }
             var label: WindowLabel?
             for moment in remaining {
-                if moment.timestamp >= (entry.endedAt ?? entry.startedAt) { break }
+                if moment.timestamp >= end { break }
                 guard (moment.updatedAt ?? moment.timestamp) >= entry.startedAt else { continue }
                 let candidate = WindowLabel(app: moment.appName, title: moment.windowTitle)
                 if let label, label != candidate {
