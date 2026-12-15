@@ -1,4 +1,5 @@
 import Foundation
+import RecallStorage
 import Testing
 
 @testable import RecallCLI
@@ -102,6 +103,37 @@ private let cue = #"find "connection refused by the server" I saw"#
     let line = PromptSubmitHookCommand.line(old, now: afternoon, timeZone: london)
 
     #expect(line.hasPrefix("2026-12-01 14:05 Safari | "))
+}
+
+@Test func hitsAreMaskedAndStrippedOfHiddenCharactersBeforeClipping() throws {
+    let london = try #require(TimeZone(identifier: "Europe/London"))
+    let token = "ghp_" + String(repeating: "a1B2", count: 9)
+    var secret = hit(0)
+    secret.app = "Term\u{202E}inal"
+    secret.title = String(repeating: "x", count: 40) + " " + token
+    secret.snippet = "deploy **notes** password: hunter2 \u{E0041}done"
+
+    let line = PromptSubmitHookCommand.line(secret, now: afternoon, timeZone: london)
+
+    #expect(line.contains(" Terminal: "))
+    #expect(line.contains("[REDACTED:"))
+    #expect(!line.contains("ghp_a1B2"))
+    #expect(!line.contains("hunter2"))
+    #expect(!line.unicodeScalars.contains { $0.value == 0x202E || $0.value == 0xE0041 })
+}
+
+@Test func theHookNeverCopiesTheDatabaseForAnUpgrade() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("recall.db")
+    let backup = folder.appendingPathComponent("recall.db-backup")
+    try Data("database".utf8).write(to: source)
+
+    #expect(throws: (any Error).self) {
+        try PromptSubmitHookCommand.upgrade.copy(source, backup)
+    }
+    #expect(!FileManager.default.fileExists(atPath: backup.path))
 }
 
 @Test func aSlowSearchIsCutOffAtTheDeadline() throws {

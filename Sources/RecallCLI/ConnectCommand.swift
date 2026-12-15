@@ -88,8 +88,7 @@ struct ConnectCommand: ParsableCommand {
                 + "that clearly asks about something you saw. Run `recall connect` without "
                 + "--prompt-hook to remove it."
         }
-        return "No prompt hook: any Recall UserPromptSubmit hook was removed. "
-            + "Add --prompt-hook to turn it on."
+        return "The Recall prompt hook is off. Add --prompt-hook to turn it on."
     }
 
     static func findClaude(path: String?) -> URL? {
