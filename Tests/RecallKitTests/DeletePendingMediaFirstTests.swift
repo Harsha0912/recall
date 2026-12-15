@@ -11,6 +11,9 @@ enum DeleteStop: CaseIterable, Sendable {
     case beforeRecovery
     case afterRecoveryCommit
     case savedOutsideRange
+    case oldFileInRange
+    case failedMediaRemoval
+    case failedSidecarRemoval
 }
 
 @Test(arguments: DeleteStop.allCases)
@@ -46,8 +49,17 @@ func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
     let frames = [PendingFrame(capturedAt: recorded, offsetMilliseconds: 0)]
     let row = MediaRow.video(segment, frames: frames)
     try PendingMediaRows.keep(row, in: files)
-    if stop == .afterRecoveryCommit || stop == .savedOutsideRange {
+    let committed: [DeleteStop] = [
+        .afterRecoveryCommit, .savedOutsideRange, .oldFileInRange, .failedSidecarRemoval,
+    ]
+    if committed.contains(stop) {
         try database.insert(row)
+    }
+    if stop == .oldFileInRange {
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-600)],
+            ofItemAtPath: url.path
+        )
     }
     let mediaFolder = MediaFolder(dataDirectory: folder)
     let deleter = RecentDeleter(database: database, mediaFolder: mediaFolder)
@@ -94,13 +106,39 @@ func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
         #expect(PendingMediaRows.count(in: mediaFolder) == 1)
     }
 
+    if stop == .failedMediaRemoval || stop == .failedSidecarRemoval {
+        let sidecar = stop == .failedSidecarRemoval
+        do {
+            _ = try database.deleteRecords(
+                from: now.addingTimeInterval(-300),
+                to: .distantFuture,
+                discardPendingIn: mediaFolder
+            ) { target in
+                if target.pathExtension == (sidecar ? "row" : "enc") {
+                    throw POSIXError(.EACCES)
+                }
+                return try PendingMediaRows.unlinkPending(target)
+            }
+            Issue.record("The delete ignored a removal error")
+        } catch let error as POSIXError {
+            #expect(error.code == .EACCES)
+        }
+        #expect(PendingMediaRows.count(in: mediaFolder) == 1)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        let rows = try database.video.segments(from: .distantPast, to: .distantFuture)
+        #expect(rows.count == (sidecar ? 1 : 0))
+    }
+
     let report = try deleter.deleteLast(minutes: 5, now: now)
     #expect(try database.pins.newest().isEmpty)
     #expect(report.filesDeleted == (stop == .savedOutsideRange ? 1 : 2))
     #expect(report.fileErrors.isEmpty)
+    #expect(PendingMediaRows.count(in: mediaFolder) == 0)
     let recovery = PendingMediaRows.recover(into: database, files: files)
 
     #expect(recovery.recovered == 0)
+    #expect(recovery.lost == 0)
+    #expect(recovery.errors.isEmpty)
     let saved = try database.video.segments(from: .distantPast, to: .distantFuture)
     let savedFrames = try database.video.frames(from: .distantPast, to: .distantFuture)
     if stop == .savedOutsideRange {
@@ -113,4 +151,11 @@ func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
     #expect(PendingMediaRows.count(in: mediaFolder) == 0)
+}
+
+@Test func removingAnAlreadyAbsentPendingFileIsHarmless() throws {
+    let missing = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString)
+        .appendingPathComponent(".absent.row")
+    #expect(try PendingMediaRows.unlinkPending(missing) == false)
 }

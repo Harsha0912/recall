@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RecallCore
 
@@ -80,18 +81,33 @@ public enum PendingMediaRows {
     }
 
     public static func discard(in folder: MediaFolder, writtenSince start: Date) -> Int {
-        discard(in: folder, writtenSince: start) { [] }
+        discard(
+            in: folder,
+            writtenSince: start,
+            deleting: [],
+            remove: { (try? unlinkPending($0)) == true }
+        ) { [] }
+    }
+
+    static func unlinkPending(_ url: URL) throws -> Bool {
+        guard Darwin.unlink(url.path) != 0 else { return true }
+        let code = errno
+        guard code != ENOENT else { return false }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 
     static func discard(
         in folder: MediaFolder,
         writtenSince start: Date,
+        deleting: Set<String>,
+        remove: (URL) throws -> Bool,
         preserving savedFiles: () throws -> Set<String>
     ) rethrows -> Int {
         let paths = MediaSweep.files(under: folder.root)
         let pending = Set(paths.filter(isSidecar))
         guard !pending.isEmpty else { return 0 }
-        let saved = try savedFiles()
+        let saved = try savedFiles().union(deleting)
+        let retiring = Set(deleting.map { sidecarPath(for: $0) })
         var grouped: [String: [String]] = [:]
         for path in paths where !(path as NSString).lastPathComponent.hasPrefix(".") {
             let relative = "\(MediaFolder.folderName)/\(path)"
@@ -103,17 +119,20 @@ public enum PendingMediaRows {
             }
         }
         var removed = 0
-        for (sidecar, siblings) in grouped {
-            let urls = siblings.map { folder.root.appendingPathComponent($0) }
-            guard urls.contains(where: { (modified($0) ?? .distantFuture) >= start }) else {
+        for sidecar in pending {
+            let siblings = grouped[sidecar] ?? []
+            let recent = siblings.contains {
+                (modified(folder.root.appendingPathComponent($0)) ?? .distantFuture) >= start
+            }
+            guard recent || retiring.contains("\(MediaFolder.folderName)/\(sidecar)") else {
                 continue
             }
-            let unsaved = siblings.filter { !saved.contains("\(MediaFolder.folderName)/\($0)") }
-            let discardable = unsaved.map { folder.root.appendingPathComponent($0) }
-            for url in discardable + [folder.root.appendingPathComponent(sidecar)]
-            where (try? FileManager.default.removeItem(at: url)) != nil {
-                removed += 1
+            if recent {
+                for path in siblings where !saved.contains("\(MediaFolder.folderName)/\(path)") {
+                    if try remove(folder.root.appendingPathComponent(path)) { removed += 1 }
+                }
             }
+            if try remove(folder.root.appendingPathComponent(sidecar)) { removed += 1 }
         }
         return removed
     }
