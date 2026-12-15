@@ -3,7 +3,7 @@ import { PageError, getJSON, startSession } from "./api.js";
 import { loadFilterChoices, searchParameters, syncControls } from "./filters.js";
 import { enableArrowKeys, renderResults, resultItem } from "./results.js";
 import { showFrames } from "./scrubber.js";
-import { showTranscript } from "./transcript.js";
+import { rememberAmbiguousResults, showTranscript } from "./transcript.js";
 
 const form = document.getElementById("search-form");
 const status = document.getElementById("status");
@@ -33,6 +33,7 @@ async function search() {
   status.textContent = "Searching…";
   try {
     const answer = await getJSON("/v1/search", parameters, searchAbort.signal);
+    rememberAmbiguousResults(answer.results);
     renderResults(results, answer.results, openResult);
     const count = answer.results.length;
     const note = answer.note ? ` ${answer.note}` : "";

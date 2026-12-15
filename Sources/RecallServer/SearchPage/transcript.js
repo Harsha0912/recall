@@ -3,6 +3,21 @@ import { getJSON } from "./api.js";
 
 const ambiguousResults = new WeakSet();
 
+export function rememberAmbiguousResults(results) {
+  const seen = new Map();
+  for (const result of results) {
+    if (result.kind !== "audio" || !result.snippet) continue;
+    const { startedAt, endedAt, stream, speaker, snippet } = result;
+    const key = JSON.stringify([startedAt, endedAt, stream, speaker, snippet.normalize().trim()]);
+    const previous = seen.get(key);
+    if (previous) {
+      ambiguousResults.add(previous);
+      ambiguousResults.add(result);
+    }
+    seen.set(key, result);
+  }
+}
+
 export async function showTranscript(area, result, isCurrent) {
   area.replaceChildren(message("Loading what was said…"));
   const context = await getJSON("/v1/context", { at: result.startedAt, span: 60 });
