@@ -17,8 +17,10 @@ public struct RecentDeleter: Sendable {
 
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
+        let pendingFilesDeleted = PendingMediaRows.discard(in: mediaFolder, writtenSince: start)
         let records = try database.deleteRecords(from: start, to: end)
         var report = DeletionReport(records: records)
+        report.filesDeleted = pendingFilesDeleted
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
         for file in files {
             do {
@@ -28,7 +30,6 @@ public struct RecentDeleter: Sendable {
                 report.fileErrors.append("\(file): \(error)")
             }
         }
-        report.filesDeleted += PendingMediaRows.discard(in: mediaFolder, writtenSince: start)
         if GoogleDriveSwitch.isOn(in: mediaFolder.dataDirectory) {
             do {
                 try DriveForgetList.add(files, in: mediaFolder.dataDirectory)
