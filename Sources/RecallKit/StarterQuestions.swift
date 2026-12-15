@@ -7,16 +7,14 @@ public enum StarterQuestions {
     static let sessionOpening = "Where did I leave off on "
 
     public static func make(clusters: [ReadingCluster], sessions: [WorkSession]) -> [String] {
-        let readings = clusters.map(\.label)
-        let works = sessions.sorted { $0.end > $1.end }.map(\.name)
+        let readings = topics(clusters.map(\.label))
+        let works = topics(sessions.sorted { $0.end > $1.end }.map(\.name))
         var questions: [String] = []
         var seen: Set<String> = []
         func add(_ opening: String, _ topic: String) {
-            let trimmed = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard questions.count < limit, !trimmed.isEmpty else { return }
-            guard seen.insert(trimmed.lowercased()).inserted else { return }
+            guard questions.count < limit, seen.insert(topic.lowercased()).inserted else { return }
             let room = maximumLength - opening.count - 1
-            questions.append(opening + shortened(trimmed, toFit: room) + "?")
+            questions.append(opening + shortened(topic, toFit: room) + "?")
         }
         for index in 0..<max(readings.count, works.count) {
             if index < readings.count {
@@ -27,6 +25,10 @@ public enum StarterQuestions {
             }
         }
         return questions
+    }
+
+    static func topics(_ names: [String]) -> [String] {
+        names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     static func shortened(_ topic: String, toFit room: Int) -> String {
