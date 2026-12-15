@@ -468,6 +468,36 @@ private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
     #expect(!note.contains("secret plans"))
 }
 
+@Test func lastCallCountsSpeakersPerStreamAndSkipsTheCountWithoutLabels() {
+    let unlabeled = callSpeech(from: 9, 0).map { line in
+        var line = line
+        line.speaker = nil
+        return line
+    }
+    let mixed = callSpeech(from: 9, 0).enumerated().map { index, line in
+        var line = line
+        line.stream = index.isMultiple(of: 2) ? .mic : .system
+        line.speaker = "Speaker 2"
+        return line
+    }
+
+    let quiet = RecallQueries.lastCallLine(
+        moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+        transcripts: unlabeled,
+        now: at(10, 0),
+        clock: DayRecap.clockFormatter(utc)
+    )
+    let both = RecallQueries.lastCallLine(
+        moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+        transcripts: mixed,
+        now: at(10, 0),
+        clock: DayRecap.clockFormatter(utc)
+    )
+
+    #expect(quiet == "Last call: Zoom, 09:00 to 09:30, 30 min")
+    #expect(both == "Last call: Zoom, 09:00 to 09:30, 30 min, 2 speakers")
+}
+
 @Test func currentContextLeavesOutACallThatEndedThreeHoursAgo() {
     let line = RecallQueries.lastCallLine(
         moments: zoomCall(from: at(9, 0), to: at(9, 30)),

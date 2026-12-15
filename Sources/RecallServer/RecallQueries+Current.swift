@@ -99,7 +99,11 @@ extension RecallQueries {
         )
         let lastCall = Self.lastCallLine(
             moments: readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= callStart },
-            transcripts: try database.transcripts.segments(from: callStart, to: until),
+            transcripts: try database.transcripts.segments(
+                from: callStart,
+                to: until,
+                withTextOnly: true
+            ),
             now: until,
             clock: DayRecap.clockFormatter(.current)
         )
@@ -153,24 +157,38 @@ extension RecallQueries {
         guard let span = spans.filter({ $0.end >= recent }).max(by: { $0.end < $1.end }) else {
             return nil
         }
-        let names: [CallPlatform: String] = [
-            .zoom: "Zoom",
-            .teams: "Teams",
-            .faceTime: "FaceTime",
-            .meet: "Google Meet",
-        ]
+        let name: String
+        switch span.platform {
+        case .zoom:
+            name = "Zoom"
+        case .teams:
+            name = "Teams"
+        case .faceTime:
+            name = "FaceTime"
+        case .meet:
+            name = "Google Meet"
+        }
         let inside = transcripts.filter { line in
             line.startedAt >= span.start && line.startedAt <= span.end
         }
         let speakers = Set(
-            inside.compactMap { $0.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
+            inside.compactMap { line -> String? in
+                let label = line.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return label.isEmpty ? nil : "\(line.stream.rawValue) \(label)"
+            }
         )
         let minutes = Int((span.duration / 60).rounded())
-        let people = speakers.count == 1 ? "1 speaker" : "\(speakers.count) speakers"
-        let name = names[span.platform] ?? span.platform.rawValue
+        let people: String
+        switch speakers.count {
+        case 0:
+            people = ""
+        case 1:
+            people = ", 1 speaker"
+        default:
+            people = ", \(speakers.count) speakers"
+        }
         return "Last call: \(name), \(clock.string(from: span.start)) to "
-            + "\(clock.string(from: span.end)), \(minutes) min, \(people)"
+            + "\(clock.string(from: span.end)), \(minutes) min\(people)"
     }
 
     static func currentContext(
