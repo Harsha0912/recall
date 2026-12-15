@@ -23,6 +23,9 @@ func momentMovieShowsTheFrameAtTheRequestedMillisecond() async throws {
     let movie = MomentDetailMemoryMovie(data: try await twoColorMovie())
 
     let later = try await movie.image(at: 750, elapsed: 0.75)
+    await #expect(throws: FrameReaderError.unverifiedFrame) {
+        _ = try await movie.image(at: 734, elapsed: 0.734)
+    }
     let earlier = try await movie.image(at: 0, elapsed: 0)
     let second = try centerColor(later)
     let first = try centerColor(earlier)
