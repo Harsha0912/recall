@@ -319,7 +319,7 @@ extension RecallQueries {
             let time = DayRecap.clockFormatter(timeZone).string(from: moment.timestamp)
             let app = shortLabel(MCPTools.outgoing(moment.appName), bytes: pinFieldBytes)
             let text = shortLabel(MCPTools.outgoing(error), bytes: errorTextBytes)
-            return "Last error: \(time) \(app): \(text)"
+            return "Last error (screen text): \(time) \(app): \(text)"
         }
         return nil
     }
