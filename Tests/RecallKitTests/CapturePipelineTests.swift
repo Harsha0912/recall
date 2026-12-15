@@ -286,6 +286,23 @@ func savedText(_ outcome: CaptureOutcome) -> String? {
     #expect(second.contains("[REDACTED:api-key]"))
 }
 
+@Test(arguments: ["\n", ""])
+func carriedKeyStartDoesNotHideTheRestOfTheKey(joiner: String) throws {
+    let head = "s" + "k-proj4Tg7Wq2Lm9Xc5Rb8Nv"
+    let tail = "Hq4Lw8Zr2Tn6Vb"
+    let (pipeline, _) = try makePipeline([
+        makeSnapshot("Keys\n\(head)", at: 1_800_000_000),
+        makeSnapshot("Keys\n\(head)\(joiner)\(tail)\nDone", at: 1_800_000_005),
+    ])
+
+    let first = try #require(savedText(try pipeline.captureOnce()))
+    let second = try #require(savedText(try pipeline.captureOnce()))
+
+    #expect(!first.contains("Tg7Wq2Lm9Xc5Rb8Nv"))
+    #expect(!second.contains("Tg7Wq2Lm9Xc5Rb8Nv"))
+    #expect(!second.contains(tail))
+}
+
 @Test func carriedSecretWithPlusStaysMaskedWhenTheURLIsDecoded() throws {
     let value = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
     let link = "https://app.example.com/login?next=%2Fcb%3Ftoken%3Ds3cr3tValue9"
