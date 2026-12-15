@@ -1,11 +1,16 @@
 import Foundation
 import RecallStorage
+import os
 
 struct AudioSegmentSaver: Sendable {
     let database: RecallDatabase
     let mediaFiles: LazyMediaFiles
     let workFolder: URL
     var busyRetry = BusyRetry.standard
+    private let micEnd = OSAllocatedUnfairLock<Date?>(initialState: nil)
+
+    var lastMicEnd: Date? { micEnd.withLock { $0 } }
+    func forgetMicEnd() { micEnd.withLock { $0 = nil } }
 
     static func defaultWorkFolder(for dataDirectory: URL) -> URL {
         FileManager.default.temporaryDirectory
@@ -42,7 +47,9 @@ struct AudioSegmentSaver: Sendable {
                 bytes: size ?? 0
             )
             pending = .audio(segment)
-            return try busyRetry.run { try database.audioSegments.insert(segment) }
+            let saved = try busyRetry.run { try database.audioSegments.insert(segment) }
+            if saved.stream == .mic { micEnd.withLock { $0 = saved.endedAt } }
+            return saved
         } catch {
             if !BusyRetry.isBusy(error) {
                 try? store.delete(file)

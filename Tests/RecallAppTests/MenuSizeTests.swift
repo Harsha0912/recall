@@ -11,6 +11,8 @@ import Testing
     state.isDatabaseOpen = true
     state.lastTick = .recording
     state.recordsPrivateWindows = true
+    state.lastScreenText = Date().addingTimeInterval(-50)
+    state.lastMicEnd = Date().addingTimeInterval(-1200)
     state.searchHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+F")
     state.pauseHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+R")
     state.contextHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+K")

@@ -1,4 +1,5 @@
 import AppKit
+import RecallAudio
 import RecallCore
 
 @MainActor
@@ -10,6 +11,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var lastIcon: StatusIconModel?
     private var watchedWindow: NSWindow?
     private var occlusionWatch: NSObjectProtocol?
+    weak var audio: AudioRecorder?
     var onShownChange: (Bool) -> Void = { _ in }
 
     init(onAction: @escaping (MenuAction) -> Void) {
@@ -82,7 +84,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        renderer.populate(menu, state: state)
+        var snapshot = state
+        snapshot.lastMicEnd = audio?.lastSavedMicrophoneEnd
+        renderer.populate(menu, state: snapshot)
     }
 }
 

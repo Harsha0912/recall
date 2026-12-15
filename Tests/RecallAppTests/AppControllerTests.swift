@@ -173,3 +173,23 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(try !controller.control.read().paused)
     #expect(!controller.state.control.paused)
 }
+
+@MainActor
+@Test func onlySavedAndUpdatedScreenTextAdvanceTheMenuTime() {
+    let controller = makeController()
+    var moment = Moment(
+        timestamp: start,
+        appName: "Notes",
+        bundleID: "example.notes",
+        windowTitle: "Draft",
+        text: "Test",
+        source: .accessibility
+    )
+    controller.show(.captured(.saved(moment), momentCount: 1))
+    #expect(controller.state.lastScreenText == start)
+    moment.updatedAt = start.addingTimeInterval(5)
+    controller.show(.captured(.updated(moment), momentCount: 1))
+    controller.show(.captured(.unchanged, momentCount: 1))
+    controller.show(.captured(.nothingOnScreen, momentCount: 1))
+    #expect(controller.state.lastScreenText == moment.updatedAt)
+}

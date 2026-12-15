@@ -33,6 +33,8 @@ struct MenuState: Equatable {
     var isDatabaseOpen = false
     var upgrade: UpgradeProgress?
     var momentCount: Int?
+    var lastScreenText: Date?
+    var lastMicEnd: Date?
     var today: TodaySummary?
     var sourceLines: [String] = []
     var pauseHotKey: HotKeyCombo?

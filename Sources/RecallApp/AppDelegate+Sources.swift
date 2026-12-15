@@ -1,4 +1,5 @@
 import Foundation
+import RecallAudio
 import RecallCore
 import RecallKit
 import RecallScreen
@@ -33,6 +34,7 @@ extension AppDelegate {
             audioAway: gate.audioCheck,
             frames: frames
         ).map { source -> any StatusSource in
+            if let audio = source as? AudioRecorder { statusItem.audio = audio }
             guard let recorder = source as? any CaptureSource else { return source }
             return AwayAwareSource(wrapping: recorder, gate: gate)
         }
@@ -75,7 +77,7 @@ extension AppDelegate {
         logger.log("delete request: dropped buffered audio, video and screen text state")
         searchPanel.dismiss()
         statusWriter.buffersDiscardedAt = request
-        statusWriter.write(controller.state)
+        controller.update { $0.lastScreenText = nil }
         refreshSourceLines()
     }
 }

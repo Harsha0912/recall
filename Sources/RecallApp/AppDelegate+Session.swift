@@ -153,6 +153,7 @@ extension AppDelegate {
         todayReadAt = nil
         controller.update {
             $0.today = nil
+            $0.lastScreenText = nil
             $0.isDatabaseOpen = false
             $0.openFailure =
                 "recall.db was deleted or replaced while Recall was running, "
