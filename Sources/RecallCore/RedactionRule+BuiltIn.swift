@@ -28,11 +28,11 @@ extension RedactionRule {
         curlUserPassword,
         mysqlPasswordFlag,
         passwordAssignment,
-        pinSentence,
-        cardNumberSentence,
         passwordSentence,
         passwordFlag,
         passwordElement,
+        pinSentence,
+        cardNumberSentence,
         cardNumber,
     ]
 

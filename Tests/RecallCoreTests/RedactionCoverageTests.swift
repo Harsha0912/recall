@@ -71,3 +71,9 @@ func masksNumbersAfterAPINOrCardLabel(input: String, expected: String) {
 func leavesPinAndCardWordsWithoutANumberAlone(text: String) {
     #expect(redactor.redact(text) == text)
 }
+
+@Test(arguments: ["pin:4815!tail", "card-number=4815!tail"])
+func masksTheWholePasswordWhenItContainsANumberLabel(value: String) {
+    #expect(redactor.redact("password is \(value)") == "password is [REDACTED:password]")
+    #expect(redactor.redact("--password \(value)") == "--password [REDACTED:password]")
+}
