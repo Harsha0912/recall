@@ -1,23 +1,17 @@
-# Hold updates to a growing moment for 30 seconds
+# Coalesce updates to a growing moment for 30 seconds
 
-When a window's text keeps changing, for example a chat that is streaming an answer, ReCall read the window every 2 seconds and rewrote the same moment each time. Every rewrite deletes and re-adds the moment's whole text in the search index, and with FTS5 secure-delete on, that flush was about 15% of the app's CPU in a live profile on Dec 14, 2026. Redacting the text again on every read added more.
+A streaming reply can change on every screen read. Rewriting a moment also rewrites its search index entry. The app can skip intermediate database writes while the same window keeps adding text. The CLI still writes immediately because Control-C can end its capture loop without a shutdown callback.
 
-## What we chose
+## How updates work
 
-`CapturePipeline` takes a `shortestUpdateGap`. The live app sets it to 30 seconds. A capture that only adds lines to the last saved moment, and to any capture already held, less than 30 seconds after that moment was last written, is held in memory and returns `.held`. It is not redacted or written. Because a held capture is only ever replaced by one that keeps all of its lines, nothing it showed is lost, and a secret's label stays next to its value for the redactor. Any other capture writes the held capture first, then saves as before, so the end of a streamed answer is still saved. `forgetLastSaved` drops the held capture, the same as other unsaved screen text.
+The app sets `shortestUpdateGap` to 30 seconds. Capture still applies exclusions, redacts text and merges each change. The pipeline compares the next screen with the latest observed snapshot, including a change still waiting for a write. It keeps the last persisted moment to check against the database at write time.
 
-The default is 0, which keeps the old behavior for the command line tool and tests.
+On the first capture at or after the deadline, a steady screen saves the pending update with its original observation time. A change that starts a new moment saves the previous update first. Scrolling can incorporate the pending change into an immediate write.
 
-## What it costs
+## Boundaries
 
-- Search can be up to 30 seconds behind a window that is still changing.
-- If ReCall quits or crashes while a capture is held, up to 30 seconds of the newest text in that window is lost. Text that was already written is kept.
+Pause, lock, lost access, an excluded window and normal shutdown finish only previously allowed updates. A request to discard buffers drops the update without writing. The write transaction checks that the stored moment still matches the original before updating it. A missing or replaced row cancels the write. There is no fallback insert for that update.
 
-## Why not turn off secure-delete
+## Tradeoffs
 
-Secure-delete is what makes deleted or replaced text unrecoverable from the database file. Updating less often keeps that guarantee.
-
-## Where to look
-
-- `Sources/RecallKit/CapturePipeline.swift`
-- `Tests/RecallKitTests/MomentMergeTests.swift`: `growthIsHeldUntilTheUpdateGapPasses`, `heldGrowthIsSavedBeforeAnotherWindowStartsAMoment`, `forgettingTheLastSavedDropsHeldGrowth`, `aHeldLineIsKeptWhenTheNextCaptureDropsIt` and `aSecretInAHeldCaptureStaysMaskedAfterItsLabelScrollsOff`
+Search can lag until the next capture at the deadline. A crash can lose changes still in memory. This reduces writes during sustained growth. Redaction and merge work still run on each change, and CPU savings have not been measured.

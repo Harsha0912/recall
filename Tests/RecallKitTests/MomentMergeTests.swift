@@ -322,3 +322,133 @@ private func makeHoldingPipeline(_ snapshots: [ScreenSnapshot]) throws -> (
     #expect(!texts.isEmpty)
     #expect(texts.allSatisfy { !$0.contains(value) })
 }
+
+@Test func revertingToTheSavedTextDoesNotLoseTheIntermediateGrowth() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", at: 0),
+        makeSnapshot("draft continues", at: 2),
+        makeSnapshot("draft", at: 4),
+    ])
+
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    try pipeline.captureOnce()
+
+    #expect(try store.search("continues").count == 1)
+    #expect(try store.count() == 2)
+}
+
+@Test func aSteadyScreenFlushesTheLastChangeAtTheDeadline() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", at: 0),
+        makeSnapshot("draft continues", at: 2),
+        makeSnapshot("draft continues", at: 29),
+        makeSnapshot("draft continues", at: 30),
+    ])
+
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    #expect(try pipeline.captureOnce() == .held)
+    #expect(try store.search("continues").isEmpty)
+    try pipeline.captureOnce()
+    let row = try #require(try store.search("continues").first?.moment)
+    #expect(row.updatedAt == Date(timeIntervalSince1970: 2))
+}
+
+@Test func anExcludedWindowEndsThePreviousUpdateWithoutSavingExcludedText() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", at: 0),
+        makeSnapshot("draft continues", at: 2),
+        makeSnapshot("sensitive", bundleID: "com.1password.1password", at: 4),
+        makeSnapshot("draft again", at: 6),
+    ])
+
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    #expect(
+        try pipeline.captureOnce() == .excluded(.blockedApp(bundleID: "com.1password.1password"))
+    )
+    #expect(try store.search("continues").count == 1)
+    try pipeline.captureOnce()
+    #expect(try store.search("sensitive").isEmpty)
+    #expect(try store.search("again").count == 1)
+}
+
+@Test(arguments: [true, false])
+func aPendingUpdateCannotRecreateADeletedRowOrOverwriteItsReplacement(reuseID: Bool) throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", at: 0),
+        makeSnapshot("draft continues", at: 2),
+    ])
+
+    try pipeline.captureOnce()
+    var original = try #require(try store.search("draft").first?.moment)
+    #expect(try pipeline.captureOnce() == .held)
+    _ = try store.deleteMoments(since: .distantPast)
+    if reuseID {
+        original.text = "replacement"
+        try store.insert(original)
+    }
+    try pipeline.captureOnce()
+
+    #expect(try store.search("continues").isEmpty)
+    #expect(try store.search("replacement").count == (reuseID ? 1 : 0))
+}
+
+@Test(arguments: [true, false])
+func pauseAndStopFinishOnlyAllowedRedactedText(stop: Bool) async throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", at: 0),
+        makeSnapshot("draft continues\npassword: hunter2", at: 2),
+    ])
+    let source = ScreenTextSource(pipeline: pipeline, interval: 2, isTrusted: { true })
+    await source.tick()
+    await source.tick()
+    #expect(try store.search("continues").isEmpty)
+    if stop {
+        await source.stop()
+    } else {
+        await source.apply(RecordingState(paused: true))
+    }
+    let saved = try #require(try store.search("continues").first?.moment)
+    #expect(!saved.text.contains("hunter2"))
+    #expect(saved.updatedAt == Date(timeIntervalSince1970: 2))
+}
+
+@Test func aDiscardRequestWinsOverAPauseAndShutdown() async throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", at: 0),
+        makeSnapshot("draft continues", at: 2),
+    ])
+    let source = ScreenTextSource(pipeline: pipeline, interval: 2, isTrusted: { true })
+    await source.tick()
+    await source.tick()
+    await source.apply(RecordingState(paused: true, discardBuffersRequestedAt: Date()))
+    await source.discardBuffered()
+    await source.stop()
+    #expect(try store.search("continues").isEmpty)
+}
+
+@Test func lockingEndsHeldGrowthBeforeAnotherWindowCanBeCaptured() async throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("draft", at: 0),
+        makeSnapshot("draft continues", at: 2),
+        makeSnapshot("draft again", at: 6),
+    ])
+    let gate = AwayGate()
+    let source = ScreenTextSource(
+        pipeline: pipeline,
+        interval: 2,
+        isTrusted: { true },
+        isAway: { gate.isAway }
+    )
+    await source.tick()
+    await source.tick()
+    gate.set(.screenLocked, active: true)
+    await source.tick()
+    #expect(try store.search("continues").count == 1)
+    #expect(try store.search("again").isEmpty)
+    gate.set(.screenLocked, active: false)
+    await source.tick()
+    #expect(try store.search("again").count == 1)
+}

@@ -11,7 +11,7 @@ public final class CapturePipeline {
     public let ocr: OCRFallback?
     public var readsPixels = true
     private let shortestUpdateGap: TimeInterval
-    private var held: (snapshot: ScreenSnapshot, source: Moment.Source)?
+    private var heldBase: Moment?
     private var changeDetector = ChangeDetector()
     private var lastSaved: (moment: Moment, snapshot: ScreenSnapshot)?
     private var lastSecrets: (window: [String?], secrets: [Redactor.Secret])?
@@ -34,7 +34,15 @@ public final class CapturePipeline {
 
     @discardableResult
     public func captureOnce() throws -> CaptureOutcome {
-        guard var snapshot = try provider.snapshot() else {
+        let next: ScreenSnapshot?
+        do {
+            next = try provider.snapshot()
+        } catch {
+            try finishHeld()
+            throw error
+        }
+        guard var snapshot = next else {
+            try finishHeld()
             ocr?.leaveWindow()
             return .nothingOnScreen
         }
@@ -45,6 +53,7 @@ public final class CapturePipeline {
             exclusions: exclusions,
             isBrowser: snapshot.isBrowser
         ) {
+            try finishHeld()
             ocr?.leaveWindow()
             return .excluded(reason)
         }
@@ -56,63 +65,80 @@ public final class CapturePipeline {
             source = .ocr
         }
         if snapshot.text.isEmpty && snapshot.windowTitle.isEmpty {
+            try finishHeld()
             return .nothingOnScreen
         }
         guard changeDetector.hasChanged(snapshot) else {
-            return .unchanged
+            guard let base = heldBase else { return .unchanged }
+            if withinGap(snapshot, since: base) { return .held }
+            return try flushHeld().map(CaptureOutcome.updated) ?? .unchanged
         }
-        if holdsBack(snapshot, source: source) {
-            held = (snapshot, source)
-            return .held
-        }
-        return try write(snapshot, source: source)
-    }
 
-    private func write(_ snapshot: ScreenSnapshot, source: Moment.Source) throws -> CaptureOutcome {
-        if let pending = held {
-            held = nil
-            _ = try write(pending.snapshot, source: pending.source)
-        }
         let carried = carriedSecrets(in: snapshot)
-        if let grown = merged(with: snapshot, source: source, carrying: carried) {
-            try store.update(grown)
+        if let last = lastSaved, last.moment.source == source,
+            let kind = MomentMerge.kind(
+                lastSaved: last.snapshot,
+                lastSavedAt: last.moment.updatedAt ?? last.moment.timestamp,
+                next: snapshot
+            ),
+            let grown = merged(with: snapshot, source: source, carrying: carried, kind: kind)
+        {
+            let base = heldBase ?? last.moment
+            if kind == .grown && withinGap(snapshot, since: base) {
+                heldBase = base
+                remember(grown, from: snapshot, carrying: carried)
+                return .held
+            }
+            guard try persist(grown) else { return .unchanged }
             remember(grown, from: snapshot, carrying: carried)
             return .updated(grown)
         }
 
+        try flushHeld()
         let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
         try store.insert(moment)
         remember(moment, from: snapshot, carrying: carried)
         return .saved(moment)
     }
 
-    private func holdsBack(_ snapshot: ScreenSnapshot, source: Moment.Source) -> Bool {
-        guard let last = lastSaved, last.moment.source == source else { return false }
-        let lastSavedAt = last.moment.updatedAt ?? last.moment.timestamp
-        guard snapshot.capturedAt.timeIntervalSince(lastSavedAt) < shortestUpdateGap else {
-            return false
+    private func withinGap(_ snapshot: ScreenSnapshot, since base: Moment) -> Bool {
+        let elapsed = snapshot.capturedAt.timeIntervalSince(base.updatedAt ?? base.timestamp)
+        return elapsed >= 0 && elapsed < shortestUpdateGap
+    }
+
+    func finishHeld() throws {
+        guard heldBase != nil else { return }
+        try flushHeld()
+        lastSaved = nil
+        changeDetector = ChangeDetector()
+        provider.forgetLastRead()
+    }
+
+    @discardableResult
+    private func flushHeld() throws -> Moment? {
+        guard heldBase != nil, let moment = lastSaved?.moment else { return nil }
+        return try persist(moment) ? moment : nil
+    }
+
+    private func persist(_ moment: Moment) throws -> Bool {
+        do {
+            let saved = try store.update(moment, replacing: heldBase ?? lastSaved?.moment)
+            heldBase = nil
+            if !saved { forgetLastSaved() }
+            return saved
+        } catch {
+            forgetLastSaved()
+            throw error
         }
-        guard
-            MomentMerge.kind(lastSaved: last.snapshot, lastSavedAt: lastSavedAt, next: snapshot)
-                == .grown
-        else { return false }
-        guard let pending = held else { return true }
-        return pending.source == source
-            && MomentMerge.keepsEveryLine(old: pending.snapshot.text, new: snapshot.text)
     }
 
     private func merged(
         with snapshot: ScreenSnapshot,
         source: Moment.Source,
-        carrying carried: [Redactor.Secret]
+        carrying carried: [Redactor.Secret],
+        kind: MomentMerge.Kind
     ) -> Moment? {
-        guard let last = lastSaved, last.moment.source == source,
-            let kind = MomentMerge.kind(
-                lastSaved: last.snapshot,
-                lastSavedAt: last.moment.updatedAt ?? last.moment.timestamp,
-                next: snapshot
-            )
-        else { return nil }
+        guard let last = lastSaved else { return nil }
         var grown = redactedMoment(from: snapshot, source: source, carrying: carried)
         let screen = grown.text
         if kind == .scrolled {
@@ -161,7 +187,7 @@ public final class CapturePipeline {
     private static let minimumCarriedLength = 8
 
     public func forgetLastSaved() {
-        held = nil
+        heldBase = nil
         lastSaved = nil
         lastSecrets = nil
         changeDetector = ChangeDetector()
