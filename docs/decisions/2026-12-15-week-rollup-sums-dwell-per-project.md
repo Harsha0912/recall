@@ -8,7 +8,6 @@ The week review (rank 22 in the feature ideas) needs minutes per project over se
 - The project key is a closure. Project names live in RecallServer, and RecallKit cannot import it, so the caller passes the rule in.
 - A moment with no key, or an empty key, goes to `unassigned` and is not dropped. The project seconds plus `unassigned` always equal the dwell total for the same input, so a timesheet can show "other" time and still add up.
 - Projects with zero seconds are left out, so a project seen only while away does not show as a zero row.
-- `ranked` sorts projects by time, longest first, and by name when times tie, so output is stable.
 
 ## What it costs
 

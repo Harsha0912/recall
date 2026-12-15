@@ -2,22 +2,11 @@ import Foundation
 import RecallCore
 
 public struct WeekRollup: Sendable, Equatable {
-    public var seconds: [String: TimeInterval]
-    public var unassigned: TimeInterval
-
-    public init(seconds: [String: TimeInterval] = [:], unassigned: TimeInterval = 0) {
-        self.seconds = seconds
-        self.unassigned = unassigned
-    }
+    public private(set) var seconds: [String: TimeInterval] = [:]
+    public private(set) var unassigned: TimeInterval = 0
 
     public var total: TimeInterval {
         seconds.values.reduce(unassigned, +)
-    }
-
-    public var ranked: [(key: String, seconds: TimeInterval)] {
-        seconds
-            .map { (key: $0.key, seconds: $0.value) }
-            .sorted { $0.seconds == $1.seconds ? $0.key < $1.key : $0.seconds > $1.seconds }
     }
 
     public static func make(

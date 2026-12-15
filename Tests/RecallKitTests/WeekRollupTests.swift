@@ -26,7 +26,7 @@ private func syntheticWeek() -> [Moment] {
     for index in 0..<7 {
         let start = Double(index) * day + 9 * 3_600
         moments += [
-            moment(start, project: "recall"),
+            moment(start, project: "recall", updated: start + 300),
             moment(start + 600, project: "billing", updated: start + 900),
             moment(start + 1_200, project: "none"),
             moment(start + 1_500, project: "recall"),
@@ -54,7 +54,6 @@ private func syntheticWeek() -> [Moment] {
 
     #expect(rollup.seconds == ["recall": 7 * 600 + 6 * 300, "billing": 7 * 600])
     #expect(rollup.unassigned == 7 * 300)
-    #expect(rollup.ranked.map { $0.key } == ["recall", "billing"])
 }
 
 @Test func overnightGapsAndAwayTimeDoNotCount() {
@@ -87,7 +86,7 @@ private func syntheticWeek() -> [Moment] {
 @Test func noMomentsIsAnEmptyRollup() {
     let rollup = WeekRollup.make(moments: [], key: project)
 
-    #expect(rollup == WeekRollup())
+    #expect(rollup.seconds.isEmpty)
+    #expect(rollup.unassigned == 0)
     #expect(rollup.total == 0)
-    #expect(rollup.ranked.isEmpty)
 }
