@@ -128,19 +128,29 @@ extension AppDelegate {
     }
 
     func deleteLast(minutes: Int) {
-        guard let context, DeleteDialogs.confirm(minutes: minutes) else { return }
-        searchPanel.dismiss()
+        guard let context, let watch = databaseWatch else { return }
+        func isCurrent() -> Bool {
+            canAccess(context) && watch.isStillThere()
+        }
+        guard DeleteDialogs.confirm(minutes: minutes, isCurrent: isCurrent) else { return }
         let deleter = RecentDeleter(
             database: context.database,
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
         Task {
+            guard isCurrent() else { return }
+            searchPanel.dismiss()
             await sources?.discardBuffered()
+            guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
             do {
-                let report = try await Task.detached { try deleter.deleteLast(minutes: minutes) }
-                    .value
+                let result = try await Task.detached { () throws -> DeletionReport? in
+                    guard watch.isStillThere() else { return nil }
+                    return try deleter.deleteLast(minutes: minutes)
+                }.value
+                guard let report = result else { return }
                 await localServer?.clearFrameCache()
+                guard isCurrent() else { return }
                 searchPanel.dismiss()
                 logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
                 let failures = report.fileErrors.joined(separator: "\n")
@@ -150,6 +160,7 @@ extension AppDelegate {
                 )
             } catch {
                 logger.error("delete failed: \(String(describing: error), privacy: .private)")
+                guard isCurrent() else { return }
                 DeleteDialogs.showResult(
                     "Deletion did not finish. Some recordings may remain. Try again.\n\(error)",
                     failed: true
