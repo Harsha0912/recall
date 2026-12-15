@@ -1,8 +1,10 @@
 import Foundation
+import RecallCore
 import RecallKit
 import RecallScreen
-import RecallStorage
 import Testing
+
+@testable import RecallStorage
 
 @Test func textThatKeepsGrowingUpdatesOneMoment() throws {
     let (pipeline, store) = try makePipeline([
@@ -389,6 +391,63 @@ private func makeHoldingPipeline(_ snapshots: [ScreenSnapshot]) throws -> (
     let texts = try store.search("Settings").map { $0.moment.text }
     #expect(!texts.isEmpty)
     #expect(texts.allSatisfy { !$0.contains(value) })
+}
+
+@Test(arguments: [true, false])
+func aFailedOrSupersededWriteStillMasksTheNextScreen(abort: Bool) throws {
+    let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("Settings", at: 0),
+        makeSnapshot("Settings\napi_key:\n\(value)\nRegion", at: 2),
+        makeSnapshot("Settings\n\(value)\nRegion\nSave", at: 4),
+        makeSnapshot("Settings\n\(value)\nRegion\nSave\nCancel", at: 32),
+    ])
+
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    if abort {
+        try store.database.execute(
+            """
+            CREATE TEMP TRIGGER abort_update BEFORE UPDATE ON moments
+            BEGIN SELECT RAISE(ABORT, 'fixture abort'); END
+            """
+        )
+        do {
+            try pipeline.captureOnce()
+            Issue.record("The update did not abort")
+        } catch StorageError.sqlite(_, let message) {
+            #expect(message.contains("fixture abort"))
+        }
+        try store.database.execute("DROP TRIGGER abort_update")
+    } else {
+        var replacement = try #require(try store.search("Settings").first?.moment)
+        replacement.text = "replacement"
+        try store.update(replacement)
+        #expect(try pipeline.captureOnce() == .unchanged)
+        #expect(try store.search("replacement").count == 1)
+    }
+
+    try pipeline.captureOnce()
+    let recovered = try #require(try store.search("Cancel").first?.moment)
+    #expect(recovered.text.contains("[REDACTED:api-key]"))
+    #expect(!recovered.text.contains(value))
+}
+
+@Test func resumingAfterStopKeepsMaskingWhenTheLabelScrolledAway() async throws {
+    let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    let (pipeline, store) = try makeHoldingPipeline([
+        makeSnapshot("Settings", at: 0),
+        makeSnapshot("Settings\napi_key:\n\(value)\nRegion", at: 2),
+        makeSnapshot("Settings\n\(value)\nRegion\nSave", at: 4),
+    ])
+    let source = ScreenTextSource(pipeline: pipeline, interval: 2, isTrusted: { true })
+    await source.tick()
+    await source.tick()
+    await source.stop()
+    await source.tick()
+    let next = try #require(try store.search("Save").first?.moment)
+    #expect(next.text.contains("[REDACTED:api-key]"))
+    #expect(!next.text.contains(value))
 }
 
 @Test func revertingToTheSavedTextDoesNotLoseTheIntermediateGrowth() throws {

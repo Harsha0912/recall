@@ -80,6 +80,8 @@ public final class CapturePipeline {
 
         let carried = carriedSecrets(in: snapshot)
         let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
+        let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
+        lastSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
         guard let last = lastSaved, last.moment.source == source,
             let kind = MomentMerge.kind(
                 lastSaved: last.snapshot,
@@ -89,7 +91,7 @@ public final class CapturePipeline {
         else {
             try flushHeld()
             try store.insert(moment)
-            remember(moment, from: snapshot, onlyNewLines: false, carrying: carried)
+            remember(moment, from: snapshot, onlyNewLines: false)
             return .saved(moment)
         }
 
@@ -109,8 +111,7 @@ public final class CapturePipeline {
                 grown,
                 from: snapshot,
                 screen: moment.text,
-                onlyNewLines: last.onlyNewLines,
-                carrying: carried
+                onlyNewLines: last.onlyNewLines
             )
             return hold ? .held : .updated(grown)
         }
@@ -119,7 +120,7 @@ public final class CapturePipeline {
         rest.text = added
         try flushHeld()
         try store.insert(rest)
-        remember(rest, from: snapshot, screen: moment.text, onlyNewLines: true, carrying: carried)
+        remember(rest, from: snapshot, screen: moment.text, onlyNewLines: true)
         return .saved(rest)
     }
 
@@ -130,10 +131,7 @@ public final class CapturePipeline {
 
     func finishHeld() throws {
         guard heldBase != nil else { return }
-        try flushHeld()
-        lastSaved = nil
-        changeDetector = ChangeDetector()
-        provider.forgetLastRead()
+        if try flushHeld() != nil { resetMerge() }
     }
 
     @discardableResult
@@ -146,10 +144,10 @@ public final class CapturePipeline {
         do {
             let saved = try store.update(moment, replacing: heldBase ?? lastSaved?.moment)
             heldBase = nil
-            if !saved { forgetLastSaved() }
+            if !saved { resetMerge() }
             return saved
         } catch {
-            forgetLastSaved()
+            resetMerge()
             throw error
         }
     }
@@ -182,13 +180,10 @@ public final class CapturePipeline {
         _ moment: Moment,
         from snapshot: ScreenSnapshot,
         screen: String? = nil,
-        onlyNewLines: Bool,
-        carrying carried: [Redactor.Secret]
+        onlyNewLines: Bool
     ) {
         changeDetector.markSaved(snapshot)
         lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines)
-        let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
-        lastSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
     }
 
     private func carriedSecrets(in snapshot: ScreenSnapshot) -> [Redactor.Secret] {
@@ -209,9 +204,13 @@ public final class CapturePipeline {
     private static let minimumCarriedLength = 8
 
     public func forgetLastSaved() {
+        lastSecrets = nil
+        resetMerge()
+    }
+
+    func resetMerge() {
         heldBase = nil
         lastSaved = nil
-        lastSecrets = nil
         changeDetector = ChangeDetector()
         provider.forgetLastRead()
         ocr?.reset()

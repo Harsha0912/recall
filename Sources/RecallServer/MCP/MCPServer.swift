@@ -161,6 +161,8 @@ public struct MCPServer: Sendable {
         the user had open about the project you are working in, pass your working directory \
         as cwd to get_recent_activity or search. \
         Then start with a narrow search or a short time range and widen only if needed. \
+        For possible follow-ups, you can use get_open_threads. Check the evidence and \
+        decide whether anything still needs attention. \
         Times in answers are ISO 8601 in UTC; the user's time \
         zone is \(timeZone.identifier). A date like 2026-11-28, today or yesterday starts \
         at midnight in \(timeZone.identifier). For since and until, use ISO 8601, \

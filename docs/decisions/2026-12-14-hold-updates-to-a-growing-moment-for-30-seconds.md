@@ -10,7 +10,7 @@ On the first capture at or after the deadline, a steady screen saves the pending
 
 ## Boundaries
 
-Pause, lock, lost access, an excluded window and normal shutdown finish only previously allowed updates. A request to discard buffers drops the update without writing. The write transaction checks that the stored moment still matches the original before updating it. A missing or replaced row cancels the write. There is no fallback insert for that update.
+Pause, lock, lost access, an excluded window and normal shutdown finish only previously allowed updates. A request to discard buffers drops the update without writing. The write transaction checks that the stored moment still matches the original before updating it. A missing or replaced row cancels the write. There is no fallback insert for that update. A failed write, a changed row or a source stop clears the merge state. Masks still apply to matching values in the same window when a label scrolls away. An explicit discard clears that state too.
 
 ## Tradeoffs
 

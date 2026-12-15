@@ -53,7 +53,7 @@ public actor ScreenTextSource: CaptureSource {
         task?.cancel()
         task = nil
         finishHeld()
-        pipeline.forgetLastSaved()
+        pipeline.resetMerge()
         lastLine = "stopped"
     }
 
