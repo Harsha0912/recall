@@ -129,15 +129,78 @@ public struct RecallQueries: Sendable {
                 limit: fetch,
                 withTextOnly: true
             )
-            let page = RecordPage(
-                sorted: segments.map(RecordEntry.init(transcript:)),
+            var entries = segments.map(RecordEntry.init(transcript:))
+            let count = RecordEntry.pageCount(of: entries, limit: limit)
+            if count == fetch {
+                fetch *= 2
+                continue
+            }
+            let labeled = try withWindows(Array(entries.prefix(count)), until: range.until)
+            entries.replaceSubrange(0..<count, with: labeled)
+            return RecordPage(
+                sorted: entries,
                 limit: limit,
                 budgetNote: Self.transcriptPageNote
             )
-            if segments.count < fetch || page.entries.count < fetch {
-                return page
+        }
+    }
+
+    static let transcriptWindowLimit = 256
+
+    private func withWindows(_ entries: [RecordEntry], until: Date) throws -> [RecordEntry] {
+        var intervals: [DateInterval] = []
+        for entry in entries {
+            let end = min(entry.endedAt ?? entry.startedAt, until)
+            guard entry.startedAt < end else { continue }
+            if let last = intervals.last, entry.startedAt <= last.end {
+                intervals[intervals.count - 1].end = max(last.end, end)
+            } else {
+                intervals.append(DateInterval(start: entry.startedAt, end: end))
             }
-            fetch *= 2
+        }
+        let moments = try database.moments.windowObservations(
+            during: intervals,
+            limit: Self.transcriptWindowLimit + 1
+        )
+        guard moments.count <= Self.transcriptWindowLimit else { return entries }
+        var remaining = moments[...]
+        struct WindowLabel: Equatable {
+            let app: String
+            let title: String
+        }
+        var previous: WindowLabel?
+        return entries.map { entry in
+            while let first = remaining.first,
+                (first.updatedAt ?? first.timestamp) < entry.startedAt
+            {
+                remaining.removeFirst()
+            }
+            let end = min(entry.endedAt ?? entry.startedAt, until)
+            guard end > entry.startedAt else {
+                previous = nil
+                return entry
+            }
+            var label: WindowLabel?
+            for moment in remaining {
+                if moment.timestamp >= end { break }
+                guard (moment.updatedAt ?? moment.timestamp) >= entry.startedAt else { continue }
+                let candidate = WindowLabel(app: moment.appName, title: moment.windowTitle)
+                if let label, label != candidate {
+                    previous = nil
+                    return entry
+                }
+                label = candidate
+            }
+            defer { previous = label }
+            guard let label, !label.app.isEmpty || !label.title.isEmpty else { return entry }
+            var labeled = entry
+            if label == previous {
+                labeled.sameWindow = true
+            } else {
+                labeled.app = label.app.isEmpty ? nil : label.app
+                labeled.windowTitle = label.title.isEmpty ? nil : label.title
+            }
+            return labeled
         }
     }
 

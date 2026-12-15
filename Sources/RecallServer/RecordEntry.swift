@@ -46,6 +46,7 @@ public struct RecordEntry: Codable, Equatable, Sendable {
     public var truncated: Bool?
     public var app: String?
     public var windowTitle: String?
+    public var sameWindow: Bool?
     public var url: String?
     public var speaker: String?
     public var stream: String?

@@ -29,6 +29,37 @@ extension MomentStore {
         }
     }
 
+    package func windowObservations(during intervals: [DateInterval], limit: Int) throws -> [Moment]
+    {
+        guard let first = intervals.first, let last = intervals.last, intervals.count <= 128 else {
+            return []
+        }
+        return try database.locked {
+            let shown = try shownSQL("m.")
+            let matches = intervals.indices.map { index in
+                "(m.timestamp < ?\(5 + index * 2) AND coalesce(m.updated_at, m.timestamp) >= ?\(4 + index * 2))"
+            }.joined(separator: " OR ")
+            let statement = try database.prepare(
+                """
+                SELECT \(Self.columnsWithoutText)
+                FROM moments AS m WHERE \(Self.overlapsSQL) AND (\(matches)) AND \(shown)
+                ORDER BY m.timestamp LIMIT ?3
+                """
+            )
+            try TimeRange.bind(first.start, last.end, to: statement)
+            try statement.bind(limit, at: 3)
+            for (index, interval) in intervals.enumerated() {
+                try statement.bind(interval.start, at: Int32(4 + index * 2))
+                try statement.bind(interval.end, at: Int32(5 + index * 2))
+            }
+            var moments: [Moment] = []
+            while try statement.step() {
+                moments.append(try Self.moment(from: statement))
+            }
+            return moments
+        }
+    }
+
     public func recentMoments(
         from start: Date,
         to end: Date,
