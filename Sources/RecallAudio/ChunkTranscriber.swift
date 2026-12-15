@@ -58,14 +58,20 @@ public struct ChunkTranscriber: Sendable {
             guard !text.isEmpty else { continue }
             let segmentStart = startedAt.addingTimeInterval(segment.start)
             let segmentEnd = startedAt.addingTimeInterval(segment.end)
-            let storedEnd = segmentStart < audioEnd ? min(segmentEnd, audioEnd) : segmentEnd
             let masked = redactor.redact(text, startingAt: segmentStart, after: previous)
+            let storedStart =
+                segmentStart < audioEnd
+                ? segmentStart
+                : max(
+                    startedAt,
+                    audioEnd.addingTimeInterval(-1 / Double(AudioChunk.transcriptionSampleRate))
+                )
             records.append(
                 TranscriptRecord(
                     audioSegmentID: audioSegmentID,
                     stream: stream,
-                    startedAt: segmentStart,
-                    endedAt: storedEnd,
+                    startedAt: storedStart,
+                    endedAt: min(segmentEnd, audioEnd),
                     speaker: labels.label(for: speakerID),
                     text: masked
                 )
