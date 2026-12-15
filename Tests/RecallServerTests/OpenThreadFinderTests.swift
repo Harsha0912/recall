@@ -69,7 +69,7 @@ func openThreadFinderRejectsSmallTalkAndLookAlikes(text: String) {
 
     let note = OpenThreadFinder.note(speech: speech, timeZone: utc)
 
-    #expect(note.hasPrefix("Spoken promises and questions"))
+    #expect(note.hasPrefix("Possible follow-ups"))
     #expect(note.contains("times in \(utc.identifier)"))
     #expect(
         lines(note) == [
@@ -125,10 +125,15 @@ func openThreadFinderRejectsSmallTalkAndLookAlikes(text: String) {
     ]
     let searches = [
         WebSearchList.Search(
+            query: "npm error",
+            site: "www.google.com",
+            searchedAt: start.addingTimeInterval(660)
+        ),
+        WebSearchList.Search(
             query: "swift cannot find in scope",
             site: "www.google.com",
             searchedAt: start.addingTimeInterval(1_320)
-        )
+        ),
     ]
 
     let note = OpenThreadFinder.note(
@@ -140,15 +145,28 @@ func openThreadFinderRejectsSmallTalkAndLookAlikes(text: String) {
 
     #expect(
         lines(note) == [
-            "10:04 Terminal error, no search or page read after it: npm ERR! code ENOENT"
+            "10:04 Terminal error, first seen at 10:00. "
+                + "No search or minute on one page found in available records "
+                + "within 10 min of first sighting: npm ERR! code ENOENT"
         ]
     )
 }
 
-@Test func openThreadsSayWhenNothingIsOpen() {
+@Test func openThreadsLeaveTheDecisionToTheAgent() {
+    let instructions = MCPServer.instructions(timeZone: utc)
+    #expect(instructions.contains("you can use get_open_threads"))
+    let note = OpenThreadFinder.note(
+        speech: [said(0, "Speaker 2", "Do not send the email.")],
+        timeZone: utc
+    )
+    #expect(note.contains("Verify what remains open"))
+    #expect(note.contains("Do not send the email."))
+}
+
+@Test func openThreadsSayWhenNoCandidateMatches() {
     #expect(
         OpenThreadFinder.note(speech: [said(0, "Me", "Sounds good to me.")], timeZone: utc)
-            == "No spoken promises or questions, and no errors without a search, in that time."
+            == "No follow-up candidates matched the rules in that time."
     )
 }
 

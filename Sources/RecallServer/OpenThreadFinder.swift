@@ -41,12 +41,12 @@ enum OpenThreadFinder {
             first.at != second.at ? first.at > second.at : first.line < second.line
         }.map(\.line)
         guard !newest.isEmpty else {
-            return "No spoken promises or questions, and no errors without a search, in that time."
+            return "No follow-up candidates matched the rules in that time."
         }
         let header =
-            "Spoken promises and questions, and errors with no search after, newest first, "
-            + "times in \(timeZone.identifier). Speaker labels are not names: check "
-            + "get_transcript before saying who promised what."
+            "Possible follow-ups, newest first, times in \(timeZone.identifier). "
+            + "Verify what remains open. Check get_transcript before attributing a commitment "
+            + "to anyone based on a speaker label."
         var shown = Array(newest.prefix(lineLimit))
         func text() -> String {
             let more = newest.count - shown.count
@@ -111,7 +111,9 @@ enum OpenThreadFinder {
             else { return nil }
             let line =
                 "\(clock.string(from: moment.timestamp)) \(DayRecap.oneLine(moment.appName)) "
-                + "error, no search or page read after it: "
+                + "error, first seen at \(clock.string(from: start)). "
+                + "No search or minute on one page found in available records "
+                + "within 10 min of first sighting: "
                 + DayRecap.oneLine(redactor.redact(error))
             return OpenThread(at: moment.timestamp, line: line)
         }

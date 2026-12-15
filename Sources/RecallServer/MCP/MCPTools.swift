@@ -248,8 +248,8 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_open_threads",
-            "What to follow up on: up to 5 spoken promises or questions, and errors "
-                + "with no search after, newest first.",
+            "Up to 5 possible follow-ups from speech and screen errors, newest first. "
+                + "Verify each candidate in context before recommending action.",
             properties: [
                 "since": text("Default 1h before until, max 4h, like 2h."),
                 "until": text("30m (default now)."),
