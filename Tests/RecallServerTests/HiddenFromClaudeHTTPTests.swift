@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 import RecallStorage
 import Testing
 
@@ -219,4 +220,99 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
             try FileManager.default.removeItem(at: config)
         }
     }
+}
+
+@Test(arguments: [false, true])
+func timedHideReloadsAllExistingReaders(removedEarly: Bool) async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let browser = "com.apple.Safari"
+    let ids = try seedFrames(test)
+    let personal = try await pageToken(test)
+    let standalone = RecallQueries(
+        database: test.database,
+        searcher: test.queries.searcher,
+        control: test.queries.recordingControl,
+        dataDirectory: test.folder
+    )
+    let mcp = MCPServer(queries: standalone)
+    let sharing = ClaudeSharing()
+    let call = Data(
+        (#"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+            + #""params":{"name":"get_current_context","arguments":{}}}"#).utf8
+    )
+    func removeRule(at time: Date) throws {
+        let filter = try ConfigFile.load(dataDirectory: test.folder).claudeHidden
+        let rule = try #require(filter.activeAppHides(now: time).first)
+        try ConfigFile.setAppHide(
+            browser,
+            duration: nil,
+            dataDirectory: test.folder,
+            now: time,
+            replacing: rule
+        )
+    }
+    func verify(_ hidden: Bool, protectNew: Bool = false) async throws {
+        let reply = await mcp.handle(call)
+        let direct = String(decoding: try #require(reply), as: UTF8.self)
+        let wire = try await test.fetch("/mcp", method: "POST", token: test.token, body: call)
+        let http = String(decoding: wire.body, as: UTF8.self)
+        let copied = try test.queries.refreshingClaudeFilter(using: sharing).currentContext(
+            QueryParameters([:])
+        )
+        for value in [direct, http, copied] {
+            #expect(value.contains("Budget sheet") == !hidden)
+            #expect(value.contains("Groceries"))
+            if hidden { #expect(value.contains("Trip notebook") == !protectNew) }
+        }
+        let (status, frames) = try await test.get("/v1/frames")
+        #expect(status == 200)
+        #expect(try frameIDs(frames) == (hidden ? [ids[1]] : ids))
+        let (_, localFrames) = try await test.send("/v1/frames", token: personal)
+        #expect(try frameIDs(localFrames) == ids)
+        let (_, result) = try await test.get("/v1/search?q=budget")
+        #expect(try screenSnippets(result).isEmpty == hidden)
+        let (_, local) = try await test.send("/v1/search?q=budget", token: personal)
+        #expect(try !screenSnippets(local).isEmpty)
+        if hidden {
+            let (_, between) = try await test.get("/v1/search?q=harbor")
+            #expect(try screenSnippets(between).isEmpty == (!removedEarly || protectNew))
+            let shot = try await test.fetch("/v1/frame?id=\(ids[0])", token: test.token)
+            #expect(shot.status == 404)
+        }
+    }
+    try await verify(false)
+    let start = test.now.addingTimeInterval(-1300)
+    try ConfigFile.setAppHide(
+        browser,
+        duration: .fifteenMinutes,
+        dataDirectory: test.folder,
+        now: start
+    )
+    if removedEarly {
+        try removeRule(at: test.now.addingTimeInterval(-450))
+    }
+    for (age, title, text) in [
+        (425.0, "Ferry schedule", "harbor timetable"), (100.0, "Trip notebook", "itinerary sketch"),
+    ] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: test.now.addingTimeInterval(-age),
+                appName: "Safari",
+                bundleID: browser,
+                windowTitle: title,
+                text: text,
+                source: .accessibility
+            )
+        )
+    }
+    try await verify(true)
+    try ConfigFile.setAppHide(browser, duration: .always, dataDirectory: test.folder, now: test.now)
+    try await verify(true, protectNew: true)
+    try removeRule(at: test.now.addingTimeInterval(1))
+    try await verify(true)
+    try FileManager.default.removeItem(
+        at: test.folder.appendingPathComponent(UserSettings.fileName)
+    )
+    try await verify(true)
 }

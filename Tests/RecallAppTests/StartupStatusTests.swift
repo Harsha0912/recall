@@ -133,7 +133,7 @@ import Testing
 
 @MainActor
 @Test(arguments: [true, false])
-func menuAndStatusShareTheLaunchStamp(verification: Bool) throws {
+func settingsAndStatusShareTheLaunchStamp(verification: Bool) throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let writer = AppStatusWriter(
@@ -160,10 +160,10 @@ func menuAndStatusShareTheLaunchStamp(verification: Bool) throws {
     var state = MenuState()
     state.buildStamp = nil
     let title = "Recall \(RecallVersion.current)"
-    #expect(MenuModel.entries(for: state).first == .info(title))
+    #expect(SettingsSection.general.entries(for: state).first == .info(title))
     state.buildStamp = try #require(AppBuildStamp(info: fields))
     let suffix = verification ? " (verification only, abcd1234)" : " (abcd1234)"
-    #expect(MenuModel.entries(for: state).first == .info(title + suffix))
+    #expect(SettingsSection.general.entries(for: state).first == .info(title + suffix))
     writer.write(state)
     let status = try #require(try AppStatusFile.read(in: folder))
     #expect(status.version == RecallVersion.current)

@@ -128,7 +128,8 @@ extension VideoStore {
 
     public func frameCount() throws -> Int {
         try database.locked {
-            let statement = try database.prepare("SELECT count(*) FROM frames")
+            let clause = hidden.isEmpty ? "" : " WHERE \(try shownSQL())"
+            let statement = try database.prepare("SELECT count(*) FROM frames\(clause)")
             return try statement.step() ? statement.int(at: 0) : 0
         }
     }

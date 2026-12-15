@@ -115,6 +115,58 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     )
 }
 
+@Test func theSummaryExplainsTheScreenSharingFilter() {
+    var config = RecallConfig()
+    let empty = ConfigSummary.lines(config: config, hardware: .light)
+    #expect(empty.contains("Screen filter, apps:  none"))
+    #expect(empty.contains("Screen filter, sites: none"))
+    config.claudeHidden = ShareFilter(
+        bundleIDs: ["com.apple.Notes", "com.tinyspeck.slackmacgap"],
+        hosts: ["bank.example"]
+    )
+
+    let lines = ConfigSummary.lines(config: config, hardware: .light)
+
+    #expect(
+        lines.contains("Screen filter, apps:  com.apple.Notes, com.tinyspeck.slackmacgap")
+    )
+    #expect(lines.contains("Screen filter, sites: bank.example"))
+    #expect(lines.contains { $0.contains("Claude and other Recall MCP clients") })
+    #expect(lines.contains { $0.contains("recall context, recall search and the full-token API") })
+    #expect(lines.contains { $0.contains("Recording, audio transcripts and the local search") })
+    #expect(lines.contains { $0.contains("stays hidden after it ends") })
+}
+
+@Test func hidingAnAppFromClaudeKeepsTheRestOfTheConfigFile() throws {
+    let directory = try folder(
+        withConfig: """
+            {"claudeHiddenBundleIDs": ["com.apple.Notes"], "excludedHosts": ["mycreditunion.org"]}
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    try ConfigFile.setAppHide(
+        "com.tinyspeck.slackmacgap",
+        duration: .always,
+        dataDirectory: directory
+    )
+    try ConfigFile.setAppHide("COM.apple.notes", duration: .always, dataDirectory: directory)
+
+    let config = try ConfigFile.load(dataDirectory: directory)
+    #expect(config.claudeHidden.bundleIDs == ["com.apple.Notes", "com.tinyspeck.slackmacgap"])
+    #expect(config.exclusions.hosts.contains("mycreditunion.org"))
+}
+
+@Test func hidingAnAppFromClaudeWritesAConfigFileWhenThereIsNone() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    try ConfigFile.setAppHide("com.apple.Notes", duration: .always, dataDirectory: directory)
+
+    let hidden = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(hidden.bundleIDs == ["com.apple.Notes"])
+}
+
 @Test func theServerSwitchKeepsTheRestOfTheConfigFile() throws {
     let directory = try folder(
         withConfig: """
@@ -272,4 +324,129 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     try files.removeItem(at: lock)
     try files.createDirectory(at: lock, withIntermediateDirectories: false)
     try refused()
+}
+
+@Test func timedScreenFilterProtectsPastButReleasesFutureAfterRestart() throws {
+    let directory = try folder(withConfig: #"{"claudeHiddenHosts":["private.example"]}"#)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let id = "example.Editor"
+    try ConfigFile.setAppHide(id, duration: .fifteenMinutes, dataDirectory: directory, now: start)
+    try ConfigFile.setServerEnabled(false, dataDirectory: directory)
+    let filter = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(filter.hides(bundleID: id, url: nil, at: start))
+    #expect(!filter.hides(bundleID: id, url: nil, at: start.addingTimeInterval(-1)))
+    #expect(
+        filter.hides(bundleID: id + ".webapp.Child", url: nil, at: start.addingTimeInterval(899))
+    )
+    let end = start.addingTimeInterval(900)
+    #expect(filter.activeAppHides(now: start).first?.until == end)
+    #expect(filter.activeAppHides(now: end).isEmpty)
+    #expect(!filter.hides(bundleID: id, url: nil, at: end))
+    #expect(filter.hides(bundleID: id, url: "https://private.example", at: end))
+    #expect(!filter.hides(bundleID: "example.Other", url: nil, at: start))
+}
+
+@Test func changingAndEndingTimersKeepsEarlierScreenContentProtected() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let id = "example.Editor"
+    func set(_ duration: AppHideDuration?, after seconds: Double) throws {
+        let rule = try ConfigFile.load(dataDirectory: directory).claudeHidden.activeAppHides(
+            now: start.addingTimeInterval(seconds)
+        ).first
+        try ConfigFile.setAppHide(
+            id,
+            duration: duration,
+            dataDirectory: directory,
+            now: start.addingTimeInterval(seconds),
+            replacing: rule
+        )
+    }
+    try set(.oneHour, after: 0)
+    try set(.fifteenMinutes, after: 10)
+    let edited = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(edited.intervals.count == 1)
+    #expect(
+        edited.activeAppHides(now: start.addingTimeInterval(20)).first?.until
+            == start.addingTimeInterval(910)
+    )
+    try set(nil, after: 30)
+    try set(.always, after: 100)
+    let always = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(always.hides(bundleID: id, url: nil, at: start.addingTimeInterval(-100)))
+    #expect(always.hides(bundleID: id, url: nil, at: start.addingTimeInterval(5000)))
+    try set(nil, after: 120)
+    let removed = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(removed.hides(bundleID: id, url: nil, at: start.addingTimeInterval(29)))
+    #expect(!removed.hides(bundleID: id, url: nil, at: start.addingTimeInterval(30)))
+    #expect(!removed.hides(bundleID: id, url: nil, at: start.addingTimeInterval(120)))
+}
+
+@Test func untilTomorrowStopsAtLocalMidnightOnTheShortSpringDay() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+    let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8)))
+    try ConfigFile.setAppHide(
+        "example.Editor",
+        duration: .untilTomorrow,
+        dataDirectory: directory,
+        now: start,
+        calendar: calendar
+    )
+    let filter = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(filter.activeAppHides(now: start).first?.until == start.addingTimeInterval(23 * 3600))
+}
+
+@Test func invalidTimedFiltersCannotBeSilentlyDroppedOnEdit() throws {
+    let bad = #"{"aiHiddenIntervals":[{"bundleID":"example.Editor","start":12,"end":3}]}"#
+    let directory = try folder(withConfig: bad)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(throws: (any Error).self) {
+        try ConfigFile.setAppHide("example.Other", duration: .always, dataDirectory: directory)
+    }
+    #expect(try Data(contentsOf: ConfigFile.url(in: directory)) == Data(bad.utf8))
+}
+
+@Test func replacingAlwaysWithATimerRequiresConsentBeforeHistoryBecomesVisible() throws {
+    let directory = try folder(withConfig: nil)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = "example.Notes"
+    try ConfigFile.setAppHide(app, duration: .always, dataDirectory: directory)
+    let before = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    for duration: AppHideDuration? in [.fifteenMinutes, nil] {
+        #expect(throws: ConfigFile.ReducedProtection.self) {
+            try ConfigFile.setAppHide(app, duration: duration, dataDirectory: directory)
+        }
+        let unchanged = try ConfigFile.load(dataDirectory: directory).claudeHidden
+        #expect(unchanged.hides(bundleID: app, url: nil, at: .distantPast))
+    }
+    try ConfigFile.setAppHide(
+        app,
+        duration: .fifteenMinutes,
+        dataDirectory: directory,
+        replacing: before.activeAppHides().first
+    )
+    let changed = try ConfigFile.load(dataDirectory: directory).claudeHidden
+    #expect(!changed.hides(bundleID: app, url: nil, at: .distantPast))
+    #expect(changed.hides(bundleID: app, url: nil, at: Date()))
+}
+
+@Test func editingHiddenAppsCannotChangeAnotherPrivacySetting() throws {
+    let json = #"{"recordPrivateWindows":false,"recordPrivateWindows":true}"#
+    let directory = try folder(withConfig: json)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = ConfigFile.url(in: directory)
+    let original = try UserSettings.decode(from: Data(json.utf8))
+    do {
+        try ConfigFile.setAppHide("example.Notes", duration: .always, dataDirectory: directory)
+        let settings = try UserSettings.decode(from: Data(contentsOf: file))
+        #expect(settings.recordPrivateWindows == original.recordPrivateWindows)
+        #expect(settings.claudeHiddenBundleIDs == ["example.Notes"])
+    } catch {
+        #expect(try Data(contentsOf: file) == Data(json.utf8))
+    }
 }

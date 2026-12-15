@@ -3,9 +3,11 @@ import RecallCore
 
 public final class EmbeddingStore: @unchecked Sendable {
     let database: Database
+    let hidden: ShareFilter
 
-    init(database: Database) {
+    init(database: Database, hidden: ShareFilter = ShareFilter()) {
         self.database = database
+        self.hidden = hidden
     }
 
     @discardableResult
