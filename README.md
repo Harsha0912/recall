@@ -153,7 +153,7 @@ The menu shows recording status, whether private windows are included and an act
 | General | Check the version and change **Open at Login**. |
 | Recording | Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
 | AI Apps | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
-| Storage | Open the data folder and manage Google Drive when available. |
+| Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
 | Permissions | Check macOS access or request missing permissions. |
 | Advanced | Review shortcuts or enable the optional local server. |
 | Diagnostics | See today's activity, recorder details and errors. |
