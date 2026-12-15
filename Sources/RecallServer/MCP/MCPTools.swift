@@ -54,13 +54,13 @@ struct MCPTools: Sendable {
                     answerLines: true,
                     phrase: contiguous
                 )
-                let preview = arguments["limit"] == nil
+                let preview = try parameters.wholeNumber("limit") == nil
                 if byDay {
                     return Self.content(MCPSearchLines.text(reply, preview: preview, byDay: true))
                 }
                 switch format {
                 case nil, .some(.string("json")):
-                    return try Self.result(reply, previewSearch: preview)
+                    return try Self.result(reply, preview: preview ? .search : nil)
                 case .some(.string("lines")):
                     return Self.content(MCPSearchLines.text(reply, preview: preview))
                 case .some(.string("compact")):
@@ -73,7 +73,11 @@ struct MCPTools: Sendable {
                 }
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
-            case "get_web_searches": return try Self.result(queries.webSearches(parameters))
+            case "get_web_searches":
+                return try Self.result(
+                    queries.webSearches(parameters),
+                    preview: parameters.wholeNumber("limit") == nil ? .webSearches : nil
+                )
             case "get_recent_activity":
                 guard format == nil || format == .string("compact") else {
                     throw APIError.badRequest("format must be compact or omitted.")
@@ -121,13 +125,21 @@ struct MCPTools: Sendable {
 
     private static let redactor = Redactor()
 
-    private static func result(_ value: some Encodable, previewSearch: Bool = false) throws
-        -> JSONValue
+    private enum Preview {
+        case search
+        case webSearches
+    }
+
+    private static func result(_ value: some Encodable, preview: Preview? = nil) throws -> JSONValue
     {
         let data = try ServerJSON.encoder.encode(value)
         let answer = masked(try JSONDecoder().decode(JSONValue.self, from: data))
         let encoded =
-            try previewSearch ? MCPSearchPreview.encode(answer) : ServerJSON.encoder.encode(answer)
+            switch preview {
+            case .search: try MCPSearchPreview.encode(answer)
+            case .webSearches: try MCPSearchPreview.webSearches(answer)
+            case nil: try ServerJSON.encoder.encode(answer)
+            }
         return content(String(decoding: encoded, as: UTF8.self))
     }
 
@@ -252,7 +264,9 @@ struct MCPTools: Sendable {
             properties: [
                 "since": text("2h, default 24h before until"),
                 "until": text("30m, default now"),
-                "limit": count("Default 20, max 100"),
+                "limit": count(
+                    "Default 20, max 100. Preview up to 4000 bytes. Set limit=20 for full masked queries."
+                ),
             ]
         ),
         tool(
