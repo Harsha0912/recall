@@ -27,7 +27,7 @@ struct MCPTools: Sendable {
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
-        "get_recent_activity", "get_current_context", "get_recent_errors",
+        "get_recent_activity", "get_current_context", "get_recent_errors", "get_open_threads",
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
@@ -67,6 +67,8 @@ struct MCPTools: Sendable {
                 return try Self.textResult(queries.currentContext(parameters))
             case "get_recent_errors":
                 return try Self.textResult(queries.recentErrors(parameters))
+            case "get_open_threads":
+                return try Self.textResult(queries.openThreads(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
@@ -242,6 +244,15 @@ struct MCPTools: Sendable {
                 "since": text("Default 2h before until."),
                 "until": text("30m (default now)."),
                 "limit": count("5 lines default, max 20."),
+            ]
+        ),
+        tool(
+            "get_open_threads",
+            "What to follow up on: up to 5 spoken promises or questions, and errors "
+                + "with no search after, newest first.",
+            properties: [
+                "since": text("Default 1h before until, max 4h, like 2h."),
+                "until": text("30m (default now)."),
             ]
         ),
     ]
