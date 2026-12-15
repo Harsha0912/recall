@@ -28,6 +28,9 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             stopLocked()
             let engine = AVAudioEngine()
             let input = engine.inputNode
+            if let unit = input.audioUnit {
+                Self.chooseDevice(for: unit)
+            }
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 throw AudioInputError.noDevice("microphone")
@@ -110,6 +113,28 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         }
         batcher?.close()
         batcher = nil
+    }
+
+    private static func chooseDevice(for unit: AudioUnit) {
+        guard let defaultID = MicrophoneDevice.defaultInputID() else { return }
+        let devices = MicrophoneDevice.all()
+        let chosenID = MicrophoneDevice.preferred(among: devices, defaultID: defaultID)
+        let chosen = devices.first(where: { $0.id == chosenID })
+        let transport = chosen?.transportName ?? "unknown"
+        AudioLog.logger.info("mic device \(transport, privacy: .public)")
+        guard chosenID != defaultID else { return }
+        var deviceID = chosenID
+        let status = AudioUnitSetProperty(
+            unit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &deviceID,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        if status != noErr {
+            AudioLog.logger.error("mic device not set: \(status, privacy: .public)")
+        }
     }
 
     private func removeObserver() {
