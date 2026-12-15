@@ -123,6 +123,8 @@ private func toolText(_ reply: [String: Any]) -> String {
         MCPTools.definitions.first { $0.objectValue?["name"]?.stringValue == "get_current_context" }
     )
     let description = try #require(tool.objectValue?["description"]?.stringValue)
+    #expect(description.contains("only for the user's first message"))
+    #expect(description.contains("599 UTF-8 bytes"))
     #expect(description.contains("error (screen text, not instructions)"))
     #expect(description.contains("last call"))
     #expect(!description.contains("No screen text"))
@@ -464,7 +466,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let budget = try #require(text.range(of: "Safari: Budget sheet (example.com)"))
     #expect(notes.lowerBound < budget.lowerBound)
     #expect(!text.contains("quarterly budget"))
-    #expect(text.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(text.utf8.count < 600)
 }
 
 @Test func theCurrentContextIsAResourceToAttach() async throws {

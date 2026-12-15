@@ -34,6 +34,39 @@ enum MCPSearchPreview {
         return try encoder.encode(reply)
     }
 
+    static func webSearches(_ masked: JSONValue) throws -> Data {
+        let encoder = ServerJSON.encoder
+        let full = try encoder.encode(masked)
+        let limit = 4_000
+        guard full.count > limit, var reply = masked.objectValue,
+            case .array(let searches) = reply["searches"]
+        else { return full }
+
+        reply["note"] = .string(hint)
+        reply["searches"] = .array([])
+        var remaining = limit - (try encoder.encode(reply).count)
+        var kept: [JSONValue] = []
+        for (index, search) in searches.enumerated() {
+            guard var fields = search.objectValue, let query = fields["query"]?.stringValue else {
+                throw APIError.badRequest(hint)
+            }
+            if index > 0 { remaining -= 1 }
+            fields["query"] = .string("")
+            let overhead = try encoder.encode(fields).count
+            let share = remaining / (searches.count - index)
+            let space = (share >= overhead + 3 ? share : remaining) - overhead
+            guard space >= 3 else { break }
+            let shown =
+                try encoder.encode(query).count - 2 <= space ? query : prefix(query, bytes: space)
+            fields["query"] = .string(shown)
+            remaining -= try encoder.encode(fields).count
+            kept.append(.object(fields))
+        }
+        guard !kept.isEmpty else { throw APIError.badRequest(hint) }
+        reply["searches"] = .array(kept)
+        return try encoder.encode(reply)
+    }
+
     private static func excerpt(_ hit: JSONValue, bytes: Int) throws -> JSONValue {
         guard var fields = hit.objectValue, let snippet = fields["snippet"]?.stringValue else {
             throw APIError.badRequest(hint)

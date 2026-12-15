@@ -139,6 +139,22 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(flow.ledger.snapshot.drops == [.filterChanging: 1])
 }
 
+@Test func restartingAnIdleSourceCountsTheNewStartupSurvey() async {
+    let source = ScreenCaptureFrameSource()
+    let steady = plan(apps: [10])
+    let first = ContinuousClock.now
+    await source.beginFlow(makeFlow(), plan: steady, displays: [1], startedAt: first)
+    await source.stop()
+
+    let restart = first + .seconds(120)
+    await source.beginFlow(makeFlow(), plan: steady, displays: [1], startedAt: restart)
+    let last = await source.lastSurveyAt
+    let due = ScreenCaptureFrameSource.surveyDue(resting:heldFrames:sinceLast:)
+    #expect(last == restart)
+    #expect(!due(true, 0, restart + .seconds(2) - last))
+    #expect(due(true, 0, restart + .seconds(60) - last))
+}
+
 @Test func screenSurveyTotalsAreOptInAndLocalToTheRecorder() async {
     let source = ScreenCaptureFrameSource()
     let ordinary = makeFlow()

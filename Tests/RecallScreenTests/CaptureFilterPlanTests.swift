@@ -175,6 +175,31 @@ private let windows = [
     #expect(plan.includedProcessIDs == [10, 12, 14, 15])
 }
 
+@Test(arguments: [nil, ""] as [String?])
+func unbundledRecorderLeavesRecallWindowsOut(bundleID: String?) {
+    let survey = CaptureSurvey(exclusions: .defaults, ownProcessID: 14, processBundleID: bundleID)
+    let running =
+        apps + [
+            ScreenApp(processID: 15, bundleID: "io.github.Harsha0912.Recall"),
+            ScreenApp(processID: 16, bundleID: "io.github.harsha0912.recallnotes"),
+        ]
+    let plan = CaptureFilterPlan.make(
+        apps: running,
+        windows: windows + [
+            ScreenWindow(windowID: 104, processID: 13, title: "Quick Search"),
+            ScreenWindow(windowID: 105, processID: 15, title: ""),
+            ScreenWindow(windowID: 106, processID: 15, title: "Timeline"),
+            ScreenWindow(windowID: 107, processID: 16, title: "Quick Search"),
+        ],
+        exclusions: survey.exclusions,
+        ownProcessID: survey.ownProcessID,
+        ownBundleID: survey.ownBundleID
+    )
+    #expect(plan.includedProcessIDs == [10, 12, 16])
+    #expect(plan.leftOutProcessIDs == [11, 13, 14, 15])
+    #expect(survey.titledProcessIDs(apps: running) == [10, 16])
+}
+
 @Test func everyInstanceOfAnExcludedAppIsLeftOut() {
     let plan = CaptureFilterPlan.make(
         apps: apps + [ScreenApp(processID: 21, bundleID: "com.1Password.1password")],

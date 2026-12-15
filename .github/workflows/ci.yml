@@ -39,6 +39,9 @@ jobs:
       - name: Test resource measurement math
         run: /usr/bin/python3 scripts/test_measure_resources.py
 
+      - name: Test the offline release report
+        run: /usr/bin/python3 -IB scripts/test_release_readiness.py
+
       - name: Test search page time filters
         run: node --test scripts/search-page-filters.test.mjs
 
@@ -60,6 +63,7 @@ jobs:
             aMissingPermissionIsReportedAndCheckedCalmly
             aDeviceChangeSavesTheChunkAndStartsAgain
             pauseDropsTheChunksWaitingForTranscription
+            discardingAlsoDropsChunksWaitingForTheHandler
           )
           for test_name in "${audio[@]}"; do
             probes="$probes|$test_name"

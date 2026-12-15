@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLCipher
 
@@ -119,12 +120,26 @@ public struct DatabaseUpgrade: Sendable {
     }
 
     public static func backups(in directory: URL) -> [(name: String, date: Date)] {
+        (try? listBackups(in: directory)) ?? []
+    }
+
+    private static func listBackups(in directory: URL, includingSidecars: Bool = false) throws
+        -> [(name: String, date: Date)]
+    {
         let prefix = RecallDatabase.fileName + backupInfix
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.compactMap { name in
-            guard name.hasPrefix(prefix) else { return nil }
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        let formatter = stampFormatter()
+        var seen: Set<String> = []
+        return names.compactMap { file in
+            guard file.hasPrefix(prefix) else { return nil }
+            let sidecar = includingSidecars && (file.hasSuffix("-wal") || file.hasSuffix("-shm"))
+            let name = sidecar ? String(file.dropLast(4)) : file
             let stamp = String(name.dropFirst(prefix.count))
-            return stampFormatter().date(from: stamp).map { (name, $0) }
+            guard let date = formatter.date(from: stamp),
+                !sidecar || formatter.string(from: date) == stamp,
+                seen.insert(name).inserted
+            else { return nil }
+            return (name, date)
         }
         .sorted { $0.date < $1.date }
     }
@@ -137,24 +152,35 @@ public struct DatabaseUpgrade: Sendable {
     public static func removeBackup(named name: String, in directory: URL) throws {
         for suffix in ["", "-wal", "-shm"] {
             let url = directory.appendingPathComponent(name + suffix)
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch CocoaError.fileNoSuchFile {
-                continue
+            if Darwin.unlink(url.path) != 0 {
+                let code = errno
+                if code != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
             }
         }
     }
 
     public static func removeAllBackups(in directory: URL) -> (removed: [String], errors: [String])
     {
+        removeAllBackups(in: directory, includingOrphans: false)
+    }
+
+    static func removeAllBackups(in directory: URL, includingOrphans: Bool)
+        -> (removed: [String], errors: [String])
+    {
+        let copies: [(name: String, date: Date)]
+        do {
+            copies = try listBackups(in: directory, includingSidecars: includingOrphans)
+        } catch {
+            return ([], ["Could not check for database copies from before an upgrade"])
+        }
         var removed: [String] = []
         var errors: [String] = []
-        for backup in backups(in: directory) {
+        for backup in copies {
             do {
                 try removeBackup(named: backup.name, in: directory)
                 removed.append(backup.name)
             } catch {
-                errors.append("\(backup.name): \(error)")
+                errors.append("Could not delete a database copy (\(backup.name)): \(error)")
             }
         }
         return (removed, errors)

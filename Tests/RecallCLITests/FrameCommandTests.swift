@@ -1,10 +1,48 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 import Testing
 
 @testable import RecallCLI
+
+@Test @MainActor func visualSpikeKeepsLiveClipsEncryptedAndDoesNotExportAPreview() throws {
+    enum ProbeError: Error { case openedMedia }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let key = DatabaseKey.random()
+    let context = CaptureContext(
+        config: RecallConfig(
+            dataDirectory: folder,
+            visualRecord: VisualRecordSettings(enabled: true, maxFramesPerSecond: 1)
+        ),
+        hardware: .heavy,
+        database: try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()),
+        mediaFiles: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) }
+    )
+    let report = try RunLoopWait.run {
+        await VisualSpike.runSynthetic(
+            context: context,
+            minutes: 1,
+            screen: SyntheticScreen(width: 640, height: 480)
+        )
+    }
+    try #require(report.problem == nil)
+    let frames = try context.database.video.frames(from: .distantPast, to: .distantFuture)
+    try #require(frames.count >= 6)
+    let command = try VisualSpikeCommand.parse(["--keep"])
+    try command.readOneFrameBack(context: context, live: false)
+    #expect(
+        !FileManager.default.fileExists(atPath: folder.appendingPathComponent("frame.png").path)
+    )
+
+    var guarded = context
+    guarded.mediaFiles = LazyMediaFiles { throw ProbeError.openedMedia }
+    for arguments in [[], ["--keep"]] {
+        try VisualSpikeCommand.parse(arguments).readOneFrameBack(context: guarded, live: true)
+    }
+}
 
 @Test func frameRejectsMalformedMomentID() {
     #expect(throws: (any Error).self) {

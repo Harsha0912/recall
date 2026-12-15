@@ -255,12 +255,13 @@ extension MicBatchPreviewTests {
         var stretch = SpeechStretch(startedAt: earlierChunk.startedAt)
         stretch.append(earlierChunk)
         #expect(!stretch.canTake(final))
-        let uninterrupted = AudioChunk(
-            stream: .mic,
-            startedAt: final.startedAt,
-            samples: final.samples
-        )
+        #expect(final.startsNewStretch)
+        #expect(final.audioSegmentID == late.first?.id)
+        var uninterrupted = final
+        uninterrupted.startsNewStretch = false
         #expect(stretch.canTake(uninterrupted))
+        uninterrupted.audioSegment = nil
+        #expect(!stretch.canTake(uninterrupted))
         let deleted = try context.database.audioSegments.delete(from: date + 1.5, to: date + 2.2)
         #expect(deleted.map(\.id) == late.map(\.id))
         let remaining = try context.database.audioSegments.segments(

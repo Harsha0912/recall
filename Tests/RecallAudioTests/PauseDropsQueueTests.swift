@@ -144,7 +144,7 @@ private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
     let handler = SlowHandOver(pipeline: pipeline)
     let queue = ChunkQueue(handler: handler)
     queue.send(
-        AudioChunk(stream: .mic, startedAt: Date() - 2, samples: loudSecond, audioSegmentID: id)
+        AudioChunk(stream: .mic, startedAt: Date() - 2, samples: loudSecond, audioSegment: segment)
     )
     #expect(await eventually { handler.hasEntered })
 

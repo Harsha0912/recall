@@ -122,6 +122,32 @@ import Testing
     #expect(found.items.allSatisfy { $0.snippet.contains("older") })
 }
 
+@Test func deletingRecentMediaPreservesAFolderThatReplacedAFile() throws {
+    let manager = FileManager.default
+    let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let media = MediaFolder(dataDirectory: folder)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let path = media.newRelativePath(kind: .audio, date: start, fileExtension: "m4a")
+    try database.audioSegments.insert(
+        AudioSegment(stream: .mic, file: path, startedAt: start, endedAt: start + 5, bytes: 1)
+    )
+    let replacement = try media.url(for: path)
+    try manager.createDirectory(at: replacement, withIntermediateDirectories: true)
+    let sentinel = replacement.appendingPathComponent("keep")
+    try Data([42]).write(to: sentinel)
+
+    let report = try RecentDeleter(database: database, mediaFolder: media)
+        .delete(from: start - 1, to: start + 10)
+
+    #expect(report.records.audioSegments.map(\.file) == [path])
+    #expect(report.hasFailures)
+    #expect(report.fileErrors.contains { $0.contains(path) })
+    #expect(report.filesDeleted == 0)
+    #expect(try Data(contentsOf: sentinel) == Data([42]))
+}
+
 @Test(arguments: [
     ("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120), ("168h", 10_080), ("10080m", 10_080),
     ("1d", 1_440), ("24h", 1_440), ("7d", 10_080),
@@ -168,9 +194,12 @@ func recentDurationPhrases(minutes: Int, phrase: String) {
     #expect(report.hasFailures)
     #expect(!report.summary.contains("audio files"))
     report.fileErrors = []
-    report.records.backupErrors = ["old backup"]
+    report.records.backupErrors = ["Could not delete a database copy (old backup)"]
     #expect(report.hasFailures)
+    #expect(report.summary.contains("old backup"))
     #expect(report.summary.contains("Could not delete a database copy"))
+    #expect(report.summary.contains("may still hold"))
+    #expect(report.summary.contains("Check the backup files"))
 }
 
 @Test func deletingATimeRangeAlsoDeletesTheCopiesFromBeforeAnUpgrade() throws {
@@ -205,6 +234,49 @@ func recentDurationPhrases(minutes: Int, phrase: String) {
     #expect(report.summary.contains("Also deleted 1 database copy from before an upgrade"))
     let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
     #expect(!left.contains { $0.hasPrefix("recall.db-backup-") })
+}
+
+@Test(.enabled(if: geteuid() != 0))
+func unreadableBackupDirectoryReportsIncompleteDeletionAndRetries() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let manager = FileManager.default
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    defer {
+        try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try? manager.removeItem(at: folder)
+    }
+    let time = Date(timeIntervalSince1970: 1_800_000_000)
+    try database.moments.insert(
+        Moment(
+            timestamp: time,
+            appName: "Notes",
+            bundleID: "test.notes",
+            windowTitle: "Plan",
+            text: "backup marker",
+            source: .accessibility
+        )
+    )
+    let name = "recall.db-backup-20270113-080000"
+    let copy = folder.appendingPathComponent(name + "-wal")
+    try Data().write(to: copy)
+    let deleter = RecentDeleter(database: database, mediaFolder: MediaFolder(dataDirectory: folder))
+    try manager.setAttributes([.posixPermissions: 0o300], ofItemAtPath: folder.path)
+    let report = try deleter.delete(from: time - 30, to: time + 30)
+    #expect(report.records.moments == 1)
+    #expect(try database.moments.search("marker").isEmpty)
+    #expect(report.hasFailures)
+    #expect(report.records.backupErrors.count == 1)
+    #expect(report.summary.contains("Could not check for database copies"))
+    #expect(report.summary.contains("may still hold"))
+    #expect(!report.summary.contains(folder.path))
+    #expect(manager.fileExists(atPath: copy.path))
+
+    try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    let retry = try deleter.delete(from: time - 30, to: time + 30)
+    #expect(!retry.hasFailures)
+    #expect(retry.records.moments == 0)
+    #expect(retry.records.backups == [name])
+    #expect(!manager.fileExists(atPath: copy.path))
 }
 
 @Test func aDeleteThatFindsNoCopiesSaysNothingAboutThem() throws {

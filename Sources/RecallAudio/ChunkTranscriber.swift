@@ -47,6 +47,7 @@ public struct ChunkTranscriber: Sendable {
         from heard: Heard,
         stream: AudioStream,
         startedAt: Date,
+        audioEnd: Date = .distantFuture,
         audioSegmentID: Int64?,
         labels: inout SpeakerLabels,
         previous: inout TranscriptRedactor.Spoken?
@@ -58,12 +59,19 @@ public struct ChunkTranscriber: Sendable {
             let segmentStart = startedAt.addingTimeInterval(segment.start)
             let segmentEnd = startedAt.addingTimeInterval(segment.end)
             let masked = redactor.redact(text, startingAt: segmentStart, after: previous)
+            let storedStart =
+                segmentStart < audioEnd
+                ? segmentStart
+                : max(
+                    startedAt,
+                    audioEnd.addingTimeInterval(-1 / Double(AudioChunk.transcriptionSampleRate))
+                )
             records.append(
                 TranscriptRecord(
                     audioSegmentID: audioSegmentID,
                     stream: stream,
-                    startedAt: segmentStart,
-                    endedAt: segmentEnd,
+                    startedAt: storedStart,
+                    endedAt: min(segmentEnd, audioEnd),
                     speaker: labels.label(for: speakerID),
                     text: masked
                 )

@@ -140,7 +140,10 @@ func driveRefusalsBecomeClearErrors(status: Int, body: String, expected: DriveEr
 @Test func listingFollowsEveryPage() async throws {
     let drive = FakeDrive([
         .init(status: 200, body: #"{"files":[{"id":"a","name":"1"}],"nextPageToken":"p2"}"#),
-        .init(status: 200, body: #"{"files":[{"id":"b","name":"2","size":"9"}]}"#),
+        .init(
+            status: 200,
+            body: #"{"incompleteSearch":false,"files":[{"id":"b","name":"2","size":"9"}]}"#
+        ),
     ])
 
     let files = try await client(drive).list()
@@ -148,7 +151,20 @@ func driveRefusalsBecomeClearErrors(status: Int, body: String, expected: DriveEr
     #expect(files == [DriveFile(id: "a", name: "1"), DriveFile(id: "b", name: "2", size: 9)])
     let queries = drive.recorded.map { $0.url?.query ?? "" }
     #expect(queries.allSatisfy { $0.contains("spaces=appDataFolder") })
+    for request in drive.recorded {
+        let url = try #require(request.url)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        let fields = try #require(query?.first { $0.name == "fields" }?.value)
+        #expect(fields.split(separator: ",").contains("incompleteSearch"))
+    }
     #expect(!queries[0].contains("pageToken") && queries[1].contains("pageToken=p2"))
+}
+
+@Test(arguments: ["", " ", "\n\t", " bad", "bad/id", "\u{0}", ".", ".."])
+func deletingAnInvalidIDNeverSendsARequest(id: String) async {
+    let drive = FakeDrive([.init(status: 404)])
+    await #expect(throws: DriveError.invalidFileID) { try await client(drive).delete(id: id) }
+    #expect(drive.recorded.isEmpty)
 }
 
 @Test func deletingAFileThatIsAlreadyGoneSucceeds() async throws {

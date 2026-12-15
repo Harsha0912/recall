@@ -203,7 +203,9 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
 
 @Test func idleBrowserDoesNotReuseConflictingWebAreas() {
     let clock = FakeInputClock()
-    let reader = AccessibilityReader(textReuse: makeReuse(clock))
+    var reader = AccessibilityReader(textReuse: makeReuse(clock))
+    let counts = BrowserReadCounts()
+    reader.verification = counts
     let url = "https://garden.example/board"
     let page = ScreenSnapshot(
         appName: "Browser",
@@ -219,6 +221,10 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     let first = FakeNode(role: "AXWebArea", url: url, children: [.text("Original board")])
     let mixed = FakeNode(role: "AXWindow", document: url, children: [first, conflict])
     #expect(reader.readContent(in: mixed, snapshot: page).text == "Original board")
+    #expect(first.childrenReads == 1)
+    #expect(conflict.nodeReads == 1)
+    #expect(conflict.childrenReads == 0)
+    #expect(counts.summary.contains("multipleAreas=1"))
     #expect(!forbidden.valueWasRead)
     clock.time += 5
     let next = FakeNode(role: "AXWebArea", url: url, children: [.text("New board")])

@@ -31,10 +31,18 @@ extension StreamWorker {
     private func relabel(_ finished: SpeechStretch, generation: Int) async {
         guard let relabeler else { return }
         do {
+            let records = try relabeler.records(for: finished)
             let turns = try await relabeler.turns(for: finished)
             guard generation == stretchGeneration else { return }
-            counts.relabeled += try relabeler.apply(turns, to: finished, labels: &labels)
+            counts.relabeled += try relabeler.apply(
+                records,
+                turns: turns,
+                to: finished,
+                labels: &labels
+            )
             counts.relabeledStretches += 1
+        } catch is TranscriptSaver.SourceChanged {
+            return
         } catch {
             guard generation == stretchGeneration else { return }
             let reason = error.localizedDescription

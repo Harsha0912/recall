@@ -64,6 +64,9 @@ private func search(_ tools: MCPTools, _ query: String, limit: Int? = nil) async
     #expect(preview.note?.contains("limit=20") == true)
     #expect(!preview.results.isEmpty && preview.results.count < 20)
     #expect(preview.results == Array(full.results.prefix(preview.results.count)))
+    let omitted = await tools.call("search", arguments: ["q": "Project"])
+    let blank = await tools.call("search", arguments: ["q": "Project", "limit": " "])
+    #expect(blank == omitted)
     let miss = try await search(tools, "Absent")
     #expect(miss.results.isEmpty && miss.note == full.note)
     let invalid = await tools.call("search", arguments: ["q": "Project", "limit": .integer(0)])
@@ -100,6 +103,65 @@ private func search(_ tools: MCPTools, _ query: String, limit: Int? = nil) async
     #expect(original.snippet.hasPrefix(String(first.snippet.dropLast())))
     #expect(original.windowTitle == heavy && original.url == row.url)
     #expect(preview.note?.contains("limit=20") == true)
+}
+
+@Test func defaultWebSearchPreviewKeepsTheNewestTopicsAndExplicitLimits() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try searchTools(folder)
+    let queries = try #require(tools.queries)
+    func searches(limit: JSONValue? = nil) async throws -> String {
+        let arguments = limit.map { ["limit": $0] } ?? [:]
+        let result = await tools.call("get_web_searches", arguments: arguments)
+        guard case .array(let blocks) = result.objectValue?["content"] else {
+            throw APIError.badRequest("Missing content")
+        }
+        return try #require(blocks.first?.objectValue?["text"]?.stringValue)
+    }
+
+    let now = Date().addingTimeInterval(-60)
+    let marker = "sk-" + String(repeating: "X", count: 25)
+    let detail = String(repeating: "雪\"\\", count: 120)
+    for index in 0..<21 {
+        var url = URLComponents(string: "https://www.google.com/search")
+        let query = "topic \(index)" + (index == 0 ? "" : " \(marker) " + detail)
+        url?.queryItems = [URLQueryItem(name: "q", value: query)]
+        try queries.database.moments.insert(
+            Moment(
+                timestamp: now.addingTimeInterval(Double(index)),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "Research",
+                url: try #require(url?.string),
+                text: "Notes",
+                source: .accessibility
+            )
+        )
+        if index == 0 {
+            let small = try await searches()
+            #expect(try await searches(limit: .integer(20)) == small)
+            #expect(!small.contains("limit=20"))
+        }
+    }
+    let preview = try await searches()
+    let full = try await searches(limit: .integer(20))
+    #expect(try await searches(limit: " ") == preview)
+    #expect(preview.utf8.count <= 4_000)
+    #expect(preview.contains("limit=20"))
+    #expect(!full.contains("limit=20"))
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let rows = try decoder.decode(WebSearchList.self, from: Data(preview.utf8)).searches
+    let originals = try decoder.decode(WebSearchList.self, from: Data(full.utf8)).searches
+    try #require(rows.count == 20 && originals.count == 20)
+    for (index, row) in rows.enumerated() {
+        let original = originals[index]
+        #expect(row.site == original.site && row.searchedAt == original.searchedAt)
+        let topic = "topic \(20 - index) [REDACTED:api-key] "
+        #expect(original.query == topic + detail)
+        #expect(row.query.hasPrefix(topic) && row.query.hasSuffix("…"))
+        #expect(original.query.hasPrefix(row.query.dropLast()))
+    }
 }
 
 @Test func defaultSearchKeepsAudioIdentityAndWholeMasks() throws {
