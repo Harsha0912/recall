@@ -69,7 +69,7 @@ struct StretchRelabeler: Sendable {
             stretchStart: stretch.startedAt,
             labels: &proposed
         )
-        try database.transcripts.updateSpeakers(of: changed) {
+        let updated = try database.transcripts.updateSpeakers(of: changed) {
             let saver = TranscriptSaver(database: database)
             for source in stretch.sources { try saver.requireSource(source) }
             guard try self.records(for: stretch) == records else {
@@ -77,6 +77,6 @@ struct StretchRelabeler: Sendable {
             }
         }
         labels = proposed
-        return changed.count
+        return updated
     }
 }
