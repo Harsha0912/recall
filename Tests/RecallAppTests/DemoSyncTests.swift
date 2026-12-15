@@ -6,6 +6,7 @@ import RecallStorage
 import Testing
 
 @testable import RecallApp
+@testable import RecallScreen
 
 private let origin = Date(timeIntervalSinceReferenceDate: 0)
 private let rate = AudioChunk.transcriptionSampleRate
@@ -167,9 +168,21 @@ private func screenIssues(at time: Date, frames: [FrameRecord], scenes: [Step], 
         })
     else { return ["missing frame"] }
     let scene = scenes[Int(try #require(frame.id))]
-    let offset = Int((frame.capturedAt.timeIntervalSince(origin) * 1000).rounded()) - expected.ms
+    let elapsed = frame.capturedAt.timeIntervalSince(origin)
+    let offset = Int((elapsed * 1000).rounded()) - expected.ms
     var issues = [String]()
     if offset != 16 { issues.append("frame timing") }
+    let presentation = SegmentEncoder.presentationTime(elapsed)
+    do {
+        let position = try ExactFrameImage.position(
+            milliseconds: frame.offsetMilliseconds,
+            elapsed: elapsed,
+            scale: presentation.timescale
+        )
+        #expect(position == presentation)
+    } catch FrameReaderError.unverifiedFrame {
+        issues.append("movie offset")
+    }
     if visible.contains(where: { $0.displayID != expected.display }) { issues.append("display") }
     if scene.window != expected.window { issues.append("window") }
     if scene.cursor != expected.cursor { issues.append("cursor") }
@@ -304,6 +317,11 @@ private func checkCorrection(_ record: TranscriptRecord, segment: AudioSegment, 
     #expect(wrong == ["display"])
     var shifted = frames
     shifted[0].capturedAt.addTimeInterval(0.25)
+    shifted[0].offsetMilliseconds += 250
     let timing = try control(0, frames: shifted, scenes: steps)
     #expect(timing == ["frame timing"])
+    var wrongOffset = frames
+    wrongOffset[1].offsetMilliseconds += 250
+    let position = try control(1, frames: wrongOffset, scenes: steps)
+    #expect(position == ["movie offset"])
 }
