@@ -63,7 +63,13 @@ struct MCPTools: Sendable {
                     return try Self.result(reply, previewSearch: preview)
                 case .some(.string("lines")):
                     return Self.content(MCPSearchLines.text(reply, preview: preview))
-                default: throw APIError.badRequest("format must be json or lines.")
+                case .some(.string("compact")):
+                    return Self.content(
+                        preview
+                            ? MCPSearchLines.text(reply, preview: true)
+                            : MCPSearchLines.compact(reply)
+                    )
+                default: throw APIError.badRequest("format must be json, lines or compact.")
                 }
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
@@ -190,8 +196,9 @@ struct MCPTools: Sendable {
                 "until": text("Before, like 30m"),
                 "limit": count("Omit for preview, 20 for full results, max 100."),
                 "format": choice(
-                    "Default json. Use lines for ordered hits with time, app, title and snippet per line.",
-                    ["json", "lines"]
+                    "Default json. Use lines for ordered hits with time, app, title and snippet per line. "
+                        + "With limit, compact reuses labels. Use json for fresh details.",
+                    ["json", "lines", "compact"]
                 ),
                 "cwd": text(
                     "Working directory filters title or URL by Git repo folder or remote name. No speech."
