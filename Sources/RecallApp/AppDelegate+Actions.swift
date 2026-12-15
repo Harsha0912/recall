@@ -30,6 +30,8 @@ extension AppDelegate {
             openSearchPage()
         case .copyContext:
             copyContext()
+        case .pinFrontWindow:
+            pinFrontWindow()
         case .toggleLocalServer:
             toggleLocalServer()
         case .toggleGoogleDrive:
@@ -76,6 +78,7 @@ extension AppDelegate {
             ("Call mode", settings.callModeCombo, .control(.toggleCallMode)),
             ("Search", settings.searchCombo, .openSearchPage),
             ("Context", settings.contextCombo, .copyContext),
+            ("Pin", settings.pinCombo, .pinFrontWindow),
         ]
         for (name, combo, action) in wanted {
             guard let combo else {
@@ -129,7 +132,10 @@ extension AppDelegate {
                 )
             } catch {
                 logger.error("delete failed: \(String(describing: error), privacy: .public)")
-                DeleteDialogs.showResult("Nothing was deleted: \(error)", failed: true)
+                DeleteDialogs.showResult(
+                    "Deletion did not finish. Some recordings may remain. Try again.\n\(error)",
+                    failed: true
+                )
             }
         }
     }

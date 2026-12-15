@@ -1,16 +1,16 @@
-# Delete pending media before the rows when deleting recent history
+# Discard pending media before committing recent history deletion
 
 `RecentDeleter.delete` deleted the rows in range first and then the recent media still waiting for its row (the media file and its `.row` file, through `PendingMediaRows.discard`). Pending media recovery runs in the app, the command line tool and the MCP server. If it took the write lock between those two steps, it found the `.row` file and the media file both still there and saved the row. The discard then deleted the files, so a segment and its frames pointed at a deleted recording, and what the user had just deleted came back in the timeline. The same happened after a crash between the two steps: the next sweep saved the row again.
 
 ## What we chose
 
-Recent deletion takes the database write lock before discarding pending media. A recovery that committed but stopped before removing its sidecar can leave a saved recording with a `.row` file. The discard removes that sidecar but keeps the saved file. Only after the row deletion commits does the caller remove saved files in range.
+Recent deletion takes the database write lock and runs all row deletions before discarding pending media. The discard protects both the remaining rows and the rows awaiting commit. A recovery that committed but stopped before removing its sidecar can leave a saved recording with a `.row` file. The discard removes that sidecar but keeps the saved file. Only after the row deletion commits does the caller remove saved files in range.
 
 Recovery that read a sidecar before waiting for the lock checks it again inside its transaction (#535). It skips a recording if deletion removed the sidecar.
 
 ## What it costs
 
-The write lock covers the media scan. If sidecars exist, deletion also checks the paths of saved recordings. A busy database that prevents taking the lock leaves all files intact and the caller reports failure. Retry the delete once the database is available. If the transaction fails after the discard, unsaved pending media can already be gone. Files for committed rows remain intact.
+The write lock covers the media scan. If sidecars exist, deletion also checks the paths of saved recordings. A failed lock or an aborted SQL delete leaves the files intact and the caller reports failure. Retry the delete once the database is available. If the transaction fails after the discard, unsaved pending media can already be gone. Files for committed rows remain intact.
 
 ## Where to look
 

@@ -17,6 +17,8 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var server: ServerSettings?
     public var alwaysBrowserBundleIDs: [String]
     public var neverBrowserBundleIDs: [String]
+    public var claudeHiddenBundleIDs: [String] = []
+    public var claudeHiddenHosts: [String] = []
 
     public var hotKeys: HotKeySettings?
 
@@ -78,6 +80,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
             try container.decodeIfPresent([String].self, forKey: .alwaysBrowserBundleIDs) ?? []
         neverBrowserBundleIDs =
             try container.decodeIfPresent([String].self, forKey: .neverBrowserBundleIDs) ?? []
+        claudeHiddenBundleIDs =
+            try container.decodeIfPresent([String].self, forKey: .claudeHiddenBundleIDs) ?? []
+        claudeHiddenHosts =
+            try container.decodeIfPresent([String].self, forKey: .claudeHiddenHosts) ?? []
         hotKeys = try container.decodeIfPresent(HotKeySettings.self, forKey: .hotKeys)
     }
 
@@ -137,6 +143,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         result.neverBrowserBundleIDs = neverBrowserBundleIDs
         result.exclusions.bundleIDs.formUnion(excludedBundleIDs)
         result.exclusions.hosts.append(contentsOf: excludedHosts)
+        result.claudeHidden = ShareFilter(
+            bundleIDs: claudeHiddenBundleIDs,
+            hosts: claudeHiddenHosts
+        )
         if let recordPrivateWindows {
             result.exclusions.recordsPrivateWindows = recordPrivateWindows
         }
@@ -230,5 +240,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case hotKeys
         case alwaysBrowserBundleIDs
         case neverBrowserBundleIDs
+        case claudeHiddenBundleIDs
+        case claudeHiddenHosts
     }
 }

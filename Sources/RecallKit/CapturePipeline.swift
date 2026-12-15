@@ -84,11 +84,18 @@ public final class CapturePipeline {
             )
         else { return nil }
         var grown = redactedMoment(from: snapshot, source: source, carrying: carried)
+        let screen = grown.text
         if kind == .scrolled {
-            grown.text = MomentMerge.carry(last.moment.text, into: grown.text)
+            grown.text = MomentMerge.carry(last.moment.text, into: screen)
+        } else {
+            grown.text = MomentMerge.carry(
+                last.moment.text,
+                into: screen,
+                except: last.snapshot.text
+            )
         }
-        guard kind == .grown || grown.text.count <= MomentMerge.maximumMergedCharacters
-        else { return nil }
+        let fits = grown.text.count <= MomentMerge.maximumMergedCharacters
+        guard fits || (kind == .grown && grown.text == screen) else { return nil }
         grown.id = last.moment.id
         grown.timestamp = last.moment.timestamp
         grown.updatedAt = snapshot.capturedAt

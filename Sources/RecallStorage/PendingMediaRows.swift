@@ -154,19 +154,22 @@ public enum PendingMediaRows {
         _ report: inout MediaRecoveryReport
     ) {
         guard let row = try? JSONDecoder().decode(MediaRow.self, from: files.read(sidecar)),
-            sidecarPath(for: row.file) == sidecar, isIntact(row, in: files)
+            sidecarPath(for: row.file) == sidecar, let identity = intactIdentity(of: row, in: files)
         else {
             report.lost += 1
             try? files.delete(sidecar)
             return
         }
         do {
-            try busyRetry.run {
+            let saved = try busyRetry.run {
                 try database.inTransaction {
-                    guard try !database.mediaFilePaths().contains(row.file) else { return }
+                    guard try !database.mediaFilePaths().contains(row.file) else { return true }
+                    guard isUnchanged(sidecar, row, identity, in: files) else { return false }
                     try database.insert(row)
+                    return true
                 }
             }
+            guard saved else { return }
             try files.delete(sidecar)
             report.recovered += 1
         } catch {
@@ -174,11 +177,43 @@ public enum PendingMediaRows {
         }
     }
 
-    private static func isIntact(_ row: MediaRow, in files: EncryptedFileStore) -> Bool {
-        guard let url = try? files.folder.url(for: row.file),
-            (try? EncryptedFileStore.size(of: url)) == row.bytes
+    private static func intactIdentity(of row: MediaRow, in files: EncryptedFileStore)
+        -> FileIdentity?
+    {
+        guard let identity = FileIdentity(of: row.file, in: files.folder),
+            identity.bytes == row.bytes,
+            (try? files.forEachChunk(of: row.file) { _ in }) != nil
+        else { return nil }
+        return identity
+    }
+
+    private static func isUnchanged(
+        _ sidecar: String,
+        _ row: MediaRow,
+        _ identity: FileIdentity,
+        in files: EncryptedFileStore
+    ) -> Bool {
+        guard let kept = try? JSONDecoder().decode(MediaRow.self, from: files.read(sidecar))
         else { return false }
-        return (try? files.forEachChunk(of: row.file) { _ in }) != nil
+        return kept == row && FileIdentity(of: row.file, in: files.folder) == identity
+    }
+}
+
+private struct FileIdentity: Equatable {
+    let number: UInt64
+    let bytes: Int
+    let modified: Date
+
+    init?(of relativePath: String, in folder: MediaFolder) {
+        guard let url = try? folder.url(for: relativePath),
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+            let number = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
+            let bytes = (attributes[.size] as? NSNumber)?.intValue,
+            let modified = attributes[.modificationDate] as? Date
+        else { return nil }
+        self.number = number
+        self.bytes = bytes
+        self.modified = modified
     }
 }
 

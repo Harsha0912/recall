@@ -7,13 +7,14 @@ import Testing
 
 enum DeleteStop: CaseIterable, Sendable {
     case never
+    case abortDuringDelete
     case beforeRecovery
     case afterRecoveryCommit
     case savedOutsideRange
 }
 
 @Test(arguments: DeleteStop.allCases)
-func deletingPendingVideoCanRetryAfterALockedDatabase(_ stop: DeleteStop) throws {
+func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-delete-pending-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -73,7 +74,28 @@ func deletingPendingVideoCanRetryAfterALockedDatabase(_ stop: DeleteStop) throws
         #expect(try database.video.frames(from: .distantPast, to: .distantFuture).count == expected)
     }
 
+    if stop == .abortDuringDelete {
+        try database.pins.insert(Pin(time: now, app: "Notes", title: "Fixture"))
+        try database.database.execute(
+            """
+            CREATE TEMP TRIGGER stop_delete BEFORE DELETE ON pins
+            BEGIN SELECT RAISE(ABORT, 'fixture abort'); END
+            """
+        )
+        do {
+            try deleter.deleteLast(minutes: 5, now: now)
+            Issue.record("Delete ignored the abort")
+        } catch StorageError.sqlite(_, let message) {
+            #expect(message.contains("fixture abort"))
+        }
+        try database.database.execute("DROP TRIGGER stop_delete")
+        #expect(try database.pins.newest().count == 1)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(PendingMediaRows.count(in: mediaFolder) == 1)
+    }
+
     let report = try deleter.deleteLast(minutes: 5, now: now)
+    #expect(try database.pins.newest().isEmpty)
     #expect(report.filesDeleted == (stop == .savedOutsideRange ? 1 : 2))
     #expect(report.fileErrors.isEmpty)
     let recovery = PendingMediaRows.recover(into: database, files: files)

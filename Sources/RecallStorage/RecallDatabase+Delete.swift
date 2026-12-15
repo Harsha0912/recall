@@ -38,13 +38,6 @@ extension RecallDatabase {
     ) throws -> DeletedRecords {
         var deleted = try inTransaction {
             var deleted = DeletedRecords()
-            if let folder {
-                deleted.pendingFilesDeleted = try PendingMediaRows.discard(
-                    in: folder,
-                    writtenSince: start,
-                    preserving: mediaFilePaths
-                )
-            }
             let framesBefore = try video.frameCount()
             _ = try video.deleteFrames(from: start, to: end)
             deleted.videoSegments = try video.deleteSegments(from: start, to: end)
@@ -52,6 +45,18 @@ extension RecallDatabase {
             deleted.moments = try moments.delete(from: start, to: end)
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
+            try pins.delete(from: start, to: end)
+            if let folder {
+                deleted.pendingFilesDeleted = try PendingMediaRows.discard(
+                    in: folder,
+                    writtenSince: start
+                ) {
+                    var saved = try mediaFilePaths()
+                    saved.formUnion(deleted.audioSegments.map(\.file))
+                    saved.formUnion(deleted.videoSegments.map(\.file))
+                    return saved
+                }
+            }
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false
