@@ -2,9 +2,9 @@ import Foundation
 import RecallCore
 
 public enum ScreenExcerpt {
-    public static let maxLines = 5
-    public static let minLines = 3
-    public static let lineLength = 60
+    static let maxLines = 5
+    static let minLines = 3
+    static let lineLength = 60
     static let shortestLine = 12
     static let menuWords: Set<String> = [
         "about", "back", "bookmarks", "close", "copy", "cut", "edit", "file", "format",
@@ -18,8 +18,7 @@ public enum ScreenExcerpt {
         chrome: Set<String> = []
     ) -> [String] {
         let kept = candidates(ChromeLines.strip(text, chrome: chrome))
-        guard let previous else { return kept.prefix(maxLines).map(clipped) }
-        let seen = Set(candidates(previous))
+        let seen = Set(candidates(previous ?? ""))
         let changed = kept.indices.filter { !seen.contains(kept[$0]) }
         let unchanged = kept.indices.filter { seen.contains(kept[$0]) }
         let fill = max(0, minLines - changed.count)

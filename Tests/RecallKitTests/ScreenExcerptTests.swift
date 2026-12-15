@@ -1,5 +1,6 @@
-@testable import RecallKit
 import Testing
+
+@testable import RecallKit
 
 @Test func screenExcerptDropsMenuAndToolbarLines() {
     let text = """
@@ -61,4 +62,13 @@ import Testing
     #expect(lines.count == 1)
     #expect(lines.first?.count == ScreenExcerpt.lineLength)
     #expect(lines.first?.hasSuffix("…") == true)
+}
+
+@Test func screenExcerptClipsWholeCharacters() {
+    let word = "cafe\u{301}"
+    let long = Array(repeating: word, count: 20).joined(separator: " ")
+
+    let lines = ScreenExcerpt.lines(long)
+
+    #expect(lines == [Array(repeating: word, count: 12).joined(separator: " ") + "…"])
 }
