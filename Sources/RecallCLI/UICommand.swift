@@ -72,7 +72,7 @@ struct UICommand: AsyncParsableCommand {
 
     static let serverOffMessage = """
         The local server is off, so there is nothing to open.
-        Turn on Local server (search page) in the Recall menu,
+        In the Recall menu, choose Settings… > Advanced > Local Server,
         then run this again. Or run `recall ui --serve` to start a server
         in this terminal until you press Control-C.
         """

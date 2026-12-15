@@ -1,0 +1,87 @@
+import AppKit
+import RecallCore
+import RecallKit
+
+extension AppDelegate {
+    func setAppHide(
+        _ app: FrontApp,
+        duration: AppHideDuration?,
+        replacing approved: ActiveAppHide? = nil
+    ) {
+        guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else { return }
+        let alert = NSAlert()
+        do {
+            try ConfigFile.setAppHide(
+                app.bundleID,
+                duration: duration,
+                dataDirectory: dataDirectory,
+                replacing: approved
+            )
+            if settingsWindow?.model.section == .hiddenApps { settingsWindow?.model.refresh() }
+            alert.messageText = app.hideNotice(duration)
+            alert.informativeText = FrontApp.sharingScope
+        } catch let change as ConfigFile.ReducedProtection {
+            alert.alertStyle = .warning
+            alert.messageText = "Reduce protection for \(app.name)?"
+            alert.informativeText =
+                change.rule.until == nil
+                ? "This changes Always. AI apps could see earlier screen history for \(app.name). Screen data from timed filters stays hidden."
+                : "The current filter ends sooner. AI apps could see new screen data after it ends. Earlier protected screen data stays hidden."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: duration == nil ? "Remove Filter" : "Change Duration")
+            NSApp.activate()
+            if alert.runModal() == .alertSecondButtonReturn {
+                setAppHide(app, duration: duration, replacing: change.rule)
+            }
+            return
+        } catch {
+            logger.error("Could not save the screen sharing filter")
+            alert.alertStyle = .critical
+            alert.messageText = "Recall could not save config.json"
+            alert.informativeText = "\(error)"
+        }
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        alert.runModal()
+    }
+}
+
+extension AppHideDuration {
+    var menuTitle: String {
+        switch self {
+        case .fifteenMinutes: "For 15 Minutes"
+        case .oneHour: "For 1 Hour"
+        case .untilTomorrow: "Until Tomorrow"
+        case .always: "Always"
+        }
+    }
+}
+
+extension FrontApp {
+    static let sharingScope =
+        "Claude and other Recall MCP clients, recall context, recall search and the full-token API respect these screen filters. "
+        + "Restart existing MCP sessions and reopen Recall to apply changes. Recording, audio transcripts and local search stay available.\n\n"
+        + "Timed filters protect screen data recorded during the hidden interval forever, even after removal. Until Tomorrow ends at local midnight. Always hides past and future screen data while active. Changing or removing Always can reveal earlier history."
+
+    func hideNotice(_ duration: AppHideDuration?) -> String {
+        switch duration {
+        case .fifteenMinutes: "Hiding screen data for \(name) from AI for 15 minutes"
+        case .oneHour: "Hiding screen data for \(name) from AI for 1 hour"
+        case .untilTomorrow: "Hiding screen data for \(name) from AI until local midnight"
+        case .always: "Hiding screen data for \(name) from AI until removed"
+        case nil: "Removed the active filter for \(name)"
+        }
+    }
+
+    @MainActor var compactHideTitle: String {
+        let singleLine = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var short = String(singleLine.prefix(24))
+        let font = NSFont.menuFont(ofSize: 0)
+        while !short.isEmpty {
+            let title = "Hide \(short)\(short == singleLine ? "" : "…") from AI"
+            if (title as NSString).size(withAttributes: [.font: font]).width <= 158 { return title }
+            short.removeLast()
+        }
+        return "Hide App from AI"
+    }
+}
