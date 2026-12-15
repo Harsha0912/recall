@@ -12,6 +12,10 @@ public struct KeywordSearch: SearchProviding {
 
     public var supportedModes: [SearchMode] { [.keyword] }
 
+    public func reading(_ database: RecallDatabase) -> any SearchProviding {
+        KeywordSearch(database: database)
+    }
+
     public func search(_ request: SearchRequest) throws -> SearchReply {
         let wantsScreen = request.kind != .audio && request.speaker == nil
         let wantsAudio =

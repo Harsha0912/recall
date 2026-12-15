@@ -6,9 +6,11 @@ public final class MomentStore: @unchecked Sendable {
     public static let highlightEnd = "**"
 
     let database: Database
+    let hidden: ShareFilter
 
-    init(database: Database) {
+    init(database: Database, hidden: ShareFilter = ShareFilter()) {
         self.database = database
+        self.hidden = hidden
     }
 
     public convenience init(databaseURL: URL, keyStore: KeyStore) throws {
@@ -129,6 +131,7 @@ public final class MomentStore: @unchecked Sendable {
         until: Date?,
         words: [String]
     ) throws -> [SearchHit] {
+        let shown = try shownSQL("m.")
         let matches = """
             FROM moments_fts
             JOIN moments AS m ON m.rowid = moments_fts.rowid
@@ -137,6 +140,7 @@ public final class MomentStore: @unchecked Sendable {
               AND (?5 IS NULL OR m.timestamp >= ?5)
               AND (?6 IS NULL OR m.timestamp < ?6)
               AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
+              AND \(shown)
             """
         let sql: String
         if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil, words.isEmpty {

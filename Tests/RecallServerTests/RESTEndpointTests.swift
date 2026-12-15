@@ -277,11 +277,9 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(second?["hasMore"] as? Bool == false)
 }
 
-@Test func digestReadsTheFileAndOtherwiseBuildsARecap() async throws {
+@Test func digestIgnoresAPlaintextFileAndBuildsTheRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-
-    let missing = try await test.get("/v1/digest?date=2026-11-28")
     let digests = test.folder.appendingPathComponent("digests")
     try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
     try "# A quiet day".write(
@@ -289,13 +287,14 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
         atomically: true,
         encoding: .utf8
     )
-    let found = try await test.get("/v1/digest?date=2026-11-28")
 
-    #expect(missing.status == 200)
-    let empty = missing.json?["markdown"] as? String
-    #expect(empty?.hasSuffix("Nothing was recorded on this day.") == true)
-    #expect(found.status == 200)
-    #expect(found.json?["markdown"] as? String == "# A quiet day")
+    let (status, json) = try await test.get("/v1/digest?date=2026-11-28")
+
+    #expect(status == 200)
+    let markdown = try #require(json?["markdown"] as? String)
+    #expect(markdown.hasPrefix("# Recap for 2026-11-28"))
+    #expect(markdown.hasSuffix("Nothing was recorded on this day."))
+    #expect(!markdown.contains("A quiet day"))
 }
 
 @Test func theRecapListsTheDaysAppsAndWindows() async throws {
