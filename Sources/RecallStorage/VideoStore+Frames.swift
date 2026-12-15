@@ -66,7 +66,8 @@ extension VideoStore {
                 try statement.bind(frame.offsetMilliseconds + 3, at: 3)
                 try statement.bind(frame.capturedAt.addingTimeInterval(-0.003), at: 4)
                 try statement.bind(frame.capturedAt.addingTimeInterval(0.003), at: 5)
-            }
+            },
+            everyFrame: true
         )
         return rows == [frame]
     }
@@ -134,13 +135,15 @@ extension VideoStore {
 
     private func frames(
         where condition: String,
-        binding bind: (Statement) throws -> Void
+        binding bind: (Statement) throws -> Void,
+        everyFrame: Bool = false
     ) throws -> [FrameRecord] {
-        try database.locked {
+        let shown = try everyFrame ? "1" : shownSQL()
+        return try database.locked {
             let statement = try database.prepare(
                 """
                 SELECT id, captured_at, display_id, video_segment_id, offset_ms, moment_rowid
-                FROM frames WHERE \(condition)
+                FROM frames WHERE (\(shown)) AND \(condition)
                 """
             )
             try bind(statement)

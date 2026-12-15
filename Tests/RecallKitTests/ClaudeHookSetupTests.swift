@@ -118,3 +118,90 @@ private func commands(_ group: [String: Any]) -> [String] {
     #expect(sessionStart(written as? [String: Any] ?? [:]).map(commands) == [[setup.hookCommand]])
     #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path))
 }
+
+private func promptSubmit(_ settings: [String: Any]) -> [[String: Any]]? {
+    (settings["hooks"] as? [String: Any])?["UserPromptSubmit"] as? [[String: Any]]
+}
+
+@Test func promptHookRunsTheSignedRecallWithTheCustomFolder() {
+    let standard = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+    let other = ClaudeSetup(recall: recall, dataDirectory: URL(fileURLWithPath: "/Volumes/x/R"))
+
+    #expect(standard.promptHookCommand == "'\(recall.path)' hook prompt-submit")
+    #expect(
+        other.promptHookCommand == "'\(recall.path)' hook prompt-submit --data-dir '/Volumes/x/R'"
+    )
+}
+
+@Test func promptHookIsAddedOnlyWhenAskedForAndHasATimeout() throws {
+    let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+
+    let plain = try setup.addingHook(to: [:])
+    let asked = try setup.addingHook(to: [:], promptHook: true)
+    let entry = try #require(promptSubmit(asked)?.first?["hooks"] as? [[String: Any]]).first
+
+    #expect(promptSubmit(plain) == nil)
+    #expect(promptSubmit(asked)?.map(commands) == [[setup.promptHookCommand]])
+    #expect(promptSubmit(asked)?.first?["matcher"] == nil)
+    #expect(entry?["type"] as? String == "command")
+    #expect(entry?["timeout"] as? Int == 2)
+    #expect(sessionStart(asked).map(commands) == [[setup.hookCommand]])
+}
+
+@Test func connectingAgainWithoutThePromptHookRemovesOnlyRecallsEntry() throws {
+    let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+    let mine: [String: Any] = ["type": "command", "command": "my-prompt-logger"]
+    let quoted: [String: Any] = ["type": "command", "command": "'/old/recall' hook prompt-submit"]
+    let groups: [[String: Any]] = [
+        ["hooks": [["type": "command", "command": "/old/recall hook prompt-submit"]]],
+        ["hooks": [mine, quoted]],
+    ]
+    let settings: [String: Any] = ["hooks": ["UserPromptSubmit": groups]]
+
+    let added = try setup.addingHook(to: settings, promptHook: true)
+    let twice = try setup.addingHook(to: added, promptHook: true)
+    let removed = try setup.addingHook(to: added)
+    let alone = try setup.addingHook(
+        to: try setup.addingHook(to: [:], promptHook: true)
+    )
+
+    #expect(
+        promptSubmit(added)?.map(commands)
+            == [["my-prompt-logger"], [setup.promptHookCommand]]
+    )
+    #expect(promptSubmit(twice)?.map(commands) == promptSubmit(added)?.map(commands))
+    #expect(promptSubmit(removed)?.map(commands) == [["my-prompt-logger"]])
+    #expect(promptSubmit(alone) == nil)
+    #expect(sessionStart(alone).map(commands) == [[setup.hookCommand]])
+}
+
+@Test func promptHookRefusesHooksOfAnUnexpectedShape() {
+    let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+
+    #expect(throws: (any Error).self) {
+        try setup.addingHook(to: ["hooks": ["UserPromptSubmit": "none"]])
+    }
+}
+
+@Test func installingThePromptHookWritesItToTheSettingsFile() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-hook-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+    let file = ClaudeSetup.settingsFile(
+        home: root,
+        environment: ["CLAUDE_CONFIG_DIR": root.appendingPathComponent("config").path]
+    )
+
+    try setup.installHook(in: file, promptHook: true)
+    let on = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+    try setup.installHook(in: file)
+    let off = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+
+    #expect(file.path == root.appendingPathComponent("config/settings.json").path)
+    #expect(
+        promptSubmit(on as? [String: Any] ?? [:])?.map(commands) == [[setup.promptHookCommand]]
+    )
+    #expect(promptSubmit(off as? [String: Any] ?? [:]) == nil)
+    #expect(sessionStart(off as? [String: Any] ?? [:]).map(commands) == [[setup.hookCommand]])
+}

@@ -26,7 +26,7 @@ struct ContextCommand: ParsableCommand {
             print("No recordings yet.")
             return
         }
-        print(try queries.currentContext(minutes: minutes))
+        print(try OutgoingText.shown(queries.currentContext(minutes: minutes)))
     }
 
     private func minutes() throws -> Int {
