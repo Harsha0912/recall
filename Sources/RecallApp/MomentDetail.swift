@@ -253,10 +253,7 @@ struct MomentDetail: View {
                 if case .screen(let selected) = item.source { return $0.id != selected.id }
                 return true
             }
-            let transcripts = snapshot.transcripts.filter {
-                if case .audio(let selected) = item.source { return $0 != selected }
-                return true
-            }
+            let transcripts = snapshot.nearbyTranscripts(for: item)
             if !moments.isEmpty || !transcripts.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
