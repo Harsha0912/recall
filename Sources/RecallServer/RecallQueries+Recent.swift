@@ -44,7 +44,9 @@ extension RecallQueries {
             let title = DayRecap.title(visit.windowTitle, app: visit.app)
             let host = visit.url.flatMap { URLComponents(string: $0)?.host }
             if let key = TemporaryWindow(visit: visit, title: title, host: host) {
-                if let seen = lastShown[key], seen.timeIntervalSince(visit.lastSeen) <= 180 {
+                if let seen = lastShown[key], visit.lastSeen <= seen,
+                    seen.timeIntervalSince(visit.firstSeen) <= 180
+                {
                     return nil
                 }
                 lastShown[key] = visit.lastSeen
