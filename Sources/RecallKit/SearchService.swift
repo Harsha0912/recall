@@ -31,13 +31,12 @@ public struct SearchService: Sendable {
             note = "Keyword search only. \(unavailableReason)"
         }
         var lists = ResultLists()
-        var closest: Float?
         if mode != .meaning {
             try addKeywordResults(for: request, to: &lists)
         }
         if mode != .keyword, let engine {
             do {
-                closest = try await addMeaningResults(for: request, engine: engine, to: &lists)
+                try await addMeaningResults(for: request, engine: engine, to: &lists)
                 let counts = try database.embeddings.counts(model: engine.modelID)
                 if counts.indexedMoments == 0, counts.indexedTranscripts == 0 {
                     note = "Nothing is indexed for meaning search yet. Run `recall index run`."
@@ -48,7 +47,7 @@ public struct SearchService: Sendable {
             }
         }
         let items = lists.fused(limit: request.limit)
-        if note == nil, let engine, Self.onlyWeakMatches(items, closest, model: engine.modelID) {
+        if note == nil, lists.onlyWeakMatches(items) {
             note = Self.weakMatchNote
         }
         return SearchResponse(items: items, mode: mode, note: note)
@@ -96,11 +95,11 @@ public struct SearchService: Sendable {
         for request: SearchRequest,
         engine: any EmbeddingEngine,
         to lists: inout ResultLists
-    ) async throws -> Float? {
+    ) async throws {
         guard !request.query.trimmingCharacters(in: .whitespaces).isEmpty,
             let query = try await engine.embed([request.query], as: .query).first
-        else { return nil }
-        var closest: Float?
+        else { return }
+        let floor = MeaningSearch.weakMatchFloor(model: engine.modelID)
         let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
         let candidates = request.limit * Self.candidateFactor
         let filter = request.vectorFilter
@@ -115,7 +114,7 @@ public struct SearchService: Sendable {
                 guard let moment = moments[match.ownerID], request.keeps(moment) else {
                     return nil
                 }
-                closest = max(closest ?? match.similarity, match.similarity)
+                if let floor, match.similarity < floor { lists.markWeak(.screen(moment)) }
                 let chunks = EmbeddingText.chunks(
                     of: moment,
                     maxCharacters: engine.maxCharacters,
@@ -134,21 +133,12 @@ public struct SearchService: Sendable {
             let records = try database.transcripts.segments(ids: matches.map(\.ownerID))
             let results = matches.compactMap { match -> (SearchItem.Source, String)? in
                 guard let record = records[match.ownerID] else { return nil }
-                closest = max(closest ?? match.similarity, match.similarity)
+                if let floor, match.similarity < floor { lists.markWeak(.audio(record)) }
                 let chunks = EmbeddingText.chunks(of: record, maxCharacters: engine.maxCharacters)
                 return (.audio(record), Self.snippet(chunks, match.chunk))
             }
             lists.add(results, foundBy: .meaning)
         }
-        return closest
-    }
-
-    static func onlyWeakMatches(_ items: [SearchItem], _ closest: Float?, model: String) -> Bool {
-        guard let closest, let floor = MeaningSearch.weakMatchFloor(model: model) else {
-            return false
-        }
-        let keyword = items.contains { $0.foundBy.contains(.keyword) }
-        return closest < floor && !items.isEmpty && !keyword
     }
 
     static func snippet(_ chunks: [String], _ index: Int) -> String {

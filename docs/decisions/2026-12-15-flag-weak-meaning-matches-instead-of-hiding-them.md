@@ -2,7 +2,7 @@
 
 Meaning search always returns the nearest rows, however far they are. Plane RECAL-82 found that the MCP `search` tool answered `zxqvbn flurbleglorp` with an unrelated page in default (hybrid) and meaning mode, and nothing said the match was weak. Keyword mode correctly found nothing.
 
-Now, when every result came from meaning search alone and the closest one is below the model's floor, the search adds this note:
+The search checks the page after combining, deduplicating and limiting results. A close match outside that page cannot suppress a warning. When every returned result came from meaning search alone and falls below the model's floor, the search adds this note:
 
 ```text
 No close match. These are only the nearest by meaning and may be unrelated.

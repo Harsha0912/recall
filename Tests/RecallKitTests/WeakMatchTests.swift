@@ -5,9 +5,10 @@ import Testing
 
 @testable import RecallKit
 
-private func weakMatchService() async throws -> SearchService {
+private func weakMatchService(transcript: String? = nil) async throws -> SearchService {
     let fixture = try MeaningFixture()
     try fixture.addMoment("the dentist moved my appointment")
+    if let transcript { try fixture.addTranscript(transcript) }
     let engine = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
     try await EmbeddingIndexer(database: fixture.database, engine: engine, battery: .never)
         .indexAll(now: { MeaningFixture.start.addingTimeInterval(86_400) })
@@ -55,4 +56,16 @@ func aNonsenseQuerySaysItsMeaningHitsAreWeak(mode: SearchMode) async throws {
     #expect(MeaningSearch.weakMatchFloor(model: EmbeddingModel.potionBase8M.id) == 0.25)
     #expect(MeaningSearch.weakMatchFloor(model: EmbeddingModel.bgeSmallEnglish.id) == 0.6)
     #expect(MeaningSearch.weakMatchFloor(model: "hashing-test") == nil)
+}
+
+@Test func anAudioMatchBeyondThePageCannotHideAWeakScreenResult() async throws {
+    let query = "zxqvbn flurbleglorp"
+    let service = try await weakMatchService(transcript: query)
+    let one = try await service.search(SearchRequest(query: query, mode: .meaning, limit: 1))
+    let both = try await service.search(SearchRequest(query: query, mode: .meaning, limit: 2))
+
+    #expect(one.items.map(\.text) == ["the dentist moved my appointment"])
+    #expect(one.note == SearchService.weakMatchNote)
+    #expect(both.items.map(\.text) == ["the dentist moved my appointment", query])
+    #expect(both.note == nil)
 }
