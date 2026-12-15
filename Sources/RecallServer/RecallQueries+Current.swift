@@ -255,9 +255,9 @@ extension RecallQueries {
             }
             let header =
                 (top + [
-                    "Last \(minutes) minutes of windows and pages opened, the newest first "
-                        + "and then the longest on screen, then searches made, newest first, "
-                        + "times in \(timeZone.identifier), no screen text:"
+                    "Last \(minutes) minutes of windows and pages opened (newest, then longest "
+                        + "on screen) and searches made (newest first), times in "
+                        + "\(timeZone.identifier), no screen text:"
                 ]).joined(separator: "\n")
             return note(header, shown, leftOut: all.count - shown.count)
         }

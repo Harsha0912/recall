@@ -14,9 +14,8 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
 }
 
 private func header(_ minutes: Int) -> String {
-    "Last \(minutes) minutes of windows and pages opened, the newest first and then the longest "
-        + "on screen, then searches made, newest first, times in \(utc.identifier), "
-        + "no screen text:"
+    "Last \(minutes) minutes of windows and pages opened (newest, then longest on screen) "
+        + "and searches made (newest first), times in \(utc.identifier), no screen text:"
 }
 
 private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeInterval] {
