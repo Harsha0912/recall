@@ -157,9 +157,9 @@ public struct MCPServer: Sendable {
         user is doing now; it usually answers "what was I working on" or "what was I \
         researching" on its own. A Recall session-start note in your context is its result \
         at the time the note names: use it instead of the call only for the user's first \
-        message, and call get_current_context for later questions. To see only what \
-        the user had open about the project you are working in, pass your working directory \
-        as cwd to get_current_context, get_recent_activity or search. \
+        message, and call get_current_context for later questions. Pass your working directory as \
+        cwd to get_current_context to add project details to the general note. \
+        To filter by project, pass cwd to get_recent_activity or search. \
         Then start with a narrow search or a short time range and widen only if needed. \
         For possible follow-ups, you can use get_open_threads. Check the evidence and \
         decide whether anything still needs attention. \
