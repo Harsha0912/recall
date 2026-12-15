@@ -302,7 +302,7 @@ private func turnOnOnceThePortIsFree(_ server: LocalServer) async throws {
     try await server.setEnabled(true)
 }
 
-@Test func stoppingTheServerDeletesTheDecryptedSegmentBeforeItReturns() async throws {
+@Test func discardingBuffersOrStoppingTheServerDeletesTheIdleDecryptedSegment() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-local-server-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -351,6 +351,11 @@ private func turnOnOnceThePortIsFree(_ server: LocalServer) async throws {
     #expect(try await fetchFrame() == 200)
     #expect(plaintextFiles().count == 1)
     await server.clearFrameCache()
+    #expect(plaintextFiles().isEmpty)
+
+    #expect(try await fetchFrame() == 200)
+    #expect(plaintextFiles().count == 1)
+    await LiveSources(sources: [server]).discardBuffered()
     #expect(plaintextFiles().isEmpty)
 
     #expect(try await fetchFrame() == 200)
