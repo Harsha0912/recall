@@ -649,3 +649,62 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         !FileManager.default.fileExists(atPath: root.appendingPathComponent("mcp-codex.json").path)
     )
 }
+
+@Test func codexRetargetedManualProfileCannotReuseAnEarlierHandshake() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    let owner = f.root.appendingPathComponent("mcp-codex.json")
+    let receipt = f.root.appendingPathComponent("mcp-codex-initialized.json")
+    #expect(try await f.setup.connect(.codex) == .registered)
+    let id = try JSONDecoder().decode(UUID.self, from: Data(contentsOf: owner))
+    try AIApp.recordInitialization(
+        registration: id,
+        client: "codex-mcp-client",
+        in: f.root,
+        at: f.date
+    )
+    #expect(await f.setup.status(.codex) == .connected)
+    let oldReceipt = try Data(contentsOf: receipt)
+    #expect(try await f.setup.disconnect(.codex) == .available)
+
+    let root = f.root
+    let moved = AIAppSetup(
+        recall: root.appendingPathComponent("moved/recall"),
+        dataDirectory: root,
+        claudeConfig: f.desktop,
+        codexConfig: f.codex,
+        implicitDirectory: { root },
+        installed: { [fake = f.fake] _ in fake },
+        now: { [date = f.date] in date }
+    )
+    func manual(_ command: String) -> Data {
+        Data(
+            """
+            model = "local"
+            [mcp_servers.recall]
+            command = "\(command)"
+            args = ["mcp"]
+            [mcp_servers.recall.tools.search]
+            approval_mode = "prompt"
+            [mcp_servers.recall.tools.get_timeline]
+            approval_mode = "prompt"
+            [mcp_servers.other]
+            command = "other"
+            """.utf8
+        )
+    }
+    let original = manual("/Applications/Test Recall/recall")
+    try original.write(to: f.codex)
+    #expect(await f.setup.status(.codex) == .unmanaged)
+    #expect(try await moved.connect(.codex) == .conflict)
+    #expect(try Data(contentsOf: f.codex) == original)
+
+    let retargeted = manual(root.appendingPathComponent("moved/recall").path)
+    try retargeted.write(to: f.codex)
+    #expect(await moved.status(.codex) == .unmanaged)
+    #expect(try await moved.connect(.codex) == .unmanaged)
+    #expect(try await moved.disconnect(.codex) == .unmanaged)
+    #expect(try Data(contentsOf: f.codex) == retargeted)
+    #expect(try Data(contentsOf: receipt) == oldReceipt)
+    #expect(!FileManager.default.fileExists(atPath: owner.path))
+}
