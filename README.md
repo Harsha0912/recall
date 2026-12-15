@@ -287,7 +287,7 @@ recall transcribe meeting.m4a --multilingual      # Parakeet v3
 recall transcribe --pending                       # transcribe recorded audio that has no text yet
 ```
 
-On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names start over when the app restarts.
+On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names start over when the app restarts. When a speaker says "I am Anjali", "my name is Anjali" or "this is Anjali", `recall transcript` and `recall transcribe` print that speaker as "Anjali" for the rest of that conversation. The stored label does not change, so `--speaker` still filters by it.
 
 On the heavy tier, Recall labels each stretch of speech again with a slower, more accurate pass when the stretch ends (a pause, 10 minutes, or recording stops), so a name can change up to 10 minutes after it was said. The light tier skips that pass and keeps the live names, because the pass peaked near 1.1 GB of memory on the M5 Max.
 

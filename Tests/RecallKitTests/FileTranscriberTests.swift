@@ -125,3 +125,31 @@ private func scratchDatabase() throws -> RecallDatabase {
         #expect(!output.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x07 })
     }
 }
+
+@Test func transcriptsShowASpeakerByTheNameTheyIntroducedThemselvesWith() throws {
+    let start = Date(timeIntervalSince1970: 0)
+    let records = [
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start,
+            endedAt: start.addingTimeInterval(1),
+            speaker: "Me",
+            text: "Hi, I'm Harsha."
+        ),
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start.addingTimeInterval(1),
+            endedAt: start.addingTimeInterval(2),
+            speaker: "Me",
+            text: "Let's start."
+        ),
+    ]
+
+    let text = TranscriptFormatter.fileText(records, fileStart: start)
+
+    #expect(text.contains("Harsha: Let's start."))
+    #expect(!text.contains("Me:"))
+    let listed = TranscriptFormatter.text(records, timeZone: .gmt)
+    #expect(listed.contains("Harsha (mic)  Let's start."))
+    #expect(try TranscriptFormatter.json(records).contains("\"speaker\" : \"Harsha\""))
+}
