@@ -99,7 +99,7 @@ func badMediaSettingsAreClearErrors(json: String, expectedText: String) {
             {"transcriptionTier": "heavy",
              "audio": {"retentionDays": 20, "multilingual": true},
              "visualRecord": {"enabled": true, "retentionDays": 5},
-             "hotKeys": {"pause": "ctrl+opt+cmd+P", "callMode": ""},
+             "hotKeys": {"pause": "ctrl+opt+cmd+J", "callMode": ""},
              "server": {"enabled": true, "port": 4040}}
             """
     )
@@ -107,7 +107,7 @@ func badMediaSettingsAreClearErrors(json: String, expectedText: String) {
     #expect(config.transcriptionTier == .heavy)
     #expect(config.audio.multilingual == true)
     #expect(config.visualRecord.retentionDays == 5)
-    #expect(config.hotKeys.pause == "ctrl+opt+cmd+P")
+    #expect(config.hotKeys.pause == "ctrl+opt+cmd+J")
     #expect(config.server.resolvedPort == 4040)
     #expect(throws: UserSettingsError.self) {
         try UserSettings.decode(from: Data(#"{"audio": {"multiLingual": true}}"#.utf8))
