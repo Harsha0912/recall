@@ -36,11 +36,6 @@ extension RecallQueries {
 
     func currentContext(_ parameters: QueryParameters, minutes: Int) throws -> String {
         try parameters.requireOnly(["cwd"])
-        let note = try currentContext(
-            minutes: minutes,
-            until: parameters.now,
-            projectNames: try parameters.projectNames("cwd")
-        )
         let status = try? AppStatusFile.read(in: dataDirectory)
         let warning = status.flatMap { status in
             let isStale = status.isStale(now: parameters.now)
@@ -51,10 +46,13 @@ extension RecallQueries {
                 timeZone: .current
             )
         }
-        guard let warning else { return MCPTools.outgoing(note) }
-        var lines = note.components(separatedBy: "\n")
-        lines.insert(warning, at: 1)
-        return MCPTools.outgoing(lines.joined(separator: "\n"))
+        let note = try currentContext(
+            minutes: minutes,
+            until: parameters.now,
+            projectNames: try parameters.projectNames("cwd"),
+            warning: warning
+        )
+        return MCPTools.outgoing(note)
     }
 
     public static func clockTime(_ date: Date, timeZone: TimeZone) -> String {
@@ -97,6 +95,15 @@ extension RecallQueries {
         minutes: Int,
         until: Date = Date(),
         projectNames: [String] = []
+    ) throws -> String {
+        try currentContext(minutes: minutes, until: until, projectNames: projectNames, warning: nil)
+    }
+
+    private func currentContext(
+        minutes: Int,
+        until: Date,
+        projectNames: [String],
+        warning: String?
     ) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
         let sessionStart = until.addingTimeInterval(TimeInterval(-3_600 * Self.sessionHours))
@@ -175,6 +182,7 @@ extension RecallQueries {
             ),
             lastCall: lastCall,
             project: try projectNote(projectNames, until: until),
+            warning: warning,
             now: until,
             timeZone: .current
         )
@@ -384,6 +392,7 @@ extension RecallQueries {
         lastError: String? = nil,
         lastCall: String? = nil,
         project: ProjectNote? = nil,
+        warning: String? = nil,
         now: Date? = nil,
         timeZone: TimeZone
     ) -> String {
@@ -436,7 +445,7 @@ extension RecallQueries {
         var project = project
         var projectWindows = project?.windows.count ?? 0
         func full(evidence: Int, shown: [String]) -> String {
-            var top = [opening, nowLine].compactMap { $0 } + pinNote(pins)
+            var top = [opening, warning, nowLine].compactMap { $0 } + pinNote(pins)
             top += [error].compactMap { $0 }
             top += sessionNote + projectLines(project, windows: projectWindows)
             top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
