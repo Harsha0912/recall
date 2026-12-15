@@ -28,9 +28,17 @@ extension StreamWorker {
     func relabel(_ finished: SpeechStretch) async {
         guard let relabeler else { return }
         do {
+            let records = try relabeler.records(for: finished)
             let turns = try await relabeler.turns(for: finished)
-            counts.relabeled += try relabeler.apply(turns, to: finished, labels: &labels)
+            counts.relabeled += try relabeler.apply(
+                records,
+                turns: turns,
+                to: finished,
+                labels: &labels
+            )
             counts.relabeledStretches += 1
+        } catch is TranscriptSaver.SourceChanged {
+            return
         } catch {
             let reason = error.localizedDescription
             logger.error(

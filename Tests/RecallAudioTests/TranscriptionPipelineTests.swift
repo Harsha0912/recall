@@ -82,6 +82,74 @@ func aPaddedWordDoesNotExtendTheTranscriptIntoAGap(overrun: Double) async throws
     #expect(try database.transcripts.pendingAudioSegments().isEmpty)
 }
 
+@Test(arguments: [1.0, 1.04], [false, true])
+func aLateWordStaysWithItsRecording(onset: Double, catchUp: Bool) async throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let engine = ScriptedEngine { _ in
+        [TranscriptSegment(start: onset, end: 1.08, text: "atlas")]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio()
+    )
+    if catchUp {
+        await pipeline.catchUp()
+    } else {
+        try await pipeline.handle(chunk(segment: segment))
+    }
+    await pipeline.waitUntilIdle()
+    let saved = try database.transcripts.segments(from: start, to: start + 1)
+    let row = try #require(saved.first)
+    #expect(saved.count == 1)
+    #expect(row.text == "atlas")
+    #expect(row.audioSegmentID == segment.id)
+    #expect(row.startedAt >= start && row.startedAt < segment.endedAt)
+    #expect(row.endedAt == segment.endedAt)
+    #expect(try database.transcripts.segments(from: start + 1, to: start + 2).isEmpty)
+    #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+    #expect(await pipeline.counts().emptyWithSound == 0)
+    let removed = try database.deleteRecords(from: start + 1.02, to: start + 1.06)
+    #expect(removed.transcriptSegments == 0)
+}
+
+@Test(arguments: [
+    ("atlas", "my password", "is canaryvalue", "my password", "is [REDACTED:password]"),
+    ("atlas", "my password is", "canaryvalue", "my password is", "[REDACTED:password]"),
+    ("my password is", "canaryvalue", "orchard", "[REDACTED:password]", "orchard"),
+    ("atlas", "launch", "orchard", "launch", "orchard"),
+])
+func lateWordsPreserveMaskingAndText(example: (String, String, String, String, String)) async throws
+{
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let engine = ScriptedEngine { samples in
+        samples[0] < 0.15
+            ? [
+                TranscriptSegment(start: 0, end: 0.75, text: example.0),
+                TranscriptSegment(start: 1.0, end: 1.08, text: example.1),
+            ]
+            : [TranscriptSegment(start: 0, end: 0.8, text: example.2)]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio(level: 0.1)
+    )
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+    try await pipeline.handle(chunk(at: 2))
+    await pipeline.waitUntilIdle()
+    let rows = try database.transcripts.segments(from: start, to: start + 3)
+    #expect(rows.map(\.text) == [example.0, example.3, example.4])
+    #expect(rows.prefix(2).allSatisfy { $0.audioSegmentID == segment.id })
+    #expect(try database.transcripts.segments(from: start + 1, to: start + 2).isEmpty)
+    #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+}
+
 @Test func catchUpKeepsTheOriginalMaskingWindowWhenAWordOverruns() async throws {
     let database = try makeTestDatabase()
     let first = try insertAudioSegment(database, startedAt: start, seconds: 0.96)
@@ -280,4 +348,39 @@ func aPaddedWordDoesNotExtendTheTranscriptIntoAGap(overrun: Double) async throws
         after: cue
     )
     #expect(next == "[REDACTED:password]")
+}
+
+@Test(arguments: [false, true])
+func twoLateWordsSurviveStorageAndKeepMasking(catchUp: Bool) async throws {
+    let database = try makeTestDatabase()
+    let segment = try insertAudioSegment(database, startedAt: start)
+    let engine = ScriptedEngine { _ in
+        [
+            TranscriptSegment(start: 1.0, end: 1.04, text: "my password is"),
+            TranscriptSegment(start: 1.04, end: 1.08, text: "canaryvalue"),
+        ]
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        database: database,
+        storedAudio: FakeStoredAudio(level: 0.1)
+    )
+    if catchUp {
+        await pipeline.catchUp()
+    } else {
+        try await pipeline.handle(chunk(segment: segment))
+    }
+    await pipeline.waitUntilIdle()
+    let rows = try database.transcripts.segments(from: start, to: start + 1)
+    #expect(rows.count == 2)
+    #expect(rows.map(\.text).sorted() == ["my password is", "[REDACTED:password]"].sorted())
+    #expect(rows.allSatisfy { $0.audioSegmentID == segment.id && $0.endedAt == segment.endedAt })
+    #expect(Set(rows.map(\.startedAt)).count == 1)
+    #expect(try database.transcripts.segments(from: start + 1, to: start + 2).isEmpty)
+    let gap = try database.deleteRecords(from: start + 1.02, to: start + 1.06)
+    #expect(gap.transcriptSegments == 0)
+    let removed = try database.deleteRecords(from: start, to: start + 1)
+    #expect(removed.transcriptSegments == 2)
+    #expect(try database.transcripts.segments(from: start, to: start + 2).isEmpty)
 }
