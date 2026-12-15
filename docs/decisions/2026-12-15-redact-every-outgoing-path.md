@@ -7,12 +7,12 @@ Text is redacted when it is captured, and MCP tool answers get a second pass thr
 - `RecallQueries.currentContext(_:)` now returns its note through `MCPTools.outgoing`. The hook (`Sources/RecallCLI/HookCommand.swift`), Copy Context (`Sources/RecallApp/AppDelegate+Context.swift`) and the `get_current_context` tool all call it, so they all get the pass from one place.
 - The `get_current_context` tool now wraps the note with `MCPTools.content` instead of `textResult`, so the note is redacted once, not twice. The `recall://context/current` resource reads that tool, so it is covered too.
 - The `standup` and `week` prompts use `outgoing()` instead of `visible()`. `outgoing()` calls `visible()` first, so nothing they did before is lost.
+- `recall context` on the command line prints a note meant to be pasted into a chat, so it passes its note through `OutgoingText.shown`, the public form of `outgoing()`.
 - The edit in `Sources/RecallServer/RecallQueries+Current.swift` is one line in the public entry point, away from the builder, so it does not clash with other open work on that file.
 
 ## What it costs
 
 - The byte cap of the note is checked before redaction. A mask can be longer than the secret it hides, so a note with secrets can end a few bytes over `currentByteLimit`. The MCP tool already redacted after the cap, so this is not new.
-- `recall context` on the command line calls `currentContext(minutes:until:)` and still prints without the second pass. It prints to the user's own terminal.
 
 ## Tests
 
