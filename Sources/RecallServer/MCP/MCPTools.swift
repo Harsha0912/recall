@@ -33,7 +33,9 @@ struct MCPTools: Sendable {
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
         guard let queries else { return Self.errorResult(Self.nothingRecorded(in: dataFolder)) }
         var arguments = arguments
-        let format = name == "search" ? arguments.removeValue(forKey: "format") : nil
+        let format =
+            name == "search" || name == "get_recent_activity"
+            ? arguments.removeValue(forKey: "format") : nil
         let group = name == "search" ? arguments.removeValue(forKey: "group") : nil
         do {
             let phrase = name == "search" ? arguments.removeValue(forKey: "phrase") : nil
@@ -67,7 +69,11 @@ struct MCPTools: Sendable {
             case "get_transcript": return try Self.result(queries.transcript(parameters))
             case "get_web_searches": return try Self.result(queries.webSearches(parameters))
             case "get_recent_activity":
-                return try Self.textResult(queries.recentActivityNote(parameters))
+                guard format == nil || format == .string("compact") else {
+                    throw APIError.badRequest("format must be compact or omitted.")
+                }
+                let masked = Self.outgoing(try queries.recentActivityNote(parameters))
+                return Self.content(format == nil ? masked : MCPCompactActivity.text(masked))
             case "get_current_context":
                 return try Self.content(queries.currentContext(parameters))
             case "get_recent_errors":
@@ -253,6 +259,7 @@ struct MCPTools: Sendable {
                 "since": text("Default 2h before until."),
                 "until": text("30m (default now)."),
                 "limit": count("20 windows default, max 100."),
+                "format": choice("Reuse repeated labels in this reply.", ["compact"]),
                 "cwd": text(
                     "Working directory filters window title or URL by Git repo folder or remote name."
                 ),

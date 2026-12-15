@@ -356,6 +356,45 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(!text.contains("\u{202E}"))
 }
 
+@Test func recentActivityCompactsMaskedLabelsOnlyWhenRequested() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for index in 1...8 {
+        let token = "ghp_" + String(repeating: String(index), count: 36)
+        try test.database.moments.insert(
+            Moment(
+                timestamp: test.now.addingTimeInterval(-Double(index) * 60),
+                appName: "Browser",
+                bundleID: "example.browser",
+                windowTitle: "Revi\u{202E}ew pending approval \(token)",
+                url: "https://example.test/private/\(index)",
+                text: "Body omitted",
+                source: .accessibility
+            )
+        )
+    }
+    let server = MCPServer(queries: test.queries)
+    let request =
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+        + #""params":{"name":"get_recent_activity","arguments":"#
+    let standard = try await call(server, request + #"{"since":"3d","limit":8}}}"#)
+    let compact = try await call(
+        server,
+        request + #"{"since":"3d","limit":8,"format":"compact"}}}"#
+    )
+    let invalid = try await call(server, request + #"{"format":"other"}}}"#)
+    let label = "Browser: Review pending approval [REDACTED:api-key] (example.test)"
+    #expect(toolText(standard).split(separator: "\n").filter { $0.hasSuffix(label) }.count == 8)
+    let text = toolText(compact)
+    #expect(text.contains("#1=\(label)"))
+    #expect(text.split(separator: "\n").filter { $0.hasSuffix(" #1") }.count == 7)
+    #expect(!text.contains("\u{202E}"))
+    #expect(!text.contains("ghp_"))
+    #expect(!text.contains("/private/"))
+    #expect(!text.contains("Body omitted"))
+    #expect(toolText(invalid) == "format must be compact or omitted.")
+}
+
 @Test func toolAnswersMaskSecretsSavedBeforeTheRulesCaughtThem() async throws {
     let token = "ghp_" + String(repeating: "a1B2", count: 9)
     let test = try await TestServer.start()
