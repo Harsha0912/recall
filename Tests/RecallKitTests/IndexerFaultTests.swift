@@ -96,6 +96,7 @@ private final class SleepLog: @unchecked Sendable {
     let engine = PoisonableEngine()
     engine.broken = true
     let log = SleepLog()
+    let rests = IndexerRests()
     let wait = Duration.seconds(7)
     let database = fixture.database
     let indexer = EmbeddingIndexer(
@@ -105,6 +106,7 @@ private final class SleepLog: @unchecked Sendable {
         idleSleep: wait,
         sleep: { duration in
             let count = log.record(duration)
+            rests.record()
             if count == 1 {
                 let counts = try? database.embeddings.counts(model: engine.modelID)
                 #expect(counts?.failedTotal == 0)
@@ -130,7 +132,7 @@ private final class SleepLog: @unchecked Sendable {
     )
 
     try await indexer.start()
-    try await waitFor { log.all.count >= 4 }
+    await rests.until { log.all.count >= 4 }
     await indexer.stop()
 
     let counts = try fixture.database.embeddings.counts(model: engine.modelID)
