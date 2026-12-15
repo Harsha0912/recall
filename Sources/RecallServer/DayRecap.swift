@@ -140,6 +140,11 @@ enum DayRecap {
         return minutes < 1 ? "under a minute" : "about \(minutes) min"
     }
 
+    static func shortOnScreen(_ seconds: TimeInterval) -> String {
+        let minutes = Int((seconds / 60).rounded())
+        return minutes < 1 ? "<1 min" : "\(minutes) min"
+    }
+
     static func oneLine(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
         for scalar in text.unicodeScalars where !scalar.properties.isBidiControl {
