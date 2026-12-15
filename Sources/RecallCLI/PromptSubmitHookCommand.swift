@@ -109,8 +109,8 @@ struct PromptSubmitHookCommand: ParsableCommand {
         let clock = formatter("HH:mm", timeZone: timeZone)
         var time = clock.string(from: hit.startedAt)
         if !calendar.isDate(hit.startedAt, inSameDayAs: now) {
-            time = formatter("yyyy-MM-dd", timeZone: timeZone).string(from: hit.startedAt)
-                + " " + time
+            let day = formatter("yyyy-MM-dd", timeZone: timeZone)
+            time = day.string(from: hit.startedAt) + " " + time
         }
         if let end = hit.endedAt {
             let until = clock.string(from: end)
@@ -131,7 +131,8 @@ struct PromptSubmitHookCommand: ParsableCommand {
     }
 
     static func clipped(_ text: String, to length: Int) -> String {
-        let unmarked = text
+        let unmarked =
+            text
             .replacingOccurrences(of: MomentStore.highlightStart, with: "")
             .replacingOccurrences(of: MomentStore.highlightEnd, with: "")
         let plain = OutgoingText.shown(unmarked)
