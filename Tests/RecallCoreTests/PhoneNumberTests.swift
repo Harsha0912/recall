@@ -10,6 +10,7 @@ private let redactor = Redactor(rules: [.phoneNumber])
     "555-010-0167",
     "+15550100189",
     "+44 555 0100 199",
+    "+1\u{00A0}(555)\u{00A0}010-0123",
 ])
 func masksPhoneNumbers(number: String) {
     #expect(redactor.redact("Messages – \(number)") == "Messages – [REDACTED:phone]")
