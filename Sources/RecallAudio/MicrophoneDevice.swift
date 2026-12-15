@@ -15,31 +15,39 @@ struct MicrophoneDevice: Equatable, Sendable {
         return inputs.first { $0.transport == kAudioDeviceTransportTypeBuiltIn }?.id
     }
 
-    static func watchedBuiltIn(
-        defaultInput: () -> AudioDeviceID? = {
-            number(kAudioHardwarePropertyDefaultInputDevice, of: system)
-        },
-        availableInputs: () -> [MicrophoneDevice] = inputs,
-        watch: () -> Bool,
-        unwatch: () -> Void
-    ) -> AudioDeviceID? {
-        guard let original = defaultInput(),
-            let device = builtInInsteadOfBluetooth(
-                defaultInput: original,
-                inputs: availableInputs()
-            ),
-            watch()
-        else { return nil }
-        let current = defaultInput()
-        if current == original { return device }
-        if let replacement = builtInInsteadOfBluetooth(
-            defaultInput: current,
-            inputs: availableInputs()
+    struct Startup {
+        let observed: AudioDeviceID?
+        let builtIn: AudioDeviceID?
+
+        func handOffToEngine(
+            pinned: Bool,
+            unwatch: () -> Void,
+            current: () -> AudioDeviceID? = MicrophoneDevice.defaultInput,
+            changed: () -> Void
         ) {
-            return replacement
+            if !pinned { unwatch() }
+            if current() != observed { changed() }
         }
-        unwatch()
-        return nil
+    }
+
+    private static func defaultInput() -> AudioDeviceID? {
+        number(kAudioHardwarePropertyDefaultInputDevice, of: system)
+    }
+
+    static func startup(
+        defaultInput: () -> AudioDeviceID? = MicrophoneDevice.defaultInput,
+        availableInputs: () -> [MicrophoneDevice] = inputs,
+        watch: () -> Bool
+    ) -> Startup? {
+        guard watch() else { return nil }
+        let original = defaultInput()
+        var devices = availableInputs()
+        let current = defaultInput()
+        if current != original { devices = availableInputs() }
+        return Startup(
+            observed: current,
+            builtIn: builtInInsteadOfBluetooth(defaultInput: current, inputs: devices)
+        )
     }
 
     static let system = AudioObjectID(kAudioObjectSystemObject)

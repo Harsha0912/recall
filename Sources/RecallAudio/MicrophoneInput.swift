@@ -30,17 +30,25 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         try lock.withLock {
             stopLocked()
             starts += 1
-            let device = MicrophoneDevice.watchedBuiltIn(
-                watch: { watchDefaultInput(onStop: onStop) },
-                unwatch: removeDefaultInputListener
-            )
+            let start = starts
+            let changed: @Sendable () -> Void = { [weak self] in
+                DispatchQueue.global().async { [weak self] in
+                    guard let self else { return }
+                    let stopped = self.lock.withLock {
+                        guard self.starts == start, self.engine != nil else { return false }
+                        self.stopLocked()
+                        return true
+                    }
+                    if stopped { onStop("the audio device changed") }
+                }
+            }
+            let startup = MicrophoneDevice.startup(watch: { watchDefaultInput(changed) })
             defer {
                 if self.engine == nil { removeDefaultInputListener() }
             }
             let engine = AVAudioEngine()
             let input = engine.inputNode
-            let usesBuiltIn = device.map { Self.select($0, on: input) } ?? false
-            if !usesBuiltIn { removeDefaultInputListener() }
+            let usesBuiltIn = startup?.builtIn.map { Self.select($0, on: input) } ?? false
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 throw AudioInputError.noDevice("microphone")
@@ -95,10 +103,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 forName: .AVAudioEngineConfigurationChange,
                 object: engine,
                 queue: nil
-            ) { [weak self] _ in
-                self?.lock.withLock { self?.stopLocked() }
-                onStop("the audio device changed")
-            }
+            ) { _ in changed() }
             engine.prepare()
             do {
                 try engine.start()
@@ -109,6 +114,11 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 throw error
             }
             self.engine = engine
+            startup?.handOffToEngine(
+                pinned: usesBuiltIn,
+                unwatch: removeDefaultInputListener,
+                changed: changed
+            )
         }
     }
 
@@ -139,19 +149,8 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         return true
     }
 
-    private func watchDefaultInput(onStop: @escaping @Sendable (String) -> Void) -> Bool {
-        let start = starts
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            guard let self else { return }
-            let stopped = self.lock.withLock {
-                guard self.starts == start, self.defaultInputListener != nil else { return false }
-                self.stopLocked()
-                return true
-            }
-            if stopped {
-                onStop("the audio device changed")
-            }
-        }
+    private func watchDefaultInput(_ changed: @escaping @Sendable () -> Void) -> Bool {
+        let block: AudioObjectPropertyListenerBlock = { _, _ in changed() }
         var defaultInput = MicrophoneDevice.address(kAudioHardwarePropertyDefaultInputDevice)
         let status = AudioObjectAddPropertyListenerBlock(
             MicrophoneDevice.system,
