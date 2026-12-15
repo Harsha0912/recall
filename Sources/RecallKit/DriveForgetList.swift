@@ -1,36 +1,70 @@
 import Foundation
+import RecallStorage
 
 public enum DriveForgetList {
     static let fileName = "google-drive-forget"
 
     public static func add(_ files: [String], in dataDirectory: URL) throws {
         guard !files.isEmpty else { return }
-        let url = dataDirectory.appendingPathComponent(fileName)
-        let lines = Data(files.map { $0 + "\n" }.joined().utf8)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            try lines.write(to: url, options: .atomic)
-            return
+        try ProcessLock.driveForget.held(in: dataDirectory) {
+            try updateLocked(in: dataDirectory) { $0.formUnion(files) }
         }
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: lines)
+    }
+
+    static func addIfEnabled(_ files: [String], in directory: URL) throws -> Bool {
+        guard !files.isEmpty, GoogleDriveSwitch.isOn(in: directory) else { return false }
+        return try ProcessLock.driveForget.held(in: directory) {
+            guard GoogleDriveSwitch.isOn(in: directory) else { return false }
+            try updateLocked(in: directory) { $0.formUnion(files) }
+            return true
+        }
+    }
+
+    package static func turnOffIfEmpty(in directory: URL) throws -> Bool {
+        try ProcessLock.driveForget.held(in: directory) {
+            guard try loadPending(in: directory).isEmpty else { return false }
+            try GoogleDriveSwitch.set(false, in: directory)
+            return true
+        }
     }
 
     public static func pending(in dataDirectory: URL) -> Set<String> {
+        (try? loadPending(in: dataDirectory)) ?? []
+    }
+
+    package static func loadPending(in dataDirectory: URL) throws -> Set<String> {
         let url = dataDirectory.appendingPathComponent(fileName)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return Set(text.split(separator: "\n").map(String.init))
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            guard text.isEmpty || text.hasSuffix("\n") else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return Set(text.split(separator: "\n").map(String.init))
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
     }
 
     public static func remove(_ handled: Set<String>, in dataDirectory: URL) throws {
         guard !handled.isEmpty else { return }
-        let url = dataDirectory.appendingPathComponent(fileName)
-        let left = pending(in: dataDirectory).subtracting(handled)
-        guard left.isEmpty else {
-            try Data(left.sorted().map { $0 + "\n" }.joined().utf8).write(to: url, options: .atomic)
-            return
+        try ProcessLock.driveForget.held(in: dataDirectory) {
+            try updateLocked(in: dataDirectory) { $0.subtract(handled) }
         }
-        try? FileManager.default.removeItem(at: url)
+    }
+
+    private static func updateLocked(in directory: URL, _ change: (inout Set<String>) -> Void)
+        throws
+    {
+        let current = try loadPending(in: directory)
+        var next = current
+        change(&next)
+        guard current != next else { return }
+        let url = directory.appendingPathComponent(fileName)
+        if next.isEmpty {
+            try FileManager.default.removeItem(at: url)
+        } else {
+            let lines = next.sorted().map { $0 + "\n" }.joined()
+            try Data(lines.utf8).write(to: url, options: .atomic)
+        }
     }
 }

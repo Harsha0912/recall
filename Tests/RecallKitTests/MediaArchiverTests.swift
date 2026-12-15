@@ -723,3 +723,31 @@ private func row(_ id: String, _ name: String) -> String {
         #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
     }
 }
+
+@Test func driveForgetTurnOffWaitsForDeletionsQueuedAfterTheSnapshot() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    try DriveForgetList.add(["first.enc"], in: folder)
+    let snapshot = try DriveForgetList.loadPending(in: folder)
+    let queued = try DriveForgetList.addIfEnabled(["late.enc"], in: folder)
+    try DriveForgetList.remove(snapshot, in: folder)
+
+    #expect(queued)
+    let premature = try DriveForgetList.turnOffIfEmpty(in: folder)
+    #expect(!premature)
+    #expect(GoogleDriveSwitch.isOn(in: folder))
+    #expect(try DriveForgetList.loadPending(in: folder) == ["late.enc"])
+
+    try DriveForgetList.remove(["late.enc"], in: folder)
+    let finished = try DriveForgetList.turnOffIfEmpty(in: folder)
+    #expect(finished)
+    #expect(!GoogleDriveSwitch.isOn(in: folder))
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    let deletion = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(deletion.filesDeleted == 1)
+    #expect(!deletion.hasFailures)
+    #expect(!deletion.summary.contains("Google Drive"))
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
+}
