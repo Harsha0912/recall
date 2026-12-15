@@ -40,9 +40,9 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
     try await recorder.start()
     #expect(await recorder.statusLine().hasPrefix("mic waiting to retry"))
 
-    #expect(await eventually { mic.isRunning })
+    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    #expect(mic.isRunning)
     #expect(mic.startCount == 4)
-    #expect(await recorder.statusLine() == "mic recording, 0 clips saved")
     await recorder.stop()
 }
 
