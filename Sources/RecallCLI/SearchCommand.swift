@@ -55,7 +55,7 @@ struct SearchCommand: AsyncParsableCommand {
             until: try Self.date(until, flag: "--until"),
             limit: limit
         )
-        guard let database = try RecallDatabase.openExisting(in: data.directory) else {
+        guard let database = try RecallDatabase.openForClaude(in: data.directory) else {
             print(json ? "[]" : "No recordings yet.")
             return
         }

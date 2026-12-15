@@ -6,6 +6,7 @@ import RecallStorage
 extension RecallQueries {
     static let currentMinutes = 30
     static let currentByteLimit = 1_300
+    static let currentMinimumOnScreen: TimeInterval = 15
     static let sessionHours = 4
     static let sessionLimit = 3
     static let readingDays = 3
@@ -14,10 +15,21 @@ extension RecallQueries {
     static let readingLabelBytes = 60
     static let readingPageBytes = 40
     static let readingKeptRecentLines = 5
+    static let lastCallHours = 2
+    static let callLeadInHours = 3
+    static let pinDays = 7
+    static let pinLimit = 3
+    static let pinFieldBytes = 60
+    static let errorScanLimit = 200
+    static let errorTextBytes = 100
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
+        try currentContext(parameters, minutes: Self.currentMinutes)
+    }
+
+    func currentContext(_ parameters: QueryParameters, minutes: Int) throws -> String {
         try parameters.requireOnly([])
-        let note = try currentContext(minutes: Self.currentMinutes, until: parameters.now)
+        let note = try currentContext(minutes: minutes, until: parameters.now)
         let status = try? AppStatusFile.read(in: dataDirectory)
         let warning = status.flatMap { status in
             let isStale = status.isStale(now: parameters.now)
@@ -28,7 +40,7 @@ extension RecallQueries {
                 timeZone: .current
             )
         }
-        return ([warning].compactMap { $0 } + [note]).joined(separator: "\n")
+        return MCPTools.outgoing(([warning].compactMap { $0 } + [note]).joined(separator: "\n"))
     }
 
     public static func clockTime(_ date: Date, timeZone: TimeZone) -> String {
@@ -86,29 +98,64 @@ extension RecallQueries {
             to: until,
             withText: false
         )
+        let away = try database.moments.awayStretches(from: readingStart, to: until)
         let recent = readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= sessionStart }
         var sessions = SessionSplitter.split(recent)
         var lastActiveDay: Date?
         if sessions.isEmpty {
             (sessions, lastActiveDay) = try lastActiveDaySessions(before: sessionStart)
         }
+        let callStart = until.addingTimeInterval(
+            TimeInterval(-3_600 * (Self.lastCallHours + Self.callLeadInHours))
+        )
+        let lastCall = Self.lastCallLine(
+            moments: readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= callStart },
+            transcripts: try database.transcripts.segments(
+                from: callStart,
+                to: until,
+                withTextOnly: true
+            ),
+            now: until,
+            clock: DayRecap.clockFormatter(.current)
+        )
         return Self.currentContext(
             minutes: minutes,
             visits: try database.moments.windowVisits(from: since, to: until, limit: 50),
+            onScreen: DayRecap.dwellByWindow(
+                readMoments.filter { ($0.updatedAt ?? $0.timestamp) >= since },
+                away: away
+            ),
             searches: try searches(from: since, to: until, limit: 20),
             searchedBefore: searchedBefore,
             sessions: sessions,
             lastActiveDay: lastActiveDay,
             reading: ReadingRanker.rank(
                 recentSearches.map { (query: $0.query, date: $0.searchedAt) },
-                pages: Self.readingPages(
-                    readMoments,
-                    away: try database.moments.awayStretches(from: readingStart, to: until)
-                ),
+                pages: Self.readingPages(readMoments, away: away),
                 now: until,
                 limit: Self.readingLimit
             ),
             handles: Handles.find(in: recent),
+            nowLine: Self.nowLine(readMoments.last, since: since),
+            pinned: Self.pinLines(
+                try database.pins.newest(
+                    from: until.addingTimeInterval(TimeInterval(-86_400 * Self.pinDays)),
+                    to: until,
+                    limit: Self.pinLimit
+                ),
+                now: until,
+                timeZone: .current
+            ),
+            lastError: Self.lastErrorLine(
+                try database.moments.moments(
+                    from: since,
+                    to: until,
+                    limit: Self.errorScanLimit,
+                    newestFirst: true
+                ),
+                timeZone: .current
+            ),
+            lastCall: lastCall,
             timeZone: .current
         )
     }
@@ -130,55 +177,175 @@ extension RecallQueries {
         return (SessionSplitter.split(moments), day)
     }
 
+    static func nowLine(_ moment: Moment?, since: Date) -> String? {
+        guard let moment, (moment.updatedAt ?? moment.timestamp) >= since else { return nil }
+        let title = DayRecap.title(moment.windowTitle, app: moment.appName)
+        var line = "Now: \(DayRecap.oneLine(moment.appName)): \(DayRecap.oneLine(title))"
+        if let host = moment.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
+            line += " (\(DayRecap.oneLine(host)))"
+        }
+        return line
+    }
+
+    static func pinLines(_ pins: [Pin], now: Date, timeZone: TimeZone) -> [String] {
+        let clock = DayRecap.clockFormatter(timeZone)
+        let day = dayFormatter(timeZone)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        func field(_ text: String) -> String {
+            shortLabel(MCPTools.outgoing(text), bytes: pinFieldBytes)
+        }
+        return pins.map { pin in
+            let time =
+                calendar.isDate(pin.time, inSameDayAs: now)
+                ? clock.string(from: pin.time) : day.string(from: pin.time)
+            let title = DayRecap.title(pin.title, app: pin.app)
+            var line = "\(time) \(field(pin.app)): \(field(title))"
+            if let host = pin.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
+                line += " (\(field(host)))"
+            }
+            if let note = pin.note, !DayRecap.oneLine(note).isEmpty {
+                line += " - " + field(note)
+            }
+            return line
+        }
+    }
+
+    static func lastErrorLine(_ newestFirst: [Moment], timeZone: TimeZone) -> String? {
+        for moment in newestFirst {
+            let errors = ErrorLineDetector.errors(in: moment.text, title: moment.windowTitle)
+            guard let error = errors.first else { continue }
+            let time = DayRecap.clockFormatter(timeZone).string(from: moment.timestamp)
+            let app = shortLabel(MCPTools.outgoing(moment.appName), bytes: pinFieldBytes)
+            let text = shortLabel(MCPTools.outgoing(error), bytes: errorTextBytes)
+            return "Last error: \(time) \(app): \(text)"
+        }
+        return nil
+    }
+
+    static func lastCallLine(
+        moments: [Moment],
+        transcripts: [TranscriptRecord],
+        now: Date,
+        clock: DateFormatter
+    ) -> String? {
+        let recent = now.addingTimeInterval(TimeInterval(-3_600 * lastCallHours))
+        let spans = CallSpanDetector.spans(moments: moments, transcripts: transcripts)
+        guard let span = spans.filter({ $0.end >= recent }).max(by: { $0.end < $1.end }) else {
+            return nil
+        }
+        let name: String
+        switch span.platform {
+        case .zoom:
+            name = "Zoom"
+        case .teams:
+            name = "Teams"
+        case .faceTime:
+            name = "FaceTime"
+        case .meet:
+            name = "Google Meet"
+        }
+        let inside = transcripts.filter { line in
+            line.startedAt >= span.start && line.startedAt <= span.end
+        }
+        let speakers = Set(
+            inside.compactMap { line -> String? in
+                let label = line.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return label.isEmpty ? nil : "\(line.stream.rawValue) \(label)"
+            }
+        )
+        let minutes = Int((span.duration / 60).rounded())
+        let people: String
+        switch speakers.count {
+        case 0:
+            people = ""
+        case 1:
+            people = ", 1 speaker"
+        default:
+            people = ", \(speakers.count) speakers"
+        }
+        return "Last call: \(name), \(clock.string(from: span.start)) to "
+            + "\(clock.string(from: span.end)), \(minutes) min\(people)"
+    }
+
     static func currentContext(
         minutes: Int,
         visits: [WindowVisit],
+        onScreen: [DayRecap.WindowKey: TimeInterval] = [:],
         searches: [WebSearchList.Search],
         searchedBefore: Set<String> = [],
         sessions: [WorkSession] = [],
         lastActiveDay: Date? = nil,
         reading: [ReadingCluster] = [],
         handles: [Handle] = [],
+        nowLine: String? = nil,
+        pinned: [String] = [],
+        lastError: String? = nil,
+        lastCall: String? = nil,
         timeZone: TimeZone
     ) -> String {
         let clock = DayRecap.clockFormatter(timeZone)
         let sessionNote =
             sessionLines(sessions, lastActiveDay: lastActiveDay, clock: clock, timeZone: timeZone)
             + handleLines(handles, clock: clock)
-        let pages = visits.filter { visit in
+        func seconds(_ visit: WindowVisit) -> TimeInterval {
+            let key = DayRecap.WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url)
+            return onScreen[key] ?? 0
+        }
+        let titled = visits.filter { visit in
             !isUntitled(DayRecap.title(visit.windowTitle, app: visit.app))
                 && !isResultsPage(visit, of: searches)
-        }.map { visit -> (at: Date, line: String) in
+        }
+        let newest = titled.max { $0.lastSeen < $1.lastSeen }
+        let longest = titled.filter { visit in
+            visit != newest && seconds(visit) >= currentMinimumOnScreen
+        }.sorted { first, second in
+            (seconds(first), first.lastSeen) > (seconds(second), second.lastSeen)
+        }
+        let pages = ([newest].compactMap { $0 } + longest).map { visit -> String in
             let title = DayRecap.title(visit.windowTitle, app: visit.app)
             var line = "\(DayRecap.oneLine(visit.app)): \(DayRecap.oneLine(title))"
             if let host = host(of: visit), !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"
             }
-            return (at: visit.lastSeen, line: line)
+            let minutes = Int((seconds(visit) / 60).rounded())
+            let time = minutes < 1 ? "<1 min" : "\(minutes) min"
+            return "\(clock.string(from: visit.lastSeen)) \(line) (\(time))"
         }
         let fresh = searches.filter { !searchedBefore.contains($0.query.lowercased()) }
         let typed = fresh.map { search -> (at: Date, line: String) in
             let line =
                 "searched \"\(DayRecap.oneLine(search.query))\" on \(DayRecap.oneLine(search.site))"
             return (at: search.searchedAt, line: line)
-        }
-        let entries = (pages + typed).sorted { first, second in
+        }.sorted { first, second in
             first.at != second.at ? first.at > second.at : first.line < second.line
         }
-        let all = entries.map { "\(clock.string(from: $0.at)) \($0.line)" }
+        let all = pages + typed.map { "\(clock.string(from: $0.at)) \($0.line)" }
         let readingByEvidence = (0...reading.count).map { evidence in
             readingLines(reading, timeZone: timeZone, evidence: evidence)
         }
+        func pinNote(_ count: Int) -> [String] {
+            guard count > 0 else { return [] }
+            let header =
+                "Pinned in the last \(pinDays) days, newest first, times in "
+                + "\(timeZone.identifier):"
+            return [header] + pinned.prefix(count)
+        }
+        var pins = pinned.count
+        var error = lastError
         func full(evidence: Int, shown: [String]) -> String {
-            let top = sessionNote + readingByEvidence[evidence]
+            var top = [nowLine].compactMap { $0 } + pinNote(pins) + [error].compactMap { $0 }
+            top += sessionNote
+            top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
                     .joined(separator: "\n")
             }
             let header =
                 (top + [
-                    "Last \(minutes) minutes of windows and pages opened and searches made, "
-                        + "newest first, times in \(timeZone.identifier), no screen text:"
+                    "Last \(minutes) minutes of windows and pages opened (newest, then longest "
+                        + "on screen) and searches made (newest first), times in "
+                        + "\(timeZone.identifier), no screen text:"
                 ]).joined(separator: "\n")
             return note(header, shown, leftOut: all.count - shown.count)
         }
@@ -197,6 +364,12 @@ extension RecallQueries {
         var shown = all
         while !shown.isEmpty, !fits(evidence: evidence, shown: shown) {
             shown.removeLast()
+        }
+        if error != nil, !fits(evidence: evidence, shown: shown) {
+            error = nil
+        }
+        while pins > 0, !fits(evidence: evidence, shown: shown) {
+            pins -= 1
         }
         return full(evidence: evidence, shown: shown)
     }
@@ -315,7 +488,7 @@ extension RecallQueries {
 
     private static func note(_ header: String, _ lines: [String], leftOut: Int) -> String {
         let more =
-            "\(leftOut) older entries left out; get_recent_activity and get_web_searches "
+            "\(leftOut) more entries left out; get_recent_activity and get_web_searches "
             + "list them."
         return ([header] + lines + (leftOut > 0 ? [more] : [])).joined(separator: "\n")
     }

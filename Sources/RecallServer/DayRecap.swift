@@ -68,13 +68,13 @@ enum DayRecap {
         return lines.joined(separator: "\n")
     }
 
-    private struct WindowKey: Hashable {
+    struct WindowKey: Hashable {
         var app: String
         var title: String
         var url: String?
     }
 
-    private static func dwellByWindow(
+    static func dwellByWindow(
         _ moments: [Moment],
         away: [DateInterval]
     ) -> [WindowKey: TimeInterval] {
