@@ -71,12 +71,31 @@ private func session(_ name: String, endsMinutesAgo: Double = 0) -> WorkSession 
     #expect(questions == expected)
 }
 
-@Test func longTopicsAreCutToEightyCharacters() {
+@Test func longTopicsAreCutAtAWholeWord() {
     let topic = Array(repeating: "concurrency", count: 12).joined(separator: " ")
-    let questions = StarterQuestions.make(clusters: [cluster(topic)], sessions: [session(topic)])
+    let questions = StarterQuestions.make(
+        clusters: [cluster(topic)],
+        sessions: [session("billing " + topic)]
+    )
+    let four = Array(repeating: "concurrency", count: 4).joined(separator: " ")
+    let three = Array(repeating: "concurrency", count: 3).joined(separator: " ")
+    let expected = [
+        "What did I find out about \(four)…?",
+        "Where did I leave off on billing \(three)…?",
+    ]
 
-    #expect(questions.count == 1)
+    #expect(questions == expected)
     #expect(questions.allSatisfy { $0.count <= StarterQuestions.maximumLength })
-    #expect(questions.first?.hasPrefix("What did I find out about concurrency") == true)
-    #expect(questions.first?.hasSuffix("concurrency…?") == true)
+}
+
+@Test func shortenedKeepsAWordThatEndsExactlyAtTheLimit() {
+    #expect(StarterQuestions.shortened("ab cd ef", toFit: 6) == "ab cd…")
+    #expect(StarterQuestions.shortened("ab cd", toFit: 5) == "ab cd")
+}
+
+@Test func shortenedCutsOneLongWordByCharacters() {
+    let topic = String(repeating: "é", count: 70)
+    let shortened = StarterQuestions.shortened(topic, toFit: 10)
+
+    #expect(shortened == String(repeating: "é", count: 9) + "…")
 }
