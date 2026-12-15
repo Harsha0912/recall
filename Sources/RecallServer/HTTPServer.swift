@@ -5,17 +5,21 @@ import RecallStorage
 
 public final class HTTPServer: Sendable {
     private let queries: RecallQueries
+    private let dataDirectory: URL
     private let token: ServerToken
     private let allowedOrigins: [String]
     private let listener = LockedListener()
 
     public init(queries: RecallQueries, dataDirectory: URL, allowedOrigins: [String] = []) {
         self.queries = queries
+        self.dataDirectory = dataDirectory
         self.token = ServerToken(dataDirectory: dataDirectory)
         self.allowedOrigins = allowedOrigins
     }
 
     public func start(port: UInt16) async throws -> UInt16 {
+        let hidden = try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
+        let claude = queries.hiding(hidden)
         let attempt = listener.begin()
         _ = try token.loadOrCreate()
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
@@ -25,7 +29,8 @@ public final class HTTPServer: Sendable {
         )
         let router = Router(
             queries: queries,
-            mcp: MCPServer(queries: queries),
+            claude: claude,
+            mcp: MCPServer(queries: claude),
             requestGuard: RequestGuard(
                 port: { [weak listener] in listener?.port(for: attempt) },
                 allowedOrigins: allowedOrigins,

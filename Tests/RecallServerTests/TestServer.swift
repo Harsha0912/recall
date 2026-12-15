@@ -17,10 +17,16 @@ struct TestServer {
     let mediaKey: Data
     let now = Date()
 
-    static func start(allowedOrigins: [String] = []) async throws -> TestServer {
+    static func start(
+        allowedOrigins: [String] = [],
+        config: String? = nil
+    ) async throws -> TestServer {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-server-tests-\(UUID().uuidString)")
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        if let config {
+            try Data(config.utf8).write(to: ConfigFile.url(in: folder))
+        }
         let mediaKey = DatabaseKey.random()
         let queries = RecallQueries(
             database: database,

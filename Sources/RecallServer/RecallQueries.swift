@@ -5,8 +5,8 @@ import RecallScreen
 import RecallStorage
 
 public struct RecallQueries: Sendable {
-    let database: RecallDatabase
-    let searcher: any SearchProviding
+    var database: RecallDatabase
+    var searcher: any SearchProviding
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
@@ -27,6 +27,13 @@ public struct RecallQueries: Sendable {
     }
 
     static let defaultSpan: TimeInterval = 3_600
+
+    func hiding(_ filter: ShareFilter) -> RecallQueries {
+        var shared = self
+        shared.database = database.hiding(filter)
+        shared.searcher = searcher.reading(shared.database)
+        return shared
+    }
 
     public func search(
         _ parameters: QueryParameters,
