@@ -152,3 +152,27 @@ private func leaveDeletedText(
     )
     try database.purgeDeletedContent()
 }
+
+@Test(arguments: [0, -1])
+func invalidDeletionRangePreservesSpanningSpeechAndBackups(endOffset: Int) throws {
+    let folder = try makeTemporaryFolder("invalid-delete-range")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    try database.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start.addingTimeInterval(-2),
+            endedAt: start.addingTimeInterval(2),
+            text: speechMarker
+        )
+    )
+    let backup = folder.appendingPathComponent("recall.db-backup-20270115-080000")
+    try Data([1, 2, 3]).write(to: backup)
+
+    #expect(throws: StorageError.invalidDeletionRange) {
+        try database.deleteRecords(from: start, to: start.addingTimeInterval(Double(endOffset)))
+    }
+    #expect(try database.transcripts.search(speechMarker).count == 1)
+    #expect(FileManager.default.fileExists(atPath: backup.path))
+}

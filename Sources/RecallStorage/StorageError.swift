@@ -1,6 +1,7 @@
 import Foundation
 
 public enum StorageError: Error, Equatable {
+    case invalidDeletionRange
     case wrongKey
     case badKeyLength(Int)
     case keyNotAccepted(code: Int32, message: String)
@@ -20,6 +21,8 @@ public enum StorageError: Error, Equatable {
 extension StorageError: CustomStringConvertible {
     public var description: String {
         switch self {
+        case .invalidDeletionRange:
+            return "The deletion interval must end after it starts."
         case .wrongKey:
             return "The key in the Keychain does not open this database."
         case .badKeyLength(0):
