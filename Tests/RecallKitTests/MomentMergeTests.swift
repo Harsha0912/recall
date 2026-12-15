@@ -127,7 +127,7 @@ import Testing
 }
 
 private let chatLines = (0..<400).map {
-    "reply \($0) zeta\($0) " + String(repeating: "lorem ", count: 11)
+    "reply \($0) zeta\($0)" + String(repeating: " lorem", count: 11)
 }
 
 private func chatWindow(
