@@ -36,6 +36,31 @@ private actor FakeSpeechCheck: SpeechCheck {
     }
 }
 
+private extension SileroSpeechCheck {
+    func checkWhileLoading(_ gate: FakeSpeechCheck) async -> SpeechOutcome {
+        Task { await gate.release() }
+        return await outcome(on: [0])
+    }
+}
+
+@Test(arguments: [false, true])
+func overlappingSpeechChecksShareTheFirstLoad(fails: Bool) async throws {
+    let gate = FakeSpeechCheck(.speech, holds: true)
+    let check = SileroSpeechCheck {
+        _ = await gate.verdict(on: [])
+        if fails { throw CocoaError(.fileReadUnknown) }
+        return { samples in samples.first == 1 }
+    }
+    #expect(await gate.asked == 0)
+    let first = Task { await check.outcome(on: [1]) }
+    try #require(await eventually(within: 5) { await gate.isWaiting })
+    let second = await check.checkWhileLoading(gate)
+    #expect(await first.value == (fails ? .unavailable : .speech))
+    #expect(second == (fails ? .unavailable : .noSpeech))
+    #expect(await check.outcome(on: [1]) == (fails ? .unavailable : .speech))
+    #expect(await gate.asked == 1)
+}
+
 private struct SpeechRig {
     let context: CaptureContext
     let mic = FakeAudioInput()
