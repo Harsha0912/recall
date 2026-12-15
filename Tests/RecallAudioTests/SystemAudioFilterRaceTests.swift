@@ -267,6 +267,56 @@ private struct FilterRace {
         #expect(rig.output.samples == first + next)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func quietSurveyDoesNotClearLaterAudio(restart: Bool, latePlayback: Bool) async throws {
+        let rig = FilterRace(playing: true)
+        rig.survey.set(AudioSilence(bundleIDs: [excluded.bundleID], whilePlaying: [guarded]))
+        try await rig.start()
+        rig.source.resume.send()
+        let original = try #require(await rig.source.callback)
+        rig.at(3)
+        rig.watch.set([process(playing: false)])
+        rig.at(3.08)
+        if restart {
+            await rig.input.stop()
+            try await rig.start()
+        } else {
+            await rig.input.refreshFilter()
+        }
+        #expect(await rig.source.current == .leavingOut([excluded.processID]))
+        rig.at(3.125)
+        if restart {
+            original(
+                AudioSamples(
+                    samples: [privateLevel],
+                    startedAt: rig.clock.now,
+                    heardAt: rig.clock.instant
+                )
+            )
+        }
+        await rig.source.emit([call.processID: allowedLevel, excluded.processID: privateLevel])
+        rig.at(3.5)
+        #expect(rig.output.samples.isEmpty)
+        if latePlayback { rig.watch.set([process(playing: true)]) }
+        rig.at(4)
+        await rig.input.refreshFilter()
+        let packet = Array(repeating: allowedLevel, count: AudioChunk.transcriptionSampleRate / 10)
+        let expected = latePlayback ? [] : packet
+        #expect(rig.output.samples == expected)
+        if latePlayback {
+            rig.at(4.5)
+            rig.watch.set([process(playing: false)])
+            rig.at(5)
+            await rig.input.refreshFilter()
+        }
+        rig.at(5.125)
+        await rig.source.emit([call.processID: allowedLevel, excluded.processID: privateLevel])
+        rig.at(5.25)
+        await rig.input.refreshFilter()
+        await rig.input.stop()
+        #expect(rig.output.samples == expected + packet)
+    }
+
     @Test func exclusionAddedWhileStillMutedDropsAudioFromBeforePlayback() async throws {
         let rig = FilterRace()
         try await rig.start()
