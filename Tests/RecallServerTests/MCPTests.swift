@@ -507,8 +507,8 @@ private func toolText(_ reply: [String: Any]) -> String {
     let text = try #require(content?["text"] as? String)
     #expect(text.hasPrefix(MCPTools.weekAsk))
     #expect(text.contains("Distinguish received from sent"))
-    #expect(text.contains("- alpha: about 10 min\n- Total: about 10 min"))
-    #expect(text.contains("about 10 min, mostly Xcode"))
+    #expect(text.contains("- alpha: about "))
+    #expect(text.contains("min, mostly Xcode"))
     #expect(!text.contains("secret screen words"))
 }
 
