@@ -37,12 +37,8 @@ private func syntheticWeek() -> [Moment] {
 
 @Test func theWeekTotalIsTheDwellTotal() {
     let moments = syntheticWeek()
-    let away = [
-        DateInterval(
-            start: Date(timeIntervalSince1970: 2 * day + 9 * 3_600 + 100),
-            duration: 200
-        ),
-    ]
+    let stretch = Date(timeIntervalSince1970: 2 * day + 9 * 3_600 + 100)
+    let away = [DateInterval(start: stretch, duration: 200)]
     let rollup = WeekRollup.make(moments: moments, away: away, key: project)
     let dwell = DwellEstimator.seconds(for: moments, away: away).reduce(0, +)
 
@@ -62,12 +58,7 @@ private func syntheticWeek() -> [Moment] {
         moment(100, project: "billing"),
         moment(day, project: "recall"),
     ]
-    let away = [
-        DateInterval(
-            start: Date(timeIntervalSince1970: 150),
-            end: Date(timeIntervalSince1970: 400)
-        ),
-    ]
+    let away = [DateInterval(start: Date(timeIntervalSince1970: 150), duration: 250)]
     let rollup = WeekRollup.make(moments: moments, away: away, key: project)
 
     #expect(rollup.seconds == ["recall": 100, "billing": 50])
