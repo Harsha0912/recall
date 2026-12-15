@@ -82,8 +82,14 @@ public final class CapturePipeline {
         }
 
         let carried = carriedSecrets(in: snapshot)
-        let moment = redactedMoment(from: snapshot, source: source, carrying: carried)
-        let found = redactor.secrets(in: snapshot.text).flatMap(Self.lines(of:))
+        let redacted = redactor.redactCollectingSecrets(snapshot.text, carrying: carried)
+        let moment = redactedMoment(
+            from: snapshot,
+            source: source,
+            redacted: redacted.text,
+            carrying: carried
+        )
+        let found = redacted.secrets.flatMap(Self.lines(of:))
         pendingSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
         guard let last = lastSaved, last.moment.source == source,
             let kind = MomentMerge.kind(
@@ -238,12 +244,12 @@ public final class CapturePipeline {
     private func redactedMoment(
         from snapshot: ScreenSnapshot,
         source: Moment.Source,
+        redacted: String,
         carrying carried: [Redactor.Secret]
     ) -> Moment {
         let longestFirst = carried.sorted { $0.text.count > $1.text.count }
-        let premasked =
-            carried.isEmpty ? snapshot.text : redactor.redact(snapshot.text, carrying: carried)
-        let text = Self.masking(longestFirst, in: redactor.redactURL(premasked))
+        let escaped = carried.isEmpty ? redacted : redactor.redact(redacted)
+        let text = Self.masking(longestFirst, in: redactor.redactEscapes(redacted: escaped))
         return Moment(
             timestamp: snapshot.capturedAt,
             appName: snapshot.appName,
