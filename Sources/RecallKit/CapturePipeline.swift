@@ -48,7 +48,7 @@ public final class CapturePipeline {
             try finishHeld()
             throw error
         }
-        guard var snapshot = next else {
+        guard var snapshot = next, !AccessibilityReader.isRecall(bundleID: snapshot.bundleID) else {
             try finishHeld()
             ocr?.leaveWindow()
             return .nothingOnScreen
