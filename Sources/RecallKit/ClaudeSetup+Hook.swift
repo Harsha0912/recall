@@ -2,6 +2,7 @@ import Foundation
 
 extension ClaudeSetup {
     public static let hookMatcher = "startup|clear|compact"
+    public static let promptHookTimeout = 2
 
     public static func configDirectory(home: URL, environment: [String: String]) -> URL {
         guard let folder = environment["CLAUDE_CONFIG_DIR"], !folder.isEmpty else {
@@ -16,17 +17,29 @@ extension ClaudeSetup {
     }
 
     public var hookCommand: String {
-        var command = Self.quoted(recall.path) + " hook session-start"
+        command(forHook: "session-start")
+    }
+
+    public var promptHookCommand: String {
+        command(forHook: "prompt-submit")
+    }
+
+    private func command(forHook name: String) -> String {
+        var command = Self.quoted(recall.path) + " hook " + name
         if let folder = customFolder {
             command += " --data-dir " + Self.quoted(folder)
         }
         return command
     }
 
-    public func addingHook(to settings: [String: Any]) throws -> [String: Any] {
+    public func addingHook(
+        to settings: [String: Any],
+        promptHook: Bool = false
+    ) throws -> [String: Any] {
         var settings = settings
         guard var hooks = settings["hooks"].map({ $0 as? [String: Any] }) ?? [:],
-            let groups = hooks["SessionStart"].map({ $0 as? [[String: Any]] }) ?? []
+            let groups = hooks["SessionStart"].map({ $0 as? [[String: Any]] }) ?? [],
+            let promptGroups = hooks["UserPromptSubmit"].map({ $0 as? [[String: Any]] }) ?? []
         else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -36,11 +49,21 @@ extension ClaudeSetup {
             "hooks": [["type": "command", "command": hookCommand]],
         ]
         hooks["SessionStart"] = others + [ours]
+        var prompt = promptGroups.compactMap(Self.withoutRecall)
+        if promptHook {
+            let entry: [String: Any] = [
+                "type": "command",
+                "command": promptHookCommand,
+                "timeout": Self.promptHookTimeout,
+            ]
+            prompt.append(["hooks": [entry]])
+        }
+        hooks["UserPromptSubmit"] = prompt.isEmpty ? nil : prompt
         settings["hooks"] = hooks
         return settings
     }
 
-    public func installHook(in link: URL) throws {
+    public func installHook(in link: URL, promptHook: Bool = false) throws {
         let file = link.resolvingSymlinksInPath()
         var settings: [String: Any] = [:]
         if let data = try? Data(contentsOf: file), !data.isEmpty {
@@ -51,7 +74,7 @@ extension ClaudeSetup {
             settings = object
         }
         let data = try JSONSerialization.data(
-            withJSONObject: try addingHook(to: settings),
+            withJSONObject: try addingHook(to: settings, promptHook: promptHook),
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
         try FileManager.default.createDirectory(
@@ -65,7 +88,7 @@ extension ClaudeSetup {
         guard let hooks = group["hooks"] as? [[String: Any]] else { return group }
         let others = hooks.filter {
             ($0["command"] as? String)?.range(
-                of: #"recall'? hook session-start"#,
+                of: #"recall'? hook (session-start|prompt-submit)"#,
                 options: .regularExpression
             ) == nil
         }
