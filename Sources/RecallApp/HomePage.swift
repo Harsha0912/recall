@@ -1,6 +1,7 @@
 enum HomePage: CaseIterable, Identifiable {
     case today
     case search
+    case claude
 
     var id: Self { self }
 
@@ -8,6 +9,7 @@ enum HomePage: CaseIterable, Identifiable {
         switch self {
         case .today: "Today"
         case .search: "Search"
+        case .claude: "What Claude sees"
         }
     }
 
@@ -15,6 +17,7 @@ enum HomePage: CaseIterable, Identifiable {
         switch self {
         case .today: "sun.max"
         case .search: "magnifyingglass"
+        case .claude: "eye"
         }
     }
 }

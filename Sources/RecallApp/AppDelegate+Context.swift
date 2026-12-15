@@ -2,19 +2,23 @@ import AppKit
 import RecallServer
 
 extension AppDelegate {
-    func copyContext() {
-        guard let context else { return }
+    func currentContextNote() async throws -> String? {
+        guard let context else { return nil }
         let queries = RecallQueries(
             database: context.database,
             searcher: ServiceSearch(database: context.database, engine: nil),
             control: controller.control,
             dataDirectory: context.dataDirectory
         )
+        return try await Task.detached {
+            try queries.currentContext(QueryParameters([:]))
+        }.value
+    }
+
+    func copyContext() {
         Task {
             do {
-                let note = try await Task.detached {
-                    try queries.currentContext(QueryParameters([:]))
-                }.value
+                guard let note = try await currentContextNote() else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(note, forType: .string)
                 statusItem.flash()
