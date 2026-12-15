@@ -253,14 +253,17 @@ func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
     }
     let sibling = pairs[1].0.appendingPathExtension("extra")
     try Data([3]).write(to: sibling)
-    try manager.setAttributes([.modificationDate: end], ofItemAtPath: sibling.path)
-    #expect(throws: POSIXError(.EINVAL)) {
-        _ = try database.deleteRecords(from: start, to: end, discardPendingIn: media)
-    }
-    #expect(manager.fileExists(atPath: sibling.path))
-    for (payload, sidecar) in pairs {
-        #expect(manager.fileExists(atPath: payload.path))
-        #expect(manager.fileExists(atPath: sidecar.path))
+    for (timestamp, upperBound) in [(end, end), (start.addingTimeInterval(-1), Date.distantFuture)]
+    {
+        try manager.setAttributes([.modificationDate: timestamp], ofItemAtPath: sibling.path)
+        #expect(throws: POSIXError(.EINVAL)) {
+            _ = try database.deleteRecords(from: start, to: upperBound, discardPendingIn: media)
+        }
+        #expect(manager.fileExists(atPath: sibling.path))
+        for (payload, sidecar) in pairs {
+            #expect(manager.fileExists(atPath: payload.path))
+            #expect(manager.fileExists(atPath: sidecar.path))
+        }
     }
     try manager.removeItem(at: sibling)
     let result = try database.deleteRecords(from: start, to: end, discardPendingIn: media)

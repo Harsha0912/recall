@@ -122,7 +122,7 @@ public enum PendingMediaRows {
             isRecent: files.recent.contains,
             deleting: deleting,
             validate: { siblings in
-                if end != .distantFuture && siblings.count > 1 { throw POSIXError(.EINVAL) }
+                if siblings.count > 1 { throw POSIXError(.EINVAL) }
             },
             preserving: savedFiles
         )
