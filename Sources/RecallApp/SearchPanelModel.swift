@@ -65,6 +65,15 @@ final class SearchPanelModel: ObservableObject {
             || request.kind != .all || request.mode != .hybrid
     }
 
+    var listTitle: String {
+        if request.phrase { return "Phrase matches · Previews may omit words" }
+        if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Top matches · \(period.rawValue)"
+        }
+        if period == .all { return "Latest moments · Type to search all of your history" }
+        return "Latest moments · \(period.rawValue)"
+    }
+
     func update(_ state: MenuState, search: PanelSearch?) {
         let failed = state.openFailure != nil
         if openFailed != failed { openFailed = failed }
