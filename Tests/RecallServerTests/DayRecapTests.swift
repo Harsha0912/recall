@@ -260,10 +260,11 @@ private func said(
 
             ## Speech
 
-            - 09:00 to 09:14: 3 lines, 2 speakers
+            - 09:00 to 09:05: 2 lines, 2 speaker labels
+            - 09:14 to 09:14: 1 line
             - 14:00 to 14:00: 1 line
 
-            Read one with get_transcript, since and until on that day.
+            Use get_transcript with since and until to read speech by start time.
             """
     )
     #expect(!markdown.contains("draft"))
@@ -286,4 +287,15 @@ private func said(
     #expect(talks.count == DayRecap.talkLimit + 1)
     #expect(talks.first?.hasPrefix("- 10:00 to") == true)
     #expect(talks.last == "- and 2 more")
+}
+
+@Test func aGapOfExactlyFiveMinutesSplitsSpeechAfterTheLatestEnd() {
+    var first = said(9, 0)
+    first.endedAt = at(9, 2)
+    var next = said(9, 7)
+    let overlap = said(9, 1)
+    #expect(DayRecap.conversations([first, overlap, next]).map(\.count) == [2, 1])
+
+    next.startedAt = next.startedAt.addingTimeInterval(-0.1)
+    #expect(DayRecap.conversations([first, overlap, next]).map(\.count) == [3])
 }

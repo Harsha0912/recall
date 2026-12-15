@@ -243,3 +243,16 @@ private struct RetentionFixture {
     #expect(try fixture.database.transcripts.count() == 0)
     #expect(report.summary.contains("Deleted 2 text records older than 90 days."))
 }
+
+@Test func pinsOlderThanTheTextDaysAreDeletedAndNewerPinsAreKept() throws {
+    let fixture = try RetentionFixture()
+    try fixture.database.pins.insert(Pin(time: fixture.daysAgo(91), app: "Notes", title: "Old"))
+    try fixture.database.pins.insert(Pin(time: fixture.daysAgo(89), app: "Notes", title: "New"))
+
+    _ = try fixture.job(textDays: 90).run(now: fixture.now, dryRun: true)
+    #expect(try fixture.database.pins.newest().count == 2)
+
+    _ = try fixture.job(textDays: 90).run(now: fixture.now)
+
+    #expect(try fixture.database.pins.newest().map(\.title) == ["New"])
+}

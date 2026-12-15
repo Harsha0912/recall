@@ -8,7 +8,7 @@ enum DayRecap {
     static let windowLimit = 8
     static let titleLimit = 80
     static let talkLimit = 6
-    static let talkGap: TimeInterval = 10 * 60
+    static let talkGap: TimeInterval = 300
 
     static func markdown(
         day: String,
@@ -72,16 +72,19 @@ enum DayRecap {
                 .sorted { $0[0].startedAt < $1[0].startedAt }
             for talk in kept {
                 let end = talk.map(\.endedAt).max() ?? .distantPast
-                let speakers = Set(talk.compactMap(\.speaker)).count
+                let labels = Set(
+                    talk.compactMap { $0.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                )
                 var line = "- \(span(talk[0].startedAt, end)): \(talk.count) "
                 line += talk.count == 1 ? "line" : "lines"
-                if speakers > 1 { line += ", \(speakers) speakers" }
+                if labels.count > 1 { line += ", \(labels.count) speaker labels" }
                 lines.append(line)
             }
             if talks.count > kept.count {
                 lines.append("- and \(talks.count - kept.count) more")
             }
-            lines += ["", "Read one with get_transcript, since and until on that day."]
+            lines += ["", "Use get_transcript with since and until to read speech by start time."]
         }
 
         if !searches.isEmpty {
@@ -95,7 +98,7 @@ enum DayRecap {
         var talks: [[TranscriptRecord]] = []
         var lastEnd = Date.distantPast
         for record in speech.sorted(by: { $0.startedAt < $1.startedAt }) {
-            if talks.isEmpty || record.startedAt.timeIntervalSince(lastEnd) > talkGap {
+            if talks.isEmpty || record.startedAt.timeIntervalSince(lastEnd) >= talkGap {
                 talks.append([record])
             } else {
                 talks[talks.count - 1].append(record)
@@ -105,13 +108,13 @@ enum DayRecap {
         return talks
     }
 
-    private struct WindowKey: Hashable {
+    struct WindowKey: Hashable {
         var app: String
         var title: String
         var url: String?
     }
 
-    private static func dwellByWindow(
+    static func dwellByWindow(
         _ moments: [Moment],
         away: [DateInterval]
     ) -> [WindowKey: TimeInterval] {

@@ -239,11 +239,9 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(second?["hasMore"] as? Bool == false)
 }
 
-@Test func digestReadsTheFileAndOtherwiseBuildsARecap() async throws {
+@Test func digestIgnoresAPlaintextFileAndBuildsTheRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-
-    let missing = try await test.get("/v1/digest?date=2026-11-28")
     let digests = test.folder.appendingPathComponent("digests")
     try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
     try "# A quiet day".write(
@@ -251,13 +249,14 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
         atomically: true,
         encoding: .utf8
     )
-    let found = try await test.get("/v1/digest?date=2026-11-28")
 
-    #expect(missing.status == 200)
-    let empty = missing.json?["markdown"] as? String
-    #expect(empty?.hasSuffix("Nothing was recorded on this day.") == true)
-    #expect(found.status == 200)
-    #expect(found.json?["markdown"] as? String == "# A quiet day")
+    let (status, json) = try await test.get("/v1/digest?date=2026-11-28")
+
+    #expect(status == 200)
+    let markdown = try #require(json?["markdown"] as? String)
+    #expect(markdown.hasPrefix("# Recap for 2026-11-28"))
+    #expect(markdown.hasSuffix("Nothing was recorded on this day."))
+    #expect(!markdown.contains("A quiet day"))
 }
 
 @Test func theRecapListsTheDaysAppsAndWindows() async throws {
@@ -277,6 +276,32 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(!markdown.contains("milk eggs bread"))
     #expect(markdown.contains("## Speech"))
     #expect(!markdown.contains("budget"))
+}
+
+@Test func theRecapClipsSpeechAtBothLocalMidnights() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let start = try #require(
+        Calendar.current.date(from: DateComponents(year: 2025, month: 11, day: 28))
+    )
+    let end = try #require(Calendar.current.date(byAdding: .day, value: 1, to: start))
+    for midnight in [start, end] {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: midnight.addingTimeInterval(-120),
+                endedAt: midnight.addingTimeInterval(120),
+                speaker: "private label",
+                text: "private words"
+            )
+        )
+    }
+
+    let (_, json) = try await test.get("/v1/digest?date=2025-11-28")
+    let markdown = try #require(json?["markdown"] as? String)
+    #expect(markdown.contains("- 00:00 to 00:02: 1 line"))
+    #expect(markdown.contains("- 23:58 to 23:59: 1 line"))
+    #expect(!markdown.contains("private"))
 }
 
 @Test func theRecapLeavesTimeAwayOutOfAWindowsMinutes() async throws {
