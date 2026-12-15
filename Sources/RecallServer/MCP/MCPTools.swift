@@ -27,7 +27,7 @@ struct MCPTools: Sendable {
 
     static let names = [
         "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
-        "get_recent_activity", "get_current_context", "get_recent_errors",
+        "get_recent_activity", "get_current_context", "get_recent_errors", "get_open_threads",
     ]
 
     func call(_ name: String, arguments: [String: JSONValue]) async -> JSONValue {
@@ -72,6 +72,8 @@ struct MCPTools: Sendable {
                 return try Self.content(queries.currentContext(parameters))
             case "get_recent_errors":
                 return try Self.textResult(queries.recentErrors(parameters))
+            case "get_open_threads":
+                return try Self.textResult(queries.openThreads(parameters))
             default: return try Self.result(queries.digest(parameters))
             }
         } catch let error as APIError {
@@ -206,13 +208,16 @@ struct MCPTools: Sendable {
         ),
         tool(
             "get_transcript",
-            "Speech with speaker labels, oldest first, ~6 KB/page. If hasMore use "
-                + "since=nextSince. Try conversations=1 for the last conversation.",
+            "Speech with speaker labels, oldest first. Each page stops near 6 KB even "
+                + "if limit allows more. If hasMore use since=nextSince. Try conversations=1 "
+                + "for the last conversation.",
             properties: [
                 "since": text("2h (default 1h before until)."),
                 "until": text("30m (default now)."),
                 "speaker": text("Speaker label filter"),
-                "limit": count("500 segments default, max 2000."),
+                "limit": count(
+                    "Most segments a page, 500 default, max 2000. Most pages stop at 6 KB first."
+                ),
                 "conversations": count(
                     "Instead of since, start at the Nth last conversation before until. "
                         + "A 5 min silence ends one."
@@ -268,6 +273,15 @@ struct MCPTools: Sendable {
                 "since": text("Default 2h before until."),
                 "until": text("30m (default now)."),
                 "limit": count("5 lines default, max 20."),
+            ]
+        ),
+        tool(
+            "get_open_threads",
+            "Up to 5 possible follow-ups from speech and screen errors, newest first. "
+                + "Verify each candidate in context before recommending action.",
+            properties: [
+                "since": text("Default 1h before until, max 4h, like 2h."),
+                "until": text("30m (default now)."),
             ]
         ),
     ]
