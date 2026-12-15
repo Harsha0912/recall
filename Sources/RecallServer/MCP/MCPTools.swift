@@ -259,7 +259,7 @@ struct MCPTools: Sendable {
                 + "pages in the last 30 minutes (newest, then longest on screen) and web "
                 + "searches, newest first. "
                 + "No screen text.",
-            properties: [:]
+            properties: ["cwd": text("Adds this repo's last session and top windows in 7 days.")]
         ),
         tool(
             "get_recent_errors",

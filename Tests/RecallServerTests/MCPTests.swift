@@ -245,7 +245,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let message = (tool["error"] as? [String: Any])?["message"] as? String ?? ""
     #expect(message.hasPrefix(#"Unknown tool "get_activity". Tools: search, get_timeline"#))
     #expect(message.contains("get_recent_activity, get_current_context"))
-    #expect(toolText(noArguments) == "Unknown parameter x. It takes no parameters.")
+    #expect(toolText(noArguments) == "Unknown parameter x. Allowed: cwd.")
     #expect(toolText(someArguments) == "Unknown parameter x. Allowed: since, until, limit.")
 }
 

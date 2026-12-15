@@ -22,14 +22,25 @@ extension RecallQueries {
     static let pinFieldBytes = 60
     static let errorScanLimit = 200
     static let errorTextBytes = 100
+    static let projectDays = 7
+    static let projectWindowLimit = 3
+
+    struct ProjectNote: Equatable, Sendable {
+        var last: String
+        var windows: [String]
+    }
 
     public func currentContext(_ parameters: QueryParameters) throws -> String {
         try currentContext(parameters, minutes: Self.currentMinutes)
     }
 
     func currentContext(_ parameters: QueryParameters, minutes: Int) throws -> String {
-        try parameters.requireOnly([])
-        let note = try currentContext(minutes: minutes, until: parameters.now)
+        try parameters.requireOnly(["cwd"])
+        let note = try currentContext(
+            minutes: minutes,
+            until: parameters.now,
+            projectNames: try parameters.projectNames("cwd")
+        )
         let status = try? AppStatusFile.read(in: dataDirectory)
         let warning = status.flatMap { status in
             let isStale = status.isStale(now: parameters.now)
@@ -82,7 +93,11 @@ extension RecallQueries {
         }
     }
 
-    public func currentContext(minutes: Int, until: Date = Date()) throws -> String {
+    public func currentContext(
+        minutes: Int,
+        until: Date = Date(),
+        projectNames: [String] = []
+    ) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
         let sessionStart = until.addingTimeInterval(TimeInterval(-3_600 * Self.sessionHours))
         let readingStart = until.addingTimeInterval(TimeInterval(-86_400 * Self.readingDays))
@@ -159,9 +174,91 @@ extension RecallQueries {
                 timeZone: .current
             ),
             lastCall: lastCall,
+            project: try projectNote(projectNames, until: until),
             now: until,
             timeZone: .current
         )
+    }
+
+    private func projectNote(_ names: [String], until: Date) throws -> ProjectNote? {
+        guard let name = names.first else { return nil }
+        let start = until.addingTimeInterval(TimeInterval(-86_400 * Self.projectDays))
+        return Self.projectNote(
+            moments: try database.moments.moments(from: start, to: until, withText: false),
+            away: try database.moments.awayStretches(from: start, to: until),
+            project: WeekReview.Project(name: name, words: names.map { $0.lowercased() }),
+            timeZone: .current
+        )
+    }
+
+    static func projectNote(
+        moments: [Moment],
+        away: [DateInterval],
+        project: WeekReview.Project,
+        timeZone: TimeZone
+    ) -> ProjectNote? {
+        let matching = moments.indices.filter { index in
+            WeekReview.key(moments[index], projects: [project]) != nil
+        }
+        guard
+            let newest = matching.map({ moments[$0] }).max(by: { $0.timestamp < $1.timestamp })
+        else {
+            return nil
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let sameDay = moments.filter { moment in
+            calendar.isDate(moment.timestamp, inSameDayAs: newest.timestamp)
+        }
+        let session = SessionSplitter.split(sameDay).last { $0.momentIDs.contains(newest.id) }
+        let clock = DayRecap.clockFormatter(timeZone)
+        func field(_ text: String) -> String {
+            shortLabel(MCPTools.outgoing(text), bytes: pinFieldBytes)
+        }
+        var last =
+            "Last time in this project (\(field(project.name))): "
+            + dayFormatter(timeZone).string(from: newest.timestamp)
+        if let session {
+            last +=
+                ", \(clock.string(from: session.start)) to \(clock.string(from: session.end)): "
+                + field(session.name)
+        } else {
+            last += " " + clock.string(from: newest.timestamp)
+        }
+        let dwell = DwellEstimator.seconds(for: moments, away: away)
+        var totals: [DayRecap.WindowKey: TimeInterval] = [:]
+        for index in matching {
+            let moment = moments[index]
+            let title = DayRecap.title(moment.windowTitle, app: moment.appName)
+            guard !isUntitled(title) else { continue }
+            let key = DayRecap.WindowKey(app: moment.appName, title: title, url: nil)
+            totals[key, default: 0] += dwell[index]
+        }
+        let ranked = totals.sorted { first, second in
+            first.value != second.value
+                ? first.value > second.value
+                : (first.key.app, first.key.title) < (second.key.app, second.key.title)
+        }
+        let windows = ranked.prefix(projectWindowLimit).map { window in
+            let minutes = Int((window.value / 60).rounded())
+            let time = minutes < 1 ? "<1 min" : "\(minutes) min"
+            let label = shortLabel(
+                MCPTools.outgoing("\(window.key.app): \(window.key.title)"),
+                bytes: readingLabelBytes
+            )
+            return "\(label) (\(time))"
+        }
+        return ProjectNote(last: last, windows: windows)
+    }
+
+    static func projectLines(_ project: ProjectNote?, windows: Int) -> [String] {
+        guard let project else { return [] }
+        let shown = project.windows.prefix(windows)
+        guard !shown.isEmpty else { return [project.last] }
+        return [
+            project.last,
+            "Top windows here over \(projectDays) days: " + shown.joined(separator: "; "),
+        ]
     }
 
     private func lastActiveDaySessions(before end: Date) throws -> ([WorkSession], Date?) {
@@ -291,6 +388,7 @@ extension RecallQueries {
         pinned: [String] = [],
         lastError: String? = nil,
         lastCall: String? = nil,
+        project: ProjectNote? = nil,
         now: Date? = nil,
         timeZone: TimeZone
     ) -> String {
@@ -341,10 +439,12 @@ extension RecallQueries {
         }
         var pins = pinned.count
         var error = lastError
+        var project = project
+        var projectWindows = project?.windows.count ?? 0
         func full(evidence: Int, shown: [String]) -> String {
             var top = [opening, nowLine].compactMap { $0 } + pinNote(pins)
             top += [error].compactMap { $0 }
-            top += sessionNote
+            top += sessionNote + projectLines(project, windows: projectWindows)
             top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
                 return (top + ["Nothing was recorded in the last \(minutes) minutes."])
@@ -373,11 +473,17 @@ extension RecallQueries {
         while !shown.isEmpty, !fits(evidence: evidence, shown: shown) {
             shown.removeLast()
         }
+        while projectWindows > 0, !fits(evidence: evidence, shown: shown) {
+            projectWindows -= 1
+        }
         if error != nil, !fits(evidence: evidence, shown: shown) {
             error = nil
         }
         while pins > 0, !fits(evidence: evidence, shown: shown) {
             pins -= 1
+        }
+        if project != nil, !fits(evidence: evidence, shown: shown) {
+            project = nil
         }
         return full(evidence: evidence, shown: shown)
     }
