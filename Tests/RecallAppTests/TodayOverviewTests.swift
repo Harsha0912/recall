@@ -36,7 +36,8 @@ private let day = [
     #expect(today.total == 900)
     #expect(today.apps.map(\.name) == ["Terminal", "Safari", "Xcode"])
     #expect(today.apps.map(\.seconds) == [420, 300, 180])
-    #expect(today.apps.map(\.fraction) == [1, 300.0 / 420, 180.0 / 420])
+    let fractions: [Double] = [1, 300.0 / 420.0, 180.0 / 420.0]
+    #expect(today.apps.map(\.fraction) == fractions)
 }
 
 @Test func todayListsSessionsNewestFirstWithTheirTopApps() {
