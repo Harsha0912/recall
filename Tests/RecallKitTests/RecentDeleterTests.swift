@@ -122,6 +122,32 @@ import Testing
     #expect(found.items.allSatisfy { $0.snippet.contains("older") })
 }
 
+@Test func deletingRecentMediaPreservesAFolderThatReplacedAFile() throws {
+    let manager = FileManager.default
+    let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let media = MediaFolder(dataDirectory: folder)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let path = media.newRelativePath(kind: .audio, date: start, fileExtension: "m4a")
+    try database.audioSegments.insert(
+        AudioSegment(stream: .mic, file: path, startedAt: start, endedAt: start + 5, bytes: 1)
+    )
+    let replacement = try media.url(for: path)
+    try manager.createDirectory(at: replacement, withIntermediateDirectories: true)
+    let sentinel = replacement.appendingPathComponent("keep")
+    try Data([42]).write(to: sentinel)
+
+    let report = try RecentDeleter(database: database, mediaFolder: media)
+        .delete(from: start - 1, to: start + 10)
+
+    #expect(report.records.audioSegments.map(\.file) == [path])
+    #expect(report.hasFailures)
+    #expect(report.fileErrors.contains { $0.contains(path) })
+    #expect(report.filesDeleted == 0)
+    #expect(try Data(contentsOf: sentinel) == Data([42]))
+}
+
 @Test(arguments: [
     ("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120), ("168h", 10_080), ("10080m", 10_080),
     ("1d", 1_440), ("24h", 1_440), ("7d", 10_080),
