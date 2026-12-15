@@ -244,6 +244,53 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.compactMap { $0["text"] as? String } == ["that is cool", "again", "noted"])
     #expect(entries.map { $0["app"] as? String } == ["Safari", nil, "Notes"])
     #expect(entries.map { $0["windowTitle"] as? String } == ["Video", nil, "Plan"])
+    #expect(entries.map { $0["sameWindow"] as? Bool } == [nil, true, nil])
+}
+
+@Test func transcriptLabelsOnlyUnambiguousSharedScreenObservationsDuringSpeech() async throws {
+    let hidden = ShareFilter(bundleIDs: ["com.example.Vault"], hosts: ["bank.example"])
+    let test = try await TestServer.start(claudeHidden: hidden)
+    defer { test.stop() }
+    let observations: [(Double, String, String?)] = [
+        (101, "Notes", nil),
+        (121, "Vault", nil),
+        (131, "Browser", "https://bank.example/account"),
+        (141, "Notes", nil),
+        (142, "Mail", nil),
+        (151, "Notes", nil),
+    ]
+    for (time, app, url) in observations {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: Date(timeIntervalSince1970: time),
+                appName: app,
+                bundleID: "com.example.\(app)",
+                windowTitle: "\(app) title",
+                url: url,
+                text: "screen",
+                source: .accessibility
+            )
+        )
+    }
+    for start in stride(from: 100.0, through: 150.0, by: 10.0) {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: start),
+                endedAt: Date(timeIntervalSince1970: start + 5),
+                speaker: "me",
+                text: "speech"
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 90).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 160).ISO8601Format()
+    let (_, json) = try await test.get("/v1/transcript?since=\(since)&until=\(until)")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.map { $0["app"] as? String } == ["Notes", nil, nil, nil, nil, "Notes"])
+    #expect(entries.compactMap { $0["windowTitle"] as? String } == ["Notes title", "Notes title"])
+    #expect(entries.allSatisfy { $0["sameWindow"] == nil })
 }
 
 @Test func transcriptPagesOnPastALineThatRunsIntoTheNextSecond() async throws {

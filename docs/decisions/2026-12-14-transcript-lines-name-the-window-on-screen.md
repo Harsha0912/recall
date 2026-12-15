@@ -1,17 +1,13 @@
-# Transcript lines name the window that was on screen
+# Transcript lines give overlapping screen context
 
-`get_transcript` and `GET /v1/transcript` now set `app` and `windowTitle` on a speech line to the window that was on screen when the line started. This lets an assistant link something said to what the user was looking at.
+`get_transcript` and `GET /v1/transcript` can return `app` and `windowTitle` alongside speech. These fields describe a recorded screen observation. The speaker may have been talking about something else.
 
-## How a line gets its window
+## How a line gets a label
 
-`MomentStore.windowSpans` reads the moments that overlap the lines, from 60 seconds before the first line to the last line. It returns only each moment's start, last seen time, app and window title, never its screen text.
+`RecallQueries.withWindows` asks the caller's existing moment store for observations without screen text. Its sharing filter removes hidden apps and sites before matching. A moment qualifies when it starts before the speech segment ends and was last seen at or after the segment starts. This includes a single snapshot taken during speech. An earlier window never fills a gap.
 
-`RecallQueries.withWindows` picks, for each line, the moment whose span contains the line's start. When none does, it takes the latest moment that started before the line, if that moment was last seen at most 60 seconds before it. Otherwise the line gets no window. The 60 seconds covers short gaps between captures without naming a window that was gone long ago.
+If the qualifying observations disagree on the app or title, or none supply a label, the window is unknown. Speech remains available without a window label.
 
-## Only when it changes
+## Reading a page
 
-A line carries `app` and `windowTitle` only when its window differs from the line before it. The labels are added before the page is cut, so the first line of a page always has its window when one is known, and the 6 KB page budget counts the labels. Repeating the window on every line would spend tokens on the same text many times in a long talk.
-
-## Cost
-
-One more query per transcript page, on light columns. Read `Sources/RecallServer/RecallQueries.swift`, `Sources/RecallStorage/FilterOptions.swift` and `transcriptNamesTheWindowOnScreenWhenItChanges` in `Tests/RecallServerTests/RESTEndpointTests.swift`.
+The first known label on a page appears in full. A later line with matching evidence for the same label uses `sameWindow: true`. A line without a label or that flag resets the context. The next known label appears in full again. Labels count toward the page budget.

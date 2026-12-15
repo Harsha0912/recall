@@ -138,28 +138,43 @@ public struct RecallQueries: Sendable {
         }
     }
 
-    static let windowGap: TimeInterval = 60
-
-    func withWindows(_ entries: [RecordEntry]) throws -> [RecordEntry] {
-        guard let first = entries.first, let last = entries.last else { return entries }
-        let spans = try database.moments.windowSpans(
-            from: first.startedAt.addingTimeInterval(-Self.windowGap),
-            to: last.startedAt.addingTimeInterval(1)
-        )
-        var previous: [String]?
+    private func withWindows(_ entries: [RecordEntry]) throws -> [RecordEntry] {
+        guard let first = entries.first, let end = entries.compactMap(\.endedAt).max() else {
+            return entries
+        }
+        let moments = try database.moments.moments(from: first.startedAt, to: end, withText: false)
+        var remaining = moments[...]
+        struct WindowLabel: Equatable {
+            let app: String
+            let title: String
+        }
+        var previous: WindowLabel?
         return entries.map { entry in
-            let started = spans.prefix { $0.firstSeen <= entry.startedAt }
-            let recent = started.last.flatMap { span in
-                entry.startedAt.timeIntervalSince(span.lastSeen) <= Self.windowGap ? span : nil
+            while let first = remaining.first,
+                (first.updatedAt ?? first.timestamp) < entry.startedAt
+            {
+                remaining.removeFirst()
             }
-            let window = started.last(where: { $0.lastSeen >= entry.startedAt }) ?? recent
-            let label = window.map { [$0.app, $0.windowTitle] }
-            let changed = label != previous
-            previous = label
-            guard let window, changed else { return entry }
+            var label: WindowLabel?
+            for moment in remaining {
+                if moment.timestamp >= (entry.endedAt ?? entry.startedAt) { break }
+                guard (moment.updatedAt ?? moment.timestamp) >= entry.startedAt else { continue }
+                let candidate = WindowLabel(app: moment.appName, title: moment.windowTitle)
+                if let label, label != candidate {
+                    previous = nil
+                    return entry
+                }
+                label = candidate
+            }
+            defer { previous = label }
+            guard let label, !label.app.isEmpty || !label.title.isEmpty else { return entry }
             var labeled = entry
-            labeled.app = window.app.isEmpty ? nil : window.app
-            labeled.windowTitle = window.windowTitle.isEmpty ? nil : window.windowTitle
+            if label == previous {
+                labeled.sameWindow = true
+            } else {
+                labeled.app = label.app.isEmpty ? nil : label.app
+                labeled.windowTitle = label.title.isEmpty ? nil : label.title
+            }
             return labeled
         }
     }
