@@ -34,6 +34,7 @@ extension RedactionRule {
         pinSentence,
         cardNumberSentence,
         cardNumber,
+        urlRandomParameter,
     ]
 
     static func wrapped(_ keyCharacters: String) -> String {
