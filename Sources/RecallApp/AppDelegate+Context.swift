@@ -14,8 +14,10 @@ extension AppDelegate {
         )
         Task {
             do {
-                let note = try await Task.detached {
-                    try queries.currentContext(QueryParameters([:]))
+                let note = try await Task.detached { [contextSharing] in
+                    try queries.refreshingClaudeFilter(using: contextSharing).currentContext(
+                        QueryParameters([:])
+                    )
                 }.value
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(note, forType: .string)

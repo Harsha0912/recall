@@ -71,6 +71,51 @@ func roundTripsSmallAndMultiChunkData(length: Int) throws {
     #expect(try store.read(path) == big)
 }
 
+@Test func concurrentMediaWritesPublishOneCompleteFileAndLeaveNoPartials() async throws {
+    let store = try makeStore(chunkSize: 1_024)
+    defer { try? FileManager.default.removeItem(at: store.folder.dataDirectory) }
+    let path = "media/audio/shared.m4a.enc"
+    let published = try await withThrowingTaskGroup(of: Data?.self) { group in
+        for byte in UInt8(0)..<6 {
+            group.addTask {
+                let data = Data(repeating: byte, count: 32_768)
+                do {
+                    try store.write(data, at: path)
+                    return data
+                } catch CocoaError.fileWriteFileExists {
+                    return nil
+                }
+            }
+        }
+        var winners: [Data] = []
+        for try await result in group {
+            if let result { winners.append(result) }
+        }
+        return winners
+    }
+
+    #expect(published.count == 1)
+    #expect(try store.read(path) == published.first)
+    let url = try store.folder.url(for: path)
+    let names = try FileManager.default.contentsOfDirectory(
+        atPath: url.deletingLastPathComponent().path
+    )
+    #expect(names == [url.lastPathComponent])
+}
+
+@Test func privateFileCreationRefusesAnExistingFile() throws {
+    let store = try makeStore()
+    defer { try? FileManager.default.removeItem(at: store.folder.dataDirectory) }
+    let url = try store.folder.url(for: "media/audio/occupied")
+    try store.folder.createFolders(for: url)
+    try sample.write(to: url)
+
+    #expect(throws: POSIXError.self) {
+        _ = try EncryptedFileStore.createPrivateFile(at: url)
+    }
+    #expect(try Data(contentsOf: url) == sample)
+}
+
 @Test func ciphertextDoesNotContainThePlaintext() throws {
     let store = try makeStore(chunkSize: 1_024)
     let path = try store.write(sample, kind: .audio, startedAt: day, fileExtension: "m4a")

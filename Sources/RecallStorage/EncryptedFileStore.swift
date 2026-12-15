@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 public struct EncryptedFileStore: Sendable {
@@ -106,10 +107,9 @@ public struct EncryptedFileStore: Sendable {
         let finalURL = try folder.url(for: relativePath)
         try folder.createFolders(for: finalURL)
         let partialURL = finalURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(finalURL.lastPathComponent).partial")
+            .appendingPathComponent(".\(UUID().uuidString).partial")
         let output = try Self.createPrivateFile(at: partialURL)
         do {
-            defer { try? output.close() }
             let header = EncryptedFileFormat.makeHeader(chunkSize: chunkSize)
             try output.write(contentsOf: header)
             var current = try nextPiece() ?? Data()
@@ -130,24 +130,29 @@ public struct EncryptedFileStore: Sendable {
                 index += 1
             }
             try output.synchronize()
+            try output.close()
+            guard renamex_np(partialURL.path, finalURL.path, UInt32(RENAME_EXCL)) == 0 else {
+                let code = errno
+                if code == EEXIST { throw CocoaError(.fileWriteFileExists) }
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
         } catch {
+            try? output.close()
             try? FileManager.default.removeItem(at: partialURL)
             throw error
         }
-        try FileManager.default.moveItem(at: partialURL, to: finalURL)
     }
 
     static func createPrivateFile(at url: URL) throws -> FileHandle {
-        guard
-            FileManager.default.createFile(
-                atPath: url.path,
-                contents: nil,
-                attributes: [.posixPermissions: 0o600]
-            )
-        else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        let descriptor = Darwin.open(
+            url.path,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        return try FileHandle(forWritingTo: url)
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     }
 
     static func read(upTo count: Int, from handle: FileHandle) throws -> Data? {
