@@ -12,6 +12,7 @@ enum DeleteStop: CaseIterable, Sendable {
     case afterRecoveryCommit
     case savedOutsideRange
     case oldFileInRange
+    case immutablePendingSidecar
     case failedMediaRemoval
     case failedSidecarRemoval
 }
@@ -104,6 +105,23 @@ func deletingPendingVideoCanRetryAfterAFailedDelete(_ stop: DeleteStop) throws {
         #expect(try database.pins.newest().count == 1)
         #expect(FileManager.default.fileExists(atPath: url.path))
         #expect(PendingMediaRows.count(in: mediaFolder) == 1)
+    }
+
+    if stop == .immutablePendingSidecar {
+        let sidecar = try mediaFolder.url(for: PendingMediaRows.sidecarPath(for: path))
+        let manager = FileManager.default
+        try manager.setAttributes([.immutable: true], ofItemAtPath: sidecar.path)
+        defer { try? manager.setAttributes([.immutable: false], ofItemAtPath: sidecar.path) }
+        do {
+            try deleter.deleteLast(minutes: 5, now: now)
+            Issue.record("Delete ignored the locked sidecar")
+        } catch let error as POSIXError {
+            #expect(error.code == .EPERM)
+        }
+        #expect(manager.fileExists(atPath: sidecar.path))
+        #expect(manager.fileExists(atPath: url.path))
+        #expect(try database.video.segments(from: .distantPast, to: .distantFuture).isEmpty)
+        try manager.setAttributes([.immutable: false], ofItemAtPath: sidecar.path)
     }
 
     if stop == .failedMediaRemoval || stop == .failedSidecarRemoval {

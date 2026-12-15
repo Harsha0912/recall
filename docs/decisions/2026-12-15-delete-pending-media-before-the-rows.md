@@ -4,7 +4,7 @@
 
 ## What we chose
 
-Recent deletion takes the database write lock and runs all row deletions before discarding pending media. The discard protects both the remaining rows and the rows awaiting commit. A recovery that committed but stopped before removing its sidecar can leave a saved recording with a `.row` file. The discard removes that sidecar even if a saved file in the deletion range has an older modification time. It keeps the saved file until commit. If removing pending media or its sidecar fails, the transaction rolls back. An already absent file needs no further action. Only after the row deletion commits does the caller remove saved files in range.
+Recent deletion takes the database write lock and runs all row deletions before discarding pending media. The discard protects both the remaining rows and the rows awaiting commit. A recovery that committed but stopped before removing its sidecar can leave a saved recording with a `.row` file. The discard removes that sidecar even if a saved file in the deletion range has an older modification time. It keeps the saved file until commit. Before removing anything, the discard checks the selected files for immutable and append-only flags. A locked sidecar leaves its pending recording intact for a retry. If removing pending media or its sidecar fails, the transaction rolls back. An already absent file needs no further action. Only after the row deletion commits does the caller remove saved files in range.
 
 Recovery that read a sidecar before waiting for the lock checks it again inside its transaction (#535). It skips a recording if deletion removed the sidecar.
 
