@@ -101,7 +101,7 @@ public struct RecallQueries: Sendable {
                 withTextOnly: true
             )
             let entries =
-                moments.map(RecordEntry.init(moment:))
+                moments.map { RecordEntry(moment: $0) }
                 + transcripts.map(RecordEntry.init(transcript:))
             let newestFirst = entries.sorted { $0.startedAt > $1.startedAt }
             let page = TimelinePage(newestFirst: newestFirst, limit: limit, since: range.since)
