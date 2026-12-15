@@ -17,7 +17,7 @@ The filter's rules reach the function as a JSON string literal in the SQL, with 
 - `ServerSetup.recordedQueries`, which serves `recall mcp` (every MCP tool, `recall://context/current` and the prompts), `recall hook session-start` and `recall context`. Its new `hidingFromClaude` argument defaults to true, so a new caller hides unless it says otherwise.
 - `PromptSubmitHookCommand.keywordHits`, which calls `moments.search` directly.
 - `recall search`.
-- The HTTP server, in the app's `LocalServer` and in `recall server run`. `HTTPServer.start` loads `config.json` and builds a second `RecallQueries` with `RecallQueries.hiding(_:)`, which swaps in the filtered database and asks the searcher for the same search over it (`SearchProviding.reading(_:)`). `Router` answers a request sent with the full server token, which is what Claude and other agents hold, from that filtered copy, and `/mcp` only ever uses it. A request sent with the search page's page token, or none, gets the unfiltered one. `RequestGuard.authorize` already returns the token only for the full token, so that is the switch. The filter is read when the server starts, so a change to `config.json` applies the next time the server starts.
+- The HTTP server, in the app's `LocalServer` and in `recall server run`. `HTTPServer` takes `claudeHidden` from the config its caller already loaded (the app's launch config, or the one `recall server run` loads) and builds a second `RecallQueries` with `RecallQueries.hiding(_:)`, which swaps in the filtered database and asks the searcher for the same search over it (`SearchProviding.reading(_:)`). `Router` answers a request sent with the full server token, which is what Claude and other agents hold, from that filtered copy, and `/mcp` only ever uses it. A request sent with the search page's page token, or none, gets the unfiltered one. `RequestGuard.authorize` already returns the token only for the full token, so that is the switch. The argument has no default, so a new caller has to choose. A change to `config.json` applies the next time the app or `recall server run` starts, like `allowedOrigins`.
 
 If `config.json` has an error, these readers fail instead of sharing everything.
 
@@ -31,6 +31,5 @@ The filter is a property of the store a reader holds, not of the connection. The
 ## What this costs
 
 - Video frames (`/v1/frames`, `/v1/frame`) and the copy-context hotkey are not filtered. Frames come from the video tables. A frame's link to a moment is optional, and a screenshot can show more than one app, so there is no simple row to match.
-- If `config.json` cannot be read, the HTTP server does not start, the same way the other Claude-facing readers fail.
 - Meaning search ranks vectors before the moment lookup drops hidden rows, so it can return fewer results than asked when a hidden app matches well.
 - A hidden app's name still shows in `recall status` and in the app's own menus.

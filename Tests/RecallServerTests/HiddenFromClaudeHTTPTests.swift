@@ -1,9 +1,10 @@
 import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallServer
 
-private let hidingSafari = #"{"claudeHiddenBundleIDs": ["com.apple.Safari"]}"#
+private let hidingSafari = ShareFilter(bundleIDs: ["com.apple.Safari"])
 
 private func screenSnippets(_ json: [String: Any]?) throws -> [String] {
     let results = try #require(json?["results"] as? [[String: Any]])
@@ -21,7 +22,7 @@ private func pageToken(_ test: TestServer) async throws -> String {
 }
 
 @Test func theServerTokenSearchLeavesOutAHiddenApp() async throws {
-    let test = try await TestServer.start(config: hidingSafari)
+    let test = try await TestServer.start(claudeHidden: hidingSafari)
     defer { test.stop() }
 
     let (status, json) = try await test.get("/v1/search?q=budget")
@@ -31,7 +32,7 @@ private func pageToken(_ test: TestServer) async throws -> String {
 }
 
 @Test func theSearchPageStillFindsAHiddenApp() async throws {
-    let test = try await TestServer.start(config: hidingSafari)
+    let test = try await TestServer.start(claudeHidden: hidingSafari)
     defer { test.stop() }
     let token = try await pageToken(test)
 
@@ -42,7 +43,7 @@ private func pageToken(_ test: TestServer) async throws -> String {
 }
 
 @Test func mcpOverHTTPLeavesOutAHiddenApp() async throws {
-    let test = try await TestServer.start(config: hidingSafari)
+    let test = try await TestServer.start(claudeHidden: hidingSafari)
     defer { test.stop() }
     let call =
         #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#

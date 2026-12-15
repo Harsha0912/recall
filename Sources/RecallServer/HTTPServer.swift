@@ -1,25 +1,29 @@
 import CryptoKit
 import Foundation
+import RecallCore
 import RecallKit
 import RecallStorage
 
 public final class HTTPServer: Sendable {
     private let queries: RecallQueries
-    private let dataDirectory: URL
+    private let claude: RecallQueries
     private let token: ServerToken
     private let allowedOrigins: [String]
     private let listener = LockedListener()
 
-    public init(queries: RecallQueries, dataDirectory: URL, allowedOrigins: [String] = []) {
+    public init(
+        queries: RecallQueries,
+        dataDirectory: URL,
+        allowedOrigins: [String] = [],
+        claudeHidden: ShareFilter
+    ) {
         self.queries = queries
-        self.dataDirectory = dataDirectory
+        self.claude = queries.hiding(claudeHidden)
         self.token = ServerToken(dataDirectory: dataDirectory)
         self.allowedOrigins = allowedOrigins
     }
 
     public func start(port: UInt16) async throws -> UInt16 {
-        let hidden = try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
-        let claude = queries.hiding(hidden)
         let attempt = listener.begin()
         _ = try token.loadOrCreate()
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }

@@ -19,14 +19,11 @@ struct TestServer {
 
     static func start(
         allowedOrigins: [String] = [],
-        config: String? = nil
+        claudeHidden: ShareFilter = ShareFilter()
     ) async throws -> TestServer {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-server-tests-\(UUID().uuidString)")
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
-        if let config {
-            try Data(config.utf8).write(to: ConfigFile.url(in: folder))
-        }
         let mediaKey = DatabaseKey.random()
         let queries = RecallQueries(
             database: database,
@@ -44,7 +41,8 @@ struct TestServer {
         let server = HTTPServer(
             queries: queries,
             dataDirectory: folder,
-            allowedOrigins: allowedOrigins
+            allowedOrigins: allowedOrigins,
+            claudeHidden: claudeHidden
         )
         let port = try await server.start(port: 0)
         let token = try ServerToken(dataDirectory: folder).loadOrCreate()
