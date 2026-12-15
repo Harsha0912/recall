@@ -70,7 +70,7 @@ func openThreadFinderRejectsSmallTalkAndLookAlikes(text: String) {
     let note = OpenThreadFinder.note(speech: speech, timeZone: utc)
 
     #expect(note.hasPrefix("Spoken promises and questions"))
-    #expect(note.contains("times in UTC"))
+    #expect(note.contains("times in \(utc.identifier)"))
     #expect(
         lines(note) == [
             "10:06 Speaker 3 (system): \"What time does the launch start?\"",
