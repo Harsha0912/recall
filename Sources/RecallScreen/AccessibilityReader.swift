@@ -68,40 +68,61 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return nil
         }
 
-        guard let windowTitle = Self.windowTitle(from: window.readString(kAXTitleAttribute))
-        else {
-            return nil
-        }
-
         let appName = app.localizedName ?? bundleID
-        var snapshot = ScreenSnapshot(
-            appName: appName,
-            bundleID: bundleID,
-            windowTitle: windowTitle,
-            text: "",
-            capturedAt: Date(),
-            window: window.frame.map {
-                WindowPlace(processID: app.processIdentifier, frame: $0, title: windowTitle)
+        let steady = Self.readWithSteadyTitle(
+            title: { window.readString(kAXTitleAttribute) },
+            read: { windowTitle in
+                var snapshot = ScreenSnapshot(
+                    appName: appName,
+                    bundleID: bundleID,
+                    windowTitle: windowTitle,
+                    text: "",
+                    capturedAt: Date(),
+                    window: window.frame.map {
+                        WindowPlace(processID: app.processIdentifier, frame: $0, title: windowTitle)
+                    }
+                )
+
+                let isBrowser =
+                    detection.kind(processID: app.processIdentifier, bundleID: bundleID)
+                    == .browser
+                snapshot.isBrowser = isBrowser
+                return readContent(
+                    in: window,
+                    snapshot: snapshot,
+                    launchDate: bundleID == "com.google.Chrome" ? app.launchDate : nil
+                ) {
+                    guard app.isActive, !app.isTerminated else { return .invalidUIElement }
+                    self.verification?.record(.documentRequested)
+                    return AXUIElementSetAttributeValue(
+                        appElement,
+                        "AXEnhancedUserInterface" as CFString,
+                        kCFBooleanTrue
+                    )
+                }
             }
         )
-
-        let isBrowser =
-            detection.kind(processID: app.processIdentifier, bundleID: bundleID)
-            == .browser
-        snapshot.isBrowser = isBrowser
-        return readContent(
-            in: window,
-            snapshot: snapshot,
-            launchDate: bundleID == "com.google.Chrome" ? app.launchDate : nil
-        ) {
-            guard app.isActive, !app.isTerminated else { return .invalidUIElement }
-            self.verification?.record(.documentRequested)
-            return AXUIElementSetAttributeValue(
-                appElement,
-                "AXEnhancedUserInterface" as CFString,
-                kCFBooleanTrue
-            )
+        guard let steady else {
+            textReuse.forget()
+            return nil
         }
+        return steady
+    }
+
+    static func readWithSteadyTitle(
+        title readTitle: () -> AttributeRead,
+        read: (String) -> ScreenSnapshot
+    ) -> ScreenSnapshot? {
+        for _ in 0..<2 {
+            guard let before = windowTitle(from: readTitle()) else {
+                return nil
+            }
+            let snapshot = read(before)
+            if windowTitle(from: readTitle()) == before {
+                return snapshot
+            }
+        }
+        return nil
     }
 
     func readContent<Node: AccessibilityNode>(
