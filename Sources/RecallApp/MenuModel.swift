@@ -92,7 +92,10 @@ extension MenuState {
             if seconds < 60 { return "\(Int(seconds))s" }
             if seconds < 3600 { return "\(Int(seconds / 60))m" }
             if seconds < 86400 { return "\(Int(seconds / 3600))h" }
-            return "\(Int(seconds / 86400))d"
+            let days = Int(seconds / 86400)
+            if days < 100 { return "\(days)d" }
+            if days < 365 { return "\(days / 7)w" }
+            return "\(days / 365)y"
         }
         var ages: [String] = []
         if let screen = age(lastScreenText) { ages.append("Screen \(screen)") }
@@ -101,7 +104,7 @@ extension MenuState {
         {
             ages.append("Mic \(mic)")
         }
-        return ages.isEmpty ? nil : "Saved: " + ages.joined(separator: " · ")
+        return ages.isEmpty ? nil : ages.joined(separator: " · ") + " ago"
     }
 
     var permissionProblem: String? { permissionProblem(compact: false) }

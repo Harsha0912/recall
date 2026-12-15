@@ -28,6 +28,9 @@ import Testing
         return menu.size
     }
     let normal = size()
+    state.lastScreenText = Date().addingTimeInterval(-888 * 86400)
+    state.lastMicEnd = Date().addingTimeInterval(-888 * 86400)
+    #expect(size() == normal)
     state.sourceLines[1] =
         "Audio: mic recording, system recording (silenced: the privacy check could not verify a browser window while another app was playing sound)"
     let limited = size()

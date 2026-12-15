@@ -563,8 +563,8 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.lastScreenText = now.addingTimeInterval(-8)
     state.lastMicEnd = now.addingTimeInterval(-120)
     let entries = MenuModel.entries(for: state, now: now)
-    #expect(infoLines(entries) == ["Recording", "Saved: Screen 8s · Mic 2m"])
-    #expect(state.savedAges(at: now.addingTimeInterval(60)) == "Saved: Screen 1m · Mic 3m")
+    #expect(infoLines(entries) == ["Recording", "Screen 8s · Mic 2m ago"])
+    #expect(state.savedAges(at: now.addingTimeInterval(60)) == "Screen 1m · Mic 3m ago")
     state.control.paused = true
     #expect(state.savedAges(at: now) == nil)
     state.control.paused = false
@@ -574,7 +574,9 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.sourceLines = ["Audio: mic needs Microphone permission"]
     #expect(state.savedAges(at: now) == nil)
     state.sourceLines = ["Audio: system recording"]
-    #expect(state.savedAges(at: now) == "Saved: Screen 8s")
+    #expect(state.savedAges(at: now) == "Screen 8s ago")
+    #expect(state.savedAges(at: now.addingTimeInterval(100 * 86400)) == "Screen 14w ago")
+    #expect(state.savedAges(at: now.addingTimeInterval(888 * 86400)) == "Screen 2y ago")
     state.lastScreenText = now.addingTimeInterval(1)
     #expect(state.savedAges(at: now) == nil)
 }
