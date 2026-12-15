@@ -89,17 +89,39 @@ struct SearchPanelView: View {
                 .accessibilityLabel("Clear search")
             }
             Divider().frame(height: 22)
+            periodMenu
             filters
         }
         .padding(.horizontal, 22)
         .frame(height: 70)
     }
 
-    private var filters: some View {
+    private var periodMenu: some View {
         Menu {
             Picker("When", selection: $model.period) {
                 ForEach(SearchPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar")
+                Text(model.period.rawValue)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(model.period == .all ? Color.secondary : Color.accentColor)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Choose how far back to search")
+        .accessibilityLabel("Time range, \(model.period.rawValue)")
+        .accessibilityIdentifier("recall.search.period")
+    }
+
+    private var filters: some View {
+        Menu {
             Picker("Source", selection: $model.request.kind) {
                 Text("Screen and audio").tag(SearchKind.all)
                 Text("Screen").tag(SearchKind.screen)
@@ -135,7 +157,7 @@ struct SearchPanelView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Filter by date, source, app, speaker or search mode")
+        .help("Filter by source, app, speaker or search mode")
         .accessibilityLabel("Search filters")
         .onChange(of: model.request.kind) {
             if model.request.kind == .audio { model.request.app = nil }
@@ -235,14 +257,9 @@ struct SearchPanelView: View {
 
     private var results: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(
-                model.request.phrase
-                    ? "Phrase matches · Previews may omit words"
-                    : model.request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? "Recent moments" : "Top matches"
-            )
-            .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            .padding(.leading, 23).padding(.top, 13)
+            Text(model.listTitle)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.leading, 23).padding(.top, 13)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {

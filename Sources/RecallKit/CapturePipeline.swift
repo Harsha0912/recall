@@ -79,7 +79,7 @@ public final class CapturePipeline {
         let added = MomentMerge.newLines(in: moment.text, besides: [last.moment.text, last.screen])
         let grown = merged(moment, into: last, kind: kind)
         if added.isEmpty || grown.text.count <= MomentMerge.maximumMergedCharacters
-            || (kind == .grown && !last.onlyNewLines)
+            || (kind == .grown && grown.text == moment.text)
         {
             try store.update(grown)
             remember(
@@ -114,6 +114,8 @@ public final class CapturePipeline {
             )
         } else if kind == .scrolled {
             grown.text = MomentMerge.carry(last.moment.text, into: moment.text)
+        } else {
+            grown.text = MomentMerge.carry(last.moment.text, into: moment.text, except: last.screen)
         }
         grown.id = last.moment.id
         grown.timestamp = last.moment.timestamp

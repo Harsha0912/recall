@@ -21,6 +21,15 @@ public struct ServiceSearch: SearchProviding {
         self.unavailableReason = unavailableReason
     }
 
+    public func reading(_ database: RecallDatabase) -> any SearchProviding {
+        ServiceSearch(
+            database: database,
+            engine: engine,
+            isReady: isReady,
+            unavailableReason: unavailableReason
+        )
+    }
+
     private var readyEngine: (any EmbeddingEngine)? { isReady() ? engine : nil }
 
     public var supportedModes: [SearchMode] {

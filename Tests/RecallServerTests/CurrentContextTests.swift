@@ -14,11 +14,22 @@ private func at(_ hour: Int, _ minute: Int) -> Date {
 }
 
 private func header(_ minutes: Int) -> String {
-    "Last \(minutes) minutes of windows and pages opened and searches made, newest first, "
-        + "times in \(utc.identifier), no screen text:"
+    "Last \(minutes) minutes of windows and pages opened (newest, then longest on screen) "
+        + "and searches made (newest first), times in \(utc.identifier), no screen text:"
 }
 
-@Test func currentContextMixesWindowsAndSearchesNewestFirst() {
+private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeInterval] {
+    Dictionary(
+        uniqueKeysWithValues: visits.map { visit in
+            (
+                DayRecap.WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url),
+                visit.lastSeen.timeIntervalSince(visit.firstSeen)
+            )
+        }
+    )
+}
+
+@Test func currentContextListsWindowsBeforeSearchesNewestFirst() {
     let visits = [
         WindowVisit(
             app: "Safari",
@@ -43,6 +54,7 @@ private func header(_ minutes: Int) -> String {
     let note = RecallQueries.currentContext(
         minutes: 30,
         visits: visits,
+        onScreen: spanOnScreen(visits),
         searches: searches,
         timeZone: utc
     )
@@ -50,32 +62,33 @@ private func header(_ minutes: Int) -> String {
     #expect(
         note == """
             \(header(30))
-            10:20 Xcode: Line one line two
+            10:20 Xcode: Line one line two (30 min)
             10:12 searched "sendable" on github.com
             10:04 searched "swift actors" on www.google.com
             """
     )
 }
 
-@Test func currentContextDropsTheOldestLinesAndSaysHowManyToStayUnderTheLimit() {
+@Test func currentContextDropsTheShortestLinesAndSaysHowManyToStayUnderTheLimit() {
     let title = String(repeating: "日", count: 30)
     let visits = (0..<100).map { index in
         WindowVisit(
             app: "Safari",
             windowTitle: "\(title) \(index)",
             url: nil,
-            firstSeen: at(8, 0),
+            firstSeen: at(7, 0),
             lastSeen: at(8, index)
         )
     }
     let clock = DayRecap.clockFormatter(utc)
-    let newestFirst = visits.reversed().map { visit in
-        "\(clock.string(from: visit.lastSeen)) Safari: \(visit.windowTitle)"
+    let newestFirst = visits.reversed().enumerated().map { offset, visit in
+        "\(clock.string(from: visit.lastSeen)) Safari: \(visit.windowTitle) (\(159 - offset) min)"
     }
 
     let note = RecallQueries.currentContext(
         minutes: 30,
         visits: visits.shuffled(),
+        onScreen: spanOnScreen(visits),
         searches: [],
         timeZone: utc
     )
@@ -85,7 +98,7 @@ private func header(_ minutes: Int) -> String {
     #expect(note.utf8.count <= RecallQueries.currentByteLimit)
     #expect(shown > 1)
     #expect(Array(lines.dropLast()) == [header(30)] + newestFirst.prefix(shown))
-    #expect(lines.last?.hasPrefix("\(100 - shown) older entries left out") == true)
+    #expect(lines.last?.hasPrefix("\(100 - shown) more entries left out") == true)
     let oneMore = note.utf8.count + 1 + newestFirst[shown].utf8.count
     #expect(oneMore > RecallQueries.currentByteLimit)
 }
@@ -146,7 +159,7 @@ private func header(_ minutes: Int) -> String {
     #expect(
         note == """
             \(header(30))
-            10:04 Chrome: Write-Ahead Logging (sqlite.org)
+            10:04 Chrome: Write-Ahead Logging (sqlite.org) (<1 min)
             10:03 searched "sqlite wal checkpoint" on www.google.com
             """
     )
@@ -212,7 +225,7 @@ private func header(_ minutes: Int) -> String {
             08:00 to 08:45: topic 2
             07:00 to 07:45: topic 1
             \(header(30))
-            09:55 Xcode: Main.swift
+            09:55 Xcode: Main.swift (<1 min)
             """
     )
 }
@@ -254,15 +267,12 @@ private func header(_ minutes: Int) -> String {
             - swift actors: 2 searches, last Fri Nov 28
             - kayak paddle: 1 search, last Fri Nov 28
             \(header(30))
-            09:55 Xcode: Main.swift
+            09:55 Xcode: Main.swift (<1 min)
             """
     )
 }
 
-@Test func currentContextFallsBackToTheLastActiveDayAndRanksSearches() throws {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-current-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: folder) }
+private func openQueries(in folder: URL) throws -> (RecallDatabase, RecallQueries) {
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
     let queries = RecallQueries(
         database: database,
@@ -277,6 +287,14 @@ private func header(_ minutes: Int) -> String {
             )
         }
     )
+    return (database, queries)
+}
+
+@Test func currentContextFallsBackToTheLastActiveDayAndRanksSearches() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-current-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (database, queries) = try openQueries(in: folder)
     let now = Date()
     let yesterday = now.addingTimeInterval(-30 * 3_600)
     for minute in 0..<10 {
@@ -397,6 +415,7 @@ private func header(_ minutes: Int) -> String {
     let busy = RecallQueries.currentContext(
         minutes: 30,
         visits: visits,
+        onScreen: spanOnScreen(visits),
         searches: [],
         reading: reading,
         timeZone: utc
@@ -416,7 +435,145 @@ private func header(_ minutes: Int) -> String {
     let recentLines = busyLines.filter { $0.hasPrefix("09:") }
     #expect(recentLines.count >= RecallQueries.readingKeptRecentLines)
     #expect(busy.contains("09:59 Xcode: File29 with a long window title"))
-    #expect(busy.contains("older entries left out"))
+    #expect(busy.contains("more entries left out"))
+}
+
+private func zoomCall(from start: Date, to end: Date) -> [Moment] {
+    [
+        Moment(
+            timestamp: start,
+            appName: "zoom.us",
+            bundleID: "us.zoom.xos",
+            windowTitle: "Zoom Meeting",
+            text: "",
+            source: .accessibility,
+            updatedAt: end
+        )
+    ]
+}
+
+private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
+    let speakers: [String?] = ["Ana", "Ben", "", nil, "Ana", " "]
+    return speakers.enumerated().map { index, speaker in
+        TranscriptRecord(
+            stream: .system,
+            startedAt: at(hour, minute + index * 5),
+            endedAt: at(hour, minute + index * 5 + 4),
+            speaker: speaker,
+            text: "secret plans"
+        )
+    }
+}
+
+@Test func currentContextNamesACallThatEndedHalfAnHourAgo() throws {
+    let line = try #require(
+        RecallQueries.lastCallLine(
+            moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+            transcripts: callSpeech(from: 9, 0),
+            now: at(10, 0),
+            clock: DayRecap.clockFormatter(utc)
+        )
+    )
+
+    #expect(line == "Last call: Zoom, 09:00 to 09:30, 30 min, 2 speakers")
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [],
+        searches: [],
+        lastCall: line,
+        timeZone: utc
+    )
+    #expect(note.hasPrefix(line + "\n"))
+    #expect(!note.contains("secret plans"))
+}
+
+@Test func lastCallCountsSpeakersPerStreamAndSkipsTheCountWithoutLabels() {
+    let unlabeled = callSpeech(from: 9, 0).map { line in
+        var line = line
+        line.speaker = nil
+        return line
+    }
+    let mixed = callSpeech(from: 9, 0).enumerated().map { index, line in
+        var line = line
+        line.stream = index.isMultiple(of: 2) ? .mic : .system
+        line.speaker = "Speaker 2"
+        return line
+    }
+
+    let quiet = RecallQueries.lastCallLine(
+        moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+        transcripts: unlabeled,
+        now: at(10, 0),
+        clock: DayRecap.clockFormatter(utc)
+    )
+    let both = RecallQueries.lastCallLine(
+        moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+        transcripts: mixed,
+        now: at(10, 0),
+        clock: DayRecap.clockFormatter(utc)
+    )
+
+    #expect(quiet == "Last call: Zoom, 09:00 to 09:30, 30 min")
+    #expect(both == "Last call: Zoom, 09:00 to 09:30, 30 min, 2 speakers")
+}
+
+@Test func currentContextLeavesOutACallThatEndedThreeHoursAgo() {
+    let line = RecallQueries.lastCallLine(
+        moments: zoomCall(from: at(9, 0), to: at(9, 30)),
+        transcripts: callSpeech(from: 9, 0),
+        now: at(12, 30),
+        clock: DayRecap.clockFormatter(utc)
+    )
+
+    #expect(line == nil)
+}
+
+@Test func currentContextHasNoCallLineWithoutACall() {
+    let moments = [
+        Moment(
+            timestamp: at(9, 0),
+            appName: "Xcode",
+            bundleID: "com.apple.dt.Xcode",
+            windowTitle: "Main.swift",
+            text: "",
+            source: .accessibility,
+            updatedAt: at(9, 30)
+        )
+    ]
+    let line = RecallQueries.lastCallLine(
+        moments: moments,
+        transcripts: callSpeech(from: 9, 0),
+        now: at(10, 0),
+        clock: DayRecap.clockFormatter(utc)
+    )
+
+    #expect(line == nil)
+}
+
+@Test func currentContextStaysUnderTheLimitWithTheCallLine() {
+    let line = "Last call: Google Meet, 08:00 to 09:40, 100 min, 12 speakers"
+    let visits = (0..<100).map { index in
+        WindowVisit(
+            app: "Safari",
+            windowTitle: "\(String(repeating: "日", count: 30)) \(index)",
+            url: nil,
+            firstSeen: at(8, 0),
+            lastSeen: at(8, index)
+        )
+    }
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        lastCall: line,
+        timeZone: utc
+    )
+
+    #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(note.hasPrefix(line + "\n"))
+    #expect(note.contains("more entries left out"))
 }
 
 @Test func researchingLabelsStayUnderTheirByteLimit() {
@@ -498,4 +655,308 @@ private func header(_ minutes: Int) -> String {
     let awayPages = RecallQueries.readingPages(moments, away: away)
 
     #expect(awayPages.first?.visits.map(\.dwell) == [120, 60])
+}
+
+private func xcode(_ title: String, seen minute: Int) -> WindowVisit {
+    WindowVisit(
+        app: "Xcode",
+        windowTitle: title,
+        url: nil,
+        firstSeen: at(10, 0),
+        lastSeen: at(10, minute)
+    )
+}
+
+private func xcodeTime(_ seconds: [String: TimeInterval]) -> [DayRecap.WindowKey: TimeInterval] {
+    Dictionary(
+        uniqueKeysWithValues: seconds.map { title, value in
+            (DayRecap.WindowKey(app: "Xcode", title: title, url: nil), value)
+        }
+    )
+}
+
+@Test func currentContextRanksWindowsByTimeOnScreenAfterTheNewest() {
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [
+            xcode("Mid.swift", seen: 25),
+            xcode("Now.swift", seen: 29),
+            xcode("Long.swift", seen: 10),
+        ],
+        onScreen: xcodeTime(["Now.swift": 120, "Long.swift": 1_500, "Mid.swift": 600]),
+        searches: [
+            WebSearchList.Search(
+                query: "swift actors",
+                site: "www.google.com",
+                searchedAt: at(10, 28)
+            )
+        ],
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            \(header(30))
+            10:29 Xcode: Now.swift (2 min)
+            10:10 Xcode: Long.swift (25 min)
+            10:25 Xcode: Mid.swift (10 min)
+            10:28 searched "swift actors" on www.google.com
+            """
+    )
+}
+
+@Test func currentContextDropsWindowsOnScreenUnderFifteenSeconds() {
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [
+            xcode("Now.swift", seen: 29),
+            xcode("Glance.swift", seen: 20),
+            xcode("Edge.swift", seen: 15),
+        ],
+        onScreen: xcodeTime(["Now.swift": 60, "Glance.swift": 14, "Edge.swift": 15]),
+        searches: [],
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            \(header(30))
+            10:29 Xcode: Now.swift (1 min)
+            10:15 Xcode: Edge.swift (<1 min)
+            """
+    )
+}
+
+@Test func currentContextKeepsTheNewestWindowEvenWhenItWasShort() {
+    let visits = [xcode("Long.swift", seen: 10), xcode("Now.swift", seen: 29)]
+
+    let short = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: xcodeTime(["Now.swift": 3, "Long.swift": 1_500]),
+        searches: [],
+        timeZone: utc
+    )
+    let unknown = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        searches: [],
+        timeZone: utc
+    )
+
+    #expect(
+        short == """
+            \(header(30))
+            10:29 Xcode: Now.swift (<1 min)
+            10:10 Xcode: Long.swift (25 min)
+            """
+    )
+    #expect(
+        unknown == """
+            \(header(30))
+            10:29 Xcode: Now.swift (<1 min)
+            """
+    )
+}
+
+@Test func currentContextRoundsTimeOnScreenToWholeMinutes() {
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [
+            xcode("A.swift", seen: 29),
+            xcode("B.swift", seen: 20),
+            xcode("C.swift", seen: 21),
+            xcode("D.swift", seen: 22),
+        ],
+        onScreen: xcodeTime([
+            "A.swift": 29,
+            "B.swift": 89,
+            "C.swift": 90,
+            "D.swift": 3_600,
+        ]),
+        searches: [],
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            \(header(30))
+            10:29 Xcode: A.swift (<1 min)
+            10:22 Xcode: D.swift (60 min)
+            10:21 Xcode: C.swift (2 min)
+            10:20 Xcode: B.swift (1 min)
+            """
+    )
+}
+
+@Test func currentContextKeepsTheNewestAndTheLongestWindowsUnderTheLimit() {
+    let title = String(repeating: "日", count: 30)
+    let visits = (0..<100).map { index in
+        WindowVisit(
+            app: "Safari",
+            windowTitle: "\(title) \(index)",
+            url: nil,
+            firstSeen: at(8, 0),
+            lastSeen: at(8, index)
+        )
+    }
+    let seconds = Dictionary(
+        uniqueKeysWithValues: visits.enumerated().map { index, visit in
+            (
+                DayRecap.WindowKey(app: visit.app, title: visit.windowTitle, url: visit.url),
+                index == 99 ? 5 : Double(100 - index) * 60
+            )
+        }
+    )
+    let clock = DayRecap.clockFormatter(utc)
+    let expected = [99] + Array(0..<99)
+    let ranked = expected.map { index in
+        let time = index == 99 ? "<1 min" : "\(100 - index) min"
+        return "\(clock.string(from: visits[index].lastSeen)) Safari: \(title) \(index) (\(time))"
+    }
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits.shuffled(),
+        onScreen: seconds,
+        searches: [],
+        timeZone: utc
+    )
+
+    let lines = note.split(separator: "\n").map(String.init)
+    let shown = lines.count - 2
+    #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(shown > 1)
+    #expect(Array(lines.dropLast()) == [header(30)] + ranked.prefix(shown))
+    #expect(lines.last?.hasPrefix("\(100 - shown) more entries left out") == true)
+}
+
+@Test func currentContextTakesTimeOnScreenFromTheRecordedMoments() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-current-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (database, queries) = try openQueries(in: folder)
+    let now = Date()
+    let moments: [(String, Double, Double?)] = [
+        ("Xcode", -1_200, -480),
+        ("Slack", -480, nil),
+        ("Notes", -475, -120),
+        ("Terminal", -60, nil),
+    ]
+    for (app, start, end) in moments {
+        try database.moments.insert(
+            Moment(
+                timestamp: now.addingTimeInterval(start),
+                appName: app,
+                bundleID: "com.example.\(app)",
+                windowTitle: "\(app) window",
+                text: "",
+                source: .accessibility,
+                updatedAt: end.map { now.addingTimeInterval($0) }
+            )
+        )
+    }
+
+    let note = try queries.currentContext(minutes: 30, until: now)
+
+    let lines = note.split(separator: "\n").map(String.init)
+    #expect(lines.first == "Now: Terminal: Terminal window")
+    let windows = lines.filter { $0.hasSuffix(" min)") }
+    #expect(windows.count == 3)
+    #expect(windows.first?.hasSuffix("Terminal: Terminal window (<1 min)") == true)
+    #expect(windows.dropFirst().first?.hasSuffix("Xcode: Xcode window (12 min)") == true)
+    #expect(windows.last?.hasSuffix("Notes: Notes window (7 min)") == true)
+    #expect(!windows.contains { $0.contains("Slack") })
+}
+
+private func frontMoment(_ title: String, url: String?, seen minute: Int) -> Moment {
+    Moment(
+        timestamp: at(10, minute),
+        appName: "Safari",
+        bundleID: "com.apple.Safari",
+        windowTitle: title,
+        url: url,
+        text: "",
+        source: .accessibility
+    )
+}
+
+@Test func nowLineNamesTheAppTitleAndHostOfTheNewestMoment() {
+    let page = frontMoment(
+        "Write-Ahead Logging - Safari",
+        url: "https://sqlite.org/wal.html",
+        seen: 29
+    )
+    let notes = frontMoment("Groceries\nlist", url: nil, seen: 29)
+
+    #expect(
+        RecallQueries.nowLine(page, since: at(10, 0))
+            == "Now: Safari: Write-Ahead Logging (sqlite.org)"
+    )
+    #expect(RecallQueries.nowLine(notes, since: at(10, 0)) == "Now: Safari: Groceries list")
+    #expect(RecallQueries.nowLine(page, since: at(10, 30)) == nil)
+    #expect(RecallQueries.nowLine(nil, since: at(10, 0)) == nil)
+}
+
+@Test func currentContextPutsTheNowLineFirst() {
+    let session = WorkSession(start: at(9, 0), end: at(9, 40), momentIDs: [], name: "swift tests")
+    let front = RecallQueries.nowLine(
+        frontMoment("Main.swift", url: nil, seen: 29),
+        since: at(10, 0)
+    )
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: [xcode("Main.swift", seen: 29)],
+        searches: [],
+        sessions: [session],
+        nowLine: front,
+        lastCall: "Last call: Zoom, 09:00 to 09:30, 30 min",
+        timeZone: utc
+    )
+
+    #expect(
+        note == """
+            Now: Safari: Main.swift
+            Work sessions in the last 4 hours, newest first, times in \(utc.identifier):
+            09:00 to 09:40: swift tests
+            Last call: Zoom, 09:00 to 09:30, 30 min
+            \(header(30))
+            10:29 Xcode: Main.swift (<1 min)
+            """
+    )
+}
+
+@Test func currentContextStaysUnderTheLimitAndKeepsTheNowLine() throws {
+    let title = String(repeating: "日", count: 30)
+    let longest = String(repeating: "😀", count: 100)
+    let now = try #require(
+        RecallQueries.nowLine(
+            frontMoment(longest, url: "https://example.com/a", seen: 29),
+            since: at(10, 0)
+        )
+    )
+    let visits = (0..<100).map { index in
+        WindowVisit(
+            app: "Safari",
+            windowTitle: "\(title) \(index)",
+            url: nil,
+            firstSeen: at(8, 0),
+            lastSeen: at(8, index)
+        )
+    }
+
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        nowLine: now,
+        timeZone: utc
+    )
+
+    #expect(now.hasSuffix("… (example.com)"))
+    #expect(note.utf8.count <= RecallQueries.currentByteLimit)
+    #expect(note.hasPrefix(now + "\n" + header(30) + "\n"))
+    #expect(note.contains("more entries left out"))
 }

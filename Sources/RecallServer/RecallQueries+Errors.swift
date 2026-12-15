@@ -31,12 +31,14 @@ extension RecallQueries {
         _ moments: [Moment],
         searches: [WebSearchList.Search] = [],
         limit: Int,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        detect: (String, String) -> [String] = { ErrorLineDetector.errors(in: $0, title: $1) }
     ) -> String {
         let clock = DayRecap.clockFormatter(timeZone)
+        let found = errorsPerMoment(moments, detect: detect)
         var firstSeen: [String: Date] = [:]
-        for moment in moments {
-            for error in ErrorLineDetector.errors(in: moment.text, title: moment.windowTitle) {
+        for (moment, errors) in zip(moments, found) {
+            for error in errors {
                 firstSeen[error] = min(firstSeen[error] ?? moment.timestamp, moment.timestamp)
             }
         }
@@ -45,8 +47,7 @@ extension RecallQueries {
         var seen: Set<String> = []
         var lines: [String] = []
         var shownErrors = 0
-        for moment in moments where shownErrors < limit {
-            let errors = ErrorLineDetector.errors(in: moment.text, title: moment.windowTitle)
+        for (moment, errors) in zip(moments, found) where shownErrors < limit {
             for error in errors {
                 guard shownErrors < limit, seen.insert(error).inserted else { continue }
                 shownErrors += 1
@@ -66,6 +67,21 @@ extension RecallQueries {
         let header =
             "Error lines seen on screen, newest first, times in \(timeZone.identifier):"
         return ([header] + lines).joined(separator: "\n")
+    }
+
+    static func errorsPerMoment(
+        _ moments: [Moment],
+        detect: (String, String) -> [String]
+    ) -> [[String]] {
+        var last: [String: (text: String, errors: [String])] = [:]
+        return moments.map { moment in
+            if let previous = last[moment.windowTitle], previous.text == moment.text {
+                return previous.errors
+            }
+            let errors = detect(moment.text, moment.windowTitle)
+            last[moment.windowTitle] = (moment.text, errors)
+            return errors
+        }
     }
 
     static func searchLines(after start: Date, in searches: [WebSearchList.Search]) -> [String] {

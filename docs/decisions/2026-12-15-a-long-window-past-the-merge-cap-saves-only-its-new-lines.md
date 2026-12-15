@@ -1,12 +1,12 @@
 # A long window past the merge cap saves only its new lines
 
-Harsha's Dec 12 to 13 export held 77.6 million characters of screen text in 18.6 hours, and only 2.4% of it was new lines. 96% came from one Codex chat window: a new moment of about 20,000 characters every 2.2 seconds, with a median of 0.4% new lines. Of the neighbouring moments of that window that did not merge, 82% failed only on `MomentMerge.maximumMergedCharacters`. A long chat is always over the cap, so each streamed line started a full copy of the window. That cost about 4 MB of text an hour and filled search and MCP results with near-copies.
+A long chat can exceed the merge cap on every scroll. Saving the whole window each time fills storage and search results with near-duplicates.
 
 This changes the last line of "2026-12-12: A scrolling window stays one moment and keeps the lines that scrolled away" in `DECISIONS.md`: "A merged moment stops growing at 20,000 characters, and the next screen then starts a new one."
 
 ## What we chose
 
-When a merge would pass the cap and the screen has lines the last moment did not hold, `CapturePipeline` saves a new moment with only those lines, in screen order. The next screens of the same window add their new lines to it, so the cap now counts new lines. When that moment reaches 20,000 characters, another one starts the same way. A screen that is not a merge (another window, a gap of a minute, or under half of its lines shared) starts a full moment again, as before.
+When a merge would pass the cap by carrying earlier lines and the screen also has new lines, `CapturePipeline` saves a new moment with only those lines, in screen order. The next screens of the same window add their new lines to it, so the cap now counts new lines. When that moment reaches 20,000 characters, another one starts the same way. A screen that is not a merge (another window, a gap of a minute, or under half of its lines shared) starts a full moment again, as before.
 
 A new line is a line of the redacted screen that is neither in the last moment nor on the last screen. If a line grows in place, such as a reply streaming in, the grown line replaces the shorter one, so a reply is kept once and not once per capture. This uses the same rule as `MomentMerge.keepsEveryLine`.
 
