@@ -1,4 +1,5 @@
 import AppKit
+import RecallCore
 import RecallKit
 import SwiftUI
 
@@ -10,6 +11,9 @@ final class SettingsModel {
     var loginStatus = LoginItemStatus.notFound
     var permissions: PermissionReport?
     var receipt: String?
+    var hiddenApps: [ActiveAppHide] = []
+    var hiddenAppsUnavailable = false
+    private let dataDirectory: URL
     var hotKeys: [String] = []
     var presentation = UUID()
     private let check: () -> PermissionReport
@@ -20,9 +24,11 @@ final class SettingsModel {
     init(
         login: LoginItem = .system,
         check: @escaping () -> PermissionReport = Permissions.current,
+        dataDirectory: URL,
         usage: @escaping () -> String?,
         handle: @escaping (MenuAction) -> Void
     ) {
+        self.dataDirectory = dataDirectory
         self.check = check
         self.login = login
         self.usage = usage
@@ -34,6 +40,15 @@ final class SettingsModel {
         case .general: loginStatus = login.status
         case .permissions: permissions = check()
         case .aiApps: receipt = usage()
+        case .hiddenApps:
+            do {
+                hiddenApps = try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
+                    .activeAppHides()
+                hiddenAppsUnavailable = false
+            } catch {
+                hiddenApps = []
+                hiddenAppsUnavailable = true
+            }
         default: break
         }
     }
@@ -147,6 +162,7 @@ private struct SettingsView: View {
                         default: EmptyView()
                         }
                     }
+                    if model.section == .hiddenApps { HiddenAppsSection(model: model) }
                     if model.section == .storage && model.state.googleDrive != nil {
                         Text(
                             "When the archive is on, Recall checks the encrypted copy on Drive before removing older video and audio from this Mac."

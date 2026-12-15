@@ -6,6 +6,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case recording = "Recording"
     case aiApps = "AI Apps"
+    case hiddenApps = "Hidden Apps"
     case storage = "Storage"
     case permissions = "Permissions"
     case advanced = "Advanced"
@@ -18,6 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .recording: "record.circle"
         case .aiApps: "sparkles"
+        case .hiddenApps: "eye.slash"
         case .storage: "externaldrive"
         case .permissions: "hand.raised"
         case .advanced: "slider.horizontal.3"
@@ -71,6 +73,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     )
                 )
             )
+        case .hiddenApps:
+            entries.append(.info(FrontApp.sharingScope))
         case .storage:
             button("Open Data Folder", .openDataFolder)
             if let drive = state.googleDrive {

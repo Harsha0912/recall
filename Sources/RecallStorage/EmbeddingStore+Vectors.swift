@@ -8,6 +8,7 @@ extension EmbeddingStore {
         filter: VectorFilter,
         _ body: (StoredVector) throws -> Void
     ) throws {
+        let shown = try HiddenFunction.shownSQL(hidden, table: "m.")
         try readVectorPages(
             sql: """
                 SELECT e.moment_rowid, e.chunk, coalesce(v.vector, e.vector), e.rowid
@@ -18,7 +19,7 @@ extension EmbeddingStore {
                   AND (?2 IS NULL OR m.app_name = ?2 COLLATE NOCASE OR m.bundle_id = ?2)
                   AND (?3 IS NULL OR m.timestamp >= ?3)
                   AND (?4 IS NULL OR m.timestamp < ?4)
-                  AND e.rowid > ?5
+                  AND e.rowid > ?5 AND \(shown)
                 ORDER BY e.rowid
                 LIMIT ?6
                 """,
