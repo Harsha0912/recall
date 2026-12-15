@@ -34,7 +34,7 @@ public enum ConfigSummary {
                     }
                 ),
             "Screen content captured during a timer stays hidden after it ends.",
-            "Restart existing MCP sessions and reopen Recall after changes.",
+            "Changes apply on the next request or context copy.",
         ]
     }
 

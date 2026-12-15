@@ -136,7 +136,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(details.contains("forever, even after removal"))
     #expect(details.contains("Always hides past and future screen data while active"))
     #expect(details.contains("audio transcripts and local search stay available"))
-    #expect(details.contains("Restart existing MCP sessions"))
+    #expect(details.contains("Changes apply on the next request"))
     #expect(SettingsSection.hiddenApps.entries(for: MenuState()) == [.info(details)])
 }
 
