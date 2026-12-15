@@ -114,11 +114,18 @@ private func reply(_ json: String) throws -> SearchReply {
         #expect(plain == String(decoding: expected, as: UTF8.self))
     }
 
+    let preview = try await answer(tools, ["q": "Safari", "format": "lines"])
+    #expect(try await answer(tools, ["q": "Safari", "format": "compact"]) == preview)
+    let grouped = await tools.call(
+        "search",
+        arguments: ["q": "Safari", "format": "compact", "group": "day"]
+    )
+    #expect(grouped.objectValue?["isError"] == .bool(true))
     let wrong = await tools.call("search", arguments: ["q": "Safari", "format": "xml"])
     #expect(wrong.objectValue?["isError"] == .bool(true))
     let search = try #require(MCPTools.definitions.first?.objectValue)
     let properties = search["inputSchema"]?.objectValue?["properties"]?.objectValue
-    #expect(properties?["format"]?.objectValue?["enum"] == .array(["json", "lines"]))
+    #expect(properties?["format"]?.objectValue?["enum"] == .array(["json", "lines", "compact"]))
 }
 
 @Test func linesMaskSecretsAndStayOneLinePerMatch() async throws {
@@ -150,4 +157,34 @@ private func reply(_ json: String) throws -> SearchReply {
     let trip = try await answer(tools, asked)
     #expect(trip.contains("(example.com)"))
     #expect(!trip.contains("abcdef123456"))
+}
+
+@Test func compactSearchKeepsEveryApprovalConditionInTheToolReply() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try await makeTools(folder, meaning: false)
+    let queries = try #require(tools.queries)
+    for index in 1...8 {
+        let start = Date(timeIntervalSince1970: 1_800_500_000 + Double(index) * 60)
+        try queries.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(12),
+                speaker: "Reviewer",
+                text: "Linden item \(index). Wait for approval \(index)."
+            )
+        )
+    }
+
+    let text = try await answer(
+        tools,
+        ["q": "Linden", "format": "compact", "limit": .integer(100), "mode": "keyword"]
+    )
+    #expect(text.contains("#1 audio Reviewer"))
+    let rows = text.split(separator: "\n").filter { $0.first?.isNumber == true }
+    #expect(rows.count == 8)
+    for index in 1...8 {
+        #expect(rows.contains { $0.contains("Wait for approval \(index).") })
+    }
 }
