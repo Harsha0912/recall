@@ -449,12 +449,18 @@ private func toolText(_ reply: [String: Any]) -> String {
 @Test func theStandupPromptIsListedAndUsesTheDaysRecap() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let digests = test.folder.appendingPathComponent("digests")
-    try FileManager.default.createDirectory(at: digests, withIntermediateDirectories: true)
-    try "# A quiet day".write(
-        to: digests.appendingPathComponent("2026-11-28.md"),
-        atomically: true,
-        encoding: .utf8
+    let noon = try #require(
+        Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 12))
+    )
+    try test.database.moments.insert(
+        Moment(
+            timestamp: noon,
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Groceries",
+            text: "milk",
+            source: .accessibility
+        )
     )
     let server = MCPServer(queries: test.queries)
 
@@ -475,7 +481,8 @@ private func toolText(_ reply: [String: Any]) -> String {
     let content = messages.first?["content"] as? [String: Any]
     let text = try #require(content?["text"] as? String)
     #expect(text.hasPrefix(MCPTools.standupAsk))
-    #expect(text.hasSuffix("# A quiet day"))
+    #expect(text.contains("\n\n# Recap for 2026-11-28\n"))
+    #expect(text.contains("- Notes: Groceries, "))
 }
 
 @Test func theWeekPromptSplitsTodaysTimeByTheFoldersGiven() async throws {

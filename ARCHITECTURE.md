@@ -424,8 +424,7 @@ RecallServer answers other programs: a REST API and an MCP server. It uses Apple
                               v
                         RecallQueries  --> SearchProviding (ServiceSearch -> SearchService)
                               |        --> RecallDatabase (moments, transcripts)
-                              |        --> RecordingControl (POST /v1/control only)
-                              `------> <data folder>/digests/<date>.md
+                              `------> RecordingControl (POST /v1/control only)
 ```
 
 - **Two ways in, one set of answers.** `RecallQueries` holds search, timeline, transcript, digest and control. REST query strings and MCP tool arguments both become a `QueryParameters` (a dictionary of strings), so both go through the same checks, limits and error messages. `MCPTools` turns typed JSON arguments into the strings REST would have received.
