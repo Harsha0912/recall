@@ -75,7 +75,7 @@ struct VisualSpikeCommand: ParsableCommand {
                 : await VisualSpike.runSynthetic(context: context, minutes: minutes, screen: screen)
         }
         report.lines.forEach { print($0) }
-        try readOneFrameBack(context: context, key: key, folder: folder)
+        try readOneFrameBack(context: context, live: live)
         if ocr {
             try printOCRCost(screen: screen)
         }
@@ -98,11 +98,12 @@ struct VisualSpikeCommand: ParsableCommand {
         )
     }
 
-    private func readOneFrameBack(context: CaptureContext, key: Data, folder: URL) throws {
-        let reader = FrameReader(
-            database: context.database,
-            files: try EncryptedFileStore(dataDirectory: folder, key: key)
-        )
+    func readOneFrameBack(context: CaptureContext, live: Bool) throws {
+        guard !live else {
+            print("Read back:           skipped for live screen data")
+            return
+        }
+        let reader = FrameReader(database: context.database, files: try context.mediaFiles.store())
         guard
             let frame = try context.database.video.frames(from: .distantPast, to: .distantFuture)
                 .dropFirst(5).first
@@ -111,9 +112,7 @@ struct VisualSpikeCommand: ParsableCommand {
             return
         }
         let image = try RunLoopWait.run { try await reader.image(of: frame) }
-        let output = folder.appendingPathComponent("frame.png")
-        try FrameReader.writePNG(image, to: output)
-        print("Read back:           frame \(frame.id ?? 0) as \(image.width)x\(image.height) PNG")
+        print("Read back:           frame \(frame.id ?? 0) as \(image.width)x\(image.height)")
     }
 
     private func printOCRCost(screen: SyntheticScreen) throws {
