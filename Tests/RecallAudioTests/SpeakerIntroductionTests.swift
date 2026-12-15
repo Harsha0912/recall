@@ -8,7 +8,6 @@ import Testing
     ("I am Anjali.", "Anjali"),
     ("Hi, I'm Anjali and I work on Recall.", "Anjali"),
     ("Hello everyone, my name is Harsha.", "Harsha"),
-    ("This is Harsha speaking.", "Harsha"),
     ("Yeah, so I’m Priya.", "Priya"),
 ])
 func aSelfIntroductionGivesTheName(text: String, name: String) {
@@ -22,6 +21,8 @@ func aSelfIntroductionGivesTheName(text: String, name: String) {
     "This is Monday.",
     "I'm Sorry, say that again.",
     "And this is Harsha, my brother.",
+    "This is Priya, she joins us today.",
+    "Hi, this is Harsha speaking.",
     "I'm Anjali's brother.",
     "my name is anjali",
     "I'm OK with that.",
@@ -59,7 +60,7 @@ private func record(_ stream: AudioStream, _ speaker: String?, _ text: String) -
     let records = [
         record(.system, "Speaker 1", "I am Anjali."),
         record(.system, "Speaker 1", "My name is Priya."),
-        record(.system, "Speaker 2", "This is Harsha."),
+        record(.system, "Speaker 2", "I am Harsha."),
         record(.system, "Speaker 3", "I'm Harsha."),
         record(.system, nil, "I'm Ravi."),
     ]

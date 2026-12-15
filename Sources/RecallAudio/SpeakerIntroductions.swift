@@ -19,7 +19,7 @@ public enum SpeakerIntroductions {
     private static let pattern: NSRegularExpression = {
         let lead = "(?:^|[.!?,;:]\\s*)"
         let filler = "(?:(?i:hi|hello|hey|yeah|yes|so|okay|ok|um|uh)[,\\s]+)*"
-        let phrase = "(?i:i\\s+am|i['’]m|my\\s+name\\s+is|this\\s+is)\\s+"
+        let phrase = "(?i:i\\s+am|i['’]m|my\\s+name\\s+is)\\s+"
         let name = "(\\p{Lu}\\p{Ll}{1,19})(?![\\p{L}'’-])"
         do {
             return try NSRegularExpression(pattern: lead + filler + phrase + name)

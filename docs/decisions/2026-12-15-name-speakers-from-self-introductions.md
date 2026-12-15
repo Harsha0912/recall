@@ -1,10 +1,10 @@
 # Show a speaker by the name they introduced themselves with
 
-On the microphone "Me" is the first voice heard, not the user, and other voices are only numbered. When a speaker says "I am Anjali", "I'm Anjali", "my name is Anjali" or "this is Anjali", the printed transcript now shows that speaker as "Anjali" in place of "Me" or "Speaker N".
+On the microphone "Me" is the first voice heard, not the user, and other voices are only numbered. When a speaker says "I am Anjali", "I'm Anjali" or "my name is Anjali", the printed transcript now shows that speaker as "Anjali" in place of "Me" or "Speaker N".
 
 ## What counts as an introduction
 
-`SpeakerIntroductions.name(in:)` looks for one of those four phrases at the start of a sentence or after a comma, optionally after "hi", "hello", "yeah", "so" and similar. The next word must be one capitalized word of 2 to 20 letters and must not be followed by more letters or an apostrophe. A short list of words that are not names ("Sure", "Monday", "Going" and so on) is rejected. "I am going", "I'm sure", "this is Monday" and "and this is Harsha, my brother" do not count.
+`SpeakerIntroductions.name(in:)` looks for one of those three phrases at the start of a sentence or after a comma, optionally after "hi", "hello", "yeah", "so" and similar. The next word must be one capitalized word of 2 to 20 letters and must not be followed by more letters or an apostrophe. A short list of words that are not names ("Sure", "Monday", "Going" and so on) is rejected. "I am going" and "I'm sure" do not count. "This is Priya" does not count either, because people say it to introduce someone else as often as themselves.
 
 ## When a name is used
 
