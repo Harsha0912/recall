@@ -178,7 +178,15 @@ public struct MCPServer: Sendable {
         -> JSONRPCReply
     {
         guard let name = params["name"]?.stringValue, MCPTools.names.contains(name) else {
-            return .failure(id: id, code: -32_602, message: "Unknown tool.")
+            let asked = params["name"]?.stringValue.map {
+                " " + MCPTools.quoted(String($0.prefix(100)))
+            }
+            let tools = MCPTools.names.joined(separator: ", ")
+            return .failure(
+                id: id,
+                code: -32_602,
+                message: "Unknown tool\(asked ?? ""). Tools: \(tools)."
+            )
         }
         let arguments = params["arguments"]?.objectValue ?? [:]
         return .success(id: id, result: await run(name, arguments: arguments, tools: tools))

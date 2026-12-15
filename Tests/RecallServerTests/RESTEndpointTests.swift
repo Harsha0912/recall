@@ -195,6 +195,59 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(entries.compactMap { $0["text"] as? String } == ["at 100.1", "at 100.4", "at 100.9"])
     #expect(json?["hasMore"] as? Bool == true)
     #expect(json?["nextSince"] as? String == Date(timeIntervalSince1970: 200).ISO8601Format())
+    #expect(json?["note"] == nil)
+}
+
+@Test func transcriptOmitsBudgetNoteWhenTheLimitSplitsASecond() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for seconds in [100.0, 101.1, 101.2] {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: seconds),
+                endedAt: Date(timeIntervalSince1970: seconds + 0.1),
+                speaker: "me",
+                text: "short"
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 10).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 300).ISO8601Format()
+
+    let (_, json) = try await test.get("/v1/transcript?since=\(since)&until=\(until)&limit=2")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.count == 1)
+    #expect(json?["hasMore"] as? Bool == true)
+    #expect(json?["nextSince"] as? String == Date(timeIntervalSince1970: 101).ISO8601Format())
+    #expect(json?["note"] == nil)
+}
+
+@Test func transcriptSaysWhenTheByteBudgetEndsThePageBeforeTheLimit() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    for index in 0..<20 {
+        try test.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: 10_000 + Double(index * 10)),
+                endedAt: Date(timeIntervalSince1970: 10_005 + Double(index * 10)),
+                speaker: "me",
+                text: String(repeating: "word ", count: 200)
+            )
+        )
+    }
+    let since = Date(timeIntervalSince1970: 10_000).ISO8601Format()
+    let until = Date(timeIntervalSince1970: 20_000).ISO8601Format()
+
+    let (_, json) = try await test.get("/v1/transcript?since=\(since)&until=\(until)&limit=2000")
+
+    let entries = try #require(json?["entries"] as? [[String: Any]])
+    #expect(entries.count < 20)
+    #expect(json?["hasMore"] as? Bool == true)
+    #expect(json?["nextSince"] as? String != nil)
+    #expect(json?["note"] as? String == RecallQueries.transcriptPageNote)
 }
 
 @Test func transcriptFiltersBySpeaker() async throws {
@@ -322,6 +375,7 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(nextSince == Date(timeIntervalSince1970: 1_005).ISO8601Format())
     #expect(secondEntries.compactMap { $0["text"] as? String } == ["second"])
     #expect(second?["hasMore"] as? Bool == false)
+    #expect(second?["note"] == nil)
 }
 
 @Test func digestIgnoresAPlaintextFileAndBuildsTheRecap() async throws {

@@ -8,6 +8,8 @@ The app, the command line tool and the MCP server each run the media sweep when 
 
 `RecallDatabase.insertVideo` now uses `inWriteScope` instead of `inTransaction`. Called on its own it still opens its own transaction. Called inside the recovery transaction it uses a savepoint, because SQLite cannot start a transaction inside another one.
 
+Before it inserts, recovery also checks again, inside the transaction, that the `.row` file still holds the same row and that the media file is the one it checked before the wait: same file number, size and modification time. A "delete recent" can run while recovery waits for the lock and remove both files. Without this check recovery still saved a segment and its frames for the deleted recording. When the check fails, recovery saves nothing and leaves whatever is left for the next sweep. Comparing only the path and size was not enough, because a valid encrypted file of the same length put at the same path passed.
+
 ## Why not a unique index on `file`
 
 A unique index would stop duplicates for every writer, but it needs a schema migration, and existing databases that already hold duplicate rows would fail that migration until someone decides which row to keep. The only path that can insert a row for a file that another process may also insert is recovery, so locking that path is enough.
@@ -20,3 +22,4 @@ Recovery holds the write lock while it reads the list of media files, once per p
 
 - `Sources/RecallStorage/PendingMediaRows.swift`
 - `Tests/RecallStorageTests/MediaSweepTests.swift`: `aPendingRowSavedByAnotherProcessMidRecoveryIsNotSavedTwice` and `aPendingVideoRowIsRecoveredWithItsFrames`
+- `Tests/RecallKitTests/PendingRecoveryDeleteTests.swift`
