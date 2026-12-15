@@ -96,23 +96,28 @@ private final class Seen: @unchecked Sendable {
 
 @Test func anObserverSeesEachChangeWhetherTheFileIsReplacedOrRewritten() async throws {
     let control = RecordingControl(dataDirectory: temporaryFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
     let seen = Seen()
     let observation = control.observe(every: 0.1) { seen.add($0) }
     defer { observation.cancel() }
 
     try control.update { $0.paused = true }
     try await waitFor { seen.all.count == 1 }
-    try Data(#"{"paused": false}"#.utf8).write(to: control.fileURL)
+
+    let size = try Data(contentsOf: control.fileURL).count
+    var rewrite = Data(#"{"paused": false}"#.utf8)
+    try #require(rewrite.count <= size)
+    rewrite.append(Data(repeating: 0x20, count: size - rewrite.count))
+    let file = try FileHandle(forWritingTo: control.fileURL)
+    try file.write(contentsOf: rewrite)
+    try file.close()
     try await waitFor { seen.all.count == 2 }
-    try FileManager.default.removeItem(at: control.fileURL)
-    try control.update { $0.paused = true }
+
+    let replacement = RecordingState(paused: true, callMode: true)
+    try control.write(replacement)
     try await waitFor { seen.all.count == 3 }
 
-    #expect(
-        seen.all == [
-            RecordingState(paused: true), RecordingState(), RecordingState(paused: true),
-        ]
-    )
+    #expect(seen.all == [RecordingState(paused: true), RecordingState(), replacement])
 }
 
 @Test func anObserverPausesWhenAReadableControlBecomesInaccessible() async throws {
