@@ -196,6 +196,49 @@ private final class Steps: @unchecked Sendable {
     #expect(DatabaseUpgrade.running(in: folder) == nil)
 }
 
+@Test(arguments: ["-wal", "-shm"])
+func aFailedBackupSidecarRemovalCanBeRetried(suffix: String) throws {
+    let folder = try makeTemporaryFolder("backup-sidecar")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let name = "recall.db-backup-20270113-080000"
+    let sidecar = folder.appendingPathComponent(name + suffix)
+    let manager = FileManager.default
+    for part in ["", "-wal", "-shm"] {
+        try Data().write(to: folder.appendingPathComponent(name + part))
+    }
+    try manager.setAttributes([.immutable: true], ofItemAtPath: sidecar.path)
+    defer { try? manager.setAttributes([.immutable: false], ofItemAtPath: sidecar.path) }
+    let first = DatabaseUpgrade.removeAllBackups(in: folder, includingOrphans: true)
+    #expect(first.errors.count == 1)
+    #expect(first.removed.isEmpty)
+    #expect(manager.fileExists(atPath: sidecar.path))
+    #expect(DatabaseUpgrade.removeAllBackups(in: folder, includingOrphans: true).errors.count == 1)
+    try manager.setAttributes([.immutable: false], ofItemAtPath: sidecar.path)
+    #expect(DatabaseUpgrade.backups(in: folder).isEmpty)
+    #expect(DatabaseUpgrade.removeAllBackups(in: folder).removed.isEmpty)
+    #expect(manager.fileExists(atPath: sidecar.path))
+    let retry = DatabaseUpgrade.removeAllBackups(in: folder, includingOrphans: true)
+    #expect(retry.errors.isEmpty)
+    #expect(retry.removed == [name])
+    #expect(try manager.contentsOfDirectory(atPath: folder.path).isEmpty)
+}
+
+@Test func backupCleanupLeavesUnrelatedFilesAndDirectoriesAlone() throws {
+    let folder = try makeTemporaryFolder("backup-unrelated")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let name = "recall.db-backup-20270113-080000"
+    let directory = folder.appendingPathComponent(name + "-wal")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let kept = [
+        directory.appendingPathComponent("keep"), folder.appendingPathComponent(name + "-shm.tmp"),
+    ]
+    for file in kept { try Data().write(to: file) }
+    let result = DatabaseUpgrade.removeAllBackups(in: folder, includingOrphans: true)
+    #expect(result.removed.isEmpty)
+    #expect(result.errors.count == 1)
+    for file in kept { #expect(FileManager.default.fileExists(atPath: file.path)) }
+}
+
 @Test func backupsOlderThanAWeekAreListedForRemoval() throws {
     let folder = try makeTemporaryFolder("upgrade-backups")
     let now = Date(timeIntervalSince1970: 1_800_000_000)

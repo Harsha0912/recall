@@ -78,7 +78,7 @@ extension RecallDatabase {
         if !deleted.purged {
             markPurgePending()
         }
-        let backups = DatabaseUpgrade.removeAllBackups(in: directory)
+        let backups = DatabaseUpgrade.removeAllBackups(in: directory, includingOrphans: true)
         deleted.backups = backups.removed
         deleted.backupErrors = backups.errors
         return deleted

@@ -90,10 +90,10 @@ public struct DeletionReport: Equatable, Sendable {
                 + "an upgrade, because a copy still holds what you deleted."
         }
         if !records.backupErrors.isEmpty {
+            note += " " + records.backupErrors.joined(separator: "; ") + "."
             note +=
-                " Could not delete a database copy from before an upgrade, and it still holds "
-                + "what you deleted. Delete it by hand: "
-                + records.backupErrors.joined(separator: "; ") + "."
+                " A backup may still hold what you deleted. "
+                + "Check the backup files in Recall’s data folder."
         }
         return note
     }
