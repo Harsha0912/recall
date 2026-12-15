@@ -35,7 +35,9 @@ import Testing
         }
     )
 
+    #expect(recorder.lastSavedMicrophoneEnd != nil)
     await recorder.apply(RecordingState(paused: true))
+    #expect(recorder.lastSavedMicrophoneEnd == nil)
     await engine.openGate()
     await recorder.stop()
     await recorder.waitForChunkHandler()

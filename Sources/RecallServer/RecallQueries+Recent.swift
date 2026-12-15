@@ -9,8 +9,19 @@ extension RecallQueries {
         let range = try parameters.timeRange(defaultSpan: Self.recentActivitySpan)
         var onScreen: [DayRecap.WindowKey: TimeInterval]?
         if range.until.timeIntervalSince(range.since) <= Self.onScreenSpanLimit {
+            var moments = try database.moments.moments(
+                from: range.since,
+                to: range.until,
+                withText: false
+            )
+            for index in moments.indices {
+                moments[index].timestamp = max(moments[index].timestamp, range.since)
+                if let end = moments[index].updatedAt, end > range.until {
+                    moments[index].updatedAt = range.until
+                }
+            }
             onScreen = DayRecap.dwellByWindow(
-                try database.moments.moments(from: range.since, to: range.until, withText: false),
+                moments,
                 away: try database.moments.awayStretches(from: range.since, to: range.until)
             )
         }

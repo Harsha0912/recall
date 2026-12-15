@@ -65,6 +65,7 @@ private func totals(_ stream: AudioStream, samples: Int = 0, rejected: Int = 0, 
     system.push(speech, startingAt: start)
     let saved = totals(.system, samples: speech.count, saved: 1)
     #expect(await eventually { await recorder.statusDetails() == [rejected, gates, saved] })
+    #expect(recorder.lastSavedMicrophoneEnd == nil)
     #expect(
         await recorder.statusLine()
             == "mic recording, system recording, 1 clip saved, 1 without speech not saved"

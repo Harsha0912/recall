@@ -58,7 +58,12 @@ final class AppController {
 
     func show(_ report: ScreenTextSource.Report) {
         switch report {
-        case .captured(_, let total):
+        case .captured(let outcome, let total):
+            switch outcome {
+            case .saved(let moment), .updated(let moment):
+                state.lastScreenText = moment.updatedAt ?? moment.timestamp
+            default: break
+            }
             state.lastTick = .recording
             state.momentCount = total
         case .paused:

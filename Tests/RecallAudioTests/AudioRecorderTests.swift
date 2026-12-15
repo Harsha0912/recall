@@ -59,6 +59,9 @@ extension RetryTiming {
     let segment = try #require(rig.segments.first)
     #expect(chunk.audioSegmentID == segment.id)
     #expect(segment.stream == .mic)
+    #expect(rig.recorder.lastSavedMicrophoneEnd == chunk.endedAt)
+    await rig.recorder.discardBuffered()
+    #expect(rig.recorder.lastSavedMicrophoneEnd == nil)
     #expect(abs(segment.endedAt.timeIntervalSince(segment.startedAt) - 30) < 0.1)
     #expect(segment.file.hasPrefix("media/audio/") && segment.file.hasSuffix(".m4a.enc"))
 

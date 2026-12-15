@@ -33,13 +33,13 @@ public struct RecentDeleter: Sendable {
                 report.fileErrors.append("\(file): \(error)")
             }
         }
-        if !files.isEmpty, GoogleDriveSwitch.isOn(in: mediaFolder.dataDirectory) {
-            do {
-                try DriveForgetList.add(files, in: mediaFolder.dataDirectory)
-                report.driveRemovalQueued = true
-            } catch {
-                report.fileErrors.append("copies on Google Drive: \(error)")
-            }
+        do {
+            report.driveRemovalQueued = try DriveForgetList.addIfEnabled(
+                files,
+                in: mediaFolder.dataDirectory
+            )
+        } catch {
+            report.fileErrors.append("copies on Google Drive: \(error)")
         }
         return report
     }
