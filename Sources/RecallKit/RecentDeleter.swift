@@ -65,6 +65,7 @@ public struct DeletionReport: Equatable, Sendable {
         }
         let counts =
             count(records.moments, "screen moment") + ", "
+            + (records.pins == 0 ? "" : count(records.pins, "pin") + ", ")
             + count(records.transcriptSegments, "transcript segment") + ", "
             + count(records.audioSegments.count, "audio record") + ", "
             + count(records.videoSegments.count, "video record") + " and "

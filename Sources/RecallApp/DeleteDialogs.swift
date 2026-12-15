@@ -9,7 +9,7 @@ enum DeleteDialogs {
         alert.alertStyle = .warning
         alert.messageText = "Delete the last \(span)?"
         alert.informativeText =
-            "Recall deletes the screen text, transcripts, audio and video it saved "
+            "Recall deletes the screen text, pins, transcripts, audio and video it saved "
             + "in the last \(span). A recording that only partly falls in "
             + "that time is deleted whole. This cannot be undone."
         alert.addButton(withTitle: "Cancel")

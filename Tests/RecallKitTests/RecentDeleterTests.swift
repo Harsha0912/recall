@@ -122,6 +122,30 @@ import Testing
     #expect(found.items.allSatisfy { $0.snippet.contains("older") })
 }
 
+@Test(arguments: [(0, ""), (1, "1 pin, "), (2, "2 pins, ")])
+func deletionReportsOnlyPinsInTheSelectedRange(count: Int, wording: String) throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    try database.pins.insert(Pin(time: start - 1, app: "Notes", title: "Before"))
+    try database.pins.insert(Pin(time: start + 2, app: "Notes", title: "End"))
+    for offset in 0..<count {
+        try database.pins.insert(Pin(time: start + Double(offset), app: "Notes", title: "Inside"))
+    }
+
+    let deleter = RecentDeleter(database: database, mediaFolder: MediaFolder(dataDirectory: folder))
+    let report = try deleter.delete(from: start, to: start + 2)
+
+    #expect(report.records.pins == count)
+    #expect(try database.pins.newest().map(\.title) == ["End", "Before"])
+    #expect(
+        report.summary
+            == "Deleted 0 screen moments, \(wording)0 transcript segments, 0 audio records, "
+            + "0 video records and 0 frames. Copies shared outside Recall are unaffected."
+    )
+}
+
 @Test(arguments: [
     ("5m", 5), ("15m", 15), ("60m", 60), ("2h", 120), ("168h", 10_080), ("10080m", 10_080),
     ("1d", 1_440), ("24h", 1_440), ("7d", 10_080),
