@@ -5,7 +5,7 @@ import RecallStorage
 
 public struct SearchService: Sendable {
     static let candidateFactor = 3
-    static let weakMatchNote =
+    public static let weakMatchNote =
         "No close match. These are only the nearest by meaning and may be unrelated."
 
     private let database: RecallDatabase

@@ -8,7 +8,7 @@ Now, when every result came from meaning search alone and the closest one is bel
 No close match. These are only the nearest by meaning and may be unrelated.
 ```
 
-The results stay. The note travels the same way as the other search notes: `recall search` prints it, the REST answer has it in `note`, and the MCP tool keeps it in both the JSON preview and `format=lines`. A hybrid answer with any keyword hit gets no note, because a row that holds the query's words is not a guess.
+The results stay. The note travels the same way as the other search notes: `recall search` prints it, the REST answer has it in `note`, and the MCP tool keeps it in both the JSON preview and `format=lines`. The app's search panel shows it as written, instead of the "still indexing" text it shows for other notes in hybrid and meaning mode. A hybrid answer with any keyword hit gets no note, because a row that holds the query's words is not a guess.
 
 ## The floors
 
