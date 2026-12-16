@@ -323,6 +323,7 @@ private struct CancelledQueryEngine: EmbeddingEngine {
     func prepare() async throws {}
 
     func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        #expect(!Task.isCancelled)
         if cancelBeforeFailure {
             withUnsafeCurrentTask { $0?.cancel() }
             throw URLError(.cancelled)
@@ -340,4 +341,49 @@ func hybridFallbackPropagatesCancellation(cancelBeforeFailure: Bool) async throw
     let service = fixture.service(engine: engine)
     let task = Task { try await service.search(SearchRequest(query: "orchard")) }
     await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+@Test func hybridSkipsQueryEmbeddingWhenAlreadyCancelled() async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let service = fixture.service(engine: CancelledQueryEngine(cancelBeforeFailure: false))
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await service.search(SearchRequest(query: "orchard"))
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+private struct DeletingQueryEngine: EmbeddingEngine {
+    let fixture: MeaningFixture
+    let fails: Bool
+    var modelID: String { fixture.engine.modelID }
+    var dimensions: Int { fixture.engine.dimensions }
+    var maxCharacters: Int { fixture.engine.maxCharacters }
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        let start = MeaningFixture.start
+        _ = try fixture.database.deleteRecords(from: start, to: start.addingTimeInterval(10))
+        if fails { throw URLError(.timedOut) }
+        return try await fixture.engine.embed(texts, as: purpose)
+    }
+}
+
+@Test(arguments: [false, true])
+func hybridOmitsRowsDeletedDuringQueryEmbedding(fails: Bool) async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try fixture.addMoment("orchard schedule")
+    try fixture.addTranscript("orchard meeting")
+    try fixture.addMoment("orchard harvest", minutes: 1)
+    try await fixture.indexEverything()
+
+    let engine = DeletingQueryEngine(fixture: fixture, fails: fails)
+    let response = try await fixture.service(engine: engine).search(SearchRequest(query: "orchard"))
+
+    #expect(response.mode == (fails ? .keyword : .hybrid))
+    #expect(response.items.map(\.text) == ["orchard harvest"])
+    #expect(response.items.first?.foundBy == (fails ? [.keyword] : [.keyword, .meaning]))
 }
