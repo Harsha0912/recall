@@ -13,8 +13,13 @@ public struct EncryptedAudioReader: StoredAudioReader {
     }
 
     public func samples(of segment: AudioSegment) throws -> [Float] {
-        let plainFile = try mediaFiles.store().decryptToTemporaryFile(segment.file)
-        defer { try? FileManager.default.removeItem(at: plainFile) }
-        return try AudioFileReader.samples(from: plainFile)
+        var data = Data()
+        try mediaFiles.store().forEachChunk(of: segment.file) { chunk in
+            guard chunk.count <= AACFile.maximumBytes - data.count else {
+                throw CocoaError(.fileReadTooLarge)
+            }
+            data.append(chunk)
+        }
+        return try AACFile.decode(data)
     }
 }
