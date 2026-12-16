@@ -6,4 +6,6 @@ Why: before this, nothing in capture read free space. Video kept encoding when w
 
 How: `DiskSpace` in `Sources/RecallKit/DiskSpace.swift` holds the thresholds. Housekeeping reads `DatabaseUpgrade.availableBytes` at most once a minute. `AwayGate.adjusted` applies the hold to every capture source, so the user's saved switches never change. There is no setting.
 
+The input callbacks and each screen text tick also check the latest in-memory disk level. That closes the gap while the source update waits in the queue. Already accepted data can finish saving. The disk hold leaves Settings and Search accessible and does not add any disk reads.
+
 Cost: OCR fallback pauses with video, and the indexer keeps running below 1 GB. Tests: `Tests/RecallKitTests/DiskSpaceTests.swift`, the disk tests in `LifecycleCoordinatorTests.swift`, and `lowDiskShowsALineThatOpensStorage` in `MenuModelTests.swift`. See RECAL-85.

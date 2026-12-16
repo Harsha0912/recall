@@ -18,6 +18,7 @@ public actor ScreenTextSource: CaptureSource {
     private let interval: TimeInterval
     private let isTrusted: @Sendable () -> Bool
     private let isAway: @Sendable () -> Bool
+    private let diskSpace: @Sendable () -> DiskSpace
     private let secondsSinceInput: @Sendable () -> TimeInterval
     private let onReport: @Sendable (Report) -> Void
     private var task: Task<Void, Never>?
@@ -32,6 +33,7 @@ public actor ScreenTextSource: CaptureSource {
         interval: TimeInterval,
         isTrusted: @escaping @Sendable () -> Bool = { AccessibilityReader.isTrusted },
         isAway: @escaping @Sendable () -> Bool = { false },
+        diskSpace: @escaping @Sendable () -> DiskSpace = { .enough },
         secondsSinceInput: @escaping @Sendable () -> TimeInterval = { 0 },
         onReport: @escaping @Sendable (Report) -> Void = { _ in }
     ) {
@@ -39,6 +41,7 @@ public actor ScreenTextSource: CaptureSource {
         self.interval = interval
         self.isTrusted = isTrusted
         self.isAway = isAway
+        self.diskSpace = diskSpace
         self.secondsSinceInput = secondsSinceInput
         self.onReport = onReport
     }
@@ -110,7 +113,8 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     private func captureUnlessBlocked() -> Report {
-        if paused || isAway() {
+        let space = diskSpace()
+        if paused || isAway() || space == .nearlyFull {
             finishHeld()
             pipeline.ocr?.reset()
             return .paused
@@ -120,7 +124,7 @@ public actor ScreenTextSource: CaptureSource {
             return .needsPermission
         }
         do {
-            let outcome = try pipeline.captureOnce()
+            let outcome = try pipeline.captureOnce(allowOCR: space == .enough)
             if case .saved(let moment) = outcome {
                 momentCount += 1
                 if moment.source == .ocr { ocrMoments += 1 }

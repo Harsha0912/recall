@@ -54,7 +54,15 @@ public final class AwayGate: @unchecked Sendable {
     }
 
     public var audioCheck: @Sendable () -> Bool {
-        { [self] in stopsAudio }
+        { [self] in
+            lock.withLock { disk == .nearlyFull || Self.audioStops(reasons) }
+        }
+    }
+
+    public var videoCheck: @Sendable () -> Bool {
+        { [self] in
+            lock.withLock { disk != .enough || Self.screenStops(reasons) }
+        }
     }
 
     public var isAway: Bool {

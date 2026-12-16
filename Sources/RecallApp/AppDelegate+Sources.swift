@@ -18,11 +18,11 @@ extension AppDelegate {
             shortestUpdateGap: 30
         )
         let gate = awayGate
-        let isAway: @Sendable () -> Bool = { gate.isAway }
         let screenText = ScreenTextSource(
             pipeline: pipeline,
             interval: context.config.captureInterval,
-            isAway: isAway,
+            isAway: { gate.isAway },
+            diskSpace: { gate.diskSpace },
             secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
             onReport: { [weak self] report in
                 Task { @MainActor in self?.handle(report) }
@@ -31,7 +31,7 @@ extension AppDelegate {
         let recorders = LiveSources.standard(
             context: context,
             screenText: screenText,
-            isAway: isAway,
+            isAway: gate.videoCheck,
             audioAway: gate.audioCheck,
             frames: frames
         ).map { source -> any StatusSource in

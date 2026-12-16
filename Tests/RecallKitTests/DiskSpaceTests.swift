@@ -46,6 +46,31 @@ private let gigabyte: Int64 = 1_000_000_000
     #expect(gate.adjusted(saved) == saved)
 }
 
+@Test func diskHoldReachesInputCallbacksBeforeTheRecorderUpdate() {
+    let gate = AwayGate()
+    let audio = gate.audioCheck
+    let video = gate.videoCheck
+    #expect(!audio())
+    #expect(!video())
+
+    gate.setDiskSpace(.low)
+    #expect(!audio())
+    #expect(video())
+
+    gate.setDiskSpace(.nearlyFull)
+    #expect(audio())
+    #expect(video())
+    #expect(!gate.isAway)
+    #expect(!gate.stopsAudio)
+
+    gate.set(.displayAsleep, active: true)
+    gate.setDiskSpace(.enough)
+    #expect(!audio())
+    #expect(video())
+    gate.set(.displayAsleep, active: false)
+    #expect(!video())
+}
+
 @Test func diskNotesDescribeTheRecoveryThresholdWhileSpaceIsReturning() {
     let almostFull = DiskSpace.nearlyFull.next(freeBytes: 1_500_000_000)
     #expect(almostFull.note == "disk almost full: recording paused until 2 GB is free")

@@ -40,7 +40,7 @@ public final class CapturePipeline {
     }
 
     @discardableResult
-    public func captureOnce() throws -> CaptureOutcome {
+    public func captureOnce(allowOCR: Bool = true) throws -> CaptureOutcome {
         let next: ScreenSnapshot?
         do {
             next = try provider.snapshot()
@@ -65,7 +65,7 @@ public final class CapturePipeline {
             return .excluded(reason)
         }
         var source = Moment.Source.accessibility
-        if !readsPixels {
+        if !readsPixels || !allowOCR {
             ocr?.reset()
         } else if let text = ocr?.text(for: snapshot) {
             snapshot.text = text
