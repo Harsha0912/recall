@@ -10,6 +10,7 @@ prefix="$HOME/Applications"
 bin_dir="$HOME/.local/bin"
 force=false
 attended=false
+recovery=false
 allow_signature_downgrade=false
 
 usage() {
@@ -17,10 +18,14 @@ usage() {
 Installs Recall.app and puts the `recall` command on your PATH. No sudo.
 
 Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
-                          [--allow-signature-downgrade] [--attended-upgrade]
+                          [--allow-signature-downgrade] [--attended-upgrade | --attended-recovery CURRENT STANDBY]
 
   --attended-upgrade
                  Replace a stopped signed install with a higher schema.
+                 Requires --app. Keep the previous bundle and do not launch.
+  --attended-recovery CURRENT STANDBY
+                 Exchange stopped signed builds with the same schema. Supply
+                 the installed and replacement full revisions in that order.
                  Requires --app. Keep the previous bundle and do not launch.
   --app PATH     Install this Recall.app instead of building one.
   --prefix DIR   Folder to copy Recall.app into. Default: ~/Applications.
@@ -41,7 +46,19 @@ while [[ $# -gt 0 ]]; do
         --app) app="${2:?--app needs a path}"; shift 2 ;;
         --prefix) prefix="${2:?--prefix needs a folder}"; shift 2 ;;
         --bin-dir) bin_dir="${2:?--bin-dir needs a folder}"; shift 2 ;;
-        --attended-upgrade) attended=true; shift ;;
+        --attended-upgrade|--attended-recovery)
+            if [[ "$attended" == true ]]; then
+                echo "error: specify only one attended mode" >&2
+                exit 2
+            fi
+            attended=true
+            if [[ "$1" == --attended-recovery ]]; then
+                recovery=true
+                current_pin="${2:?expected installed revision}"
+                standby_pin="${3:?expected standby revision}"
+                shift 2
+            fi
+            shift ;;
         --force) force=true; shift ;;
         --allow-signature-downgrade) allow_signature_downgrade=true; shift ;;
         -h | --help) usage; exit 0 ;;
@@ -53,7 +70,7 @@ done
 source "$REPO/scripts/lib/app-process.sh"
 
 if [[ "$attended" == true && ( -z "$app" || "$force" == true || "$allow_signature_downgrade" == true ) ]]; then
-    echo "error: --attended-upgrade requires --app and forbids force or signature downgrade" >&2
+    echo "error: attended replacement requires --app and forbids force or signature downgrade" >&2
     exit 1
 fi
 if [[ -z "$app" ]]; then
@@ -228,10 +245,12 @@ if [[ "$attended" == true || ( -d "$dest" && ( "$incoming" == certificate || "${
         exit 1
     fi
     if [[ "$attended" == true ]]; then
-        if [[ "$old" == unknown || "$new" == unknown || "$new" -le "$old" ||
+        if [[ "$old" == unknown || "$new" == unknown ||
+              ( "$recovery" == true && "$old" != "$new" ) ||
+              ( "$recovery" == false && "$new" -le "$old" ) ||
               "$incoming" != certificate || "$(signature_kind "$dest")" != certificate ||
               "$dest" != /* || ! -L "$link" || "$(readlink "$link")" != "$dest/Contents/MacOS/recall" ]]; then
-            echo "error: expected a signed schema increase and the existing Recall command link" >&2
+            echo "error: check signed builds, schema compatibility and the existing Recall command link" >&2
             exit 1
         fi
         if ! prior="$(signed_identity "$dest")" || ! next="$(signed_identity "$stage/Recall.app")"; then
@@ -242,10 +261,19 @@ if [[ "$attended" == true || ( -d "$dest" && ( "$incoming" == certificate || "${
             echo "error: expected distinct revisions and unchanged app and CLI signing identities" >&2
             exit 1
         fi
+        if [[ "$recovery" == true && ( "${prior%%$'\n'*}" != "$current_pin" || "${next%%$'\n'*}" != "$standby_pin" ) ]]; then
+            echo "error: installed or standby revision does not match the reviewed pair" >&2
+            exit 1
+        fi
         mv "$stage/Recall.app" "$stage/previous"
         require_stopped || { echo "error: confirm Recall and its command are stopped" >&2; exit 1; }
-        echo "Exchange location: $stage/previous (pre-migration recovery only after success)."
-        echo "Never restore or run it after the new app or command may have opened the database."
+        echo "Exchange location: $stage/previous"
+        if [[ "$recovery" == true ]]; then
+            echo "Keep the displaced bundle stopped pending independent review."
+        else
+            echo "Use the previous bundle for pre-migration recovery only."
+            echo "Never restore or run it after the new app or command may have opened the database."
+        fi
         trap - EXIT
         /usr/bin/python3 -IB - "$dest" "$stage/previous" <<'SWAP'
 import ctypes
