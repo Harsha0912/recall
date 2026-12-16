@@ -69,6 +69,17 @@ struct MomentDetailSnapshot: Sendable {
         return snapshot
     }
 
+    static func linkedAudio(for record: TranscriptRecord, database: RecallDatabase) throws
+        -> AudioSegment?
+    {
+        guard let id = record.audioSegmentID, let transcriptID = record.id,
+            let segment = try database.audioSegments.segment(id: id),
+            let current = try database.transcripts.segments(ids: [transcriptID])[transcriptID],
+            current.audioSegmentID == id, matches(current, record)
+        else { return nil }
+        return segment
+    }
+
     @concurrent
     static func frames(for moment: Moment, database: RecallDatabase) async throws -> [FrameRecord] {
         try Task.checkCancellation()

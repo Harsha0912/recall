@@ -168,8 +168,12 @@ final class MomentDetailModel {
         let offloaded = self.offloaded
         do {
             let (range, data) = try await Task.detached(priority: .userInitiated) {
-                guard let id = record.audioSegmentID,
-                    let segment = try context.database.audioSegments.segment(id: id),
+                guard
+                    let segment = try MomentDetailSnapshot.linkedAudio(
+                        for: record,
+                        database: context.database
+                    ),
+                    let id = segment.id,
                     let range = MomentDetailTimeline.audioRange(
                         record: record,
                         segment: segment,

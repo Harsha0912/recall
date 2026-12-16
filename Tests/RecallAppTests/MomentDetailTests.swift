@@ -206,7 +206,6 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
         return try #require(try database.audioSegments.insert(segment).id)
     }
     let first = try audio("first")
-    let second = try audio("second")
     let record = try store.insert(
         TranscriptRecord(
             audioSegmentID: first,
@@ -221,7 +220,11 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
     var corrected = record
     corrected.speaker = nil
     try #require(try store.updateSpeakers(of: [corrected]) == 1)
+    #expect(try MomentDetailSnapshot.linkedAudio(for: record, database: database)?.id == first)
     try #require(try database.audioSegments.delete(id: first) != nil)
+    try #require(try audio("reused") == first)
+    #expect(try MomentDetailSnapshot.linkedAudio(for: record, database: database) == nil)
+    let second = try audio("second")
 
     let model = MomentDetailModel()
     await model.load(item: item, context: fixture.context)
