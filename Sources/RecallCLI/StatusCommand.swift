@@ -50,6 +50,10 @@ struct StatusCommand: ParsableCommand {
             print("Moments saved: \(try database.moments.count())")
             print("Transcripts:   \(try database.transcripts.count()) segments")
             purgePending = database.hasPendingPurge
+            if try database.hasPendingBackupRemoval() {
+                print("Deletion incomplete. An old database copy may contain deleted history.")
+                print("Resolve the old copy before updating Recall.")
+            }
         } else {
             print("Moments saved: none. No recordings yet.")
         }

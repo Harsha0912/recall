@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 
 public struct AudioChunk: Equatable, Sendable {
     public static let transcriptionSampleRate = 16_000
@@ -8,7 +9,8 @@ public struct AudioChunk: Equatable, Sendable {
     public var startedAt: Date
     public var samples: [Float]
     public var sampleRate: Int
-    public var audioSegmentID: Int64?
+    public var audioSegment: AudioSegment?
+    public var audioSegmentID: Int64? { audioSegment?.id }
     var startsNewStretch = false
 
     public init(
@@ -16,13 +18,13 @@ public struct AudioChunk: Equatable, Sendable {
         startedAt: Date,
         samples: [Float],
         sampleRate: Int = AudioChunk.transcriptionSampleRate,
-        audioSegmentID: Int64? = nil
+        audioSegment: AudioSegment? = nil
     ) {
         self.stream = stream
         self.startedAt = startedAt
         self.samples = samples
         self.sampleRate = sampleRate
-        self.audioSegmentID = audioSegmentID
+        self.audioSegment = audioSegment
     }
 
     public var duration: TimeInterval {
@@ -41,11 +43,11 @@ public protocol AudioChunkHandler: Sendable {
 
     func discardBuffered() async
 
-    func discardWaiting() async -> [Int64]
+    func discardWaiting() async -> Set<AudioSegment.Identity>
 }
 
 extension AudioChunkHandler {
     public func finishStretches() async {}
     public func discardBuffered() async {}
-    public func discardWaiting() async -> [Int64] { [] }
+    public func discardWaiting() async -> Set<AudioSegment.Identity> { [] }
 }

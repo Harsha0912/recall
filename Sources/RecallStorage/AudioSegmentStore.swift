@@ -78,12 +78,14 @@ public final class AudioSegmentStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func delete(id: Int64) throws -> AudioSegment? {
+    public func delete(id: Int64, matchingFile: String? = nil) throws -> AudioSegment? {
         try database.locked {
             let statement = try database.prepare(
-                "DELETE FROM audio_segments WHERE id = ? RETURNING \(Self.columns)"
+                "DELETE FROM audio_segments WHERE id = ?1 AND (?2 IS NULL OR file = ?2) "
+                    + "RETURNING \(Self.columns)"
             )
             try statement.bind(id, at: 1)
+            try statement.bind(matchingFile, at: 2)
             return try Self.rows(from: statement).first
         }
     }

@@ -186,7 +186,7 @@ public actor AudioRecorder: CaptureSource {
             }
         }
         if state.paused, let queue {
-            saver.delete(segmentIDs: await queue.dropWaiting())
+            saver.delete(segments: await queue.dropWaiting())
             saver.forgetMicEnd()
         }
         if !streamsOn.subtracting(nowOn).isEmpty {

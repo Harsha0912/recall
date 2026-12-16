@@ -20,7 +20,7 @@ public struct TranscribingChunkHandler: AudioChunkHandler {
         await pipeline.discardBuffered()
     }
 
-    public func discardWaiting() async -> [Int64] {
+    public func discardWaiting() async -> Set<AudioSegment.Identity> {
         await pipeline.discardWaiting()
     }
 }

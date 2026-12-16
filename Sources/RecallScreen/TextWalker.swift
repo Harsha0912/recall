@@ -157,13 +157,15 @@ public struct TextWalker {
         let web = role == AccessibilityRole.webArea
         let children: [Node]?
         if web {
-            let area = node.readWebArea()
-            let first = !state.sawWebArea
+            guard !state.sawWebArea else {
+                state.events?.insert(.multipleAreas)
+                state.uncertain = true
+                return
+            }
             state.sawWebArea = true
-            guard first, !inToolbar, area.url == .value(address) else {
-                if !first {
-                    state.events?.insert(.multipleAreas)
-                } else if area.url == .failed {
+            let area = node.readWebArea()
+            guard !inToolbar, area.url == .value(address) else {
+                if area.url == .failed {
                     state.events?.insert(.areaReadFailed)
                 } else if area.url == .missing {
                     state.events?.insert(.areaMissingAddress)

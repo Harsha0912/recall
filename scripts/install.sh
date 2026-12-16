@@ -9,6 +9,8 @@ app=""
 prefix="$HOME/Applications"
 bin_dir="$HOME/.local/bin"
 force=false
+attended=false
+recovery=false
 allow_signature_downgrade=false
 
 usage() {
@@ -16,8 +18,15 @@ usage() {
 Installs Recall.app and puts the `recall` command on your PATH. No sudo.
 
 Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
-                          [--allow-signature-downgrade]
+                          [--allow-signature-downgrade] [--attended-upgrade | --attended-recovery CURRENT STANDBY]
 
+  --attended-upgrade
+                 Replace a stopped signed install with a higher schema.
+                 Requires --app. Keep the previous bundle and do not launch.
+  --attended-recovery CURRENT STANDBY
+                 Exchange stopped signed builds with the same schema. Supply
+                 the installed and replacement full revisions in that order.
+                 Requires --app. Keep the previous bundle and do not launch.
   --app PATH     Install this Recall.app instead of building one.
   --prefix DIR   Folder to copy Recall.app into. Default: ~/Applications.
                  /Applications works too if you can write to it.
@@ -37,6 +46,19 @@ while [[ $# -gt 0 ]]; do
         --app) app="${2:?--app needs a path}"; shift 2 ;;
         --prefix) prefix="${2:?--prefix needs a folder}"; shift 2 ;;
         --bin-dir) bin_dir="${2:?--bin-dir needs a folder}"; shift 2 ;;
+        --attended-upgrade|--attended-recovery)
+            if [[ "$attended" == true ]]; then
+                echo "error: specify only one attended mode" >&2
+                exit 2
+            fi
+            attended=true
+            if [[ "$1" == --attended-recovery ]]; then
+                recovery=true
+                current_pin="${2:?expected installed revision}"
+                standby_pin="${3:?expected standby revision}"
+                shift 2
+            fi
+            shift ;;
         --force) force=true; shift ;;
         --allow-signature-downgrade) allow_signature_downgrade=true; shift ;;
         -h | --help) usage; exit 0 ;;
@@ -47,6 +69,10 @@ done
 # shellcheck source=scripts/lib/app-process.sh
 source "$REPO/scripts/lib/app-process.sh"
 
+if [[ "$attended" == true && ( -z "$app" || "$force" == true || "$allow_signature_downgrade" == true ) ]]; then
+    echo "error: attended replacement requires --app and forbids force or signature downgrade" >&2
+    exit 1
+fi
 if [[ -z "$app" ]]; then
     echo "==> Building Recall.app"
     "$REPO/scripts/build-app.sh"
@@ -151,6 +177,117 @@ WARN
             echo "error: keeping the certificate-signed app. To accept this risk, pass --allow-signature-downgrade. --force alone will not downgrade it." >&2
             exit 1
         fi
+    fi
+fi
+
+schema() {
+    local value kind
+    if kind="$(/usr/bin/plutil -type RecallSchemaVersion "$1" 2>/dev/null)"; then
+        [[ "$kind" == integer ]] || { echo "error: invalid schema stamp type" >&2; return 1; }
+        value="$(/usr/bin/plutil -extract RecallSchemaVersion raw -expect integer "$1")" || return 1
+        [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] || return 1
+        echo "$value"
+    else
+        echo unknown
+    fi
+}
+
+signed_identity() {
+    local bundle="$1" info="$1/Contents/Info.plist" details team revision key
+    [[ ! -L "$bundle" && -x "$bundle/Contents/MacOS/RecallApp" && -x "$bundle/Contents/MacOS/recall" ]] || return 1
+    for key in RecallVerificationOnly RecallVerificationRevision; do
+        if /usr/bin/plutil -type "$key" "$info" >/dev/null 2>&1; then return 1; fi
+    done
+    [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -expect string "$info")" == "$BUNDLE_ID" ]] || return 1
+    revision="$(/usr/bin/plutil -extract RecallRevision raw -expect string "$info")" || return 1
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || return 1
+    local target requirement signer=""
+    printf '%s\n' "$revision"
+    for target in "$bundle" "$bundle/Contents/MacOS/recall"; do
+        [[ ! -L "$target" ]] || return 1
+        codesign --verify --deep --strict "$target" || return 1
+        details="$(LC_ALL=C codesign -dvv -r- "$target" 2>&1)" || return 1
+        team="$(sed -n 's/^TeamIdentifier=//p' <<<"$details")"
+        requirement="$(sed -n 's/^designated => //p' <<<"$details")"
+        [[ "$team" =~ ^[A-Z0-9]{10}$ && -n "$requirement" && "$requirement" != *$'\n'* ]] || return 1
+        grep -Fxq "Identifier=$BUNDLE_ID" <<<"$details" || return 1
+        [[ -z "$signer" || "$team" == "$signer" ]] || return 1
+        signer="$team"
+        printf '%s %s\n' "$team" "$requirement"
+    done
+}
+
+require_absent() {
+    local output
+    if output="$("$@" 2>&1)"; then
+        return 1
+    else
+        [[ $? == 1 && -z "$output" ]]
+    fi
+}
+
+require_stopped() {
+    local binary pattern
+    for binary in RecallApp recall; do
+        pattern="$(app_binary_pattern "$dest" "$binary")" || return 1
+        require_absent pgrep -f -- "$pattern" || return 1
+    done
+    require_absent pgrep -u "$UID" -x 'RecallApp|recall' || return 1
+    require_absent lsof -nP -a -u "$UID" -Fp -- "$dest/Contents/MacOS/RecallApp" "$dest/Contents/MacOS/recall"
+}
+
+if [[ "$attended" == true || ( -d "$dest" && ( "$incoming" == certificate || "${installed:-}" == certificate ) ) ]]; then
+    previous="$dest/Contents/Info.plist"
+    old="$(schema "$previous")"
+    new="$(schema "$plist")"
+    if [[ "$attended" == false && "$old" != "$new" ]]; then
+        echo "error: schema differs ($old to $new). Review both signed builds before --attended-upgrade." >&2
+        exit 1
+    fi
+    if [[ "$attended" == true ]]; then
+        if [[ "$old" == unknown || "$new" == unknown ||
+              ( "$recovery" == true && "$old" != "$new" ) ||
+              ( "$recovery" == false && "$new" -le "$old" ) ||
+              "$incoming" != certificate || "$(signature_kind "$dest")" != certificate ||
+              "$dest" != /* || ! -L "$link" || "$(readlink "$link")" != "$dest/Contents/MacOS/recall" ]]; then
+            echo "error: check signed builds, schema compatibility and the existing Recall command link" >&2
+            exit 1
+        fi
+        if ! prior="$(signed_identity "$dest")" || ! next="$(signed_identity "$stage/Recall.app")"; then
+            echo "error: could not verify both release identities" >&2
+            exit 1
+        fi
+        if [[ "${prior#*$'\n'}" != "${next#*$'\n'}" || "$prior" == "$next" ]]; then
+            echo "error: expected distinct revisions and unchanged app and CLI signing identities" >&2
+            exit 1
+        fi
+        if [[ "$recovery" == true && ( "${prior%%$'\n'*}" != "$current_pin" || "${next%%$'\n'*}" != "$standby_pin" ) ]]; then
+            echo "error: installed or standby revision does not match the reviewed pair" >&2
+            exit 1
+        fi
+        mv "$stage/Recall.app" "$stage/previous"
+        require_stopped || { echo "error: confirm Recall and its command are stopped" >&2; exit 1; }
+        echo "Exchange location: $stage/previous"
+        if [[ "$recovery" == true ]]; then
+            echo "Keep the displaced bundle stopped pending independent review."
+        else
+            echo "Use the previous bundle for pre-migration recovery only."
+            echo "Never restore or run it after the new app or command may have opened the database."
+        fi
+        trap - EXIT
+        /usr/bin/python3 -IB - "$dest" "$stage/previous" <<'SWAP'
+import ctypes
+import os
+import sys
+
+swap = ctypes.CDLL(None, use_errno=True).renamex_np
+swap.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+RENAME_SWAP = 2
+if swap(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), RENAME_SWAP):
+    sys.exit("error: atomic exchange failed: " + os.strerror(ctypes.get_errno()))
+SWAP
+        echo "Installed schema $new. No launch requested. Validate the new app and history before removing the previous bundle."
+        exit 0
     fi
 fi
 

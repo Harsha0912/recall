@@ -50,6 +50,7 @@ extension RetryTiming {
 
 @Test func aChunkIsSavedEncryptedWithARowAndHandedOver() async throws {
     let rig = try Rig()
+    defer { try? FileManager.default.removeItem(at: rig.context.dataDirectory) }
     try await rig.recorder.start()
 
     rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
@@ -62,6 +63,7 @@ extension RetryTiming {
     #expect(rig.recorder.lastSavedMicrophoneEnd == chunk.endedAt)
     await rig.recorder.discardBuffered()
     #expect(rig.recorder.lastSavedMicrophoneEnd == nil)
+    await rig.recorder.stop()
     #expect(abs(segment.endedAt.timeIntervalSince(segment.startedAt) - 30) < 0.1)
     #expect(segment.file.hasPrefix("media/audio/") && segment.file.hasSuffix(".m4a.enc"))
 
@@ -69,25 +71,24 @@ extension RetryTiming {
     let encryptedURL = try store.folder.url(for: segment.file)
     #expect((try? AVAudioFile(forReading: encryptedURL)) == nil)
     #expect(segment.bytes == (try Data(contentsOf: encryptedURL)).count)
-    let plainURL = try store.decryptToTemporaryFile(segment.file)
-    defer { try? FileManager.default.removeItem(at: plainURL) }
-    let decoded = try AVAudioFile(forReading: plainURL)
-    #expect(abs(Double(decoded.length) / 16_000 - 30) < 0.2)
-    await rig.recorder.stop()
+    let reader = EncryptedAudioReader(mediaFiles: rig.context.mediaFiles)
+    let decoded = try reader.samples(of: segment)
+    #expect(decoded.count == chunk.samples.count)
+    #expect(decoded.suffix(8_000).contains { abs($0) > 0.1 })
+    #expect(!FileManager.default.fileExists(atPath: store.playbackFolder.path))
 }
 
 @Test func noPlainAudioIsLeftOnDisk() async throws {
     let rig = try Rig()
+    defer { try? FileManager.default.removeItem(at: rig.context.dataDirectory) }
     try await rig.recorder.start()
 
     rig.mic.push(TestAudio.syllables(seconds: 65), startingAt: Date())
     #expect(await eventually { rig.segments.count == 2 })
+    #expect(!FileManager.default.fileExists(atPath: rig.workFolder.path))
     await rig.recorder.stop()
 
-    let leftovers = try FileManager.default.contentsOfDirectory(atPath: rig.workFolder.path)
-    #expect(leftovers.isEmpty)
-    let attributes = try FileManager.default.attributesOfItem(atPath: rig.workFolder.path)
-    #expect(attributes[.posixPermissions] as? Int == 0o700)
+    #expect(!FileManager.default.fileExists(atPath: rig.workFolder.path))
     let enumerator = FileManager.default.enumerator(atPath: rig.context.dataDirectory.path)
     let files = enumerator?.compactMap { $0 as? String } ?? []
     #expect(!files.contains { $0.hasSuffix(".m4a") })

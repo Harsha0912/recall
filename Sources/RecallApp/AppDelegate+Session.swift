@@ -67,6 +67,7 @@ extension AppDelegate {
         checkDiskSpaceIfDue()
         noteTimeAway()
         checkForUpdate()
+        checkLocalUpdate()
     }
 
     static let awayAfter: TimeInterval = 300

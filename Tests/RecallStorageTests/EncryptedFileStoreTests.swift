@@ -190,6 +190,10 @@ func roundTripsSmallAndMultiChunkData(length: Int) throws {
     let store = try makeStore()
     let path = try store.write(sample, kind: .audio, startedAt: day, fileExtension: "m4a")
 
+    let invalid = path + "\0suffix"
+    #expect(throws: EncryptedFileError.invalidPath(invalid)) { try store.delete(invalid) }
+    #expect(try store.read(path) == sample)
+
     try store.delete(path)
     try store.delete(path)
 

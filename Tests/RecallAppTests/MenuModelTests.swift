@@ -688,6 +688,43 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(state.savedAges(at: now) == nil)
 }
 
+@Test func pendingDatabaseCopyWarnsWithoutClaimingRecordingStopped() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.backupRemovalPending = true
+    #expect(state.menuWarning?.title == "Deletion Incomplete…")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    #expect(state.stateLine == "Recording")
+    let details = infoLines(SettingsSection.diagnostics.entries(for: state))
+    #expect(details.contains { $0.contains("deleted history") })
+    state.backupRemovalPending = false
+    #expect(state.menuWarning == nil)
+    #expect(
+        !infoLines(SettingsSection.diagnostics.entries(for: state)).contains {
+            $0.contains("deleted history")
+        }
+    )
+}
+
+@Test func recoveringDiskSpaceDoesNotClearAPendingDeletionWarning() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.backupRemovalPending = true
+    state.diskSpace = .nearlyFull
+    #expect(state.menuStatus == "Paused: Disk Almost Full")
+    for space in [DiskSpace.nearlyFull, .low, .enough] {
+        state.diskSpace = space
+        let entries = buttons(MenuModel.entries(for: state))
+        let warning = entries.first { $0.title == "Deletion Incomplete…" }
+        #expect(warning?.action == .settings(.diagnostics))
+    }
+    #expect(state.phase == .recording)
+    state.backupRemovalPending = false
+    #expect(state.menuWarning == nil)
+}
+
 @Test func lowDiskShowsALineThatOpensStorage() {
     var state = MenuState()
     #expect(!buttons(MenuModel.entries(for: state)).contains { $0.action == .settings(.storage) })

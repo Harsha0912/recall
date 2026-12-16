@@ -148,7 +148,8 @@ struct UpdateAssessment {
             try identity.verifyUpgrade(
                 installed: installed,
                 candidate: candidate,
-                approval: approval
+                approval: approval,
+                review: (signed, publicKey.rawRepresentation)
             )
         } catch UpdateIdentity.Failure.identityMismatch {
             return report(.incompatible, next: next)

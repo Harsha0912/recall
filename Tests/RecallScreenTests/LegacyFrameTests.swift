@@ -160,6 +160,7 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
         track: track,
         outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: PixelFormat.screen]
     )
+    output.alwaysCopiesSampleData = false
     try #require(reader.canAdd(output))
     reader.add(output)
     try #require(reader.startReading())
@@ -167,7 +168,8 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
         if reader.status == .reading { reader.cancelReading() }
     }
     var times: [CMTime] = []
-    while let sample = output.copyNextSampleBuffer() {
+    func nextTime() throws -> CMTime? {
+        guard let sample = output.copyNextSampleBuffer() else { return nil }
         try #require(times.count < count)
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         try #require(pts.isNumeric)
@@ -182,9 +184,20 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
             y.advanced(by: 96 * CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)),
             index: times.count
         )
+        return pts
+    }
+    while let pts = try autoreleasepool(invoking: nextTime) {
         times.append(pts)
     }
-    try #require(reader.status == .completed && times.count == count)
+    let status = reader.status
+    let error = reader.error as NSError?
+    let domain = error.map { $0.domain == AVFoundationErrorDomain ? "AVFoundation" : "other" }
+    let failure = (domain ?? "none") + " code " + String(error?.code ?? 0)
+    try #require(
+        status == .completed,
+        "Reader status \(status.rawValue) after \(times.count)/\(count) frames, error \(failure)"
+    )
+    try #require(times.count == count)
     return times
 }
 

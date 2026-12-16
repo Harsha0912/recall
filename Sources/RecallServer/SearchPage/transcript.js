@@ -1,6 +1,23 @@
 import { el, formatTime, message } from "./dom.js";
 import { getJSON } from "./api.js";
 
+const ambiguousResults = new WeakSet();
+
+export function rememberAmbiguousResults(results) {
+  const seen = new Map();
+  for (const result of results) {
+    if (result.kind !== "audio" || !result.snippet) continue;
+    const { startedAt, endedAt, stream, speaker, snippet } = result;
+    const key = JSON.stringify([startedAt, endedAt, stream, speaker, snippet.normalize().trim()]);
+    const previous = seen.get(key);
+    if (previous) {
+      ambiguousResults.add(previous);
+      ambiguousResults.add(result);
+    }
+    seen.set(key, result);
+  }
+}
+
 export async function showTranscript(area, result, isCurrent) {
   area.replaceChildren(message("Loading what was said…"));
   const context = await getJSON("/v1/context", { at: result.startedAt, span: 60 });
@@ -22,13 +39,16 @@ export async function showTranscript(area, result, isCurrent) {
 function transcriptHit(page, result) {
   if (result.kind !== "audio" || !result.stream ||
       !result.startedAt || !result.endedAt || !result.snippet) return;
-  if (page.hasMore && !(Date.parse(page.nextSince) > Date.parse(result.startedAt))) return;
+  if (ambiguousResults.has(result)) return;
   const matches = page.entries.filter(entry =>
     entry.kind === "audio" && entry.startedAt === result.startedAt &&
     entry.endedAt === result.endedAt && entry.stream === result.stream &&
     entry.speaker === result.speaker);
+  const excerpts = matches.filter(entry => matchesExcerpt(entry.text, result.snippet));
+  if (excerpts.length > 1) ambiguousResults.add(result);
   if (matches.length !== 1) return;
-  if (matchesExcerpt(matches[0].text, result.snippet)) return matches[0];
+  if (page.hasMore && !(Date.parse(page.nextSince) > Date.parse(result.startedAt))) return;
+  return excerpts[0];
 }
 
 function matchesExcerpt(text, snippet) {

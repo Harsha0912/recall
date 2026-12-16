@@ -35,7 +35,9 @@ struct TranscribeCommand: AsyncParsableCommand {
     )
     var multilingual: Bool?
 
-    @Option(help: "Feed the file in chunks of this many seconds, the way the app does.")
+    @Option(
+        help: "Split the file every N seconds. A final piece under 0.3 s joins the previous chunk."
+    )
     var chunkSeconds: Double?
 
     @Option(help: "Label speakers as the microphone (mic: you are \"Me\") or system audio.")
@@ -136,7 +138,7 @@ struct TranscribeCommand: AsyncParsableCommand {
                     .save(
                         records,
                         stream: stream,
-                        audioSegmentID: nil,
+                        audioSegment: nil,
                         startedAt: startedAt,
                         endedAt: startedAt
                     )

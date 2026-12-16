@@ -69,3 +69,24 @@ private struct ControlChanges: Sendable {
     try control.write(RecordingState())
     #expect(changes.next() == RecordingState())
 }
+
+@Test func aRequestWrittenAfterObservationStartsReachesTheInboxOnce() throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let old = AppRequest(kind: .serverOff, requestedAt: now.addingTimeInterval(-1))
+    let quit = AppRequest(kind: .quit, requestedAt: now)
+    try control.update { $0.request = old }
+    let changes = ControlChanges()
+    let observation = control.observe(every: 0.05) { changes.record($0) }
+    defer { observation.cancel() }
+
+    try control.update { $0.request = quit }
+    var inbox = AppRequestInbox(alreadyThere: observation.initial.request)
+    #expect(inbox.take(old, now: now) == nil)
+    #expect(inbox.take(changes.next()?.request, now: now) == quit)
+    try control.update { $0.paused = true }
+    let paused = try #require(changes.next())
+    #expect(paused.paused)
+    #expect(inbox.take(paused.request, now: now) == nil)
+}

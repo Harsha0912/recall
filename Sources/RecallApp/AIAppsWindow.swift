@@ -84,7 +84,7 @@ extension AIApp {
         case .conflict:
             "Another setting uses the Recall name. Review it in \(displayName)."
         case .unavailable:
-            "Recall couldn’t verify the settings. Check access and retry."
+            "Recall couldn’t verify the settings. Review access, then choose Check."
         }
     }
 }
@@ -101,6 +101,17 @@ extension AIAppState {
         case .conflict: "Conflict"
         case .unavailable: "Unavailable"
         }
+    }
+}
+
+extension AIAppsModel {
+    func guidance(for app: AIApp) -> String? {
+        guard let state = states[app] else { return nil }
+        if let failure = failures[app] { return failure }
+        if removed.contains(app) && state == .available {
+            return "Entry removed. \(app.stopAccess)"
+        }
+        return app.guidance(for: state)
     }
 }
 
@@ -147,13 +158,10 @@ private struct AIAppsView: View {
                             }
                         }
                     }
-                    if let state = model.states[app] {
-                        Text(
-                            model.removed.contains(app) && state == .available
-                                ? "Entry removed. \(app.stopAccess)" : app.guidance(for: state)
-                        )
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let guidance = model.guidance(for: app) {
+                        Text(guidance)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -163,7 +171,7 @@ private struct AIAppsView: View {
                         Button(change.title + "…") { model.request(app) }
                             .accessibilityLabel("\(change.title) \(app.displayName)")
                     }
-                    Button(model.states[app] == .unavailable ? "Retry" : "Check") {
+                    Button("Check") {
                         Task { await model.check(app) }
                     }
                     .accessibilityLabel("Check \(app.displayName)")

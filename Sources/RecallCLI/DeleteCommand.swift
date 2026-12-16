@@ -27,7 +27,7 @@ struct DeleteCommand: ParsableCommand {
         let minutes = try minutes()
         guard yes else {
             let span = RecentDuration.phrase(minutes: minutes)
-            print("This deletes everything Recall saved in the last \(span).")
+            print("This deletes everything Recall saved in the last \(span), including pins.")
             print("It cannot be undone. Run again with --yes to delete.")
             throw ExitCode.failure
         }
