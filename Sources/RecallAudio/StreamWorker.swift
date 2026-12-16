@@ -166,15 +166,19 @@ actor StreamWorker {
             labels: &labels,
             previous: &lastSpoken
         )
-        if records.isEmpty && AudioLevel.hasSound(samples) {
-            try saver.requireSource(audioSegment)
-            let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))
-            counts.emptyWithSound += 1
-            counts.lastError = error.localizedDescription
-            logger.error(
-                "\(self.stream.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
-            )
-            throw error
+        if records.isEmpty {
+            let level =
+                audioSegment == nil ? AudioLevel.rms(samples) : AudioLevel.recordedLevel(samples)
+            if level > AudioLevel.soundThreshold {
+                try saver.requireSource(audioSegment)
+                let error = TranscriptionError.noTextForSound(level: level)
+                counts.emptyWithSound += 1
+                counts.lastError = error.localizedDescription
+                logger.error(
+                    "\(self.stream.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                throw error
+            }
         }
         do {
             try saver.save(
