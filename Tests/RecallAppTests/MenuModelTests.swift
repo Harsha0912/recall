@@ -661,6 +661,25 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(state.menuWarning == nil)
 }
 
+@Test func saveAgesStayHiddenUntilTheLastDeletionFinishes() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.sourceLines = ["Audio: mic recording, system recording"]
+    state.lastScreenText = now.addingTimeInterval(-8)
+    state.lastMicEnd = now.addingTimeInterval(-120)
+    state.backupRemovalPending = true
+    state.deletionsInProgress = 2
+    state.backupRemovalPending = false
+    #expect(infoLines(MenuModel.entries(for: state, now: now)) == ["Recording"])
+    state.deletionsInProgress -= 1
+    state.lastScreenText = now
+    #expect(state.savedAges(at: now) == nil)
+    state.deletionsInProgress -= 1
+    #expect(state.savedAges(at: now) == "Screen 0s · Mic 2m ago")
+}
+
 @Test func theMenuShowsOnlyKnownSaveAgesWhileRecordingWithoutWarnings() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     var state = MenuState()

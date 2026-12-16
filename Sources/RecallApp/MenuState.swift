@@ -32,6 +32,7 @@ struct MenuState: Equatable {
     var openFailure: String?
     var isDatabaseOpen = false
     var backupRemovalPending = false
+    var deletionsInProgress = 0
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?
