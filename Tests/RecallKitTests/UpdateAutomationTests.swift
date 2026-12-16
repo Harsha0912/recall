@@ -11,6 +11,8 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 private typealias Runtime = UpdateTransaction.Runtime
 private typealias Report = UpdateAutomationReport
 
+private struct LostAcknowledgement: Error {}
+
 private final class Recorder {
     var time = start
     var runtime: Runtime
@@ -21,6 +23,8 @@ private final class Recorder {
     var writesIdle = true
     var stopDelay: TimeInterval = 1
     var refuse: UpdateBuild?
+    var unacknowledged: UpdateBuild?
+    var launchDelay: TimeInterval = 1
     var silent: UpdateBuild?
     var stops: [UUID] = []
     var launches: [UUID] = []
@@ -86,7 +90,8 @@ private final class Recorder {
                     build != self.refuse
                 else { throw UpdateTransaction.LaunchFailure.notStarted }
                 self.launches.append(id)
-                self.pending = (build, id, self.time.addingTimeInterval(1))
+                self.pending = (build, id, self.time.addingTimeInterval(self.launchDelay))
+                if build == self.unacknowledged { throw LostAcknowledgement() }
             },
             runtime: { self.runtime },
             stoppedSource: { (self.stoppedLaunch, self.lastCapture) },
@@ -364,6 +369,31 @@ struct UpdateAutomationTests {
             #expect(rig.recorder.launches.count == (fault == "refused" ? 1 : 2))
             #expect(rig.recorder.stops.count == rig.recorder.launches.count)
             #expect(automation.tick().phase == .rolledBack)
+        }
+    }
+
+    @Test(arguments: ["lostAcknowledgement", "stillStarting", "recoveryLostAcknowledgement"])
+    func uncertainLaunchNeedsAttentionWithoutASecondLaunch(_ fault: String) throws {
+        try rig { rig in
+            let recorder = rig.recorder
+            switch fault {
+            case "lostAcknowledgement": recorder.unacknowledged = rig.new
+            case "stillStarting": recorder.launchDelay = 45
+            default:
+                recorder.refuse = rig.new
+                recorder.unacknowledged = rig.old
+            }
+            let expected = fault == "recoveryLostAcknowledgement" ? rig.old : rig.new
+            let automation = rig.make(recorder.control(enabled: true))
+            _ = automation.tick()
+            try rig.approve()
+            #expect(automation.tick().phase == .attention)
+            #expect(recorder.launches.count == 1 && recorder.stops.count == 1)
+            #expect(try rig.current == expected)
+            recorder.pause(60)
+            #expect(automation.tick().phase == .attention)
+            #expect(recorder.launches.count == 1 && recorder.stops.count == 1)
+            #expect(try rig.current == expected)
         }
     }
 

@@ -26,9 +26,15 @@ and its sequence stays consumed.
 the stop, 30 seconds for the launch and 120 seconds for the first capture.
 Before it signals a stop it checks the exact launch ID. A stop that does not
 finish leaves the journal holding a stop intent, and later passes report
-`attention` without sending it again. A launch that never starts, or a build
-that never captures, rolls back to the original bundle. The status then
-reports the capture gap.
+`attention` without sending it again. A build that never captures rolls back
+to the original bundle, and the status reports the capture gap.
+
+The start port throws `UpdateTransaction.LaunchFailure.notStarted` only when it
+knows no process started, for example when the launch was refused. Only that
+error rolls back. Any other error, a lost acknowledgement, or a launch that
+does not appear within 30 seconds may still have started the build. The journal
+keeps the launch intent and reports `attention`. It never swaps the bundles or
+launches again.
 
 ## Production stays off
 

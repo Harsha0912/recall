@@ -64,14 +64,9 @@ struct UpdateRecorder {
     }
 
     func launch(_ build: UpdateBuild, _ id: UUID) throws {
-        guard let start, try runtime() == .stopped else {
-            throw UpdateTransaction.LaunchFailure.notStarted
-        }
-        do {
-            try start(build, id)
-        } catch {
-            throw UpdateTransaction.LaunchFailure.notStarted
-        }
+        guard let start else { throw UpdateTransaction.LaunchFailure.notStarted }
+        guard try runtime() == .stopped else { throw UpdateJournal.Failure.ineligible }
+        try start(build, id)
         let expected = UpdateTransaction.Runtime.running(build: build, launchID: id)
         guard try wait(limits.launch, until: { try runtime() == expected }) else {
             throw Failure.timedOut
