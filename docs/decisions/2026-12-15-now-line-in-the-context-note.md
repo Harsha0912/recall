@@ -17,6 +17,12 @@ Rank 29 in the feature ideas asks for a "Now: App: Title (host)" line in the cur
 - The Now line often repeats the first window line below the header. We kept both, because the window line carries the time and minutes on screen.
 - Titles are not cut shorter than 80 characters, so in a note with long work session names and a long Now line, the top lines alone could still pass 1,300 bytes, as they already could before.
 
+## December 16 update for the assistant note
+
+Two windows can share the first 80 characters and differ only in a final word such as “Approved” or “Rejected”. The assistant note allows complete titles up to 120 UTF-8 bytes so that two such titles take at most 240 bytes of the 599-byte note. Longer titles keep the existing 80-scalar rule, including titles with many multibyte characters.
+
+When the current title fits, the compact formatter checks whether the masked lines fit together before dividing space evenly. It counts the header, line breaks and omission notice. This keeps the last word when shorter lines leave enough room. The terminal note and daily recap retain their existing limits.
+
 ## Where to look
 
 - `Sources/RecallServer/RecallQueries+Current.swift`
