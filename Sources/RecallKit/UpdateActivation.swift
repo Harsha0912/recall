@@ -28,6 +28,7 @@ package struct UpdateActivation: Sendable {
         let expires: Date
         var observed: Date
         var phase: Phase = .pending
+        var consumedTrigger: Trigger?
 
         var offer: Offer {
             let requested = if case .pending = phase { false } else { true }
@@ -178,15 +179,41 @@ package struct UpdateActivation: Sendable {
         }
     }
 
+    struct Receipt: Codable, Equatable {
+        let id: UUID
+        let trigger: Trigger
+        let candidate: String
+
+        fileprivate init(offer: Offer, trigger: Trigger) {
+            id = offer.id
+            self.trigger = trigger
+            candidate = offer.candidate
+        }
+    }
+
+    func validate(_ receipt: Receipt, at now: Date) throws {
+        try access(at: now) { record, _ in
+            guard let record, record.offerID == receipt.id, record.candidate == receipt.candidate,
+                now < record.expires, record.consumedTrigger == receipt.trigger,
+                case .taken = record.phase
+            else { throw Failure.ineligible }
+        }
+    }
+
     package func take(expected: UUID, at now: Date) throws -> Trigger? {
+        try consume(expected: expected, at: now)?.trigger
+    }
+
+    func consume(expected: UUID, at now: Date) throws -> Receipt? {
         try access(at: now) { record, save in
             guard var record, record.offerID == expected else { throw Failure.conflict }
             guard now < record.expires, case .requested(let trigger) = record.phase else {
                 return nil
             }
+            record.consumedTrigger = trigger
             record.phase = .taken
             try save(record)
-            return trigger
+            return Receipt(offer: record.offer, trigger: trigger)
         }
     }
 }
