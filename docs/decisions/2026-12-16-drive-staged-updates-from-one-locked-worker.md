@@ -32,8 +32,11 @@ to the original bundle, and the status reports the capture gap.
 The start port throws `UpdateTransaction.LaunchFailure.notStarted` only when it
 knows no process started, for example when the launch was refused. Only that
 error rolls back. Any other error, a lost acknowledgement, or a launch that
-does not appear within 30 seconds may still have started the build. The journal
-keeps the launch intent and reports `attention`. It never swaps the bundles or
+does not appear within 30 seconds may still have started the build. If the
+recorder is then stopped, reconciliation records `needsAttention` in the
+journal and clears the launch intent flag. If an unexpected launch is still
+running, the journal stays at the launch step with its intent kept. Either way
+the status reports `attention`, and the worker never swaps the bundles or
 launches again.
 
 ## Production stays off
