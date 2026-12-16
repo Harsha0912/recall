@@ -5,6 +5,18 @@ import Testing
 
 @testable import RecallApp
 
+@MainActor @Test(arguments: MenuModel.deleteChoices)
+func deletionWarnsAboutWholeRecordingsAndOlderBackups(minutes: Int) {
+    let alert = DeleteDialogs.confirmationAlert(minutes: minutes)
+    #expect(alert.messageText == "Delete the last \(RecentDuration.phrase(minutes: minutes))?")
+    #expect(alert.informativeText.contains("pins"))
+    #expect(alert.informativeText.contains("deleted whole"))
+    #expect(alert.informativeText.contains("local database backups made before upgrades"))
+    #expect(alert.informativeText.contains("older than this period"))
+    #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
+    #expect(alert.buttons.last?.hasDestructiveAction == true)
+}
+
 @MainActor @Test func deletingRequiresAnExplicitConfirmationForTheSelectedDuration() {
     for response in [
         NSApplication.ModalResponse.alertFirstButtonReturn, .alertThirdButtonReturn, .abort, .stop,

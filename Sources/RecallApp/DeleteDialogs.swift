@@ -12,18 +12,21 @@ enum DeleteDialogs {
     }
 
     private static func prompt(minutes: Int) -> NSApplication.ModalResponse {
+        show(confirmationAlert(minutes: minutes))
+    }
+
+    static func confirmationAlert(minutes: Int) -> NSAlert {
         let span = RecentDuration.phrase(minutes: minutes)
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete the last \(span)?"
         alert.informativeText =
             "Recall deletes the screen text, pins, transcripts, audio and video it saved "
-            + "in the last \(span). A recording that only partly falls in "
-            + "that time is deleted whole. This cannot be undone."
+            + "in the last \(span). \(RecentDeleter.scopeWarning) This cannot be undone."
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
-        return show(alert)
+        return alert
     }
 
     static func showResult(_ text: String, failed: Bool) {
