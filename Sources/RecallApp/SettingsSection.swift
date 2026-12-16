@@ -120,6 +120,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
             if let note = state.googleDrive?.note { entries.append(.info(note)) }
+            if state.backupRemovalPending {
+                entries.append(.info("An old database copy may still contain deleted history."))
+                entries.append(.info("Resolve the old copy before updating Recall."))
+            }
             entries += state.sourceLines.map(MenuEntry.info)
         }
         return entries

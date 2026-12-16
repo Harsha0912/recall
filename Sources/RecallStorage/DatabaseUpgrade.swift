@@ -61,6 +61,9 @@ public struct DatabaseUpgrade: Sendable {
         } catch StorageError.sqlite(let code, _) where code & 0xFF == SQLITE_BUSY {
             throw StorageError.databaseInUseDuringUpgrade(path: databaseURL.path)
         }
+        guard try BackupRetirement.pending(in: database) == nil else {
+            throw BackupRetirement.Failure.incomplete
+        }
         try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         try makeBackup(of: databaseURL)
         let marker = Self.progressURL(for: databaseURL)
@@ -123,7 +126,7 @@ public struct DatabaseUpgrade: Sendable {
         (try? listBackups(in: directory)) ?? []
     }
 
-    private static func listBackups(in directory: URL, includingSidecars: Bool = false) throws
+    static func listBackups(in directory: URL, includingSidecars: Bool = false) throws
         -> [(name: String, date: Date)]
     {
         let prefix = RecallDatabase.fileName + backupInfix

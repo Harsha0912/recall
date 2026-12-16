@@ -68,6 +68,10 @@ struct TrialUpdateSessionTests {
                     available: active
                 )
             }
+            state.backupRemovalPending = true
+            #expect(try check()?.status == .uncertain)
+            #expect(try check()?.isChecking == false)
+            state.backupRemovalPending = false
             state.control.callMode = true
             #expect(try check()?.isChecking == false)
             state.control.callMode = false

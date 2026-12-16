@@ -62,6 +62,7 @@ extension RecallDatabase {
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
             deleted.pins = try pins.delete(from: start, to: end)
+            try BackupRetirement.enqueue(in: database, directory: directory)
             if let folder {
                 let files = deleted.audioSegments.map(\.file) + deleted.videoSegments.map(\.file)
                 deleted.pendingFilesDeleted = try PendingMediaRows.discard(
@@ -79,9 +80,14 @@ extension RecallDatabase {
         if !deleted.purged {
             markPurgePending()
         }
-        let backups = DatabaseUpgrade.removeAllBackups(in: directory, includingOrphans: true)
-        deleted.backups = backups.removed
-        deleted.backupErrors = backups.errors
+        do {
+            let result = try BackupRetirement.finish(in: database, directory: directory)
+            deleted.backups = result.removed
+            deleted.backupErrors = result.errors
+        } catch {
+            let failure = error as? BackupRetirement.Failure ?? .incomplete
+            deleted.backupErrors = [failure.description]
+        }
         return deleted
     }
 }

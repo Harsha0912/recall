@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
+    var backupCheckDue = Date.distantPast
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
@@ -118,7 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
-                controller.update { $0.isDatabaseOpen = true }
+                let pending = (try? context.database.hasPendingBackupRemoval()) != false
+                controller.update {
+                    $0.isDatabaseOpen = true
+                    $0.backupRemovalPending = pending
+                }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 runRetentionIfDue()

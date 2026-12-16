@@ -687,3 +687,22 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.lastScreenText = now.addingTimeInterval(1)
     #expect(state.savedAges(at: now) == nil)
 }
+
+@Test func pendingDatabaseCopyWarnsWithoutClaimingRecordingStopped() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.backupRemovalPending = true
+    #expect(state.menuWarning?.title == "Deletion Incomplete…")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    #expect(state.stateLine == "Recording")
+    let details = infoLines(SettingsSection.diagnostics.entries(for: state))
+    #expect(details.contains { $0.contains("deleted history") })
+    state.backupRemovalPending = false
+    #expect(state.menuWarning == nil)
+    #expect(
+        !infoLines(SettingsSection.diagnostics.entries(for: state)).contains {
+            $0.contains("deleted history")
+        }
+    )
+}
