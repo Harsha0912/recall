@@ -9,11 +9,23 @@ import Testing
 private actor DiscardCounter: CaptureSource {
     nonisolated let name = "Counter"
     private(set) var discards = 0
+    let stopGate = Signal()
+    let discardGate = Signal()
+    private var held: Bool
+
+    init(held: Bool = false) { self.held = held }
+
     func start() async throws {}
-    func stop() async {}
+    func stop() async {
+        if held { await stopGate.next() }
+    }
     func apply(_ state: RecordingState) async {}
     func statusLine() async -> String { "fine" }
-    func discardBuffered() async { discards += 1 }
+    func discardBuffered() async {
+        if held { await discardGate.next() }
+        held = false
+        discards += 1
+    }
 }
 
 @Test func aDiscardRequestInControlJSONReachesEverySourceOnce() async throws {
@@ -34,6 +46,44 @@ private actor DiscardCounter: CaptureSource {
 
     #expect(await counter.discards == 1)
     #expect(confirmed.all == [request])
+}
+
+@Test func aStoppingSourceCannotConfirmAnUnfinishedDiscard() async throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    let source = DiscardCounter(held: true)
+    let confirmed = ConfirmedRequests()
+    let live = LiveSources(
+        sources: [source],
+        onDiscard: { confirmed.add($0) },
+        stopWait: { _ in }
+    )
+    await live.start(control: control)
+    await live.stop()
+    #expect(await live.report().stillStopping == [source.name])
+    await live.start(control: control)
+
+    let first = Date(timeIntervalSince1970: 100)
+    do {
+        defer {
+            source.discardGate.send()
+            source.stopGate.send()
+        }
+        try control.update { $0.discardBuffersRequestedAt = first }
+        try await waitFor { !confirmed.all.isEmpty }
+        #expect(await source.discards == 0)
+        #expect(confirmed.all == [nil])
+    }
+    try await waitFor { await source.discards == 1 }
+    await live.lateStopsFinished()
+    await live.follow(control)
+    #expect(await source.discards == 1)
+    let second = first.addingTimeInterval(1)
+    try control.update { $0.discardBuffersRequestedAt = second }
+    await live.follow(control)
+    #expect(confirmed.all == [nil, second])
+    #expect(await source.discards == 2)
+    await live.stop()
+    await live.lateStopsFinished()
 }
 
 @Test func deleteFromTheCLIWaitsForTheAppToConfirm() async throws {
@@ -99,7 +149,7 @@ private actor DiscardCounter: CaptureSource {
 
 private final class ConfirmedRequests: @unchecked Sendable {
     private let lock = NSLock()
-    private var dates: [Date] = []
-    var all: [Date] { lock.withLock { dates } }
-    func add(_ date: Date) { lock.withLock { dates.append(date) } }
+    private var dates: [Date?] = []
+    var all: [Date?] { lock.withLock { dates } }
+    func add(_ date: Date?) { lock.withLock { dates.append(date) } }
 }

@@ -325,7 +325,7 @@ actor StreamRecorder {
             if let outcome { chunker.gates?.saved(outcome) }
             lastSaveError = nil
             var saved = chunk
-            saved.audioSegmentID = segment.id
+            saved.audioSegment = segment
             saved.startsNewStretch = startsNewStretch
             if queue?.send(saved) == true { startsNewStretch = false }
         } catch {

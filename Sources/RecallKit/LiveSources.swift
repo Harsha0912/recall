@@ -18,7 +18,7 @@ public actor LiveSources {
     private var failures: [String: String] = [:]
     private var lastWork: Task<Void, Never>?
     private var handledDiscardRequest: Date?
-    private let onDiscard: @Sendable (Date) -> Void
+    private let onDiscard: @Sendable (Date?) -> Void
     private let stopWait: @Sendable (TimeInterval) async throws -> Void
     private var started = false
     private var startedControl: RecordingControl?
@@ -28,7 +28,7 @@ public actor LiveSources {
 
     public init(
         sources: [any StatusSource],
-        onDiscard: @escaping @Sendable (Date) -> Void = { _ in },
+        onDiscard: @escaping @Sendable (Date?) -> Void = { _ in },
         stopWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
             try await Task.sleep(for: .seconds($0))
         }
@@ -149,7 +149,7 @@ public actor LiveSources {
         else { return }
         handledDiscardRequest = request
         await discardNow()
-        onDiscard(request)
+        onDiscard(stillStopping.isEmpty ? request : nil)
     }
 
     public func discardBuffered() async {

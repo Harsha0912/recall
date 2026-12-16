@@ -167,6 +167,47 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
     #expect(try frameIDs(restored) == ids)
 }
 
+@Test func hidingASiteBlocksCachedFramesForTheServerButNotTheSearchPage() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let start = test.now.addingTimeInterval(-1_100)
+    let times = await test.seedVideo(start: start)
+    try #require(times.count == 4)
+    let page = try await pageToken(test)
+    let config = test.folder.appendingPathComponent(UserSettings.fileName)
+    try Data(#"{"claudeHiddenHosts":["other.example"]}"#.utf8).write(to: config, options: .atomic)
+    let (_, initial) = try await test.get("/v1/frames")
+    let ids = try frameIDs(initial)
+    try #require(ids.count == 4)
+    let byID = "/v1/frame?id=\(ids[0])"
+    let byTime = "/v1/frame?at=\(ISO8601DateFormatter().string(from: start))"
+    let original = try await test.fetch(byID, token: test.token)
+    try #require(original.status == 200)
+    try #require(original.headers["content-type"] == "image/jpeg")
+    let nearest = try await test.fetch(byTime, token: test.token)
+    try #require(nearest.status == 200)
+    try #require(nearest.headers["x-recall-frame-id"] == "\(ids[0])")
+
+    try Data(#"{"claudeHiddenHosts":["example.com"]}"#.utf8).write(to: config, options: .atomic)
+    let (status, hidden) = try await test.get("/v1/frames")
+    #expect(status == 200)
+    #expect(try frameIDs(hidden).isEmpty)
+    for path in [byID, byTime] {
+        let shared = try await test.fetch(path, token: test.token)
+        #expect(shared.status == 404)
+        #expect(shared.headers["x-recall-frame-id"] == nil)
+        let personal = try await test.fetch(path, token: page)
+        #expect(personal.status == 200)
+        #expect(personal.headers["x-recall-frame-id"] == "\(ids[0])")
+        #expect(personal.body == original.body)
+    }
+    try Data("{}".utf8).write(to: config, options: .atomic)
+    let restored = try await test.fetch(byID, token: test.token)
+    #expect(restored.status == 200)
+    #expect(restored.body == original.body)
+    await test.queries.frameCache.clear()
+}
+
 @Test func runningMCPReloadsHiddenAppsBetweenRequests() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

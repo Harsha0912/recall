@@ -45,6 +45,132 @@ func scriptsPassShellcheck() async throws {
     #expect(!sandbox.exists(sandbox.installedApp))
 }
 
+@Test(arguments: [
+    "upgrade", "force", "running", "cli", "unknown", "team", "older", "same", "marked", "invalid",
+    "link", "alias", "mapped", "warning", "schema", "appRequirement", "cliRequirement",
+    "cliSignature", "sameSchema", "recover", "recoverReversed", "recoverShort", "recoverWrong",
+    "recoverOlder", "recoverNewer", "recoverActive", "recoverMarked", "recoverForce",
+    "recoverLaunch", "recoverMixed", "recoverSame",
+])
+func attendedUpgradePreservesTheStoppedSignedInstall(scenario: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try sandbox.addFakeTool(
+        "codesign",
+        """
+        #!/bin/sh
+        for target do :; done
+        bundle="${target%/Contents/MacOS/recall}"
+        if [ "$1" = "--verify" ]; then
+            [ "$2" = "--deep" ] && [ "$3" = "--strict" ] && [ ! -f "$bundle/invalid" ] || exit 1
+            [ "$target" = "$bundle" ] || [ ! -f "$bundle/cliSignature" ] || exit 1
+            exit 0
+        fi
+        cat "$bundle/signature" >&2 || exit 1
+        echo "Identifier=io.github.harsha0912.recall" >&2
+        requirement=appRequirement
+        if [ "$target" != "$bundle" ]; then requirement=cliRequirement; fi
+        if [ -f "$bundle/$requirement" ]; then requirement=changed; fi
+        echo "designated => $requirement" >&2
+        """
+    )
+    try sandbox.addFakeTool("lsof", "#!/bin/sh\nexit 1\n")
+    let recovery = scenario.hasPrefix("recover")
+    func stamp(_ schema: Int, _ revision: String, _ team: String) throws {
+        var fields: [String: Any] = [
+            "CFBundleIdentifier": "io.github.harsha0912.recall",
+            "RecallRevision": String(repeating: revision, count: 40),
+            "RecallSchemaVersion": schema,
+        ]
+        if scenario == "schema" && revision == "b" { fields["RecallSchemaVersion"] = "3" }
+        if scenario == "marked" && revision == "b" {
+            fields["RecallVerificationRevision"] = fields["RecallRevision"]
+        }
+        if scenario == "recoverMarked" && revision == "b" {
+            fields["RecallVerificationOnly"] = true
+        }
+        try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0)
+            .write(to: sandbox.fakeApp.appendingPathComponent("Contents/Info.plist"))
+        try Data("Authority=Test\nTeamIdentifier=\(team)\n".utf8)
+            .write(to: sandbox.fakeApp.appendingPathComponent("signature"))
+    }
+    try stamp(2, "a", "AAAAAAAAAA")
+    try #require(try await sandbox.install().status == 0)
+    let marker = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: marker)
+    let schema: Int
+    switch scenario {
+    case "older", "recoverOlder": schema = 1
+    case "recoverNewer": schema = 3
+    default: schema = recovery || scenario == "sameSchema" ? 2 : 3
+    }
+    try stamp(
+        schema,
+        scenario == "same" || scenario == "recoverSame" ? "a" : "b",
+        scenario == "team" ? "BBBBBBBBBB" : "AAAAAAAAAA"
+    )
+    switch scenario {
+    case "alias":
+        try sandbox.addFakeTool("pgrep", "#!/bin/sh\n[ \"$1\" = -u ] || exit 1\necho 999999901\n")
+    case "mapped", "recoverActive":
+        try sandbox.addFakeTool(
+            "lsof",
+            "#!/bin/sh\ncase \"$*\" in *MacOS/RecallApp*MacOS/recall) echo p999999901 ;; *) exit 1 ;; esac\n"
+        )
+    case "warning": try sandbox.addFakeTool("lsof", "#!/bin/sh\necho uncertain >&2\nexit 1\n")
+    case "appRequirement", "cliRequirement", "cliSignature":
+        try Data().write(to: sandbox.fakeApp.appendingPathComponent(scenario))
+    case "running": try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho 999999901\n")
+    case "cli":
+        try sandbox.addFakeTool(
+            "pgrep",
+            "#!/bin/sh\ncase \"$*\" in *MacOS/recall*) echo 999999901 ;; *) exit 1 ;; esac\n"
+        )
+    case "unknown": try sandbox.addFakeTool("pgrep", "#!/bin/sh\nexit 2\n")
+    case "invalid": try Data().write(to: sandbox.installedApp.appendingPathComponent("invalid"))
+    case "link": try FileManager.default.removeItem(at: sandbox.link)
+    default: break
+    }
+    var options = ["--attended-upgrade"]
+    if scenario == "sameSchema" { options = [] }
+    if scenario == "force" { options = ["--force"] }
+    if recovery {
+        let current = String(repeating: "a", count: 40)
+        let standby = String(repeating: "b", count: 40)
+        options = ["--attended-recovery", current, standby]
+        switch scenario {
+        case "recoverReversed": options.swapAt(1, 2)
+        case "recoverShort": options[1] = String(current.prefix(8))
+        case "recoverWrong": options[2] = String(repeating: "c", count: 40)
+        case "recoverSame": options[2] = current
+        case "recoverForce": options.append("--force")
+        case "recoverLaunch": options.append("--launch")
+        case "recoverMixed": options.append("--attended-upgrade")
+        default: break
+        }
+    }
+    let result = try await sandbox.install(options)
+    if scenario == "sameSchema" {
+        #expect(result.status == 0)
+        #expect(sandbox.calls() == ["recall permissions", "recall permissions"])
+        return
+    }
+    #expect(sandbox.calls() == ["recall permissions"])
+    if scenario == "upgrade" || scenario == "recover" {
+        try #require(result.status == 0, "\(result.output)")
+        #expect(!sandbox.exists(marker))
+        let contents = try FileManager.default.contentsOfDirectory(atPath: sandbox.prefix.path)
+        let stage = try #require(contents.first { $0.hasPrefix(".recall-install.") })
+        #expect(sandbox.exists(sandbox.prefix.appendingPathComponent(stage + "/previous/original")))
+        #expect(sandbox.exists(sandbox.link))
+        #expect(result.output.contains(recovery ? "displaced bundle" : "pre-migration"))
+        #expect(result.output.contains("No launch requested"))
+    } else {
+        #expect(result.status != 0)
+        #expect(sandbox.exists(marker))
+    }
+}
+
 @Test func installCopiesTheAppLinksTheCommandAndCanRunTwice() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }

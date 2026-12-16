@@ -4,7 +4,7 @@ import RecallCore
 extension TranscriptStore {
     public func pendingAudioSegments(
         stream: AudioStream? = nil,
-        excluding: Set<Int64> = [],
+        excluding: Set<AudioSegment.Identity> = [],
         limit: Int = 50
     ) throws -> [AudioSegment] {
         try database.locked {
@@ -25,7 +25,7 @@ extension TranscriptStore {
             var segments: [AudioSegment] = []
             while try statement.step() {
                 let segment = try Self.audioSegment(from: statement)
-                if let id = segment.id, !excluding.contains(id) {
+                if let identity = segment.identity, !excluding.contains(identity) {
                     segments.append(segment)
                 }
             }

@@ -11,6 +11,7 @@ actor StreamWorker {
     let relabeler: StretchRelabeler?
     private let capacity: Int
 
+    var stretchGeneration = 0
     var labels: SpeakerLabels
     private var lastSpoken: TranscriptRedactor.Spoken?
     private var queue: [AudioChunk] = []
@@ -19,9 +20,9 @@ actor StreamWorker {
     private var isRunning = false
     var stretch: SpeechStretch?
     var needsCatchUp = true
-    var skippedSegments: Set<Int64> = []
-    var deferredSegments: Set<Int64> = []
-    var segmentInProgress: Int64?
+    var skippedSegments: Set<AudioSegment.Identity> = []
+    var deferredSegments: Set<AudioSegment.Identity> = []
+    var segmentInProgress: AudioSegment.Identity?
     let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "transcription")
     var counts = TranscriptionCounts()
 
@@ -48,9 +49,9 @@ actor StreamWorker {
 
     func submit(_ chunk: AudioChunk) async {
         while queue.count >= capacity {
-            if let id = chunk.audioSegmentID {
+            if let identity = chunk.audioSegment?.identity {
                 counts.deferred += 1
-                deferredSegments.insert(id)
+                deferredSegments.insert(identity)
                 needsCatchUp = true
                 return
             }
@@ -60,15 +61,15 @@ actor StreamWorker {
         startIfIdle()
     }
 
-    func dropWaiting() -> [Int64] {
-        var dropped = Set(queue.compactMap(\.audioSegmentID)).union(deferredSegments)
+    func dropWaiting() -> Set<AudioSegment.Identity> {
+        var dropped = Set(queue.compactMap(\.audioSegment?.identity)).union(deferredSegments)
         if let segmentInProgress {
             dropped.remove(segmentInProgress)
         }
         deferredSegments = []
         skippedSegments.formUnion(dropped)
         dropQueue()
-        return dropped.sorted()
+        return dropped
     }
 
     func dropQueue() {
@@ -96,7 +97,7 @@ actor StreamWorker {
                 if !roomWaiters.isEmpty {
                     roomWaiters.removeFirst().resume()
                 }
-                segmentInProgress = chunk.audioSegmentID
+                segmentInProgress = chunk.audioSegment?.identity
                 await process(chunk)
                 segmentInProgress = nil
             } else if needsCatchUp, storedAudio != nil {
@@ -131,13 +132,15 @@ actor StreamWorker {
                 chunk.samples,
                 startedAt: chunk.startedAt,
                 endedAt: chunk.endedAt,
-                audioSegmentID: chunk.audioSegmentID
+                audioSegment: chunk.audioSegment
             )
             counts.transcribed += 1
             counts.lastError = nil
+        } catch is TranscriptSaver.SourceChanged {
+            needsCatchUp = true
         } catch TranscriptionError.noTextForSound {
-            if let id = chunk.audioSegmentID {
-                skippedSegments.insert(id)
+            if let identity = chunk.audioSegment?.identity {
+                skippedSegments.insert(identity)
             }
         } catch {
             needsCatchUp = needsCatchUp || chunk.audioSegmentID != nil
@@ -149,18 +152,22 @@ actor StreamWorker {
         _ samples: [Float],
         startedAt: Date,
         endedAt: Date,
-        audioSegmentID: Int64?
+        audioSegment: AudioSegment?
     ) async throws {
         let heard = try await transcriber.listen(to: samples)
+        let priorLabels = labels
+        let priorSpoken = lastSpoken
         let records = transcriber.records(
             from: heard,
             stream: stream,
             startedAt: startedAt,
-            audioSegmentID: audioSegmentID,
+            audioEnd: endedAt,
+            audioSegmentID: audioSegment?.id,
             labels: &labels,
             previous: &lastSpoken
         )
         if records.isEmpty && AudioLevel.hasSound(samples) {
+            try saver.requireSource(audioSegment)
             let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))
             counts.emptyWithSound += 1
             counts.lastError = error.localizedDescription
@@ -169,13 +176,19 @@ actor StreamWorker {
             )
             throw error
         }
-        try saver.save(
-            records,
-            stream: stream,
-            audioSegmentID: audioSegmentID,
-            startedAt: startedAt,
-            endedAt: endedAt
-        )
+        do {
+            try saver.save(
+                records,
+                stream: stream,
+                audioSegment: audioSegment,
+                startedAt: startedAt,
+                endedAt: endedAt
+            )
+        } catch let error as TranscriptSaver.SourceChanged {
+            labels = priorLabels
+            lastSpoken = transcriber.redactor.maskingCue(from: lastSpoken) ?? priorSpoken
+            throw error
+        }
     }
 
     func record(failure: String) {

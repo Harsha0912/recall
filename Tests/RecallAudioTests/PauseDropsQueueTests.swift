@@ -117,7 +117,7 @@ private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
         try await pipeline.handle(chunk)
     }
 
-    func discardWaiting() async -> [Int64] {
+    func discardWaiting() async -> Set<AudioSegment.Identity> {
         await pipeline.discardWaiting()
     }
 }
@@ -140,25 +140,25 @@ private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
             bytes: 1
         )
     )
-    let id = try #require(segment.id)
+    let identity = try #require(segment.identity)
     let handler = SlowHandOver(pipeline: pipeline)
     let queue = ChunkQueue(handler: handler)
     queue.send(
-        AudioChunk(stream: .mic, startedAt: Date() - 2, samples: loudSecond, audioSegmentID: id)
+        AudioChunk(stream: .mic, startedAt: Date() - 2, samples: loudSecond, audioSegment: segment)
     )
     #expect(await eventually { handler.hasEntered })
 
     let dropped = await queue.dropWaiting()
     for each in dropped {
-        _ = try context.database.audioSegments.delete(id: each)
+        _ = try context.database.audioSegments.delete(id: each.id)
     }
-    #expect(await eventually { await engine.waitingCount > 0 || dropped.contains(id) })
+    #expect(await eventually { await engine.waitingCount > 0 || dropped.contains(identity) })
     await engine.openGate()
     queue.finish()
     await queue.waitUntilDone()
     await pipeline.waitUntilIdle()
 
     let transcribed = await engine.calls > 0
-    #expect(transcribed != dropped.contains(id))
+    #expect(transcribed != dropped.contains(identity))
     #expect(await pipeline.counts().failed == 0)
 }

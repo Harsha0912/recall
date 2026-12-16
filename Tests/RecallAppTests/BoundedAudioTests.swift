@@ -44,16 +44,11 @@ private func toneWithSilentMiddle() -> Data {
 }
 
 @Test func clipFromSavedAACStopsAtTheTranscriptBoundary() async throws {
-    let target = FileManager.default.temporaryDirectory.appendingPathComponent(
-        UUID().uuidString + ".m4a"
-    )
-    defer { try? FileManager.default.removeItem(at: target) }
     let samples = (0..<48_000).map { index -> Float in
         if (16_000..<32_000).contains(index) { return 0 }
         return 0.3 * sin(Float(index) * 0.17)
     }
-    try AACFileWriter.write(samples, to: target)
-    let data = try Data(contentsOf: target)
+    let data = try AACFile.encode(samples)
     let silence = try await BoundedAudio.clip(data: data, range: 1.2...1.8)
     let player = try AVAudioPlayer(data: silence)
     #expect(abs(player.duration - 0.6) < 0.0001)

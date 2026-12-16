@@ -9,13 +9,28 @@ public struct TranscriptSaver: Sendable {
         self.database = database
     }
 
+    struct SourceChanged: Error {}
+
+    func requireSource(_ expected: AudioSegment?) throws {
+        guard let expected else { return }
+        guard let id = expected.id, let source = try database.audioSegments.segment(id: id),
+            source.file == expected.file, source.stream == expected.stream,
+            source.startedAt.timeIntervalSince1970 == expected.startedAt.timeIntervalSince1970,
+            source.endedAt.timeIntervalSince1970 == expected.endedAt.timeIntervalSince1970
+        else { throw SourceChanged() }
+    }
+
     public func save(
         _ records: [TranscriptRecord],
         stream: AudioStream,
-        audioSegmentID: Int64?,
+        audioSegment: AudioSegment?,
         startedAt: Date,
         endedAt: Date
     ) throws {
+        let audioSegmentID = audioSegment?.id
+        guard records.allSatisfy({ $0.audioSegmentID == audioSegmentID && $0.stream == stream }),
+            audioSegment == nil || audioSegment?.stream == stream
+        else { throw SourceChanged() }
         var rows = records
         if rows.isEmpty, let audioSegmentID {
             rows = [
@@ -30,6 +45,7 @@ public struct TranscriptSaver: Sendable {
         }
         guard !rows.isEmpty else { return }
         try database.inTransaction {
+            try requireSource(audioSegment)
             if let audioSegmentID, records.contains(where: { !$0.text.isEmpty }) {
                 try database.transcripts.deleteEmptyTranscripts(
                     audioSegmentID: audioSegmentID,

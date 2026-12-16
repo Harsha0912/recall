@@ -53,7 +53,6 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.hasShadow = true
         window.level = .floating
-        window.sharingType = .none
         window.isRestorable = false
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]

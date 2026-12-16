@@ -40,9 +40,8 @@ private func transcript(of segment: AudioSegment, text: String = "hi") -> Transc
 
     #expect(try database.transcripts.pendingAudioSegments() == [waiting, other])
     #expect(try database.transcripts.pendingAudioSegments(stream: .mic) == [waiting])
-    #expect(
-        try database.transcripts.pendingAudioSegments(excluding: [waiting.id ?? 0]) == [other]
-    )
+    let identity = try #require(waiting.identity)
+    #expect(try database.transcripts.pendingAudioSegments(excluding: [identity]) == [other])
     #expect(try database.transcripts.pendingAudioSegments(limit: 1) == [waiting])
 }
 
@@ -71,6 +70,36 @@ private func transcript(of segment: AudioSegment, text: String = "hi") -> Transc
     #expect(reread.map(\.speaker) == ["Speaker 4"])
     #expect(try database.transcripts.search("budget", speaker: "Speaker 4").count == 1)
     #expect(try database.transcripts.search("budget", speaker: "Speaker 1").isEmpty)
+}
+
+private enum Replacement: CaseIterable {
+    case stream, start, end, text, audio
+}
+
+@Test(arguments: Replacement.allCases)
+private func speakerUpdatesSkipReusedTranscriptIDs(_ change: Replacement) throws {
+    let database = try TempDatabase().openDatabase()
+    let store = database.transcripts
+    var current = try store.insert(transcript(of: audio(0)))
+    var replacement = transcript(of: audio(30), text: "budget review")
+    var stale = try store.insert(replacement)
+    try store.delete(from: at(30), to: at(60))
+    switch change {
+    case .stream: replacement.stream = .system
+    case .start: replacement.startedAt = at(30.25)
+    case .end: replacement.endedAt = at(59.75)
+    case .text: replacement.text = "budget meeting"
+    case .audio: replacement.audioSegmentID = try database.audioSegments.insert(audio(30)).id
+    }
+    let saved = try store.insert(replacement)
+    try #require(saved.id == stale.id)
+    current.speaker = "Speaker 2"
+    stale.speaker = "Speaker 3"
+
+    #expect(try store.updateSpeakers(of: [current, stale, replacement]) == 1)
+
+    #expect(try store.segments(from: at(0), to: at(60)) == [current, saved])
+    #expect(try store.search("budget", speaker: "Speaker 3").isEmpty)
 }
 
 @Test func withTextOnlyLeavesOutEmptyRowsBeforeTheLimit() throws {

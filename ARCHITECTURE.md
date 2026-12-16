@@ -265,7 +265,7 @@ MicrophoneInput (AVAudioEngine tap)        SystemAudioInput (ScreenCaptureKit)
    AudioChunker: ~30 s chunks, cut at a pause after 20 s, skip silent chunks
         |                                       |
         +---------> AudioSegmentSaver <---------+
-                      AAC .m4a in a 0700 temp folder -> EncryptedFileStore -> delete temp
+                      AAC .m4a in memory -> EncryptedFileStore -> encrypted file
                       row in audio_segments
                             |
                             v
@@ -274,7 +274,7 @@ MicrophoneInput (AVAudioEngine tap)        SystemAudioInput (ScreenCaptureKit)
 
 - **Inputs.** `AudioInput` is the protocol between a device and a `StreamRecorder`. `MicrophoneInput` and `SystemAudioInput` are the real ones. Tests use `FakeAudioInput`, which hands over generated samples, so CI needs no microphone and no permission. Both real inputs check their permission without a dialog (`AVCaptureDevice.authorizationStatus`, `CGPreflightScreenCaptureAccess`) before every start.
 - **Chunking.** `AudioChunker` is a plain value with no threads or files. It judges every 30 ms frame with a `VoiceActivityDetector` (`EnergyVoiceDetector`, which tracks the room's noise floor) only to find a pause to cut at. Every sample lands in exactly one chunk. The numbers live in `ChunkingRules`.
-- **Saving.** `AudioSegmentSaver` writes the AAC file to `$TMPDIR/recall-audio/<id>/` (0700, one folder per data folder), encrypts it into `media/audio/`, deletes the plain file whether or not that worked, and inserts the `AudioSegment`. It deletes leftovers from a crash at start.
+- **Saving.** `AudioSegmentSaver` encodes each chunk with `AACFile` in memory. It writes the encrypted clip into `media/audio/` and inserts the `AudioSegment`. At startup it removes any leftover clips from the temporary folder used by older releases.
 - **Handing over.** `ChunkQueue` passes saved chunks, with their `audioSegmentID`, to the `AudioChunkHandler` on its own task, so a slow model never holds up recording. It holds at most 40 chunks. Past that, chunks are still saved but not handed over.
 - **Keeping going.** A `StreamRecorder` retries a failed start (for example, another app holds the microphone) after 5 s, doubling to at most 60 s. A device change (`AVAudioEngineConfigurationChange`) saves the open chunk and starts a fresh engine a second later. A missing permission is checked again every 30 s. In the app, sleep stops every source and wake starts it again. `recall audio record` uses `SleepWakeObserver`, which saves the open chunks before sleep and starts again on wake.
 - **Forgetting.** Pause drops the open chunks and every saved chunk still waiting for transcription, and deletes those clips (`ChunkQueue.dropWaiting`). `AudioRecorder.discardBuffered()` drops what is in memory without stopping, and also drops what the transcription handler holds (its queue and open stretches), for "delete the last N minutes". The chunk being transcribed at that moment still finishes; if its audio was deleted, its transcript is not saved. Locking the screen saves instead.
@@ -311,7 +311,7 @@ AudioRecorder --AudioChunk--> TranscribingChunkHandler --> TranscriptionPipeline
 - `TranscriptSegmentBuilder` cuts the engine's timed words into segments at a pause of 0.6 s, a sentence end, or 15 s.
 - `TranscriptRedactor` runs the screen-text `Redactor` and also masks card numbers read out as digit words. It also redacts each segment together with the last words of the previous one on the same stream, up to 10 s earlier, so "my password is" followed by a pause still masks the value (docs/decisions/2026-12-14-carry-a-spoken-password-cue-into-the-next-segment.md).
 - `Engines/ParakeetEngine` (Parakeet TDT 0.6B, v2 by default, v3 with `audio.multilingual` in `config.json` or `recall transcribe --multilingual`), `Engines/FluidDiarizer` (live) and `Engines/FluidOfflineDiarizer` (whole files and stretches). `SpeechModels` is the one place that picks them.
-- `EncryptedAudioReader` decrypts a saved segment to a private temporary file and reads it with `AudioFileReader`, which turns anything AVFoundation reads into 16 kHz mono.
+- `EncryptedAudioReader` decrypts each saved segment in memory. `AACFile` decodes it as 16 kHz mono for transcription. `AudioFileReader` handles files the user supplies to the CLI.
 - RecallKit: `FileTranscriber` runs a file whole or in chunks through the pipeline, and `TranscriptFormatter` prints rows as text or JSON.
 - CLI: `TranscribeCommand` and `TranscriptCommand`. `ModelOutputGuard` keeps CoreML's messages off standard output while models run.
 
@@ -527,7 +527,7 @@ The code has no comments. These are the facts the comments held that names and t
 
 ### Audio
 
-- `AVAudioFile` finishes its file only when the object is released, and macOS 14 has no `close()`, so `AACFileWriter` writes inside an autorelease pool. AAC at 24 kbps is about 180 KB a minute against 3.8 MB of raw 16 kHz floats.
+- `AACFile` lets AudioToolbox seek within a memory buffer as it writes the M4A header. It reserves space for the clip’s actual duration and finishes the encoder and file before encryption. See [the audio decision](docs/decisions/2026-12-16-keep-recorded-audio-in-memory-until-encrypted.md).
 - If the `audio_segments` row cannot be saved after the encrypted file is written, the saver deletes that file at once. Pause deletes rows first, then files; a failure is logged, and the catch-up skips those segments for the rest of the session.
 - `MicrophoneInput` puts every `AVAudioEngine` change under one recursive lock: the engine is not thread-safe, and macOS can post a configuration change from inside `start()`. The tap takes 4,096-frame buffers, about one every 85 ms.
 - When the default input is a Bluetooth headset and the Mac has a built-in microphone, `MicrophoneInput` records the built-in one (`MicrophoneDevice.builtInInsteadOfBluetooth`), so the headset stays in its music mode and its buttons keep controlling playback. It then watches the default input and starts again when that changes (`docs/decisions/2026-12-15-record-the-built-in-microphone-when-the-default-input-is-bluetooth.md`).

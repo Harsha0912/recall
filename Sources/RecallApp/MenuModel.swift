@@ -205,6 +205,13 @@ extension MenuState {
         if case .error = phase {
             return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
         }
+        if backupRemovalPending {
+            return MenuButton(
+                title: "Deletion Incomplete…",
+                action: .settings(.diagnostics),
+                isEnabled: !isAway && !isAsleep
+            )
+        }
         if permissionProblem != nil {
             return MenuButton(title: "Review Permissions…", action: .settings(.permissions))
         }

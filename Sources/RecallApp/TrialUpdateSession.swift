@@ -62,7 +62,7 @@ struct TrialUpdateSession: Sendable {
             candidateRevision: offer.candidate,
             nextCheck: offer.nextDaily,
             isChecking: offer.requested,
-            status: available ? .ready : .unsafeCapture
+            status: state.backupRemovalPending ? .uncertain : (available ? .ready : .unsafeCapture)
         )
         guard !offer.requested, display.availability(in: state) == .ready else { return display }
         let trigger: UpdateActivation.Trigger
@@ -85,6 +85,15 @@ struct TrialUpdateSession: Sendable {
 
 extension AppDelegate {
     func checkForUpdate(manual: UUID? = nil) {
+        if let database = context?.database,
+            manual != nil || controller.state.updates != nil || backupCheckDue <= Date()
+        {
+            backupCheckDue = Date().addingTimeInterval(30)
+            let pending = (try? database.hasPendingBackupRemoval()) != false
+            if controller.state.backupRemovalPending != pending {
+                controller.update { $0.backupRemovalPending = pending }
+            }
+        }
         guard let updateSession else { return }
         let state = controller.state
         func idle() -> Bool { ScreenTextSource.secondsSinceLastInput() >= Self.awayAfter }
@@ -103,6 +112,7 @@ extension AppDelegate {
                 available: ready()
             ) { trigger in
                 ready() && self.controller.state == state && (trigger == .manual || idle())
+                    && (try? self.context?.database.hasPendingBackupRemoval()) == false
             }
         } catch {
             display = state.updates

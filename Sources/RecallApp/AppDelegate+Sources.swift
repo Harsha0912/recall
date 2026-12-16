@@ -74,10 +74,14 @@ extension AppDelegate {
         }
     }
 
-    private func buffersDiscarded(at request: Date) {
-        logger.log("delete request: dropped buffered audio, video and screen text state")
+    private func buffersDiscarded(at request: Date?) {
+        if let request {
+            logger.log("delete request: dropped buffered audio, video and screen text state")
+            statusWriter.buffersDiscardedAt = request
+        } else {
+            logger.warning("delete request: a stopping source could not confirm its discard")
+        }
         searchPanel.dismiss()
-        statusWriter.buffersDiscardedAt = request
         controller.update { $0.lastScreenText = nil }
         refreshSourceLines()
     }

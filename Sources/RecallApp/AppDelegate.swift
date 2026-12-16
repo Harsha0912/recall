@@ -42,7 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
     let diskCheck = DiskSpaceCheck()
+    var backupCheckDue = Date.distantPast
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
+    lazy var localUpdates = LocalUpdateMonitor.enrolled(in: dataDirectory)
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
@@ -58,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        watchControlFile()
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
@@ -68,7 +71,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
         statusWriter.write(controller.state)
         showOnboardingIfNeeded()
-        watchControlFile()
         attachLifecycle()
         startHousekeeping()
         setUpGoogleDrive()
@@ -119,9 +121,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
+                let pending = (try? context.database.hasPendingBackupRemoval()) != false
                 controller.update {
                     $0.isDatabaseOpen = true
                     $0.visualRecordAllowed = lifecycleCoordinator.visualRecordAllowed
+                    $0.backupRemovalPending = pending
                 }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
@@ -208,8 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func watchControlFile() {
-        requests = AppRequestInbox(alreadyThere: controller.control.currentOrPaused().request)
-        controlObservation = controller.control.observe { [weak self] state in
+        let observation = controller.control.observe { [weak self] state in
             Task { @MainActor in
                 self?.logger.log(
                     "control.json changed: paused \(state.paused), call mode \(state.callMode)"
@@ -221,6 +224,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.refreshSourceLines()
             }
         }
+        controlObservation = observation
+        requests = AppRequestInbox(alreadyThere: observation.initial.request)
+        controller.controlChanged(observation.initial)
     }
 
     private func followRequest(_ state: RecordingState) {

@@ -8,6 +8,7 @@ struct SpeechStretch {
 
     let startedAt: Date
     private(set) var endedAt: Date
+    private(set) var sources: [AudioSegment] = []
     private(set) var samples: [Float] = []
 
     init(startedAt: Date) {
@@ -18,7 +19,8 @@ struct SpeechStretch {
     func canTake(_ chunk: AudioChunk) -> Bool {
         let followsOn = abs(chunk.startedAt.timeIntervalSince(endedAt)) <= Self.allowedGap
         let isFull = endedAt.timeIntervalSince(startedAt) >= Self.maximumSeconds
-        return !chunk.startsNewStretch && followsOn && !isFull
+        let sameStorage = sources.isEmpty == (chunk.audioSegment == nil)
+        return !chunk.startsNewStretch && sameStorage && followsOn && !isFull
     }
 
     mutating func append(_ chunk: AudioChunk) {
@@ -27,6 +29,7 @@ struct SpeechStretch {
         if gapSamples > 0 {
             samples += [Float](repeating: 0, count: gapSamples)
         }
+        if let source = chunk.audioSegment { sources.append(source) }
         samples += chunk.samples
         endedAt = chunk.endedAt
     }
@@ -42,21 +45,38 @@ struct StretchRelabeler: Sendable {
         return try await diarizer.speakerTurns(samples: stretch.samples)
     }
 
+    func records(for stretch: SpeechStretch) throws -> [TranscriptRecord] {
+        let ids = Set(stretch.sources.compactMap(\.id))
+        return try database.transcripts
+            .segments(from: stretch.startedAt, to: stretch.endedAt)
+            .filter { record in
+                guard record.stream == stream, !record.text.isEmpty else { return false }
+                if let id = record.audioSegmentID { return ids.contains(id) }
+                return stretch.sources.isEmpty
+            }
+    }
+
     func apply(
-        _ turns: [SpeakerTurn],
+        _ records: [TranscriptRecord],
+        turns: [SpeakerTurn],
         to stretch: SpeechStretch,
         labels: inout SpeakerLabels
     ) throws -> Int {
-        let records = try database.transcripts
-            .segments(from: stretch.startedAt, to: stretch.endedAt)
-            .filter { $0.stream == stream && !$0.text.isEmpty }
+        var proposed = labels
         let changed = SpeakerRelabel.changedRecords(
             records,
             turns: turns,
             stretchStart: stretch.startedAt,
-            labels: &labels
+            labels: &proposed
         )
-        try database.transcripts.updateSpeakers(of: changed)
-        return changed.count
+        let updated = try database.transcripts.updateSpeakers(of: changed) {
+            let saver = TranscriptSaver(database: database)
+            for source in stretch.sources { try saver.requireSource(source) }
+            guard try self.records(for: stretch) == records else {
+                throw TranscriptSaver.SourceChanged()
+            }
+        }
+        labels = proposed
+        return updated
     }
 }

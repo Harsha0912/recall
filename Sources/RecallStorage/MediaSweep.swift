@@ -76,13 +76,15 @@ public struct MediaSweep: Sendable {
         do {
             for segment in try database.audioSegments.segments(from: from, to: to)
             where isCutShort(segment.file, expected: segment.bytes) {
-                guard let id = segment.id, try database.audioSegments.delete(id: id) != nil
+                guard let id = segment.id,
+                    try database.audioSegments.delete(id: id, matchingFile: segment.file) != nil
                 else { continue }
                 lost.append(segment.file)
             }
             for segment in try database.video.segments(from: from, to: to)
             where isCutShort(segment.file, expected: segment.bytes) {
-                guard let id = segment.id, try database.video.deleteSegment(id: id) != nil
+                guard let id = segment.id,
+                    try database.video.deleteSegment(id: id, matchingFile: segment.file) != nil
                 else { continue }
                 lost.append(segment.file)
             }

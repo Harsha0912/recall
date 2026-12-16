@@ -9,7 +9,7 @@ public actor TranscriptionStatusSource: StatusSource {
     static let pendingCountLifetime: TimeInterval = 30
 
     private let work: @Sendable () async -> String
-    private let skipped: @Sendable () async -> Set<Int64>
+    private let skipped: @Sendable () async -> Set<AudioSegment.Identity>
     private let database: RecallDatabase
     private let now: @Sendable () -> Date
     private var pendingCount: (count: Int, retried: Int, countedAt: Date)?
@@ -25,7 +25,7 @@ public actor TranscriptionStatusSource: StatusSource {
 
     init(
         work: @escaping @Sendable () async -> String,
-        skipped: @escaping @Sendable () async -> Set<Int64> = { [] },
+        skipped: @escaping @Sendable () async -> Set<AudioSegment.Identity> = { [] },
         database: RecallDatabase,
         now: @escaping @Sendable () -> Date
     ) {
@@ -57,7 +57,7 @@ public actor TranscriptionStatusSource: StatusSource {
         guard
             let ids = try? database.transcripts.pendingAudioSegments(
                 limit: Self.pendingCountLimit + skipped.count
-            ).compactMap(\.id)
+            ).compactMap(\.identity)
         else { return nil }
         let retried = ids.filter { skipped.contains($0) }.count
         let count = min(ids.count - retried, Self.pendingCountLimit)

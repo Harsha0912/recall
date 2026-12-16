@@ -141,6 +141,49 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
     #expect(await pipeline.counts().relabeledStretches == 2)
 }
 
+@Test(arguments: [false, true])
+func discardInvalidatesInFlightSpeakerTurns(atBreak: Bool) async throws {
+    actor InterruptedDiarizer: Diarizer {
+        weak var target: TranscriptionPipeline?
+        var calls = 0
+
+        func interrupt(_ pipeline: TranscriptionPipeline) { target = pipeline }
+        func prepare() async throws {}
+        func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
+            calls += 1
+            if calls == 1 { await target?.discardBuffered() }
+            return [SpeakerTurn(start: 0, end: 1, speakerID: "old")]
+        }
+    }
+
+    let database = try makeTestDatabase()
+    let offline = InterruptedDiarizer()
+    let pipeline = TranscriptionPipeline(
+        engine: ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "map")] },
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in offline },
+        database: database,
+        storedAudio: nil
+    )
+    await offline.interrupt(pipeline)
+    func submit(_ time: Date) async throws {
+        try await pipeline.handle(AudioChunk(stream: .system, startedAt: time, samples: loudSecond))
+    }
+    try await submit(stretchStart)
+    if atBreak { try await submit(stretchStart + 60) }
+    await pipeline.finishStretches()
+
+    #expect(await offline.calls == 1)
+    #expect(await pipeline.counts().relabeledStretches == 0)
+    let kept = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
+    #expect(kept.count == (atBreak ? 2 : 1))
+    #expect(kept.allSatisfy { $0.speaker == nil })
+
+    try await submit(stretchStart + 120)
+    await pipeline.finishStretches()
+    #expect(await pipeline.counts().relabeledStretches == 1)
+}
+
 @Test func discardingDropsTheOpenStretchWithoutRelabelling() async throws {
     let database = try makeTestDatabase()
     let engine = ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] }
@@ -161,4 +204,106 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
 
     #expect(await pipeline.counts().relabeledStretches == 0)
     #expect(await pipeline.queuedCount() == 0)
+}
+
+private enum RelabelChange: CaseIterable, Sendable {
+    case unchanged, clipBeforeFinish, clipDuringTurns, transcriptDuringTurns
+}
+
+private struct ReplacingDiarizer: Diarizer {
+    let beforeReturning: @Sendable () throws -> Void
+
+    func prepare() async throws {}
+
+    func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
+        try beforeReturning()
+        return [SpeakerTurn(start: 0, end: 2, speakerID: "offline")]
+    }
+}
+
+@Test(arguments: RelabelChange.allCases)
+private func lateSpeakerTurnsRequireTheOriginalStretch(change: RelabelChange) async throws {
+    let database = try makeTestDatabase()
+    let first = try insertAudioSegment(database, startedAt: stretchStart)
+    let last = try insertAudioSegment(database, startedAt: stretchStart + 1)
+    let replace: @Sendable () throws -> Void = {
+        if change == .transcriptDuringTurns {
+            _ = try database.transcripts.delete(from: last.startedAt, to: last.endedAt)
+        } else {
+            _ = try database.deleteRecords(from: last.startedAt, to: last.endedAt)
+            let replacement = try insertAudioSegment(database, startedAt: last.startedAt)
+            #expect(replacement.id == last.id && replacement.file != last.file)
+        }
+        try database.transcripts.insert(
+            TranscriptRecord(
+                audioSegmentID: last.id,
+                stream: .system,
+                startedAt: last.startedAt,
+                endedAt: last.endedAt,
+                text: change == .transcriptDuringTurns ? "replacement" : "hello"
+            )
+        )
+    }
+    let offline = ReplacingDiarizer {
+        if change == .clipDuringTurns || change == .transcriptDuringTurns { try replace() }
+    }
+    let pipeline = TranscriptionPipeline(
+        engine: ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] },
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in offline },
+        database: database,
+        storedAudio: nil
+    )
+    for segment in [first, last] {
+        try await pipeline.handle(
+            AudioChunk(
+                stream: .system,
+                startedAt: segment.startedAt,
+                samples: loudSecond,
+                audioSegment: segment
+            )
+        )
+    }
+    await pipeline.waitUntilIdle()
+    let before = try database.transcripts.segments(from: stretchStart, to: last.endedAt)
+    try #require(before.count == 2 && before.allSatisfy { $0.speaker == nil })
+    if change == .clipBeforeFinish { try replace() }
+    await pipeline.finishStretches()
+    let after = try database.transcripts.segments(from: stretchStart, to: last.endedAt)
+    #expect(after.map(\.id) == before.map(\.id))
+    let current = try database.audioSegments.segment(id: #require(last.id))
+    let replaced = change == .clipBeforeFinish || change == .clipDuringTurns
+    #expect((current?.file != last.file) == replaced)
+    #expect(after.last?.text == (change == .transcriptDuringTurns ? "replacement" : "hello"))
+    if change == .unchanged {
+        #expect(after.map(\.speaker) == ["Speaker 1", "Speaker 1"])
+    } else {
+        #expect(after.allSatisfy { $0.speaker == nil })
+    }
+}
+
+@Test(arguments: [false, true])
+func linkedAndUnlinkedAudioBothReceiveOfflineLabels(linkedFirst: Bool) async throws {
+    let database = try makeTestDatabase()
+    let offline = FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 2, speakerID: "A")])
+    let pipeline = TranscriptionPipeline(
+        engine: ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] },
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in offline },
+        database: database,
+        storedAudio: nil
+    )
+    for i in 0...1 {
+        let time = stretchStart + Double(i)
+        let segment =
+            (i == 0) == linkedFirst ? try insertAudioSegment(database, startedAt: time) : nil
+        try await pipeline.handle(
+            AudioChunk(stream: .system, startedAt: time, samples: loudSecond, audioSegment: segment)
+        )
+    }
+    await pipeline.finishStretches()
+    let rows = try database.transcripts.segments(from: stretchStart, to: stretchStart + 2)
+    #expect(rows.count == 2)
+    #expect(rows.allSatisfy { $0.speaker != nil })
+    #expect(rows.compactMap(\.audioSegmentID).count == 1)
 }

@@ -73,10 +73,10 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         }
     }
 
-    public func discardWaiting() async -> [Int64] {
-        var dropped: [Int64] = []
+    public func discardWaiting() async -> Set<AudioSegment.Identity> {
+        var dropped: Set<AudioSegment.Identity> = []
         for stream in AudioStream.allCases {
-            dropped += await worker(for: stream).dropWaiting()
+            dropped.formUnion(await worker(for: stream).dropWaiting())
         }
         return dropped
     }
@@ -95,8 +95,8 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         return total
     }
 
-    public func skippedSegments() async -> Set<Int64> {
-        var skipped: Set<Int64> = []
+    public func skippedSegments() async -> Set<AudioSegment.Identity> {
+        var skipped: Set<AudioSegment.Identity> = []
         for stream in AudioStream.allCases {
             skipped.formUnion(await worker(for: stream).skippedSegments)
         }

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 import RecallStorage
 import Testing
 
@@ -100,4 +101,54 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
     #expect(model.playing == false)
     #expect(model.image == nil)
     #expect(model.snapshot == nil)
+}
+
+@Test func detailNeighborsOmitTheSelectedTranscriptAfterSpeakerCorrection() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.audio(0)
+    let results = try await fixture.search.results(.init(query: "planning"))
+    let item = try #require(results.items.first)
+    guard case .audio(var selected) = item.source else {
+        Issue.record("Expected a transcript search result")
+        return
+    }
+    try #require(selected.id != nil)
+    let store = fixture.context.database.transcripts
+    let other = try store.insert(selected)
+    selected.speaker = "Speaker 2"
+    try store.updateSpeakers(of: [selected])
+
+    let snapshot = try await MomentDetailSnapshot.load(item: item, context: fixture.context)
+    try #require(snapshot.transcripts.contains(selected))
+    #expect(snapshot.nearbyTranscripts(for: item) == [other])
+}
+
+@Test func detailNeighborsKeepNewSpeechWhenAStoredIDIsReused() {
+    let selected = TranscriptRecord(
+        id: 7,
+        stream: .mic,
+        startedAt: detailTime,
+        endedAt: detailTime.addingTimeInterval(1),
+        text: "Map"
+    )
+    var replacement = selected
+    replacement.text = "New discussion"
+    let snapshot = MomentDetailSnapshot(moments: [], transcripts: [replacement])
+    let item = SearchItem(source: .audio(selected), snippet: "Map", score: 1, foundBy: [.keyword])
+    #expect(snapshot.nearbyTranscripts(for: item) == [replacement])
+}
+
+@Test func detailNeighborsWithoutIDsUseRecordEquality() {
+    let selected = TranscriptRecord(
+        stream: .mic,
+        startedAt: detailTime,
+        endedAt: detailTime.addingTimeInterval(1),
+        text: "Map"
+    )
+    var other = selected
+    other.stream = .system
+    let snapshot = MomentDetailSnapshot(moments: [], transcripts: [selected, other])
+    let item = SearchItem(source: .audio(selected), snippet: "Map", score: 1, foundBy: [.keyword])
+    #expect(snapshot.nearbyTranscripts(for: item) == [other])
 }

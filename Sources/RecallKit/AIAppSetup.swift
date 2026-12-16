@@ -8,10 +8,10 @@ public enum AIAppState: Equatable, Sendable {
     case notInstalled, detected, available, registered, connected, unmanaged, conflict, unavailable
 }
 
-enum AISetupError: LocalizedError {
+package enum AISetupError: LocalizedError {
     case unsafe, changed
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .unsafe:
             return

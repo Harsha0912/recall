@@ -94,6 +94,10 @@ public actor LocalServer: CaptureSource {
         await server.clearFrameCache()
     }
 
+    public func discardBuffered() async {
+        await clearFrameCache()
+    }
+
     public func apply(_ state: RecordingState) async {}
 
     public func statusLine() async -> String {

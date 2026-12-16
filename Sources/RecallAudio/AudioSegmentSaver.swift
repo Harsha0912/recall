@@ -19,19 +19,12 @@ struct AudioSegmentSaver: Sendable {
     }
 
     func save(_ chunk: AudioChunk) throws -> AudioSegment {
-        try prepareWorkFolder()
-        let plainURL = workFolder.appendingPathComponent(
-            "\(UUID().uuidString).\(AACFileWriter.fileExtension)"
-        )
-        defer { try? FileManager.default.removeItem(at: plainURL) }
-        try AACFileWriter.write(chunk.samples, to: plainURL)
-
         let store = try mediaFiles.store()
         let file = try store.write(
-            contentsOf: plainURL,
+            AACFile.encode(chunk.samples),
             kind: .audio,
             startedAt: chunk.startedAt,
-            fileExtension: AACFileWriter.fileExtension
+            fileExtension: "m4a"
         )
         var pending: MediaRow?
         do {
@@ -60,11 +53,15 @@ struct AudioSegmentSaver: Sendable {
         }
     }
 
-    func delete(segmentIDs: [Int64]) {
-        for id in segmentIDs {
+    func delete(segments: Set<AudioSegment.Identity>) {
+        for identity in segments {
             do {
-                guard let segment = try database.audioSegments.delete(id: id) else { continue }
-                try mediaFiles.store().delete(segment.file)
+                let removed = try database.inTransaction {
+                    let current = try database.audioSegments.segment(id: identity.id)
+                    guard current?.identity == identity else { return false }
+                    return try database.audioSegments.delete(id: identity.id) != nil
+                }
+                if removed { try mediaFiles.store().delete(identity.file) }
             } catch {
                 AudioLog.logger.error(
                     "could not delete dropped audio: \(String(describing: error), privacy: .public)"
@@ -78,17 +75,5 @@ struct AudioSegmentSaver: Sendable {
         for name in names {
             try? FileManager.default.removeItem(at: workFolder.appendingPathComponent(name))
         }
-    }
-
-    private func prepareWorkFolder() throws {
-        try FileManager.default.createDirectory(
-            at: workFolder,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: workFolder.path
-        )
     }
 }

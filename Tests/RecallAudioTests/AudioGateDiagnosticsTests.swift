@@ -68,7 +68,9 @@ private func frames(_ count: Int, level: Float = 0) -> [Float] {
 @Test func audioGatesSeparateSaveFailureFromSpeechRejection() async throws {
     let context = try makeTestContext()
     defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
-    let blocked = context.dataDirectory.appendingPathComponent("blocked")
+    let media = try context.mediaFiles.store().folder.root
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    let blocked = media.appendingPathComponent("audio")
     try Data().write(to: blocked, options: .withoutOverwriting)
     let mic = FakeAudioInput()
     let recorder = AudioRecorder(
@@ -76,7 +78,6 @@ private func frames(_ count: Int, level: Float = 0) -> [Float] {
         chunkHandler: CollectingHandler(),
         inputs: [.mic: mic],
         options: AudioRecorderOptions(),
-        workFolder: blocked,
         watchesSleep: false,
         reportsStreamCounts: true
     )
@@ -92,6 +93,9 @@ private func frames(_ count: Int, level: Float = 0) -> [Float] {
     #expect(details.contains { $0.contains("skipped for no speech 0, saved clips 0") })
     #expect(details.contains { $0.contains("emitted 1, checks 0") })
     #expect(!details.joined().contains(blocked.path))
+    #expect(recorder.lastSavedMicrophoneEnd == nil)
+    let rows = try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+    #expect(rows.isEmpty)
 }
 
 private struct FixedDetailedSpeechCheck: DetailedSpeechCheck {

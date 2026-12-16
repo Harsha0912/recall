@@ -2,6 +2,15 @@ import Foundation
 import RecallCore
 
 public struct AudioSegment: Codable, Equatable, Sendable {
+    public struct Identity: Hashable, Sendable {
+        public let id: Int64
+        public let file: String
+    }
+
+    public var identity: Identity? {
+        id.map { Identity(id: $0, file: file) }
+    }
+
     public var id: Int64?
     public var stream: AudioStream
     public var file: String

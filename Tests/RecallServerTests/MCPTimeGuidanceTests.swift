@@ -32,6 +32,18 @@ import Testing
     )
 }
 
+@Test func webSearchSchemaExplainsHowToRetrieveUnshortenedQueries() throws {
+    let tool = try #require(
+        MCPTools.definitions.first { $0.objectValue?["name"]?.stringValue == "get_web_searches" }
+    )
+    let schema = try #require(tool.objectValue?["inputSchema"]?.objectValue)
+    let properties = try #require(schema["properties"]?.objectValue)
+    let hint = try #require(properties["limit"]?.objectValue?["description"]?.stringValue)
+    #expect(hint.contains("4000 bytes"))
+    #expect(hint.contains("limit=20"))
+    #expect(hint.contains("masked"))
+}
+
 @Test func historyInstructionsExplainRelativeAndLocalClockTimes() {
     let instructions = MCPServer.instructions(timeZone: .current)
     for example in ["ISO 8601", "30m", "2h", "3d ago", "14:05"] {
