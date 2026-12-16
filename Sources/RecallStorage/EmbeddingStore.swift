@@ -10,20 +10,25 @@ public final class EmbeddingStore: @unchecked Sendable {
         self.hidden = hidden
     }
 
+    func matchesCurrentMoment(_ pending: PendingMoment) throws -> Bool {
+        let current = try database.prepare(
+            """
+            SELECT \(MomentStore.text), m.window_title FROM moments AS m
+            WHERE m.rowid = ? AND m.id = ?
+            """
+        )
+        try current.bind(pending.rowID, at: 1)
+        try current.bind(pending.moment.id.uuidString, at: 2)
+        return try current.step()
+            && current.string(at: 0) == pending.moment.text
+            && current.string(at: 1) == pending.moment.windowTitle
+    }
+
     @discardableResult
     public func save(_ vectors: [[Float]], for pending: PendingMoment, model: String) throws -> Bool
     {
         try database.inTransaction {
-            let current = try database.prepare(
-                "SELECT \(MomentStore.text), m.window_title FROM moments AS m WHERE m.rowid = ?"
-            )
-            try current.bind(pending.rowID, at: 1)
-            guard try current.step(),
-                current.string(at: 0) == pending.moment.text,
-                current.string(at: 1) == pending.moment.windowTitle
-            else {
-                return false
-            }
+            guard try matchesCurrentMoment(pending) else { return false }
             try replace(vectors, kind: .moment, ownerID: pending.rowID, model: model)
             return true
         }
