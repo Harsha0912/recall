@@ -10,6 +10,8 @@ import Testing
 @testable import RecallCLI
 
 private let editor = "test.fixture.editor"
+private let secret = "test.fixture.secret"
+private let other = "test.fixture.other"
 
 private struct Fixture {
     let folder: URL
@@ -35,16 +37,6 @@ private struct Fixture {
         guard recordScreen else {
             return Fixture(folder: folder, database: database, files: files, frames: [])
         }
-        try database.moments.insert(
-            Moment(
-                timestamp: Date().addingTimeInterval(-1),
-                appName: "Fixture Editor",
-                bundleID: editor,
-                windowTitle: "Draft",
-                text: "synthetic",
-                source: .accessibility
-            )
-        )
         let context = CaptureContext(
             config: RecallConfig(
                 dataDirectory: folder,
@@ -64,7 +56,64 @@ private struct Fixture {
         try #require(report.problem == nil)
         let frames = try database.video.frames(from: .distantPast, to: .distantFuture)
         try #require(frames.count >= 5)
-        return Fixture(folder: folder, database: database, files: files, frames: frames)
+        let recorded = Fixture(folder: folder, database: database, files: files, frames: frames)
+        return try recorded.attributed([(editor, -1, recorded.offset(frames.count - 1) + 3)])
+    }
+
+    static func recorded() throws -> Fixture {
+        let attributed = try make(recordScreen: true)
+        try attributed.database.moments.delete(from: .distantPast, to: .distantFuture)
+        let frames = try attributed.database.video.frames(from: .distantPast, to: .distantFuture)
+        return Fixture(
+            folder: attributed.folder,
+            database: attributed.database,
+            files: attributed.files,
+            frames: frames
+        )
+    }
+
+    func offset(_ index: Int) -> TimeInterval {
+        frames[index].capturedAt.timeIntervalSince(frames[0].capturedAt)
+    }
+
+    func attributed(_ spans: [(bundleID: String, start: TimeInterval, end: TimeInterval)]) throws
+        -> Fixture
+    {
+        let origin = frames[0].capturedAt
+        for span in spans {
+            try database.moments.insert(
+                Moment(
+                    timestamp: origin + span.start,
+                    appName: span.bundleID == editor ? "Fixture Editor" : "Fixture Other",
+                    bundleID: span.bundleID,
+                    windowTitle: "Draft",
+                    text: "synthetic \(span.bundleID)",
+                    source: .accessibility,
+                    updatedAt: origin + span.end
+                )
+            )
+        }
+        for segment in try database.video.segments(from: .distantPast, to: .distantFuture) {
+            let pending = frames.filter { $0.videoSegmentID == segment.id }.map {
+                PendingFrame(capturedAt: $0.capturedAt, offsetMilliseconds: $0.offsetMilliseconds)
+            }
+            guard let id = segment.id, try database.video.deleteSegment(id: id) != nil else {
+                continue
+            }
+            var unsaved = segment
+            unsaved.id = nil
+            try database.insertVideo(unsaved, frames: pending)
+        }
+        let relinked = try database.video.frames(from: .distantPast, to: .distantFuture)
+        try #require(relinked.map(\.capturedAt) == frames.map(\.capturedAt))
+        return Fixture(folder: folder, database: database, files: files, frames: relinked)
+    }
+
+    var during: FrameRecord {
+        get throws {
+            let at = try selection().at
+            return try #require(frames.last { $0.capturedAt <= at })
+        }
     }
 
     func selection() throws -> FeedbackSelection {
@@ -129,6 +178,7 @@ private struct Fixture {
 
     func remove() {
         try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.removeItem(at: EncryptedFileStore.playbackFolder(for: folder))
     }
 }
 
@@ -290,7 +340,7 @@ private func speechPart(_ html: String) -> String {
     }
     let windowed = try fixture.preview(["--frames"], policy: hiddenWhile)
     #expect(windowed.contains("At the mark · the app or site is hidden from AI apps"))
-    #expect(windowed.contains("Before · allowed, not shown"))
+    #expect(windowed.contains("Before · the app or site is hidden from AI apps"))
     #expect(!windowed.contains("<img"))
 
     let segment = try #require(try fixture.database.video.segment(id: during.videoSegmentID))
@@ -337,7 +387,9 @@ private func speechPart(_ html: String) -> String {
     #expect(unattributed.contains("At the mark · its source is missing"))
     #expect(!unattributed.contains("<img"))
 
-    #expect(images(in: try fixture.preview(["--frames", "--display", "1"])).count == 3)
+    let concurrent = try fixture.preview(["--frames", "--display", "1"])
+    #expect(concurrent.contains("At the mark · another display was recorded at the same time"))
+    #expect(images(in: concurrent).isEmpty)
 
     try fixture.database.moments.delete(from: .distantPast, to: .distantFuture)
     let unlinked = try fixture.preview(["--frames", "--display", "1"])
@@ -367,4 +419,63 @@ private func speechPart(_ html: String) -> String {
     #expect(speechPart(plain) == speechPart(first))
     #expect(images(in: plain).isEmpty)
     #expect(images(in: first).count == 3)
+}
+
+@Test func excludedAppAtCaptureIsNotCoveredByALaterPermittedLink() throws {
+    let raw = try Fixture.recorded()
+    defer { raw.remove() }
+    let mark = raw.offset(3)
+    let last = raw.offset(raw.frames.count - 1)
+    let fixture = try raw.attributed([
+        (editor, -1, mark - 1), (secret, mark - 0.5, mark + 0.5), (editor, mark + 1, last + 3),
+    ])
+    let rowID = try #require(try fixture.during.momentRowID)
+    #expect(try fixture.database.moments.moments(rowIDs: [rowID])[rowID]?.bundleID == editor)
+    var policy = fixture.policy
+    policy.exclusions.bundleIDs.insert(secret)
+    let html = try fixture.preview(["--frames"], policy: policy)
+    #expect(images(in: html).isEmpty)
+    #expect(html.contains("At the mark · the app or site is excluded"))
+}
+
+@Test func frontAppChangeOrUnobservedGapAtCaptureWithholdsImages() throws {
+    let raw = try Fixture.recorded()
+    defer { raw.remove() }
+    let mark = raw.offset(3)
+    let last = raw.offset(raw.frames.count - 1)
+    let gap = try raw.attributed([(editor, -1, 1), (editor, mark + 1.5, last + 3)])
+    let unobserved = try gap.preview(["--frames"])
+    #expect(images(in: unobserved).isEmpty)
+    #expect(unobserved.contains("At the mark · the front app at that instant is not proven"))
+
+    try gap.database.moments.delete(from: .distantPast, to: .distantFuture)
+    let change = try gap.attributed([(editor, -1, mark - 0.5), (other, mark + 1, last + 3)])
+    let changed = try change.preview(["--frames"])
+    #expect(images(in: changed).isEmpty)
+    #expect(changed.contains("At the mark · the front app at that instant is not proven"))
+}
+
+@Test func hiddenRuleLaterInTheSourceMomentWithholdsImages() throws {
+    let fixture = try Fixture.make(recordScreen: true)
+    defer { fixture.remove() }
+    let origin = fixture.frames[0].capturedAt
+    let last = fixture.offset(fixture.frames.count - 1)
+    var policy = fixture.policy
+    policy.hiddenFromAI = ShareFilter(
+        intervals: [
+            AppHideInterval(bundleID: editor, start: origin + last + 1, end: origin + last + 2)
+        ]
+    )
+    let html = try fixture.preview(["--frames"], policy: policy)
+    #expect(images(in: html).isEmpty)
+    #expect(html.contains("At the mark · the app or site is hidden from AI apps"))
+}
+
+@Test func encryptedFramesDecodeWithoutAPlaintextCopy() throws {
+    let fixture = try Fixture.make(recordScreen: true)
+    defer { fixture.remove() }
+    let playback = EncryptedFileStore.playbackFolder(for: fixture.folder)
+    #expect(!FileManager.default.fileExists(atPath: playback.path))
+    #expect(images(in: try fixture.preview(["--frames"])).count == 3)
+    #expect(!FileManager.default.fileExists(atPath: playback.path))
 }

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -13,6 +14,7 @@ protocol FeedbackStore: Sendable {
     func frames(from start: Date, to end: Date) throws -> [FrameRecord]
     func videoSegment(id: Int64) throws -> VideoSegment?
     func moment(rowID: Int64) throws -> Moment?
+    func moments(from start: Date, to end: Date) throws -> [Moment]
     func image(of frame: FrameRecord) async throws -> CGImage
 }
 
@@ -44,8 +46,73 @@ struct RecordedFeedbackStore: FeedbackStore {
         try database.moments.moments(rowIDs: [rowID])[rowID]
     }
 
+    func moments(from start: Date, to end: Date) throws -> [Moment] {
+        try database.moments.moments(from: start, to: end, withText: false)
+    }
+
     func image(of frame: FrameRecord) async throws -> CGImage {
-        try await FrameReader(database: database, files: try media()).image(of: frame)
+        guard let segment = try database.video.segment(id: frame.videoSegmentID) else {
+            throw FrameReaderError.segmentMissing(frame.videoSegmentID)
+        }
+        try ExactFrameImage.validate(frame, segment: segment, database: database)
+        let movie = MemoryMovie(data: try media().read(segment.file))
+        let image = try await movie.image(
+            milliseconds: frame.offsetMilliseconds,
+            elapsed: frame.capturedAt.timeIntervalSince(segment.startedAt)
+        )
+        guard try database.video.segment(id: frame.videoSegmentID) == segment else {
+            throw FrameReaderError.unverifiedFrame
+        }
+        try ExactFrameImage.validate(frame, segment: segment, database: database)
+        return image
+    }
+}
+
+final class MemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        if let info = request.contentInformationRequest {
+            info.contentType = UTType.mpeg4Movie.identifier
+            info.contentLength = Int64(data.count)
+            info.isByteRangeAccessSupported = true
+        }
+        if let read = request.dataRequest {
+            let offset = read.currentOffset > 0 ? read.currentOffset : read.requestedOffset
+            guard offset >= 0, offset <= Int64(data.count) else {
+                request.finishLoading(with: CocoaError(.fileReadCorruptFile))
+                return true
+            }
+            let requestedEnd = read.requestedOffset + Int64(read.requestedLength)
+            let end =
+                read.requestsAllDataToEndOfResource
+                ? data.count : Int(min(Int64(data.count), max(offset, requestedEnd)))
+            read.respond(with: data.subdata(in: Int(offset)..<end))
+        }
+        request.finishLoading()
+        return true
+    }
+
+    func image(milliseconds: Int, elapsed: TimeInterval) async throws -> CGImage {
+        guard let url = URL(string: "recall-memory://feedback/movie.mp4") else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let asset = AVURLAsset(url: url)
+        asset.resourceLoader.setDelegate(
+            self,
+            queue: DispatchQueue(label: "recall.feedback.memory")
+        )
+        let image = try await ExactFrameImage.image(
+            in: asset,
+            milliseconds: milliseconds,
+            elapsed: elapsed
+        )
+        return withExtendedLifetime(self) { image }
     }
 }
 
@@ -73,6 +140,8 @@ enum Withheld: Error, Equatable, Sendable {
     case visualRecordOff
     case severalDisplays([UInt32])
     case sameInstant
+    case unprovenApp
+    case otherDisplay
 
     var line: String {
         switch self {
@@ -88,6 +157,8 @@ enum Withheld: Error, Equatable, Sendable {
         case .severalDisplays(let ids):
             "several displays were recorded (\(ids.map(String.init).joined(separator: ", "))); pass --display"
         case .sameInstant: "two frames share one instant"
+        case .unprovenApp: "the front app at that instant is not proven"
+        case .otherDisplay: "another display was recorded at the same time"
         }
     }
 }
@@ -315,25 +386,54 @@ struct FeedbackReview: Equatable, Sendable {
         guard segment.displayID == frame.displayID,
             segment.startedAt <= frame.capturedAt, frame.capturedAt <= segment.endedAt
         else { return .failure(.sourceAmbiguous) }
-        guard let rowID = frame.momentRowID, let moment = try store.moment(rowID: rowID),
-            !moment.bundleID.isEmpty
-        else { return .failure(.sourceMissing) }
-        if policy.exclusions.exclusionReason(
-            bundleID: moment.bundleID,
-            windowTitle: moment.windowTitle,
-            url: moment.url
-        ) != nil {
-            return .failure(.excluded)
+        guard let rowID = frame.momentRowID, let linked = try store.moment(rowID: rowID) else {
+            return .failure(.sourceMissing)
         }
-        if policy.hiddenFromAI.hides(
-            bundleID: moment.bundleID,
-            url: moment.url,
-            at: min(moment.timestamp, frame.capturedAt),
-            through: frame.capturedAt
-        ) {
-            return .failure(.hiddenFromAI)
+        let captured = frame.capturedAt
+        let allowance = PendingMediaRows.momentLinkAllowance
+        func seenUntil(_ moment: Moment) -> Date {
+            max(moment.timestamp, moment.updatedAt ?? .distantPast)
         }
-        return .success(moment)
+        let nearby = try store.moments(
+            from: captured - MomentStore.onScreenLimit,
+            to: captured.addingTimeInterval(allowance + 0.001)
+        )
+        guard
+            let inEffect = nearby.filter({ $0.timestamp <= captured })
+                .max(by: { $0.timestamp < $1.timestamp }),
+            seenUntil(inEffect).addingTimeInterval(allowance) >= captured
+        else { return .failure(.unprovenApp) }
+        let window = nearby.filter {
+            $0.timestamp <= captured + allowance && seenUntil($0) >= captured - allowance
+        }
+        for moment in window + [linked] {
+            if policy.exclusions.exclusionReason(
+                bundleID: moment.bundleID,
+                windowTitle: moment.windowTitle,
+                url: moment.url
+            ) != nil {
+                return .failure(.excluded)
+            }
+            if policy.hiddenFromAI.hides(
+                bundleID: moment.bundleID,
+                url: moment.url,
+                at: min(moment.timestamp, captured),
+                through: max(seenUntil(moment), captured)
+            ) {
+                return .failure(.hiddenFromAI)
+            }
+        }
+        guard window.contains(where: { $0.id == linked.id }) else {
+            return .failure(.sourceAmbiguous)
+        }
+        guard !inEffect.bundleID.isEmpty,
+            window.allSatisfy({ $0.bundleID.lowercased() == inEffect.bundleID.lowercased() })
+        else { return .failure(.unprovenApp) }
+        let concurrent = try store.frames(from: captured - allowance, to: captured + allowance)
+        guard concurrent.allSatisfy({ $0.displayID == frame.displayID }) else {
+            return .failure(.otherDisplay)
+        }
+        return .success(inEffect)
     }
 
     static func encode(_ image: CGImage) -> Data? {

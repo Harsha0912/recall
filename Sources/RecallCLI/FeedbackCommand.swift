@@ -18,8 +18,9 @@ struct FeedbackPreviewCommand: ParsableCommand {
         abstract: "Print a local HTML review of at most 15 seconds to standard output.",
         discussion: """
             Shows timed speech, its clip and the gaps in each audio track. Screen samples \
-            appear only with --frames, and only when every sample passes the exclusion, \
-            hidden-app, deletion and display checks. Nothing is written or sent.
+            appear only with --frames, and only when the front app at each capture is proven \
+            and passes the exclusion, hidden-app, deletion and display checks. Frames are \
+            decoded in memory. The page goes only to standard output and nothing is sent.
             """
     )
 
