@@ -113,8 +113,10 @@ final class MomentDetailModel {
                             < abs(frames[$1].capturedAt.timeIntervalSince(item.time))
                     } ?? 0
                 await loadFrame(context: context)
-            case .audio(let record):
-                await loadAudio(record: record, context: context, token: token)
+            case .audio:
+                if let record = loaded.selectedTranscript {
+                    await loadAudio(record: record, context: context, token: token)
+                }
             }
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }

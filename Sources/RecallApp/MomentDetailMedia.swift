@@ -10,14 +10,19 @@ struct MomentDetailSnapshot: Sendable {
     var moments: [Moment]
     var transcripts: [TranscriptRecord]
     var frames: [FrameRecord] = []
+    var selectedTranscript: TranscriptRecord?
 
     func nearbyTranscripts(for item: SearchItem) -> [TranscriptRecord] {
         guard case .audio(let selected) = item.source else { return transcripts }
-        return transcripts.filter { record in
-            var neighbor = record
-            if let id = selected.id, record.id == id { neighbor.speaker = selected.speaker }
-            return neighbor != selected
-        }
+        return transcripts.filter { !Self.matches($0, selected) }
+    }
+
+    private static func matches(_ current: TranscriptRecord, _ selected: TranscriptRecord) -> Bool {
+        guard let id = selected.id, current.id == id else { return current == selected }
+        var expected = selected
+        expected.speaker = current.speaker
+        if current.audioSegmentID == nil { expected.audioSegmentID = nil }
+        return current == expected
     }
 
     @concurrent
@@ -52,8 +57,14 @@ struct MomentDetailSnapshot: Sendable {
                 < abs($1.startedAt.timeIntervalSince(item.time))
         }
         var snapshot = Self(moments: moments, transcripts: transcripts)
-        if case .screen(let moment) = item.source {
+        switch item.source {
+        case .screen(let moment):
             snapshot.frames = try await frames(for: moment, database: context.database)
+        case .audio(let selected):
+            guard let id = selected.id, let current = try speech.segments(ids: [id])[id],
+                matches(current, selected)
+            else { throw CocoaError(.fileNoSuchFile) }
+            snapshot.selectedTranscript = current
         }
         return snapshot
     }
