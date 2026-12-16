@@ -26,6 +26,7 @@ enum MenuAction: Equatable {
     case toggleGoogleDrive
     case signInToGoogleDrive
     case updateNow(UUID)
+    case checkLocalUpdate
     case connectClaude
     case retry
     case quit

@@ -38,6 +38,7 @@ extension AppDelegate {
                 settingsWindow = SettingsWindow(model: model)
             }
             settingsWindow?.model.hotKeys = statusWriter.hotKeys ?? []
+            if section == .general { checkLocalUpdate() }
             settingsWindow?.show(section, state: controller.state)
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
@@ -57,6 +58,8 @@ extension AppDelegate {
             signInToGoogleDriveAgain()
         case .connectClaude:
             showClaudeSetup()
+        case .checkLocalUpdate:
+            checkLocalUpdate(manual: true)
         case .updateNow(let id):
             checkForUpdate(manual: id)
         case .retry:

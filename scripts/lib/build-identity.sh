@@ -36,3 +36,43 @@ stamp_verification_identity() {
     fi
     /usr/bin/plutil -insert RecallVerificationRevision -string "$revision" "$plist"
 }
+
+stamp_update_channel() (
+    local revision="$1" plist="$2" signing_identity="$3" verification_only="$4"
+    local channel="${RECALL_UPDATE_CHANNEL-}" key="${RECALL_UPDATE_REVIEW_KEY-}" sequence="${RECALL_UPDATE_SEQUENCE-}"
+    local maximum_sequence=18446744073709551615
+    export LC_ALL=C
+
+    [[ -n "${RECALL_UPDATE_CHANNEL+x}${RECALL_UPDATE_REVIEW_KEY+x}${RECALL_UPDATE_SEQUENCE+x}" ]] || return 0
+    if [[ ! "$channel" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$ ]]; then
+        echo "error: invalid or missing RECALL_UPDATE_CHANNEL" >&2
+        return 1
+    fi
+    if [[ ! "$key" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ || "$key" =~ ^A{43}=$ ]]; then
+        echo "error: invalid or missing RECALL_UPDATE_REVIEW_KEY" >&2
+        return 1
+    fi
+    if [[ ! "$sequence" =~ ^[1-9][0-9]{0,19}$ ]] ||
+        [[ ${#sequence} == ${#maximum_sequence} && "$sequence" > "$maximum_sequence" ]]; then
+        echo "error: invalid or missing RECALL_UPDATE_SEQUENCE" >&2
+        return 1
+    fi
+
+    if [[ "$verification_only" != 0 || -z "$signing_identity" || "$signing_identity" == - ]]; then
+        echo "error: update channel requires a normally signed shipping build" >&2
+        return 1
+    fi
+
+    local stamped_revision schema
+    stamped_revision="$(/usr/bin/plutil -extract RecallRevision raw -expect string "$plist" 2>/dev/null)" || stamped_revision=""
+    schema="$(/usr/bin/plutil -extract RecallSchemaVersion raw -expect integer "$plist" 2>/dev/null)" || schema=""
+    if [[ -z "$revision" || "$revision" != "$(clean_source_revision)" ||
+        "$stamped_revision" != "$revision" || ! "$schema" =~ ^[1-9][0-9]*$ ]]; then
+        echo "error: update channel requires a clean, stamped source revision" >&2
+        return 1
+    fi
+
+    /usr/bin/plutil -insert RecallUpdateChannel -string "$channel" "$plist" &&
+        /usr/bin/plutil -insert RecallUpdateReviewKey -string "$key" "$plist" &&
+        /usr/bin/plutil -insert RecallUpdateSequence -string "$sequence" "$plist"
+)

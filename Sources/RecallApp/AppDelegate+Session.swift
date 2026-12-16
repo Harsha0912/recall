@@ -63,6 +63,7 @@ extension AppDelegate {
         readTodayIfDue()
         noteTimeAway()
         checkForUpdate()
+        checkLocalUpdate()
     }
 
     static let awayAfter: TimeInterval = 300

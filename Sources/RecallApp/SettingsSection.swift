@@ -34,11 +34,17 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         }
         switch self {
         case .general:
-            entries.append(
-                .info("Recall \(RecallVersion.current)\(state.buildStamp?.suffix ?? "")")
-            )
-            if let updates = state.updates {
-                entries += updateItems(updates, state: state, now: now)
+            let build = "Recall \(RecallVersion.current)\(state.buildStamp?.suffix ?? "")"
+            if let local = state.localUpdate, state.buildStamp?.verificationOnly == false,
+                state.updates == nil
+            {
+                entries.append(.info("Running \(build)"))
+                entries += localUpdateItems(local, now: now)
+            } else {
+                entries.append(.info(build))
+                if let updates = state.updates {
+                    entries += updateItems(updates, state: state, now: now)
+                }
             }
         case .recording:
             button(
@@ -127,6 +133,37 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             entries += state.sourceLines.map(MenuEntry.info)
         }
         return entries
+    }
+
+    private func localUpdateItems(
+        _ progress: LocalUpdateMonitor.Progress,
+        now: Date
+    ) -> [MenuEntry] {
+        let line: String
+        switch progress {
+        case .checking: line = "Checking local update files…"
+        case .finished(.empty): line = "No local update staged"
+        case .finished(.unavailable): line = "Couldn’t verify the local update"
+        case .finished(.onDisk(let revision)):
+            line = "Installed on disk · \(revision.prefix(8))"
+        case .finished(.verified(let revision, let checked, let expires)):
+            if checked <= now, now < expires {
+                let time = checked.formatted(date: .omitted, time: .shortened)
+                line = "Update \(revision.prefix(8)) · Files verified at \(time)"
+            } else {
+                line = "Update needs a fresh check"
+            }
+        }
+        return [
+            .info(line),
+            .button(
+                MenuButton(
+                    title: "Check for Local Updates",
+                    action: .checkLocalUpdate,
+                    isEnabled: progress != .checking
+                )
+            ),
+        ]
     }
 
     private func updateItems(

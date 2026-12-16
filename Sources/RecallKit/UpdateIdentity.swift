@@ -31,6 +31,7 @@ struct UpdateIdentity {
         let build: UpdateBuild
         let drive: String?
         let digestWorker: String?
+        let channel: UpdateChannel?
     }
 
     private struct Snapshot: Equatable {
@@ -75,6 +76,7 @@ struct UpdateIdentity {
         installed: URL,
         candidate: URL,
         approval: UpdateCheck.Approval,
+        review: (payload: UpdateAssessment.Review, key: Data)? = nil,
         beforeFinalDigest: () throws -> Void = {}
     ) throws {
         let prior = try read(installed)
@@ -83,6 +85,7 @@ struct UpdateIdentity {
             prior.build.team == next.build.team, prior.build.bundleID == next.build.bundleID,
             prior.build.permissionIdentity == next.build.permissionIdentity,
             prior.build.schema == next.build.schema,
+            prior.channel?.permits(next.channel, review: review) ?? (next.channel == nil),
             prior.drive == nil || prior.drive == next.drive,
             prior.digestWorker == nil || prior.digestWorker == next.digestWorker
         else { throw Failure.identityMismatch }
@@ -193,7 +196,12 @@ struct UpdateIdentity {
             schema: number
         )
         guard build.complete else { throw Failure.invalidBundle }
-        return Verified(build: build, drive: drive, digestWorker: digestWorker)
+        return Verified(
+            build: build,
+            drive: drive,
+            digestWorker: digestWorker,
+            channel: try UpdateChannel(info: info)
+        )
     }
 
     static func signature(at url: URL) throws -> Signature {

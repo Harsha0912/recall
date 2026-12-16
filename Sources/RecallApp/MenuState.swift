@@ -50,6 +50,7 @@ struct MenuState: Equatable {
     var claudeLine: String?
     var googleDrive: GoogleDriveStatus?
     var updates: UpdateMenuState?
+    var localUpdate: LocalUpdateMonitor.Progress?
 
     var systemStatus: String {
         guard let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") }) else { return "" }

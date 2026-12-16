@@ -40,7 +40,9 @@ final class SettingsModel {
 
     func refresh() {
         switch section {
-        case .general: loginStatus = login.status
+        case .general:
+            loginStatus = login.status
+            if state.localUpdate != nil { handle(.checkLocalUpdate) }
         case .permissions: permissions = check()
         case .aiApps: receipt = usage()
         case .hiddenApps:

@@ -1,6 +1,8 @@
 import CryptoKit
 import Darwin
 import Foundation
+import RecallCore
+import RecallStorage
 import Testing
 
 @testable import RecallKit
@@ -1029,6 +1031,7 @@ private final class Preparation {
     var safety = Transaction.Safety.safe
     var schema: Int? = 7
     var launch: UUID
+    var runtime: Transaction.Runtime?
     var observations = 0
     var onObservation: ((Int) throws -> Void)?
 
@@ -1057,7 +1060,8 @@ private final class Preparation {
                     paused: self.paused,
                     safety: self.safety,
                     schema: self.schema,
-                    runtime: .running(build: self.trial.check.installed, launchID: self.launch)
+                    runtime: self.runtime
+                        ?? .running(build: self.trial.check.installed, launchID: self.launch)
                 )
             }
         )
@@ -1095,16 +1099,27 @@ private struct LocalStage {
     let candidate: URL
     let file: URL
 
-    init(_ pair: Pair) throws {
+    init(_ pair: Pair, pendingIn dataDirectory: URL? = nil) throws {
         run = try Preparation(pair)
         let trial = run.trial
+        let directory: URL
+        if let dataDirectory {
+            directory = dataDirectory.appendingPathComponent("pending-update", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700]
+            )
+        } else {
+            directory = trial.directory
+        }
         bridge = UpdateActivation(
             directory: trial.directory,
             key: SymmetricKey(size: .bits256),
             installed: trial.check.installed.revision
         )
-        candidate = trial.directory.appendingPathComponent("Alternate.app")
-        file = trial.directory.appendingPathComponent("review.json")
+        candidate = directory.appendingPathComponent("Alternate.app")
+        file = directory.appendingPathComponent("review.json")
         try FileManager.default.copyItem(at: pair.new, to: candidate)
         try write(trial.review.encodedForStaging())
     }
@@ -1123,7 +1138,7 @@ private struct LocalStage {
             coordinator: run.coordinator,
             from: origin ?? trial.bootstrap,
             installed: trial.pair.old,
-            stagedIn: trial.directory,
+            stagedIn: file.deletingLastPathComponent(),
             segment: segment ?? .init(build: trial.check.installed, start: now),
             idle: { true }
         )
@@ -1257,6 +1272,181 @@ struct UpdateStageTests {
             let fresh = try stage.publish(from: origin, segment: next)
             #expect(fresh.offer.candidate == trial.check.candidate.revision)
             #expect(try trial.journal.current()?.id == saved.id)
+        }
+    }
+}
+
+@Suite
+struct StagedUpdateLifecycleTests {
+    @Test(arguments: [false, true])
+    func preverifiedStageAppliesOrRestoresAfterFailedHealth(mcpFails: Bool) throws {
+        try withPair { pair, old, new in
+            func enroll(_ fixture: StagedApp, sequence: String) throws -> StagedApp {
+                var app = fixture
+                app.info["CFBundleShortVersionString"] = RecallVersion.current
+                app.info["CFBundleVersion"] = RecallVersion.current
+                app.info["RecallSchemaVersion"] = Schema.latestVersion
+                app.info["RecallUpdateChannel"] = "stable"
+                app.info["RecallUpdateReviewKey"] = pair.key.publicKey.rawRepresentation
+                    .base64EncodedString()
+                app.info["RecallUpdateSequence"] = sequence
+                try app.save()
+                return app
+            }
+
+            let installed = try enroll(old, sequence: "4")
+            _ = try enroll(new, sequence: "6")
+            let dataDirectory = pair.old.deletingLastPathComponent()
+            let stage = try LocalStage(pair, pendingIn: dataDirectory)
+            let run = stage.run
+            let trial = run.trial
+            run.schema = trial.check.installed.schema
+            let preview = try #require(
+                StagedUpdatePreview(
+                    info: installed.info,
+                    bundle: pair.old,
+                    dataDirectory: dataDirectory
+                )
+            )
+            let candidate = trial.check.candidate
+            let expires = Date(timeIntervalSince1970: Double(trial.review.payload.expiresAt))
+            #expect(
+                preview.inspect(identity: pair.identity, now: { run.time })
+                    == .verified(revision: candidate.revision, checkedAt: now, expiresAt: expires)
+            )
+            #expect(try trial.journal.current() == nil)
+
+            let previous = Transaction.Segment(
+                build: trial.check.installed,
+                start: now.addingTimeInterval(-day)
+            )
+            for unsafe in [Transaction.Safety.call, .unsafeCapture, .uncertain] {
+                run.safety = unsafe
+                #expect(throws: Journal.Failure.ineligible) { try stage.publish(segment: previous) }
+            }
+            run.safety = .safe
+            run.paused = true
+            #expect(throws: Journal.Failure.ineligible) { try stage.publish(segment: previous) }
+            run.paused = false
+            #expect(try stage.bridge.current(at: run.time) == nil)
+            #expect(try trial.journal.current() == nil)
+            let delivery = try stage.publish(segment: previous)
+            #expect(delivery.offer.candidate == candidate.revision)
+            _ = try stage.bridge.request(.manual, expected: delivery.offer.id, at: now)
+            guard case .reserved(let reservation, _) = try delivery.prepareRequested() else {
+                Issue.record("Expected a reservation for the verified stage")
+                return
+            }
+            let coordinator = run.coordinator
+            let stop = try coordinator.verifyBeforeStop(
+                expected: reservation,
+                installed: pair.old,
+                candidate: stage.candidate
+            )
+            #expect(stop.check.candidate == candidate)
+
+            let lastCapture = run.time
+            run.runtime = .stopped
+            var launches: [UpdateBuild] = []
+            var stoppedForRollback: [UUID] = []
+            var firstCapture: Date?
+            let host = UpdateHost(
+                coordinator: coordinator,
+                installed: pair.old,
+                candidate: stage.candidate,
+                exchange: {
+                    try #require(
+                        renamex_np(pair.old.path, stage.candidate.path, UInt32(RENAME_SWAP)) == 0
+                    )
+                },
+                launch: { build, id in
+                    try #require(try pair.identity.inspect(bundle: pair.old) == build)
+                    launches.append(build)
+                    firstCapture = run.time.addingTimeInterval(1)
+                    run.runtime = .running(build: build, launchID: id)
+                },
+                stopForRollback: { id in
+                    try #require(run.runtime == .running(build: candidate, launchID: id))
+                    stoppedForRollback.append(id)
+                    run.runtime = .stopped
+                },
+                health: { id in
+                    let build = try #require(launches.last)
+                    try #require(run.runtime == .running(build: build, launchID: id))
+                    return .init(
+                        launchID: id,
+                        firstCapture: firstCapture,
+                        searchPassed: true,
+                        mcpPassed: build != candidate || !mcpFails
+                    )
+                },
+                rollbackSafe: { $0 == previous.build }
+            )
+
+            func advance(_ checkpoint: Journal.Checkpoint, to step: Transaction.Step) throws
+                -> Journal.Checkpoint
+            {
+                run.time.addTimeInterval(2)
+                let result = try host.advance(expected: checkpoint.id)
+                try #require(result.transaction.step == step)
+                return result
+            }
+
+            let exchange = try host.advance(
+                expected: stop.id,
+                lastCapture: lastCapture,
+                stoppedLaunch: trial.original
+            )
+            try #require(exchange.transaction.step == .exchange)
+            let launch = try advance(exchange, to: .launch)
+            let verify = try advance(launch, to: .verify)
+            var finalVerification = verify
+            if mcpFails {
+                let rollback = try advance(verify, to: .stopForRollback)
+                #expect(rollback.completed.isEmpty)
+                let restore = try advance(rollback, to: .restore)
+                let relaunch = try advance(restore, to: .relaunch)
+                finalVerification = try advance(relaunch, to: .verifyRecovery)
+                let failedLaunch = try #require(verify.transaction.activeLaunch)
+                #expect(stoppedForRollback == [failedLaunch])
+                #expect(launches == [candidate, previous.build])
+            } else {
+                #expect(stoppedForRollback.isEmpty)
+                #expect(launches == [candidate])
+            }
+
+            run.time.addTimeInterval(2)
+            let finished = try host.advance(expected: finalVerification.id)
+            let saved = try #require(try trial.journal.current())
+            let retained = try #require(saved.completed.first)
+            let expectedBuild = mcpFails ? previous.build : candidate
+            let alternateBuild = mcpFails ? candidate : previous.build
+            let resumedAt = try #require(firstCapture)
+            #expect(saved.id == finished.id && saved.completed.count == 1)
+            let expectedStep =
+                mcpFails ? Transaction.Step.rolledBack(retained) : .updated(retained)
+            #expect(saved.transaction.step == expectedStep)
+            #expect(retained.previous == previous && retained.lastCapture == lastCapture)
+            #expect(retained.containsPreviousInterval(from: previous.start, to: lastCapture))
+            #expect(retained.candidate == candidate)
+            #expect(retained.next == .init(build: expectedBuild, start: resumedAt))
+            #expect(retained.captureGap == (mcpFails ? 13 : 5))
+            #expect(saved.sequence?.installed == (mcpFails ? 4 : 6))
+            #expect(saved.sequence?.highWater == 6)
+            #expect(try pair.identity.inspect(bundle: pair.old) == expectedBuild)
+            #expect(try pair.identity.inspect(bundle: stage.candidate) == alternateBuild)
+            if mcpFails {
+                #expect(throws: Journal.Failure.ineligible) {
+                    try stage.publish(from: .continuing(expected: saved.id), segment: retained.next)
+                }
+                #expect(try stage.bridge.current(at: run.time) == nil)
+                #expect(try trial.journal.current()?.id == saved.id)
+            } else {
+                #expect(
+                    preview.inspect(identity: pair.identity, now: { run.time })
+                        == .onDisk(revision: candidate.revision)
+                )
+            }
         }
     }
 }
