@@ -88,7 +88,7 @@ public struct DeletionReport: Equatable, Sendable {
             let count = records.backups.count
             note +=
                 " Also deleted \(count) database \(count == 1 ? "copy" : "copies") from before "
-                + "an upgrade, because a copy still holds what you deleted."
+                + "an upgrade."
         }
         if !records.backupErrors.isEmpty {
             note += " " + records.backupErrors.joined(separator: "; ") + "."
