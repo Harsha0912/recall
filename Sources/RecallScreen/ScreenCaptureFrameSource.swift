@@ -302,6 +302,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.refreshInterval)
+                guard !Task.isCancelled else { return }
                 await self?.periodicRefresh(resting: UserInput.isResting())
             }
         }
