@@ -149,6 +149,7 @@ extension AppDelegate {
                     return try deleter.deleteLast(minutes: minutes)
                 }.value
                 guard let report = result else { return }
+                controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
                 await localServer?.clearFrameCache()
                 guard isCurrent() else { return }
                 searchPanel.dismiss()

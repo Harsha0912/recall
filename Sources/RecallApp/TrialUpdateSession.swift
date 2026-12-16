@@ -62,7 +62,7 @@ struct TrialUpdateSession: Sendable {
             candidateRevision: offer.candidate,
             nextCheck: offer.nextDaily,
             isChecking: offer.requested,
-            status: available ? .ready : .unsafeCapture
+            status: state.backupRemovalPending ? .uncertain : (available ? .ready : .unsafeCapture)
         )
         guard !offer.requested, display.availability(in: state) == .ready else { return display }
         let trigger: UpdateActivation.Trigger
@@ -103,6 +103,7 @@ extension AppDelegate {
                 available: ready()
             ) { trigger in
                 ready() && self.controller.state == state && (trigger == .manual || idle())
+                    && (try? self.context?.database.hasPendingBackupRemoval()) == false
             }
         } catch {
             display = state.updates

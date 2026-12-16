@@ -118,7 +118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
-                controller.update { $0.isDatabaseOpen = true }
+                let pending = (try? context.database.hasPendingBackupRemoval()) != false
+                controller.update {
+                    $0.isDatabaseOpen = true
+                    $0.backupRemovalPending = pending
+                }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 runRetentionIfDue()

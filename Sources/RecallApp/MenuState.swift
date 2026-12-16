@@ -31,6 +31,7 @@ struct MenuState: Equatable {
     var lastTick: TickResult?
     var openFailure: String?
     var isDatabaseOpen = false
+    var backupRemovalPending = false
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?
