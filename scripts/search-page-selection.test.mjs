@@ -113,7 +113,7 @@ test("closing the scrubber discards a pending image", async () => {
   assert.doesNotMatch(byId("frame-area").text, /No screen text/);
 });
 
-const { showTranscript } = await import("../Sources/RecallServer/SearchPage/transcript.js");
+const { rememberAmbiguousResults, showTranscript } = await import("../Sources/RecallServer/SearchPage/transcript.js");
 const mic = {
   kind: "audio", stream: "mic", startedAt: "2026-01-01T00:00:00Z",
   endedAt: "2026-01-01T00:00:01Z", text: "please open the map now",
@@ -180,6 +180,53 @@ test("identical search results stay unmarked if one disappears before first open
   assert.equal(await open(system, { ...mic, stream: "system" }), true);
   const [fresh] = await search([audio]);
   assert.equal(await open(fresh, mic), true);
+});
+
+test("a literal ellipsis cannot claim a different result before first open", async () => {
+  const partial = { ...audio, snippet: "please **open** the map…" };
+  const full = { ...audio };
+  rememberAmbiguousResults([partial, full]);
+  assert.deepEqual(await highlighted([mic], partial), []);
+  assert.deepEqual(await highlighted([mic], full), [0]);
+  assert.deepEqual(await highlighted([{ ...mic, text: "please open the map…" }], partial), [0]);
+
+  const fresh = { ...partial };
+  rememberAmbiguousResults([fresh]);
+  assert.deepEqual(await highlighted([mic], fresh), [0]);
+  assert.deepEqual(await highlighted([mic], partial), []);
+});
+
+test("clipped hits respect normalized speech and stay specific to the result group", async () => {
+  const partial = { ...audio, snippet: "…**café**" };
+  const full = { ...audio, snippet: "open the **café**".normalize("NFD") };
+  const entry = { ...mic, text: "open the café" };
+  rememberAmbiguousResults([full, partial]);
+  assert.deepEqual(await highlighted([entry], partial), []);
+  assert.deepEqual(await highlighted([entry], full), [0]);
+
+  const clipped = { ...partial };
+  rememberAmbiguousResults([clipped, { ...full, stream: "system" }, { ...audio }]);
+  assert.deepEqual(await highlighted([entry], clipped), [0]);
+});
+
+test("a twelve-token FTS excerpt still marks its longer speech", async () => {
+  const clipped = { ...audio, snippet: "please **open** the map and follow the blue line to the next…" };
+  const entry = { ...mic, text: "please open the map and follow the blue line to the next station" };
+  rememberAmbiguousResults([clipped, { ...audio }]);
+  assert.deepEqual(await highlighted([entry], clipped), [0]);
+});
+
+test("two overlapping clipped excerpts cannot claim the same surviving speech", async () => {
+  const short = { ...audio, snippet: "please **open** the map…" };
+  const long = { ...audio, snippet: "please **open** the map and follow the blue line to the next…" };
+  const entry = { ...mic, text: "please open the map and follow the blue line to the next station" };
+  rememberAmbiguousResults([short, long]);
+  assert.deepEqual(await highlighted([entry], short), []);
+  assert.deepEqual(await highlighted([entry], long), []);
+
+  const exact = { ...audio, snippet: "please **open** the map and follow the blue line to the next station" };
+  rememberAmbiguousResults([{ ...short }, { ...long }, exact]);
+  assert.deepEqual(await highlighted([entry], exact), [0]);
 });
 
 test("reopening an ambiguous result cannot mark the surviving row", async () => {
