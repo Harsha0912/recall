@@ -54,6 +54,24 @@ private let roomyLimits = TextWalkLimits(
     #expect(text == "Reply\nForward")
 }
 
+@Test func countsUniqueLabelsByCharacterAtTheLimit() {
+    var limits = roomyLimits
+    limits.maxCharacters = 5
+    let later = FakeNode.text("Later")
+    let window = FakeNode.group([
+        .text("  Cafe\u{301}  "),
+        .text("Café"),
+        .text("X"),
+        later,
+    ])
+
+    let walk = TextWalker(limits: limits).walkText(from: window)
+
+    #expect(walk.text == "Café\nX")
+    #expect(walk.stoppedEarly)
+    #expect(later.nodeReads == 0)
+}
+
 @Test func ignoresButtonsAndOtherChrome() {
     let window = FakeNode.group([
         FakeNode(role: "AXButton", title: "Close"),
