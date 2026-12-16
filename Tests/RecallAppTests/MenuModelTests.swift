@@ -720,7 +720,8 @@ func diskPauseReachesTheMenuIconAndAppStatusUntilRecovery(wasRecording: Bool) {
     state.diskSpace = .low
     #expect(state.appStatus.state == (wasRecording ? .recording : .starting))
     #expect(StatusIconModel(state: state).glyph == (wasRecording ? .recording : .starting))
-    #expect(state.diskSpace.menuLine == "Low Disk: Video Paused")
+    let disk = buttons(MenuModel.entries(for: state)).first { $0.action == .settings(.storage) }
+    #expect(disk?.title == "Low Disk: Video Paused")
 }
 
 @Test func diskPauseRespectsOtherPauseReasonsAndErrors() {
@@ -743,4 +744,30 @@ func diskPauseReachesTheMenuIconAndAppStatusUntilRecovery(wasRecording: Bool) {
     #expect(state.phase == .error("capture failed"))
     state.openFailure = "database unavailable"
     #expect(state.menuStatus == "Database Unavailable")
+}
+
+@Test func lowDiskDoesNotAnnounceAPauseWhenVideoIsOff() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.sourceLines = ["Audio: mic waiting to retry (test), system off"]
+    state.diskSpace = .low
+    state.control.visualRecordEnabled = false
+    func notices(_ state: MenuState) -> [String] {
+        let entries = buttons(MenuModel.entries(for: state))
+        return entries.filter { $0.action == .settings(.storage) }.map(\.title)
+    }
+    #expect(notices(state) == ["Low Disk Space…"])
+    #expect(state.menuStatus == "Recording Limited")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    state.control.visualRecordEnabled = true
+    #expect(notices(state) == ["Low Disk: Video Paused"])
+    state.visualRecordAllowed = false
+    #expect(notices(state) == ["Low Disk Space…"])
+    state.control.visualRecordEnabled = false
+    state.diskSpace = .nearlyFull
+    #expect(notices(state) == ["Free Up Disk Space…"])
+    state.diskSpace = .enough
+    #expect(notices(state).isEmpty)
+    #expect(!state.control.visualRecordEnabled)
 }

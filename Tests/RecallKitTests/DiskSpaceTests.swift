@@ -50,5 +50,5 @@ private let gigabyte: Int64 = 1_000_000_000
     let almostFull = DiskSpace.nearlyFull.next(freeBytes: 1_500_000_000)
     #expect(almostFull.note == "disk almost full: recording paused until 2 GB is free")
     let low = DiskSpace.low.next(freeBytes: 5_500_000_000)
-    #expect(low.note == "low disk space: screen video paused until 6 GB is free")
+    #expect(low.note == "low disk space: the video hold ends at 6 GB free")
 }

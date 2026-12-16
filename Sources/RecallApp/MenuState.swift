@@ -30,6 +30,7 @@ struct MenuState: Equatable {
     var isAway = false
     var isAsleep = false
     var diskSpace = DiskSpace.enough
+    var visualRecordAllowed = true
     var lastTick: TickResult?
     var openFailure: String?
     var isDatabaseOpen = false

@@ -17,15 +17,15 @@ public enum DiskSpace: Equatable, Sendable {
     public var note: String {
         switch self {
         case .enough: "disk has room again"
-        case .low: "low disk space: screen video paused until 6 GB is free"
+        case .low: "low disk space: the video hold ends at 6 GB free"
         case .nearlyFull: "disk almost full: recording paused until 2 GB is free"
         }
     }
 
-    public var menuLine: String? {
+    public func menuLine(videoEnabled: Bool) -> String? {
         switch self {
         case .enough: nil
-        case .low: "Low Disk: Video Paused"
+        case .low: videoEnabled ? "Low Disk: Video Paused" : "Low Disk Space…"
         case .nearlyFull: "Free Up Disk Space…"
         }
     }

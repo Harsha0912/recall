@@ -119,7 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
-                controller.update { $0.isDatabaseOpen = true }
+                controller.update {
+                    $0.isDatabaseOpen = true
+                    $0.visualRecordAllowed = lifecycleCoordinator.visualRecordAllowed
+                }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 runRetentionIfDue()
