@@ -584,11 +584,13 @@ extension RecallQueries {
         let more = "Some details left out."
         let reserved = (header + [more]).joined(separator: "\n").utf8.count
         let masked = MCPTools.outgoing(parts.joined(separator: "\n"))
-        if currentTitleFits, masked.utf8.count + 1 <= byteLimit - reserved {
-            return (header + [masked, more]).joined(separator: "\n")
-        }
         let lines = masked.split(separator: "\n")
         let lineLimit = (byteLimit - reserved) / max(1, lines.count) - 1
+        if currentTitleFits, let current = lines.first, current.utf8.count > lineLimit,
+            masked.utf8.count + 1 <= byteLimit - reserved
+        {
+            return (header + [masked, more]).joined(separator: "\n")
+        }
         let body = lines.map { line in
             guard line.utf8.count > lineLimit else { return String(line) }
             var prefix = ""
