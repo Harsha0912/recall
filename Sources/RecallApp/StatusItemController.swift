@@ -116,7 +116,7 @@ final class StatusMenuRenderer: NSObject {
             if menu.numberOfItems == 1 {
                 let symbol =
                     switch state.phase {
-                    case .paused, .away, .asleep: "pause.circle"
+                    case .paused, .diskPaused, .away, .asleep: "pause.circle"
                     case .needsPermission, .error: "exclamationmark.triangle"
                     case .recording:
                         state.permissionProblem == nil

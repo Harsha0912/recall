@@ -108,8 +108,7 @@ enum MenuModel {
 
 extension MenuState {
     func savedAges(at now: Date) -> String? {
-        guard isDatabaseOpen, phase == .recording, menuWarning == nil, control.recordsScreen,
-            diskSpace != .nearlyFull
+        guard isDatabaseOpen, phase == .recording, menuWarning == nil, control.recordsScreen
         else { return nil }
         func age(_ date: Date?) -> String? {
             guard let date, date <= now else { return nil }
@@ -187,7 +186,7 @@ extension MenuState {
         case .upgrading(let progress): "Upgrading Database (\(progress.percent)%)"
         case .asleep: "Paused While Asleep"
         case .away: "Paused While Locked"
-        default: diskSpace == .nearlyFull ? "Paused: Disk Almost Full" : stateLine
+        default: stateLine
         }
     }
 

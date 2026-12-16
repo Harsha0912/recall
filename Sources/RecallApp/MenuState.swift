@@ -17,6 +17,7 @@ struct MenuState: Equatable {
         case starting
         case recording
         case paused(until: Date?)
+        case diskPaused
         case asleep
         case away
         case needsPermission
@@ -103,10 +104,11 @@ struct MenuState: Equatable {
             return .away
         }
         switch lastTick {
+        case .failed(let message): return .error(message)
+        case _ where isDatabaseOpen && diskSpace == .nearlyFull: return .diskPaused
         case nil: return .starting
         case .recording: return .recording
         case .needsPermission: return .needsPermission
-        case .failed(let message): return .error(message)
         }
     }
 
@@ -115,6 +117,7 @@ struct MenuState: Equatable {
         case .starting: "Starting…"
         case .recording: "Recording"
         case .paused(nil): "Paused"
+        case .diskPaused: "Paused: Disk Almost Full"
         case .paused(let until?): "Paused until \(Self.time(until))"
         case .asleep: "Paused while the Mac is asleep"
         case .away: "Paused while the screen is locked"
@@ -134,6 +137,7 @@ struct MenuState: Equatable {
         case .starting: (.starting, setup)
         case .recording: (.recording, nil)
         case .paused: (.paused, setup)
+        case .diskPaused: (.paused, "disk almost full")
         case .asleep: (.paused, "Mac asleep")
         case .away: (.paused, "screen locked")
         case .needsPermission: (.needsPermission, nil)

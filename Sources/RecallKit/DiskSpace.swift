@@ -16,9 +16,9 @@ public enum DiskSpace: Equatable, Sendable {
 
     public var note: String {
         switch self {
-        case .enough: "disk has room again: recording as usual"
-        case .low: "disk has under 5 GB free: screen video paused until 6 GB is free"
-        case .nearlyFull: "disk has under 1 GB free: recording paused until 2 GB is free"
+        case .enough: "disk has room again"
+        case .low: "low disk space: screen video paused until 6 GB is free"
+        case .nearlyFull: "disk almost full: recording paused until 2 GB is free"
         }
     }
 

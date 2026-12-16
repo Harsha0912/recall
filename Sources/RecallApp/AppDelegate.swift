@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
-    var diskCheckedAt: Date?
+    let diskCheck = DiskSpaceCheck()
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
@@ -120,7 +120,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
                 controller.update { $0.isDatabaseOpen = true }
-                await checkDiskSpace()
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 runRetentionIfDue()

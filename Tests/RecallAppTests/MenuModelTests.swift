@@ -701,3 +701,46 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(line?.title == "Free Up Disk Space…")
     #expect(infoLines(entries) == ["Paused: Disk Almost Full"])
 }
+
+@Test(arguments: [false, true])
+func diskPauseReachesTheMenuIconAndAppStatusUntilRecovery(wasRecording: Bool) {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    if wasRecording { state.lastTick = .recording }
+    state.diskSpace = .nearlyFull
+    #expect(state.phase == .diskPaused)
+    #expect(state.menuStatus == "Paused: Disk Almost Full")
+    #expect(state.appStatus.state == .paused)
+    #expect(state.appStatus.message == "disk almost full")
+    let icon = StatusIconModel(state: state)
+    #expect(icon.glyph == .paused)
+    #expect(icon.tooltip.contains("disk is almost full"))
+    #expect(!state.control.paused)
+
+    state.diskSpace = .low
+    #expect(state.appStatus.state == (wasRecording ? .recording : .starting))
+    #expect(StatusIconModel(state: state).glyph == (wasRecording ? .recording : .starting))
+    #expect(state.diskSpace.menuLine == "Low Disk: Video Paused")
+}
+
+@Test func diskPauseRespectsOtherPauseReasonsAndErrors() {
+    var state = MenuState()
+    state.diskSpace = .nearlyFull
+    #expect(state.phase == .starting)
+    state.upgrade = UpgradeProgress(toVersion: 6, done: 420, total: 1_000)
+    #expect(state.menuStatus == "Upgrading Database (42%)")
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    #expect(state.menuStatus == "Paused")
+    state.isAsleep = true
+    #expect(state.menuStatus == "Paused While Asleep")
+    state.isAsleep = false
+    state.control.paused = false
+    state.isAway = true
+    #expect(state.menuStatus == "Paused While Locked")
+    state.isAway = false
+    state.lastTick = .failed("capture failed")
+    #expect(state.phase == .error("capture failed"))
+    state.openFailure = "database unavailable"
+    #expect(state.menuStatus == "Database Unavailable")
+}
