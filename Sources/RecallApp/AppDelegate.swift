@@ -120,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
                 controller.update { $0.isDatabaseOpen = true }
+                await checkDiskSpace()
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 runRetentionIfDue()

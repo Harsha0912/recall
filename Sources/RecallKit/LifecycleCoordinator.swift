@@ -415,7 +415,8 @@ public final class LifecycleCoordinator {
             asleep: asleep,
             away: gate.activeReasons,
             control: control.currentOrPaused(),
-            visualRecordAllowed: visualRecordAllowed
+            visualRecordAllowed: visualRecordAllowed,
+            disk: gate.diskSpace
         )
         onChange(status)
     }

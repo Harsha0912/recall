@@ -269,15 +269,25 @@ import Testing
     let rig = try LifecycleRig()
     await rig.started()
 
+    rig.coordinator.setDiskSpace(.low)
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.recordsScreenPixels == false)
+    #expect(rig.coordinator.status.subsystems.capture == "recording")
+    #expect(rig.coordinator.status.subsystems.video == "paused (low disk)")
+
     rig.coordinator.setDiskSpace(.nearlyFull)
     await rig.coordinator.idle()
     #expect(await rig.source.lastApplied?.isStopped == true)
     #expect(rig.coordinator.status.note == DiskSpace.nearlyFull.note)
+    #expect(rig.coordinator.status.subsystems.capture == "paused (disk almost full)")
+    #expect(rig.coordinator.status.subsystems.video == "paused (disk almost full)")
+    #expect(rig.coordinator.status.subsystems.audio == "paused (disk almost full)")
 
     rig.coordinator.setDiskSpace(.enough)
     await rig.coordinator.idle()
     #expect(await rig.source.lastApplied?.isStopped == false)
     #expect(await rig.source.lastApplied?.recordsScreenPixels == true)
+    #expect(rig.coordinator.status.subsystems.video == "recording")
     await rig.finish()
 }
 
