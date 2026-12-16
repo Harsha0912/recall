@@ -19,19 +19,12 @@ struct AudioSegmentSaver: Sendable {
     }
 
     func save(_ chunk: AudioChunk) throws -> AudioSegment {
-        try prepareWorkFolder()
-        let plainURL = workFolder.appendingPathComponent(
-            "\(UUID().uuidString).\(AACFileWriter.fileExtension)"
-        )
-        defer { try? FileManager.default.removeItem(at: plainURL) }
-        try AACFileWriter.write(chunk.samples, to: plainURL)
-
         let store = try mediaFiles.store()
         let file = try store.write(
-            contentsOf: plainURL,
+            AACFile.encode(chunk.samples),
             kind: .audio,
             startedAt: chunk.startedAt,
-            fileExtension: AACFileWriter.fileExtension
+            fileExtension: "m4a"
         )
         var pending: MediaRow?
         do {
@@ -82,17 +75,5 @@ struct AudioSegmentSaver: Sendable {
         for name in names {
             try? FileManager.default.removeItem(at: workFolder.appendingPathComponent(name))
         }
-    }
-
-    private func prepareWorkFolder() throws {
-        try FileManager.default.createDirectory(
-            at: workFolder,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: workFolder.path
-        )
     }
 }

@@ -69,20 +69,12 @@ private func resampledFrom96k(frequency: Double) throws -> [Float] {
 }
 
 @Test func aacFileIsSmallMonoAnd16k() throws {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-aac-test-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let url = folder.appendingPathComponent("clip.m4a")
-
-    try AACFileWriter.write(TestAudio.syllables(seconds: 10), to: url)
-
-    let file = try AVAudioFile(forReading: url)
-    let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
-    #expect(file.fileFormat.sampleRate == 16_000)
-    #expect(file.fileFormat.channelCount == 1)
-    #expect(abs(Double(file.length) / 16_000 - 10) < 0.2)
-    #expect(size < 60_000)
+    let data = try AACFile.encode(TestAudio.syllables(seconds: 10))
+    let player = try AVAudioPlayer(data: data)
+    #expect(player.format.sampleRate == 16_000)
+    #expect(player.numberOfChannels == 1)
+    #expect(abs(player.duration - 10) < 0.2)
+    #expect(data.count < 60_000)
 }
 
 func writeWAVFixture(to url: URL) throws {
@@ -200,9 +192,43 @@ func audioFileReaderPreservesPCMEndMarker(ext: String, frames: Int) throws {
         .appendingPathComponent("\(UUID().uuidString).m4a")
     defer { try? FileManager.default.removeItem(at: url) }
     let samples = TestAudio.silence(seconds: 0.75) + TestAudio.tone(seconds: 0.25)
-    try AACFileWriter.write(samples, to: url)
+    try autoreleasepool {
+        let file = try AVAudioFile(
+            forWriting: url,
+            settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: AudioChunk.transcriptionSampleRate,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 24_000,
+            ]
+        )
+        let count = AVAudioFrameCount(samples.count)
+        let buffer = try #require(
+            AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: count)
+        )
+        let channel = try #require(buffer.floatChannelData?[0])
+        channel.update(from: samples, count: samples.count)
+        buffer.frameLength = count
+        try file.write(from: buffer)
+    }
+    let recovered = try AACFile.decode(Data(contentsOf: url))
+    #expect(recovered.count == samples.count)
+    #expect(recovered.suffix(512).contains { abs($0) > 0.1 })
     let decoded = try AudioFileReader.samples(from: url)
     #expect(decoded.count == samples.count)
     #expect(decoded.prefix(8_000).allSatisfy { abs($0) < 0.05 })
     #expect(decoded.suffix(512).contains { abs($0) > 0.1 })
+}
+
+@Test func inMemoryAACPreservesTheLastPartialPacket() throws {
+    let samples = TestAudio.silence(seconds: 0.5) + TestAudio.tone(seconds: 0.5).dropLast(7)
+    let decoded = try AACFile.decode(AACFile.encode(samples))
+    #expect(decoded.count == samples.count)
+    #expect(decoded.prefix(7_500).allSatisfy { abs($0) < 0.05 })
+    #expect(decoded.suffix(256).contains { abs($0) > 0.1 })
+}
+
+@Test func inMemoryAACRejectsEmptyOrCorruptClips() {
+    #expect(throws: (any Error).self) { try AACFile.encode([]) }
+    #expect(throws: (any Error).self) { try AACFile.decode(Data([0, 1, 2, 3])) }
 }
