@@ -154,7 +154,7 @@ extension MenuState {
         return nil
     }
 
-    private var sourceFailure: Bool {
+    var sourceFailure: Bool {
         guard phase == .recording else { return false }
         return sourceLines.contains { line in
             if line.hasPrefix("Audio: mic ") {
