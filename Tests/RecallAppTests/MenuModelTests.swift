@@ -750,7 +750,6 @@ func diskPauseReachesTheMenuIconAndAppStatusUntilRecovery(wasRecording: Bool) {
     var state = MenuState()
     state.isDatabaseOpen = true
     state.lastTick = .recording
-    state.sourceLines = ["Audio: mic waiting to retry (test), system off"]
     state.diskSpace = .low
     state.control.visualRecordEnabled = false
     func notices(_ state: MenuState) -> [String] {
@@ -758,8 +757,6 @@ func diskPauseReachesTheMenuIconAndAppStatusUntilRecovery(wasRecording: Bool) {
         return entries.filter { $0.action == .settings(.storage) }.map(\.title)
     }
     #expect(notices(state) == ["Low Disk Space…"])
-    #expect(state.menuStatus == "Recording Limited")
-    #expect(state.menuWarning?.action == .settings(.diagnostics))
     state.control.visualRecordEnabled = true
     #expect(notices(state) == ["Low Disk: Video Paused"])
     state.visualRecordAllowed = false
@@ -770,4 +767,43 @@ func diskPauseReachesTheMenuIconAndAppStatusUntilRecovery(wasRecording: Bool) {
     state.diskSpace = .enough
     #expect(notices(state).isEmpty)
     #expect(!state.control.visualRecordEnabled)
+}
+
+@Test func diskAndCaptureProblemsShareOneRecoveryAction() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.sourceLines = ["Audio: mic waiting to retry (test), system off"]
+    state.diskSpace = .low
+
+    func check(_ notice: String, _ action: MenuAction) {
+        let entries = Array(MenuModel.entries(for: state).prefix { $0 != .separator })
+        #expect(infoLines(entries).contains(notice))
+        #expect(buttons(entries).map(\.action) == [action])
+    }
+
+    #expect(state.menuStatus == "Recording Limited")
+    check("Low Disk: Video Paused", .settings(.diagnostics))
+    state.control.visualRecordEnabled = false
+    state.lastTick = .needsPermission
+    check("Low Disk Space", .settings(.permissions))
+    state.openFailure = "synthetic"
+    state.diskSpace = .nearlyFull
+    check("Disk Almost Full", .retry)
+    state.openFailure = nil
+    check("Paused: Disk Almost Full", .settings(.storage))
+    #expect(!state.control.visualRecordEnabled)
+}
+
+@Test(arguments: [false, true])
+func diskWarningRespectsSettingsAvailability(asleep: Bool) {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.isAway = !asleep
+    state.isAsleep = asleep
+    state.diskSpace = .nearlyFull
+    let entries = MenuModel.entries(for: state)
+    #expect(infoLines(entries).contains("Disk Almost Full"))
+    #expect(!buttons(entries).contains { $0.action == .settings(.storage) && $0.isEnabled })
 }
