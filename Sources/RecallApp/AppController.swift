@@ -1,11 +1,13 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 @MainActor
 final class AppController {
     let control: RecordingControl
     private(set) var state = MenuState()
+    private var lastScreenMomentID: UUID?
 
     var onChange: (MenuState) -> Void = { _ in }
 
@@ -61,6 +63,7 @@ final class AppController {
         case .captured(let outcome, let total):
             switch outcome {
             case .saved(let moment), .updated(let moment):
+                lastScreenMomentID = moment.id
                 state.lastScreenText = moment.updatedAt ?? moment.timestamp
             default: break
             }
@@ -74,6 +77,20 @@ final class AppController {
             state.lastTick = .failed(message)
         }
         onChange(state)
+    }
+
+    func clearScreenSave() {
+        lastScreenMomentID = nil
+        update { $0.lastScreenText = nil }
+    }
+
+    func verifyScreenSave(in moments: MomentStore, sameDatabase: () -> Bool) async {
+        guard state.lastScreenText != nil, let id = lastScreenMomentID, sameDatabase() else {
+            return
+        }
+        let exists = try? await Task.detached { try moments.rowID(for: id) != nil }.value
+        guard exists == false, lastScreenMomentID == id, sameDatabase() else { return }
+        clearScreenSave()
     }
 
     func update(_ change: (inout MenuState) -> Void) {

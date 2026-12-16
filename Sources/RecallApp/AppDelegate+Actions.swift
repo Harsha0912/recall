@@ -150,6 +150,9 @@ extension AppDelegate {
                 }.value
                 guard let report = result else { return }
                 await localServer?.clearFrameCache()
+                await controller.verifyScreenSave(in: context.database.moments) {
+                    self.context?.database === context.database && watch.isStillThere()
+                }
                 guard isCurrent() else { return }
                 searchPanel.dismiss()
                 logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
