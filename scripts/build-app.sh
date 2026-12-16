@@ -135,6 +135,8 @@ else
     echo "Signing with identity $IDENTITY"
 fi
 
+stamp_update_channel "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY" "${RECALL_VERIFICATION_ONLY-0}"
+
 sign() {
     if [[ "$IDENTITY" == "-" ]]; then
         codesign --force --timestamp=none --sign - "$@"
