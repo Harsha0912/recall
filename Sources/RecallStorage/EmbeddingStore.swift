@@ -35,19 +35,18 @@ public final class EmbeddingStore: @unchecked Sendable {
     {
         guard let id = pending.record.id else { return false }
         return try database.inTransaction {
-            let current = try database.prepare(
-                "SELECT text, speaker FROM transcript_segments WHERE id = ?"
-            )
-            try current.bind(id, at: 1)
-            guard try current.step(),
-                current.string(at: 0) == pending.record.text,
-                current.optionalString(at: 1) == pending.record.speaker
-            else {
-                return false
-            }
+            guard try matchesCurrentTranscript(pending.record) else { return false }
             try replace(vectors, kind: .transcript, ownerID: id, model: model)
             return true
         }
+    }
+
+    func matchesCurrentTranscript(_ record: TranscriptRecord) throws -> Bool {
+        let current = try database.prepare(
+            "SELECT \(TranscriptStore.columns) FROM transcript_segments WHERE id = ?"
+        )
+        try current.bind(record.id, at: 1)
+        return try current.step() && TranscriptStore.record(from: current) == record
     }
 
     @discardableResult

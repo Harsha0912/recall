@@ -166,6 +166,42 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
     #expect(try database.embeddings.vectorCount() == 0)
 }
 
+@Test(arguments: [false, true])
+func lateIndexingCannotClaimAReplacementTranscript(failure: Bool) throws {
+    let database = try TempDatabase().openDatabase()
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func insert(_ stream: AudioStream, at time: Date) throws -> TranscriptRecord {
+        try database.transcripts.insert(
+            TranscriptRecord(
+                stream: stream,
+                startedAt: time,
+                endedAt: time.addingTimeInterval(2),
+                speaker: "Casey",
+                text: "open the garden map"
+            )
+        )
+    }
+    func pending() throws -> [PendingTranscript] {
+        try database.embeddings.pendingTranscripts(model: model, settledBefore: later, limit: 2)
+    }
+
+    let original = try insert(.mic, at: start)
+    let old = try #require(try pending().first)
+    try database.transcripts.delete(from: start, to: original.endedAt)
+    let replacement = try insert(.system, at: start.addingTimeInterval(10))
+    try #require(original.id == replacement.id)
+
+    if failure {
+        #expect(try !database.embeddings.markFailed(old, model: model))
+    } else {
+        #expect(try !database.embeddings.save([[1, 0]], for: old, model: model))
+    }
+    let fresh = try #require(try pending().first)
+    #expect(fresh.record == replacement)
+    #expect(try database.embeddings.save([[0, 1]], for: fresh, model: model))
+    #expect(try pending().isEmpty)
+}
+
 @Test func vectorFiltersUseTheMomentsAppAndTime() throws {
     let database = try TempDatabase().openDatabase()
     try database.moments.insert(makeMoment("a", app: "Safari", at: 1_000))
