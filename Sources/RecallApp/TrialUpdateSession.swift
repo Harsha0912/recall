@@ -84,6 +84,11 @@ struct TrialUpdateSession: Sendable {
 }
 
 extension AppDelegate {
+    func updateWorkIdle() -> Bool {
+        context != nil && !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
+            && googleSignIn == nil && !isFreePageScrubDue
+    }
+
     func checkForUpdate(manual: UUID? = nil) {
         if let database = context?.database,
             manual != nil || controller.state.updates != nil || backupCheckDue <= Date()
@@ -98,9 +103,7 @@ extension AppDelegate {
         let state = controller.state
         func idle() -> Bool { ScreenTextSource.secondsSinceLastInput() >= Self.awayAfter }
         func ready() -> Bool {
-            context != nil && !awayGate.isAway && !isRetentionRunning
-                && !isGoogleBackUpRunning && googleSignIn == nil && !isFreePageScrubDue
-                && controller.control.currentOrPaused() == state.control
+            updateWorkIdle() && controller.control.currentOrPaused() == state.control
         }
         var display: UpdateMenuState?
         do {

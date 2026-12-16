@@ -13,7 +13,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let dataDirectory = DataDirectory.resolve()
     lazy var controller = AppController(control: RecordingControl(dataDirectory: dataDirectory))
-    lazy var statusWriter = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+    lazy var statusWriter: AppStatusWriter = {
+        let writer = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+        if localUpdates != nil {
+            writer.updateReady = { [unowned self] in
+                updateWorkIdle() && !controller.state.backupRemovalPending
+            }
+        }
+        return writer
+    }()
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()

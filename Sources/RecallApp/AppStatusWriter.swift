@@ -15,6 +15,7 @@ final class AppStatusWriter {
     var buffersDiscardedAt: Date?
     var lifecycle: LifecycleStatus?
     var loginItem: LoginItemStatus?
+    var updateReady: (() -> Bool)?
     private var loginItemReadAt = Date.distantPast
     private let readPermissions: () -> PermissionReport
     private let readLoginItem: () -> LoginItemStatus
@@ -81,6 +82,8 @@ final class AppStatusWriter {
             recordsPrivateWindows: state.recordsPrivateWindows
         )
         status.buildStamp = state.buildStamp
+        status.launchID = UpdateLaunchID.current
+        status.updateReady = updateReady?()
         if let last = lastStatus, !heartbeatDue(at: now), Self.sameExceptTimes(last, status) {
             return
         }

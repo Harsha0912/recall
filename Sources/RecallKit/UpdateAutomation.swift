@@ -13,7 +13,7 @@ package struct UpdateAutomationReport: Codable, Equatable, Sendable {
     }
 
     package enum Blocker: String, Codable, Sendable {
-        case workspace, activationSession, recorderControl, launchIdentity, healthProbe
+        case workspace, enrollment, activationSession, recorderControl, launchIdentity, healthProbe
     }
 
     package struct Recovery: Codable, Equatable, Sendable {
@@ -346,7 +346,11 @@ final class UpdateAutomation {
 }
 
 enum UpdateWorkerLock {
-    static func hold<T>(in directory: URL, _ body: () throws -> T) throws -> T {
+    static func hold<T>(
+        in directory: URL,
+        name: String = "update-worker.lock",
+        _ body: () throws -> T
+    ) throws -> T {
         guard directory.isFileURL, !directory.path.utf8.contains(0) else {
             throw UpdateJournal.Failure.unavailable
         }
@@ -355,7 +359,7 @@ enum UpdateWorkerLock {
         defer { close(root) }
         let fd = openat(
             root,
-            "update-worker.lock",
+            name,
             O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC,
             0o600
         )

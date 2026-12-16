@@ -37,7 +37,11 @@ package struct StagedUpdatePreview: Sendable {
 
     package func inspectAndRecord() -> Status {
         let status = inspect()
-        try? receipt(status, at: Date()).publish(in: directory.deletingLastPathComponent())
+        let data = directory.deletingLastPathComponent()
+        let enrolled = data.appendingPathComponent(UpdateEnrollment.fileName).path
+        if access(enrolled, F_OK) != 0 {
+            try? receipt(status, at: Date()).publish(in: data)
+        }
         return status
     }
 
