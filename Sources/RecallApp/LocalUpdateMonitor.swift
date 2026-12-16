@@ -29,7 +29,7 @@ final class LocalUpdateMonitor {
                 dataDirectory: directory
             )
         else { return nil }
-        return LocalUpdateMonitor(inspect: { source.inspect() })
+        return LocalUpdateMonitor(inspect: { source.inspectAndRecord() })
     }
 
     @discardableResult
