@@ -85,6 +85,15 @@ struct TrialUpdateSession: Sendable {
 
 extension AppDelegate {
     func checkForUpdate(manual: UUID? = nil) {
+        if let database = context?.database,
+            manual != nil || controller.state.updates != nil || backupCheckDue <= Date()
+        {
+            backupCheckDue = Date().addingTimeInterval(30)
+            let pending = (try? database.hasPendingBackupRemoval()) != false
+            if controller.state.backupRemovalPending != pending {
+                controller.update { $0.backupRemovalPending = pending }
+            }
+        }
         guard let updateSession else { return }
         let state = controller.state
         func idle() -> Bool { ScreenTextSource.secondsSinceLastInput() >= Self.awayAfter }

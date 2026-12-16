@@ -183,4 +183,26 @@ import Testing
         #expect(reports == [name])
         #expect(try !db.hasPendingBackupRemoval())
     }
+
+    @Test func anUnsafeEntryDoesNotProtectAnotherBackup() throws {
+        let folder = try makeTemporaryFolder("mixed-retirement")
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: folder) }
+        let key = InMemoryKeyStore()
+        let db = try RecallDatabase.open(in: folder, keyStore: key)
+        let unsafe = folder.appendingPathComponent(name + "-wal")
+        let target = folder.appendingPathComponent("keep")
+        try Data([9]).write(to: target)
+        try manager.createSymbolicLink(at: unsafe, withDestinationURL: target)
+        let old = folder.appendingPathComponent("recall.db-backup-20270114-080000")
+        try Data([7]).write(to: old)
+        let report = try db.deleteRecords(from: time - 1, to: time + 1)
+        #expect(!report.backupErrors.isEmpty)
+        #expect(report.backups == [old.lastPathComponent])
+        #expect(!manager.fileExists(atPath: old.path))
+        let reopened = try RecallDatabase.open(in: folder, keyStore: key)
+        #expect(try reopened.hasPendingBackupRemoval())
+        #expect(try Data(contentsOf: unsafe) == Data([9]))
+        #expect(try Data(contentsOf: target) == Data([9]))
+    }
 }

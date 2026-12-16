@@ -97,19 +97,31 @@ struct BackupRetirement: Codable {
         return try JSONDecoder().decode(Self.self, from: row.data(at: 0))
     }
 
-    private static func inventory(in directory: URL) throws -> [File] {
-        let fd = try folder(directory)
+    private mutating func inventory(in directory: URL) throws {
+        let fd = try Self.folder(directory)
         defer { close(fd) }
         let backups = try DatabaseUpgrade.listBackups(in: directory, includingSidecars: true)
-        return try backups.flatMap { item -> [File] in
+        let known = Set(files.map(\.name))
+        unreadable = false
+        for item in backups {
             let canonical =
                 RecallDatabase.fileName + DatabaseUpgrade.backupInfix
                 + DatabaseUpgrade.stamp(item.date)
-            guard canonical == item.name else { throw Failure.incomplete }
-            return try Part.allCases.compactMap { part in
-                guard let identity = try Identity.read(item.name + part.rawValue, at: fd)
-                else { return nil }
-                return File(date: item.date, part: part, identity: identity, claim: UUID())
+            guard canonical == item.name else {
+                unreadable = true
+                continue
+            }
+            for part in Part.allCases {
+                let name = item.name + part.rawValue
+                if known.contains(name) { continue }
+                do {
+                    guard let identity = try Identity.read(name, at: fd) else { continue }
+                    files.append(
+                        File(date: item.date, part: part, identity: identity, claim: UUID())
+                    )
+                } catch {
+                    unreadable = true
+                }
             }
         }
     }
@@ -118,10 +130,7 @@ struct BackupRetirement: Codable {
         let previous = try pending(in: database)
         var plan = previous ?? Self()
         do {
-            let known = Set(plan.files.map(\.name))
-            let additions = try inventory(in: directory).filter { !known.contains($0.name) }
-            plan.files += additions
-            plan.unreadable = false
+            try plan.inventory(in: directory)
         } catch {
             plan.unreadable = true
         }
