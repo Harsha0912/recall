@@ -20,7 +20,12 @@ struct UpdateHost {
         let recoverable: Bool
     }
 
-    func advance(expected: UUID, lastCapture: Date? = nil, stoppedLaunch: UUID? = nil) throws
+    func advance(
+        expected: UUID,
+        lastCapture: Date? = nil,
+        stoppedLaunch: UUID? = nil,
+        stage: UpdateStage? = nil
+    ) throws
         -> UpdateJournal.Checkpoint
     {
         let assessment = coordinator.assessment
@@ -41,7 +46,7 @@ struct UpdateHost {
             else { throw Failure.conflict }
             let tx = prior.transaction
             switch tx.step {
-            case .awaitingConfirmation, .updated, .rolledBack, .needsAttention:
+            case .awaitingConfirmation, .updated, .rolledBack, .cancelled, .needsAttention:
                 throw Failure.conflict
             default: break
             }
@@ -64,7 +69,11 @@ struct UpdateHost {
                 try assessment.identity.verifyUpgrade(
                     installed: swapped ? candidate : installed,
                     candidate: swapped ? installed : candidate,
-                    approval: approval
+                    approval: approval,
+                    review: stage.map {
+                        ($0.review.payload, assessment.publicKey.rawRepresentation)
+                    },
+                    requireEnrollment: stage != nil
                 ) {
                     status = try coordinator.observe()
                 }
@@ -75,6 +84,10 @@ struct UpdateHost {
                     approval: approval,
                     benchmark: status.benchmark
                 )
+                if let stage {
+                    guard try coordinator.observe() == status else { throw Failure.ineligible }
+                    try stage.validate()
+                }
                 let time = coordinator.now()
                 guard time >= cadence.lastObserved, time >= tx.lastObservation,
                     Int64(exactly: time.timeIntervalSince1970.rounded(.down)) != nil
@@ -166,6 +179,15 @@ struct UpdateHost {
                     else { throw Failure.ineligible }
                     if tx.step == .stopForRollback {
                         guard before.recoverable else { throw Failure.ineligible }
+                        if sequence.activation != nil {
+                            guard prior.stopIntent != true else {
+                                throw UpdateSupervisor.Hold.uncertainStop
+                            }
+                            checkpoint = try journal.recordStopIntent(
+                                expected: expected,
+                                at: before.observation.time
+                            )
+                        }
                         try stopForRollback(id)
                     } else if tx.step == .verifyRecovery || forward {
                         evidence = try health(id)

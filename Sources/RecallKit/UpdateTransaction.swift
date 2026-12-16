@@ -22,7 +22,7 @@ struct UpdateCheck: Sendable {
         case daily(lastCheck: Date?)
     }
 
-    enum Benchmark: Equatable, Sendable {
+    enum Benchmark: Equatable, Sendable, Codable {
         case inactive
         case active(since: Date)
         case unknown
@@ -124,7 +124,7 @@ struct UpdateTransaction: Sendable, Codable {
         case awaitingConfirmation, stop, exchange, launch, verify
         case stopForRollback, restore, relaunch, verifyRecovery
         case needsAttention
-        case updated(Transition), rolledBack(Transition)
+        case updated(Transition), rolledBack(Transition), cancelled
     }
 
     let previous: Segment
@@ -160,6 +160,20 @@ struct UpdateTransaction: Sendable, Codable {
         lastObservation = observation.time
     }
 
+    var continuation: Segment? {
+        switch step {
+        case .updated(let change), .rolledBack(let change): change.next
+        case .cancelled: previous
+        default: nil
+        }
+    }
+
+    mutating func cancelBeforeDispatch(at time: Date) {
+        step = .cancelled
+        activeLaunch = originalLaunch
+        lastObservation = time
+    }
+
     mutating func requireStopConfirmation() {
         deferredForCallAt = nil
         step = .awaitingConfirmation
@@ -188,7 +202,7 @@ struct UpdateTransaction: Sendable, Codable {
         forwardAuthorized: Bool = true
     ) {
         switch step {
-        case .updated, .rolledBack, .needsAttention: return
+        case .updated, .rolledBack, .cancelled, .needsAttention: return
         default: break
         }
         let pending = step

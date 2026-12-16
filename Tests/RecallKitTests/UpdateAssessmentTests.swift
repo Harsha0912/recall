@@ -2056,3 +2056,428 @@ struct UpdateCoordinatorTests {
         }
     }
 }
+
+@Suite
+struct UpdateSupervisorTests {
+    private func fixture(_ body: (Preparation, UpdateProducer, URL) throws -> Void) throws {
+        try withPair { pair, old, new in
+            for (var app, number) in [(old, "4"), (new, "6")] {
+                app.info["RecallUpdateChannel"] = "stable"
+                app.info["RecallUpdateReviewKey"] = pair.key.publicKey.rawRepresentation
+                    .base64EncodedString()
+                app.info["RecallUpdateSequence"] = number
+                try app.save()
+            }
+            let run = try Preparation(pair)
+            let installed = run.trial.directory.appendingPathComponent("Current.app")
+            try FileManager.default.copyItem(at: pair.old, to: installed)
+            try body(run, UpdateProducer(assessment: run.gate, now: { run.time }), installed)
+        }
+    }
+
+    @Test func producerPublishesOnlyExactReviewedEnrolledPairOnce() throws {
+        try withPair { pair, _, _ in
+            let run = try Preparation(pair)
+            let producer = UpdateProducer(assessment: run.gate, now: { now })
+            #expect(throws: UpdateIdentity.Failure.identityMismatch) {
+                try producer.stage(
+                    installed: pair.old,
+                    candidate: pair.new,
+                    review: run.trial.review,
+                    in: run.trial.directory
+                )
+            }
+        }
+        try fixture { run, producer, installed in
+            let trial = run.trial
+            let folder = trial.directory.appendingPathComponent("pending-update")
+            let pair = trial.pair
+            let payload = try producer.proposal(
+                installed: installed,
+                candidate: pair.new,
+                installedSequence: 4,
+                candidateSequence: 6,
+                issuedAt: epoch - 10,
+                expiresAt: epoch + 60
+            )
+            let review = Gate.SignedReview(
+                payload: payload,
+                signature: try pair.key.signature(for: payload.signingBytes())
+            )
+            func publish(_ approval: Gate.SignedReview) throws {
+                try producer.stage(
+                    installed: installed,
+                    candidate: pair.new,
+                    review: approval,
+                    in: trial.directory
+                )
+            }
+            for invalid in [
+                try pair.review(source: 5), try pair.review(target: 4), try pair.review(target: 7),
+                try pair.review(channel: "other"), try pair.review(expires: epoch),
+                Gate.SignedReview(payload: payload, signature: Data(repeating: 0, count: 64)),
+            ] {
+                #expect(throws: (any Error).self) { try publish(invalid) }
+                #expect(!FileManager.default.fileExists(atPath: folder.path))
+            }
+            try publish(review)
+            let stage = try UpdateStage(in: folder, assessment: run.gate)
+            #expect(throws: Journal.Failure.conflict) {
+                try publish(pair.review(expires: epoch + 65))
+            }
+            try stage.validate()
+            #expect(try pair.identity.inspect(bundle: stage.candidate) == payload.candidate)
+            #expect(try trial.journal.current() == nil)
+            #expect(
+                try FileManager.default.contentsOfDirectory(atPath: trial.directory.path).allSatisfy
+                { !$0.hasPrefix(".pending-") }
+            )
+        }
+    }
+
+    @Test(
+        arguments: [UpdateActivation.Trigger.manual, .daily],
+        [
+            "success", "health", "launch", "interrupted", "expiry", "busy", "ambiguous", "replaced",
+            "metadata", "tamper", "notIdle", "pause", "uncertain", "rollbackStop", "expiredRequest",
+            "recheckCrash",
+        ]
+    )
+    func supervisedSwitch(_ trigger: UpdateActivation.Trigger, _ path: String) throws {
+        try fixture { run, producer, installed in
+            let trial = run.trial
+            let pair = trial.pair
+            let old = trial.check.installed
+            let new = trial.check.candidate
+            let segment = Transaction.Segment(build: old, start: now.addingTimeInterval(-day))
+            var activation = UpdateActivation(
+                directory: trial.directory,
+                key: SymmetricKey(size: .bits256),
+                installed: old.revision
+            )
+            try producer.stage(
+                installed: installed,
+                candidate: pair.new,
+                review: path == "expiredRequest"
+                    ? try pair.review(expires: epoch + 600) : trial.review,
+                in: trial.directory
+            )
+            var stops: [UUID] = []
+            var launches: [UUID] = []
+            var firstCapture = now
+            var lastCapture = now
+            var idle = true
+            var blocked = ""
+            var supervisor: UpdateSupervisor {
+                UpdateSupervisor(
+                    coordinator: run.coordinator,
+                    activation: activation,
+                    idle: { idle },
+                    readiness: { requested, _ in
+                        try #require(requested == trigger)
+                        return .init(
+                            authorized: blocked != "authority",
+                            writesIdle: blocked != "write",
+                            exclusionsReady: blocked != "exclusion",
+                            fallbackReady: blocked != "fallback"
+                        )
+                    },
+                    stop: { id in
+                        try #require(id == (launches.last ?? trial.original))
+                        if stops.isEmpty { lastCapture = run.time }
+                        stops.append(id)
+                        if path == "ambiguous" || (path == "rollbackStop" && stops.count > 1) {
+                            throw Journal.Failure.unavailable
+                        }
+                        run.runtime = .stopped
+                    },
+                    stoppedSource: { (trial.original, lastCapture) },
+                    launch: { build, id in
+                        try #require(run.runtime == .stopped)
+                        try #require(try pair.identity.inspect(bundle: installed) == build)
+                        if path == "launch", build == new {
+                            throw Transaction.LaunchFailure.notStarted
+                        }
+                        launches.append(id)
+                        run.runtime = .running(build: build, launchID: id)
+                        firstCapture = run.time.addingTimeInterval(0.25)
+                    },
+                    health: { id in
+                        try #require(id == launches.last)
+                        return .init(
+                            launchID: id,
+                            firstCapture: firstCapture,
+                            searchPassed: !["health", "rollbackStop"].contains(path)
+                                || launches.count > 1,
+                            mcpPassed: true
+                        )
+                    }
+                )
+            }
+            func proveNext(
+                _ saved: Journal.Checkpoint,
+                segment: Transaction.Segment,
+                recovered: Bool
+            ) throws {
+                func handoff(_ candidate: URL, _ review: Gate.SignedReview) throws -> URL {
+                    try producer.stageNext(
+                        candidate: candidate,
+                        review: review,
+                        in: trial.directory,
+                        key: trial.key,
+                        expected: saved.id
+                    )
+                }
+                #expect(throws: Journal.Failure.conflict) { try handoff(pair.new, trial.review) }
+                try staged { next in
+                    var app = next
+                    app.info["RecallRevision"] = String(repeating: "c", count: 40)
+                    app.info["RecallUpdateChannel"] = "stable"
+                    app.info["RecallUpdateReviewKey"] = pair.key.publicKey.rawRepresentation
+                        .base64EncodedString()
+                    app.info["RecallUpdateSequence"] = "7"
+                    try app.save()
+                    let payload = try producer.proposal(
+                        installed: installed,
+                        candidate: app.root,
+                        installedSequence: recovered ? 4 : 6,
+                        candidateSequence: 7,
+                        issuedAt: epoch,
+                        expiresAt: epoch + 900
+                    )
+                    let review = Gate.SignedReview(
+                        payload: payload,
+                        signature: try pair.key.signature(for: payload.signingBytes())
+                    )
+                    let retained = try handoff(app.root, review)
+                    let archive = try UpdateStage(in: retained, assessment: run.gate)
+                    #expect(
+                        try pair.identity.inspect(bundle: archive.candidate)
+                            == (recovered ? new : old)
+                    )
+                    #expect(try pair.identity.inspect(bundle: installed) == segment.build)
+                    let session = trial.directory.appendingPathComponent("second")
+                    try #require(mkdir(session.path, 0o700) == 0)
+                    activation = UpdateActivation(
+                        directory: session,
+                        key: SymmetricKey(size: .bits256),
+                        installed: segment.build.revision
+                    )
+                    let nextDelivery = try supervisor.offer(
+                        from: .continuing(expected: saved.id),
+                        segment: segment
+                    )
+                    if let _ = try nextDelivery.prepareRequested() {
+                        Issue.record("Unexpected renewed request")
+                    }
+                    _ = try activation.request(
+                        .manual,
+                        expected: nextDelivery.offer.id,
+                        at: run.time
+                    )
+                    guard case .reserved = try nextDelivery.prepareRequested() else {
+                        throw Journal.Failure.ineligible
+                    }
+                    let reserved = try #require(try trial.journal.current())
+                    #expect(reserved.completed == saved.completed)
+                    #expect(reserved.sequence?.highWater == 7)
+                }
+            }
+            let delivery = try supervisor.offer(from: trial.bootstrap, segment: segment)
+            if let _ = try delivery.prepareRequested() {
+                Issue.record("Unrequested offer was activated")
+            }
+            _ = try activation.request(trigger, expected: delivery.offer.id, at: now)
+            guard case .reserved(let id, _) = try delivery.prepareRequested() else {
+                throw Journal.Failure.ineligible
+            }
+            run.safety = .call
+            #expect(throws: Journal.Failure.ineligible) { try supervisor.advance(expected: id) }
+            let deferred = try #require(try trial.journal.current())
+            try #require(deferred.transaction.deferredForCallAt == now && stops.isEmpty)
+            run.safety = .safe
+            run.time.addTimeInterval(2)
+            let eligible = run.time
+            run.time.addTimeInterval(1)
+            var resume = deferred.id
+            if path == "recheckCrash" {
+                let pending = try trial.journal.recheckStop(expected: resume)
+                try #require(pending.transaction.step == .awaitingConfirmation && stops.isEmpty)
+                resume = pending.id
+            }
+            if path == "pause" || path == "uncertain" {
+                run.paused = path == "pause"
+                run.safety = run.paused ? .safe : .uncertain
+                #expect(throws: Journal.Failure.ineligible) {
+                    try supervisor.advance(expected: resume)
+                }
+                let held = try #require(try trial.journal.current())
+                try #require(held.transaction.step == .awaitingConfirmation && stops.isEmpty)
+                resume = held.id
+                run.paused = false
+                run.safety = .safe
+            }
+            if path == "expiredRequest" {
+                run.time = now.addingTimeInterval(301)
+                #expect(throws: Journal.Failure.ineligible) {
+                    try supervisor.advance(expected: resume)
+                }
+                let held = try #require(try trial.journal.current())
+                try #require(held.stopIntent == nil && stops.isEmpty)
+                #expect(throws: Journal.Failure.conflict) {
+                    try supervisor.offer(from: .continuing(expected: held.id), segment: segment)
+                }
+                let cancelled = try supervisor.cancelBeforeDispatch(expected: held.id)
+                try #require(
+                    cancelled.transaction.step == .cancelled && cancelled.completed.isEmpty
+                )
+                #expect(cancelled.sequence?.highWater == 6 && cancelled.sequence?.installed == 4)
+                #expect(throws: Journal.Failure.conflict) {
+                    try supervisor.advance(expected: held.id)
+                }
+                try proveNext(cancelled, segment: segment, recovered: true)
+                #expect(stops.isEmpty && launches.isEmpty)
+                return
+            }
+            if path == "busy" {
+                blocked = "write"
+                #expect(throws: Journal.Failure.ineligible) {
+                    try supervisor.advance(expected: resume)
+                }
+                let held = try #require(try trial.journal.current())
+                try #require(
+                    held.confirmedLaunch == trial.original && held.stopIntent == nil
+                        && stops.isEmpty
+                )
+                resume = held.id
+                blocked = ""
+            }
+            if path == "ambiguous" {
+                #expect(throws: Journal.Failure.unavailable) {
+                    try supervisor.advance(expected: resume)
+                }
+                let uncertain = try #require(try trial.journal.current())
+                try #require(uncertain.stopIntent == true)
+                #expect(throws: UpdateSupervisor.Hold.uncertainStop) {
+                    try supervisor.advance(expected: uncertain.id)
+                }
+                #expect(throws: Journal.Failure.conflict) {
+                    try supervisor.cancelBeforeDispatch(expected: uncertain.id)
+                }
+                #expect(stops == [trial.original] && launches.isEmpty)
+                return
+            }
+            if path == "metadata" {
+                let file = trial.directory.appendingPathComponent("pending-update/review.json")
+                try pair.review(expires: epoch + 70).encodedForStaging().write(to: file)
+                #expect(throws: Journal.Failure.conflict) {
+                    try supervisor.advance(expected: resume)
+                }
+                #expect(stops.isEmpty && launches.isEmpty)
+                return
+            }
+            if path == "tamper" {
+                let file = trial.directory.appendingPathComponent(
+                    "pending-update/Alternate.app/Contents/extra"
+                )
+                try Data([1]).write(to: file)
+                #expect(throws: UpdateIdentity.Failure.identityMismatch) {
+                    try supervisor.advance(expected: resume)
+                }
+                #expect(stops.isEmpty && launches.isEmpty)
+                return
+            }
+            if path == "notIdle" && trigger == .daily {
+                idle = false
+                #expect(throws: Journal.Failure.ineligible) {
+                    try supervisor.advance(expected: resume)
+                }
+                let held = try #require(try trial.journal.current())
+                try #require(held.stopIntent == nil && stops.isEmpty)
+                resume = held.id
+                idle = true
+            }
+            if path == "replaced" {
+                _ = try activation.offer(
+                    candidate: new.revision,
+                    nextDaily: run.time,
+                    at: run.time,
+                    expires: run.time.addingTimeInterval(10)
+                )
+                #expect(throws: Journal.Failure.ineligible) {
+                    try supervisor.advance(expected: resume)
+                }
+                #expect(stops.isEmpty && launches.isEmpty)
+                return
+            }
+            var step = try supervisor.advance(expected: resume)
+            try #require(step.transaction.step == .exchange && stops == [trial.original])
+            #expect(throws: Journal.Failure.conflict) {
+                try supervisor.advance(expected: deferred.id)
+            }
+            for reason in ["authority", "write", "exclusion", "fallback"] {
+                blocked = reason
+                #expect(throws: Journal.Failure.ineligible) {
+                    try supervisor.advance(expected: step.id)
+                }
+            }
+            blocked = ""
+            run.paused = true
+            #expect(throws: Journal.Failure.ineligible) {
+                try supervisor.advance(expected: step.id)
+            }
+            run.paused = false
+            for unsafe in [Transaction.Safety.uncertain, .unsafeCapture, .call] {
+                run.safety = unsafe
+                #expect(throws: Journal.Failure.ineligible) {
+                    try supervisor.advance(expected: step.id)
+                }
+            }
+            run.safety = .safe
+            #expect(try pair.identity.inspect(bundle: installed) == old)
+            if path == "interrupted" {
+                let alternate = trial.directory.appendingPathComponent(
+                    "pending-update/Alternate.app"
+                )
+                try #require(renamex_np(installed.path, alternate.path, UInt32(RENAME_SWAP)) == 0)
+            }
+            if path == "expiry" { run.time = now.addingTimeInterval(60) }
+            for _ in 0..<9 where step.completed.isEmpty {
+                if path == "rollbackStop" && step.transaction.step == .stopForRollback {
+                    #expect(throws: Journal.Failure.unavailable) {
+                        try supervisor.advance(expected: step.id)
+                    }
+                    let uncertain = try #require(try trial.journal.current())
+                    #expect(throws: UpdateSupervisor.Hold.uncertainStop) {
+                        try supervisor.advance(expected: uncertain.id)
+                    }
+                    #expect(stops.count == 2)
+                    run.runtime = .stopped
+                    step = try supervisor.advance(expected: uncertain.id)
+                    try #require(step.transaction.step == .restore)
+                    continue
+                }
+                run.time.addTimeInterval(1)
+                step = try supervisor.advance(expected: step.id)
+            }
+            let saved = try #require(try trial.journal.current())
+            let transition = try #require(saved.completed.first)
+            let recovered = ["health", "launch", "expiry", "rollbackStop"].contains(path)
+            #expect(saved.completed.count == 1 && saved.id == step.id)
+            #expect(transition.previous == segment && transition.lastCapture == lastCapture)
+            #expect(transition.next == .init(build: recovered ? old : new, start: firstCapture))
+            #expect(try pair.identity.inspect(bundle: installed) == transition.next.build)
+            #expect(saved.sequence?.highWater == 6)
+            #expect(saved.sequence?.installed == (recovered ? 4 : 6))
+            #expect(launches.count == (["health", "rollbackStop"].contains(path) ? 2 : 1))
+            #expect(stops.count == launches.count)
+            if !recovered {
+                #expect(run.time.timeIntervalSince(eligible) == 4)
+                #expect(transition.captureGap == 2.25)
+            }
+            if path == "health" || path == "success" {
+                try proveNext(saved, segment: transition.next, recovered: recovered)
+            }
+        }
+    }
+}

@@ -33,6 +33,8 @@ struct UpdateJournal {
         let highWater: UInt64
         let issuedAt: Int64
         let expiresAt: Int64
+        var activation: UpdateActivation.Receipt?
+        var benchmark: UpdateCheck.Benchmark?
 
         func authorizesForwardProgress(at time: Date) -> Bool {
             guard let seconds = Int64(exactly: time.timeIntervalSince1970.rounded(.down))
@@ -48,6 +50,7 @@ struct UpdateJournal {
         fileprivate let history: [UpdateTransaction.Transition]
         fileprivate(set) var confirmedLaunch: UUID?
         fileprivate(set) var launchIntent: Bool?
+        fileprivate(set) var stopIntent: Bool?
 
         fileprivate func replacing(_ transaction: UpdateTransaction) -> Checkpoint {
             Checkpoint(sequence: sequence, id: UUID(), transaction: transaction, history: history)
@@ -110,17 +113,18 @@ struct UpdateJournal {
 
     func recheckStop(expected: UUID) throws -> Checkpoint {
         try locked { prior, save in
-            guard let prior, prior.id == expected,
+            guard let prior, prior.id == expected, prior.stopIntent != true,
                 prior.transaction.step == .stop
                     || (prior.transaction.step == .awaitingConfirmation
-                        && prior.transaction.deferredForCallAt != nil),
+                        && (prior.transaction.deferredForCallAt != nil || prior.stopIntent == false)),
                 let sequence = prior.sequence
             else { throw Failure.conflict }
             guard sequence.authorizesForwardProgress(at: prior.transaction.lastObservation)
             else { throw Failure.ineligible }
             var transaction = prior.transaction
             transaction.requireStopConfirmation()
-            let pending = prior.replacing(transaction)
+            var pending = prior.replacing(transaction)
+            if sequence.activation != nil { pending.stopIntent = false }
             try save(pending, 64 * 1024)
             return pending
         }
@@ -156,6 +160,49 @@ struct UpdateJournal {
             }
             try save(validated, 64 * 1024)
             return validated
+        }
+    }
+
+    func cancelBeforeDispatch(expected: UUID, at time: Date, runtime: UpdateTransaction.Runtime)
+        throws -> Checkpoint
+    {
+        try locked { prior, save in
+            guard let prior, prior.id == expected, prior.sequence?.activation != nil,
+                prior.stopIntent != true,
+                prior.transaction.step == .stop || prior.transaction.step == .awaitingConfirmation,
+                time.timeIntervalSince1970.isFinite, time >= prior.transaction.lastObservation,
+                runtime
+                    == .running(
+                        build: prior.transaction.previous.build,
+                        launchID: prior.transaction.originalLaunch
+                    )
+            else { throw Failure.conflict }
+            var tx = prior.transaction
+            tx.cancelBeforeDispatch(at: time)
+            let cancelled = prior.replacing(tx)
+            try save(cancelled, 0)
+            return cancelled
+        }
+    }
+
+    func recordStopIntent(expected: UUID, at time: Date) throws -> Checkpoint {
+        try locked { prior, save in
+            guard let prior, prior.id == expected, prior.stopIntent == nil,
+                prior.confirmedLaunch == prior.transaction.originalLaunch,
+                time >= prior.transaction.lastObservation, let sequence = prior.sequence,
+                sequence.activation != nil
+            else { throw Failure.ineligible }
+            var tx = prior.transaction
+            switch tx.step {
+            case .stop where sequence.authorizesForwardProgress(at: time): tx.confirmStop(at: time)
+            case .stopForRollback: break
+            default: throw Failure.ineligible
+            }
+            var intent = prior.replacing(tx)
+            intent.confirmedLaunch = prior.confirmedLaunch
+            intent.stopIntent = true
+            try save(intent, 64 * 1024)
+            return intent
         }
     }
 
@@ -202,6 +249,7 @@ struct UpdateJournal {
         segment: UpdateTransaction.Segment,
         observation: UpdateTransaction.Observation,
         awaitingConfirmation: Bool = false,
+        activation: UpdateActivation.Receipt? = nil,
         confirm: () throws -> Void = {}
     ) throws -> Checkpoint {
         guard let assessment else { throw Failure.ineligible }
@@ -239,7 +287,9 @@ struct UpdateJournal {
                 installed: history.installedSequence,
                 highWater: sequence,
                 issuedAt: review.payload.issuedAt,
-                expiresAt: review.payload.expiresAt
+                expiresAt: review.payload.expiresAt,
+                activation: activation,
+                benchmark: activation == nil ? nil : benchmark
             )
             try confirm()
             return (check, reservation)
@@ -255,15 +305,11 @@ struct UpdateJournal {
     ) throws -> Checkpoint {
         try locked { prior, save in
             if let prior {
-                switch prior.transaction.step {
-                case .updated(let change), .rolledBack(let change):
-                    guard change.next == segment,
-                        observation.time >= prior.transaction.lastObservation,
-                        case .running(_, let id) = observation.runtime,
-                        id == prior.transaction.activeLaunch
-                    else { throw Failure.conflict }
-                default: throw Failure.conflict
-                }
+                guard prior.transaction.continuation == segment,
+                    observation.time >= prior.transaction.lastObservation,
+                    case .running(_, let id) = observation.runtime,
+                    id == prior.transaction.activeLaunch
+                else { throw Failure.conflict }
             }
             let (check, sequence) = try authorize(prior)
             guard
@@ -300,7 +346,7 @@ struct UpdateJournal {
             guard let prior, prior.id == expected else { throw Failure.conflict }
             var transaction = prior.transaction
             switch transaction.step {
-            case .updated, .rolledBack, .needsAttention: return prior
+            case .updated, .rolledBack, .cancelled, .needsAttention: return prior
             default: break
             }
             guard launchFailure == nil || prior.sequence != nil,

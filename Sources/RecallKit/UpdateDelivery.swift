@@ -12,6 +12,7 @@ struct UpdateDelivery {
         candidate: URL,
         review: UpdateAssessment.SignedReview,
         segment: UpdateTransaction.Segment,
+        supervised: Bool = false,
         validateStage: @escaping () throws -> Void = {},
         idle: @escaping () throws -> Bool
     ) throws {
@@ -39,10 +40,8 @@ struct UpdateDelivery {
             case .continuing:
                 guard let last, let active = last.transaction.activeLaunch
                 else { throw UpdateJournal.Failure.conflict }
-                switch last.transaction.step {
-                case .updated(let change), .rolledBack(let change):
-                    guard change.next == segment else { throw UpdateJournal.Failure.conflict }
-                default: throw UpdateJournal.Failure.conflict
+                guard last.transaction.continuation == segment else {
+                    throw UpdateJournal.Failure.conflict
                 }
                 expectedLaunch = active
             }
@@ -92,10 +91,11 @@ struct UpdateDelivery {
         }
         self.offer = offer
         receive = {
-            guard let trigger = try activation.take(expected: offer.id, at: coordinator.now())
+            guard let receipt = try activation.consume(expected: offer.id, at: coordinator.now())
             else {
                 return nil
             }
+            let trigger = receipt.trigger
             if trigger == .daily, try !idle() { throw UpdateJournal.Failure.ineligible }
             try validateStage()
             return try coordinator.prepare(
@@ -104,7 +104,8 @@ struct UpdateDelivery {
                 installed: installed,
                 candidate: candidate,
                 review: review,
-                segment: segment
+                segment: segment,
+                activation: supervised ? receipt : nil
             )
         }
     }
