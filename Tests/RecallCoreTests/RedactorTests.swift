@@ -197,3 +197,54 @@ func leavesOrdinaryTextAlone(text: String) {
     #expect(redactor.redact("abc") == "abc")
     #expect(redactor.redact("abc zzz") == "[REDACTED:test] zzz")
 }
+
+@Test(arguments: ["notes", "public"])
+func unmatchedAndRejectedWordsPreserveCarriedMasks(word: String) {
+    let rule = RedactionRule(
+        name: "Visibility",
+        label: "word",
+        regex: "public|private",
+        isSecret: { $0 == "private" }
+    )
+    let custom = Redactor(rules: [rule])
+    let carried = [Redactor.Secret(text: "旧🔑", mask: "•••")]
+    let text = "e\u{301} \(word) 旧🔑 [REDACTED:word] 旧🔑"
+    let result = custom.redactCollectingSecrets(text, carrying: carried)
+    #expect(result.text.utf8.elementsEqual("e\u{301} \(word) ••• [REDACTED:word] •••".utf8))
+    #expect(result.secrets.isEmpty)
+
+    let next = custom.redactCollectingSecrets("private \(text)", carrying: carried)
+    #expect(next.text == "[REDACTED:word] e\u{301} \(word) ••• [REDACTED:word] •••")
+    #expect(next.secrets == [Redactor.Secret(text: "private", mask: "[REDACTED:word]")])
+}
+
+@Test(arguments: [":", "="])
+func masksUnicodeAssignmentsWithEitherSeparator(separator: String) {
+    let key = redactor.redactCollectingSecrets("東京 🔑 api_key\(separator)\(FakeSecrets.randomValue)")
+    #expect(key.text == "東京 🔑 api_key\(separator)[REDACTED:api-key]")
+    #expect(
+        key.secrets == [Redactor.Secret(text: FakeSecrets.randomValue, mask: "[REDACTED:api-key]")]
+    )
+
+    let password = redactor.redactCollectingSecrets("🔒 p\u{200B}assword\(separator)café東京")
+    #expect(password.text == "🔒 p\u{200B}assword\(separator)[REDACTED:password]")
+    #expect(password.secrets == [Redactor.Secret(text: "café東京", mask: "[REDACTED:password]")])
+}
+
+@Test func masksUnicodeURLCredentialsAndKeepsTheHost() {
+    let result = redactor.redactCollectingSecrets("🔗 https://例:café@example.invalid/東京")
+    #expect(result.text == "🔗 https://[REDACTED:password]@example.invalid/東京")
+    #expect(result.secrets == [Redactor.Secret(text: "例:café", mask: "[REDACTED:password]")])
+}
+
+@Test(arguments: [
+    "東京 🔑 api_key＝\(FakeSecrets.randomValue)",
+    "🔒 p\u{200B}assword：café東京",
+    "🔗 https://例:café＠example.invalid/東京",
+    "🔗 https://example.invalid:8443/東京",
+])
+func keepsLookalikeAssignmentsAndURLsWithoutCredentials(text: String) {
+    let result = redactor.redactCollectingSecrets(text)
+    #expect(result.text.utf8.elementsEqual(text.utf8))
+    #expect(result.secrets.isEmpty)
+}
