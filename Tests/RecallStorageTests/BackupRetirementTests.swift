@@ -184,6 +184,33 @@ import Testing
         #expect(try !db.hasPendingBackupRemoval())
     }
 
+    @Test(arguments: ["", "-wal", "-shm"])
+    func incompleteBackupGroupsDoNotCountAsDeleted(keptPart: String) throws {
+        let folder = try makeTemporaryFolder("partial-copy")
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: folder) }
+        let key = InMemoryKeyStore()
+        let db = try RecallDatabase.open(in: folder, keyStore: key)
+        let retained = folder.appendingPathComponent(name + keptPart)
+        let link = folder.appendingPathComponent("keep")
+        let removed = folder.appendingPathComponent(name + (keptPart.isEmpty ? "-wal" : ""))
+        let other = folder.appendingPathComponent("recall.db-backup-20270114-080000")
+        try Data([1]).write(to: retained)
+        try manager.linkItem(at: retained, to: link)
+        try Data([2]).write(to: removed)
+        try Data([3]).write(to: other)
+
+        let report = try db.deleteRecords(from: time - 1, to: time + 1)
+        #expect(report.backups == [other.lastPathComponent])
+        #expect(!report.backupErrors.isEmpty)
+        #expect(!manager.fileExists(atPath: removed.path))
+        #expect(!manager.fileExists(atPath: other.path))
+        let reopened = try RecallDatabase.open(in: folder, keyStore: key)
+        #expect(try reopened.hasPendingBackupRemoval())
+        #expect(try Data(contentsOf: retained) == Data([1]))
+        #expect(try Data(contentsOf: link) == Data([1]))
+    }
+
     @Test func anUnsafeEntryDoesNotProtectAnotherBackup() throws {
         let folder = try makeTemporaryFolder("mixed-retirement")
         let manager = FileManager.default

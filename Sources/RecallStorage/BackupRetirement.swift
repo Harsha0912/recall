@@ -176,7 +176,17 @@ struct BackupRetirement: Codable {
         }
         guard fsync(fd) == 0 else { throw Failure.incomplete }
         let remaining = Set(files.map(\.base))
-        var result = Result(removed: groups.subtracting(remaining).sorted())
+        let removed = groups.subtracting(remaining).filter { base in
+            guard unreadable else { return true }
+            do {
+                return try Part.allCases.allSatisfy { part in
+                    try Identity.read(base + part.rawValue, at: fd) == nil
+                }
+            } catch {
+                return false
+            }
+        }
+        var result = Result(removed: removed.sorted())
         if unreadable { result.errors.append(Failure.unreadable.description) }
         if !remaining.isEmpty { result.errors.append(Failure.incomplete.description) }
         return result
