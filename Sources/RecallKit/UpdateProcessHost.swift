@@ -117,6 +117,7 @@ struct UpdateProcessHost {
         let status: AppStatus?
         let runtime: UpdateTransaction.Runtime
         let started: Date?
+        var fresh = false
     }
 
     private final class Builds {
@@ -127,6 +128,7 @@ struct UpdateProcessHost {
     let workspace: URL
     let identity: UpdateIdentity
     let platform: Platform
+    var freshness: TimeInterval = 4 * AppStatus.heartbeat
     private let builds = Builds()
 
     init(workspace: URL, identity: UpdateIdentity, platform: Platform) {
@@ -181,7 +183,7 @@ struct UpdateProcessHost {
             guard path == executable, let launch = status.launchID,
                 start.timeIntervalSince1970.rounded(.down)
                     <= status.writtenAt.timeIntervalSince1970,
-                !status.isStale(now: now, isRunning: { _ in true }),
+                status.writtenAt <= now.addingTimeInterval(2),
                 let stamp = status.buildStamp, !stamp.verificationOnly
             else { return unknown() }
             let build = try installedBuild()
@@ -190,7 +192,8 @@ struct UpdateProcessHost {
                 control: control,
                 status: status,
                 runtime: .running(build: build, launchID: launch),
-                started: start
+                started: start,
+                fresh: now.timeIntervalSince(status.writtenAt) <= freshness
             )
         }
     }

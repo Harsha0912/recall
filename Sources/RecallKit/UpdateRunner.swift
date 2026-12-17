@@ -100,12 +100,13 @@ package struct UpdateRunner {
     private final class Worker {
         var key: (UpdateEnrollment, Data)?
         var automation: UpdateAutomation?
+        var unsettled = false
     }
 
     let workspace: URL
     let placed: Bool
     let assessment: UpdateAssessment
-    let host: UpdateProcessHost
+    var host: UpdateProcessHost
     let probes: Probes?
     var limits = UpdateRecorder.Limits()
     var stepLimit = 12
@@ -193,7 +194,7 @@ package struct UpdateRunner {
 
     private func appReady(_ seen: UpdateProcessHost.Observation) -> Bool {
         guard case .running = seen.runtime, let status = seen.status else { return false }
-        return status.updateReady == true && status.state == .recording
+        return seen.fresh && status.updateReady == true && status.state == .recording
     }
 
     private func stoppable(_ seen: UpdateProcessHost.Observation) -> Bool {
@@ -206,6 +207,7 @@ package struct UpdateRunner {
         let host = self.host
         let workspace = self.workspace
         let limits = self.limits
+        let worker = self.worker
         let release = (try? stage())?.review.payload
         func schema(_ status: AppStatus?) -> Int? {
             if let reported = status?.databaseSchema { return reported }
@@ -225,12 +227,17 @@ package struct UpdateRunner {
                 safety = .call
             } else if !paused && !control.recordsScreen {
                 safety = .unsafeCapture
+            } else if running && !seen.fresh, let state = seen.status?.state,
+                state != .error && state != .needsPermission
+            {
+                safety = .uncertain
             } else if running && !paused, let status = seen.status, status.state == .starting,
                 let started = seen.started,
                 status.message != nil
                     || host.platform.now().timeIntervalSince(started) < limits.health
             {
                 safety = .uncertain
+                worker.unsettled = true
             } else {
                 safety = .safe
             }
@@ -324,18 +331,25 @@ package struct UpdateRunner {
 
     package func run(window: TimeInterval = 0) -> Report {
         let deadline = now.addingTimeInterval(min(max(window, 0), 300))
-        let settled = now.addingTimeInterval(3 * (limits.launch + limits.health))
+        let budget = 3 * (limits.launch + limits.health)
+        var held: TimeInterval = 0
         do {
             return try UpdateWorkerLock.hold(in: workspace, name: "update-runner.lock") {
                 while true {
+                    let began = now
                     let report: Report
+                    worker.unsettled = false
                     switch prepare() {
                     case .locked(let blockers): return locked(blockers)
                     case .ready(let session): report = pass(session)
                     }
-                    let starting = report.phase == .waiting && report.wait == .uncertain
+                    let starting =
+                        report.phase == .waiting
+                        && (report.wait == .uncertain
+                            || (report.wait == .ineligible && worker.unsettled))
                     let waiting = report.phase == .offered || report.phase == .switching
-                    guard starting ? now < settled : waiting && now < deadline else {
+                    if starting { held += max(0, now.timeIntervalSince(began)) + interval }
+                    guard starting ? held <= budget : waiting && now < deadline else {
                         return report
                     }
                     host.platform.pause(interval)

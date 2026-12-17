@@ -47,7 +47,7 @@ An enrolled app adds these fields to `app-status.json`:
 The host reports a recorder as running only when every one of these agrees:
 
 - the status file is owned by the user, has one link, is not writable by
-  others and is fresh;
+  others and is not dated in the future;
 - the process with that pid belongs to the user, is not a zombie, and its
   executable is `<data>/Current.app/Contents/MacOS/RecallApp`;
 - the process started no later than the status was written;
@@ -55,7 +55,14 @@ The host reports a recorder as running only when every one of these agrees:
 
 Anything else is `unknown`, and the supervisor does not stop or launch. A
 status file that fails the file checks also reads as `unknown`, which holds
-and can be retried. A file replaced by an atomic write after it was opened
+and can be retried.
+
+Freshness, a status written within four heartbeats, does not decide which
+recorder is running. The process facts above already do. It decides how far
+the status can be believed. A stale status holds as uncertain, except `error`
+and `needs-permission`, which capture nothing. The app writes those once and
+does not heartbeat them: a failed database open has no sources, so no capture
+ticks. An offer, an approval and the forward stop all need a fresh status. A file replaced by an atomic write after it was opened
 (link count 0) is accepted. A pid that no longer exists is `stopped`.
 
 The schema the supervisor compares is the one the recorder reported. The
@@ -118,8 +125,10 @@ is not retried.
   Such a launch counts as safe to stop because it is not capturing.
 - The app publishes `starting` before its database opens. A launch in
   `starting` is uncertain, so nothing is stopped or launched, and the same
-  `run` keeps passing while it settles, within a total of three times the
-  launch and health limits. Other holds, such as a call, pause, busy recorder
+  `run` keeps passing while it settles. A pass that saw a launch still
+  starting and then held also counts, because the status may have moved on
+  before the hold was labelled. Only time spent holding counts against the
+  budget of three times the launch and health limits. Other holds, such as a call, pause, busy recorder
   or revoked enrollment, end the run at once. A launch still `starting` with no
   message after the health limit is confirmed unhealthy and rolls back. A
   `starting` status with a message, which the app shows during a database
@@ -164,6 +173,11 @@ launch ID, a tampered candidate and an ordinary quit. The stand-in publishes
 app, and the suite covers `starting` then healthy, `starting` then `error`,
 `starting` until the health limit, a database upgrade in `starting`, a pause,
 call or revocation during startup, and restarted runners during startup.
+Before its database opens the stand-in shows `starting` with `Setup pending`,
+as the app does. Its database-failure mode then writes one `error` and nothing
+more, and the suite scales the freshness limit below the health limit, as in
+production, to show that the rollback still finishes. A source whose status
+stops updating is never offered or stopped.
 
 `swift test --filter updateHealthProbes` runs the CLI's Search and MCP probes
 against a temporary database with an in-memory key. Nothing records, signs,

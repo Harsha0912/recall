@@ -41,28 +41,33 @@ private let recorderSource = #"""
     }
 
     static void publish(const char *launch, const char *revision, const char *mode,
-        time_t capture, int starting) {
+        time_t capture, int starting, int setup) {
         char now[32], captured[32], path[PATH_MAX], scratch[PATH_MAX], body[2048], saved[64];
         stamp(now, time(NULL));
         stamp(captured, capture);
-        int failing = !strcmp(mode, "broken") || !strcmp(mode, "denied");
+        int failing = !strcmp(mode, "broken") || !strcmp(mode, "denied") || !strcmp(mode, "dbfail");
         if (failing || starting) capture = 0;
         int keeps = capture && strcmp(mode, "silent");
         snprintf(saved, sizeof saved, ",\"lastSavedAt\":\"%s\"", captured);
-        const char *schema = starting || !strcmp(mode, "noschema") || !strcmp(mode, "broken") ? ""
+        const char *schema = setup || !strcmp(mode, "noschema") || !strcmp(mode, "broken")
+            || !strcmp(mode, "dbfail") ? ""
             : !strcmp(mode, "schema8") ? ",\"databaseSchema\":8" : ",\"databaseSchema\":7";
         snprintf(body, sizeof body,
             "{\"pid\":%d,\"version\":\"2\",\"accessibilityTrusted\":true,"
             "\"state\":\"%s\",\"writtenAt\":\"%s\",\"revision\":\"%s\","
             "\"launchID\":\"%s\",\"updateReady\":%s%s%s%s%s%s%s}",
-            getpid(), starting ? "starting" : !strcmp(mode, "broken") ? "error"
+            getpid(), starting ? "starting"
+                : !strcmp(mode, "broken") || !strcmp(mode, "dbfail") ? "error"
                 : !strcmp(mode, "denied") ? "needs-permission" : "recording",
             now, revision, launch,
             !starting && strcmp(mode, "busy") ? "true" : "false", schema,
             capture ? ",\"lastCaptureAt\":\"" : "", capture ? captured : "", capture ? "\"" : "",
             keeps ? saved : "",
             starting && !strcmp(mode, "upgrading")
-                ? ",\"message\":\"Upgrading the database: 1 of 2 moments (50%)\"" : "");
+                ? ",\"message\":\"Upgrading the database: 1 of 2 moments (50%)\""
+            : setup ? ",\"message\":\"Setup pending\""
+            : !starting && !strcmp(mode, "dbfail") ? ",\"message\":\"synthetic open failure\""
+            : "");
         snprintf(path, sizeof path, "%s/app-status.json", data);
         snprintf(scratch, sizeof scratch, "%s/.app-status-%d", data, getpid());
         int fd = open(scratch, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -99,14 +104,22 @@ private let recorderSource = #"""
         snprintf(path, sizeof path, "%s/update-runner.json", data);
         slurp(control, initial, sizeof initial);
         double begin = seconds(), seen = 0;
-        int refused = 0;
+        int refused = 0, published = 0;
         time_t capture = 0;
         for (;;) {
             double up = !strcmp(mode, "slowstart") ? 2.5
                 : !strcmp(mode, "stuck") || !strcmp(mode, "upgrading") ? 1e9 : 0.8;
-            int starting = seconds() - begin < up;
-            if (!capture && seconds() - begin >= up + 0.7) capture = time(NULL);
-            publish(launch, revision, mode, capture, starting);
+            double elapsed = seconds() - begin;
+            int starting = elapsed < up;
+            int setup = starting && strcmp(mode, "upgrading") && elapsed < (up < 0.4 ? up : 0.4);
+            if (!capture && elapsed >= up + 0.7) capture = time(NULL);
+            int silent = (!strcmp(mode, "dbfail") && !starting && published)
+                || (!strcmp(mode, "hang") && capture && published > 1);
+            if (!silent) {
+                publish(launch, revision, mode, capture, starting, setup);
+                if ((!strcmp(mode, "dbfail") && !starting) || (!strcmp(mode, "hang") && capture))
+                    published++;
+            }
             slurp(control, current, sizeof current);
             if (strcmp(current, initial) && strstr(current, "\"quit\"")) return 0;
             if (!refused && strstr(current, "\"updateStop\"") && strstr(current, launch)) {
@@ -615,6 +628,47 @@ struct UpdateRunnerTests {
             #expect(recovery.restored)
             #expect(recovery.captureGapSeconds == restarted.timeIntervalSince(lastSaved))
             #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func candidateWhoseDatabaseFailsOnceRollsBackWithoutAnotherStatus() throws {
+        try rig(new: "dbfail") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let lastSaved = try #require(rig.status?.lastSavedAt)
+            var runner = rig.runner()
+            runner.host.freshness = 3
+            try rig.offerAndApprove(runner)
+            let report = runner.run()
+            #expect(report.phase == .rolledBack, "\(report)")
+            #expect(try rig.current == rig.old)
+            #expect(rig.processes.launches.count == 3 && rig.processes.alive.count == 1)
+            let recovery = try #require(report.recovery)
+            let restarted = try #require(rig.status?.lastSavedAt)
+            #expect(recovery.restored)
+            #expect(recovery.captureGapSeconds == restarted.timeIntervalSince(lastSaved))
+            #expect(
+                (try? RecordingControl(dataDirectory: rig.workspace).read().updateStop?.launchID)
+                    == rig.processes.launches[1]
+            )
+            #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func sourceWhoseStatusWentStaleIsNeverOfferedOrStopped() throws {
+        try rig(old: "hang") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            var runner = rig.runner(limits: .init(stop: 5, launch: 1, health: 2, poll: 0.1))
+            runner.host.freshness = 1
+            Thread.sleep(forTimeInterval: 1.5)
+            let held = runner.run()
+            #expect(held.phase == .waiting && held.wait == .ineligible, "\(held)")
+            #expect(held.running == String(rig.old.revision.prefix(12)))
+            #expect(runner.currentOffer() == nil && !rig.quitRequested)
+            #expect(rig.processes.alive.count == 1 && rig.processes.launches.count == 1)
         }
     }
 
