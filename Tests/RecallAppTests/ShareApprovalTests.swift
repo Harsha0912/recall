@@ -81,41 +81,57 @@ private final class Clock {
 
 private let moment = Date(timeIntervalSince1970: 1_800_000_000)
 private let later = moment.addingTimeInterval(2)
-private let registration = UUID(uuidString: "5EED0000-0000-4000-8000-000000000001")!
+private let registration = UUID(uuid: (0x5E, 0xED, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1))
+private let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 private let assistant = ShareRecipient(app: .claudeDesktop, registration: registration)
 
 private func image(width: Int = 64, height: Int = 40, marked: Bool = false, noise: Bool = false)
     -> CGImage
 {
-    let context = CGContext(
-        data: nil,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
+    guard
+        let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: sRGB,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    else { preconditionFailure("Could not draw a synthetic image") }
     context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     if marked {
         context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
         context.fill(CGRect(x: 8, y: 8, width: 8, height: 8))
     }
-    if noise {
-        let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
+    if noise, let data = context.data {
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
         var state: UInt64 = 0x9E37_79B9_7F4A_7C15
         for offset in 0..<(context.bytesPerRow * height) where offset % 4 != 3 {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             pixels[offset] = UInt8(truncatingIfNeeded: state >> 56)
         }
     }
-    return context.makeImage()!
+    guard let image = context.makeImage() else {
+        preconditionFailure("Could not finish a synthetic image")
+    }
+    return image
 }
 
 private func encoded(_ image: CGImage, type: UTType, progressive: Bool = false) -> Data {
     let data = NSMutableData()
-    let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
+    guard
+        let destination = CGImageDestinationCreateWithData(
+            data,
+            type.identifier as CFString,
+            1,
+            nil
+        )
+    else {
+        Issue.record("Could not encode a synthetic image")
+        return Data()
+    }
     CGImageDestinationAddImage(
         destination,
         image,
@@ -195,7 +211,10 @@ private final class Harness {
     init(_ model: ShareApprovalModel, appearance: NSAppearance.Name = .aqua) {
         _ = NSApplication.shared
         self.model = model
-        self.appearance = NSAppearance(named: appearance)!
+        guard let resolved = NSAppearance(named: appearance) else {
+            preconditionFailure("Unknown appearance")
+        }
+        self.appearance = resolved
         host = NSHostingView(rootView: ShareApprovalView(model: model))
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
@@ -221,18 +240,23 @@ private final class Harness {
 
     func key(_ characters: String, code: UInt16) {
         refresh()
-        let event = NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: characters,
-            charactersIgnoringModifiers: characters,
-            isARepeat: false,
-            keyCode: code
-        )!
+        guard
+            let event = NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: characters,
+                charactersIgnoringModifiers: characters,
+                isARepeat: false,
+                keyCode: code
+            )
+        else {
+            Issue.record("Could not make a key event")
+            return
+        }
         _ = window.performKeyEquivalent(with: event)
         host.layoutSubtreeIfNeeded()
     }
@@ -268,7 +292,7 @@ private final class Harness {
                     height: height,
                     bitsPerComponent: 8,
                     bytesPerRow: width * 4,
-                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    space: sRGB,
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                 )
             else { return false }
@@ -772,7 +796,7 @@ struct ShareApprovalTests {
                 height: height,
                 bitsPerComponent: 8,
                 bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                space: sRGB,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             )
         )
