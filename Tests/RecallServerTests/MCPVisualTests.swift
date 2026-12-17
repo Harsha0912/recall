@@ -309,7 +309,7 @@ struct MCPVisualTests {
         for loose in [
             "2h", "14:05", "today", String(day), "5 minutes ago", "\(day)T10:00:00+05:30",
             "\(day)T10:00:00", "\(day)t10:00:00z", "\(day)T10:00:00Z tomorrow",
-            "\(day)T10:00:00.1234Z", "\(day) 10:00:00Z",
+            "\(day)T10:00:00.1234Z", "\(day)T10:00:00.\u{665}Z", "\(day)T10:00:0\u{665}Z", "\(day) 10:00:00Z",
         ] {
             let reply = try await screenImage(server, ["at": loose])
             #expect(reply.isError, "\(loose)")
@@ -551,6 +551,21 @@ struct MCPVisualTests {
 
         try await fixture.approve(fixture.frames[1])
         #expect(try await decoded {}.images.count == 1)
+
+        let refused = try await fixture.approve(fixture.frames[1])
+        ledger.refuseRedeem(true)
+        #expect(try await decoded {}.isUnavailable)
+        #expect(fixture.ledger.waiting == [refused])
+        ledger.refuseRedeem(false)
+        #expect(try await decoded {}.images.count == 1)
+
+        let previewed = try #require(fixture.frames[1].id)
+        let hide = #"{"claudeHiddenBundleIDs":["example.sketch"]}"#
+        let preview = await fixture.queries {
+            _ = try? VisualFixture.configure(hide, in: folder)
+        }.visualPreview(frameID: previewed)
+        #expect(preview == .failure(.hidden))
+        try fixture.configure("{}")
 
         let expiring = try await fixture.approve(fixture.frames[1])
         let opens = fixture.opens

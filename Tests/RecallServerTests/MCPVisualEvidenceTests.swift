@@ -417,6 +417,68 @@ struct MCPVisualEvidenceTests {
         }
     }
 
+    @Test func everySharedStillIsAMinimalJPEGWithNoMetadata() async throws {
+        let fixture = try await VisualFixture.make(width: 960, height: 600)
+        defer { fixture.remove() }
+        let server = fixture.server()
+        var approved: [String] = []
+        for frame in fixture.frames.prefix(3) {
+            approved.append(try await fixture.approve(frame).sha256)
+        }
+        let preview = try await fixture.queries()
+            .visualPreview(frameID: try #require(fixture.frames[0].id)).get()
+
+        let reply = try await screenImage(
+            server,
+            ["since": fixture.at(0), "until": fixture.at(5)]
+        )
+
+        #expect(reply.images.count == 3)
+        #expect(reply.images.map(visualDigest) == approved)
+        #expect(reply.images.first == preview.image)
+        for (image, still) in zip(reply.images, reply.stills) {
+            let strict = try #require(StrictJPEG(image))
+            #expect(strict.markers.first == 0xE0)
+            #expect(strict.markers.filter { [0xC0, 0xC1, 0xC2].contains($0) }.count == 1)
+            #expect(strict.markers.allSatisfy { [0xE0, 0xC0, 0xC4, 0xDB, 0xDD, 0xDA].contains($0) })
+            #expect(strict.width == still["width"] as? Int)
+            #expect(strict.height == still["height"] as? Int)
+            #expect(max(strict.width, strict.height) == 768)
+            #expect(image.count <= 196_608)
+            #expect(VisualJPEG.minimal(image) == image)
+            for text in ["Exif", "Photoshop", "ICC_PROFILE", "http://ns.adobe.com"] {
+                #expect(image.range(of: Data(text.utf8)) == nil)
+            }
+        }
+
+        let accepted = try #require(reply.images.first)
+        let header = accepted.prefix(20)
+        let rest = accepted.dropFirst(20)
+        func segment(_ marker: UInt8, _ body: String) -> Data {
+            Data([0xFF, marker, 0, UInt8(body.utf8.count + 2)]) + Data(body.utf8)
+        }
+        let exif = header + segment(0xE1, "Exif\u{0}\u{0}MM") + rest
+        let comment = header + segment(0xFE, "made by a test") + rest
+        let vendor = header + segment(0xED, "Photoshop 3.0") + rest
+        for tagged in [exif, comment, vendor] {
+            #expect(StrictJPEG(tagged) == nil)
+            #expect(VisualJPEG.minimal(tagged) == accepted)
+        }
+        let broken = [
+            accepted + Data([0]), accepted.dropLast(2), accepted.dropLast(1),
+            Data(accepted.dropFirst(2)),
+            header + segment(0xC0, "\u{8}\u{0}\u{1}\u{0}\u{1}\u{1}\u{1}\u{11}\u{0}") + rest,
+            header + segment(0xC8, "other") + rest,
+        ]
+        let bare = Data([0xFF, 0xD8]) + rest
+        #expect(StrictJPEG(bare) != nil)
+        #expect(VisualJPEG.minimal(Data([0xFF, 0xD8]) + segment(0xE1, "Exif") + rest) == bare)
+        for data in broken {
+            #expect(StrictJPEG(Data(data)) == nil)
+            #expect(VisualJPEG.minimal(Data(data)) == nil)
+        }
+    }
+
     @Test func threeStillsAtTheByteLimitFitOneMebibyte() {
         let images = RecallQueries.visualStillLimit * ((VisualJPEG.byteLimit + 2) / 3 * 4)
         #expect(images + 4_096 <= 1 << 20)

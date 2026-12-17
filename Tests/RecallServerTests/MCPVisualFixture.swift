@@ -13,6 +13,7 @@ final class ApprovalLedger: VisualApprovals, @unchecked Sendable {
     private let lock = NSLock()
     private var approvals: [VisualApproval] = []
     private var reads = 0
+    private var refusing = false
 
     var waiting: [VisualApproval] { lock.withLock { approvals } }
     var readCount: Int { lock.withLock { reads } }
@@ -34,9 +35,13 @@ final class ApprovalLedger: VisualApprovals, @unchecked Sendable {
         }
     }
 
+    func refuseRedeem(_ refuse: Bool) {
+        lock.withLock { refusing = refuse }
+    }
+
     func redeem(_ spent: [VisualApproval], at time: Date) throws -> Bool {
         lock.withLock {
-            guard spent.allSatisfy(approvals.contains) else { return false }
+            guard !refusing, spent.allSatisfy(approvals.contains) else { return false }
             approvals.removeAll(where: spent.contains)
             return true
         }
@@ -332,3 +337,69 @@ func visualPixelSize(_ jpeg: Data) -> (width: Int, height: Int)? {
     else { return nil }
     return (image.width, image.height)
 }
+
+struct StrictJPEG: Equatable {
+    let markers: [UInt8]
+    let width: Int
+    let height: Int
+
+    init?(_ jpeg: Data) {
+        let bytes = [UInt8](jpeg)
+        guard bytes.count > 4, bytes[0] == 0xFF, bytes[1] == 0xD8,
+            bytes.suffix(2) == [0xFF, 0xD9]
+        else { return nil }
+        var markers: [UInt8] = []
+        var frame: (width: Int, height: Int)?
+        var index = 2
+        var inScan = false
+        while index + 4 <= bytes.count {
+            guard bytes[index] == 0xFF else { return nil }
+            let marker = bytes[index + 1]
+            let length = Int(bytes[index + 2]) << 8 | Int(bytes[index + 3])
+            let end = index + 2 + length
+            guard length >= 2, end <= bytes.count - 2 else { return nil }
+            switch marker {
+            case 0xE0:
+                guard markers.isEmpty, bytes[(index + 4)..<end].starts(with: Array("JFIF".utf8))
+                else { return nil }
+            case 0xC0, 0xC1, 0xC2:
+                guard frame == nil, !inScan, length >= 7 else { return nil }
+                frame = (
+                    Int(bytes[index + 7]) << 8 | Int(bytes[index + 8]),
+                    Int(bytes[index + 5]) << 8 | Int(bytes[index + 6])
+                )
+            case 0xDB, 0xC4, 0xDD:
+                break
+            case 0xDA:
+                guard frame != nil else { return nil }
+                inScan = true
+            default:
+                return nil
+            }
+            markers.append(marker)
+            index = end
+            guard marker == 0xDA else { continue }
+            while index < bytes.count - 2 {
+                if bytes[index] != 0xFF {
+                    index += 1
+                } else if bytes[index + 1] == 0x00 || (0xD0...0xD7).contains(bytes[index + 1]) {
+                    index += 2
+                } else {
+                    break
+                }
+            }
+        }
+        guard index == bytes.count - 2, inScan, let frame,
+            let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+            CGImageSourceGetType(source) as String? == "public.jpeg",
+            CGImageSourceGetCount(source) == 1,
+            CGImageSourceGetStatus(source) == .statusComplete,
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+            image.width == frame.width, image.height == frame.height
+        else { return nil }
+        self.markers = markers
+        width = frame.width
+        height = frame.height
+    }
+}
+

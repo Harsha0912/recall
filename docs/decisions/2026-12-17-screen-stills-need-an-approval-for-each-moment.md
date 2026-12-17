@@ -12,11 +12,11 @@ Access to screen text is not access to pixels. A still is shared only when an ap
 
 - The approval names the frame row, its capture time, its display, the SHA-256 of the image bytes, the data folder, the user and the recipient. It lasts at most 10 minutes.
 - One request uses up every approval it picks, whether or not the still is then shared. A second request cannot probe the same approval at another time to learn when the screen changed.
-- The recipient is an AI app registration: the app and the registration ID in its `mcp-<app>.json` owner file. The server reads that file on every call and again after decoding. A new registration, a disconnect or the same ID under two apps ends every approval for it. The client name a caller sends is never used.
+- The recipient is an AI app registration: the app and the registration ID in its `mcp-<app>.json` owner file. The server reads that file on every call and again after decoding. A disconnect, or the same ID under two apps, suspends every approval for it, and a new registration always gets a new ID, so old approvals never match it. The client name a caller sends is never used.
 - An approval holds no pixels. The server decodes the frame again, encodes it the same way and shares it only when the digest matches. So the bytes sent are the bytes that were approved, and deleting a recording ends its approvals with no extra work.
 - A request is `at`, one exact UTC time, or `since` and `until`, an exact interval of at most 60 seconds. Relative times such as `2h` and times with another offset are refused. A reply carries at most 3 stills. In an interval, a still that fails a check is left out and the others are still shared.
 - For `at`, the still is the newest frame on its display at or before that time, at most 5 seconds old, with the same app still seen at that time and the same video file still recording. A later frame is never used, and neither is the nearest frame within 10 minutes that `/v1/frame` accepts. Times are compared to the millisecond, so asking for a still at the time its reply reported finds it.
-- Every refusal of a well-formed request gives the same reply, "Unavailable" with no pixels, so a refusal does not reveal whether a hidden app or a deleted frame was there.
+- Every refusal of a well-formed request gives the same reply, "Unavailable" with no pixels, so a refusal does not reveal whether a hidden app or a deleted frame was there. The one exception is older than this change: when the settings file cannot be read, every tool call gets a JSON-RPC error before the tool runs.
 - The tool says it is not read-only, because a call spends approvals.
 
 ## What is checked
@@ -34,7 +34,7 @@ Decoding reads the encrypted file into memory (`VisualMovie`), so no plain copy 
 
 ## What it costs
 
-- A still is a JPEG with a longest edge of 768 pixels and at most 196,608 bytes, so three fit in one reply under 1 MiB. Small text on a large screen may not be readable.
+- A still is a JPEG with a longest edge of 768 pixels and at most 196,608 bytes, so three fit in one reply under 1 MiB. It carries no Exif or other metadata: the encoder keeps only the JFIF header, the tables, one frame header and the scans, and those are the bytes that are previewed, hashed and sent. Small text on a large screen may not be readable.
 - Pixels are not masked. The redaction rules cover text only, so the preview before approval is the only protection for a secret that is visible in the image.
 - A frame is judged by the app in front. A hidden app in a window behind it, or beside it in split view, can still appear. So can a hidden app on a second display that recorded nothing within the hour, or whose video file was still open. The preview has to carry that weight until frames record which windows were on screen.
 - A moment's span is read as one unbroken sighting. A hidden app with no title and no text that was in front for a moment between two sightings of the same app leaves no trace and would pass.
@@ -43,6 +43,6 @@ Decoding reads the encrypted file into memory (`VisualMovie`), so no plain copy 
 - A request that picks an approval and then fails spends it, and the person has to approve again.
 - Sharing depends on the decode and the JPEG encoder giving the same bytes twice. If they ever differ, the reply is "Unavailable".
 - The whole encrypted video file is read into memory to decode a frame, up to 256 MB, once per request.
-- The store that carries approvals from the app to `recall mcp`, and the window where a person previews and approves, are not built. That store must keep `redeem` atomic across processes and must not be a file another process can write.
+- The store that carries approvals from the app to `recall mcp`, and the window where a person previews and approves, are not built. That store must not be a file another process can write. Its `redeem` must work across processes as one step that consumes the whole batch or nothing, and must itself refuse anything revoked, expired or approved for another recipient.
 
 Tests: `Tests/RecallServerTests/MCPVisualTests.swift` and `MCPVisualEvidenceTests.swift`, on synthetic recordings. The protocol tests go through `MCPServer.handle`. A few check the preview's reason or the encoder directly.

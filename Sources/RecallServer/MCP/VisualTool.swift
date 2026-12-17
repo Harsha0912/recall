@@ -17,7 +17,7 @@ enum VisualTool {
         "description": .string(
             "Stills of the screen the user approved for this app: one at an exact time, or up to "
                 + "\(RecallQueries.visualStillLimit) in an exact interval. One request uses up "
-                + "each approval it matches, shared or not. Not continuous playback. Unapproved "
+                + "each approval it picks, shared or not. Not continuous playback. Unapproved "
                 + "or unclear moments are unavailable."
         ),
         "inputSchema": .object([
@@ -134,7 +134,7 @@ enum VisualTool {
     }
 
     static func exactTime(_ text: String) -> Date? {
-        let shape = /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?Z/
+        let shape = /([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,3}))?Z/
         guard let match = text.wholeMatch(of: shape),
             let second = ISO8601DateFormatter().date(from: String(match.1) + "Z")
         else { return nil }
