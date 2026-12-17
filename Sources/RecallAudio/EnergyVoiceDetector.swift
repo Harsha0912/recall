@@ -9,8 +9,7 @@ public struct EnergyVoiceDetector: VoiceActivityDetector {
 
     public init() {}
 
-    public mutating func isSpeech(_ frame: [Float]) -> Bool {
-        let level = frame.decibels
+    public mutating func isSpeech(_ frame: ArraySlice<Float>, decibels level: Float) -> Bool {
         let floor = noiseFloor ?? level
         noiseFloor = min(level, floor + floorRise)
         return level > quietest && level > floor + margin
