@@ -1,10 +1,16 @@
 import Foundation
 
 public protocol VoiceActivityDetector: Sendable {
-    mutating func isSpeech(_ frame: [Float]) -> Bool
+    mutating func isSpeech(_ frame: ArraySlice<Float>, decibels: Float) -> Bool
 }
 
-extension Array where Element == Float {
+extension VoiceActivityDetector {
+    public mutating func isSpeech(_ frame: [Float]) -> Bool {
+        isSpeech(frame[...], decibels: frame.decibels)
+    }
+}
+
+extension RandomAccessCollection where Element == Float {
     var decibels: Float {
         guard !isEmpty else { return -120 }
         var sumOfSquares: Float = 0

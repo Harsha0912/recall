@@ -62,9 +62,8 @@ public struct AudioChunker: Sendable {
         let frameSize = sampleCount(for: rules.frameLength)
         var used = 0
         while leftover.count - used >= frameSize {
-            let frame = Array(leftover[used..<used + frameSize])
             let frameDate = leftoverStart.addingTimeInterval(Double(used) / sampleRate)
-            if let chunk = take(frame, at: frameDate) {
+            if let chunk = take(leftover[used..<used + frameSize], at: frameDate) {
                 finished.append(chunk)
             }
             used += frameSize
@@ -100,16 +99,16 @@ public struct AudioChunker: Sendable {
         preRoll = []
     }
 
-    private mutating func take(_ frame: [Float], at date: Date) -> AudioChunk? {
-        let speech = detector.isSpeech(frame)
+    private mutating func take(_ frame: ArraySlice<Float>, at date: Date) -> AudioChunk? {
+        let level = frame.decibels
+        let speech = detector.isSpeech(frame, decibels: level)
         guard var chunk = open ?? opened(at: date, speech: speech) else {
-            gates?.frame(level: frame.decibels, speech: speech)
+            gates?.frame(level: level, speech: speech)
             holdForPreRoll(frame, at: date)
             return nil
         }
         open = nil
         chunk.samples.append(contentsOf: frame)
-        let level = frame.decibels
         gates?.frame(level: level, speech: speech)
         chunk.loudestFrame = max(chunk.loudestFrame, level)
         chunk.quietFramesAtEnd = speech ? 0 : chunk.quietFramesAtEnd + 1
@@ -142,7 +141,7 @@ public struct AudioChunker: Sendable {
         )
     }
 
-    private mutating func holdForPreRoll(_ frame: [Float], at date: Date) {
+    private mutating func holdForPreRoll(_ frame: ArraySlice<Float>, at date: Date) {
         if preRoll.isEmpty {
             preRollStart = date
         }
