@@ -279,6 +279,7 @@ struct SearchPanelView: View {
                         model.selection = index
                         model.open()
                     },
+                    focus: { model.selection = $0 },
                     reachedRow: actions.reachedRow
                 )
             }

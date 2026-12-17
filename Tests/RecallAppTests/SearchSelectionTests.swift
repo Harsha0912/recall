@@ -190,6 +190,11 @@ final class SelectionProbe {
     model.pointerMoved(row: 3, exceeded: true)
     #expect(model.pointerUp(row: 3) == .none)
     #expect(markedRows(model).isEmpty)
+    model.pointerDown(row: 3, modifiers: [])
+    model.pointerMoved(row: 1, exceeded: true)
+    _ = model.pointerUp(row: 1)
+    #expect(markedRows(model) == [2, 3])
+    #expect(model.lead == 2)
 }
 
 @MainActor @Test func aClickOpensOneRowAndStaleReleasesDoNothing() {
@@ -221,6 +226,13 @@ final class SelectionProbe {
     #expect(!SearchSelectionBar.isShown(model, notice: nil))
     _ = model.pointerUp(row: 2)
     #expect(SearchSelectionBar.isShown(model, notice: nil))
+    model.pointerDown(row: 3, modifiers: .command)
+    #expect(SearchSelectionBar.isShown(model, notice: nil))
+    _ = model.pointerUp(row: 3)
+    model.pointerDown(row: 5, modifiers: [])
+    #expect(SearchSelectionBar.isShown(model, notice: nil))
+    #expect(model.pointerUp(row: 5) == .open(5))
+    #expect(markedRows(model) == [2, 3])
 }
 
 @MainActor @Test func escapeUnwindsADragThenTheSelection() {
@@ -351,6 +363,14 @@ final class SelectionProbe {
     #expect(model.selection == 39)
     #expect(marks.lead == 39)
     #expect(markedRows(marks) == [3, 4] + Array(7...39))
+
+    marks.pointerDown(row: 10, modifiers: [])
+    marks.pointerMoved(row: 12, exceeded: true)
+    #expect(panel.handle(125))
+    #expect(panel.handle(126, .shift))
+    #expect(model.selection == 39)
+    #expect(markedRows(marks) == [10, 11, 12])
+    _ = marks.pointerUp(row: nil)
 }
 
 @MainActor @Test func handoffIsInListOrderAndGoesStaleWithTheSelection() throws {
@@ -394,7 +414,15 @@ final class SelectionProbe {
         return actions
     }
     let model = try #require(panel.prepare(search: nil, state: MenuState()))
-    let actions = panel.actions(model)
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: true
+    )
+    window.isReleasedWhenClosed = false
+    let allow: @MainActor (CaptureContext) -> Bool = { _ in true }
+    let actions = panel.content(model, in: window, canAccess: allow).actions
     actions.reachedRow(7)
     #expect(probe.reached == [7])
     #expect(actions.viewTimeline == nil && actions.delete == nil && actions.copyContext == nil)

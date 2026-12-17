@@ -62,22 +62,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.keys = { [weak self] key, flags in self?.handle(key, flags) ?? false }
         window.contentView = NSHostingView(
-            rootView: SearchPanelView(
-                model: model,
-                marks: model.marks,
-                canAccess: { [weak self, weak window] context in
-                    guard let window, window === self?.window, window.isVisible else {
-                        return false
-                    }
-                    return canAccess(context)
-                },
-                dismiss: { [weak self] in self?.dismiss(restore: true) },
-                openMenu: { [weak self, weak window] in
-                    guard let self, let window, window === self.window else { return }
-                    self.openMenu?(window)
-                },
-                actions: actions(model)
-            )
+            rootView: content(model, in: window, canAccess: canAccess)
         )
         if let frame =
             (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
@@ -97,6 +82,29 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    func content(
+        _ model: SearchPanelModel,
+        in window: NSWindow,
+        canAccess: @escaping @MainActor (CaptureContext) -> Bool
+    ) -> SearchPanelView {
+        SearchPanelView(
+            model: model,
+            marks: model.marks,
+            canAccess: { [weak self, weak window] context in
+                guard let window, window === self?.window, window.isVisible else {
+                    return false
+                }
+                return canAccess(context)
+            },
+            dismiss: { [weak self] in self?.dismiss(restore: true) },
+            openMenu: { [weak self, weak window] in
+                guard let self, let window, window === self.window else { return }
+                self.openMenu?(window)
+            },
+            actions: actions(model)
+        )
+    }
+
     func update(_ state: MenuState, away: Bool, search: PanelSearch?) {
         guard let model else { return }
         let closed = model.search != nil && (!state.isDatabaseOpen || state.openFailure != nil)
@@ -114,6 +122,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
             switch (code, flags) {
             case (125, .shift), (126, .shift):
+                guard marks.phase == .idle else { return true }
                 let end = marks.lead ?? model.selection
                 model.move(end + (code == 125 ? 1 : -1) - model.selection)
                 marks.extend(from: end, to: model.selection)
@@ -134,6 +143,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             dismiss(restore: true)
         case 125, 126:
             guard model.detail == nil else { return false }
+            guard marks.phase == .idle else { return true }
             model.move(code == 125 ? 1 : -1)
             marks.cursorMoved()
         case 36, 76:

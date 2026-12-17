@@ -48,6 +48,7 @@ final class SearchSelectionModel: ObservableObject {
     }
     let changes = PassthroughSubject<Void, Never>()
     var viewport: CGFloat?
+    private(set) var barHeld = false
     private var scope: SearchRequest?
 
     var isDragging: Bool {
@@ -84,6 +85,7 @@ final class SearchSelectionModel: ObservableObject {
 
     func pointerDown(row: Int?, modifiers: Modifiers, cursor: Int? = nil) {
         cancelPointer(restoring: false)
+        barHeld = !selection.isEmpty || rejected > 0
         let restore = selection
         var next = selection
         if modifiers.contains(.command) {

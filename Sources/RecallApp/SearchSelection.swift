@@ -129,7 +129,8 @@ struct SearchSelection: Equatable, Sendable {
             next[id] = removing ? nil : rows.items[position].source
         }
         marks = next
-        lead = rows.ids[index]
+        let towardAnchor = stride(from: index, through: origin, by: index < origin ? 1 : -1)
+        lead = towardAnchor.lazy.compactMap { rows.ids[$0] }.first
     }
 
     mutating func release() {

@@ -38,6 +38,10 @@ private final class DragStage {
         rows = scroll.rows
         rows.clock = { [unowned self] in self.now }
         rows.open = { [unowned self] in self.opened.append($0) }
+        rows.focus = { [unowned self] in
+            self.cursor = $0
+            self.rows.update(query: "", cursor: $0, completed: selectionScope)
+        }
         rows.reachedRow = { [unowned self] index in
             self.reached.append(index)
             if self.pagesLeft > 0, index >= self.items.count - 15 { self.demanded = true }
@@ -286,9 +290,9 @@ private final class DragStage {
         try stage.send(.leftMouseDown, at: stage.point(row: 1))
         try stage.send(.leftMouseDragged, at: NSPoint(x: 1_400, y: -260))
         stage.advance(0.4)
-        let offset = stage.offset
-        #expect(offset > 0)
+        #expect(stage.offset > 0)
         try stage.send(.leftMouseUp, at: NSPoint(x: 1_400, y: -260))
+        let offset = stage.offset
         let kept = markedRows(stage.marks)
         #expect(kept == Array(1...stage.lastVisibleRow))
         stage.advance(1)
@@ -391,7 +395,7 @@ private final class DragStage {
         #expect(markedRows(stage.marks) == [1, 2, 3])
     }
 
-    @Test func aModifierClickAtTheEdgeNeitherScrollsNorMarksANeighbour() throws {
+    @Test func aModifierClickAtTheEdgeMarksOnlyThatRowAndScrollsOnlyToRevealIt() throws {
         let stage = DragStage(count: 60)
         defer { stage.close() }
         let low = NSPoint(x: 240, y: 20)
@@ -407,8 +411,10 @@ private final class DragStage {
         let lower = NSPoint(x: 240, y: 6)
         try stage.send(.leftMouseDown, at: lower, flags: .shift)
         stage.advance(1)
-        try stage.send(.leftMouseUp, at: lower, flags: .shift)
         #expect(stage.offset == 0)
+        try stage.send(.leftMouseUp, at: lower, flags: .shift)
+        #expect(stage.offset == 52)
+        #expect(stage.cursor == 7)
         #expect(markedRows(stage.marks) == [6, 7])
         #expect(stage.opened.isEmpty)
     }
@@ -617,6 +623,7 @@ private final class DragStage {
         try send(.leftMouseDragged, row: 4)
         try send(.leftMouseUp, row: 4)
         #expect(markedRows(model.marks) == [2, 3, 4])
+        #expect(model.selection == 4)
         #expect(model.detail == nil)
         #expect(model.marks.summary.count == 3)
     }
@@ -669,7 +676,8 @@ private final class DragStage {
         try stage.send(.leftMouseUp, at: stage.below(400))
         #expect(markedRows(stage.marks) == Array(2...19))
         #expect(stage.marks.lead == 19)
-        #expect(stage.cursor == 0)
+        #expect(stage.cursor == 19)
+        #expect(stage.offset == 868)
         stage.shiftArrow(1)
         #expect(markedRows(stage.marks) == Array(2...20))
         #expect(stage.cursor == 20)
@@ -686,7 +694,8 @@ private final class DragStage {
         try stage.send(.leftMouseUp, at: stage.above(300))
         #expect(markedRows(stage.marks) == Array(30...57))
         #expect(stage.marks.lead == 30)
-        #expect(stage.cursor == 18)
+        #expect(stage.cursor == 30)
+        #expect(stage.offset == 2_040)
         stage.shiftArrow(-1)
         #expect(markedRows(stage.marks) == Array(29...57))
         #expect(stage.offset == 1_972)
@@ -728,6 +737,12 @@ private final class DragStage {
         #expect(markedRows(stage.marks).isEmpty)
         #expect(stage.opened.isEmpty)
         #expect(!stage.rows.isAutoscrolling)
+        let below = NSPoint(x: edge.x, y: edge.y - 2)
+        try stage.send(.leftMouseDown, at: edge, flags: .command)
+        try stage.send(.leftMouseDragged, at: below, flags: .command)
+        try stage.send(.leftMouseUp, at: below, flags: .command)
+        #expect(markedRows(stage.marks) == [0])
+        #expect(stage.cursor == 0)
     }
 }
 

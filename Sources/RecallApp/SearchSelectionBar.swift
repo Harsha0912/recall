@@ -9,7 +9,8 @@ struct SearchSelectionBar: View {
     let handoff: @MainActor () -> SearchSelectionHandoff?
 
     static func isShown(_ marks: SearchSelectionModel, notice: String?) -> Bool {
-        marks.phase == .idle && (!marks.selection.isEmpty || marks.rejected > 0 || notice != nil)
+        guard marks.phase == .idle else { return marks.barHeld }
+        return !marks.selection.isEmpty || marks.rejected > 0 || notice != nil
     }
 
     static func title(_ summary: SearchSelection.Summary) -> String {

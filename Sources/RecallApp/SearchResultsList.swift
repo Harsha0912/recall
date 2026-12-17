@@ -75,6 +75,7 @@ struct SearchResultsList: NSViewRepresentable {
     let cursor: Int
     let completed: SearchRequest?
     let open: @MainActor (Int) -> Void
+    var focus: @MainActor (Int) -> Void = { _ in }
     var reachedRow: @MainActor (Int) -> Void = { _ in }
     var trailer: AnyView?
     var trailerHeight: CGFloat = 0
@@ -85,6 +86,7 @@ struct SearchResultsList: NSViewRepresentable {
 
     func updateNSView(_ view: SearchResultsScrollView, context: Context) {
         view.rows.open = open
+        view.rows.focus = focus
         view.rows.reachedRow = reachedRow
         view.rows.update(
             query: query,
@@ -135,6 +137,7 @@ final class SearchResultsScrollView: NSScrollView {
 final class SearchRowsView: NSView {
     let marks: SearchSelectionModel
     var open: @MainActor (Int) -> Void = { _ in }
+    var focus: @MainActor (Int) -> Void = { _ in }
     var reachedRow: @MainActor (Int) -> Void = { _ in }
     var ramp = AutoscrollRamp()
     var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -147,6 +150,7 @@ final class SearchRowsView: NSView {
     private var trailerHost: NSHostingView<AnyView>?
     private var elements: [SearchRowElement] = []
     private var pressPoint: NSPoint?
+    private var travelled = false
     private var pointer: NSPoint?
     private var autoscroll: Task<Void, Never>?
     private var lastTick: TimeInterval?
@@ -299,18 +303,24 @@ final class SearchRowsView: NSView {
         let location = event.locationInWindow
         pointer = location
         let travel = pressPoint.map { hypot($0.x - location.x, $0.y - location.y) }
-        let exceeded = travel.map { $0 > 4 } ?? true
-        dragMoved(exceeded: exceeded)
-        if marks.isDragging, exceeded { startAutoscroll() }
+        if travel.map({ $0 > 4 }) ?? true { travelled = true }
+        guard travelled else { return }
+        dragMoved(exceeded: true)
+        if marks.isDragging { startAutoscroll() }
     }
 
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let row =
             visibleRect.contains(point) ? layout.row(at: point.y, count: marks.rows.count) : nil
+        let ranged = marks.isDragging
         let release = marks.pointerUp(row: row)
         endGesture()
-        if case .open(let index) = release { open(index) }
+        if case .open(let index) = release {
+            open(index)
+        } else if ranged, let lead = marks.lead {
+            focus(lead)
+        }
     }
 
     @objc private func interrupt() {
@@ -339,7 +349,7 @@ final class SearchRowsView: NSView {
     }
 
     private func settle() {
-        if marks.isDragging { dragMoved(exceeded: true) }
+        if marks.isDragging, travelled { dragMoved(exceeded: true) }
         guard let last = visibleRows.last, last != reachedVisible else { return }
         reachedVisible = last
         reachedRow(last)
@@ -484,6 +494,7 @@ final class SearchRowsView: NSView {
     private func endGesture() {
         stopAutoscroll()
         pressPoint = nil
+        travelled = false
         pointer = nil
         reachedDrag = nil
     }
