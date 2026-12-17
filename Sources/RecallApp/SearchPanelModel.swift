@@ -48,7 +48,10 @@ final class SearchPanelModel: ObservableObject {
     @Published var selection = 0
     @Published var detail: SearchItem?
     @Published var focus = 0
-    @Published private(set) var items: [SearchItem] = []
+    let marks = SearchSelectionModel()
+    @Published private(set) var items: [SearchItem] = [] {
+        didSet { marks.sync(items: items, scope: request) }
+    }
     @Published private(set) var note: String?
     @Published private(set) var error: String?
     @Published private(set) var completed: SearchRequest?

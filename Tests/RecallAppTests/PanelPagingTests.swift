@@ -877,7 +877,12 @@ func panelHostedListLoadsOlderPagesAsRowsAppear() async throws {
     )
     window.isReleasedWhenClosed = false
     let host = NSHostingView(
-        rootView: SearchPanelView(model: model, canAccess: { _ in true }, dismiss: {})
+        rootView: SearchPanelView(
+            model: model,
+            marks: model.marks,
+            canAccess: { _ in true },
+            dismiss: {}
+        )
     )
     window.contentView = host
     defer {

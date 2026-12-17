@@ -6,6 +6,9 @@ import SwiftUI
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
     var openMenu: ((NSWindow) -> Void)?
+    var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { _ in
+        SearchSelectionActions()
+    }
     private var window: SearchWindow?
     private(set) var model: SearchPanelModel?
     private var previous: NSRunningApplication?
@@ -57,22 +60,9 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
         window.delegate = self
-        window.keys = { [weak self] key in self?.handle(key) ?? false }
+        window.keys = { [weak self] key, flags in self?.handle(key, flags) ?? false }
         window.contentView = NSHostingView(
-            rootView: SearchPanelView(
-                model: model,
-                canAccess: { [weak self, weak window] context in
-                    guard let window, window === self?.window, window.isVisible else {
-                        return false
-                    }
-                    return canAccess(context)
-                },
-                dismiss: { [weak self] in self?.dismiss(restore: true) },
-                openMenu: { [weak self, weak window] in
-                    guard let self, let window, window === self.window else { return }
-                    self.openMenu?(window)
-                }
-            )
+            rootView: content(model, in: window, canAccess: canAccess)
         )
         if let frame =
             (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
@@ -92,6 +82,29 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    func content(
+        _ model: SearchPanelModel,
+        in window: NSWindow,
+        canAccess: @escaping @MainActor (CaptureContext) -> Bool
+    ) -> SearchPanelView {
+        SearchPanelView(
+            model: model,
+            marks: model.marks,
+            canAccess: { [weak self, weak window] context in
+                guard let window, window === self?.window, window.isVisible else {
+                    return false
+                }
+                return canAccess(context)
+            },
+            dismiss: { [weak self] in self?.dismiss(restore: true) },
+            openMenu: { [weak self, weak window] in
+                guard let self, let window, window === self.window else { return }
+                self.openMenu?(window)
+            },
+            actions: actions(model)
+        )
+    }
+
     func update(_ state: MenuState, away: Bool, search: PanelSearch?) {
         guard let model else { return }
         let closed = model.search != nil && (!state.isDatabaseOpen || state.openFailure != nil)
@@ -102,18 +115,40 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         model.update(state, search: search)
     }
 
-    private func handle(_ code: UInt16) -> Bool {
+    func handle(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
         guard let model else { return false }
+        let marks = model.marks
+        guard flags.isEmpty else {
+            guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
+            switch (code, flags) {
+            case (125, .shift), (126, .shift):
+                guard marks.phase == .idle else { return true }
+                let end = marks.lead ?? model.selection
+                model.move(end + (code == 125 ? 1 : -1) - model.selection)
+                marks.extend(from: end, to: model.selection)
+            case (36, .command), (76, .command):
+                marks.toggle(at: model.selection)
+            default: return false
+            }
+            return true
+        }
         switch code {
         case 53:
-            if model.detail != nil { model.back() } else { dismiss(restore: true) }
+            if model.detail != nil {
+                model.back()
+            } else if model.loading || !marks.escape() {
+                dismiss(restore: true)
+            }
         case 13:
             dismiss(restore: true)
         case 125, 126:
             guard model.detail == nil else { return false }
+            guard marks.phase == .idle else { return true }
             model.move(code == 125 ? 1 : -1)
+            marks.cursorMoved()
         case 36, 76:
             guard model.detail == nil else { return false }
+            guard marks.phase == .idle else { return true }
             model.open()
         default: return false
         }
@@ -140,14 +175,14 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class SearchWindow: NSPanel {
-    var keys: ((UInt16) -> Bool)?
+final class SearchWindow: NSPanel {
+    var keys: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
     override var canBecomeKey: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
         if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
-            if key == "w" { return keys?(13) ?? false }
+            if key == "w" { return keys?(13, []) ?? false }
             if let editor = firstResponder as? NSTextView {
                 switch key {
                 case "a": editor.selectAll(nil)
@@ -174,9 +209,8 @@ private final class SearchWindow: NSPanel {
             (firstResponder as? NSTextView)?.hasMarkedText() != true
         {
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
-            if flags.isEmpty, event.keyCode != 13,
-                keys?(event.keyCode) == true
-            {
+            if event.isARepeat, flags.isEmpty, event.keyCode == 36 || event.keyCode == 76 { return }
+            if !flags.isEmpty || event.keyCode != 13, keys?(event.keyCode, flags) == true {
                 return
             }
         }
