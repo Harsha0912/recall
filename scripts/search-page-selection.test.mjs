@@ -239,14 +239,32 @@ test("reopening a clipped result after speaker corrections cannot switch passage
   const hospital = { ...mic, speaker: "Iris", text: prefix + "hospital" };
   const corrected = [{ ...station, speaker: "Iris" }, { ...hospital, speaker: "Rowan" }];
   assert.deepEqual(await highlighted([station, hospital], result), [0]);
+  assert.deepEqual(await highlighted(corrected, other), []);
   assert.deepEqual(await highlighted(corrected, result), []);
   assert.deepEqual(await highlighted(corrected, result), []);
+  assert.deepEqual(await highlighted([hospital, station], other), [0]);
   assert.deepEqual(await highlighted([hospital, { ...station, text: station.text.normalize("NFD") }], result), [1]);
 
   const fresh = { ...result };
   rememberAmbiguousResults([fresh, { ...other }]);
   assert.deepEqual(await highlighted(corrected, fresh), [1]);
   assert.deepEqual(await highlighted(corrected, result), []);
+});
+
+test("closed and incomplete contexts cannot establish another speaker’s match", async () => {
+  const result = { ...audio, speaker: "Rowan", snippet: "please **open** the map…" };
+  const other = { ...result, speaker: "Iris" };
+  rememberAmbiguousResults([result, other]);
+  const entries = [result, other].map(({ speaker }) => ({ ...mic, speaker }));
+  let current = true;
+  const done = showTranscript(new Element(), result, () => current);
+  current = false;
+  pending.get("/v1/context").resolve(Response.json({ transcript: { entries } }));
+  pending.clear();
+  await done;
+  assert.deepEqual(await highlighted(entries, result, { hasMore: true, nextSince: mic.startedAt }), []);
+  const changed = { ...entries[1], text: "please open the map later" };
+  assert.deepEqual(await highlighted([changed, entries[0]], other), [0]);
 });
 
 test("a stale or inconclusive response cannot establish a clipped match", async () => {

@@ -2,7 +2,7 @@ import { el, formatTime, message } from "./dom.js";
 import { getJSON } from "./api.js";
 
 const ambiguousResults = new WeakSet();
-const excerptsByResult = new WeakMap();
+const speakersByResult = new WeakMap();
 const firstTextByResult = new WeakMap();
 
 export function rememberAmbiguousResults(results) {
@@ -10,9 +10,11 @@ export function rememberAmbiguousResults(results) {
   for (const result of results) {
     if (result.kind !== "audio" || !result.snippet) continue;
     const { startedAt, endedAt, stream, speaker, snippet } = result;
-    const key = JSON.stringify([startedAt, endedAt, stream, speaker]);
+    const key = JSON.stringify([startedAt, endedAt, stream]);
     if (!groups.has(key)) groups.set(key, new Map());
-    const group = groups.get(key);
+    const speakers = groups.get(key);
+    if (!speakers.has(speaker)) speakers.set(speaker, new Map());
+    const group = speakers.get(speaker);
     const excerpt = excerptText(snippet);
     const previous = group.get(excerpt);
     if (previous) {
@@ -20,7 +22,7 @@ export function rememberAmbiguousResults(results) {
       ambiguousResults.add(result);
     }
     group.set(excerpt, result);
-    excerptsByResult.set(result, group);
+    speakersByResult.set(result, speakers);
   }
 }
 
@@ -33,12 +35,12 @@ export async function showTranscript(area, result, isCurrent) {
     area.replaceChildren(message("Nothing was transcribed within a minute of this time."));
     return;
   }
-  let hit = transcriptHit(context.transcript, result);
-  if (hit) {
-    const text = hit.text.normalize().trim();
-    const first = firstTextByResult.get(result);
-    if (first === undefined) firstTextByResult.set(result, text);
-    else if (first !== text) hit = undefined;
+  const hit = confirmedHit(context.transcript, result);
+  for (const [speaker, group] of speakersByResult.get(result) ?? []) {
+    if (speaker === result.speaker) continue;
+    for (const peer of group.values()) {
+      if (!firstTextByResult.has(peer)) confirmedHit(context.transcript, peer);
+    }
   }
   area.replaceChildren(el("ol", { class: "transcript" }, entries.map((entry) =>
     el("li", { class: entry === hit ? "hit" : null, "aria-current": entry === hit ? "true" : null }, [
@@ -46,6 +48,16 @@ export async function showTranscript(area, result, isCurrent) {
       el("span", { class: "speaker", text: entry.speaker ?? "Unknown speaker" }),
       el("span", { class: "said", text: entry.text }),
     ]))));
+}
+
+function confirmedHit(page, result) {
+  const hit = transcriptHit(page, result);
+  if (!hit) return;
+  const text = hit.text.normalize().trim();
+  const first = firstTextByResult.get(result);
+  if (first === undefined) firstTextByResult.set(result, text);
+  else if (first !== text) return;
+  return hit;
 }
 
 function transcriptHit(page, result) {
@@ -63,7 +75,7 @@ function transcriptHit(page, result) {
   const hit = excerpts[0];
   if (!hit) return;
 
-  const group = excerptsByResult.get(result);
+  const group = speakersByResult.get(result)?.get(result.speaker);
   if (!group || group.size === 1) return hit;
   const exact = group.get(hit.text.normalize().trim());
   if (exact) return exact === result ? hit : undefined;
