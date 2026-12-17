@@ -195,6 +195,13 @@ final class SelectionProbe {
     _ = model.pointerUp(row: 1)
     #expect(markedRows(model) == [2, 3])
     #expect(model.lead == 2)
+    model.clear()
+    model.extend(from: 0, to: 1)
+    #expect(markedRows(model) == [0])
+    #expect(model.lead == nil)
+    model.extend(from: 1, to: 2)
+    #expect(markedRows(model) == [0, 2])
+    #expect(model.lead == 2)
 }
 
 @MainActor @Test func aClickOpensOneRowAndStaleReleasesDoNothing() {
@@ -366,8 +373,11 @@ final class SelectionProbe {
 
     marks.pointerDown(row: 10, modifiers: [])
     marks.pointerMoved(row: 12, exceeded: true)
-    #expect(panel.handle(125))
+    #expect(panel.handle(126))
     #expect(panel.handle(126, .shift))
+    #expect(panel.handle(36))
+    #expect(panel.handle(36, .command))
+    #expect(model.detail == nil)
     #expect(model.selection == 39)
     #expect(markedRows(marks) == [10, 11, 12])
     _ = marks.pointerUp(row: nil)
@@ -455,10 +465,11 @@ final class SelectionProbe {
         modifiers.append(flags)
         return true
     }
-    let sent: [(UInt16, NSEvent.ModifierFlags)] = [
-        (125, [.shift, .numericPad, .function]), (36, .command), (53, []), (13, .command),
+    let sent: [(UInt16, NSEvent.ModifierFlags, Bool)] = [
+        (125, [.shift, .numericPad, .function], false), (36, .command, false), (53, [], false),
+        (36, [], true), (76, [], true), (13, .command, false),
     ]
-    for (code, flags) in sent {
+    for (code, flags, repeated) in sent {
         let event = try #require(
             NSEvent.keyEvent(
                 with: .keyDown,
@@ -469,7 +480,7 @@ final class SelectionProbe {
                 context: nil,
                 characters: "",
                 charactersIgnoringModifiers: "",
-                isARepeat: false,
+                isARepeat: repeated,
                 keyCode: code
             )
         )

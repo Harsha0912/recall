@@ -148,6 +148,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             marks.cursorMoved()
         case 36, 76:
             guard model.detail == nil else { return false }
+            guard marks.phase == .idle else { return true }
             model.open()
         default: return false
         }
@@ -208,6 +209,7 @@ final class SearchWindow: NSPanel {
             (firstResponder as? NSTextView)?.hasMarkedText() != true
         {
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
+            if event.isARepeat, flags.isEmpty, event.keyCode == 36 || event.keyCode == 76 { return }
             if !flags.isEmpty || event.keyCode != 13, keys?(event.keyCode, flags) == true {
                 return
             }

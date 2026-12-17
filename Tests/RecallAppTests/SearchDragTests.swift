@@ -419,6 +419,38 @@ private final class DragStage {
         #expect(stage.opened.isEmpty)
     }
 
+    @Test func aHeldModifierPressIgnoresScrollingAndTheListReturnsToItOnRelease() async throws {
+        let stage = DragStage(count: 60)
+        defer { stage.close() }
+        let held = stage.point(row: 3)
+        try stage.send(.leftMouseDown, at: held, flags: .command)
+        stage.scroll(to: 680)
+        try await stage.settle()
+        #expect(markedRows(stage.marks) == [3])
+        try stage.send(.leftMouseUp, at: held, flags: .command)
+        #expect(markedRows(stage.marks) == [3])
+        #expect(stage.cursor == 3)
+        #expect(stage.offset == 204)
+    }
+
+    @Test func theMovingEndStaysVisibleWhenTheListShrinks() throws {
+        let stage = DragStage(count: 60)
+        defer { stage.close() }
+        try stage.click(row: 6, flags: .command)
+        #expect(stage.offset == 0)
+        let scroll = try #require(stage.rows.enclosingScrollView)
+        scroll.setFrameSize(NSSize(width: 720, height: 453))
+        scroll.layoutSubtreeIfNeeded()
+        #expect(stage.offset == 21)
+        scroll.setFrameSize(DragStage.size)
+        scroll.layoutSubtreeIfNeeded()
+        #expect(stage.offset == 21)
+        stage.marks.clear()
+        scroll.setFrameSize(NSSize(width: 720, height: 300))
+        scroll.layoutSubtreeIfNeeded()
+        #expect(stage.offset == 21)
+    }
+
     @Test func aShortListKeepsAskingWhileADragRestsOnItsLastRow() throws {
         let stage = DragStage(count: 4)
         defer { stage.close() }

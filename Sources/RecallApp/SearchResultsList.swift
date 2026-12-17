@@ -160,6 +160,7 @@ final class SearchRowsView: NSView {
     private var reachedDrag: Int?
     private var primed = false
     private var restored = false
+    private var viewportHeight: CGFloat = 0
     private var revealing = true
     private var settling: Task<Void, Never>?
     private var watching: AnyCancellable?
@@ -246,6 +247,8 @@ final class SearchRowsView: NSView {
         arrange()
         revealCursor()
         if !revealing, let clip = enclosingScrollView?.contentView, clip.bounds.height > 0 {
+            if clip.bounds.height < viewportHeight, let lead = marks.lead { reveal(lead) }
+            viewportHeight = clip.bounds.height
             marks.viewport = clip.bounds.minY
         }
         settleSoon()
@@ -450,7 +453,14 @@ final class SearchRowsView: NSView {
             return
         }
         restored = true
-        let row = layout.frame(cursor, width: bounds.width)
+        reveal(cursor)
+    }
+
+    private func reveal(_ index: Int) {
+        guard marks.rows.ids.indices.contains(index),
+            let clip = enclosingScrollView?.contentView
+        else { return }
+        let row = layout.frame(index, width: bounds.width)
         if row.minY < clip.bounds.minY {
             scroll(to: row.minY)
         } else if row.maxY > clip.bounds.maxY {

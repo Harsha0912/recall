@@ -133,6 +133,10 @@ struct SearchSelection: Equatable, Sendable {
         lead = towardAnchor.lazy.compactMap { rows.ids[$0] }.first
     }
 
+    mutating func forgetLead() {
+        lead = nil
+    }
+
     mutating func release() {
         anchor = nil
         lead = nil

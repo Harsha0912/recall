@@ -147,6 +147,7 @@ final class SearchSelectionModel: ObservableObject {
         guard phase == .idle else { return }
         var next = selection
         next.begin(.extend, at: index, fallback: cursor, in: rows)
+        if rows.ids.indices.contains(index), rows.ids[index] == nil { next.forgetLead() }
         touch()
         apply(next)
     }
