@@ -402,4 +402,3 @@ struct StrictJPEG: Equatable {
         height = frame.height
     }
 }
-
