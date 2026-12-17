@@ -267,8 +267,8 @@ private final class Harness {
     }
 
     func press(_ title: String) async throws {
-        let button = try #require(button(title))
-        if button.enabled { button.action() }
+        let found = try #require(button(title))
+        if found.enabled { found.action() }
         await settle()
     }
 
