@@ -7,7 +7,7 @@ python3 -IB scripts/release_readiness.py "$EVIDENCE" --review-sha256 "$REVIEW_SH
 python3 -IB scripts/test_release_readiness.py
 ```
 
-Exit 0 means the supplied evidence meets the review criteria. Exit 1 means hold. `failures` lists every exact cause in the order to work on them, and `next` lists the actions in the same order. Without an independent pin, or with a pin that does not match `review.json`, the command still checks the reports and trial and holds. It never updates, contacts Plane, reads recordings or verifies a signature. The review pin binds an attestation. It cannot establish the truth of that attestation, detect a superseded review by itself or establish which files are installed. Require a fresh independent review when the target, evidence or installed baseline changes.
+Exit 0 means the supplied evidence meets the review criteria. Exit 1 means hold. `failures` lists the exact causes found in the order to work on them, and `next` lists the actions in the same order. Fixing one cause can reveal others it was hiding. Without an independent pin, or with a pin that does not match `review.json`, the command still checks the reports and trial and holds. It never updates, contacts Plane, reads recordings or verifies a signature. The review pin binds an attestation. It cannot establish the truth of that attestation, detect a superseded review by itself or establish which files are installed. Require a fresh independent review when the target, evidence or installed baseline changes.
 
 ## Four required files
 

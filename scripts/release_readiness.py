@@ -76,9 +76,10 @@ CAUSE_STEPS = {
 }
 STEPS = {
     "invalid_workspace": "Pass a lowercase Plane workspace slug or omit --plane-workspace.",
-    "offline.same_revision": "Both reports name one revision. " + REPORT.format("candidate"),
+    "offline.same_revision": "Both reports name one revision. Regenerate the one measured on the wrong revision.",
     "trial.missing_or_invalid": "Save the upgrade trial attestation as trial.json, one JSON object under 1 MB.",
-    "trial.invalid": "Rewrite trial.json with exactly pair, path, measured and checks named in CHECKS.",
+    "trial.invalid": "Record trial.json with exactly pair, path, measured and checks "
+                     "named in release_readiness.CHECKS.",
     "trial.upgrade_unproven": "Repeat the trial through the actual upgrade. "
                               "A verification_only trial cannot be relabeled.",
     "review.missing_or_invalid": "Send the three evidence files and their sha256 to the independent reviewer. "
@@ -86,8 +87,8 @@ STEPS = {
     "review.invalid": "Ask the reviewer to reissue review.json with exactly pair, changes, since, expires and reports.",
     "review.outside_window": "Ask the reviewer for a fresh review whose window includes now.",
     "trial.identity_mismatch": "Repeat the trial on the reviewed pair, or ask the reviewer to correct the pair.",
-    "trial.measured_mismatch": "trial.json and the review disagree on when the trial ran. Confirm the actual time "
-                               "and correct whichever is wrong.",
+    "trial.measured_mismatch": "trial.json and the review disagree on when the trial ran. Confirm the actual time, "
+                               "correct whichever is wrong and get a fresh review.",
     "offline.coverage_changed": "Regenerate one report so both ran the same grader tests.",
     "offline.fixture_mismatch": "Regenerate one report so both used identical fixtures and audio inputs.",
     "offline.different_questions": "Regenerate one report so both answered the same question set.",
