@@ -1,14 +1,18 @@
 # Stage a reviewed pair from the enrolled command
 
-`UpdateProducer` had no caller outside the tests. An operator with two signed
-enrolled builds had no command that printed the bytes a reviewer signs, and no
-command that placed a signed pair where `recall update run` reads it. Three
-commands under the hidden `recall update` now do both. They start no host,
-stop no recorder, sign nothing and create no key or enrollment.
+`UpdateProducer.proposal` and `UpdateProducer.stage` had no caller outside the
+tests. An operator with two signed enrolled builds had no command that printed
+the bytes a reviewer signs, and no command that placed a signed pair where
+`recall update run` reads it. Three commands under the hidden `recall update`
+now do both. They start no host, stop no recorder, sign nothing and create no
+key or enrollment.
 
 These commands have not run against two validly signed enrolled builds. The
 tests use a review key made in the test process and simulated code
-signatures. Treat the first real use as an attended rehearsal.
+signatures. Treat the first real use as an attended rehearsal. The rehearsal
+needs two enrolled builds signed with the same certificate, because the
+identity checks refuse a pair whose signer differs. The commands enroll no
+Mac, and staging a pair installs nothing.
 
 ## Use it
 
@@ -95,8 +99,9 @@ RECALL="$DATA/Current.app/Contents/MacOS/recall"
 - `stage` calls `UpdateProducer.stage`, which authenticates the signature,
   checks the validity window, verifies both builds and the copy, and publishes
   `pending-update` without overwriting.
-- `stage` also refuses when `pending-update` or `updates.sealed` exists. A
-  later release needs `UpdateProducer.stageNext`, which has no command yet.
+- A data folder that already has a staged pair or update history is not
+  supported. `stage` refuses when `pending-update` or `updates.sealed` exists.
+  A later release needs `UpdateProducer.stageNext`, which has no command yet.
   No command removes a staged pair. A pair that expired before the host used
   it stays in `pending-update` and blocks the next `stage`. Removing it is a
   separate attended decision.
@@ -118,8 +123,8 @@ is killed while it copies can leave a `.pending-` folder that nothing reads.
 | This build is not enrolled | The command does not run from an enrolled bundle, or runs through a symbolic link |
 | One of the two apps | A bundle is incomplete, not validly signed or not enrolled. `inspect` and `propose` also say this when an `Info.plist` belongs to another user or others can write it |
 | The candidate does not continue | Signer, permissions, schema, channel, review key or sequence order differs, a file changed, or the proposal names another candidate |
-| The candidate is the revision | Both builds have the same revision |
-| The signature does not approve | Altered or not canonical proposal, wrong key, or outside the validity window, including a window that ends during the copy |
+| The candidate is the revision | `inspect` or `propose` got a candidate with the installed revision |
+| The signature does not approve | Altered or not canonical proposal, wrong key, or outside the validity window, including a window that ends during the copy. `stage` also says this for a signed proposal that names the installed revision as the candidate |
 | This data folder already holds | `pending-update` or `updates.sealed` exists |
 | Run this from Current.app | The command runs from another bundle, or the data folder is not private and owned by the user |
 | The pair could not be read or staged | The proposal file cannot be read, or another fault such as a full disk during the copy |
