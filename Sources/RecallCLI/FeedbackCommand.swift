@@ -65,17 +65,39 @@ struct FeedbackPreviewCommand: ParsableCommand {
             }
             return try EncryptedFileStore(dataDirectory: directory, key: key)
         }
+        let policy = FeedbackPolicy(config: try ConfigFile.load(dataDirectory: directory))
+        let selection = try selection()
         print(
-            try render(
-                store: store,
-                policy: FeedbackPolicy(config: try ConfigFile.load(dataDirectory: directory))
-            )
+            try RunLoopWait.run { [frames, display] in
+                try await Self.render(
+                    selection: selection,
+                    frames: frames,
+                    display: display,
+                    store: store,
+                    policy: policy
+                )
+            }
         )
     }
 
-    func render(store: any FeedbackStore, policy: FeedbackPolicy) throws -> String {
-        let selection = try selection()
-        let review = try RunLoopWait.run { [frames, display] in
+    func render(store: any FeedbackStore, policy: FeedbackPolicy) async throws -> String {
+        try await Self.render(
+            selection: try selection(),
+            frames: frames,
+            display: display,
+            store: store,
+            policy: policy
+        )
+    }
+
+    static func render(
+        selection: FeedbackSelection,
+        frames: Bool,
+        display: UInt32?,
+        store: any FeedbackStore,
+        policy: FeedbackPolicy
+    ) async throws -> String {
+        FeedbackPage.html(
             try await FeedbackReview.make(
                 selection: selection,
                 frames: frames,
@@ -83,7 +105,6 @@ struct FeedbackPreviewCommand: ParsableCommand {
                 store: store,
                 policy: policy
             )
-        }
-        return FeedbackPage.html(review)
+        )
     }
 }

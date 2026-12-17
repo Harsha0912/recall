@@ -18,6 +18,7 @@ private struct Fixture {
     let database: RecallDatabase
     let files: EncryptedFileStore
     let frames: [FrameRecord]
+    var markDelay: TimeInterval = 0.25
 
     var store: RecordedFeedbackStore {
         let files = files
@@ -28,7 +29,7 @@ private struct Fixture {
         FeedbackPolicy(config: RecallConfig(dataDirectory: folder))
     }
 
-    static func make(recordScreen: Bool = false) throws -> Fixture {
+    static func make(recordScreen: Bool = false) async throws -> Fixture {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("feedback-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -46,13 +47,11 @@ private struct Fixture {
             database: database,
             mediaFiles: LazyMediaFiles { files }
         )
-        let report = try RunLoopWait.run {
-            await VisualSpike.runSynthetic(
-                context: context,
-                minutes: 0.2,
-                screen: SyntheticScreen(width: 640, height: 400)
-            )
-        }
+        let report = await VisualSpike.runSynthetic(
+            context: context,
+            minutes: 0.2,
+            screen: SyntheticScreen(width: 640, height: 400)
+        )
         try #require(report.problem == nil)
         let frames = try database.video.frames(from: .distantPast, to: .distantFuture)
         try #require(frames.count >= 5)
@@ -60,8 +59,8 @@ private struct Fixture {
         return try recorded.attributed([(editor, -1, recorded.offset(frames.count - 1) + 3)])
     }
 
-    static func recorded() throws -> Fixture {
-        let attributed = try make(recordScreen: true)
+    static func recorded() async throws -> Fixture {
+        let attributed = try await make(recordScreen: true)
         try attributed.database.moments.delete(from: .distantPast, to: .distantFuture)
         let frames = try attributed.database.video.frames(from: .distantPast, to: .distantFuture)
         return Fixture(
@@ -102,7 +101,7 @@ private struct Fixture {
             }
             var unsaved = segment
             unsaved.id = nil
-            try database.insertVideo(unsaved, frames: pending)
+            _ = try database.insertVideo(unsaved, frames: pending)
         }
         let relinked = try database.video.frames(from: .distantPast, to: .distantFuture)
         try #require(relinked.map(\.capturedAt) == frames.map(\.capturedAt))
@@ -119,7 +118,8 @@ private struct Fixture {
     func selection() throws -> FeedbackSelection {
         let first = frames.first?.capturedAt ?? Date(timeIntervalSince1970: 1_800_000_000)
         let from = first.addingTimeInterval(-0.125)
-        let at = frames.count > 3 ? frames[3].capturedAt.addingTimeInterval(0.25) : from + 4.25
+        let at =
+            frames.count > 3 ? frames[3].capturedAt.addingTimeInterval(markDelay) : from + 4.25
         return try FeedbackSelection(from: from, at: at, until: from.addingTimeInterval(9.5))
     }
 
@@ -164,7 +164,9 @@ private struct Fixture {
         }
     }
 
-    func preview(_ arguments: [String] = [], policy: FeedbackPolicy? = nil) throws -> String {
+    func preview(_ arguments: [String] = [], policy: FeedbackPolicy? = nil) async throws
+        -> String
+    {
         let selection = try selection()
         let command = try FeedbackPreviewCommand.parse(
             [
@@ -173,7 +175,7 @@ private struct Fixture {
                 "--until", UTCInstant.text(selection.until),
             ] + arguments
         )
-        return try command.render(store: store, policy: policy ?? self.policy)
+        return try await command.render(store: store, policy: policy ?? self.policy)
     }
 
     func remove() {
@@ -247,11 +249,11 @@ private func speechPart(_ html: String) -> String {
     }
 }
 
-@Test func textPreviewShowsBoundedSpeechGapsAndSilenceWithoutImages() throws {
-    let fixture = try Fixture.make()
+@Test func textPreviewShowsBoundedSpeechGapsAndSilenceWithoutImages() async throws {
+    let fixture = try await Fixture.make()
     defer { fixture.remove() }
     try fixture.addSpeech(around: try fixture.selection())
-    let html = try fixture.preview()
+    let html = try await fixture.preview()
 
     #expect(html.contains("The list icon &lt;b&gt;vanished&lt;/b&gt; &amp; came back"))
     #expect(html.contains("+2.000–+4.000 s · Me"))
@@ -272,22 +274,22 @@ private func speechPart(_ html: String) -> String {
     #expect(!html.contains(fixture.folder.path))
 }
 
-@Test func silentRangeShowsOnlyGapsForBothTracks() throws {
-    let fixture = try Fixture.make()
+@Test func silentRangeShowsOnlyGapsForBothTracks() async throws {
+    let fixture = try await Fixture.make()
     defer { fixture.remove() }
-    let html = try fixture.preview(["--frames"])
+    let html = try await fixture.preview(["--frames"])
     #expect(html.components(separatedBy: "+0.000–+9.500 s · No audio recorded").count == 3)
     #expect(!html.contains("<blockquote>"))
     #expect(html.contains("Incomplete sequence. All images withheld."))
-    #expect(html.contains("At the mark · no frame is stored"))
+    #expect(html.contains("Latest at or before the mark · no frame is stored"))
     #expect(!html.contains("<img"))
 }
 
-@Test func framesOptInShowsThreeRecordedSamplesFromOneDisplay() throws {
-    let fixture = try Fixture.make(recordScreen: true)
+@Test func framesOptInShowsThreeRecordedSamplesFromOneDisplay() async throws {
+    let fixture = try await Fixture.make(recordScreen: true)
     defer { fixture.remove() }
     try fixture.addSpeech(around: try fixture.selection())
-    let html = try fixture.preview(["--frames"])
+    let html = try await fixture.preview(["--frames"])
 
     let pngs = images(in: html)
     try #require(pngs.count == 3)
@@ -306,8 +308,8 @@ private func speechPart(_ html: String) -> String {
     #expect(!html.contains("<script"))
 }
 
-@Test func screenSamplesAreRefusedAfterExclusionHidingOrDeletion() throws {
-    let fixture = try Fixture.make(recordScreen: true)
+@Test func screenSamplesAreRefusedAfterExclusionHidingOrDeletion() async throws {
+    let fixture = try await Fixture.make(recordScreen: true)
     defer { fixture.remove() }
     let selection = try fixture.selection()
 
@@ -334,29 +336,31 @@ private func speechPart(_ html: String) -> String {
         (visualOff, "the visual record is turned off"),
     ]
     for (policy, reason) in refusals {
-        let html = try fixture.preview(["--frames"], policy: policy)
+        let html = try await fixture.preview(["--frames"], policy: policy)
         #expect(html.contains(reason), "\(reason)")
         #expect(!html.contains("<img"), "\(reason)")
     }
-    let windowed = try fixture.preview(["--frames"], policy: hiddenWhile)
-    #expect(windowed.contains("At the mark · the app or site is hidden from AI apps"))
+    let windowed = try await fixture.preview(["--frames"], policy: hiddenWhile)
+    #expect(
+        windowed.contains("Latest at or before the mark · the app or site is hidden from AI apps")
+    )
     #expect(windowed.contains("Before · the app or site is hidden from AI apps"))
     #expect(!windowed.contains("<img"))
 
     let segment = try #require(try fixture.database.video.segment(id: during.videoSegmentID))
     try FileManager.default.removeItem(at: try fixture.files.folder.url(for: segment.file))
-    let unreadable = try fixture.preview(["--frames"])
+    let unreadable = try await fixture.preview(["--frames"])
     #expect(unreadable.contains("the frame could not be read"))
     #expect(!unreadable.contains("<img"))
 
     try #require(try fixture.database.video.deleteSegment(id: segment.id!) != nil)
-    let deleted = try fixture.preview(["--frames"])
-    #expect(deleted.contains("At the mark · no frame is stored"))
+    let deleted = try await fixture.preview(["--frames"])
+    #expect(deleted.contains("Latest at or before the mark · no frame is stored"))
     #expect(!deleted.contains("<img"))
 }
 
-@Test func screenSamplesNeedAnAttributedFrameAndOneChosenDisplay() throws {
-    let fixture = try Fixture.make(recordScreen: true)
+@Test func screenSamplesNeedAnAttributedFrameAndOneChosenDisplay() async throws {
+    let fixture = try await Fixture.make(recordScreen: true)
     defer { fixture.remove() }
     let selection = try fixture.selection()
     let other = try fixture.database.video.insertSegment(
@@ -379,26 +383,30 @@ private func speechPart(_ html: String) -> String {
             momentRowID: nil
         )
     )
-    let several = try fixture.preview(["--frames"])
+    let several = try await fixture.preview(["--frames"])
     #expect(several.contains("several displays were recorded (1, 2); pass --display"))
     #expect(!several.contains("<img"))
 
-    let unattributed = try fixture.preview(["--frames", "--display", "2"])
-    #expect(unattributed.contains("At the mark · its source is missing"))
+    let unattributed = try await fixture.preview(["--frames", "--display", "2"])
+    #expect(unattributed.contains("Latest at or before the mark · its source is missing"))
     #expect(!unattributed.contains("<img"))
 
-    let concurrent = try fixture.preview(["--frames", "--display", "1"])
-    #expect(concurrent.contains("At the mark · another display was recorded at the same time"))
+    let concurrent = try await fixture.preview(["--frames", "--display", "1"])
+    #expect(
+        concurrent.contains(
+            "Latest at or before the mark · another display was recorded at the same time"
+        )
+    )
     #expect(images(in: concurrent).isEmpty)
 
     try fixture.database.moments.delete(from: .distantPast, to: .distantFuture)
-    let unlinked = try fixture.preview(["--frames", "--display", "1"])
-    #expect(unlinked.contains("At the mark · its source is missing"))
+    let unlinked = try await fixture.preview(["--frames", "--display", "1"])
+    #expect(unlinked.contains("Latest at or before the mark · its source is missing"))
     #expect(!unlinked.contains("<img"))
 }
 
-@Test func previewWritesNothingAndRepeatsExactly() throws {
-    let fixture = try Fixture.make(recordScreen: true)
+@Test func previewWritesNothingAndRepeatsExactly() async throws {
+    let fixture = try await Fixture.make(recordScreen: true)
     defer { fixture.remove() }
     try fixture.addSpeech(around: try fixture.selection())
     func snapshot() throws -> [String] {
@@ -411,9 +419,9 @@ private func speechPart(_ html: String) -> String {
         return names.sorted() + counts.map(String.init)
     }
     let before = try snapshot()
-    let plain = try fixture.preview()
-    let first = try fixture.preview(["--frames"])
-    let second = try fixture.preview(["--frames"])
+    let plain = try await fixture.preview()
+    let first = try await fixture.preview(["--frames"])
+    let second = try await fixture.preview(["--frames"])
     #expect(try snapshot() == before)
     #expect(first == second)
     #expect(speechPart(plain) == speechPart(first))
@@ -421,8 +429,8 @@ private func speechPart(_ html: String) -> String {
     #expect(images(in: first).count == 3)
 }
 
-@Test func excludedAppAtCaptureIsNotCoveredByALaterPermittedLink() throws {
-    let raw = try Fixture.recorded()
+@Test func excludedAppAtCaptureIsNotCoveredByALaterPermittedLink() async throws {
+    let raw = try await Fixture.recorded()
     defer { raw.remove() }
     let mark = raw.offset(3)
     let last = raw.offset(raw.frames.count - 1)
@@ -433,30 +441,38 @@ private func speechPart(_ html: String) -> String {
     #expect(try fixture.database.moments.moments(rowIDs: [rowID])[rowID]?.bundleID == editor)
     var policy = fixture.policy
     policy.exclusions.bundleIDs.insert(secret)
-    let html = try fixture.preview(["--frames"], policy: policy)
+    let html = try await fixture.preview(["--frames"], policy: policy)
     #expect(images(in: html).isEmpty)
-    #expect(html.contains("At the mark · the app or site is excluded"))
+    #expect(html.contains("Latest at or before the mark · the app or site is excluded"))
 }
 
-@Test func frontAppChangeOrUnobservedGapAtCaptureWithholdsImages() throws {
-    let raw = try Fixture.recorded()
+@Test func frontAppChangeOrUnobservedGapAtCaptureWithholdsImages() async throws {
+    let raw = try await Fixture.recorded()
     defer { raw.remove() }
     let mark = raw.offset(3)
     let last = raw.offset(raw.frames.count - 1)
     let gap = try raw.attributed([(editor, -1, 1), (editor, mark + 1.5, last + 3)])
-    let unobserved = try gap.preview(["--frames"])
+    let unobserved = try await gap.preview(["--frames"])
     #expect(images(in: unobserved).isEmpty)
-    #expect(unobserved.contains("At the mark · the front app at that instant is not proven"))
+    #expect(
+        unobserved.contains(
+            "Latest at or before the mark · the front app at that instant is not proven"
+        )
+    )
 
     try gap.database.moments.delete(from: .distantPast, to: .distantFuture)
     let change = try gap.attributed([(editor, -1, mark - 0.5), (other, mark + 1, last + 3)])
-    let changed = try change.preview(["--frames"])
+    let changed = try await change.preview(["--frames"])
     #expect(images(in: changed).isEmpty)
-    #expect(changed.contains("At the mark · the front app at that instant is not proven"))
+    #expect(
+        changed.contains(
+            "Latest at or before the mark · the front app at that instant is not proven"
+        )
+    )
 }
 
-@Test func hiddenRuleLaterInTheSourceMomentWithholdsImages() throws {
-    let fixture = try Fixture.make(recordScreen: true)
+@Test func hiddenRuleLaterInTheSourceMomentWithholdsImages() async throws {
+    let fixture = try await Fixture.make(recordScreen: true)
     defer { fixture.remove() }
     let origin = fixture.frames[0].capturedAt
     let last = fixture.offset(fixture.frames.count - 1)
@@ -466,16 +482,30 @@ private func speechPart(_ html: String) -> String {
             AppHideInterval(bundleID: editor, start: origin + last + 1, end: origin + last + 2)
         ]
     )
-    let html = try fixture.preview(["--frames"], policy: policy)
+    let html = try await fixture.preview(["--frames"], policy: policy)
     #expect(images(in: html).isEmpty)
-    #expect(html.contains("At the mark · the app or site is hidden from AI apps"))
+    #expect(html.contains("Latest at or before the mark · the app or site is hidden from AI apps"))
 }
 
-@Test func encryptedFramesDecodeWithoutAPlaintextCopy() throws {
-    let fixture = try Fixture.make(recordScreen: true)
+@Test func encryptedFramesDecodeWithoutAPlaintextCopy() async throws {
+    let fixture = try await Fixture.make(recordScreen: true)
     defer { fixture.remove() }
     let playback = EncryptedFileStore.playbackFolder(for: fixture.folder)
     #expect(!FileManager.default.fileExists(atPath: playback.path))
-    #expect(images(in: try fixture.preview(["--frames"])).count == 3)
+    #expect(images(in: try await fixture.preview(["--frames"])).count == 3)
     #expect(!FileManager.default.fileExists(atPath: playback.path))
+}
+
+@Test func olderFrameIsLabelledAsLatestBeforeTheMarkWithItsGap() async throws {
+    var fixture = try await Fixture.make(recordScreen: true)
+    defer { fixture.remove() }
+    fixture.markDelay = 1.75
+    let during = try fixture.during
+    #expect(during.capturedAt < (try fixture.selection().at))
+    let html = try await fixture.preview(["--frames"])
+    #expect(images(in: html).count == 3)
+    #expect(html.contains("<b>Latest at or before the mark · +"))
+    #expect(html.contains("1.750 s before the mark"))
+    #expect(html.contains("Frame \(during.id ?? 0) ·"))
+    #expect(!html.contains("At the mark"))
 }

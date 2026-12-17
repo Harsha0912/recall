@@ -182,7 +182,7 @@ struct SpeechTrack: Equatable, Sendable {
 
 enum ScreenPhase: String, CaseIterable, Sendable {
     case before = "Before"
-    case during = "At the mark"
+    case during = "Latest at or before the mark"
     case after = "After"
 }
 

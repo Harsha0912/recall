@@ -47,7 +47,7 @@ struct FeedbackRequestError: Error, CustomStringConvertible {
 }
 
 enum UTCInstant {
-    nonisolated(unsafe) private static let pattern =
+    private static let pattern =
         #/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?Z$/#
 
     static func parse(_ text: String, option: String) throws -> Date {

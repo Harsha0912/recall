@@ -84,11 +84,13 @@ enum FeedbackPage {
             return "<p>Incomplete sequence. All images withheld.</p><ul>\(items)</ul>"
         case .samples(let samples):
             let figures = samples.map { sample in
-                """
-                <figure><b>\(sample.phase.rawValue) · +\(seconds(selection.offset(sample.capturedAt))) s</b>
-                <img alt="\(sample.phase.rawValue) screen sample" src="data:image/png;base64,\(sample.png.base64EncodedString())">
-                <small>\(escape(UTCInstant.text(sample.capturedAt))) · Display \(sample.displayID) · Frame \(sample.frameID) · Front app \(escape(sample.appName))</small></figure>
-                """
+                let lag = selection.at.timeIntervalSince(sample.capturedAt)
+                let gap = sample.phase == .during ? " · \(seconds(lag)) s before the mark" : ""
+                return """
+                    <figure><b>\(sample.phase.rawValue) · +\(seconds(selection.offset(sample.capturedAt))) s\(gap)</b>
+                    <img alt="\(sample.phase.rawValue) screen sample" src="data:image/png;base64,\(sample.png.base64EncodedString())">
+                    <small>\(escape(UTCInstant.text(sample.capturedAt))) · Display \(sample.displayID) · Frame \(sample.frameID) · Front app \(escape(sample.appName))</small></figure>
+                    """
             }.joined()
             return """
                 <div class=frames>\(figures)</div>
