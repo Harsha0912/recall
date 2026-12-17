@@ -345,6 +345,22 @@ func carriedKeyStartDoesNotHideTheRestOfTheKey(joiner: String) throws {
     #expect(next.contains("Done"))
 }
 
+@Test func carriedPasswordWithAnUnpairedSurrogateStaysMasked() throws {
+    func bridged(_ text: String) -> String {
+        let units = text.utf16.flatMap { $0 == 0xFFFD ? [0xD800] : [$0] }
+        return NSString(characters: units, length: units.count) as String
+    }
+    let value = "zz\u{FFFD} 4111111111111111 qq"
+    let (pipeline, _) = try makePipeline([
+        makeSnapshot(bridged("password: \(value)"), at: 1_800_000_000),
+        makeSnapshot(bridged(value), at: 1_800_000_005),
+    ])
+    try pipeline.captureOnce()
+    let next = try #require(savedText(try pipeline.captureOnce()))
+    #expect(!next.contains("zz"))
+    #expect(!next.contains("qq"))
+}
+
 @Test func recallWindowsStayOutOfTextCaptureAcrossProcesses() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }

@@ -218,7 +218,7 @@ public final class CapturePipeline {
     private static func lines(of secret: Redactor.Secret) -> [Redactor.Secret] {
         secret.text.split(whereSeparator: \.isNewline)
             .filter { $0.count >= minimumCarriedLength }
-            .map { Redactor.Secret(text: String($0), mask: secret.mask) }
+            .map { Redactor.Secret(text: native(String($0)), mask: secret.mask) }
     }
 
     private static let minimumCarriedLength = 8
@@ -248,8 +248,10 @@ public final class CapturePipeline {
         carrying carried: [Redactor.Secret]
     ) -> Moment {
         let longestFirst = carried.sorted { $0.text.count > $1.text.count }
-        let escaped = carried.isEmpty ? redacted : redactor.redact(redacted)
-        let text = Self.masking(longestFirst, in: redactor.redactEscapes(redacted: escaped))
+        let escaped = Self.native(carried.isEmpty ? redacted : redactor.redact(redacted))
+        let text = Self.native(
+            Self.masking(longestFirst, in: redactor.redactEscapes(redacted: escaped))
+        )
         return Moment(
             timestamp: snapshot.capturedAt,
             appName: snapshot.appName,
@@ -259,6 +261,13 @@ public final class CapturePipeline {
             text: text,
             source: source
         )
+    }
+
+    private static func native(_ text: String) -> String {
+        guard !text.isContiguousUTF8 else { return text }
+        var copy = text
+        copy.makeContiguousUTF8()
+        return (copy as NSString).isEqual(to: text) ? copy : text
     }
 
     private static func masking(_ secrets: [Redactor.Secret], in text: String) -> String {
