@@ -436,11 +436,12 @@ struct MCPVisualEvidenceTests {
         #expect(reply.images.count == 3)
         #expect(reply.images.map(visualDigest) == approved)
         #expect(reply.images.first == preview.image)
+        let allowed: Set<UInt8> = [0xE0, 0xC0, 0xC4, 0xDB, 0xDD, 0xDA]
         for (image, still) in zip(reply.images, reply.stills) {
             let strict = try #require(StrictJPEG(image))
             #expect(strict.markers.first == 0xE0)
             #expect(strict.markers.filter { [0xC0, 0xC1, 0xC2].contains($0) }.count == 1)
-            #expect(strict.markers.allSatisfy { [0xE0, 0xC0, 0xC4, 0xDB, 0xDD, 0xDA].contains($0) })
+            #expect(strict.markers.allSatisfy { allowed.contains($0) })
             #expect(strict.width == still["width"] as? Int)
             #expect(strict.height == still["height"] as? Int)
             #expect(max(strict.width, strict.height) == 768)

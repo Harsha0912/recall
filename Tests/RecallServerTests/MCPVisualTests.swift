@@ -105,9 +105,8 @@ struct MCPVisualTests {
         #expect(visualDigest(image) == approval.sha256)
         let size = try #require(visualPixelSize(image))
         let note = try #require(reply.note)
-        #expect(
-            Set(note.keys) == ["kind", "continuous", "requested", "images", "hasMore", "boundaries"]
-        )
+        let keys: Set = ["kind", "continuous", "requested", "images", "hasMore", "boundaries"]
+        #expect(Set(note.keys) == keys)
         #expect(note["kind"] as? String == "screen_stills")
         #expect(note["continuous"] as? Bool == false)
         #expect(note["hasMore"] as? Bool == false)
@@ -309,7 +308,8 @@ struct MCPVisualTests {
         for loose in [
             "2h", "14:05", "today", String(day), "5 minutes ago", "\(day)T10:00:00+05:30",
             "\(day)T10:00:00", "\(day)t10:00:00z", "\(day)T10:00:00Z tomorrow",
-            "\(day)T10:00:00.1234Z", "\(day)T10:00:00.\u{665}Z", "\(day)T10:00:0\u{665}Z", "\(day) 10:00:00Z",
+            "\(day)T10:00:00.1234Z", "\(day)T10:00:00.\u{665}Z", "\(day)T10:00:0\u{665}Z",
+            "\(day) 10:00:00Z",
         ] {
             let reply = try await screenImage(server, ["at": loose])
             #expect(reply.isError, "\(loose)")
