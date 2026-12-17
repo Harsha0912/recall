@@ -44,7 +44,9 @@ private func timelineQueries(in folder: URL, screens: [TimeInterval]) throws -> 
     let next = try #require(page.nextUntil)
     #expect(next == Date(timeIntervalSince1970: 51))
 
-    let older = try queries.timeline(QueryParameters(["limit": "4", "until": next.ISO8601Format()]))
+    let older = try queries.timeline(
+        QueryParameters(["limit": "4", "until": next.ISO8601Format()])
+    )
     #expect(older.entries.map(\.startedAt) == [Date(timeIntervalSince1970: 50)])
     #expect(!older.hasMore)
     #expect(older.nextUntil == nil)
@@ -57,7 +59,10 @@ private func timelineQueries(in folder: URL, screens: [TimeInterval]) throws -> 
     let tie = Date(timeIntervalSince1970: 50)
     try queries.database.transcripts.insert(
         TranscriptRecord(
-            stream: .mic, startedAt: tie, endedAt: tie.addingTimeInterval(1), text: "Hi"
+            stream: .mic,
+            startedAt: tie,
+            endedAt: tie.addingTimeInterval(1),
+            text: "Hi"
         )
     )
     let page = try queries.timeline(QueryParameters([:], now: tie.addingTimeInterval(10)))
