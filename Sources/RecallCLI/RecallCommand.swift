@@ -33,6 +33,7 @@ struct RecallCommand: AsyncParsableCommand {
             MCPCommand.self,
             ConnectCommand.self,
             VisualCommand.self,
+            FeedbackCommand.self,
             FrameCommand.self,
             DebugCommand.self,
             VersionCommand.self,
