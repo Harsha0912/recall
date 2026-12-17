@@ -11,7 +11,7 @@ import Testing
 
 @testable import RecallApp
 
-private struct PagingHistory {
+private struct PagingHistory: Sendable {
     let fixture: PanelSearchFixture
     private(set) var rows: [(key: PanelRowKey, item: SearchItem, kind: Int, sequence: Int)] = []
 
@@ -441,7 +441,7 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
 @MainActor @Test(.timeLimit(.minutes(2))) func panelLoadsMoreOnlyNearTheEndAndKeepsRowsInPlace()
     async throws
 {
-    let history = try PagingHistory()
+    let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
     let search = history.fixture.search
     let model = SearchPanelModel()
@@ -472,7 +472,7 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
         try #require(model.pageDemand != nil)
         await model.loadMore(using: search)
     }
-    let all = grouped(history.newestFirst)
+    let all = try await offMain { grouped(history.newestFirst) }
     #expect(model.items.map(\.rowKey) == all.map(\.key))
     #expect(model.items.map(\.similar) == all.map(\.similar))
     model.reachedRow(model.items.count)
@@ -481,7 +481,7 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
 
 @MainActor @Test(.timeLimit(.minutes(2)))
 func panelKeyboardSelectionLoadsAheadWhileAPageIsInFlight() async throws {
-    let history = try PagingHistory()
+    let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
     let search = history.fixture.search
     let model = SearchPanelModel()
@@ -508,7 +508,7 @@ func panelKeyboardSelectionLoadsAheadWhileAPageIsInFlight() async throws {
 @MainActor @Test(.timeLimit(.minutes(2))) func panelDropsAPageWhenTheSearchChangesOrAccessEnds()
     async throws
 {
-    let history = try PagingHistory()
+    let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
     let search = history.fixture.search
     let model = SearchPanelModel()
@@ -592,7 +592,7 @@ private struct SlowEngine: EmbeddingEngine {
 @MainActor @Test(.timeLimit(.minutes(2))) func panelRetriesAPageAfterATransientFailure()
     async throws
 {
-    let history = try PagingHistory(screens: 150, speech: 40)
+    let history = try await offMain { try PagingHistory(screens: 150, speech: 40) }
     defer { history.clean() }
     let failing = Switch()
     let engine = FlakyEngine(failing: failing)
@@ -634,7 +634,7 @@ private struct SlowEngine: EmbeddingEngine {
 
 @MainActor @Test(.timeLimit(.minutes(2)))
 func panelClosingWhileAPageLoadsLeavesRowsAndAllowsALaterLoad() async throws {
-    let history = try PagingHistory()
+    let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
     let search = history.fixture.search
     let model = SearchPanelModel()
@@ -778,7 +778,7 @@ func panelTiesOnAPageBoundaryKeepScreenBeforeSpeechAndNewerRowsFirst() async thr
     .timeLimit(.minutes(3))
 )
 func panelHostedListLoadsOlderPagesAsRowsAppear() async throws {
-    let history = try PagingHistory()
+    let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
     var state = MenuState()
     state.isDatabaseOpen = true
@@ -817,7 +817,7 @@ func panelHostedListLoadsOlderPagesAsRowsAppear() async throws {
         counts.append(model.items.count)
         try #require(counts.count < 40)
     }
-    let all = grouped(history.newestFirst)
+    let all = try await offMain { grouped(history.newestFirst) }
     #expect(model.items.map(\.rowKey) == all.map(\.key))
     #expect(model.items.map(\.similar) == all.map(\.similar))
     #expect(counts.count >= 5)
@@ -870,4 +870,10 @@ private func waitUntilLoading(_ model: SearchPanelModel) async throws {
 private func drain(_ model: SearchPanelModel, using search: PanelSearch) async throws {
     for _ in 0..<50 where model.pageDemand != nil { await model.loadMore(using: search) }
     try #require(model.pageDemand == nil)
+}
+
+private func offMain<Value: Sendable>(
+    _ work: @escaping @Sendable () throws -> Value
+) async throws -> Value {
+    try await Task.detached(operation: work).value
 }
