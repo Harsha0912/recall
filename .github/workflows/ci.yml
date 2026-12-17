@@ -65,6 +65,7 @@ jobs:
             aDeviceChangeSavesTheChunkAndStartsAgain
             pauseDropsTheChunksWaitingForTranscription
             discardingAlsoDropsChunksWaitingForTheHandler
+            anUnsureSpeechCheckKeepsTheAudio
           )
           for test_name in "${audio[@]}"; do
             probes="$probes|$test_name"
