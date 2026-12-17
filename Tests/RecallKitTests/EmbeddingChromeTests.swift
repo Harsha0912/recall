@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 @testable import RecallKit
 import RecallStorage
 import Testing
@@ -145,4 +146,82 @@ private func screen(_ text: String) -> Moment {
     #expect(first == ["com.example.notes": ["File", "Edit"]])
     #expect(cached == first)
     #expect(fresh == ["com.example.notes": ["View"]])
+}
+
+@Test func indexerRefreshesChromeAfterDeletion() async throws {
+    let fixture = try MeaningFixture()
+    try fixture.addMoment("Juniper approved")
+    for index in 1...5 {
+        try fixture.addMoment("Juniper approved\nnote \(index)", minutes: Double(index))
+    }
+    let indexer = fixture.indexer()
+    let store = fixture.database.embeddings
+    let model = fixture.engine.modelID
+    let now = MeaningFixture.start.addingTimeInterval(420)
+    let pending = try store.pendingMoments(model: model, settledBefore: now, limit: 5)
+    let chrome = try await indexer.cachedChrome(for: pending, now: now)
+    #expect(chrome == ["com.example.notes": ["Juniper approved"]])
+
+    let deleted = try fixture.database.deleteRecords(
+        from: MeaningFixture.start.addingTimeInterval(60),
+        to: now
+    )
+    #expect(deleted.moments == 5)
+    _ = try await indexer.indexAll { now }
+
+    let full = EmbeddingStore.chunkKey(model: model, text: "Notes | Untitled\nJuniper approved")
+    let header = EmbeddingStore.chunkKey(model: model, text: "Notes | Untitled")
+    #expect(try store.storedChunkKeys([full, header]) == [full])
+}
+
+private actor DeletingNotesEngine: EmbeddingEngine {
+    let modelID = "deleting-notes"
+    let dimensions = 2
+    let maxCharacters = 200
+    let rejectHeader: Bool
+    var remove: (@Sendable () throws -> Void)?
+
+    init(rejectHeader: Bool, remove: @escaping @Sendable () throws -> Void) {
+        self.rejectHeader = rejectHeader
+        self.remove = remove
+    }
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) throws -> [[Float]] {
+        try remove?()
+        remove = nil
+        if rejectHeader && texts == ["Notes | Untitled"] { return [] }
+        return texts.map { _ in [1, 0] }
+    }
+}
+
+@Test(arguments: [1, 16], [true, false])
+func retainedNoteKeepsItsBodyWhenSimilarNotesVanishDuringIndexing(
+    batch: Int,
+    rejectHeader: Bool
+) async throws {
+    let fixture = try MeaningFixture()
+    let database = fixture.database
+    let now = MeaningFixture.start.addingTimeInterval(420)
+    try fixture.addMoment("Juniper approved")
+    for index in 1...5 {
+        try fixture.addMoment("Juniper approved\nnote \(index)", minutes: Double(index))
+    }
+    let engine = DeletingNotesEngine(rejectHeader: rejectHeader) {
+        _ = try database.deleteRecords(from: MeaningFixture.start.addingTimeInterval(60), to: now)
+    }
+    let indexer = EmbeddingIndexer(
+        database: database,
+        engine: engine,
+        battery: .never,
+        batchSize: batch
+    )
+    let count = try await indexer.indexAll { now }
+    let key = EmbeddingStore.chunkKey(
+        model: engine.modelID,
+        text: "Notes | Untitled\nJuniper approved"
+    )
+    #expect(count == 1)
+    #expect(try database.embeddings.storedChunkKeys([key]) == [key])
 }
