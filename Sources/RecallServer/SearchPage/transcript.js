@@ -51,38 +51,38 @@ export async function showTranscript(area, result, isCurrent) {
 }
 
 function confirmedHit(page, result) {
-  const hit = transcriptHit(page, result);
-  if (!hit) return;
+  if (result.kind !== "audio" || !result.stream ||
+      !result.startedAt || !result.endedAt || !result.snippet) return;
+  if (ambiguousResults.has(result)) return;
+  const simultaneous = page.entries.filter(entry =>
+    entry.kind === "audio" && entry.startedAt === result.startedAt &&
+    entry.endedAt === result.endedAt && entry.stream === result.stream);
+  const matches = simultaneous.filter(entry => entry.speaker === result.speaker);
+  const excerpts = matches.filter(entry => matchesExcerpt(entry.text, result.snippet));
+  if (excerpts.length > 1) ambiguousResults.add(result);
+  if (excerpts.length !== 1) return;
+  if (page.hasMore && !(Date.parse(page.nextSince) > Date.parse(result.startedAt))) return;
+  const speakers = speakersByResult.get(result);
+  if (matches.length !== 1 && !simultaneous.some(entry =>
+    entry.speaker !== result.speaker && speakers?.has(entry.speaker) &&
+    matchesExcerpt(entry.text, result.snippet))) return;
+  const hit = excerpts[0];
+  if (!ownsExcerpt(hit, result, speakers?.get(result.speaker))) return;
   const text = hit.text.normalize().trim();
   const first = firstTextByResult.get(result);
   if (first === undefined) firstTextByResult.set(result, text);
   else if (first !== text) return;
-  return hit;
+  if (matches.length === 1) return hit;
 }
 
-function transcriptHit(page, result) {
-  if (result.kind !== "audio" || !result.stream ||
-      !result.startedAt || !result.endedAt || !result.snippet) return;
-  if (ambiguousResults.has(result)) return;
-  const matches = page.entries.filter(entry =>
-    entry.kind === "audio" && entry.startedAt === result.startedAt &&
-    entry.endedAt === result.endedAt && entry.stream === result.stream &&
-    entry.speaker === result.speaker);
-  const excerpts = matches.filter(entry => matchesExcerpt(entry.text, result.snippet));
-  if (excerpts.length > 1) ambiguousResults.add(result);
-  if (matches.length !== 1) return;
-  if (page.hasMore && !(Date.parse(page.nextSince) > Date.parse(result.startedAt))) return;
-  const hit = excerpts[0];
-  if (!hit) return;
-
-  const group = speakersByResult.get(result)?.get(result.speaker);
-  if (!group || group.size === 1) return hit;
+function ownsExcerpt(hit, result, group) {
+  if (!group || group.size === 1) return true;
   const exact = group.get(hit.text.normalize().trim());
-  if (exact) return exact === result ? hit : undefined;
+  if (exact) return exact === result;
   for (const other of group.values()) {
-    if (other !== result && matchesExcerpt(hit.text, other.snippet)) return;
+    if (other !== result && matchesExcerpt(hit.text, other.snippet)) return false;
   }
-  return hit;
+  return true;
 }
 
 function excerptText(snippet) {

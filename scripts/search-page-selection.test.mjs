@@ -251,6 +251,37 @@ test("reopening a clipped result after speaker corrections cannot switch passage
   assert.deepEqual(await highlighted(corrected, result), []);
 });
 
+test("unrelated same-speaker speech cannot redirect a clipped peer after corrections", async () => {
+  const snippet = "please **open** the map and follow the blue line to the next…";
+  const result = { ...audio, speaker: "Rowan", snippet };
+  const peer = { ...result, speaker: "Iris" };
+  rememberAmbiguousResults([result, peer]);
+  const prefix = "please open the map and follow the blue line to the next ";
+  const cafe = { ...mic, speaker: "Rowan", text: prefix + "café" };
+  const hospital = { ...mic, speaker: "Iris", text: prefix + "hospital" };
+  const unrelated = { ...mic, speaker: "Iris", text: "the train is due at noon" };
+  const corrected = [
+    { ...cafe, speaker: "Iris" },
+    { ...hospital, speaker: "Rowan" },
+    { ...unrelated, speaker: "Rowan" },
+  ];
+  const original = [cafe, hospital, unrelated];
+  assert.deepEqual(await highlighted(original, result), [0]);
+  assert.deepEqual(await highlighted(corrected, peer), []);
+  assert.deepEqual(await highlighted([cafe, hospital], peer), [1]);
+
+  const fresh = { ...peer };
+  rememberAmbiguousResults([{ ...result }, fresh]);
+  assert.deepEqual(await highlighted(original, fresh), []);
+  assert.deepEqual(await highlighted(corrected, fresh), []);
+  assert.deepEqual(await highlighted([cafe, hospital], fresh), [1]);
+
+  const alone = { ...peer };
+  rememberAmbiguousResults([{ ...result }, alone]);
+  assert.deepEqual(await highlighted([hospital, unrelated], alone), []);
+  assert.deepEqual(await highlighted(corrected, alone), [0]);
+});
+
 test("closed and incomplete contexts cannot establish another speaker’s match", async () => {
   const result = { ...audio, speaker: "Rowan", snippet: "please **open** the map…" };
   const other = { ...result, speaker: "Iris" };
