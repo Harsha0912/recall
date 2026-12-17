@@ -48,6 +48,35 @@ class SearchDayTests(unittest.TestCase):
             r["hits"] = []
         self.assertIsNone(grade(rows)["top1_median_ms"])
 
+    def test_adjacent_decision_does_not_earn_first_place_or_speed(self):
+        rows = ideal()
+        rows[0]["hits"] = ["e02", "e01"]
+        decision = next(r for r in rows if r["id"] == "q12")
+        decision.update(hits=["e19", "e18"], ms=99)
+        result = grade(rows)
+        self.assertEqual(result["ranks"]["q12"], 2)
+        self.assertEqual(result["top"], {"1": 11, "3": 13, "5": 13})
+        self.assertEqual(result["presentation"],
+                         {"strict_top1": 11, "top1_or_adjacent": 12, "q12": "adjacent"})
+        self.assertEqual(result["top1_max_ms"], 10)
+        self.assertFalse(result["retrieval_pass"])
+
+    def test_only_the_repeated_proposal_can_precede_the_decision(self):
+        rows = ideal()
+        decision = next(r for r in rows if r["id"] == "q12")
+        for hits, outcome, total in [
+                (["e18", "e19"], "first", 13),
+                (["e19", "e01", "e18"], "miss", 12),
+                (["e01", "e18"], "miss", 12),
+                (["e19"], "miss", 12),
+                ([], "miss", 12)]:
+            with self.subTest(hits=hits):
+                decision["hits"] = hits
+                report = grade(rows)["presentation"]
+                self.assertEqual(report["q12"], outcome)
+                self.assertEqual(report["top1_or_adjacent"], total)
+        self.assertNotIn("presentation", grade(ideal("held"), "held"))
+
     def test_protected_and_old_rows(self):
         for e in fixture("day")["events"]:
             if e["state"] == "active":
