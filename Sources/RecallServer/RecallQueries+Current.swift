@@ -378,10 +378,18 @@ extension RecallQueries {
         clock: DateFormatter
     ) -> String? {
         let recent = now.addingTimeInterval(TimeInterval(-3_600 * lastCallHours))
-        let spans = CallSpanDetector.spans(moments: moments, transcripts: transcripts)
-        guard let span = spans.filter({ $0.end >= recent }).max(by: { $0.end < $1.end }) else {
-            return nil
+        let spans = CallSpanDetector.spans(
+            moments: moments,
+            transcripts: transcripts,
+            minimumSpeech: 0
+        )
+        let eligible = spans.indices.filter {
+            spans[$0].end >= recent
+                && spans[$0].speechSeconds >= CallSpanDetector.defaultMinimumSpeech
         }
+        guard let index = eligible.max(by: { spans[$0].end < spans[$1].end }) else { return nil }
+        let span = spans[index]
+        let nextStart = spans.dropFirst(index + 1).first?.start ?? .distantFuture
         let name: String
         switch span.platform {
         case .zoom:
@@ -394,7 +402,7 @@ extension RecallQueries {
             name = "Google Meet"
         }
         let inside = transcripts.filter { line in
-            line.startedAt >= span.start && line.startedAt <= span.end
+            line.startedAt >= span.start && line.startedAt <= span.end && line.startedAt < nextStart
         }
         let speakers = Set(
             inside.compactMap { line -> String? in
