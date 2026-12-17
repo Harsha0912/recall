@@ -229,6 +229,37 @@ test("two overlapping clipped excerpts cannot claim the same surviving speech", 
   assert.deepEqual(await highlighted([entry], exact), [0]);
 });
 
+test("reopening a clipped result after speaker corrections cannot switch passages", async () => {
+  const snippet = "please **open** the map and follow the blue line to the next…";
+  const result = { ...audio, speaker: "Rowan", snippet };
+  const other = { ...result, speaker: "Iris" };
+  rememberAmbiguousResults([result, other]);
+  const prefix = "please open the map and follow the blue line to the next ";
+  const station = { ...mic, speaker: "Rowan", text: prefix + "café" };
+  const hospital = { ...mic, speaker: "Iris", text: prefix + "hospital" };
+  const corrected = [{ ...station, speaker: "Iris" }, { ...hospital, speaker: "Rowan" }];
+  assert.deepEqual(await highlighted([station, hospital], result), [0]);
+  assert.deepEqual(await highlighted(corrected, result), []);
+  assert.deepEqual(await highlighted(corrected, result), []);
+  assert.deepEqual(await highlighted([hospital, { ...station, text: station.text.normalize("NFD") }], result), [1]);
+
+  const fresh = { ...result };
+  rememberAmbiguousResults([fresh, { ...other }]);
+  assert.deepEqual(await highlighted(corrected, fresh), [1]);
+  assert.deepEqual(await highlighted(corrected, result), []);
+});
+
+test("a stale or inconclusive response cannot establish a clipped match", async () => {
+  const result = { ...audio, snippet: "please **open** the map…" };
+  const done = showTranscript(new Element(), result, () => false);
+  pending.get("/v1/context").resolve(Response.json({ transcript: { entries: [mic] } }));
+  pending.clear();
+  await done;
+  assert.deepEqual(await highlighted([mic], result, { hasMore: true }), []);
+  assert.deepEqual(await highlighted([mic, { ...mic, text: "other" }], result), []);
+  assert.deepEqual(await highlighted([{ ...mic, text: "please open the map later" }], result), [0]);
+});
+
 test("reopening an ambiguous result cannot mark the surviving row", async () => {
   const result = { ...audio };
   assert.deepEqual(await highlighted([mic, mic], result), []);

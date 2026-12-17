@@ -3,6 +3,7 @@ import { getJSON } from "./api.js";
 
 const ambiguousResults = new WeakSet();
 const excerptsByResult = new WeakMap();
+const firstTextByResult = new WeakMap();
 
 export function rememberAmbiguousResults(results) {
   const groups = new Map();
@@ -32,7 +33,13 @@ export async function showTranscript(area, result, isCurrent) {
     area.replaceChildren(message("Nothing was transcribed within a minute of this time."));
     return;
   }
-  const hit = transcriptHit(context.transcript, result);
+  let hit = transcriptHit(context.transcript, result);
+  if (hit) {
+    const text = hit.text.normalize().trim();
+    const first = firstTextByResult.get(result);
+    if (first === undefined) firstTextByResult.set(result, text);
+    else if (first !== text) hit = undefined;
+  }
   area.replaceChildren(el("ol", { class: "transcript" }, entries.map((entry) =>
     el("li", { class: entry === hit ? "hit" : null, "aria-current": entry === hit ? "true" : null }, [
       el("time", { datetime: entry.startedAt, text: formatTime(new Date(entry.startedAt)) }),
