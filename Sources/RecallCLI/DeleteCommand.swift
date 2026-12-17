@@ -32,7 +32,13 @@ struct DeleteCommand: ParsableCommand {
             throw ExitCode.failure
         }
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print("No recordings yet.")
+            if try DatabaseUpgrade.hasBackupFiles(in: data.directory) {
+                let message =
+                    "The main database is missing. Local backup files remain. Nothing was deleted.\n"
+                FileHandle.standardError.write(Data(message.utf8))
+                throw ExitCode.failure
+            }
+            print("No Recall database found. Nothing was deleted.")
             return
         }
         switch try BufferDiscardRequest(dataDirectory: data.directory).send() {

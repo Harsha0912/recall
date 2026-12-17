@@ -126,6 +126,16 @@ public struct DatabaseUpgrade: Sendable {
         (try? listBackups(in: directory)) ?? []
     }
 
+    package static func hasBackupFiles(in directory: URL) throws -> Bool {
+        do {
+            return try !listBackups(in: directory, includingSidecars: true).isEmpty
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        } catch {
+            throw BackupRetirement.Failure.unreadable
+        }
+    }
+
     static func listBackups(in directory: URL, includingSidecars: Bool = false) throws
         -> [(name: String, date: Date)]
     {
