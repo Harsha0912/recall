@@ -146,5 +146,5 @@ extension RedactionRule {
         caseInsensitive: true,
         secretGroup: 1,
         isSecret: SecretChecks.looksRandom
-    )
+    ).requiringAssignmentSeparator()
 }

@@ -52,7 +52,7 @@ extension RedactionRule {
             + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
         caseInsensitive: true,
         secretGroup: 1
-    )
+    ).requiringAssignmentSeparator()
 
     public static let passwordSentence = RedactionRule(
         name: "Password in a sentence",
