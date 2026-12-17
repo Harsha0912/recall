@@ -121,6 +121,7 @@ public struct Redactor: Sendable {
                 )
             }
         }
+        guard !secrets.isEmpty else { return (text, []) }
         let ranges = Self.merged(secrets)
         carried.track(replacements: ranges, mask: rule.mask)
         let output = NSMutableString(string: text)
