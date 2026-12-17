@@ -1,0 +1,732 @@
+import AppKit
+import RecallKit
+import SwiftUI
+import Testing
+import UniformTypeIdentifiers
+
+@testable import RecallApp
+
+@MainActor
+private final class ReceiptSink: ShareApprovalSink {
+    var recorded: [ShareSubmission] = []
+    var revoked: [ShareSubmission] = []
+    var replies: [ShareHandoff] = []
+    var holding = false
+    private var held: [CheckedContinuation<ShareHandoff, Never>] = []
+
+    var waiting: Int { held.count }
+
+    func record(_ submission: ShareSubmission) async -> ShareHandoff {
+        recorded.append(submission)
+        if holding {
+            return await withCheckedContinuation { held.append($0) }
+        }
+        return replies.isEmpty ? .confirmed : replies.removeFirst()
+    }
+
+    func reply(_ handoff: ShareHandoff) async throws {
+        try #require(!held.isEmpty)
+        held.removeFirst().resume(returning: handoff)
+        await settle()
+    }
+
+    func revoke(_ submission: ShareSubmission) {
+        revoked.append(submission)
+    }
+
+    func drain() {
+        while !held.isEmpty {
+            held.removeFirst().resume(returning: .refused(.failed))
+        }
+    }
+}
+
+@MainActor
+private func settle() async {
+    for _ in 0..<20 {
+        await Task.yield()
+    }
+}
+
+private struct BrokenClock: Error {}
+
+@MainActor
+private final class Clock {
+    private var sleepers: [CheckedContinuation<Void, any Error>] = []
+
+    func wait(_ duration: Duration) async throws {
+        #expect(duration == ShareApprovalModel.replyLimit)
+        try await withCheckedThrowingContinuation { sleepers.append($0) }
+    }
+
+    func fire() async throws {
+        try #require(!sleepers.isEmpty)
+        sleepers.removeFirst().resume()
+        await settle()
+    }
+
+    func drain() {
+        while !sleepers.isEmpty {
+            sleepers.removeFirst().resume(throwing: CancellationError())
+        }
+    }
+}
+
+private let moment = Date(timeIntervalSince1970: 1_800_000_000)
+private let later = moment.addingTimeInterval(2)
+private let registration = UUID(uuidString: "5EED0000-0000-4000-8000-000000000001")!
+private let assistant = ShareRecipient(app: .claudeDesktop, registration: registration)
+
+private func image(width: Int = 64, height: Int = 40, marked: Bool = false, noise: Bool = false)
+    -> CGImage
+{
+    let context = CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    if marked {
+        context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 8, y: 8, width: 8, height: 8))
+    }
+    if noise {
+        let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for offset in 0..<(context.bytesPerRow * height) where offset % 4 != 3 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            pixels[offset] = UInt8(truncatingIfNeeded: state >> 56)
+        }
+    }
+    return context.makeImage()!
+}
+
+private func encoded(_ image: CGImage, type: UTType, progressive: Bool = false) -> Data {
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(
+        destination,
+        image,
+        [
+            kCGImageDestinationLossyCompressionQuality: 1.0,
+            kCGImagePropertyJFIFDictionary: [kCGImagePropertyJFIFIsProgressive: progressive],
+        ] as CFDictionary
+    )
+    #expect(CGImageDestinationFinalize(destination))
+    return data as Data
+}
+
+private func jpeg(_ image: CGImage = image(), progressive: Bool = false) -> Data {
+    let bytes = [UInt8](encoded(image, type: .jpeg, progressive: progressive))
+    var kept: [UInt8] = [0xFF, 0xD8]
+    var index = 2
+    while bytes[index + 1] != 0xDA {
+        let end = index + 2 + (Int(bytes[index + 2]) << 8 | Int(bytes[index + 3]))
+        let marker = bytes[index + 1]
+        let jfif = marker == 0xE0 && bytes[(index + 4)...].starts(with: Array("JFIF\0".utf8))
+        if jfif || !(0xE1...0xFE).contains(marker) && marker != 0xE0 {
+            kept += bytes[index..<end]
+        }
+        index = end
+    }
+    return Data(kept + bytes[index...])
+}
+
+private func inserting(_ segment: [UInt8], into data: Data, at offset: Int = 2) -> Data {
+    let bytes = [UInt8](data)
+    return Data(bytes[..<offset] + segment + bytes[offset...])
+}
+
+private func segment(_ marker: UInt8, in data: Data) -> Range<Int>? {
+    let bytes = [UInt8](data)
+    var index = 2
+    while index + 3 < bytes.count {
+        if bytes[index + 1] == marker {
+            let length = Int(bytes[index + 2]) << 8 | Int(bytes[index + 3])
+            return marker == 0xDA ? index..<(bytes.count - 2) : index..<(index + 2 + length)
+        }
+        guard bytes[index + 1] != 0xDA else { return nil }
+        index += 2 + (Int(bytes[index + 2]) << 8 | Int(bytes[index + 3]))
+    }
+    return nil
+}
+
+private func still(
+    _ frameID: Int64 = 1,
+    at time: Date = moment,
+    display: UInt32 = 1,
+    data: Data = jpeg()
+) throws -> ShareStill {
+    try #require(ShareStill(frameID: frameID, displayID: display, capturedAt: time, jpeg: data))
+}
+
+private func material(
+    time: Date = moment,
+    recipient: ShareRecipient = assistant,
+    frames: [ShareFrame]? = nil
+) throws -> ShareMaterial {
+    let fallback: [ShareFrame] = [
+        .screen(try still()), .withheld(capturedAt: later, reason: .privacyRule),
+    ]
+    return try #require(
+        ShareMaterial(time: time, recipient: recipient, frames: frames ?? fallback)
+    )
+}
+
+@MainActor
+private final class Harness {
+    let model: ShareApprovalModel
+    let appearance: NSAppearance
+    let window: NSWindow
+    var host: NSHostingView<ShareApprovalView>
+
+    init(_ model: ShareApprovalModel, appearance: NSAppearance.Name = .aqua) {
+        _ = NSApplication.shared
+        self.model = model
+        self.appearance = NSAppearance(named: appearance)!
+        host = NSHostingView(rootView: ShareApprovalView(model: model))
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        refresh()
+    }
+
+    func refresh() {
+        host = NSHostingView(rootView: ShareApprovalView(model: model))
+        host.appearance = appearance
+        host.wantsLayer = true
+        appearance.performAsCurrentDrawingAppearance {
+            host.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+    }
+
+    func key(_ characters: String, code: UInt16) {
+        refresh()
+        let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: false,
+            keyCode: code
+        )!
+        _ = window.performKeyEquivalent(with: event)
+        host.layoutSubtreeIfNeeded()
+    }
+
+    func button(_ title: String) -> ShareButton? {
+        refresh()
+        return ShareApprovalView(model: model).buttons.first { $0.title == title }
+    }
+
+    func press(_ title: String) async throws {
+        let button = try #require(button(title))
+        if button.enabled { button.action() }
+        await settle()
+    }
+
+    func render(_ name: String, bands: Int = 2) throws -> (bands: [Int], runs: Int) {
+        refresh()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let folder = ProcessInfo.processInfo.environment["RECALL_SHARE_RENDER_DIR"] {
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+        let image = try #require(rep.cgImage)
+        let width = image.width
+        let height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer in
+            guard
+                let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        #expect(drawn)
+        var counts = [Int](repeating: 0, count: bands)
+        var columns = [Bool](repeating: false, count: width)
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = (y * width + x) * 4
+                guard pixels[offset] > 200, pixels[offset + 1] < 60, pixels[offset + 2] > 200
+                else { continue }
+                columns[x] = true
+                let place = x * bands * 10 / width
+                guard (2...7).contains(place % 10) else { continue }
+                counts[place / 10] += 1
+            }
+        }
+        let runs = zip([false] + columns, columns).count { !$0 && $1 }
+        return (counts, runs)
+    }
+
+    func close() {
+        window.close()
+    }
+}
+
+struct ShareApprovalTests {
+    @Test func fingerprintCoversEveryShownOrBoundDetail() throws {
+        let base = try material()
+        #expect(try material().fingerprint == base.fingerprint)
+        let variants = [
+            try material(time: moment.addingTimeInterval(0.001)),
+            try material(recipient: ShareRecipient(app: .codex, registration: registration)),
+            try material(recipient: ShareRecipient(app: .claudeDesktop, registration: UUID())),
+            try material(frames: [
+                .screen(still(data: jpeg(image(marked: true)))),
+                .withheld(capturedAt: later, reason: .privacyRule),
+            ]),
+            try material(frames: [
+                .screen(still(2)), .withheld(capturedAt: later, reason: .privacyRule),
+            ]),
+            try material(frames: [
+                .screen(still(display: 2)), .withheld(capturedAt: later, reason: .privacyRule),
+            ]),
+            try material(frames: [
+                .screen(still(at: moment.addingTimeInterval(0.001))),
+                .withheld(capturedAt: later, reason: .privacyRule),
+            ]),
+            try material(frames: [
+                .screen(still()), .withheld(capturedAt: later, reason: .notSaved),
+            ]),
+            try material(frames: [.screen(still())]),
+            try material(frames: [.screen(still()), .screen(still(2, at: later))]),
+        ]
+        let fingerprints = Set(variants.map(\.fingerprint) + [base.fingerprint])
+        #expect(fingerprints.count == variants.count + 1)
+    }
+
+    @Test func stillAcceptsOnlyACanonicalJPEGWithinLimits() throws {
+        let clean = jpeg()
+        func make(_ data: Data) -> ShareStill? {
+            ShareStill(frameID: 1, displayID: 1, capturedAt: moment, jpeg: data)
+        }
+        let accepted = try #require(make(clean))
+        #expect(accepted.jpeg == clean)
+        #expect(accepted.width == 64 && accepted.height == 40)
+        #expect(make(clean + Data("hidden".utf8)) == nil)
+        #expect(make(clean.prefix(clean.count - 2)) == nil)
+        #expect(make(clean.prefix(clean.count / 2)) == nil)
+        #expect(
+            make(inserting([0xFF, 0xFE, 0x00, 0x08] + Array("hidden".utf8), into: clean)) == nil
+        )
+        #expect(
+            make(inserting([0xFF, 0xE1, 0x00, 0x08] + Array("Exif\0\0".utf8), into: clean)) == nil
+        )
+        #expect(
+            make(inserting([0xFF, 0xE0, 0x00, 0x08] + Array("JFXX\0\0".utf8), into: clean)) == nil
+        )
+        let jfif = try #require(segment(0xE0, in: clean))
+        #expect(jfif == 2..<20)
+        let thumbnail: [UInt8] =
+            [0xFF, 0xE0, 0x00, 0x16] + Array("JFIF\0".utf8) + [1, 1, 0, 0, 1, 0, 1, 2, 1]
+            + [UInt8](repeating: 0x41, count: 6)
+        #expect(make(Data([0xFF, 0xD8] + thumbnail + [UInt8](clean)[20...])) == nil)
+        let restart: [UInt8] = [0xFF, 0xDD, 0x00, 0x04, 0x00, 0x00]
+        #expect(make(inserting(restart, into: clean, at: 20)) != nil)
+        let longRestart: [UInt8] = [0xFF, 0xDD, 0x00, 0x05, 0x00, 0x00, 0x00]
+        #expect(make(inserting(longRestart, into: clean, at: 20)) == nil)
+        let tables = try #require(segment(0xDB, in: clean))
+        let table = Array([UInt8](clean)[tables])
+        #expect(make(inserting(table, into: clean, at: tables.upperBound)) == nil)
+        let unused: [UInt8] = [0xFF, 0xDB, 0x00, 0x43, 0x03] + [UInt8](repeating: 1, count: 64)
+        #expect(make(inserting(unused, into: clean, at: 20)) == nil)
+        var padded = [UInt8](clean)
+        padded[tables.lowerBound + 3] += 1
+        padded.insert(0, at: tables.upperBound)
+        #expect(make(Data(padded)) == nil)
+        let scan = try #require(segment(0xDA, in: clean))
+        let bytes = [UInt8](clean)
+        #expect(make(Data(bytes[..<scan.upperBound] + bytes[scan] + [0xFF, 0xD9])) == nil)
+        let progressive = jpeg(progressive: true)
+        #expect(segment(0xC2, in: progressive) != nil)
+        #expect(make(progressive) == nil)
+        #expect(make(encoded(image(), type: .png)) == nil)
+        #expect(make(Data("not an image".utf8)) == nil)
+        #expect(make(jpeg(image(width: 768, height: 400))) != nil)
+        #expect(make(jpeg(image(width: 769, height: 400))) == nil)
+        let heavy = jpeg(image(width: 768, height: 768, noise: true))
+        #expect(heavy.count > ShareStill.byteLimit)
+        #expect(make(heavy) == nil)
+    }
+
+    @Test func materialAcceptsOnlyAShortSequenceFromOneMoment() throws {
+        let stills = try (0..<4).map {
+            try still(Int64($0), at: moment.addingTimeInterval(Double($0)))
+        }
+        func make(_ frames: [ShareFrame], at time: Date = moment) -> ShareMaterial? {
+            ShareMaterial(time: time, recipient: assistant, frames: frames)
+        }
+        #expect(make([]) == nil)
+        #expect(make(stills.prefix(3).map(ShareFrame.screen)) != nil)
+        #expect(make(stills.map(ShareFrame.screen)) == nil)
+        #expect(make([.screen(stills[1]), .screen(stills[0])]) == nil)
+        #expect(make([.screen(stills[0]), .screen(try still(0, at: later))]) == nil)
+        #expect(make([.screen(stills[0]), .screen(try still(2, at: later, display: 2))]) == nil)
+        #expect(make([.screen(stills[0])], at: moment.addingTimeInterval(61)) == nil)
+        #expect(make([.screen(try still(at: moment.addingTimeInterval(-86_400)))]) == nil)
+        #expect(
+            make([
+                .withheld(capturedAt: moment.addingTimeInterval(-40), reason: .notSaved),
+                .screen(try still(at: moment.addingTimeInterval(40))),
+            ]) == nil
+        )
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func nothingIsApprovedUntilApproveOnceIsPressed() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let model = ShareApprovalModel(sink: sink)
+        let base = try material()
+        let harness = Harness(model)
+        defer { harness.close() }
+        #expect(model.state == .empty)
+        #expect(harness.button("Approve once") == nil)
+        #expect(try harness.render("empty").runs == 0)
+        var view: ShareApprovalView { ShareApprovalView(model: model) }
+        #expect(view.headline == "Nothing selected")
+        #expect(view.detail == nil && view.warning == nil && view.status == nil)
+        #expect(!model.approve(base.fingerprint))
+        model.review(base)
+        #expect(try harness.render("reviewing").runs == 1)
+        #expect(view.headline == "Share with Claude Desktop?")
+        #expect(view.detail == "Connection 5EED0000")
+        #expect(view.warning == "Images can show private text. Recall can’t hide it.")
+        #expect(view.status == "1 screen, 1 withheld")
+        #expect(ShareApprovalModel.replyLimit == .seconds(30))
+        let shown = ShareApprovalView(model: model).buttons
+        #expect(shown.map(\.title) == ["Cancel", "Approve once"])
+        #expect(shown.map(\.cancels) == [true, false])
+        harness.key("\r", code: 36)
+        await settle()
+        #expect(model.state == .reviewing(base))
+        #expect(sink.recorded.isEmpty)
+        try await harness.press("Approve once")
+        #expect(model.state == .approved(base))
+        #expect(sink.recorded.map(\.material) == [base])
+        #expect(sink.recorded.first?.material.frames.first == .screen(try still(data: jpeg())))
+        if case .screen(let approved) = sink.recorded.first?.material.frames.first {
+            #expect(approved.jpeg == jpeg())
+        }
+        #expect(!model.approve(base.fingerprint))
+        #expect(harness.button("Approve once")?.enabled == false)
+        try await harness.press("Approve once")
+        #expect(sink.recorded.count == 1)
+        #expect(try harness.render("approved").runs == 1)
+        #expect(view.headline == "Approved once for Claude Desktop")
+        #expect(harness.button("Revoke")?.cancels == true)
+        model.review(base)
+        #expect(model.state == .reviewing(base))
+        #expect(sink.revoked == sink.recorded)
+        model.cancel()
+        #expect(view.headline == "No active approval")
+        #expect(view.buttons.isEmpty)
+        #expect(!model.approve(base.fingerprint))
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func changingTheSelectionNeedsAFreshApproval() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let model = ShareApprovalModel(sink: sink)
+        let base = try material()
+        let otherRegistration = try material(
+            recipient: ShareRecipient(app: .claudeDesktop, registration: UUID())
+        )
+        let otherPixels = try material(frames: [
+            .screen(still(data: jpeg(image(marked: true)))),
+            .withheld(capturedAt: later, reason: .privacyRule),
+        ])
+        model.review(base)
+        model.review(otherRegistration)
+        #expect(!model.approve(base.fingerprint))
+        model.review(otherPixels)
+        #expect(!model.approve(otherRegistration.fingerprint))
+        await settle()
+        #expect(sink.recorded.isEmpty)
+        #expect(model.approve(otherPixels.fingerprint))
+        await settle()
+        #expect(model.state == .approved(otherPixels))
+        #expect(sink.recorded.map(\.material) == [otherPixels])
+        model.review(base)
+        #expect(sink.revoked == sink.recorded)
+        #expect(!model.approve(otherPixels.fingerprint))
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func cancelAndRevokeShareNothing() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let model = ShareApprovalModel(sink: sink)
+        let base = try material()
+        model.review(base)
+        let harness = Harness(model)
+        defer { harness.close() }
+        harness.key("\u{1b}", code: 53)
+        #expect(model.state == .cancelled)
+        #expect(!model.approve(base.fingerprint))
+        _ = try harness.render("cancelled")
+        #expect(harness.button("Cancel") == nil)
+        await settle()
+        #expect(sink.recorded.isEmpty)
+        #expect(sink.revoked.isEmpty)
+        model.review(base)
+        try await harness.press("Approve once")
+        #expect(sink.recorded.map(\.material) == [base])
+        harness.key("\u{1b}", code: 53)
+        #expect(model.state == .cancelled)
+        #expect(sink.revoked == sink.recorded)
+        model.review(base)
+        try await harness.press("Approve once")
+        try await harness.press("Revoke")
+        #expect(model.state == .cancelled)
+        #expect(sink.revoked == sink.recorded)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func refusalKeepsThePreviewAndNeverResends() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let model = ShareApprovalModel(sink: sink)
+        let base = try material()
+        let harness = Harness(model)
+        defer { harness.close() }
+        let reasons: [ShareRefusal] = [.expired, .stale, .unavailable, .failed]
+        for reason in reasons {
+            sink.replies = [.refused(reason), .confirmed]
+            model.review(base)
+            try await harness.press("Approve once")
+            #expect(model.state == .refused(base, reason))
+            let shown = try harness.render("refused-\(reason)")
+            #expect(shown.bands[0] > 1000 && shown.bands[1] == 0 && shown.runs == 1)
+            let view = ShareApprovalView(model: model)
+            #expect(view.headline == "Not approved for Claude Desktop")
+            #expect(view.status == reason.message)
+            #expect(harness.button("Approve once")?.enabled == false)
+            try await harness.press("Approve once")
+            #expect(!model.approve(base.fingerprint))
+            await settle()
+            #expect(model.state == .refused(base, reason))
+        }
+        for reason in reasons + [.timedOut] {
+            let message = reason.message.lowercased()
+            #expect(!message.contains("shared") && !message.contains("sent"))
+            #expect(!message.contains("deliver"))
+        }
+        #expect(sink.recorded.count == reasons.count)
+        #expect(sink.revoked.isEmpty)
+        try await harness.press("Cancel")
+        #expect(model.state == .cancelled)
+        #expect(sink.revoked.isEmpty)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func delayedRepliesHonourCancelAndBlockDoubleSubmit()
+        async throws
+    {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        sink.holding = true
+        let model = ShareApprovalModel(sink: sink)
+        let base = try material()
+        let other = try material(frames: [.screen(still())])
+        let harness = Harness(model)
+        defer { harness.close() }
+        model.review(base)
+        try await harness.press("Approve once")
+        try #require(model.state == .submitting(base))
+        #expect(try harness.render("waiting").runs == 1)
+        #expect(ShareApprovalView(model: model).status == "Waiting for confirmation…")
+        #expect(harness.button("Approve once")?.enabled == false)
+        #expect(harness.button("Cancel")?.enabled == true)
+        try await harness.press("Approve once")
+        #expect(!model.approve(base.fingerprint))
+        await settle()
+        #expect(sink.recorded.count == 1 && sink.waiting == 1)
+        harness.key("\u{1b}", code: 53)
+        #expect(model.state == .cancelled)
+        #expect(sink.revoked == [sink.recorded[0]])
+        try await sink.reply(.confirmed)
+        #expect(model.state == .cancelled)
+        #expect(sink.revoked == [sink.recorded[0], sink.recorded[0]])
+
+        model.review(base)
+        try await harness.press("Approve once")
+        model.review(other)
+        #expect(sink.revoked.last == sink.recorded[1])
+        try await sink.reply(.refused(.failed))
+        #expect(model.state == .reviewing(other))
+        #expect(sink.revoked.count == 3)
+
+        model.review(base)
+        try await harness.press("Approve once")
+        harness.key("\u{1b}", code: 53)
+        model.review(base)
+        try await harness.press("Approve once")
+        try #require(sink.recorded.count == 4 && sink.waiting == 2)
+        try await sink.reply(.confirmed)
+        #expect(model.state == .submitting(base))
+        #expect(Array(sink.revoked.suffix(2)) == [sink.recorded[2], sink.recorded[2]])
+        #expect(sink.revoked.count == 5)
+        try await sink.reply(.confirmed)
+        #expect(model.state == .approved(base))
+        #expect(!sink.revoked.contains(sink.recorded[3]))
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func missingRepliesFailClosed() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        sink.holding = true
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = ShareApprovalModel(sink: sink, wait: clock.wait)
+        let base = try material()
+        let harness = Harness(model)
+        defer { harness.close() }
+        model.review(base)
+        try await harness.press("Approve once")
+        try #require(model.state == .submitting(base))
+        try await clock.fire()
+        #expect(model.state == .refused(base, .timedOut))
+        #expect(sink.revoked == [sink.recorded[0]])
+        #expect(try harness.render("timed-out").runs == 1)
+        #expect(ShareApprovalView(model: model).status == ShareRefusal.timedOut.message)
+        try await harness.press("Approve once")
+        #expect(!model.approve(base.fingerprint))
+        try await sink.reply(.confirmed)
+        #expect(model.state == .refused(base, .timedOut))
+        #expect(sink.revoked == [sink.recorded[0], sink.recorded[0]])
+        #expect(sink.recorded.count == 1)
+
+        model.review(base)
+        try await harness.press("Approve once")
+        try await sink.reply(.confirmed)
+        #expect(model.state == .approved(base))
+        try await clock.fire()
+        #expect(model.state == .approved(base))
+        #expect(sink.revoked.count == 2)
+
+        let broken = ShareApprovalModel(sink: sink, wait: { _ in throw BrokenClock() })
+        broken.review(base)
+        #expect(broken.approve(base.fingerprint))
+        await settle()
+        #expect(broken.state == .refused(base, .timedOut))
+        #expect(sink.revoked.last == sink.recorded.last)
+        try await sink.reply(.confirmed)
+        #expect(Array(sink.revoked.suffix(2)) == [sink.recorded[2], sink.recorded[2]])
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func withheldScreensShowNoPixels() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let model = ShareApprovalModel(sink: sink)
+        model.review(try material())
+        let harness = Harness(model)
+        defer { harness.close() }
+        let mixed = try harness.render("withheld-light")
+        #expect(mixed.bands[0] > 1000)
+        #expect(mixed.bands[1] == 0 && mixed.runs == 1)
+        let dark = Harness(model, appearance: .darkAqua)
+        defer { dark.close() }
+        let darkMixed = try dark.render("withheld-dark")
+        #expect(darkMixed.bands[0] > 1000 && darkMixed.bands[1] == 0 && darkMixed.runs == 1)
+        let hidden = try material(frames: [
+            .withheld(capturedAt: moment, reason: .notSaved),
+            .withheld(capturedAt: later, reason: .privacyRule),
+        ])
+        model.review(hidden)
+        #expect(try harness.render("all-withheld").runs == 0)
+        #expect(harness.button("Approve once")?.enabled == false)
+        try await harness.press("Approve once")
+        #expect(!model.approve(hidden.fingerprint))
+        let sequence = try material(frames: [
+            .screen(still()),
+            .withheld(capturedAt: later, reason: .privacyRule),
+            .screen(still(2, at: moment.addingTimeInterval(4))),
+        ])
+        model.review(sequence)
+        let three = try harness.render("sequence", bands: 3)
+        #expect(three.bands[0] > 1000 && three.bands[1] == 0 && three.bands[2] > 1000)
+        #expect(three.runs == 2)
+        model.review(try material(frames: [.screen(still())]))
+        let one = try harness.render("single")
+        #expect(one.bands[0] > 0 && one.bands[1] > 0 && one.runs == 1)
+        await settle()
+        #expect(sink.recorded.isEmpty)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func fullSizeCanonicalScreenRendersAsShown() async throws {
+        let width = 768
+        let height = 480
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        context.setFillColor(CGColor(srgbRed: 0.97, green: 0.97, blue: 0.97, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1))
+        for row in stride(from: 24, to: height - 24, by: 18) {
+            context.fill(CGRect(x: width / 2 + 24, y: row, width: 300 - row % 90, height: 8))
+        }
+        let data = jpeg(try #require(context.makeImage()))
+        #expect(data.count <= ShareStill.byteLimit)
+        let screen = try #require(
+            ShareStill(frameID: 7, displayID: 1, capturedAt: moment, jpeg: data)
+        )
+        #expect(screen.width == width && screen.height == height && screen.jpeg == data)
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let model = ShareApprovalModel(sink: sink)
+        model.review(try material(frames: [.screen(screen)]))
+        let harness = Harness(model)
+        defer { harness.close() }
+        let shown = try harness.render("full-size")
+        #expect(shown.bands[0] > 20_000 && shown.bands[1] == 0 && shown.runs == 1)
+        try await harness.press("Approve once")
+        if case .screen(let approved) = sink.recorded.first?.material.frames.first {
+            #expect(approved.jpeg == data)
+        } else {
+            Issue.record("The approved material lost its screen")
+        }
+    }
+}
