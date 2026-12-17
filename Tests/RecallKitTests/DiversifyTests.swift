@@ -1,8 +1,9 @@
 import Foundation
 import RecallCore
-import RecallKit
 import RecallStorage
 import Testing
+
+@testable import RecallKit
 
 private let budget = [
     "The quarterly budget review moved to Thursday because finance needs the revised numbers",
@@ -56,6 +57,27 @@ private func texts(_ items: [SearchItem]) -> [String] {
     #expect(SimHash.distance(first, second) == 0)
     #expect(SimHash.of("hello world") == UInt64(0x81c1_4000_81b2_1004))
     #expect(SimHash.of("Hello, WORLD!") == SimHash.of("hello world"))
+}
+
+@Test(arguments: [
+    "", " ... ", "hello world", "Hello, WORLD!", "line one\r\nline two\n\tTabbed 42",
+    "MiXeD123case under_score dash-ed a.b@c ~`!", budget, banana,
+])
+func simHashReadsPlainTextWordsLikeTheGeneralWordSplit(text: String) {
+    #expect(SimHash.asciiWordHashes(text) == SimHash.wordHashes(text))
+}
+
+@Test(arguments: UInt8(0)..<128)
+func simHashTreatsEachPlainCharacterLikeTheGeneralWordSplit(code: UInt8) {
+    let character = Character(Unicode.Scalar(code))
+    let text = "Ab\(character)9z \(character)\(character)Q\(character)"
+    #expect(SimHash.asciiWordHashes(text) == SimHash.wordHashes(text))
+}
+
+@Test(arguments: ["Café Ünïcode 東京 İstanbul ﬁle ½ ٣", "plain words then é"])
+func simHashLeavesOtherTextToTheGeneralWordSplit(text: String) {
+    #expect(SimHash.asciiWordHashes(text) == nil)
+    #expect(SimHash.of(text) == SimHash.combine(SimHash.wordHashes(text)))
 }
 
 @Test func simHashOfAOneWordChangeIsClose() throws {
