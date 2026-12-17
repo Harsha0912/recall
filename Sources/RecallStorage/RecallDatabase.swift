@@ -53,6 +53,10 @@ public final class RecallDatabase: @unchecked Sendable {
         try database.inTransaction(body)
     }
 
+    package var isAtOriginalPath: Bool {
+        database.isAtPath(fileURL.path)
+    }
+
     public func schemaVersion() throws -> Int {
         try database.locked { try Schema.version(of: database) }
     }

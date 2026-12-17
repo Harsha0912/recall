@@ -132,8 +132,23 @@ public struct MCPServer: Sendable {
         return .request(Request(fields: fields, method: method, id: id, params: params))
     }
 
+    private func historyError(for request: Request) -> JSONRPCReply? {
+        switch request.method {
+        case "tools/call", "resources/read", "prompts/get": break
+        default: return nil
+        }
+        guard case .history(let tools) = mode, let queries = tools.queries,
+            !queries.database.isAtOriginalPath
+        else { return nil }
+        return .failure(
+            id: request.id,
+            code: -32_603,
+            message: "Recall’s database changed. Reconnect to Recall to read the current history."
+        )
+    }
+
     private func finish(_ request: Request, _ reply: JSONRPCReply) -> Data? {
-        let response = encode(reply)
+        let response = encode(historyError(for: request) ?? reply)
         if case .history = mode, request.method == "initialize" {
             let client = request.params["clientInfo"]?.objectValue?["name"]?.stringValue
             activity?.connected(client: client)
@@ -151,6 +166,7 @@ public struct MCPServer: Sendable {
     }
 
     private func answer(_ request: Request) -> Answer {
+        if let error = historyError(for: request) { return .ready(error) }
         let id = request.id
         switch request.method {
         case "initialize":

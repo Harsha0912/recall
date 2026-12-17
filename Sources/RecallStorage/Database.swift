@@ -79,6 +79,20 @@ final class Database {
         sqlite3_last_insert_rowid(handle)
     }
 
+    func isAtPath(_ path: String) -> Bool {
+        locked {
+            var moved: Int32 = 1
+            guard sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &moved) == SQLITE_OK,
+                moved == 0, let opened = sqlite3_db_filename(handle, "main")
+            else { return false }
+            if strcmp(opened, path) == 0 { return true }
+            var original = stat()
+            var current = stat()
+            return stat(opened, &original) == 0 && stat(path, &current) == 0
+                && original.st_dev == current.st_dev && original.st_ino == current.st_ino
+        }
+    }
+
     var lastErrorMessage: String {
         String(cString: sqlite3_errmsg(handle))
     }
