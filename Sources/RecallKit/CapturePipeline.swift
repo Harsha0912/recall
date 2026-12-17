@@ -75,7 +75,8 @@ public final class CapturePipeline {
             try finishHeld()
             return .nothingOnScreen
         }
-        guard changeDetector.hasChanged(snapshot) else {
+        let fingerprint = ChangeDetector.fingerprint(of: snapshot)
+        guard fingerprint != changeDetector.lastFingerprint else {
             guard let base = heldBase else { return .unchanged }
             if withinGap(snapshot, since: base) { return .held }
             return try flushHeld().map(CaptureOutcome.updated) ?? .unchanged
@@ -100,7 +101,7 @@ public final class CapturePipeline {
         else {
             try flushHeld()
             try store.insert(moment)
-            remember(moment, from: snapshot, onlyNewLines: false)
+            remember(moment, from: snapshot, fingerprint: fingerprint, onlyNewLines: false)
             return .saved(moment)
         }
 
@@ -122,6 +123,7 @@ public final class CapturePipeline {
             remember(
                 grown,
                 from: snapshot,
+                fingerprint: fingerprint,
                 screen: moment.text,
                 onlyNewLines: last.onlyNewLines
             )
@@ -132,7 +134,13 @@ public final class CapturePipeline {
         rest.text = added
         try flushHeld()
         try store.insert(rest)
-        remember(rest, from: snapshot, screen: moment.text, onlyNewLines: true)
+        remember(
+            rest,
+            from: snapshot,
+            fingerprint: fingerprint,
+            screen: moment.text,
+            onlyNewLines: true
+        )
         return .saved(rest)
     }
 
@@ -191,12 +199,13 @@ public final class CapturePipeline {
     private func remember(
         _ moment: Moment,
         from snapshot: ScreenSnapshot,
+        fingerprint: String,
         screen: String? = nil,
         onlyNewLines: Bool
     ) {
         lastSecrets = pendingSecrets
         pendingSecrets = nil
-        changeDetector.markSaved(snapshot)
+        changeDetector = ChangeDetector(lastFingerprint: fingerprint)
         lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines)
     }
 
