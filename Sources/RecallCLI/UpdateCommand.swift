@@ -46,26 +46,13 @@ struct UpdateCommand: ParsableCommand {
                 guard let found = try? queries() else { return .pending }
                 let server = MCPServer(queries: found)
                 let request = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)
-                let answer = Answer()
-                let done = DispatchSemaphore(value: 0)
-                Task.detached {
-                    answer.set(await server.handle(request))
-                    done.signal()
-                }
-                guard done.wait(timeout: .now() + 10) == .success, let reply = answer.value,
+                guard let reply = server.handleSynchronously(request),
                     let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
                 else { return .pending }
                 let tools = (object["result"] as? [String: Any])?["tools"] as? [Any]
                 return object["error"] == nil && tools?.isEmpty == false ? .passed : .failed
             }
         )
-    }
-
-    private final class Answer: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: Data?
-        var value: Data? { lock.withLock { stored } }
-        func set(_ data: Data?) { lock.withLock { stored = data } }
     }
 
     struct Run: ParsableCommand {

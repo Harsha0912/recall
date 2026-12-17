@@ -207,6 +207,18 @@ private final class Box: @unchecked Sendable {
     func set(_ report: Report) { lock.withLock { stored = report } }
 }
 
+private final class Handoff: @unchecked Sendable {
+    private let lock = NSLock()
+    private var runner: UpdateRunner?
+    init(_ runner: UpdateRunner) { self.runner = runner }
+    func take() -> UpdateRunner? {
+        lock.withLock {
+            defer { runner = nil }
+            return runner
+        }
+    }
+}
+
 private final class Checks: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
@@ -378,9 +390,67 @@ private struct Rig {
     }
 }
 
+private actor RigSlots {
+    static let shared = RigSlots(ProcessInfo.processInfo.activeProcessorCount)
+
+    private var free: Int
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(_ count: Int) { free = max(2, count) }
+
+    func acquire() async {
+        if free > 0 {
+            free -= 1
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func release() {
+        if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() }
+    }
+}
+
+@available(macOS 15.0, *)
+private final class BlockingThreads: TaskExecutor {
+    static let shared = BlockingThreads()
+
+    private let queue = DispatchQueue(label: "update-runner-rigs", attributes: .concurrent)
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        let executor = asUnownedTaskExecutor()
+        queue.async { job.runSynchronously(on: executor) }
+    }
+}
+
+private func offTheCooperativePool(_ work: () throws -> Void) async throws {
+    await RigSlots.shared.acquire()
+    let outcome: Result<Void, any Error>
+    if #available(macOS 15.0, *) {
+        outcome = await withTaskExecutorPreference(BlockingThreads.shared) {
+            Result { try work() }
+        }
+    } else {
+        outcome = Result { try work() }
+    }
+    await RigSlots.shared.release()
+    try outcome.get()
+}
+
 private func rig(
     old oldMode: String = "normal",
     new newMode: String = "normal",
+    _ body: (Rig) throws -> Void
+) async throws {
+    try await offTheCooperativePool {
+        try riggedInPlace(old: oldMode, new: newMode, body)
+    }
+}
+
+private func riggedInPlace(
+    old oldMode: String,
+    new newMode: String,
     _ body: (Rig) throws -> Void
 )
     throws
@@ -455,8 +525,8 @@ private func rig(
 
 @Suite
 struct UpdateRunnerTests {
-    @Test func staysLockedUntilEveryOperatorPrerequisiteHolds() throws {
-        try rig { rig in
+    @Test func staysLockedUntilEveryOperatorPrerequisiteHolds() async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             let bare = rig.runner().run()
             #expect(bare.phase == .waiting && bare.wait == .notAuthorized)
@@ -487,8 +557,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func switchesTheRealProcessOnlyAfterTheExactOfferIsApproved() throws {
-        try rig { rig in
+    @Test func switchesTheRealProcessOnlyAfterTheExactOfferIsApproved() async throws {
+        try await rig { rig in
             let original = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -517,8 +587,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func callModeHoldsTheSwitchWithoutStoppingTheRecorder() throws {
-        try rig { rig in
+    @Test func callModeHoldsTheSwitchWithoutStoppingTheRecorder() async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -538,8 +608,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func busyRecorderCannotBeApproved() throws {
-        try rig(old: "busy") { rig in
+    @Test func busyRecorderCannotBeApproved() async throws {
+        try await rig(old: "busy") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -551,8 +621,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func statusNamingAnotherProcessIsNeverTrusted() throws {
-        try rig { rig in
+    @Test func statusNamingAnotherProcessIsNeverTrusted() async throws {
+        try await rig { rig in
             try rig.key()
             try rig.enroll()
             var claim = AppStatus(
@@ -575,14 +645,16 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func oneCommandHoldsTheOfferUntilASeparateApprovalArrives() throws {
-        try rig { rig in
+    @Test func oneCommandHoldsTheOfferUntilASeparateApprovalArrives() async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let handoff = Handoff(rig.runner())
             let result = Box()
-            Thread.detachNewThread { result.set(runner.run(window: 60)) }
+            Thread.detachNewThread {
+                if let runner = handoff.take() { result.set(runner.run(window: 60)) }
+            }
             try rig.waitFor { rig.runner().currentOffer() != nil }
             #expect(rig.runner().run().wait == .busy)
             let offer = try #require(rig.runner().currentOffer())
@@ -593,8 +665,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func stopThatNeverFinishesNeedsAttentionAndIsNotRepeated() throws {
-        try rig(old: "stubborn") { rig in
+    @Test func stopThatNeverFinishesNeedsAttentionAndIsNotRepeated() async throws {
+        try await rig(old: "stubborn") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -615,8 +687,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func candidateWithoutSavedCapturesHoldsWithoutRollingBack() throws {
-        try rig(new: "silent") { rig in
+    @Test func candidateWithoutSavedCapturesHoldsWithoutRollingBack() async throws {
+        try await rig(new: "silent") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -633,8 +705,8 @@ struct UpdateRunnerTests {
     }
 
     @Test(arguments: ["denied", "broken"])
-    func candidateFailingBeforeAnyCaptureRollsBackExactlyOnce(_ fault: String) throws {
-        try rig(new: fault) { rig in
+    func candidateFailingBeforeAnyCaptureRollsBackExactlyOnce(_ fault: String) async throws {
+        try await rig(new: fault) { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -655,8 +727,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func candidateWhoseDatabaseFailsOnceRollsBackWithoutAnotherStatus() throws {
-        try rig(new: "dbfail") { rig in
+    @Test func candidateWhoseDatabaseFailsOnceRollsBackWithoutAnotherStatus() async throws {
+        try await rig(new: "dbfail") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -680,8 +752,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func sourceWhoseStatusWentStaleIsNeverOfferedOrStopped() throws {
-        try rig(old: "hang") { rig in
+    @Test func sourceWhoseStatusWentStaleIsNeverOfferedOrStopped() async throws {
+        try await rig(old: "hang") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -713,8 +785,8 @@ struct UpdateRunnerTests {
     }
 
     @Test(arguments: ["stale", "paused", "notReady", "starting", "error"])
-    func finalForwardStopRefusesASourceThatChangedAfterReadiness(_ change: String) throws {
-        try rig(old: "hang") { rig in
+    func finalForwardStopRefusesASourceThatChangedAfterReadiness(_ change: String) async throws {
+        try await rig(old: "hang") { rig in
             let id = try rig.launchOriginal()
             Thread.sleep(forTimeInterval: 0.4)
             var status = try #require(rig.status)
@@ -739,8 +811,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func finalForwardStopGoesOutForAFreshReadySource() throws {
-        try rig { rig in
+    @Test func finalForwardStopGoesOutForAFreshReadySource() async throws {
+        try await rig { rig in
             let id = try rig.launchOriginal()
             try rig.enroll()
             try dispatcher(rig, freshness: 30).signalStop?(id)
@@ -749,8 +821,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func candidateThatStartsSlowlyCompletesInOnePass() throws {
-        try rig(new: "slowstart") { rig in
+    @Test func candidateThatStartsSlowlyCompletesInOnePass() async throws {
+        try await rig(new: "slowstart") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -763,8 +835,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func candidateStuckStartingRollsBackAfterTheHealthLimit() throws {
-        try rig(new: "stuck") { rig in
+    @Test func candidateStuckStartingRollsBackAfterTheHealthLimit() async throws {
+        try await rig(new: "stuck") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -778,8 +850,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func candidateUpgradingItsDatabaseIsNeverStoppedOrRolledBack() throws {
-        try rig(new: "upgrading") { rig in
+    @Test func candidateUpgradingItsDatabaseIsNeverStoppedOrRolledBack() async throws {
+        try await rig(new: "upgrading") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -799,8 +871,8 @@ struct UpdateRunnerTests {
     }
 
     @Test(arguments: ["pause", "call", "revoke"])
-    func holdDuringCandidateStartupStopsThePassWithoutRelaunching(_ hold: String) throws {
-        try rig(new: "slowstart") { rig in
+    func holdDuringCandidateStartupStopsThePassWithoutRelaunching(_ hold: String) async throws {
+        try await rig(new: "slowstart") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -833,8 +905,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func restartedRunnersCarryAStartingCandidateToCompletion() throws {
-        try rig(new: "slowstart") { rig in
+    @Test func restartedRunnersCarryAStartingCandidateToCompletion() async throws {
+        try await rig(new: "slowstart") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -857,8 +929,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func sourceWithoutASavedCaptureIsNeverStopped() throws {
-        try rig(old: "silent") { rig in
+    @Test func sourceWithoutASavedCaptureIsNeverStopped() async throws {
+        try await rig(old: "silent") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -871,8 +943,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func callBeforeTheRollbackStopHoldsThenRecoversOnce() throws {
-        try rig(new: "denied") { rig in
+    @Test func callBeforeTheRollbackStopHoldsThenRecoversOnce() async throws {
+        try await rig(new: "denied") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -898,8 +970,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func rollbackInterruptedAtEveryStepRecoversExactlyOnce() throws {
-        try rig(new: "denied") { rig in
+    @Test func rollbackInterruptedAtEveryStepRecoversExactlyOnce() async throws {
+        try await rig(new: "denied") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -919,8 +991,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func refusedRollbackStopIsNotSentAgain() throws {
-        try rig(new: "denied") { rig in
+    @Test func refusedRollbackStopIsNotSentAgain() async throws {
+        try await rig(new: "denied") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -942,8 +1014,8 @@ struct UpdateRunnerTests {
     }
 
     @Test(arguments: ["call", "pause", "revoke", "renew"])
-    func recorderRefusesAStopThatBecameUnsafeAfterTheLastCheck(_ change: String) throws {
-        try rig { rig in
+    func recorderRefusesAStopThatBecameUnsafeAfterTheLastCheck(_ change: String) async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -975,8 +1047,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func approvalRevokedBeforeTheNextPassNeverStops() throws {
-        try rig { rig in
+    @Test func approvalRevokedBeforeTheNextPassNeverStops() async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -990,8 +1062,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func interruptedSwitchResumesFromTheJournalInANewProcess() throws {
-        try rig { rig in
+    @Test func interruptedSwitchResumesFromTheJournalInANewProcess() async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -1006,8 +1078,8 @@ struct UpdateRunnerTests {
     }
 
     @Test(arguments: ["noschema", "schema8"])
-    func unknownOrDifferentDatabaseSchemaHoldsBeforeAnyStop(_ mode: String) throws {
-        try rig(old: mode) { rig in
+    func unknownOrDifferentDatabaseSchemaHoldsBeforeAnyStop(_ mode: String) async throws {
+        try await rig(old: mode) { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -1020,8 +1092,8 @@ struct UpdateRunnerTests {
     }
 
     @Test(arguments: ["panic", "impostor"])
-    func candidateThatDiesOrClaimsAnotherLaunchIsNotReplayed(_ fault: String) throws {
-        try rig(new: fault) { rig in
+    func candidateThatDiesOrClaimsAnotherLaunchIsNotReplayed(_ fault: String) async throws {
+        try await rig(new: fault) { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -1045,8 +1117,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func tamperedCandidateIsUnverifiedAndTheRecorderKeepsRunning() throws {
-        try rig { rig in
+    @Test func tamperedCandidateIsUnverifiedAndTheRecorderKeepsRunning() async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
@@ -1263,8 +1335,8 @@ struct UpdateRunnerTests {
         #expect(unbound.updateStop?.role == nil && unbound.updateStop?.enrollment == nil)
     }
 
-    @Test func ordinaryQuitStillStopsTheRecorder() throws {
-        try rig { rig in
+    @Test func ordinaryQuitStillStopsTheRecorder() async throws {
+        try await rig { rig in
             _ = try rig.launchOriginal()
             _ = try RecordingControl(dataDirectory: rig.workspace).update {
                 $0.request = AppRequest(kind: .quit, requestedAt: Date())
@@ -1273,8 +1345,8 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func statusThatFailsTheFileChecksIsUnknownRatherThanAnError() throws {
-        try rig { rig in
+    @Test func statusThatFailsTheFileChecksIsUnknownRatherThanAnError() async throws {
+        try await rig { rig in
             let status = AppStatusFile.url(in: rig.workspace)
             let host = UpdateProcessHost(
                 workspace: rig.workspace,

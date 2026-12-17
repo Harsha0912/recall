@@ -134,6 +134,11 @@ is not retried.
   it, the host needs a timeline entry since that capture and an MCP
   `tools/list` reply listing tools. A missing database, an empty timeline or no
   reply is `pending`, not failure.
+- The MCP probe sends its `tools/list` request through the server's
+  synchronous handler. It parses, reloads the sharing settings, dispatches and
+  encodes exactly as the asynchronous handler does, and answers `tools/call`
+  and `resources/read` with an error instead of waiting. The host thread
+  never blocks on a Swift task.
 - An MCP error reply, or a launch still reporting `error` or
   `needs-permission` after a startup grace of half the health limit (at most
   10 seconds) with no saved capture, is confirmed unhealthy and rolls back.
@@ -194,9 +199,17 @@ more, and the suite scales the freshness limit below the health limit, as in
 production, to show that the rollback still finishes. A source whose status
 stops updating is never offered or stopped.
 
+Each rig test waits for one of a bounded number of slots, one per processor
+and at least two, without holding a thread. It then runs its blocking body on
+dedicated dispatch threads through a task executor preference, so the waits
+and spawned stand-ins never occupy the Swift cooperative pool that the other
+tests in the same process share.
+
 `swift test --filter updateHealthProbes` runs the CLI's Search and MCP probes
-against a temporary database with an in-memory key. Nothing records, signs,
-installs or touches a real recorder.
+against a temporary database with an in-memory key. A server test checks that
+the synchronous and asynchronous handlers give the same replies with readable
+and unreadable sharing settings. Nothing records, signs, installs or touches a
+real recorder.
 
 ## Still not proven
 
