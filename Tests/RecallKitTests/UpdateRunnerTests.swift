@@ -45,15 +45,19 @@ private let recorderSource = #"""
         char now[32], captured[32], path[PATH_MAX], scratch[PATH_MAX], body[2048], saved[64];
         stamp(now, time(NULL));
         stamp(captured, capture);
-        int keeps = capture && strcmp(mode, "silent") && strcmp(mode, "broken");
+        int failing = !strcmp(mode, "broken") || !strcmp(mode, "denied");
+        if (failing) capture = 0;
+        int keeps = capture && strcmp(mode, "silent");
         snprintf(saved, sizeof saved, ",\"lastSavedAt\":\"%s\"", captured);
-        const char *schema = !strcmp(mode, "noschema") ? ""
+        const char *schema = !strcmp(mode, "noschema") || !strcmp(mode, "broken") ? ""
             : !strcmp(mode, "schema8") ? ",\"databaseSchema\":8" : ",\"databaseSchema\":7";
         snprintf(body, sizeof body,
             "{\"pid\":%d,\"version\":\"2\",\"accessibilityTrusted\":true,"
             "\"state\":\"%s\",\"writtenAt\":\"%s\",\"revision\":\"%s\","
             "\"launchID\":\"%s\",\"updateReady\":%s%s%s%s%s%s}",
-            getpid(), strcmp(mode, "broken") ? "recording" : "error", now, revision, launch,
+            getpid(), !strcmp(mode, "broken") ? "error"
+                : !strcmp(mode, "denied") ? "needs-permission" : "recording",
+            now, revision, launch,
             strcmp(mode, "busy") ? "true" : "false", schema,
             capture ? ",\"lastCaptureAt\":\"" : "", capture ? captured : "", capture ? "\"" : "",
             keeps ? saved : "");
@@ -232,18 +236,42 @@ private struct Rig {
         (try? RecordingControl(dataDirectory: workspace).read().updateStop) != nil
     }
 
-    func onStopRequest(_ change: @escaping @Sendable (URL) -> Void) {
+    func onStopRequest(target: Int = 0, _ change: @escaping @Sendable (URL) -> Void) {
         let workspace = self.workspace
+        let processes = self.processes
         Thread.detachNewThread {
-            let deadline = Date().addingTimeInterval(20)
+            let deadline = Date().addingTimeInterval(30)
             while Date() < deadline {
-                if (try? RecordingControl(dataDirectory: workspace).read().updateStop) != nil {
+                let launches = processes.launches
+                if launches.count > target,
+                    (try? RecordingControl(dataDirectory: workspace).read().updateStop?.launchID)
+                        == launches[target]
+                {
                     change(workspace)
                     return
                 }
                 Thread.sleep(forTimeInterval: 0.01)
             }
         }
+    }
+
+    func onLaunch(_ index: Int, _ change: @escaping @Sendable (URL) -> Void) {
+        let workspace = self.workspace
+        let processes = self.processes
+        Thread.detachNewThread {
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                if processes.launches.count > index {
+                    change(workspace)
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+    }
+
+    var control: Data? {
+        try? Data(contentsOf: workspace.appendingPathComponent(RecordingControl.fileName))
     }
 
     func enroll(_ source: UpdateBuild? = nil, for duration: TimeInterval = 3600) throws {
@@ -556,20 +584,110 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func candidateReportingAnErrorRollsBackAfterStartupGrace() throws {
-        try rig(new: "broken") { rig in
+    @Test(arguments: ["denied", "broken"])
+    func candidateFailingBeforeAnyCaptureRollsBackExactlyOnce(_ fault: String) throws {
+        try rig(new: fault) { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
+            let lastSaved = try #require(rig.status?.lastSavedAt)
             let runner = rig.runner()
             try rig.offerAndApprove(runner)
             let report = runner.run()
             #expect(report.phase == .rolledBack, "\(report)")
             #expect(report.running == String(rig.old.revision.prefix(12)))
-            #expect(report.recovery?.restored == true)
             #expect(try rig.current == rig.old)
             #expect(rig.processes.launches.count == 3 && rig.processes.alive.count == 1)
             #expect(rig.status?.launchID == rig.processes.launches.last)
+            let recovery = try #require(report.recovery)
+            let restarted = try #require(rig.status?.lastSavedAt)
+            #expect(recovery.restored)
+            #expect(recovery.captureGapSeconds == restarted.timeIntervalSince(lastSaved))
+            #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func sourceWithoutASavedCaptureIsNeverStopped() throws {
+        try rig(old: "silent") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            try rig.offerAndApprove(runner)
+            let held = runner.run()
+            #expect(held.phase == .waiting, "\(held)")
+            #expect(!rig.quitRequested && rig.processes.launches.count == 1)
+            #expect(try rig.current == rig.old)
+        }
+    }
+
+    @Test func callBeforeTheRollbackStopHoldsThenRecoversOnce() throws {
+        try rig(new: "denied") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            try rig.offerAndApprove(runner)
+            rig.onLaunch(1) { workspace in
+                _ = try? RecordingControl(dataDirectory: workspace).update { $0.callMode = true }
+            }
+            let held = runner.run()
+            #expect(held.phase == .waiting && held.wait == .call, "\(held)")
+            #expect(try rig.current == rig.new)
+            #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
+            let target = rig.processes.launches[1]
+            #expect(
+                (try? RecordingControl(dataDirectory: rig.workspace).read().updateStop?.launchID)
+                    != target
+            )
+            _ = try RecordingControl(dataDirectory: rig.workspace).update { $0.callMode = false }
+            let report = runner.run()
+            #expect(report.phase == .rolledBack, "\(report)")
+            #expect(try rig.current == rig.old)
+            #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func rollbackInterruptedAtEveryStepRecoversExactlyOnce() throws {
+        try rig(new: "denied") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let first = rig.runner(steps: 1)
+            try rig.offerAndApprove(first)
+            var report = first.run()
+            var passes = 1
+            while report.phase == .switching && passes < 25 {
+                report = rig.runner(steps: 1).run()
+                passes += 1
+            }
+            #expect(report.phase == .rolledBack, "\(report) after \(passes) passes")
+            #expect(passes > 3)
+            #expect(try rig.current == rig.old)
+            #expect(rig.processes.launches.count == 3 && rig.processes.alive.count == 1)
+            #expect(rig.runner().run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func refusedRollbackStopIsNotSentAgain() throws {
+        try rig(new: "denied") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            try rig.offerAndApprove(runner)
+            rig.onStopRequest(target: 1) { workspace in
+                _ = try? RecordingControl(dataDirectory: workspace).update { $0.callMode = true }
+            }
+            #expect(runner.run().phase == .attention)
+            let control = rig.control
+            _ = try RecordingControl(dataDirectory: rig.workspace).update { $0.callMode = false }
+            let sent = try RecordingControl(dataDirectory: rig.workspace).read().updateStop
+            #expect(runner.run().phase == .attention)
+            #expect(try RecordingControl(dataDirectory: rig.workspace).read().updateStop == sent)
+            #expect(control != nil && rig.processes.launches.count == 2)
+            #expect(rig.processes.alive.count == 1)
+            #expect(try rig.current == rig.new)
         }
     }
 
@@ -806,6 +924,35 @@ struct UpdateRunnerTests {
                 $0.request = AppRequest(kind: .quit, requestedAt: Date())
             }
             try rig.waitFor { rig.processes.alive.isEmpty }
+        }
+    }
+
+    @Test func statusThatFailsTheFileChecksIsUnknownRatherThanAnError() throws {
+        try rig { rig in
+            let status = AppStatusFile.url(in: rig.workspace)
+            let host = UpdateProcessHost(
+                workspace: rig.workspace,
+                identity: rig.gate.identity,
+                platform: rig.platform
+            )
+            var claim = AppStatus(
+                pid: getpid(),
+                version: "2",
+                accessibilityTrusted: true,
+                state: .recording,
+                writtenAt: Date()
+            )
+            claim.launchID = UUID()
+            try AppStatusFile.write(claim, in: rig.workspace)
+            #expect(try host.observe().status != nil)
+            #expect(chmod(status.path, 0o666) == 0)
+            let open = try host.observe()
+            #expect(open.status == nil && open.runtime == .unknown)
+            #expect(chmod(status.path, 0o600) == 0)
+            let alias = rig.workspace.appendingPathComponent("status-alias")
+            #expect(link(status.path, alias.path) == 0)
+            let linked = try host.observe()
+            #expect(linked.status == nil && linked.runtime == .unknown)
         }
     }
 

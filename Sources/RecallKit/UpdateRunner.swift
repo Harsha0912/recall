@@ -195,9 +195,22 @@ package struct UpdateRunner {
         return status.updateReady == true && status.state == .recording
     }
 
+    private func stoppable(_ seen: UpdateProcessHost.Observation) -> Bool {
+        guard appReady(seen), let saved = seen.status?.lastSavedAt, let started = seen.started
+        else { return false }
+        return saved.timeIntervalSince1970 >= started.timeIntervalSince1970.rounded(.down)
+    }
+
     private func automation(_ session: Session) -> UpdateAutomation {
         let host = self.host
         let workspace = self.workspace
+        let release = (try? stage())?.review.payload
+        func schema(_ status: AppStatus?) -> Int? {
+            if let reported = status?.databaseSchema { return reported }
+            guard let release, status?.buildStamp?.revision == release.candidate.revision
+            else { return nil }
+            return release.installed.schema
+        }
         func observe() throws -> UpdateCoordinator.Status {
             let seen = try host.observe()
             let control = seen.control
@@ -219,7 +232,7 @@ package struct UpdateRunner {
                 benchmark: .inactive,
                 paused: paused,
                 safety: safety,
-                schema: seen.status?.databaseSchema,
+                schema: schema(seen.status),
                 runtime: seen.runtime
             )
         }
@@ -248,7 +261,7 @@ package struct UpdateRunner {
                     var quiet = true
                     if case .running = seen.runtime, step == .awaitingConfirmation || step == .stop
                     {
-                        quiet = appReady(seen)
+                        quiet = stoppable(seen)
                     }
                     return .init(
                         authorized: trigger == .manual && enrolled(),
@@ -260,6 +273,7 @@ package struct UpdateRunner {
                 recorder: host.recorder(
                     limits: limits,
                     authorized: enrolled,
+                    source: session.enrollment.admits,
                     search: probes.search,
                     mcp: probes.mcp
                 )

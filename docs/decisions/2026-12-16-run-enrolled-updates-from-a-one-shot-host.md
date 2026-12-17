@@ -51,14 +51,20 @@ The host reports a recorder as running only when every one of these agrees:
 - the process with that pid belongs to the user, is not a zombie, and its
   executable is `<data>/Current.app/Contents/MacOS/RecallApp`;
 - the process started no later than the status was written;
-- the status names a database schema;
 - the revision in the status equals the verified identity of `Current.app`.
 
-Anything else is `unknown`, and the supervisor does not stop or launch. A pid
-that no longer exists is `stopped`. The schema the supervisor compares is the
-one the recorder reported, so a missing or different schema holds the switch,
-and a relaunched original must report it again before recovery completes. The
-host never opens the database or the Keychain itself.
+Anything else is `unknown`, and the supervisor does not stop or launch. A
+status file that fails the file checks also reads as `unknown`, which holds
+and can be retried. A file replaced by an atomic write after it was opened
+(link count 0) is accepted. A pid that no longer exists is `stopped`.
+
+The schema the supervisor compares is the one the recorder reported. The
+source build must report it before an offer or a stop, and a relaunched
+original must report it again before recovery completes. A different schema
+always holds. A candidate that has not reported a schema yet counts as the
+reviewed schema: the review only pairs builds with the same schema, and a
+build that failed before opening the database must still be stoppable for
+rollback. The host never opens the database or the Keychain itself.
 
 ## Stop
 
@@ -67,10 +73,15 @@ time. It never sends the plain `quit` request, which still works as before for
 `recall quit` and the menu. Older readers ignore the new field, so they never
 stop.
 
-Before writing, the host checks the launch ID, call mode, pause, screen
-capture, the enrollment and that the recorder has a capture to measure the gap
-from. The supervisor has already validated the approval and the app's
-readiness. When the app reads the request it decides again from its live
+These checks run before the journal records a stop intent, so a refusal at
+this point is a hold that can be retried: call mode, pause, screen capture,
+the enrollment, the launch ID, and for the forward stop only, the app's
+readiness and a `lastSavedAt` from the source launch. That saved capture is
+the last capture the journal records for the gap; nothing else stands in for
+it. A rollback stop needs no capture, because a candidate that failed before
+its first capture is exactly what it removes. The host checks all of these
+again just before writing; a refusal there, after the intent, is a narrow race
+and reports `attention`. When the app reads the request it decides again from its live
 state, not the last heartbeat:
 
 - the launch ID is its own and the request is at most 15 seconds old;
@@ -79,9 +90,9 @@ state, not the last heartbeat:
   from `control.json`, with an unreadable file counting as paused;
 - no retention, Google Drive backup or sign-in is running.
 
-It quits only if all of these hold. Otherwise it keeps recording, the stop
+It quits only if all of these hold. Otherwise it keeps running, the stop
 times out, and the journal keeps its stop intent, so later passes report
-`attention` and do not ask again. This applies to the forward stop and the
+`attention` and do not send the stop again. This applies to the forward stop and the
 rollback stop alike. Rollback still needs a live enrollment, so revoking it
 leaves a running candidate in place.
 
@@ -102,8 +113,11 @@ is not retried.
   `tools/list` reply listing tools. A missing database, an empty timeline or no
   reply is `pending`, not failure.
 - An MCP error reply, or a launch still reporting `error` or
-  `needsPermission` after a startup grace of half the health limit (at most 10
-  seconds) with no saved capture, is confirmed unhealthy and rolls back.
+  `needs-permission` after a startup grace of half the health limit (at most
+  10 seconds) with no saved capture, is confirmed unhealthy and rolls back.
+  Such a launch counts as safe to stop because it is not capturing. Only
+  `starting` counts as uncertain. The recovery gap runs from the source's last
+  saved capture to the relaunched original's first saved capture.
 - With no evidence by the end of the health limit, because every capture was
   excluded, unchanged or held, the pass holds with `waiting` and keeps the
   candidate running. A later pass checks again. It never rolls back for
@@ -131,9 +145,13 @@ busy recorder, a status file naming another process, a missing or different
 schema, a call, pause or revoked enrollment arriving after the host's last
 check, an approval revoked before the next pass, a pass interrupted mid-switch
 and resumed by a new runner, a stop that never finishes, a candidate with no
-saved captures that holds, a candidate in `error` that rolls back, a candidate
-that dies at launch or reports another launch ID, a tampered candidate and an
-ordinary quit.
+saved captures that holds, a source with no saved capture that is never
+stopped, candidates in `error` without a schema and in `needs-permission` with
+no capture timestamps that roll back exactly once with the measured gap, a call
+before the rollback stop, a rollback interrupted at every step and resumed by
+new runners, a refused rollback stop that is not sent again, status files that
+fail the file checks, a candidate that dies at launch or reports another
+launch ID, a tampered candidate and an ordinary quit.
 
 `swift test --filter updateHealthProbes` runs the CLI's Search and MCP probes
 against a temporary database with an in-memory key. Nothing records, signs,

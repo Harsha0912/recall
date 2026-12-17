@@ -22,7 +22,7 @@ enum UpdateLocalFile {
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
-            info.st_nlink == 1, info.st_mode & (ownerOnly ? 0o077 : 0o022) == 0,
+            info.st_nlink <= 1, info.st_mode & (ownerOnly ? 0o077 : 0o022) == 0,
             info.st_size > 0, info.st_size <= limit,
             let data = try file.read(upToCount: limit + 1), data.count == info.st_size
         else { throw UpdateJournal.Failure.unavailable }
@@ -160,7 +160,7 @@ struct UpdateProcessHost {
 
     func observe() throws -> Observation {
         let control = try RecordingControl(dataDirectory: workspace).read()
-        let data = try UpdateLocalFile.read(
+        let data = try? UpdateLocalFile.read(
             AppStatusFile.url(in: workspace),
             limit: 64 * 1024,
             ownerOnly: false
@@ -179,7 +179,6 @@ struct UpdateProcessHost {
         case .running(let path, let start):
             let now = platform.now()
             guard path == executable, let launch = status.launchID,
-                status.databaseSchema != nil,
                 start.timeIntervalSince1970.rounded(.down)
                     <= status.writtenAt.timeIntervalSince1970,
                 !status.isStale(now: now, isRunning: { _ in true }),
@@ -238,6 +237,7 @@ struct UpdateProcessHost {
     func recorder(
         limits: UpdateRecorder.Limits,
         authorized: @escaping () -> Bool,
+        source: @escaping (UpdateBuild) -> Bool,
         search: @escaping (Date) -> Check,
         mcp: @escaping () -> Check
     ) -> UpdateRecorder {
@@ -246,8 +246,8 @@ struct UpdateProcessHost {
                 let seen = try observe()
                 let now = platform.now()
                 let request = UpdateStopRequest(launchID: id, requestedAt: now)
-                guard case .running(_, let running) = seen.runtime, running == id,
-                    seen.status?.lastSavedAt ?? seen.status?.lastCaptureAt != nil, authorized(),
+                guard case .running(let build, let running) = seen.runtime, running == id,
+                    !source(build) || seen.status?.lastSavedAt != nil, authorized(),
                     UpdateStopGate.allows(
                         request,
                         launch: id,
@@ -274,7 +274,7 @@ struct UpdateProcessHost {
             stoppedSource: {
                 let seen = try observe()
                 guard seen.runtime == .stopped, let launch = seen.status?.launchID,
-                    let capture = seen.status?.lastSavedAt ?? seen.status?.lastCaptureAt
+                    let capture = seen.status?.lastSavedAt
                 else { throw UpdateJournal.Failure.ineligible }
                 return (launch, capture)
             },
