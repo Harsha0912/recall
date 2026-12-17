@@ -96,27 +96,39 @@ extension AppDelegate {
             localUpdates != nil
         else { return }
         handledUpdateStop = stop.requestedAt
+        let allowed = updateStopAllowed(stop)
+        logger.log("update stop request \(allowed ? "accepted" : "refused", privacy: .public)")
+        guard allowed else { return }
+        RunLoopCall.soon { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.controller.control.currentOrPaused().updateStop == stop,
+                    self.updateStopAllowed(stop)
+                else {
+                    self.logger.log("update stop request withdrawn before quitting")
+                    return
+                }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func updateStopAllowed(_ stop: UpdateStopRequest) -> Bool {
         let now = Date()
-        let enrollment = try? UpdateEnrollment.read(in: dataDirectory, at: now)
         let current = controller.state
         let recording = if case .recording = current.phase { true } else { false }
-        let role: UpdateStopGate.Role =
-            enrollment?.source.revision == current.buildStamp?.revision
-            ? .forward(ready: recording && updateWorkIdle() && !current.backupRemovalPending)
-            : .rollback
-        let allowed = UpdateStopGate.allows(
+        let stamp = current.buildStamp
+        return UpdateStopGate.allows(
             stop,
             launch: UpdateLaunchID.current,
-            role: role,
+            revision: stamp?.verificationOnly == false ? stamp?.revision : nil,
+            enrollment: try? UpdateEnrollment.read(in: dataDirectory, at: now),
+            ready: recording && updateWorkIdle() && !current.backupRemovalPending,
             control: controller.control.currentOrPaused(),
             writesIdle: !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
                 && googleSignIn == nil,
-            enrolled: enrollment != nil,
             now: now
         )
-        logger.log("update stop request \(allowed ? "accepted" : "refused", privacy: .public)")
-        guard allowed else { return }
-        RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
     }
 
     func checkForUpdate(manual: UUID? = nil) {

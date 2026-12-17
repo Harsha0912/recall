@@ -59,25 +59,26 @@ enum UpdateProcessProbe: Equatable {
 }
 
 package enum UpdateStopGate {
-    package enum Role: Equatable {
-        case forward(ready: Bool)
-        case rollback
-    }
-
     package static func allows(
         _ request: UpdateStopRequest,
         launch: UUID,
-        role: Role,
+        revision: String?,
+        enrollment: UpdateEnrollment?,
+        ready: Bool,
         control: RecordingState,
         writesIdle: Bool,
-        enrolled: Bool,
         now: Date
     ) -> Bool {
+        guard let role = request.role, let bound = request.enrollment, let enrollment,
+            !bound.isEmpty, enrollment.fingerprint == bound, let revision, !revision.isEmpty
+        else { return false }
+        let expected: UpdateStopRequest.Role =
+            revision == enrollment.source.revision ? .forward : .rollback
         let age = now.timeIntervalSince(request.requestedAt)
-        return request.launchID == launch && age.isFinite && age >= -2
-            && age <= UpdateStopRequest.lifetime && enrolled && writesIdle && !control.paused
-            && control.pausedUntil == nil && !control.callMode && control.recordsScreen
-            && role != .forward(ready: false)
+        return role == expected && (role == .rollback || ready) && request.launchID == launch
+            && age.isFinite && age >= -2 && age <= UpdateStopRequest.lifetime && writesIdle
+            && !control.paused && control.pausedUntil == nil && !control.callMode
+            && control.recordsScreen
     }
 }
 
@@ -265,8 +266,7 @@ struct UpdateProcessHost {
 
     func recorder(
         limits: UpdateRecorder.Limits,
-        authorized: @escaping () -> Bool,
-        source: @escaping (UpdateBuild) -> Bool,
+        enrollment: @escaping () -> UpdateEnrollment?,
         search: @escaping (Date) -> Check,
         mcp: @escaping () -> Check
     ) -> UpdateRecorder {
@@ -274,16 +274,24 @@ struct UpdateProcessHost {
             signalStop: { id in
                 let seen = try observe()
                 let now = platform.now()
-                let request = UpdateStopRequest(launchID: id, requestedAt: now)
                 guard case .running(let build, let running) = seen.runtime, running == id,
-                    authorized(),
+                    let current = enrollment()
+                else { throw UpdateJournal.Failure.ineligible }
+                let request = UpdateStopRequest(
+                    launchID: id,
+                    requestedAt: now,
+                    role: current.admits(build) ? .forward : .rollback,
+                    enrollment: current.fingerprint
+                )
+                guard
                     UpdateStopGate.allows(
                         request,
                         launch: id,
-                        role: source(build) ? .forward(ready: stoppable(seen)) : .rollback,
+                        revision: build.revision,
+                        enrollment: current,
+                        ready: stoppable(seen),
                         control: seen.control,
                         writesIdle: true,
-                        enrolled: true,
                         now: now
                     )
                 else { throw UpdateJournal.Failure.ineligible }

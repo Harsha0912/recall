@@ -19,14 +19,20 @@ public struct AppRequest: Equatable, Codable, Sendable {
 }
 
 public struct UpdateStopRequest: Equatable, Codable, Sendable {
+    public enum Role: String, Codable, Sendable { case forward, rollback }
+
     public static let lifetime: TimeInterval = 15
 
     public var launchID: UUID
     public var requestedAt: Date
+    public var role: Role?
+    public var enrollment: String?
 
-    public init(launchID: UUID, requestedAt: Date) {
+    public init(launchID: UUID, requestedAt: Date, role: Role?, enrollment: String?) {
         self.launchID = launchID
         self.requestedAt = requestedAt
+        self.role = role
+        self.enrollment = enrollment
     }
 }
 

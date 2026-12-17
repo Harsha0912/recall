@@ -14,6 +14,11 @@ package struct UpdateEnrollment: Codable, Equatable {
     let activate: Bool
     package let source: Source
     let notAfter: Date
+    package private(set) var fingerprint = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case activate, source, notAfter
+    }
 
     package static func read(in directory: URL, at now: Date) throws -> UpdateEnrollment {
         guard
@@ -23,7 +28,9 @@ package struct UpdateEnrollment: Codable, Equatable {
                 ownerOnly: true
             )
         else { throw UpdateJournal.Failure.ineligible }
-        let enrollment = try UpdateLocalFile.decode(Self.self, data)
+        var enrollment = try UpdateLocalFile.decode(Self.self, data)
+        enrollment.fingerprint = SHA256.hash(data: data).map { String(format: "%02x", $0) }
+            .joined()
         let remaining = enrollment.notAfter.timeIntervalSince(now)
         guard enrollment.activate, remaining.isFinite, remaining > 0, remaining <= longest,
             enrollment.source.revision.wholeMatch(of: /[0-9a-f]{40}/) != nil,
@@ -274,8 +281,13 @@ package struct UpdateRunner {
                 },
                 recorder: host.recorder(
                     limits: limits,
-                    authorized: enrolled,
-                    source: session.enrollment.admits,
+                    enrollment: {
+                        let current = try? UpdateEnrollment.read(
+                            in: workspace,
+                            at: host.platform.now()
+                        )
+                        return current == session.enrollment ? current : nil
+                    },
                     search: probes.search,
                     mcp: probes.mcp
                 )

@@ -75,8 +75,9 @@ rollback. The host never opens the database or the Keychain itself.
 
 ## Stop
 
-The host writes `updateStop` to `control.json` with the launch ID and the
-time. It never sends the plain `quit` request, which still works as before for
+The host writes `updateStop` to `control.json` with the launch ID, the time,
+the role (`forward` or `rollback`) and the SHA-256 of the exact
+`update-runner.json` bytes it validated. It never sends the plain `quit` request, which still works as before for
 `recall quit` and the menu. Older readers ignore the new field, so they never
 stop.
 
@@ -95,7 +96,12 @@ after the intent, is a narrow race: nothing is sent and the pass reports
 state, not the last heartbeat:
 
 - the launch ID is its own and the request is at most 15 seconds old;
-- the enrollment file is still valid;
+- the request carries a role and an enrollment hash, so a legacy or unbound
+  request is refused;
+- the enrollment file is still valid and its hash matches the request, so a
+  renewed or replaced enrollment, even for the same source, withdraws it;
+- the role matches what the bound enrollment says about its own revision:
+  `forward` only for the source revision, `rollback` only for another one;
 - no call, pause, timed pause, away state or screen capture off, read again
   from `control.json`, with an unreadable file counting as paused;
 - no retention, Google Drive backup or sign-in is running;
@@ -103,7 +109,10 @@ state, not the last heartbeat:
   `recording` and passes the update menu's readiness checks. A rollback stop
   skips this, so a candidate whose database failed can still be stopped.
 
-It quits only if all of these hold. Otherwise it keeps running, the stop
+Host and app use the same `UpdateStopGate` decision. The app decides when it
+reads the request, then decides again just before quitting, and quits only if
+`control.json` still holds that exact request. It quits only if all of these
+hold. Otherwise it keeps running, the stop
 times out, and the journal keeps its stop intent, so later passes report
 `attention` and do not send the stop again. This applies to the forward stop and the
 rollback stop alike. Rollback still needs a live enrollment, so revoking it

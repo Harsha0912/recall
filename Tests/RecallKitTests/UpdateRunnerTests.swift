@@ -10,6 +10,7 @@ import Testing
 private typealias Report = UpdateAutomationReport
 
 private let recorderSource = #"""
+    #include <CommonCrypto/CommonDigest.h>
     #include <fcntl.h>
     #include <limits.h>
     #include <stdio.h>
@@ -128,10 +129,17 @@ private let recorderSource = #"""
                     static char enrolled[4096];
                     slurp(path, enrolled, sizeof enrolled);
                     int source = strstr(enrolled, revision) != NULL;
+                    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+                    char hex[CC_SHA256_DIGEST_LENGTH * 2 + 1], bound[100];
+                    CC_SHA256(enrolled, (CC_LONG)strlen(enrolled), digest);
+                    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) sprintf(hex + 2 * i, "%02x", digest[i]);
+                    snprintf(bound, sizeof bound, "\"enrollment\" : \"%s\"", hex);
+                    const char *role = source ? "\"role\" : \"forward\"" : "\"role\" : \"rollback\"";
                     int ready = !starting && strcmp(mode, "busy") && strcmp(mode, "broken")
                         && strcmp(mode, "denied") && strcmp(mode, "dbfail");
                     if (strstr(current, "\"callMode\" : true") || strstr(current, "\"paused\" : true")
-                        || access(path, F_OK) || !strcmp(mode, "stubborn") || (source && !ready))
+                        || access(path, F_OK) || !strcmp(mode, "stubborn") || (source && !ready)
+                        || !strstr(current, bound) || !strstr(current, role))
                         refused = 1;
                     else
                         return 0;
@@ -204,6 +212,14 @@ private final class Checks: @unchecked Sendable {
     private var count = 0
     var searches: Int { lock.withLock { count } }
     func searched() { lock.withLock { count += 1 } }
+}
+
+private func writePrivately(_ data: Data, to url: URL) -> Bool {
+    unlink(url.path)
+    let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { return false }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    return (try? handle.write(contentsOf: data)) != nil
 }
 
 private struct Rig {
@@ -303,13 +319,21 @@ private struct Rig {
         try? Data(contentsOf: workspace.appendingPathComponent(RecordingControl.fileName))
     }
 
-    func enroll(_ source: UpdateBuild? = nil, for duration: TimeInterval = 3600) throws {
+    func enrollment(_ source: UpdateBuild? = nil, for duration: TimeInterval = 3600) -> Data {
         let build = source ?? old
+        let until = ISO8601DateFormatter().string(from: Date().addingTimeInterval(duration))
         let body = """
-            {"activate":true,"notAfter":"\(ISO8601DateFormatter().string(from: Date().addingTimeInterval(duration)))",\
+            {"activate":true,"notAfter":"\(until)",\
             "source":{"digest":"\(build.digest)","revision":"\(build.revision)"}}
             """
-        try write(Data(body.utf8), to: workspace.appendingPathComponent(UpdateEnrollment.fileName))
+        return Data(body.utf8)
+    }
+
+    func enroll(_ source: UpdateBuild? = nil, for duration: TimeInterval = 3600) throws {
+        try write(
+            enrollment(source, for: duration),
+            to: workspace.appendingPathComponent(UpdateEnrollment.fileName)
+        )
     }
 
     func key() throws {
@@ -320,12 +344,7 @@ private struct Rig {
     }
 
     func write(_ data: Data, to url: URL) throws {
-        unlink(url.path)
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        try #require(fd >= 0)
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        try handle.write(contentsOf: data)
-        try handle.close()
+        try #require(writePrivately(data, to: url))
     }
 
     func launchOriginal() throws -> UUID {
@@ -684,11 +703,10 @@ struct UpdateRunnerTests {
             platform: rig.platform
         )
         host.freshness = freshness
-        let source = rig.old
+        let workspace = rig.workspace
         return host.recorder(
             limits: .init(stop: 5, launch: 4, health: 5, poll: 0.1),
-            authorized: { true },
-            source: { $0 == source },
+            enrollment: { try? UpdateEnrollment.read(in: workspace, at: Date()) },
             search: { _ in .passed },
             mcp: { .passed }
         )
@@ -923,7 +941,7 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test(arguments: ["call", "pause", "revoke"])
+    @Test(arguments: ["call", "pause", "revoke", "renew"])
     func recorderRefusesAStopThatBecameUnsafeAfterTheLastCheck(_ change: String) throws {
         try rig { rig in
             _ = try rig.launchOriginal()
@@ -931,6 +949,7 @@ struct UpdateRunnerTests {
             try rig.enroll()
             let runner = rig.runner()
             try rig.offerAndApprove(runner)
+            let renewed = rig.enrollment(for: 7200)
             rig.onStopRequest { workspace in
                 switch change {
                 case "call":
@@ -939,6 +958,11 @@ struct UpdateRunnerTests {
                     }
                 case "pause":
                     _ = try? RecordingControl(dataDirectory: workspace).update { $0.paused = true }
+                case "renew":
+                    _ = writePrivately(
+                        renewed,
+                        to: workspace.appendingPathComponent(UpdateEnrollment.fileName)
+                    )
                 default:
                     unlink(workspace.appendingPathComponent(UpdateEnrollment.fileName).path)
                 }
@@ -1096,50 +1120,119 @@ struct UpdateRunnerTests {
         #expect(bare.environment.keys.sorted() == ["RECALL_DATA_DIR", "RECALL_UPDATE_LAUNCH_ID"])
     }
 
-    @Test func recorderStopGateRechecksEverythingAtTheStop() {
+    @Test func stopDecisionBindsTheExactEnrollmentAndRole() throws {
+        let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(temporary) }
+        let folder = URL(fileURLWithPath: String(cString: temporary), isDirectory: true)
+            .appendingPathComponent("update-stop-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = String(repeating: "a", count: 40)
+        let candidate = String(repeating: "b", count: 40)
+        let now = Date()
+        func enroll(_ revision: String, until: TimeInterval) throws -> UpdateEnrollment {
+            let file = folder.appendingPathComponent(UpdateEnrollment.fileName)
+            unlink(file.path)
+            let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(until))
+            let body =
+                #"{"activate":true,"notAfter":"\#(stamp)","source":{"digest":"d","revision":"\#(revision)"}}"#
+            let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            try #require(fd >= 0)
+            try FileHandle(fileDescriptor: fd, closeOnDealloc: true).write(
+                contentsOf: Data(body.utf8)
+            )
+            return try UpdateEnrollment.read(in: folder, at: now)
+        }
+        let original = try enroll(source, until: 3600)
         let launch = UUID()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let request = UpdateStopRequest(launchID: launch, requestedAt: now)
+        func request(
+            _ role: UpdateStopRequest.Role?,
+            bound: String? = original.fingerprint,
+            at time: Date = now
+        ) -> UpdateStopRequest {
+            UpdateStopRequest(launchID: launch, requestedAt: time, role: role, enrollment: bound)
+        }
         func allows(
-            _ request: UpdateStopRequest = request,
+            _ request: UpdateStopRequest,
+            revision: String? = source,
+            enrollment: UpdateEnrollment? = original,
+            ready: Bool = true,
             launch: UUID = launch,
-            role: UpdateStopGate.Role = .forward(ready: true),
             control: RecordingState = RecordingState(),
             writesIdle: Bool = true,
-            enrolled: Bool = true,
             at time: Date = now
         ) -> Bool {
             UpdateStopGate.allows(
                 request,
                 launch: launch,
-                role: role,
+                revision: revision,
+                enrollment: enrollment,
+                ready: ready,
                 control: control,
                 writesIdle: writesIdle,
-                enrolled: enrolled,
                 now: time
             )
         }
+        #expect(allows(request(.forward)))
+        #expect(!allows(request(.forward), ready: false))
+        #expect(allows(request(.rollback), revision: candidate, ready: false))
+        #expect(!allows(request(.rollback)))
+        #expect(!allows(request(.forward), revision: candidate))
+        #expect(!allows(request(nil)))
+        #expect(!allows(request(.forward, bound: nil)))
+        #expect(!allows(request(.forward, bound: "")))
+        #expect(!allows(request(.forward), revision: nil))
+        #expect(!allows(request(.forward), enrollment: nil))
+        let renewed = try enroll(source, until: 7200)
+        #expect(renewed.source == original.source && renewed.fingerprint != original.fingerprint)
+        #expect(!allows(request(.forward), enrollment: renewed))
+        let moved = try enroll(candidate, until: 3600)
+        #expect(!allows(request(.forward), enrollment: moved))
+        #expect(!allows(request(.rollback), enrollment: moved))
+        #expect(!allows(request(.rollback), revision: candidate, enrollment: moved, ready: false))
+        _ = try enroll(source, until: 60)
+        #expect(
+            (try? UpdateEnrollment.read(in: folder, at: now.addingTimeInterval(61))) == nil
+        )
+        #expect(!allows(request(.forward), launch: UUID()))
+        #expect(
+            !allows(request(.forward), at: now.addingTimeInterval(UpdateStopRequest.lifetime + 1))
+        )
+        #expect(!allows(request(.forward), at: now.addingTimeInterval(-3)))
         var away = RecordingState()
         away.screenAway = true
-        #expect(allows())
-        #expect(allows(role: .rollback))
-        #expect(!allows(role: .forward(ready: false)))
-        #expect(!allows(launch: UUID()))
-        #expect(!allows(at: now.addingTimeInterval(UpdateStopRequest.lifetime + 1)))
-        #expect(!allows(at: now.addingTimeInterval(-3)))
-        for role in [UpdateStopGate.Role.forward(ready: true), .rollback] {
-            #expect(!allows(role: role, control: RecordingState(callMode: true)))
-            #expect(!allows(role: role, control: RecordingState(paused: true)))
+        for (role, revision, ready) in [
+            (UpdateStopRequest.Role.forward, source, true), (.rollback, candidate, false),
+        ] {
+            let stop = request(role)
+            #expect(allows(stop, revision: revision, ready: ready))
             #expect(
                 !allows(
-                    role: role,
+                    stop,
+                    revision: revision,
+                    ready: ready,
+                    control: RecordingState(callMode: true)
+                )
+            )
+            #expect(
+                !allows(
+                    stop,
+                    revision: revision,
+                    ready: ready,
+                    control: RecordingState(paused: true)
+                )
+            )
+            #expect(
+                !allows(
+                    stop,
+                    revision: revision,
+                    ready: ready,
                     control: RecordingState(pausedUntil: now.addingTimeInterval(60))
                 )
             )
-            #expect(!allows(role: role, control: .unreadable))
-            #expect(!allows(role: role, control: away))
-            #expect(!allows(role: role, writesIdle: false))
-            #expect(!allows(role: role, enrolled: false))
+            #expect(!allows(stop, revision: revision, ready: ready, control: .unreadable))
+            #expect(!allows(stop, revision: revision, ready: ready, control: away))
+            #expect(!allows(stop, revision: revision, ready: ready, writesIdle: false))
         }
     }
 
@@ -1148,7 +1241,9 @@ struct UpdateRunnerTests {
         state.request = AppRequest(kind: .quit, requestedAt: Date(timeIntervalSince1970: 10))
         state.updateStop = UpdateStopRequest(
             launchID: UUID(),
-            requestedAt: Date(timeIntervalSince1970: 20)
+            requestedAt: Date(timeIntervalSince1970: 20),
+            role: .forward,
+            enrollment: String(repeating: "f", count: 64)
         )
         let encoded = try JSONEncoder().encode(state)
         let decoded = try JSONDecoder().decode(RecordingState.self, from: encoded)
@@ -1158,6 +1253,14 @@ struct UpdateRunnerTests {
             from: Data(#"{"paused":false,"callMode":true,"updateStop":{"launchID":7}}"#.utf8)
         )
         #expect(older.callMode && older.updateStop == nil && older.request == nil)
+        let unbound = try JSONDecoder().decode(
+            RecordingState.self,
+            from: Data(
+                #"{"updateStop":{"launchID":"00000000-0000-4000-8000-000000000001","requestedAt":0}}"#
+                    .utf8
+            )
+        )
+        #expect(unbound.updateStop?.role == nil && unbound.updateStop?.enrollment == nil)
     }
 
     @Test func ordinaryQuitStillStopsTheRecorder() throws {
