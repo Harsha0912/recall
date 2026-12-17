@@ -300,8 +300,10 @@ struct SearchPanelView: View {
             if let pageError = model.pageError {
                 Text(pageError).foregroundStyle(.secondary).lineLimit(1)
                 Button("Try again", action: model.retryPage).buttonStyle(.link)
-            } else {
+            } else if model.loadingMore || model.pageDemand != nil {
                 ProgressView().controlSize(.small).accessibilityLabel("Loading more results")
+            } else {
+                Button("Show more", action: model.retryPage).buttonStyle(.link)
             }
         }
         .font(.callout)

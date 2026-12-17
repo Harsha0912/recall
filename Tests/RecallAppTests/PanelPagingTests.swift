@@ -164,7 +164,9 @@ private func scroll(
     return Scrolled(items: items, pages: pages)
 }
 
-@Test func panelLatestMomentsPageThroughTheWholeHistoryInOrder() async throws {
+@Test(.timeLimit(.minutes(2))) func panelLatestMomentsPageThroughTheWholeHistoryInOrder()
+    async throws
+{
     let history = try PagingHistory()
     defer { history.clean() }
     let request = RecallKit.SearchRequest(query: "", limit: 40)
@@ -182,18 +184,21 @@ private func scroll(
     #expect(first.items.map(\.rowKey) == Array(expected.prefix(40)).map(\.key))
 }
 
-@Test(arguments: [
-    RecallKit.SearchRequest(query: "", kind: .screen, limit: 40),
-    RecallKit.SearchRequest(query: "", kind: .audio, limit: 40),
-    RecallKit.SearchRequest(query: "", app: "mail", limit: 40),
-    RecallKit.SearchRequest(query: "", speaker: "speaker 2", limit: 40),
-    RecallKit.SearchRequest(
-        query: "",
-        since: Date(timeIntervalSince1970: 1_700_000_000 + 1_000),
-        until: Date(timeIntervalSince1970: 1_700_000_000 + 6_000),
-        limit: 40
-    ),
-])
+@Test(
+    .timeLimit(.minutes(2)),
+    arguments: [
+        RecallKit.SearchRequest(query: "", kind: .screen, limit: 40),
+        RecallKit.SearchRequest(query: "", kind: .audio, limit: 40),
+        RecallKit.SearchRequest(query: "", app: "mail", limit: 40),
+        RecallKit.SearchRequest(query: "", speaker: "speaker 2", limit: 40),
+        RecallKit.SearchRequest(
+            query: "",
+            since: Date(timeIntervalSince1970: 1_700_000_000 + 1_000),
+            until: Date(timeIntervalSince1970: 1_700_000_000 + 6_000),
+            limit: 40
+        ),
+    ]
+)
 func panelLatestMomentsKeepFiltersOnEveryPage(_ request: RecallKit.SearchRequest) async throws {
     let history = try PagingHistory()
     defer { history.clean() }
@@ -222,7 +227,9 @@ func panelLatestMomentsKeepFiltersOnEveryPage(_ request: RecallKit.SearchRequest
     #expect(scrolled.items.map(\.similar) == expected.map(\.similar))
 }
 
-@Test func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch() async throws {
+@Test(.timeLimit(.minutes(2))) func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch()
+    async throws
+{
     let history = try PagingHistory()
     defer { history.clean() }
     let request = RecallKit.SearchRequest(query: "ledger", mode: .keyword, limit: 40)
@@ -257,7 +264,7 @@ func panelLatestMomentsKeepFiltersOnEveryPage(_ request: RecallKit.SearchRequest
     #expect(shown.isSubset(of: Set(matching.map(\.key))))
 }
 
-@Test func panelHybridPagesNeverRepeatOrDropAMatch() async throws {
+@Test(.timeLimit(.minutes(2))) func panelHybridPagesNeverRepeatOrDropAMatch() async throws {
     let history = try PagingHistory(screens: 150, speech: 60)
     defer { history.clean() }
     let engine = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
@@ -311,7 +318,8 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     }
 }
 
-@Test func panelLaterPagesIgnoreNewerRowsAndSkipDeletedOnes() async throws {
+@Test(.timeLimit(.minutes(2))) func panelLaterPagesIgnoreNewerRowsAndSkipDeletedOnes() async throws
+{
     let history = try PagingHistory(screens: 120, speech: 0)
     defer { history.clean() }
     let database = history.fixture.context.database
@@ -332,7 +340,9 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(second.items.count == 40)
 }
 
-@Test func panelTypedPagesDropRowsDeletedAfterTheRankingWasRead() async throws {
+@Test(.timeLimit(.minutes(2))) func panelTypedPagesDropRowsDeletedAfterTheRankingWasRead()
+    async throws
+{
     let history = try PagingHistory(screens: 230, speech: 300)
     defer { history.clean() }
     let search = history.fixture.search
@@ -368,7 +378,7 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(Set(shown + later.map(\.rowKey)).count == shown.count + later.count)
 }
 
-@Test func panelPageCancellationStopsARunningQuery() async throws {
+@Test(.timeLimit(.minutes(2))) func panelPageCancellationStopsARunningQuery() async throws {
     let history = try PagingHistory(screens: 150, speech: 40)
     defer { history.clean() }
     let slow = Switch()
@@ -394,7 +404,7 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(started.duration(to: .now) < .seconds(10))
 }
 
-@Test func panelFirstLatestPageMatchesTheSingleShotList() async throws {
+@Test(.timeLimit(.minutes(2))) func panelFirstLatestPageMatchesTheSingleShotList() async throws {
     let history = try PagingHistory()
     defer { history.clean() }
     let all = history.newestFirst
@@ -428,7 +438,9 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(page.items.map(\.rowKey) == Array(single.prefix(40)))
 }
 
-@MainActor @Test func panelLoadsMoreOnlyNearTheEndAndKeepsRowsInPlace() async throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func panelLoadsMoreOnlyNearTheEndAndKeepsRowsInPlace()
+    async throws
+{
     let history = try PagingHistory()
     defer { history.clean() }
     let search = history.fixture.search
@@ -450,11 +462,11 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(!model.loadingMore)
 
     model.reachedRow(150)
-    while model.pageDemand != nil { await model.loadMore(using: search) }
+    try await drain(model, using: search)
     #expect(model.items.count == 200)
     #expect(model.hasMore)
     model.reachedRow(model.items.count)
-    while model.pageDemand != nil { await model.loadMore(using: search) }
+    try await drain(model, using: search)
     while model.hasMore {
         model.reachedRow(model.items.count)
         try #require(model.pageDemand != nil)
@@ -467,7 +479,8 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(model.pageDemand == nil)
 }
 
-@MainActor @Test func panelKeyboardSelectionLoadsAheadWhileAPageIsInFlight() async throws {
+@MainActor @Test(.timeLimit(.minutes(2)))
+func panelKeyboardSelectionLoadsAheadWhileAPageIsInFlight() async throws {
     let history = try PagingHistory()
     defer { history.clean() }
     let search = history.fixture.search
@@ -479,7 +492,7 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     for _ in 0..<25 { model.move(1) }
     #expect(model.pageDemand != nil)
     let load = Task { await model.loadMore(using: search) }
-    while !model.loadingMore { await Task.yield() }
+    try await waitUntilLoading(model)
     for _ in 0..<30 { model.move(1) }
     #expect(model.selection == 39)
     #expect(model.loadingMore)
@@ -492,7 +505,9 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(model.pageDemand != nil)
 }
 
-@MainActor @Test func panelDropsAPageWhenTheSearchChangesOrAccessEnds() async throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func panelDropsAPageWhenTheSearchChangesOrAccessEnds()
+    async throws
+{
     let history = try PagingHistory()
     defer { history.clean() }
     let search = history.fixture.search
@@ -500,7 +515,7 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     await model.refresh(model.request, using: search)
     model.reachedRow(39)
     let load = Task { await model.loadMore(using: search) }
-    while !model.loadingMore { await Task.yield() }
+    try await waitUntilLoading(model)
     model.request.kind = .screen
     await load.value
     #expect(model.items.count == 40)
@@ -525,6 +540,10 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(model.items == screens)
     #expect(model.pageDemand == nil)
     #expect(model.hasMore)
+    #expect(!model.loadingMore)
+    model.retryPage()
+    #expect(model.pageDemand != nil)
+    await model.loadMore(using: search) { false }
     model.reachedRow(39)
     let ended = Switch()
     await model.loadMore(using: search) {
@@ -570,7 +589,9 @@ private struct SlowEngine: EmbeddingEngine {
     }
 }
 
-@MainActor @Test func panelRetriesAPageAfterATransientFailure() async throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func panelRetriesAPageAfterATransientFailure()
+    async throws
+{
     let history = try PagingHistory(screens: 150, speech: 40)
     defer { history.clean() }
     let failing = Switch()
@@ -611,7 +632,8 @@ private struct SlowEngine: EmbeddingEngine {
     #expect(Set(model.items.map(\.rowKey)).count == 80)
 }
 
-@MainActor @Test func panelClosingWhileAPageLoadsLeavesRowsAndAllowsALaterLoad() async throws {
+@MainActor @Test(.timeLimit(.minutes(2)))
+func panelClosingWhileAPageLoadsLeavesRowsAndAllowsALaterLoad() async throws {
     let history = try PagingHistory()
     defer { history.clean() }
     let search = history.fixture.search
@@ -620,7 +642,7 @@ private struct SlowEngine: EmbeddingEngine {
     let first = model.items
     model.reachedRow(39)
     let load = Task { await model.loadMore(using: search) }
-    while !model.loadingMore { await Task.yield() }
+    try await waitUntilLoading(model)
     load.cancel()
     await load.value
     #expect(model.items == first)
@@ -633,7 +655,8 @@ private struct SlowEngine: EmbeddingEngine {
     #expect(model.items.count == 80)
 }
 
-@Test func panelTiesOnAPageBoundaryKeepScreenBeforeSpeechAndNewerRowsFirst() async throws {
+@Test(.timeLimit(.minutes(2)))
+func panelTiesOnAPageBoundaryKeepScreenBeforeSpeechAndNewerRowsFirst() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
     let texts = ["Alpha budget notes", "Bravo shipping list", "Charlie hiring plan", "Delta"]
@@ -666,7 +689,9 @@ private struct SlowEngine: EmbeddingEngine {
     #expect(scrolled.pages == Array(repeating: 1, count: 8))
 }
 
-@Test func panelTypedPagesReachDistinctMatchesBehindARunOfDuplicates() async throws {
+@Test(.timeLimit(.minutes(2))) func panelTypedPagesReachDistinctMatchesBehindARunOfDuplicates()
+    async throws
+{
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
     for index in 0..<150 {
@@ -715,7 +740,9 @@ private struct SlowEngine: EmbeddingEngine {
     #expect(scrolled.items.count == oracle.items.count)
 }
 
-@Test func panelFoldsRepeatedScreensOnlyWithinTheCandidateWindow() async throws {
+@Test(.timeLimit(.minutes(2))) func panelFoldsRepeatedScreensOnlyWithinTheCandidateWindow()
+    async throws
+{
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
     let dashboard = "Daily dashboard with open tickets, build status and the on call rota"
@@ -745,7 +772,11 @@ private struct SlowEngine: EmbeddingEngine {
     #expect(dashboards.map(\.time) == [132, 0].map { fixture.start.addingTimeInterval($0) })
 }
 
-@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_PANEL_UI_TEST"] == "1"))
+@MainActor
+@Test(
+    .enabled(if: ProcessInfo.processInfo.environment["RECALL_PANEL_UI_TEST"] == "1"),
+    .timeLimit(.minutes(3))
+)
 func panelHostedListLoadsOlderPagesAsRowsAppear() async throws {
     let history = try PagingHistory()
     defer { history.clean() }
@@ -800,6 +831,17 @@ func panelHostedListLoadsOlderPagesAsRowsAppear() async throws {
     #expect(model.items.count == 40)
     #expect(model.pageDemand == nil)
     #expect(!model.loadingMore)
+    window.contentView = nil
+    window.close()
+    let closed = model.items
+    model.reachedRow(model.items.count)
+    #expect(model.pageDemand != nil)
+    for _ in 0..<40 {
+        spin(host)
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(!model.loadingMore)
+    #expect(model.items == closed)
 }
 
 @MainActor
@@ -816,4 +858,16 @@ private func settle(_ host: NSView, until done: () -> Bool) async throws {
 private func spin(_ host: NSView) {
     host.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+}
+
+@MainActor
+private func waitUntilLoading(_ model: SearchPanelModel) async throws {
+    for _ in 0..<10_000 where !model.loadingMore { await Task.yield() }
+    try #require(model.loadingMore)
+}
+
+@MainActor
+private func drain(_ model: SearchPanelModel, using search: PanelSearch) async throws {
+    for _ in 0..<50 where model.pageDemand != nil { await model.loadMore(using: search) }
+    try #require(model.pageDemand == nil)
 }
