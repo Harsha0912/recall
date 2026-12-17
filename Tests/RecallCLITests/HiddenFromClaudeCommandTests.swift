@@ -180,10 +180,15 @@ func mcpRejectsHistoryReplacedAtTheSamePath(throughLink: Bool) async throws {
         control: RecordingControl(dataDirectory: folder),
         dataDirectory: folder
     )
-    let interrupted = try await read(MCPServer(queries: moving), search)
+    let reader = MCPServer(queries: moving, activity: MCPActivity(dataDirectory: folder))
+    let interrupted = try await read(reader, search)
     #expect(interrupted.error == .integer(-32_603))
     #expect(!interrupted.text.contains("Garden"))
     try #require(files.fileExists(atPath: moved.path))
+    #expect(!files.fileExists(atPath: folder.path))
+    let handshake = #"{"jsonrpc":"2.0","id":4,"method":"initialize"}"#
+    _ = reader.handleSynchronously(Data(handshake.utf8))
+    try #require(!files.fileExists(atPath: folder.path))
 
     let current = try RecallDatabase.open(in: replacement, keyStore: recorded.keyStore)
     if throughLink {
