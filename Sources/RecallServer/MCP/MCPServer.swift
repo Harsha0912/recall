@@ -30,8 +30,63 @@ public struct MCPServer: Sendable {
     }
 
     public func handle(_ message: Data) async -> Data? {
+        let request: Request
+        switch parse(message) {
+        case .finished(let response): return response
+        case .request(let parsed): request = parsed
+        }
+        switch answer(request) {
+        case .ready(let reply):
+            return finish(request, reply)
+        case .callTool(let tools):
+            return finish(
+                request,
+                await callTool(id: request.id, params: request.params, tools: tools)
+            )
+        case .readResource(let tools):
+            return finish(
+                request,
+                await readResource(id: request.id, params: request.params, tools: tools)
+            )
+        }
+    }
+
+    public func handleSynchronously(_ message: Data) -> Data? {
+        let request: Request
+        switch parse(message) {
+        case .finished(let response): return response
+        case .request(let parsed): request = parsed
+        }
+        switch answer(request) {
+        case .ready(let reply):
+            return finish(request, reply)
+        case .callTool, .readResource:
+            let message = "Method \(request.method) needs an asynchronous reply."
+            return finish(request, .failure(id: request.id, code: -32_601, message: message))
+        }
+    }
+
+    private struct Request {
+        let fields: [String: JSONValue]
+        let method: String
+        let id: JSONValue
+        let params: [String: JSONValue]
+    }
+
+    private enum Parsed {
+        case finished(Data?)
+        case request(Request)
+    }
+
+    private enum Answer {
+        case ready(JSONRPCReply)
+        case callTool(MCPTools)
+        case readResource(MCPTools)
+    }
+
+    private func parse(_ message: Data) -> Parsed {
         guard let value = try? JSONDecoder().decode(JSONValue.self, from: message) else {
-            return encode(.failure(id: .null, code: -32_700, message: "Not valid JSON."))
+            return .finished(encode(.failure(id: .null, code: -32_700, message: "Not valid JSON.")))
         }
         guard let fields = value.objectValue, let method = fields["method"]?.stringValue else {
             let id: JSONValue
@@ -39,7 +94,9 @@ public struct MCPServer: Sendable {
             case .history: id = value.objectValue?["id"] ?? .null
             case .findings: id = .null
             }
-            return encode(.failure(id: id, code: -32_600, message: "Not a JSON-RPC request."))
+            return .finished(
+                encode(.failure(id: id, code: -32_600, message: "Not a JSON-RPC request."))
+            )
         }
         guard let id = fields["id"] else {
             if method == "notifications/initialized", fields["jsonrpc"] == .string("2.0"),
@@ -51,31 +108,41 @@ public struct MCPServer: Sendable {
                 }
                 if let client { activity?.initialized(client: client) }
             }
-            return nil
+            return .finished(nil)
         }
         if case .findings = mode {
             switch id {
             case .integer: break
             case .string(let token) where token.utf8.count <= 128: break
             default:
-                return encode(.failure(id: .null, code: -32_600, message: "Invalid request."))
+                return .finished(
+                    encode(.failure(id: .null, code: -32_600, message: "Invalid request."))
+                )
             }
             guard fields["jsonrpc"] == "2.0",
                 fields.keys.allSatisfy({ ["jsonrpc", "id", "method", "params"].contains($0) }),
                 fields["params"] == nil || fields["params"]?.objectValue != nil
             else {
-                return encode(.failure(id: id, code: -32_600, message: "Invalid request."))
+                return .finished(
+                    encode(.failure(id: id, code: -32_600, message: "Invalid request."))
+                )
             }
         }
         let params = fields["params"]?.objectValue ?? [:]
-        let response = encode(await reply(to: method, id: id, params: params))
-        if case .history = mode, method == "initialize" {
-            let client = params["clientInfo"]?.objectValue?["name"]?.stringValue
+        return .request(Request(fields: fields, method: method, id: id, params: params))
+    }
+
+    private func finish(_ request: Request, _ reply: JSONRPCReply) -> Data? {
+        let response = encode(reply)
+        if case .history = mode, request.method == "initialize" {
+            let client = request.params["clientInfo"]?.objectValue?["name"]?.stringValue
             activity?.connected(client: client)
             pendingClient.withLock { name in
-                switch id {
+                switch request.id {
                 case .integer, .string:
-                    name = response != nil && fields["jsonrpc"] == .string("2.0") ? client : nil
+                    name =
+                        response != nil && request.fields["jsonrpc"] == .string("2.0")
+                        ? client : nil
                 default: name = nil
                 }
             }
@@ -83,54 +150,62 @@ public struct MCPServer: Sendable {
         return response
     }
 
-    private func reply(to method: String, id: JSONValue, params: [String: JSONValue]) async
-        -> JSONRPCReply
-    {
-        switch method {
+    private func answer(_ request: Request) -> Answer {
+        let id = request.id
+        switch request.method {
         case "initialize":
-            return .success(id: id, result: initializeResult(params))
+            return .ready(.success(id: id, result: initializeResult(request.params)))
         case "ping":
-            return .success(id: id, result: .object([:]))
+            return .ready(.success(id: id, result: .object([:])))
         default: break
         }
         switch mode {
         case .findings(let session):
-            return FindingTool.reply(to: method, id: id, params: params, session: session)
+            return .ready(
+                FindingTool.reply(
+                    to: request.method,
+                    id: id,
+                    params: request.params,
+                    session: session
+                )
+            )
         case .history(let tools):
             do {
                 let current = MCPTools(
                     queries: try tools.queries?.refreshingClaudeFilter(),
                     dataFolder: tools.dataFolder
                 )
-                return await historyReply(to: method, id: id, params: params, tools: current)
+                return historyAnswer(to: request, tools: current)
             } catch {
-                return .failure(id: id, code: -32_603, message: "Cannot read the sharing settings.")
+                return .ready(
+                    .failure(id: id, code: -32_603, message: "Cannot read the sharing settings.")
+                )
             }
         }
     }
 
-    private func historyReply(
-        to method: String,
-        id: JSONValue,
-        params: [String: JSONValue],
-        tools: MCPTools
-    ) async -> JSONRPCReply {
-        switch method {
+    private func historyAnswer(to request: Request, tools: MCPTools) -> Answer {
+        let id = request.id
+        switch request.method {
         case "tools/list":
-            return .success(id: id, result: .object(["tools": .array(MCPTools.definitions)]))
+            return .ready(
+                .success(id: id, result: .object(["tools": .array(MCPTools.definitions)]))
+            )
         case "tools/call":
-            return await callTool(id: id, params: params, tools: tools)
+            return .callTool(tools)
         case "prompts/list":
-            return .success(id: id, result: .object(["prompts": .array(MCPTools.prompts)]))
+            return .ready(.success(id: id, result: .object(["prompts": .array(MCPTools.prompts)])))
         case "prompts/get":
-            return getPrompt(id: id, params: params, tools: tools)
+            return .ready(getPrompt(id: id, params: request.params, tools: tools))
         case "resources/list":
             let resources = JSONValue.array([Self.contextResource])
-            return .success(id: id, result: .object(["resources": resources]))
+            return .ready(.success(id: id, result: .object(["resources": resources])))
         case "resources/read":
-            return await readResource(id: id, params: params, tools: tools)
+            return .readResource(tools)
         default:
-            return .failure(id: id, code: -32_601, message: "Unknown method \(method).")
+            return .ready(
+                .failure(id: id, code: -32_601, message: "Unknown method \(request.method).")
+            )
         }
     }
 

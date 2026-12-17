@@ -71,6 +71,10 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var appPath: String?
     public var menuBarItemShown: Bool?
     public var recordsPrivateWindows: Bool?
+    public var launchID: UUID?
+    public var updateReady: Bool?
+    public var databaseSchema: Int?
+    public var lastSavedAt: Date?
 
     public init(
         pid: Int32,

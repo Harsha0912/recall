@@ -36,6 +36,7 @@ struct RecallCommand: AsyncParsableCommand {
             FeedbackCommand.self,
             FrameCommand.self,
             DebugCommand.self,
+            UpdateCommand.self,
             VersionCommand.self,
         ]
     )
