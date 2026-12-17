@@ -13,6 +13,14 @@ public struct RedactionRule: Sendable {
 
     public let requiredText: String?
 
+    private(set) var requiresAssignmentSeparator = false
+
+    func requiringAssignmentSeparator() -> Self {
+        var rule = self
+        rule.requiresAssignmentSeparator = true
+        return rule
+    }
+
     public var mask: String { "[REDACTED:\(label)]" }
 
     public init(

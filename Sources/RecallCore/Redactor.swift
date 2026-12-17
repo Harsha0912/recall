@@ -91,6 +91,11 @@ public struct Redactor: Sendable {
         {
             return (text, [])
         }
+        if rule.requiresAssignmentSeparator,
+            !text.utf8.contains(where: { $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: "=") })
+        {
+            return (text, [])
+        }
         let original = text as NSString
         let bridged = original as String
         var secrets: [NSRange] = []
@@ -121,6 +126,7 @@ public struct Redactor: Sendable {
                 )
             }
         }
+        guard !secrets.isEmpty else { return (text, []) }
         let ranges = Self.merged(secrets)
         carried.track(replacements: ranges, mask: rule.mask)
         let output = NSMutableString(string: text)
