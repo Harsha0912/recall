@@ -80,22 +80,28 @@ time. It never sends the plain `quit` request, which still works as before for
 `recall quit` and the menu. Older readers ignore the new field, so they never
 stop.
 
-These checks run before the journal records a stop intent, so a refusal at
+Each stop has a role. A forward stop targets the enrolled source build; a
+rollback stop targets anything else. These checks run before the journal records a stop intent, so a refusal at
 this point is a hold that can be retried: call mode, pause, screen capture,
 the enrollment, the launch ID, and for the forward stop only, the app's
 readiness and a `lastSavedAt` from the source launch. That saved capture is
 the last capture the journal records for the gap; nothing else stands in for
 it. A rollback stop needs no capture, because a candidate that failed before
 its first capture is exactly what it removes. The host checks all of these
-again just before writing; a refusal there, after the intent, is a narrow race
-and reports `attention`. When the app reads the request it decides again from its live
+again just before writing, and for a forward stop that includes a fresh
+status, `recording`, `updateReady` and the saved capture. A refusal there,
+after the intent, is a narrow race: nothing is sent and the pass reports
+`attention`. When the app reads the request it decides again from its live
 state, not the last heartbeat:
 
 - the launch ID is its own and the request is at most 15 seconds old;
 - the enrollment file is still valid;
 - no call, pause, timed pause, away state or screen capture off, read again
   from `control.json`, with an unreadable file counting as paused;
-- no retention, Google Drive backup or sign-in is running.
+- no retention, Google Drive backup or sign-in is running;
+- for a forward stop, where its own revision is the enrolled source, it is
+  `recording` and passes the update menu's readiness checks. A rollback stop
+  skips this, so a candidate whose database failed can still be stopped.
 
 It quits only if all of these hold. Otherwise it keeps running, the stop
 times out, and the journal keeps its stop intent, so later passes report

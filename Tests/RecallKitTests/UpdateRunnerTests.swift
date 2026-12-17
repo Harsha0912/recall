@@ -125,8 +125,13 @@ private let recorderSource = #"""
             if (!refused && strstr(current, "\"updateStop\"") && strstr(current, launch)) {
                 if (!seen) seen = seconds();
                 if (seconds() - seen >= 0.3) {
+                    static char enrolled[4096];
+                    slurp(path, enrolled, sizeof enrolled);
+                    int source = strstr(enrolled, revision) != NULL;
+                    int ready = !starting && strcmp(mode, "busy") && strcmp(mode, "broken")
+                        && strcmp(mode, "denied") && strcmp(mode, "dbfail");
                     if (strstr(current, "\"callMode\" : true") || strstr(current, "\"paused\" : true")
-                        || access(path, F_OK) || !strcmp(mode, "stubborn"))
+                        || access(path, F_OK) || !strcmp(mode, "stubborn") || (source && !ready))
                         refused = 1;
                     else
                         return 0;
@@ -672,6 +677,60 @@ struct UpdateRunnerTests {
         }
     }
 
+    private func dispatcher(_ rig: Rig, freshness: TimeInterval) -> UpdateRecorder {
+        var host = UpdateProcessHost(
+            workspace: rig.workspace,
+            identity: rig.gate.identity,
+            platform: rig.platform
+        )
+        host.freshness = freshness
+        let source = rig.old
+        return host.recorder(
+            limits: .init(stop: 5, launch: 4, health: 5, poll: 0.1),
+            authorized: { true },
+            source: { $0 == source },
+            search: { _ in .passed },
+            mcp: { .passed }
+        )
+    }
+
+    @Test(arguments: ["stale", "paused", "notReady", "starting", "error"])
+    func finalForwardStopRefusesASourceThatChangedAfterReadiness(_ change: String) throws {
+        try rig(old: "hang") { rig in
+            let id = try rig.launchOriginal()
+            Thread.sleep(forTimeInterval: 0.4)
+            var status = try #require(rig.status)
+            #expect(status.lastSavedAt != nil && status.state == .recording)
+            var freshness: TimeInterval = 30
+            status.writtenAt = Date()
+            switch change {
+            case "stale":
+                freshness = 0.5
+                status.writtenAt = Date().addingTimeInterval(-1.2)
+            case "paused": status.state = .paused
+            case "notReady": status.updateReady = false
+            case "starting": status.state = .starting
+            default: status.state = .error
+            }
+            try AppStatusFile.write(status, in: rig.workspace)
+            try rig.enroll()
+            let recorder = dispatcher(rig, freshness: freshness)
+            #expect(throws: (any Error).self) { try recorder.signalStop?(id) }
+            #expect(!rig.quitRequested)
+            #expect(rig.processes.alive.count == 1)
+        }
+    }
+
+    @Test func finalForwardStopGoesOutForAFreshReadySource() throws {
+        try rig { rig in
+            let id = try rig.launchOriginal()
+            try rig.enroll()
+            try dispatcher(rig, freshness: 30).signalStop?(id)
+            #expect(rig.quitRequested)
+            try rig.waitFor { rig.processes.alive.isEmpty }
+        }
+    }
+
     @Test func candidateThatStartsSlowlyCompletesInOnePass() throws {
         try rig(new: "slowstart") { rig in
             _ = try rig.launchOriginal()
@@ -1044,6 +1103,7 @@ struct UpdateRunnerTests {
         func allows(
             _ request: UpdateStopRequest = request,
             launch: UUID = launch,
+            role: UpdateStopGate.Role = .forward(ready: true),
             control: RecordingState = RecordingState(),
             writesIdle: Bool = true,
             enrolled: Bool = true,
@@ -1052,6 +1112,7 @@ struct UpdateRunnerTests {
             UpdateStopGate.allows(
                 request,
                 launch: launch,
+                role: role,
                 control: control,
                 writesIdle: writesIdle,
                 enrolled: enrolled,
@@ -1061,16 +1122,25 @@ struct UpdateRunnerTests {
         var away = RecordingState()
         away.screenAway = true
         #expect(allows())
+        #expect(allows(role: .rollback))
+        #expect(!allows(role: .forward(ready: false)))
         #expect(!allows(launch: UUID()))
         #expect(!allows(at: now.addingTimeInterval(UpdateStopRequest.lifetime + 1)))
         #expect(!allows(at: now.addingTimeInterval(-3)))
-        #expect(!allows(control: RecordingState(callMode: true)))
-        #expect(!allows(control: RecordingState(paused: true)))
-        #expect(!allows(control: RecordingState(pausedUntil: now.addingTimeInterval(60))))
-        #expect(!allows(control: .unreadable))
-        #expect(!allows(control: away))
-        #expect(!allows(writesIdle: false))
-        #expect(!allows(enrolled: false))
+        for role in [UpdateStopGate.Role.forward(ready: true), .rollback] {
+            #expect(!allows(role: role, control: RecordingState(callMode: true)))
+            #expect(!allows(role: role, control: RecordingState(paused: true)))
+            #expect(
+                !allows(
+                    role: role,
+                    control: RecordingState(pausedUntil: now.addingTimeInterval(60))
+                )
+            )
+            #expect(!allows(role: role, control: .unreadable))
+            #expect(!allows(role: role, control: away))
+            #expect(!allows(role: role, writesIdle: false))
+            #expect(!allows(role: role, enrolled: false))
+        }
     }
 
     @Test func stopRequestTravelsBesideOrdinaryQuitAndOldControlFilesStillRead() throws {

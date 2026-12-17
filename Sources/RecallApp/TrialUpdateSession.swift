@@ -97,13 +97,21 @@ extension AppDelegate {
         else { return }
         handledUpdateStop = stop.requestedAt
         let now = Date()
+        let enrollment = try? UpdateEnrollment.read(in: dataDirectory, at: now)
+        let current = controller.state
+        let recording = if case .recording = current.phase { true } else { false }
+        let role: UpdateStopGate.Role =
+            enrollment?.source.revision == current.buildStamp?.revision
+            ? .forward(ready: recording && updateWorkIdle() && !current.backupRemovalPending)
+            : .rollback
         let allowed = UpdateStopGate.allows(
             stop,
             launch: UpdateLaunchID.current,
+            role: role,
             control: controller.control.currentOrPaused(),
             writesIdle: !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
                 && googleSignIn == nil,
-            enrolled: (try? UpdateEnrollment.read(in: dataDirectory, at: now)) != nil,
+            enrolled: enrollment != nil,
             now: now
         )
         logger.log("update stop request \(allowed ? "accepted" : "refused", privacy: .public)")

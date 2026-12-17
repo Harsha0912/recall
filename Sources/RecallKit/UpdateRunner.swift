@@ -3,8 +3,8 @@ import Darwin
 import Foundation
 
 package struct UpdateEnrollment: Codable, Equatable {
-    struct Source: Codable, Equatable {
-        let revision: String
+    package struct Source: Codable, Equatable {
+        package let revision: String
         let digest: String
     }
 
@@ -12,7 +12,7 @@ package struct UpdateEnrollment: Codable, Equatable {
     static let longest: TimeInterval = 7 * 24 * 60 * 60
 
     let activate: Bool
-    let source: Source
+    package let source: Source
     let notAfter: Date
 
     package static func read(in directory: URL, at now: Date) throws -> UpdateEnrollment {
@@ -192,17 +192,6 @@ package struct UpdateRunner {
         )
     }
 
-    private func appReady(_ seen: UpdateProcessHost.Observation) -> Bool {
-        guard case .running = seen.runtime, let status = seen.status else { return false }
-        return seen.fresh && status.updateReady == true && status.state == .recording
-    }
-
-    private func stoppable(_ seen: UpdateProcessHost.Observation) -> Bool {
-        guard appReady(seen), let saved = seen.status?.lastSavedAt, let started = seen.started
-        else { return false }
-        return saved.timeIntervalSince1970 >= started.timeIntervalSince1970.rounded(.down)
-    }
-
     private func automation(_ session: Session) -> UpdateAutomation {
         let host = self.host
         let workspace = self.workspace
@@ -274,7 +263,7 @@ package struct UpdateRunner {
                     var quiet = true
                     if case .running = seen.runtime, step == .awaitingConfirmation || step == .stop
                     {
-                        quiet = stoppable(seen)
+                        quiet = host.stoppable(seen)
                     }
                     return .init(
                         authorized: trigger == .manual && enrolled(),
@@ -372,7 +361,8 @@ package struct UpdateRunner {
         let seen = try host.observe()
         let control = seen.control
         let ready =
-            appReady(seen) && !control.callMode && !control.paused && control.recordsScreen
+            host.recordingReady(seen) && !control.callMode && !control.paused
+            && control.recordsScreen
         return try session.activation.request(.manual, expected: offer, at: now) { ready }
     }
 }

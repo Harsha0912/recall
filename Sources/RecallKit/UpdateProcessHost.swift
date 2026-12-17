@@ -59,9 +59,15 @@ enum UpdateProcessProbe: Equatable {
 }
 
 package enum UpdateStopGate {
+    package enum Role: Equatable {
+        case forward(ready: Bool)
+        case rollback
+    }
+
     package static func allows(
         _ request: UpdateStopRequest,
         launch: UUID,
+        role: Role,
         control: RecordingState,
         writesIdle: Bool,
         enrolled: Bool,
@@ -71,6 +77,7 @@ package enum UpdateStopGate {
         return request.launchID == launch && age.isFinite && age >= -2
             && age <= UpdateStopRequest.lifetime && enrolled && writesIdle && !control.paused
             && control.pausedUntil == nil && !control.callMode && control.recordsScreen
+            && role != .forward(ready: false)
     }
 }
 
@@ -158,6 +165,20 @@ struct UpdateProcessHost {
         builds.key = (info.st_dev, info.st_ino)
         builds.build = build
         return build
+    }
+
+    func recordingReady(_ seen: Observation) -> Bool {
+        guard case .running = seen.runtime, seen.fresh, let status = seen.status else {
+            return false
+        }
+        return status.updateReady == true && status.state == .recording
+    }
+
+    func stoppable(_ seen: Observation) -> Bool {
+        guard recordingReady(seen), let saved = seen.status?.lastSavedAt,
+            let started = seen.started
+        else { return false }
+        return saved.timeIntervalSince1970 >= started.timeIntervalSince1970.rounded(.down)
     }
 
     func observe() throws -> Observation {
@@ -255,10 +276,11 @@ struct UpdateProcessHost {
                 let now = platform.now()
                 let request = UpdateStopRequest(launchID: id, requestedAt: now)
                 guard case .running(let build, let running) = seen.runtime, running == id,
-                    !source(build) || seen.status?.lastSavedAt != nil, authorized(),
+                    authorized(),
                     UpdateStopGate.allows(
                         request,
                         launch: id,
+                        role: source(build) ? .forward(ready: stoppable(seen)) : .rollback,
                         control: seen.control,
                         writesIdle: true,
                         enrolled: true,
