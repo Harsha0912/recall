@@ -62,6 +62,112 @@ def review_metadata(review):
         offline.count(item["measured"])
 
 
+REPORT = "Run python3 -IB scripts/verify_offline.py full on a clean checkout of the {} revision."
+CAUSE_STEPS = {
+    "need_clean_full_reports": "Replace {} with a full run from a clean checkout.",
+    "unsupported_configuration": "Replace {} with a run using synthetic fixtures, disabled models and keyword mode.",
+    "incomplete_run": "Replace {} with a run that finished.",
+    "coverage_changed": "Replace {} with a run that skips only the standard areas.",
+    "missing_tests": "Replace {} with a run where every required test ran.",
+    "contradictory_score": "Use the unedited original {}. Its scores contradict its status.",
+    "unexplained_failure": "Use the unedited original {}. It fails without a scored reason.",
+    "invalid_control": "Replace {} with a run whose audio controls behave as fixed.",
+    "invalid_evidence": "Replace {} with an unedited offline report.",
+}
+STEPS = {
+    "invalid_workspace": "Pass a lowercase Plane workspace slug or omit --plane-workspace.",
+    "offline.same_revision": "Both reports name one revision. " + REPORT.format("candidate"),
+    "trial.missing_or_invalid": "Save the upgrade trial attestation as trial.json, one JSON object under 1 MB.",
+    "trial.invalid": "Rewrite trial.json with exactly pair, path, measured and checks named in CHECKS.",
+    "trial.upgrade_unproven": "Repeat the trial through the actual upgrade. "
+                              "A verification_only trial cannot be relabeled.",
+    "review.missing_or_invalid": "Send the three evidence files and their sha256 to the independent reviewer. "
+                                 "Save the returned review.json unchanged.",
+    "review.invalid": "Ask the reviewer to reissue review.json with exactly pair, changes, since, expires and reports.",
+    "review.outside_window": "Ask the reviewer for a fresh review whose window includes now.",
+    "trial.identity_mismatch": "Repeat the trial on the reviewed pair, or ask the reviewer to correct the pair.",
+    "trial.measured_mismatch": "trial.json and the review disagree on when the trial ran. Confirm the actual time "
+                               "and correct whichever is wrong.",
+    "offline.coverage_changed": "Regenerate one report so both ran the same grader tests.",
+    "offline.fixture_mismatch": "Regenerate one report so both used identical fixtures and audio inputs.",
+    "offline.different_questions": "Regenerate one report so both answered the same question set.",
+    "offline.invalid_evidence": "One report lacks fields the comparison needs. Replace it with an unedited original.",
+    "review.unpinned": "Get the SHA-256 of the approved review.json from the reviewer, not from this folder, "
+                       "and rerun with --review-sha256.",
+    "review.pin_mismatch": "This review.json is not the approved file. Restore it, or get a fresh review "
+                           "and its SHA-256 from the reviewer.",
+    **{f"{role}.missing_or_invalid": REPORT.format(role) + f" Save its output unchanged as {role}.json."
+       for role in ROLES},
+    **{f"{role}.{cause}": text.format(role + ".json") for role in ROLES for cause, text in CAUSE_STEPS.items()},
+    **{f"{role}.revision_mismatch": f"{role}.json was measured on another revision. "
+       + REPORT.format("reviewed " + role) for role in ROLES},
+    **{name + ".outside_window": f"Ask the reviewer to reissue with the actual {name} measured time inside "
+       f"the window, or repeat the {name} run." for name in EVIDENCE},
+    **{name + ".digest_mismatch": f"{name}.json is not the reviewed file. Restore it, or ask the reviewer "
+       "to review the current file." for name in EVIDENCE},
+}
+
+
+def load(folder, name, data, hashes, failures):
+    try:
+        data[name], hashes[name] = read(folder / (name + ".json"))
+    except INVALID:
+        failures.append(name + ".missing_or_invalid")
+
+
+def compare_reports(data, failures):
+    valid = 0
+    for role in ROLES:
+        if role in data:
+            try:
+                offline.inspect(data[role])
+                valid += 1
+            except INVALID as error:
+                failures.append(f"{role}.{offline.cause(error)}")
+    if valid < len(ROLES):
+        return None
+    try:
+        comparison = offline.compare(data["baseline"], data["candidate"])
+    except INVALID as error:
+        failures.append("offline." + offline.cause(error))
+        return None
+    if comparison["baseline"] == comparison["candidate"]:
+        failures.append("offline.same_revision")
+    if comparison["status"] != "pass":
+        failures.append("offline.hold")
+    return comparison
+
+
+def check_trial(trial, failures):
+    try:
+        fields(trial, ("pair", "path", "measured", "checks"))
+        offline.count(trial["measured"])
+        checks = trial["checks"]
+        offline.require(isinstance(checks, dict) and checks.keys() <= set(CHECKS))
+    except INVALID:
+        failures.append("trial.invalid")
+        return False
+    if trial["path"] != "upgrade":
+        failures.append("trial.upgrade_unproven")
+    for key in CHECKS:
+        if checks.get(key) != "pass":
+            failures.append("trial." + key + (".missing" if key not in checks else ".not_passed"))
+    return True
+
+
+def next_steps(failures, comparison):
+    rerun = [code.split(".")[1] for code in failures if code.startswith("trial.") and code.split(".")[1] in CHECKS]
+    steps = []
+    for code in failures:
+        if code == "offline.hold":
+            steps += comparison["next_tests"]
+        elif code.startswith("trial.") and code.split(".")[1] in CHECKS:
+            steps.append("Repeat the upgrade trial until it records pass for " + ", ".join(rerun) + ".")
+        else:
+            steps.append(STEPS[code])
+    return list(dict.fromkeys(steps))
+
+
 def assess(folder, pin, now, workspace=None):
     failures = []
     result = dict(status="hold", failures=failures, upgrade_authorized=False,
@@ -76,87 +182,75 @@ def assess(folder, pin, now, workspace=None):
         else:
             failures.append("invalid_workspace")
     data, hashes = {}, {}
-    for name in ("review", *EVIDENCE):
-        path = folder / (name + ".json")
+    for name in EVIDENCE:
+        load(folder, name, data, hashes, failures)
+    comparison = compare_reports(data, failures)
+    trial_valid = "trial" in data and check_trial(data["trial"], failures)
+    load(folder, "review", data, hashes, failures)
+    pinned = bool(pin) and pin == hashes.get("review")
+    result["sha256"] = {name: digest for name, digest in hashes.items() if pinned or name != "review"}
+    review, reviewed = data.get("review"), set()
+    if review is not None and pin and not pinned:
+        failures.append("review.pin_mismatch")
+        review = None
+    if review is not None:
         try:
-            data[name], hashes[name] = read(path)
+            review_metadata(review)
         except INVALID:
-            failures.append(name + ".missing_or_invalid")
-    result["sha256"] = hashes
-    if not pin or pin != hashes.get("review"):
-        failures.append("review.unpinned")
-        try:
-            pair = offline.compare(data["baseline"], data["candidate"])
-            offline.require(pair["baseline"] != pair["candidate"])
-            result["diagnostic"] = dict(
-                authoritative=False, comparison=pair["status"],
-                existing_retrieval_failures=sum(
-                    key.startswith("retrieval.") for key in pair["checks"]["existing"]
-                ),
-                retrieval={
-                    split: {
-                        client: {role: dict(first=row[label]["1"], top5=row[label]["5"],
-                                            total=len(row["ranks"]))
-                                 for role, label in zip(ROLES, ("top_before", "top_after"))}
-                        for client, row in clients.items()
-                    } for split, clients in pair["questions"].items()
-                },
-            )
-        except INVALID:
-            pass
-        return result
-    review = data["review"]
-    try:
-        review_metadata(review)
-    except INVALID:
-        failures.append("review.invalid")
-        return result
-    result.update(pair=review["pair"], changes=review["changes"], expires=review["expires"],
-                  since=review["since"], measured={k: v["measured"] for k, v in review["reports"].items()})
-    if not review["since"] <= now < review["expires"]:
-        failures.append("review.outside_window")
-    for name, item in review["reports"].items():
-        if not review["since"] <= item["measured"] <= now:
-            failures.append(name + ".outside_window")
-        if name in data and item["sha256"] != hashes[name]:
-            failures.append(name + ".digest_mismatch")
-            del data[name]
-    if all(role in data for role in ROLES):
-        try:
-            comparison = offline.compare(data["baseline"], data["candidate"])
+            failures.append("review.invalid")
+            review = None
+    if review is not None:
+        if not review["since"] <= now < review["expires"]:
+            failures.append("review.outside_window")
+        for name, item in review["reports"].items():
+            if not review["since"] <= item["measured"] <= now:
+                failures.append(name + ".outside_window")
+            if name in data:
+                if item["sha256"] == hashes[name]:
+                    reviewed.add(name)
+                else:
+                    failures.append(name + ".digest_mismatch")
+        if comparison:
             for role in ROLES:
                 if comparison[role] != review["pair"][role]["revision"]:
                     failures.append(role + ".revision_mismatch")
-            result["offline"] = {key: comparison[key] for key in
-                                 ("status", "existing", "regressions", "resolved", "workday_delta",
-                                  "recovery_ms_delta", "next_tests")}
-            result["offline"]["retrieval"] = {
-                split: {client: {k: row[k] for k in ("top_before", "top_after", "safety")}
-                        for client, row in clients.items()}
-                for split, clients in comparison["questions"].items()
-            }
-            if comparison["status"] != "pass":
-                failures.append("offline.hold")
-        except INVALID:
-            failures.append("offline.inconclusive")
-    if "trial" in data:
-        trial = data["trial"]
-        try:
-            fields(trial, ("pair", "path", "measured", "checks"))
-            offline.require(offline.count(trial["measured"]) == review["reports"]["trial"]["measured"])
-            if trial["pair"] != review["pair"]:
+        if trial_valid:
+            if data["trial"]["measured"] != review["reports"]["trial"]["measured"]:
+                failures.append("trial.measured_mismatch")
+            if data["trial"]["pair"] != review["pair"]:
                 failures.append("trial.identity_mismatch")
-            if trial["path"] != "upgrade":
-                failures.append("trial.upgrade_unproven")
-            checks = trial["checks"]
-            offline.require(isinstance(checks, dict) and checks.keys() <= set(CHECKS))
-            for key in CHECKS:
-                if checks.get(key) != "pass":
-                    failures.append("trial." + key + (".missing" if key not in checks else ".not_passed"))
-            result["trial"] = dict(upgrade_path=trial["path"] == "upgrade",
-                                   passed=[k for k in CHECKS if checks.get(k) == "pass"])
-        except INVALID:
-            failures.append("trial.invalid")
+    if not pin:
+        failures.append("review.unpinned")
+    trusted = pinned and review is not None
+    if trusted:
+        result.update(pair=review["pair"], changes=review["changes"], expires=review["expires"],
+                      since=review["since"], measured={k: v["measured"] for k, v in review["reports"].items()})
+    if trusted and comparison and reviewed.issuperset(ROLES):
+        result["offline"] = {key: comparison[key] for key in
+                             ("status", "existing", "regressions", "resolved", "workday_delta",
+                              "recovery_ms_delta", "next_tests")}
+        result["offline"]["retrieval"] = {
+            split: {client: {k: row[k] for k in ("top_before", "top_after", "safety")}
+                    for client, row in clients.items()}
+            for split, clients in comparison["questions"].items()
+        }
+    elif comparison and comparison["baseline"] != comparison["candidate"]:
+        result["diagnostic"] = dict(
+            authoritative=False, comparison=comparison["status"],
+            existing_retrieval_failures=sum(key.startswith("retrieval.") for key in comparison["checks"]["existing"]),
+            retrieval={
+                split: {
+                    client: {role: dict(first=row[label]["1"], top5=row[label]["5"], total=len(row["ranks"]))
+                             for role, label in zip(ROLES, ("top_before", "top_after"))}
+                    for client, row in clients.items()
+                } for split, clients in comparison["questions"].items()
+            },
+        )
+    if trusted and trial_valid and "trial" in reviewed:
+        checks = data["trial"]["checks"]
+        result["trial"] = dict(upgrade_path=data["trial"]["path"] == "upgrade",
+                               passed=[k for k in CHECKS if checks.get(k) == "pass"])
+    result["next"] = next_steps(failures, comparison)
     if not failures:
         result["status"] = "ready"
     return result

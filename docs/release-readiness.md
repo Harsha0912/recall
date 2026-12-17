@@ -7,7 +7,7 @@ python3 -IB scripts/release_readiness.py "$EVIDENCE" --review-sha256 "$REVIEW_SH
 python3 -IB scripts/test_release_readiness.py
 ```
 
-Exit 0 means the supplied evidence meets the review criteria. Exit 1 means hold. Without an independent pin the command lists missing or invalid files and holds. It never updates, contacts Plane, reads recordings or verifies a signature. The review pin binds an attestation. It cannot establish the truth of that attestation, detect a superseded review by itself or establish which files are installed. Require a fresh independent review when the target, evidence or installed baseline changes.
+Exit 0 means the supplied evidence meets the review criteria. Exit 1 means hold. `failures` lists every exact cause in the order to work on them, and `next` lists the actions in the same order. Without an independent pin, or with a pin that does not match `review.json`, the command still checks the reports and trial and holds. It never updates, contacts Plane, reads recordings or verifies a signature. The review pin binds an attestation. It cannot establish the truth of that attestation, detect a superseded review by itself or establish which files are installed. Require a fresh independent review when the target, evidence or installed baseline changes.
 
 ## Four required files
 
@@ -22,6 +22,8 @@ The generated example in `scripts/test_release_readiness.py` uses fictional hash
 
 A ready report confers no permission to install. On a separately authorized run, defer during calls or uncertain activity. Preserve the verified previous bundle, history and active benchmark segments. After launch recheck history and segment continuity, fresh capture, search and MCP. On failure stop further rollout, preserve the journal and verify identities and rollback compatibility. Use the reviewed recovery procedure only once the affected process is confirmed stopped. Verify the restored baseline and its history. If state is ambiguous, keep the hold and escalate without deleting data or resetting the journal. See [signed review and recovery](decisions/2026-12-13-assess-signed-release-reviews-offline.md).
 
-## Diagnose a hold without a review pin
+## Prepare a bundle before review
 
-Run `python3 -IB scripts/release_readiness.py "$EVIDENCE"` with the two original offline reports. A complete comparable pair of distinct revisions adds a non-authoritative diagnostic with existing retrieval failure counts and first and top-five counts by split and client. The existing count measures shared failing checks, not unique questions. The diagnostic omits question IDs, text and revision claims. Missing, invalid or incompatible reports omit it. Even a passing diagnostic leaves the upgrade on hold.
+Run `python3 -IB scripts/release_readiness.py "$EVIDENCE"` once the reports and trial exist. Without a pin it checks both reports, the comparison and every trial check. Any `review.json` present is checked against the current files and times. Fix every listed cause before asking for a review, since each changed file needs a fresh one. A bundle that is complete except for the pin holds with only `review.unpinned`. The output omits the review digest, pair, measured times and authoritative blocks until the pin matches. Never pin the folder's own review digest.
+
+A complete comparable pair of distinct revisions adds a non-authoritative diagnostic with existing retrieval failure counts and first and top-five counts by split and client. The existing count measures shared failing checks, not unique questions. The diagnostic omits question IDs, text and revision claims. Missing, invalid or incompatible reports omit it. Even a passing diagnostic leaves the upgrade on hold.
