@@ -4,6 +4,50 @@ import RecallKit
 import RecallServer
 import RecallStorage
 
+enum PanelRowKey: Hashable, Sendable {
+    case screen(UUID)
+    case audio(Int64?)
+}
+
+extension SearchItem {
+    var rowKey: PanelRowKey {
+        switch source {
+        case .screen(let moment): .screen(moment.id)
+        case .audio(let record): .audio(record.id)
+        }
+    }
+}
+
+struct PanelPage: Sendable {
+    var items: [SearchItem] = []
+    var similar: [PanelRowKey: Int] = [:]
+    var mode: SearchMode
+    var note: String?
+    var next: PanelCursor?
+}
+
+struct PanelCursor: Sendable {
+    fileprivate struct Feed: Sendable {
+        var after: RecentPosition?
+        var done: Bool
+    }
+
+    fileprivate struct Ranked: Sendable {
+        var seen: Set<PanelRowKey> = []
+        var depth: Int
+        var shortCandidates: Int?
+    }
+
+    fileprivate enum Order: Sendable {
+        case recent(start: Date, end: Date, screens: Feed, audio: Feed)
+        case ranked(Ranked)
+    }
+
+    fileprivate var request: SearchRequest
+    fileprivate var order: Order
+    fileprivate var folds: Folds
+}
+
 struct PanelSearch: Sendable {
     let context: CaptureContext
     let offloaded: OffloadedMedia?
@@ -16,9 +60,12 @@ struct PanelSearch: Sendable {
     }
 
     func results(_ request: RecallKit.SearchRequest) async throws -> RecallKit.SearchResponse {
-        try Task.checkCancellation()
-        let task = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
+        let page = try await page(request)
+        return RecallKit.SearchResponse(items: page.items, mode: page.mode, note: page.note)
+    }
+
+    func page(_ request: RecallKit.SearchRequest) async throws -> PanelPage {
+        try await detached {
             var request = request
             let last = request.query.split(whereSeparator: \.isWhitespace).last
             request.matchLastWordPrefix =
@@ -26,36 +73,84 @@ struct PanelSearch: Sendable {
                 && request.query.last.map { $0.isLetter || $0.isNumber } == true
             request.query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             request.limit = min(max(request.limit, 1), 100)
-            do {
-                if request.query.isEmpty && !request.phrase {
-                    return try recent(request)
-                }
-                var answer = try await search.localSearch(request)
-                answer.items = Self.groupSpeech(answer.items)
-                if let note = answer.note, note != SearchService.weakMatchNote {
-                    if answer.mode == .keyword {
-                        answer.note = "Showing keyword matches. Meaning search is unavailable."
-                    } else {
-                        answer.note =
-                            "Meaning search is still indexing. Try keyword search for recorded text."
-                    }
-                }
-                return answer
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch is SearchError {
-                throw PanelSearchError.meaningUnavailable
-            } catch {
-                throw PanelSearchError.unavailable
+            if request.query.isEmpty && !request.phrase {
+                return try recent(Self.recentCursor(request))
             }
+            var answer = try await search.localSearch(request)
+            if let note = answer.note, note != SearchService.weakMatchNote {
+                if answer.mode == .keyword {
+                    answer.note = "Showing keyword matches. Meaning search is unavailable."
+                } else {
+                    answer.note =
+                        "Meaning search is still indexing. Try keyword search for recorded text."
+                }
+            }
+            request.mode = answer.mode
+            var ranked = PanelCursor.Ranked(depth: request.limit * 2)
+            var folds = Folds(window: request.limit * 3)
+            var page = PanelPage(mode: answer.mode, note: answer.note)
+            for item in answer.items where ranked.seen.insert(item.rowKey).inserted {
+                folds.place(item, on: &page)
+            }
+            if answer.items.count < request.limit {
+                ranked.shortCandidates = Self.candidates(answer.items)
+                if let probe = try? await rank(request, limit: ranked.depth) {
+                    guard probe.candidates != ranked.shortCandidates else { return page }
+                    ranked.depth *= 2
+                    ranked.shortCandidates = probe.candidates
+                }
+            }
+            page.next = PanelCursor(request: request, order: .ranked(ranked), folds: folds)
+            return page
         }
-        return try await withTaskCancellationHandler {
-            let answer = try await task.value
-            try Task.checkCancellation()
-            return answer
-        } onCancel: {
-            task.cancel()
+    }
+
+    func page(after cursor: PanelCursor) async throws -> PanelPage {
+        try await detached {
+            guard case .ranked(var ranked) = cursor.order else { return try recent(cursor) }
+            var cursor = cursor
+            let size = cursor.request.limit
+            var page = PanelPage(mode: cursor.request.mode)
+            while page.items.count < size {
+                let limit = max(ranked.depth, ranked.seen.count + size)
+                let answer = try await rank(cursor.request, limit: limit)
+                var finished = true
+                for item in answer.items where !ranked.seen.contains(item.rowKey) {
+                    guard page.items.count < size else {
+                        finished = false
+                        break
+                    }
+                    ranked.seen.insert(item.rowKey)
+                    cursor.folds.place(item, on: &page)
+                }
+                if finished && answer.items.count < limit {
+                    if ranked.shortCandidates == answer.candidates { return page }
+                    ranked.shortCandidates = answer.candidates
+                    ranked.depth = limit * 2
+                } else {
+                    ranked.shortCandidates = nil
+                    ranked.depth = limit
+                }
+            }
+            cursor.order = .ranked(ranked)
+            page.next = cursor
+            return page
         }
+    }
+
+    private func rank(
+        _ request: SearchRequest,
+        limit: Int
+    ) async throws -> (items: [SearchItem], candidates: Int) {
+        var deeper = request
+        deeper.limit = limit
+        let answer = try await search.localSearch(deeper)
+        guard answer.mode == request.mode else { throw PanelSearchError.unavailable }
+        return (answer.items, Self.candidates(answer.items))
+    }
+
+    private static func candidates(_ items: [SearchItem]) -> Int {
+        items.reduce(0) { $0 + 1 + $1.similar }
     }
 
     func filters() async throws -> (apps: [String], speakers: [String]) {
@@ -82,86 +177,182 @@ struct PanelSearch: Sendable {
         }
     }
 
-    private func recent(_ request: RecallKit.SearchRequest) throws -> RecallKit.SearchResponse {
+    private func detached(
+        _ work: @escaping @Sendable () async throws -> PanelPage
+    ) async throws -> PanelPage {
+        try Task.checkCancellation()
+        let task = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            do {
+                return try await work()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as PanelSearchError {
+                throw error
+            } catch is SearchError {
+                throw PanelSearchError.meaningUnavailable
+            } catch {
+                throw PanelSearchError.unavailable
+            }
+        }
+        return try await withTaskCancellationHandler {
+            let answer = try await task.value
+            try Task.checkCancellation()
+            return answer
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private static func recentCursor(_ request: SearchRequest) -> PanelCursor {
         let end = request.until ?? Date()
         let start = request.since ?? .distantPast
-        guard start < end else {
-            return RecallKit.SearchResponse(items: [], mode: .keyword)
-        }
-        let candidates = request.limit * 3
-        var items: [SearchItem] = []
         let screens =
             request.kind == .screen
             || (request.kind == .all && (request.speaker == nil || request.app != nil))
         let audio =
             request.kind == .audio
             || (request.kind == .all && (request.app == nil || request.speaker != nil))
-        if screens {
-            let moments = try context.database.moments.recentMoments(
-                from: start,
-                to: end,
-                app: request.app,
-                limit: candidates
-            )
-            items += moments.map {
-                SearchItem(source: .screen($0), snippet: snippet($0.text), score: 0, foundBy: [])
-            }
-        }
-        try Task.checkCancellation()
-        if audio {
-            let records = try context.database.transcripts.segments(
-                from: start,
-                to: end,
-                speaker: request.speaker,
-                limit: candidates,
-                newestFirst: true,
-                withTextOnly: true
-            )
-            items += records.filter { $0.startedAt >= start && $0.startedAt < end }.map {
-                SearchItem(source: .audio($0), snippet: snippet($0.text), score: 0, foundBy: [])
-            }
-        }
-        try Task.checkCancellation()
-        let ranked = items.sorted { $0.time > $1.time }
-        return RecallKit.SearchResponse(
-            items: Array(Self.groupSpeech(Diversify.apply(ranked)).prefix(request.limit)),
-            mode: .keyword
+        return PanelCursor(
+            request: request,
+            order: .recent(
+                start: start,
+                end: end,
+                screens: PanelCursor.Feed(after: nil, done: !screens || start >= end),
+                audio: PanelCursor.Feed(after: nil, done: !audio || start >= end)
+            ),
+            folds: Folds(window: request.limit * 3)
         )
     }
 
-    private struct SpeechKey: Hashable {
-        let stream: AudioStream
-        let speaker: String?
-        let text: String
-    }
-
-    private static func groupSpeech(_ ranked: [SearchItem]) -> [SearchItem] {
-        var first: [SpeechKey: Int] = [:]
-        var result: [SearchItem] = []
-        for item in ranked {
-            if case .audio(let record) = item.source {
-                let words = record.text.split(whereSeparator: \.isWhitespace)
-                if words.count >= 4 {
-                    let key = SpeechKey(
-                        stream: record.stream,
-                        speaker: record.speaker,
-                        text: words.joined(separator: " ").lowercased()
-                    )
-                    if let index = first[key] {
-                        result[index].similar += item.similar + 1
-                        continue
-                    }
-                    first[key] = result.count
-                }
-            }
-            result.append(item)
+    private func recent(_ cursor: PanelCursor) throws -> PanelPage {
+        guard case .recent(let start, let end, var screens, var audio) = cursor.order else {
+            throw PanelSearchError.unavailable
         }
-        return result
+        var cursor = cursor
+        let request = cursor.request
+        let batch = request.limit * 3
+        let database = context.database
+        var page = PanelPage(mode: .keyword)
+        var screenRows: ArraySlice<(position: RecentPosition, moment: Moment)> = []
+        var audioRows: ArraySlice<(position: RecentPosition, record: TranscriptRecord)> = []
+        while page.items.count < request.limit {
+            try Task.checkCancellation()
+            if screenRows.isEmpty && !screens.done {
+                screenRows = try database.moments.recentMoments(
+                    from: start,
+                    to: end,
+                    app: request.app,
+                    before: screens.after,
+                    limit: batch
+                )[...]
+                screens.done = screenRows.count < batch
+            }
+            if audioRows.isEmpty && !audio.done {
+                audioRows = try database.transcripts.recentSegments(
+                    from: start,
+                    to: end,
+                    speaker: request.speaker,
+                    before: audio.after,
+                    limit: batch
+                )[...]
+                audio.done = audioRows.count < batch
+            }
+            let item: SearchItem
+            if let screen = screenRows.first,
+                audioRows.first.map({ screen.position.time >= $0.position.time }) ?? true
+            {
+                screenRows.removeFirst()
+                screens.after = screen.position
+                item = SearchItem(
+                    source: .screen(screen.moment),
+                    snippet: snippet(screen.moment.text),
+                    score: 0,
+                    foundBy: []
+                )
+            } else if let record = audioRows.first {
+                audioRows.removeFirst()
+                audio.after = record.position
+                item = SearchItem(
+                    source: .audio(record.record),
+                    snippet: snippet(record.record.text),
+                    score: 0,
+                    foundBy: []
+                )
+            } else {
+                break
+            }
+            cursor.folds.place(item, on: &page)
+        }
+        screens.done = screens.done && screenRows.isEmpty
+        audio.done = audio.done && audioRows.isEmpty
+        cursor.order = .recent(start: start, end: end, screens: screens, audio: audio)
+        page.next = screens.done && audio.done ? nil : cursor
+        return page
     }
 
     private func snippet(_ text: String) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.count > 160 ? String(text.prefix(160)) + "…" : text
+    }
+}
+
+private struct Folds: Sendable {
+    private struct SpeechKey: Hashable, Sendable {
+        let stream: AudioStream
+        let speaker: String?
+        let text: String
+    }
+
+    private let window: Int
+    private var screens: [(ordinal: Int, hash: UInt64, key: PanelRowKey)] = []
+    private var speech: [(ordinal: Int, text: SpeechKey, key: PanelRowKey)] = []
+    private var screenCount = 0
+    private var speechCount = 0
+
+    init(window: Int) {
+        self.window = window
+    }
+
+    mutating func place(_ item: SearchItem, on page: inout PanelPage) {
+        guard let into = representative(for: item) else {
+            page.items.append(item)
+            return
+        }
+        let added = item.similar + 1
+        if let index = page.items.lastIndex(where: { $0.rowKey == into }) {
+            page.items[index].similar += added
+        } else {
+            page.similar[into, default: 0] += added
+        }
+    }
+
+    private mutating func representative(for item: SearchItem) -> PanelRowKey? {
+        switch item.source {
+        case .screen(let moment):
+            screenCount += 1
+            screens.removeAll { $0.ordinal <= screenCount - window }
+            guard let hash = SimHash.of(moment.text) else { return nil }
+            if let match = screens.first(where: {
+                SimHash.distance($0.hash, hash) <= Diversify.nearDistance
+            }) {
+                return match.key
+            }
+            screens.append((screenCount, hash, item.rowKey))
+        case .audio(let record):
+            speechCount += 1
+            speech.removeAll { $0.ordinal <= speechCount - window }
+            let words = record.text.split(whereSeparator: \.isWhitespace)
+            guard words.count >= 4 else { return nil }
+            let key = SpeechKey(
+                stream: record.stream,
+                speaker: record.speaker,
+                text: words.joined(separator: " ").lowercased()
+            )
+            if let match = speech.first(where: { $0.text == key }) { return match.key }
+            speech.append((speechCount, key, item.rowKey))
+        }
+        return nil
     }
 }
 

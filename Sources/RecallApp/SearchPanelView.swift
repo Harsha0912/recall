@@ -56,6 +56,10 @@ struct SearchPanelView: View {
         .task(id: model.search == nil ? nil : model.request) {
             if let search = model.search { await model.refresh(model.request, using: search) }
         }
+        .task(id: model.pageDemand) {
+            guard model.pageDemand != nil, let search = model.search else { return }
+            await model.loadMore(using: search) { canAccess(search.context) }
+        }
         .task(id: model.search != nil) {
             if let options = try? await model.search?.filters(), !Task.isCancelled {
                 model.apps = options.apps
@@ -279,7 +283,9 @@ struct SearchPanelView: View {
                             .accessibilityIdentifier("recall.search.row.\(index)")
                             .accessibilityAddTraits(model.selection == index ? .isSelected : [])
                             .id(index)
+                            .onAppear { model.reachedRow(index) }
                         }
+                        if model.hasMore { more }
                     }
                     .padding(.horizontal, 10).padding(.bottom, 8)
                 }
@@ -287,6 +293,21 @@ struct SearchPanelView: View {
                 .onChange(of: model.completed) { proxy.scrollTo(0, anchor: .top) }
             }
         }
+    }
+
+    private var more: some View {
+        HStack(spacing: 8) {
+            if let pageError = model.pageError {
+                Text(pageError).foregroundStyle(.secondary).lineLimit(1)
+                Button("Try again", action: model.retryPage).buttonStyle(.link)
+            } else {
+                ProgressView().controlSize(.small).accessibilityLabel("Loading more results")
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .accessibilityIdentifier("recall.search.more")
+        .onAppear { model.reachedRow(model.items.count) }
     }
 
     private var footer: some View {

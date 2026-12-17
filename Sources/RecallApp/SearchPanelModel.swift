@@ -29,7 +29,10 @@ final class SearchPanelModel: ObservableObject {
     private var openWhenReady: SearchRequest?
     @Published var request = SearchRequest(query: "", limit: 40) {
         didSet {
-            if oldValue != request { openWhenReady = nil }
+            if oldValue != request {
+                openWhenReady = nil
+                stopPage()
+            }
         }
     }
     @Published var period = SearchPeriod.all {
@@ -49,6 +52,15 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var note: String?
     @Published private(set) var error: String?
     @Published private(set) var completed: SearchRequest?
+    @Published private(set) var hasMore = false
+    @Published private(set) var loadingMore = false
+    @Published private(set) var pageError: String?
+    @Published private(set) var pageDemand: Int?
+    private var cursor: PanelCursor?
+    private var session = 0
+    private var demands = 0
+    private var furthest = 0
+    private static let lookahead = 15
 
     var loading: Bool { completed != request }
 
@@ -94,9 +106,13 @@ final class SearchPanelModel: ObservableObject {
         guard completed != input else { return }
         do {
             if !input.query.isEmpty { try await Task.sleep(for: .milliseconds(130)) }
-            let result = try await search.results(input)
+            let page = try await search.page(input)
             try Task.checkCancellation()
-            accept(result, for: input)
+            accept(
+                SearchResponse(items: page.items, mode: page.mode, note: page.note),
+                for: input,
+                next: page.next
+            )
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, input == request else { return }
@@ -105,13 +121,17 @@ final class SearchPanelModel: ObservableObject {
         }
     }
 
-    func accept(_ result: SearchResponse, for input: SearchRequest) {
+    func accept(_ result: SearchResponse, for input: SearchRequest, next: PanelCursor? = nil) {
         guard request == input else { return }
+        stopPage()
+        furthest = 0
         items = result.items
         note = result.note
         error = nil
         selection = 0
         completed = input
+        cursor = next
+        hasMore = next != nil
         if openWhenReady == input {
             openWhenReady = nil
             detail = items.first
@@ -121,6 +141,66 @@ final class SearchPanelModel: ObservableObject {
     func move(_ delta: Int) {
         guard !loading, !items.isEmpty else { return }
         selection = max(0, min(items.count - 1, selection + delta))
+        reachedRow(selection)
+    }
+
+    func reachedRow(_ index: Int) {
+        furthest = max(furthest, index)
+        guard cursor != nil, !loading, pageDemand == nil, !loadingMore, pageError == nil,
+            furthest >= items.count - Self.lookahead
+        else { return }
+        demands += 1
+        pageDemand = demands
+    }
+
+    func retryPage() {
+        pageError = nil
+        reachedRow(items.count)
+    }
+
+    func loadMore(using search: PanelSearch, allowed: @MainActor () -> Bool = { true }) async {
+        guard pageDemand != nil, !loadingMore, let cursor else { return }
+        guard allowed() else {
+            pageDemand = nil
+            return
+        }
+        let session = self.session
+        loadingMore = true
+        var page: PanelPage?
+        var failure: String?
+        do {
+            page = try await search.page(after: cursor)
+        } catch is CancellationError {
+        } catch {
+            failure = (error as? PanelSearchError)?.errorDescription ?? "Search unavailable."
+        }
+        guard self.session == session else { return }
+        loadingMore = false
+        pageDemand = nil
+        guard !Task.isCancelled else { return }
+        if let failure {
+            pageError = failure
+            return
+        }
+        guard let page, allowed() else { return }
+        var rows = items
+        for (key, added) in page.similar {
+            if let index = rows.firstIndex(where: { $0.rowKey == key }) {
+                rows[index].similar += added
+            }
+        }
+        rows += page.items
+        items = rows
+        self.cursor = page.next
+        hasMore = page.next != nil
+        reachedRow(furthest)
+    }
+
+    private func stopPage() {
+        session += 1
+        if loadingMore { loadingMore = false }
+        if pageError != nil { pageError = nil }
+        if pageDemand != nil { pageDemand = nil }
     }
 
     func open() {
