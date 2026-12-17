@@ -305,6 +305,8 @@ final class ShareApprovalModel {
     static let replyLimit = Duration.seconds(30)
 
     private(set) var state = ShareApprovalState.empty
+    private(set) var presentation = UUID()
+    private(set) var replaced = false
     private var current: ShareSubmission?
     private var timer: Task<Void, Never>?
     private let sink: any ShareApprovalSink
@@ -321,14 +323,22 @@ final class ShareApprovalModel {
     }
 
     func review(_ material: ShareMaterial) {
+        let replacing = state != .empty
         leave()
+        replaced = replacing
         state = .reviewing(material)
     }
 
+    func useReplacement(_ shown: UUID) {
+        guard case .reviewing = state, replaced, shown == presentation else { return }
+        replaced = false
+        presentation = UUID()
+    }
+
     @discardableResult
-    func approve(_ shown: ShareFingerprint) -> Bool {
-        guard case .reviewing(let material) = state, material.fingerprint == shown,
-            material.screenCount > 0
+    func approve(_ shown: ShareFingerprint, presentation seen: UUID) -> Bool {
+        guard case .reviewing(let material) = state, !replaced, seen == presentation,
+            material.fingerprint == shown, material.screenCount > 0
         else { return false }
         let submission = ShareSubmission(id: UUID(), material: material)
         current = submission
@@ -346,6 +356,7 @@ final class ShareApprovalModel {
         switch state {
         case .reviewing, .submitting, .approved, .refused:
             leave()
+            replaced = false
             state = .cancelled
         case .empty, .cancelled:
             return
@@ -383,6 +394,7 @@ final class ShareApprovalModel {
             break
         }
         current = nil
+        presentation = UUID()
         stopTimer()
     }
 

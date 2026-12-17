@@ -5,6 +5,7 @@ struct ShareButton {
     let title: String
     let enabled: Bool
     let cancels: Bool
+    var leading = false
     let action: @MainActor () -> Void
 }
 
@@ -31,7 +32,16 @@ struct ShareApprovalView: View {
         guard let shown else { return [] }
         let material = shown.material
         let phase = shown.phase
-        return [
+        let presentation = model.presentation
+        let check = ShareButton(
+            title: "Use this preview",
+            enabled: true,
+            cancels: false,
+            leading: true,
+            action: { model.useReplacement(presentation) }
+        )
+        let checking = phase == .open && model.replaced && material.screenCount > 0
+        return (checking ? [check] : []) + [
             ShareButton(
                 title: phase == .approved ? "Revoke" : "Cancel",
                 enabled: true,
@@ -40,9 +50,9 @@ struct ShareApprovalView: View {
             ),
             ShareButton(
                 title: "Approve once",
-                enabled: phase == .open && material.screenCount > 0,
+                enabled: phase == .open && !model.replaced && material.screenCount > 0,
                 cancels: false,
-                action: { _ = model.approve(material.fingerprint) }
+                action: { _ = model.approve(material.fingerprint, presentation: presentation) }
             ),
         ]
     }
@@ -71,6 +81,8 @@ struct ShareApprovalView: View {
     var status: String? {
         guard let shown else { return nil }
         return switch shown.phase {
+        case .open where model.replaced && shown.material.screenCount > 0:
+            "The preview or recipient changed. Check both before approving."
         case .open, .approved: shown.material.summary
         case .waiting: "Waiting for confirmation…"
         case .refused(let reason): reason.message
@@ -141,20 +153,25 @@ struct ShareApprovalView: View {
                     Label(status ?? "", systemImage: "exclamationmark.circle")
                         .accessibilityIdentifier("recall.share.refusal")
                 }
+                ForEach(buttons.filter(\.leading), id: \.title, content: footerButton)
                 Spacer(minLength: 0)
-                ForEach(buttons, id: \.title) { button in
-                    Button(button.title, action: button.action)
-                        .keyboardShortcut(button.cancels ? .cancelAction : nil)
-                        .disabled(!button.enabled)
-                        .accessibilityIdentifier(
-                            button.cancels ? "recall.share.cancel" : "recall.share.approve"
-                        )
-                }
+                ForEach(buttons.filter { !$0.leading }, id: \.title, content: footerButton)
             }
             .font(.callout)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
         }
+    }
+
+    private func footerButton(_ button: ShareButton) -> some View {
+        Button(button.title, action: button.action)
+            .keyboardShortcut(button.cancels ? .cancelAction : nil)
+            .disabled(!button.enabled)
+            .accessibilityIdentifier(
+                button.leading
+                    ? "recall.share.use-preview"
+                    : button.cancels ? "recall.share.cancel" : "recall.share.approve"
+            )
     }
 
     private func tile(_ frame: ShareFrame, height: CGFloat) -> some View {

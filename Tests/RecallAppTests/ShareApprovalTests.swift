@@ -41,6 +41,13 @@ private final class ReceiptSink: ShareApprovalSink {
     }
 }
 
+extension ShareApprovalModel {
+    @discardableResult
+    fileprivate func approve(_ shown: ShareFingerprint) -> Bool {
+        approve(shown, presentation: presentation)
+    }
+}
+
 @MainActor
 private func settle() async {
     for _ in 0..<20 {
@@ -472,6 +479,9 @@ struct ShareApprovalTests {
         #expect(!model.approve(otherRegistration.fingerprint))
         await settle()
         #expect(sink.recorded.isEmpty)
+        #expect(!model.approve(otherPixels.fingerprint))
+        model.useReplacement(model.presentation)
+        #expect(!model.approve(otherRegistration.fingerprint))
         #expect(model.approve(otherPixels.fingerprint))
         await settle()
         #expect(model.state == .approved(otherPixels))
@@ -499,12 +509,14 @@ struct ShareApprovalTests {
         #expect(sink.recorded.isEmpty)
         #expect(sink.revoked.isEmpty)
         model.review(base)
+        try await harness.press("Use this preview")
         try await harness.press("Approve once")
         #expect(sink.recorded.map(\.material) == [base])
         harness.key("\u{1b}", code: 53)
         #expect(model.state == .cancelled)
         #expect(sink.revoked == sink.recorded)
         model.review(base)
+        try await harness.press("Use this preview")
         try await harness.press("Approve once")
         try await harness.press("Revoke")
         #expect(model.state == .cancelled)
@@ -523,6 +535,7 @@ struct ShareApprovalTests {
         for reason in reasons {
             sink.replies = [.refused(reason), .confirmed]
             model.review(base)
+            model.useReplacement(model.presentation)
             try await harness.press("Approve once")
             #expect(model.state == .refused(base, reason))
             let shown = try harness.render("refused-\(reason)")
@@ -579,6 +592,7 @@ struct ShareApprovalTests {
         #expect(sink.revoked == [sink.recorded[0], sink.recorded[0]])
 
         model.review(base)
+        try await harness.press("Use this preview")
         try await harness.press("Approve once")
         model.review(other)
         #expect(sink.revoked.last == sink.recorded[1])
@@ -587,9 +601,11 @@ struct ShareApprovalTests {
         #expect(sink.revoked.count == 3)
 
         model.review(base)
+        try await harness.press("Use this preview")
         try await harness.press("Approve once")
         harness.key("\u{1b}", code: 53)
         model.review(base)
+        try await harness.press("Use this preview")
         try await harness.press("Approve once")
         try #require(sink.recorded.count == 4 && sink.waiting == 2)
         try await sink.reply(.confirmed)
@@ -628,6 +644,7 @@ struct ShareApprovalTests {
         #expect(sink.recorded.count == 1)
 
         model.review(base)
+        try await harness.press("Use this preview")
         try await harness.press("Approve once")
         try await sink.reply(.confirmed)
         #expect(model.state == .approved(base))
@@ -643,6 +660,62 @@ struct ShareApprovalTests {
         #expect(sink.revoked.last == sink.recorded.last)
         try await sink.reply(.confirmed)
         #expect(Array(sink.revoked.suffix(2)) == [sink.recorded[2], sink.recorded[2]])
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func replacingThePreviewNeedsAFreshAction() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let first = try material()
+        let otherPixels = try material(frames: [
+            .screen(still(data: jpeg(image(marked: true)))),
+            .withheld(capturedAt: later, reason: .privacyRule),
+        ])
+        let otherRecipient = try material(
+            recipient: ShareRecipient(app: .claudeDesktop, registration: UUID())
+        )
+        for replacement in [otherPixels, otherRecipient, first] {
+            let model = ShareApprovalModel(sink: sink)
+            let harness = Harness(model)
+            defer { harness.close() }
+            model.review(first)
+            let staleApprove = try #require(harness.button("Approve once"))
+            #expect(staleApprove.enabled)
+            model.review(replacement)
+            staleApprove.action()
+            harness.key("\r", code: 36)
+            await settle()
+            #expect(model.state == .reviewing(replacement))
+            #expect(sink.recorded.isEmpty)
+            #expect(harness.button("Approve once")?.enabled == false)
+            try await harness.press("Approve once")
+            #expect(sink.recorded.isEmpty)
+            #expect(
+                ShareApprovalView(model: model).status
+                    == "The preview or recipient changed. Check both before approving."
+            )
+            #expect(try harness.render("replaced").runs == 1)
+            let staleCheck = try #require(harness.button("Use this preview"))
+            model.review(replacement)
+            staleCheck.action()
+            await settle()
+            let disabledApprove = try #require(harness.button("Approve once"))
+            #expect(harness.button("Approve once")?.enabled == false)
+            try await harness.press("Use this preview")
+            #expect(harness.button("Use this preview") == nil)
+            #expect(harness.button("Approve once")?.enabled == true)
+            disabledApprove.action()
+            await settle()
+            #expect(sink.recorded.isEmpty)
+            try await harness.press("Approve once")
+            #expect(model.state == .approved(replacement))
+            #expect(sink.recorded.map(\.material) == [replacement])
+            sink.recorded.removeAll()
+            model.cancel()
+            model.review(first)
+            #expect(harness.button("Approve once")?.enabled == false)
+            #expect(harness.button("Use this preview") != nil)
+        }
     }
 
     @MainActor
@@ -666,6 +739,9 @@ struct ShareApprovalTests {
         ])
         model.review(hidden)
         #expect(try harness.render("all-withheld").runs == 0)
+        #expect(harness.button("Use this preview") == nil)
+        #expect(ShareApprovalView(model: model).status == "Nothing to share, 2 withheld")
+        model.useReplacement(model.presentation)
         #expect(harness.button("Approve once")?.enabled == false)
         try await harness.press("Approve once")
         #expect(!model.approve(hidden.fingerprint))
