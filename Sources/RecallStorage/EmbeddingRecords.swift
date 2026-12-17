@@ -23,6 +23,7 @@ public enum EmbeddedKind: String, Sendable, CaseIterable {
 public struct PendingMoment: Equatable, Sendable {
     public var rowID: Int64
     public var moment: Moment
+    package var chromeGeneration: Int64?
 }
 
 public struct PendingTranscript: Equatable, Sendable {
