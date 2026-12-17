@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import RecallCore
 import RecallKit
@@ -19,6 +20,8 @@ private final class PagedStage {
     let window: NSWindow
     let rows: SearchRowsView
     var now: TimeInterval = 1_000
+    private(set) var demands = 0
+    private var watching: AnyCancellable?
     private var target: NSView?
 
     init(hosted: Bool, screens: Int = 230) async throws {
@@ -100,6 +103,9 @@ private final class PagedStage {
             content.layoutSubtreeIfNeeded()
         }
         rows.clock = { [unowned self] in self.now }
+        watching = model.$pageDemand.sink { [weak self] demand in
+            if demand != nil { self?.demands += 1 }
+        }
     }
 
     private static func list(in view: NSView) -> SearchRowsView? {
@@ -287,18 +293,20 @@ extension SearchDragTests {
         stage.scroll(to: 8 * stage.rows.layout.stride)
         try await stage.settle()
         #expect(model.pageDemand == nil)
+        let asked = stage.demands
         stage.scroll(to: 24 * stage.rows.layout.stride)
         try await stage.settle()
         #expect(stage.lastVisibleRow >= 25)
-        #expect(model.pageDemand != nil)
+        #expect(stage.demands > asked)
         try await stage.load()
         #expect(model.items.count == 80)
         #expect(stage.offset == 24 * stage.rows.layout.stride)
         var counts: [Int] = []
         for _ in 0..<20 where model.hasMore {
+            let asked = stage.demands
             stage.scroll(to: stage.limit)
             try await stage.settle()
-            #expect(model.pageDemand != nil)
+            #expect(stage.demands > asked)
             try await stage.load()
             counts.append(model.items.count)
         }
