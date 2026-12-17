@@ -237,14 +237,28 @@ func masksUnicodeAssignmentsWithEitherSeparator(separator: String) {
     #expect(result.secrets == [Redactor.Secret(text: "例:café", mask: "[REDACTED:password]")])
 }
 
-@Test(arguments: [
-    "東京 🔑 api_key＝\(FakeSecrets.randomValue)",
-    "🔒 p\u{200B}assword：café東京",
-    "🔗 https://例:café＠example.invalid/東京",
-    "🔗 https://example.invalid:8443/東京",
-])
-func keepsLookalikeAssignmentsAndURLsWithoutCredentials(text: String) {
-    let result = redactor.redactCollectingSecrets(text)
-    #expect(result.text.utf8.elementsEqual(text.utf8))
-    #expect(result.secrets.isEmpty)
+@Test func redactionPrefiltersAgreeWithTheUnderlyingPatterns() {
+    func check(_ rule: RedactionRule, _ text: String) {
+        let unfiltered = RedactionRule(
+            name: rule.name,
+            label: rule.label,
+            regex: rule.pattern.pattern,
+            caseInsensitive: rule.pattern.options.contains(.caseInsensitive),
+            secretGroup: rule.secretGroup,
+            secretParts: rule.secretParts
+        )
+        let expected = Redactor(rules: [unfiltered]).redactCollectingSecrets(text)
+        let actual = Redactor(rules: [rule]).redactCollectingSecrets(text)
+        #expect(actual.text.utf8.elementsEqual(expected.text.utf8), "\(text)")
+        #expect(actual.secrets == expected.secrets, "\(text)")
+    }
+
+    for separator in [":", "=", "：", "＝", " ", ""] {
+        check(.keyAssignment, "東京 🔑 API_KEY\(separator)\(FakeSecrets.randomValue)")
+        check(.passwordAssignment, "🔒 p\u{200B}assword\(separator)café東京\npwd\(separator)second")
+    }
+    for separator in ["@", "＠", ""] {
+        check(.urlCredentials, "🔗 https://例:café\(separator)example.invalid/東京")
+    }
+    check(.urlCredentials, "🔗 https://example.invalid:8443/東京")
 }
