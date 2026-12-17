@@ -41,26 +41,28 @@ private let recorderSource = #"""
     }
 
     static void publish(const char *launch, const char *revision, const char *mode,
-        time_t capture) {
+        time_t capture, int starting) {
         char now[32], captured[32], path[PATH_MAX], scratch[PATH_MAX], body[2048], saved[64];
         stamp(now, time(NULL));
         stamp(captured, capture);
         int failing = !strcmp(mode, "broken") || !strcmp(mode, "denied");
-        if (failing) capture = 0;
+        if (failing || starting) capture = 0;
         int keeps = capture && strcmp(mode, "silent");
         snprintf(saved, sizeof saved, ",\"lastSavedAt\":\"%s\"", captured);
-        const char *schema = !strcmp(mode, "noschema") || !strcmp(mode, "broken") ? ""
+        const char *schema = starting || !strcmp(mode, "noschema") || !strcmp(mode, "broken") ? ""
             : !strcmp(mode, "schema8") ? ",\"databaseSchema\":8" : ",\"databaseSchema\":7";
         snprintf(body, sizeof body,
             "{\"pid\":%d,\"version\":\"2\",\"accessibilityTrusted\":true,"
             "\"state\":\"%s\",\"writtenAt\":\"%s\",\"revision\":\"%s\","
-            "\"launchID\":\"%s\",\"updateReady\":%s%s%s%s%s%s}",
-            getpid(), !strcmp(mode, "broken") ? "error"
+            "\"launchID\":\"%s\",\"updateReady\":%s%s%s%s%s%s%s}",
+            getpid(), starting ? "starting" : !strcmp(mode, "broken") ? "error"
                 : !strcmp(mode, "denied") ? "needs-permission" : "recording",
             now, revision, launch,
-            strcmp(mode, "busy") ? "true" : "false", schema,
+            !starting && strcmp(mode, "busy") ? "true" : "false", schema,
             capture ? ",\"lastCaptureAt\":\"" : "", capture ? captured : "", capture ? "\"" : "",
-            keeps ? saved : "");
+            keeps ? saved : "",
+            starting && !strcmp(mode, "upgrading")
+                ? ",\"message\":\"Upgrading the database: 1 of 2 moments (50%)\"" : "");
         snprintf(path, sizeof path, "%s/app-status.json", data);
         snprintf(scratch, sizeof scratch, "%s/.app-status-%d", data, getpid());
         int fd = open(scratch, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -100,8 +102,11 @@ private let recorderSource = #"""
         int refused = 0;
         time_t capture = 0;
         for (;;) {
-            if (!capture && seconds() - begin >= 1.5) capture = time(NULL);
-            publish(launch, revision, mode, capture);
+            double up = !strcmp(mode, "slowstart") ? 2.5
+                : !strcmp(mode, "stuck") || !strcmp(mode, "upgrading") ? 1e9 : 0.8;
+            int starting = seconds() - begin < up;
+            if (!capture && seconds() - begin >= up + 0.7) capture = time(NULL);
+            publish(launch, revision, mode, capture, starting);
             slurp(control, current, sizeof current);
             if (strcmp(current, initial) && strstr(current, "\"quit\"")) return 0;
             if (!refused && strstr(current, "\"updateStop\"") && strstr(current, launch)) {
@@ -201,7 +206,12 @@ private struct Rig {
         )
     }
 
-    func runner(placed: Bool = true, probes: Bool = true, steps: Int = 12) -> UpdateRunner {
+    func runner(
+        placed: Bool = true,
+        probes: Bool = true,
+        steps: Int = 12,
+        limits: UpdateRecorder.Limits = .init(stop: 5, launch: 4, health: 5, poll: 0.1)
+    ) -> UpdateRunner {
         let checks = self.checks
         var runner = UpdateRunner(
             workspace: workspace,
@@ -218,8 +228,9 @@ private struct Rig {
                 )
                 : nil
         )
-        runner.limits = .init(stop: 5, launch: 4, health: 5, poll: 0.1)
+        runner.limits = limits
         runner.stepLimit = steps
+        runner.interval = 0.2
         return runner
     }
 
@@ -534,7 +545,7 @@ struct UpdateRunnerTests {
             try rig.enroll()
             let runner = rig.runner()
             let result = Box()
-            Thread.detachNewThread { result.set(runner.run(window: 60, every: 0.1)) }
+            Thread.detachNewThread { result.set(runner.run(window: 60)) }
             try rig.waitFor { rig.runner().currentOffer() != nil }
             #expect(rig.runner().run().wait == .busy)
             let offer = try #require(rig.runner().currentOffer())
@@ -604,6 +615,114 @@ struct UpdateRunnerTests {
             #expect(recovery.restored)
             #expect(recovery.captureGapSeconds == restarted.timeIntervalSince(lastSaved))
             #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func candidateThatStartsSlowlyCompletesInOnePass() throws {
+        try rig(new: "slowstart") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner(limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1))
+            try rig.offerAndApprove(runner)
+            let report = runner.run()
+            #expect(report.phase == .updated, "\(report)")
+            #expect(try rig.current == rig.new)
+            #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
+        }
+    }
+
+    @Test func candidateStuckStartingRollsBackAfterTheHealthLimit() throws {
+        try rig(new: "stuck") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            try rig.offerAndApprove(runner)
+            let report = runner.run()
+            #expect(report.phase == .rolledBack, "\(report)")
+            #expect(try rig.current == rig.old)
+            #expect(rig.processes.launches.count == 3 && rig.processes.alive.count == 1)
+            #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func candidateUpgradingItsDatabaseIsNeverStoppedOrRolledBack() throws {
+        try rig(new: "upgrading") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner(limits: .init(stop: 5, launch: 1, health: 2, poll: 0.1))
+            try rig.offerAndApprove(runner)
+            let held = runner.run()
+            #expect(held.phase == .waiting && held.wait == .uncertain, "\(held)")
+            #expect(held.running == String(rig.new.revision.prefix(12)))
+            #expect(try rig.current == rig.new)
+            #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
+            let target = rig.processes.launches[1]
+            #expect(
+                (try? RecordingControl(dataDirectory: rig.workspace).read().updateStop?.launchID)
+                    != target
+            )
+        }
+    }
+
+    @Test(arguments: ["pause", "call", "revoke"])
+    func holdDuringCandidateStartupStopsThePassWithoutRelaunching(_ hold: String) throws {
+        try rig(new: "slowstart") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner(limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1))
+            try rig.offerAndApprove(runner)
+            rig.onLaunch(1) { workspace in
+                switch hold {
+                case "pause":
+                    _ = try? RecordingControl(dataDirectory: workspace).update { $0.paused = true }
+                case "call":
+                    _ = try? RecordingControl(dataDirectory: workspace).update {
+                        $0.callMode = true
+                    }
+                default:
+                    unlink(workspace.appendingPathComponent(UpdateEnrollment.fileName).path)
+                }
+            }
+            let held = runner.run()
+            #expect(held.phase == .waiting && held.wait != .uncertain, "\(held)")
+            #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
+            #expect(try rig.current == rig.new)
+            _ = try RecordingControl(dataDirectory: rig.workspace).update {
+                $0.paused = false
+                $0.callMode = false
+            }
+            try rig.enroll()
+            let resumed = rig.runner(limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1)).run()
+            #expect(resumed.phase == .updated, "\(resumed)")
+            #expect(rig.processes.launches.count == 2)
+        }
+    }
+
+    @Test func restartedRunnersCarryAStartingCandidateToCompletion() throws {
+        try rig(new: "slowstart") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let first = rig.runner(
+                steps: 1,
+                limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1)
+            )
+            try rig.offerAndApprove(first)
+            var report = first.run()
+            var passes = 1
+            while report.phase == .switching && passes < 25 {
+                report = rig.runner(
+                    steps: 1,
+                    limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1)
+                ).run()
+                passes += 1
+            }
+            #expect(report.phase == .updated, "\(report) after \(passes) passes")
+            #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
         }
     }
 

@@ -230,6 +230,11 @@ struct UpdateProcessHost {
         {
             return none
         }
+        if status.lastSavedAt == nil, status.state == .starting, status.message == nil,
+            age >= limits.health
+        {
+            return none
+        }
         guard age.isFinite, age < limits.health else { throw UpdateJournal.Failure.ineligible }
         return none
     }

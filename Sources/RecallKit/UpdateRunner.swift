@@ -109,6 +109,7 @@ package struct UpdateRunner {
     let probes: Probes?
     var limits = UpdateRecorder.Limits()
     var stepLimit = 12
+    var interval: TimeInterval = 2
     private let worker = Worker()
 
     init(
@@ -204,6 +205,7 @@ package struct UpdateRunner {
     private func automation(_ session: Session) -> UpdateAutomation {
         let host = self.host
         let workspace = self.workspace
+        let limits = self.limits
         let release = (try? stage())?.review.payload
         func schema(_ status: AppStatus?) -> Int? {
             if let reported = status?.databaseSchema { return reported }
@@ -223,7 +225,11 @@ package struct UpdateRunner {
                 safety = .call
             } else if !paused && !control.recordsScreen {
                 safety = .unsafeCapture
-            } else if running && !paused && seen.status?.state == .starting {
+            } else if running && !paused, let status = seen.status, status.state == .starting,
+                let started = seen.started,
+                status.message != nil
+                    || host.platform.now().timeIntervalSince(started) < limits.health
+            {
                 safety = .uncertain
             } else {
                 safety = .safe
@@ -316,8 +322,9 @@ package struct UpdateRunner {
         return automation.tick()
     }
 
-    package func run(window: TimeInterval = 0, every: TimeInterval = 2) -> Report {
+    package func run(window: TimeInterval = 0) -> Report {
         let deadline = now.addingTimeInterval(min(max(window, 0), 300))
+        let settled = now.addingTimeInterval(3 * (limits.launch + limits.health))
         do {
             return try UpdateWorkerLock.hold(in: workspace, name: "update-runner.lock") {
                 while true {
@@ -326,9 +333,12 @@ package struct UpdateRunner {
                     case .locked(let blockers): return locked(blockers)
                     case .ready(let session): report = pass(session)
                     }
-                    guard report.phase == .offered || report.phase == .switching, now < deadline
-                    else { return report }
-                    host.platform.pause(every)
+                    let starting = report.phase == .waiting && report.wait == .uncertain
+                    let waiting = report.phase == .offered || report.phase == .switching
+                    guard starting ? now < settled : waiting && now < deadline else {
+                        return report
+                    }
+                    host.platform.pause(interval)
                 }
             }
         } catch UpdateJournal.Failure.busy {

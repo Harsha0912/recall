@@ -115,8 +115,16 @@ is not retried.
 - An MCP error reply, or a launch still reporting `error` or
   `needs-permission` after a startup grace of half the health limit (at most
   10 seconds) with no saved capture, is confirmed unhealthy and rolls back.
-  Such a launch counts as safe to stop because it is not capturing. Only
-  `starting` counts as uncertain. The recovery gap runs from the source's last
+  Such a launch counts as safe to stop because it is not capturing.
+- The app publishes `starting` before its database opens. A launch in
+  `starting` is uncertain, so nothing is stopped or launched, and the same
+  `run` keeps passing while it settles, within a total of three times the
+  launch and health limits. Other holds, such as a call, pause, busy recorder
+  or revoked enrollment, end the run at once. A launch still `starting` with no
+  message after the health limit is confirmed unhealthy and rolls back. A
+  `starting` status with a message, which the app shows during a database
+  upgrade or pending setup, stays uncertain without a time limit and is never
+  stopped. Asleep and screen locked appear as `paused` and hold. The recovery gap runs from the source's last
   saved capture to the relaunched original's first saved capture.
 - With no evidence by the end of the health limit, because every capture was
   excluded, unchanged or held, the pass holds with `waiting` and keeps the
@@ -151,7 +159,11 @@ no capture timestamps that roll back exactly once with the measured gap, a call
 before the rollback stop, a rollback interrupted at every step and resumed by
 new runners, a refused rollback stop that is not sent again, status files that
 fail the file checks, a candidate that dies at launch or reports another
-launch ID, a tampered candidate and an ordinary quit.
+launch ID, a tampered candidate and an ordinary quit. The stand-in publishes
+`starting` without schema, readiness or captures before it settles, like the
+app, and the suite covers `starting` then healthy, `starting` then `error`,
+`starting` until the health limit, a database upgrade in `starting`, a pause,
+call or revocation during startup, and restarted runners during startup.
 
 `swift test --filter updateHealthProbes` runs the CLI's Search and MCP probes
 against a temporary database with an in-memory key. Nothing records, signs,
