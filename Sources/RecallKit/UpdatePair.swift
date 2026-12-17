@@ -106,16 +106,15 @@ package struct UpdatePair {
             else { throw Refusal.workspace }
             let limit = 16 * 1024
             guard let input = try? FileHandle(forReadingFrom: file),
-                let proposal = try? input.read(upToCount: limit + 1), proposal.count <= limit,
-                let line = proposal.firstIndex(of: 0x0A),
+                let proposal = try? input.read(upToCount: limit + 1)
+            else { throw Refusal.failed }
+            guard proposal.count <= limit, let line = proposal.firstIndex(of: 0x0A),
                 let payload = try? JSONDecoder().decode(
                     UpdateAssessment.Review.self,
                     from: proposal[proposal.index(after: line)...]
                 ),
                 try payload.signingBytes() == proposal
             else { throw Refusal.approval }
-            guard payload.installed.revision != payload.candidate.revision
-            else { throw Refusal.current }
             func holds(_ name: String) throws -> Bool {
                 var info = stat()
                 if lstat(dataDirectory.appendingPathComponent(name).path, &info) == 0 {

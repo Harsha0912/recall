@@ -1,3 +1,4 @@
+import Foundation
 import RecallKit
 import Testing
 
@@ -27,7 +28,13 @@ import Testing
             try UpdateCommand.Propose.parse(app + ["--valid-minutes", minutes])
         }
     }
-    for malformed in ["AAAA", String(repeating: "!", count: 88)] {
+    for minutes in [1, 10_080] {
+        let parsed = try UpdateCommand.Propose.parse(app + ["--valid-minutes", String(minutes)])
+        #expect(parsed.validMinutes == minutes)
+    }
+    let parsed = try UpdateCommand.Stage.parse(stage + ["--signature", signature])
+    #expect(parsed.signature == Data(count: 64))
+    for malformed in ["AAAA", String(signature.dropLast(2)), String(repeating: "!", count: 88)] {
         #expect(throws: (any Error).self) {
             try UpdateCommand.Stage.parse(stage + ["--signature", malformed])
         }

@@ -165,7 +165,7 @@ struct UpdatePairTests {
             case "current":
                 bench.candidate.info["RecallRevision"] = String(repeating: "a", count: 40)
                 expected = .current
-                unstaged = .current
+                unstaged = .approval
             case "downgrade":
                 bench.candidate.info["RecallUpdateSequence"] = "3"
             case "schema":
@@ -208,8 +208,8 @@ struct UpdatePairTests {
 
     @Test(
         arguments: [
-            "expired", "early", "otherSigner", "altered", "padded", "missing", "changed", "journal",
-            "displaced", "shared",
+            "expired", "early", "lapsed", "otherSigner", "altered", "padded", "missing", "changed",
+            "journal", "displaced", "shared",
         ]
     )
     func refusedStageLeavesTheDataFolderUntouched(_ change: String) throws {
@@ -225,6 +225,11 @@ struct UpdatePairTests {
                 bench.time += 1800
             case "early":
                 bench.time -= 1
+            case "lapsed":
+                pair = UpdatePair(assessment: bench.gate, installed: bench.installed) {
+                    defer { bench.time += 1800 }
+                    return bench.time
+                }
             case "otherSigner":
                 approval = try Curve25519.Signing.PrivateKey().signature(for: bytes)
             case "altered":
@@ -235,6 +240,7 @@ struct UpdatePairTests {
                 proposal = try bench.file(bytes)
             case "missing":
                 try FileManager.default.removeItem(at: proposal)
+                expected = .failed
             case "changed":
                 try bench.candidate.write(Data([42]), "Resources/asset")
                 expected = .mismatch
@@ -258,6 +264,27 @@ struct UpdatePairTests {
                 )
             }
             #expect(try bench.snapshot() == before)
+        }
+    }
+
+    @Test func enrolledBuildUsesItsOwnKeyAndTheRealSignatureCheck() throws {
+        try bench { bench in
+            let app = bench.candidate.root
+            var info = bench.candidate.info
+            let enrolled = try UpdatePair(info: info, bundle: bench.installed)
+            #expect(enrolled.assessment.channel == "stable")
+            #expect(
+                enrolled.assessment.publicKey.rawRepresentation
+                    == bench.signer.publicKey.rawRepresentation
+            )
+            #expect(throws: UpdatePair.Refusal.build) { try enrolled.inspect(candidate: app) }
+            info["RecallUpdateSequence"] = "0"
+            #expect(throws: UpdatePair.Refusal.notEnrolled) {
+                try UpdatePair(info: info, bundle: bench.installed)
+            }
+            #expect(throws: UpdatePair.Refusal.notEnrolled) {
+                try UpdatePair(info: [:], bundle: bench.installed)
+            }
         }
     }
 }
