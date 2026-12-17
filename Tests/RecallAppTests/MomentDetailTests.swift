@@ -220,10 +220,16 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
     var corrected = record
     corrected.speaker = nil
     try #require(try store.updateSpeakers(of: [corrected]) == 1)
-    #expect(try MomentDetailSnapshot.linkedAudio(for: record, database: database)?.id == first)
+    #expect(
+        try await MomentDetailSnapshot.audioSelection(for: record, database: database).segment?.id
+            == first
+    )
     try #require(try database.audioSegments.delete(id: first) != nil)
     try #require(try audio("reused") == first)
-    #expect(try MomentDetailSnapshot.linkedAudio(for: record, database: database) == nil)
+    #expect(
+        try await MomentDetailSnapshot.audioSelection(for: record, database: database).segment
+            == nil
+    )
     let second = try audio("second")
 
     let model = MomentDetailModel()

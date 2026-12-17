@@ -61,23 +61,33 @@ struct MomentDetailSnapshot: Sendable {
         case .screen(let moment):
             snapshot.frames = try await frames(for: moment, database: context.database)
         case .audio(let selected):
-            guard let id = selected.id, let current = try speech.segments(ids: [id])[id],
-                matches(current, selected)
-            else { throw CocoaError(.fileNoSuchFile) }
-            snapshot.selectedTranscript = current
+            snapshot.selectedTranscript = try currentTranscript(
+                selected,
+                database: context.database
+            )
         }
         return snapshot
     }
 
-    static func linkedAudio(for record: TranscriptRecord, database: RecallDatabase) throws
-        -> AudioSegment?
+    private static func currentTranscript(_ selected: TranscriptRecord, database: RecallDatabase)
+        throws
+        -> TranscriptRecord
     {
-        guard let id = record.audioSegmentID, let transcriptID = record.id,
-            let segment = try database.audioSegments.segment(id: id),
-            let current = try database.transcripts.segments(ids: [transcriptID])[transcriptID],
-            current.audioSegmentID == id, matches(current, record)
-        else { return nil }
-        return segment
+        guard let id = selected.id, let current = try database.transcripts.segments(ids: [id])[id],
+            matches(current, selected)
+        else { throw CocoaError(.fileNoSuchFile) }
+        return current
+    }
+
+    @concurrent
+    static func audioSelection(for record: TranscriptRecord, database: RecallDatabase) async throws
+        -> (record: TranscriptRecord, segment: AudioSegment?)
+    {
+        let segment = try record.audioSegmentID.flatMap {
+            try database.audioSegments.segment(id: $0)
+        }
+        let current = try currentTranscript(record, database: database)
+        return (current, current.audioSegmentID == nil ? nil : segment)
     }
 
     @concurrent

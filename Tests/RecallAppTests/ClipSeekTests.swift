@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import RecallCore
+import RecallKit
 import RecallStorage
 import Testing
 
@@ -93,4 +94,66 @@ func clipSeeksKeepInteriorSamplesWithoutAdjacentAudio(startMS: Int) async throws
     print(
         "clipSeek startMS=\(startMS) leadingFramesOmitted=\(leading) trailingFramesOmitted=\(trailing)"
     )
+}
+
+@MainActor @Test(arguments: [true, false])
+func detailRejectsExpiredSpeechDuringRestoreOrBeforePlay(duringRestore: Bool) async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let database = context.database
+    let store = try context.mediaFiles.store()
+    let start = fixture.start
+    let wave = markedWave(start: sampleRate)
+    let file = store.folder.newRelativePath(kind: .audio, date: start, fileExtension: "wav")
+    let segment = try database.audioSegments.insert(
+        AudioSegment(
+            stream: .mic,
+            file: file,
+            startedAt: start,
+            endedAt: start + 8,
+            bytes: wave.count
+        )
+    )
+    let id = try #require(segment.id)
+    let record = try database.transcripts.insert(
+        TranscriptRecord(
+            audioSegmentID: id,
+            stream: .mic,
+            startedAt: start + 1,
+            endedAt: start + 1.25,
+            text: "Synthetic cue"
+        )
+    )
+    let item = SearchItem(source: .audio(record), snippet: "cue", score: 1, foundBy: [.keyword])
+    let job = RetentionJob(
+        database: database,
+        mediaFolder: store.folder,
+        policy: RetentionPolicy(videoDays: 7, audioDays: 7, textDays: 1)
+    )
+    @Sendable func expire() throws {
+        let report = try job.run(now: start + 2 * 86_400)
+        try #require(report.textRecords == 1)
+    }
+    let offloaded = OffloadedMedia(mediaFolder: store.folder) { path in
+        if duringRestore { try expire() }
+        try store.write(wave, at: path)
+    }
+    let model = MomentDetailModel()
+    defer { model.stop() }
+    await model.load(item: item, context: context, offloaded: offloaded)
+    if !duringRestore {
+        try #require(model.audioRange != nil)
+        try expire()
+        await model.togglePlayback(context: context) { _ in
+            Issue.record("An expired selection reached playback")
+            return false
+        }
+    }
+
+    #expect(!model.canShowDetails)
+    #expect(model.snapshot == nil)
+    #expect(model.audioRange == nil)
+    #expect(try database.audioSegments.segment(id: id) == segment)
+    #expect(try store.read(file) == wave)
 }

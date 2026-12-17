@@ -189,7 +189,7 @@ struct MomentDetail: View {
             if let range = model.audioRange {
                 HStack(spacing: 16) {
                     Button {
-                        model.togglePlayback()
+                        Task { await model.togglePlayback(context: context) }
                     } label: {
                         Image(systemName: model.playing ? "pause.fill" : "play.fill")
                             .font(.title3)
