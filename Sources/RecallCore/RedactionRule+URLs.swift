@@ -12,7 +12,8 @@ extension RedactionRule {
         label: "password",
         regex: #"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,31}://"#
             + #"([^\s:/@]{0,64}:[^\s?#]{1,128})@(?=[A-Za-z0-9\[])"#,
-        secretGroup: 1
+        secretGroup: 1,
+        requiredText: "@"
     )
 
     public static let urlPasswordParameter = RedactionRule(
