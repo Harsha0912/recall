@@ -190,6 +190,7 @@ extension AppDelegate {
             do {
                 let report = try await runRetention(job, drive: drive, media: media)
                 await localServer?.clearFrameCache()
+                await checkScreenSave(after: report, in: context)
                 logger.log("retention: \(report.summary, privacy: .public)")
                 for failure in report.fileErrors {
                     logger.error("retention could not delete \(failure, privacy: .public)")
@@ -200,6 +201,15 @@ extension AppDelegate {
                 statusWriter.retention = "failed: \(error)"
             }
             statusWriter.write(controller.state)
+        }
+    }
+
+    func checkScreenSave(after report: RetentionReport, in context: CaptureContext) async {
+        guard !report.dryRun, report.textRecords > 0 || (report.budget?.textRecords ?? 0) > 0,
+            let watch = databaseWatch
+        else { return }
+        await controller.verifyScreenSave(in: context.database.moments) {
+            self.context?.database === context.database && watch.isStillThere()
         }
     }
 }

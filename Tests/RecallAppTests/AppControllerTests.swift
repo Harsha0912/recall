@@ -235,3 +235,57 @@ func menuDeletionChecksTheReportedSaveEvenWhileLocked(offset: Int) async throws 
     let expected = offset == -360 ? "Screen 6m ago" : (offset == 0 ? "Screen 0s ago" : nil)
     #expect(controller.state.savedAges(at: start) == expected)
 }
+
+@MainActor
+@Test(arguments: [false, true])
+func cleanupChecksTheLastScreenSaveBeforeResume(budgetOnly: Bool) async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let app = AppDelegate()
+    let controller = AppController(control: RecordingControl(dataDirectory: context.dataDirectory))
+    app.controller = controller
+    app.context = context
+    app.databaseWatch = DatabaseFileWatch(dataDirectory: context.dataDirectory)
+    try #require(app.databaseWatch != nil)
+    controller.update { $0.isDatabaseOpen = true }
+    let moment = Moment(
+        timestamp: start,
+        appName: "Notes",
+        bundleID: "example.notes",
+        windowTitle: "Draft",
+        text: "Test",
+        source: .accessibility
+    )
+    try context.database.moments.insert(moment)
+    controller.show(.captured(.saved(moment), momentCount: 1))
+    try controller.perform(.pause)
+    var report = RetentionReport(policy: context.retention, dryRun: false)
+    if budgetOnly {
+        report.budget = BudgetReport(budget: 1, before: 2, after: 1, deletesOldText: true)
+        report.budget?.textRecords = 1
+    } else {
+        report.textRecords = 1
+    }
+    await app.checkScreenSave(after: report, in: context)
+    #expect(controller.state.lastScreenText == start)
+    try context.database.moments.delete(from: start, to: start + 1)
+    var preview = report
+    preview.dryRun = true
+    await app.checkScreenSave(after: preview, in: context)
+    await app.checkScreenSave(
+        after: RetentionReport(policy: context.retention, dryRun: false),
+        in: context
+    )
+    #expect(controller.state.lastScreenText == start)
+    let replacement = try PanelSearchFixture()
+    defer { replacement.clean() }
+    app.context = replacement.context
+    await app.checkScreenSave(after: report, in: context)
+    #expect(controller.state.lastScreenText == start)
+    app.context = context
+    await app.checkScreenSave(after: report, in: context)
+    try controller.perform(.resume)
+    controller.show(.captured(.nothingOnScreen, momentCount: 0))
+    #expect(controller.state.savedAges(at: start + 86401) == nil)
+}
