@@ -121,6 +121,7 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
 
     let snapshot = try await MomentDetailSnapshot.load(item: item, context: fixture.context)
     try #require(snapshot.transcripts.contains(selected))
+    #expect(snapshot.selectedTranscript == selected)
     #expect(snapshot.nearbyTranscripts(for: item) == [other])
 }
 
@@ -151,4 +152,100 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
     let snapshot = MomentDetailSnapshot(moments: [], transcripts: [selected, other])
     let item = SearchItem(source: .audio(selected), snippet: "Map", score: 1, foundBy: [.keyword])
     #expect(snapshot.nearbyTranscripts(for: item) == [other])
+}
+
+@MainActor @Test func detailRejectsDeletedSpeechAndAReusedTranscriptID() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.audio(0)
+    try fixture.audio(20, speaker: "Speaker 2")
+    let results = try await fixture.search.results(.init(query: "planning", mode: .keyword))
+    let item = try #require(results.items.first { $0.time > fixture.start })
+    let neighbor = try #require(results.items.first { $0.time == fixture.start })
+    guard case .audio(let record) = item.source else {
+        Issue.record("Expected a transcript search result")
+        return
+    }
+    let store = fixture.context.database.transcripts
+    let model = MomentDetailModel()
+    try #require(try store.delete(from: record.startedAt, to: record.endedAt) == 1)
+    await model.load(item: item, context: fixture.context)
+    #expect(!model.canShowDetails)
+    #expect(model.snapshot == nil)
+    #expect(model.message != nil)
+
+    var replacement = record
+    replacement.text = "A different discussion"
+    let saved = try store.insert(replacement)
+    try #require(saved.id == record.id)
+    await model.load(item: item, context: fixture.context)
+    #expect(!model.canShowDetails)
+    #expect(model.snapshot == nil)
+    #expect(model.message != nil)
+
+    await model.load(item: neighbor, context: fixture.context)
+    #expect(model.canShowDetails)
+    #expect(model.message == nil)
+}
+
+@MainActor @Test func detailKeepsUnlinkedSpeechWithoutPlayingAReplacement() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let database = fixture.context.database
+    let store = database.transcripts
+    let start = fixture.start
+    let end = start.addingTimeInterval(5)
+    func audio(_ file: String) throws -> Int64 {
+        let segment = AudioSegment(
+            stream: .mic,
+            file: file,
+            startedAt: start,
+            endedAt: end,
+            bytes: 0
+        )
+        return try #require(try database.audioSegments.insert(segment).id)
+    }
+    let first = try audio("first")
+    let record = try store.insert(
+        TranscriptRecord(
+            audioSegmentID: first,
+            stream: .mic,
+            startedAt: start,
+            endedAt: end,
+            speaker: "Speaker 1",
+            text: "Meeting notes"
+        )
+    )
+    let item = SearchItem(source: .audio(record), snippet: "Meeting", score: 1, foundBy: [.keyword])
+    var corrected = record
+    corrected.speaker = nil
+    try #require(try store.updateSpeakers(of: [corrected]) == 1)
+    #expect(
+        try await MomentDetailSnapshot.audioSelection(for: record, database: database).segment?.id
+            == first
+    )
+    try #require(try database.audioSegments.delete(id: first) != nil)
+    try #require(try audio("reused") == first)
+    #expect(
+        try await MomentDetailSnapshot.audioSelection(for: record, database: database).segment
+            == nil
+    )
+    let second = try audio("second")
+
+    let model = MomentDetailModel()
+    await model.load(item: item, context: fixture.context)
+    let snapshot = try #require(model.snapshot)
+    corrected.audioSegmentID = nil
+    #expect(snapshot.selectedTranscript == corrected)
+    #expect(snapshot.nearbyTranscripts(for: item).isEmpty)
+    #expect(model.canShowDetails)
+    #expect(model.audioRange == nil)
+
+    try #require(try store.delete(from: start, to: end) == 1)
+    var replacement = record
+    replacement.audioSegmentID = second
+    try #require(try store.insert(replacement).id == record.id)
+    await model.load(item: item, context: fixture.context)
+    #expect(!model.canShowDetails)
+    #expect(model.snapshot == nil)
 }

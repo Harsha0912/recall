@@ -16,7 +16,7 @@ struct MomentDetail: View {
     private var title: String {
         switch item.source {
         case .screen(let moment): moment.windowTitle.isEmpty ? moment.appName : moment.windowTitle
-        case .audio(let record): record.speaker ?? "Audio moment"
+        case .audio: model.snapshot?.selectedTranscript?.speaker ?? "Audio moment"
         }
     }
 
@@ -45,9 +45,11 @@ struct MomentDetail: View {
                         case .screen(let moment):
                             screenPreview
                             textSection("Captured text", text: moment.text)
-                        case .audio(let record):
-                            audioPlayer(record: record)
-                            textSection("Transcript", text: record.text)
+                        case .audio:
+                            if let record = model.snapshot?.selectedTranscript {
+                                audioPlayer(record: record)
+                                textSection("Transcript", text: record.text)
+                            }
                         }
                         surrounding
                     }
@@ -187,7 +189,7 @@ struct MomentDetail: View {
             if let range = model.audioRange {
                 HStack(spacing: 16) {
                     Button {
-                        model.togglePlayback()
+                        Task { await model.togglePlayback(context: context) }
                     } label: {
                         Image(systemName: model.playing ? "pause.fill" : "play.fill")
                             .font(.title3)

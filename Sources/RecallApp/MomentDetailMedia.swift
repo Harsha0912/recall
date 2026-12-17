@@ -10,14 +10,19 @@ struct MomentDetailSnapshot: Sendable {
     var moments: [Moment]
     var transcripts: [TranscriptRecord]
     var frames: [FrameRecord] = []
+    var selectedTranscript: TranscriptRecord?
 
     func nearbyTranscripts(for item: SearchItem) -> [TranscriptRecord] {
         guard case .audio(let selected) = item.source else { return transcripts }
-        return transcripts.filter { record in
-            var neighbor = record
-            if let id = selected.id, record.id == id { neighbor.speaker = selected.speaker }
-            return neighbor != selected
-        }
+        return transcripts.filter { !Self.matches($0, selected) }
+    }
+
+    private static func matches(_ current: TranscriptRecord, _ selected: TranscriptRecord) -> Bool {
+        guard let id = selected.id, current.id == id else { return current == selected }
+        var expected = selected
+        expected.speaker = current.speaker
+        if current.audioSegmentID == nil { expected.audioSegmentID = nil }
+        return current == expected
     }
 
     @concurrent
@@ -52,10 +57,37 @@ struct MomentDetailSnapshot: Sendable {
                 < abs($1.startedAt.timeIntervalSince(item.time))
         }
         var snapshot = Self(moments: moments, transcripts: transcripts)
-        if case .screen(let moment) = item.source {
+        switch item.source {
+        case .screen(let moment):
             snapshot.frames = try await frames(for: moment, database: context.database)
+        case .audio(let selected):
+            snapshot.selectedTranscript = try currentTranscript(
+                selected,
+                database: context.database
+            )
         }
         return snapshot
+    }
+
+    private static func currentTranscript(_ selected: TranscriptRecord, database: RecallDatabase)
+        throws
+        -> TranscriptRecord
+    {
+        guard let id = selected.id, let current = try database.transcripts.segments(ids: [id])[id],
+            matches(current, selected)
+        else { throw CocoaError(.fileNoSuchFile) }
+        return current
+    }
+
+    @concurrent
+    static func audioSelection(for record: TranscriptRecord, database: RecallDatabase) async throws
+        -> (record: TranscriptRecord, segment: AudioSegment?)
+    {
+        let segment = try record.audioSegmentID.flatMap {
+            try database.audioSegments.segment(id: $0)
+        }
+        let current = try currentTranscript(record, database: database)
+        return (current, current.audioSegmentID == nil ? nil : segment)
     }
 
     @concurrent

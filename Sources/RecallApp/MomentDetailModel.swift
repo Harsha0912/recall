@@ -33,6 +33,8 @@ final class MomentDetailModel {
     var position: TimeInterval = 0
     var audioRange: ClosedRange<TimeInterval>?
     private var player: AVAudioPlayer?
+    private var playerSegment: AudioSegment?
+    private var startRequest: UUID?
     private var loadID = UUID()
     private var imageID = UUID()
     private var reader = MomentMovieReader()
@@ -113,15 +115,21 @@ final class MomentDetailModel {
                             < abs(frames[$1].capturedAt.timeIntervalSince(item.time))
                     } ?? 0
                 await loadFrame(context: context)
-            case .audio(let record):
-                await loadAudio(record: record, context: context, token: token)
+            case .audio:
+                if let record = loaded.selectedTranscript {
+                    await loadAudio(record: record, context: context, token: token)
+                }
             }
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
-            stop()
-            loading = false
-            message = "This moment is no longer available."
+            unavailable()
         }
+    }
+
+    private func unavailable() {
+        stop()
+        loading = false
+        message = "This moment is no longer available."
     }
 
     func scrub(to index: Int) {
@@ -163,37 +171,81 @@ final class MomentDetailModel {
     }
 
     private func loadAudio(record: TranscriptRecord, context: CaptureContext, token: UUID) async {
-        let offloaded = self.offloaded
+        let database = context.database
         do {
-            let (range, data) = try await Task.detached(priority: .userInitiated) {
-                guard let id = record.audioSegmentID,
-                    let segment = try context.database.audioSegments.segment(id: id),
-                    let range = MomentDetailTimeline.audioRange(
-                        record: record,
-                        segment: segment,
-                        duration: segment.endedAt.timeIntervalSince(segment.startedAt)
-                    )
-                else { throw CocoaError(.fileReadCorruptFile) }
-                try await offloaded?.ensure(segment.file) {
-                    try context.database.audioSegments.segment(id: id) == segment
+            let selection = try await MomentDetailSnapshot.audioSelection(
+                for: record,
+                database: database
+            )
+            guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            guard let segment = selection.segment, let id = segment.id,
+                let range = MomentDetailTimeline.audioRange(
+                    record: record,
+                    segment: segment,
+                    duration: segment.endedAt.timeIntervalSince(segment.startedAt)
+                )
+            else { throw CocoaError(.fileReadCorruptFile) }
+            if let offloaded {
+                try await offloaded.ensure(segment.file) {
+                    try database.audioSegments.segment(id: id) == segment
                 }
-                return (range, try context.mediaFiles.store().read(segment.file))
+                guard await validateAudio(segment, record: record, context: context, token: token)
+                else { return }
+            }
+            let data = try await Task.detached(priority: .userInitiated) {
+                try context.mediaFiles.store().read(segment.file)
             }.value
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             let clip = try await BoundedAudio.clip(data: data, range: range)
-            guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            guard await validateAudio(segment, record: record, context: context, token: token)
+            else { return }
             let audio = try AVAudioPlayer(data: clip)
             guard audio.duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
             player = audio
+            playerSegment = segment
             audioRange = 0...audio.duration
             position = 0
         } catch {
-            guard !Task.isCancelled, token == loadID, canAccess() else { return }
-            audioMessage = "Audio is no longer available. Your transcript is still here."
+            _ = await validateAudio(nil, record: record, context: context, token: token)
         }
     }
 
-    func togglePlayback() {
+    private func validateAudio(
+        _ segment: AudioSegment?,
+        record: TranscriptRecord,
+        context: CaptureContext,
+        token: UUID,
+        request: UUID? = nil
+    ) async -> Bool {
+        guard !Task.isCancelled, token == loadID, canAccess() else { return false }
+        let selection = try? await MomentDetailSnapshot.audioSelection(
+            for: record,
+            database: context.database
+        )
+        guard !Task.isCancelled, token == loadID, request == startRequest else { return false }
+        guard canAccess() else {
+            stop()
+            return false
+        }
+        guard let selection else {
+            unavailable()
+            return false
+        }
+        snapshot?.selectedTranscript = selection.record
+        guard let segment, selection.segment == segment else {
+            player = nil
+            playerSegment = nil
+            audioRange = nil
+            audioMessage = "Audio is no longer available. Your transcript is still here."
+            return false
+        }
+        return true
+    }
+
+    func togglePlayback(
+        context: CaptureContext,
+        play: (AVAudioPlayer) -> Bool = { $0.play() }
+    ) async {
         guard canAccess() else {
             stop()
             return
@@ -204,8 +256,27 @@ final class MomentDetailModel {
             playback = nil
             playbackTask?.cancel()
         } else {
+            guard startRequest == nil else {
+                startRequest = nil
+                return
+            }
+            guard let segment = playerSegment, let record = snapshot?.selectedTranscript else {
+                return
+            }
+            let request = UUID()
+            startRequest = request
+            defer { if startRequest == request { startRequest = nil } }
+            guard
+                await validateAudio(
+                    segment,
+                    record: record,
+                    context: context,
+                    token: loadID,
+                    request: request
+                ), player === self.player
+            else { return }
             if position >= range.upperBound { seek(to: range.lowerBound) }
-            playback = PreviewAudioGate.shared.start { player.play() }
+            playback = PreviewAudioGate.shared.start { play(player) }
             guard playing else {
                 audioRange = nil
                 audioMessage = "This audio could not be played."
@@ -254,6 +325,8 @@ final class MomentDetailModel {
         playbackTask = nil
         player?.stop()
         player = nil
+        playerSegment = nil
+        startRequest = nil
         audioRange = nil
         playback = nil
         image = nil
