@@ -26,13 +26,16 @@ private final class FakeBrowserWatchHost: BrowserWatchHost, @unchecked Sendable 
     private var failuresLeft: [Int32: Int] = [:]
     private var windowWatches: [Int32: (token: FakeToken, onEvent: @Sendable () -> Void)] = [:]
     private var attempts: [Int32: Int] = [:]
+    private var nextWatch: (@Sendable () -> Void)?
     private var timers: [Timer] = []
+    private let immediateFirstTimer: Bool
     private var launched: (@Sendable (Int32) -> Void)?
     private var quit: (@Sendable (Int32) -> Void)?
 
-    init(trusted: Bool = true, running: [Int32] = []) {
+    init(trusted: Bool = true, running: [Int32] = [], immediateFirstTimer: Bool = false) {
         self.trusted = trusted
         self.running = running
+        self.immediateFirstTimer = immediateFirstTimer
     }
 
     var isTrusted: Bool {
@@ -67,10 +70,17 @@ private final class FakeBrowserWatchHost: BrowserWatchHost, @unchecked Sendable 
         return FakeToken()
     }
 
+    func duringNextWatch(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { nextWatch = action }
+    }
+
     func watchWindowsCreated(processID: Int32, onEvent: @escaping @Sendable () -> Void)
         -> (any BrowserWatchToken)?
     {
-        lock.withLock {
+        var action: (@Sendable () -> Void)?
+        let result = lock.withLock { () -> FakeToken? in
+            action = nextWatch
+            nextWatch = nil
             attempts[processID, default: 0] += 1
             if let left = failuresLeft[processID], left > 0 {
                 failuresLeft[processID] = left - 1
@@ -80,13 +90,19 @@ private final class FakeBrowserWatchHost: BrowserWatchHost, @unchecked Sendable 
             windowWatches[processID] = (token, onEvent)
             return token
         }
+        action?()
+        return result
     }
 
     func schedule(after delay: Duration, _ work: @escaping @Sendable () -> Void)
         -> any BrowserWatchToken
     {
         let token = FakeToken()
-        lock.withLock { timers.append(Timer(delay: delay, work: work, token: token)) }
+        let fire = lock.withLock {
+            timers.append(Timer(delay: delay, work: work, token: token))
+            return immediateFirstTimer && timers.count == 1
+        }
+        if fire { work() }
         return token
     }
 
@@ -230,6 +246,76 @@ private final class EventCount: @unchecked Sendable {
 
     #expect(host.pendingDelays.isEmpty)
     events.stop()
+}
+
+@Test func aBrowserThatQuitDuringTheInitialScanIsNotWatched() {
+    let host = FakeBrowserWatchHost(running: [7, 8])
+    host.duringNextWatch { host.terminate(8) }
+    let events = BrowserWindowEvents(host: host)
+    events.start {}
+    #expect(host.attemptCount(8) == 0)
+    #expect(events.watchedProcessIDs == [7])
+    events.stop()
+}
+
+@Test func anEarlyRetryKeepsItsSuccessfulObserver() {
+    let host = FakeBrowserWatchHost(running: [7], immediateFirstTimer: true)
+    host.failWatches(of: 7, times: 1)
+    let events = BrowserWindowEvents(host: host)
+    let count = EventCount()
+    events.start { count.add() }
+    host.createWindow(in: 7)
+    #expect(count.value == 1)
+    #expect(host.attemptCount(7) == 2)
+    #expect(host.pendingDelays.isEmpty)
+    #expect(events.watchedProcessIDs == [7])
+    events.stop()
+}
+
+@Test func quittingDuringAFailedWatchDoesNotScheduleARetry() {
+    let host = FakeBrowserWatchHost(running: [7])
+    host.failWatches(of: 7, times: 1)
+    host.duringNextWatch { host.terminate(7) }
+    let events = BrowserWindowEvents(host: host)
+    events.start {}
+
+    #expect(host.pendingDelays.isEmpty)
+    host.fireNextTimer()
+    #expect(host.attemptCount(7) == 1)
+    events.stop()
+}
+
+@Test func quittingDuringASuccessfulWatchCancelsTheLateObserver() {
+    let host = FakeBrowserWatchHost(running: [7])
+    host.duringNextWatch { host.terminate(7) }
+    let events = BrowserWindowEvents(host: host)
+    let count = EventCount()
+    events.start { count.add() }
+
+    host.createWindow(in: 7)
+    #expect(events.watchedProcessIDs.isEmpty)
+    #expect(count.value == 0)
+    events.stop()
+}
+
+@Test func aLateWatchCannotReplaceARelaunchWithTheSameProcessID() {
+    let host = FakeBrowserWatchHost(running: [7])
+    host.duringNextWatch {
+        host.terminate(7)
+        host.launch(7)
+    }
+    let events = BrowserWindowEvents(host: host)
+    let count = EventCount()
+    events.start { count.add() }
+
+    #expect(host.attemptCount(7) == 2)
+    #expect(events.watchedProcessIDs == [7])
+    #expect(count.value == 1)
+    host.createWindow(in: 7)
+    #expect(count.value == 2)
+    events.stop()
+    host.createWindow(in: 7)
+    #expect(count.value == 2)
 }
 
 @Test func aLaunchBeforeAccessibilityIsGrantedFiresAndIsWatchedOnceGranted() {
