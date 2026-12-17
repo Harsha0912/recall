@@ -483,19 +483,20 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
 func panelKeyboardSelectionLoadsAheadWhileAPageIsInFlight() async throws {
     let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
-    let search = history.fixture.search
+    let gate = PageGate()
+    let search = try await gatedSearch(history, gate: gate)
     let model = SearchPanelModel()
     model.request.query = "ledger"
-    model.request.mode = .keyword
     await model.refresh(model.request, using: search)
     #expect(model.items.count == 40)
     for _ in 0..<25 { model.move(1) }
     #expect(model.pageDemand != nil)
-    let load = Task { await model.loadMore(using: search) }
-    try await waitUntilLoading(model)
+    let load = try await gate.hold { await model.loadMore(using: search) }
+    try #require(model.loadingMore)
     for _ in 0..<30 { model.move(1) }
     #expect(model.selection == 39)
     #expect(model.loadingMore)
+    gate.open()
     await load.value
     #expect(model.items.count == 80)
     #expect(model.selection == 39)
@@ -510,13 +511,16 @@ func panelKeyboardSelectionLoadsAheadWhileAPageIsInFlight() async throws {
 {
     let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
-    let search = history.fixture.search
+    let gate = PageGate()
+    let search = try await gatedSearch(history, gate: gate)
     let model = SearchPanelModel()
+    model.request.query = "ledger"
     await model.refresh(model.request, using: search)
     model.reachedRow(39)
-    let load = Task { await model.loadMore(using: search) }
-    try await waitUntilLoading(model)
+    let load = try await gate.hold { await model.loadMore(using: search) }
+    try #require(model.loadingMore)
     model.request.kind = .screen
+    gate.open()
     await load.value
     #expect(model.items.count == 40)
     #expect(model.loading)
@@ -589,6 +593,84 @@ private struct SlowEngine: EmbeddingEngine {
     }
 }
 
+private final class PageGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held = false
+    private var parked: [CheckedContinuation<Void, Never>] = []
+    private let arrivals: AsyncStream<Void>
+    private let arrival: AsyncStream<Void>.Continuation
+
+    init() {
+        (arrivals, arrival) = AsyncStream.makeStream()
+    }
+
+    @MainActor
+    func hold(_ work: @escaping @MainActor () async -> Void) async throws -> Task<Void, Never> {
+        lock.withLock { held = true }
+        let task = Task {
+            await work()
+            arrival.finish()
+        }
+        var reached = arrivals.makeAsyncIterator()
+        guard await reached.next() != nil else {
+            open()
+            throw PageGateError.pageNeverStarted
+        }
+        return task
+    }
+
+    func pass() async {
+        await withCheckedContinuation { continuation in
+            let waits = lock.withLock {
+                guard held else { return false }
+                parked.append(continuation)
+                return true
+            }
+            if waits { arrival.yield() } else { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let waiting = lock.withLock {
+            held = false
+            defer { parked = [] }
+            return parked
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
+private enum PageGateError: Error {
+    case pageNeverStarted
+}
+
+private struct GatedEngine: EmbeddingEngine {
+    let base = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
+    let gate: PageGate
+    var modelID: String { base.modelID }
+    var dimensions: Int { base.dimensions }
+    var maxCharacters: Int { base.maxCharacters }
+    func prepare() async throws {}
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        await gate.pass()
+        return try await base.embed(texts, as: purpose)
+    }
+}
+
+private func gatedSearch(_ history: PagingHistory, gate: PageGate) async throws -> PanelSearch {
+    let engine = GatedEngine(gate: gate)
+    let now = history.fixture.start.addingTimeInterval(86_400 * 30)
+    try await EmbeddingIndexer(
+        database: history.fixture.context.database,
+        engine: engine,
+        battery: .never
+    ).indexAll(now: { now })
+    return PanelSearch(
+        context: history.fixture.context,
+        search: ServiceSearch(database: history.fixture.context.database, engine: engine)
+    )
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func panelRetriesAPageAfterATransientFailure()
     async throws
 {
@@ -636,14 +718,17 @@ private struct SlowEngine: EmbeddingEngine {
 func panelClosingWhileAPageLoadsLeavesRowsAndAllowsALaterLoad() async throws {
     let history = try await offMain { try PagingHistory() }
     defer { history.clean() }
-    let search = history.fixture.search
+    let gate = PageGate()
+    let search = try await gatedSearch(history, gate: gate)
     let model = SearchPanelModel()
+    model.request.query = "ledger"
     await model.refresh(model.request, using: search)
     let first = model.items
     model.reachedRow(39)
-    let load = Task { await model.loadMore(using: search) }
-    try await waitUntilLoading(model)
+    let load = try await gate.hold { await model.loadMore(using: search) }
+    try #require(model.loadingMore)
     load.cancel()
+    gate.open()
     await load.value
     #expect(model.items == first)
     #expect(!model.loadingMore)
@@ -858,12 +943,6 @@ private func settle(_ host: NSView, until done: () -> Bool) async throws {
 private func spin(_ host: NSView) {
     host.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.005))
-}
-
-@MainActor
-private func waitUntilLoading(_ model: SearchPanelModel) async throws {
-    for _ in 0..<10_000 where !model.loadingMore { await Task.yield() }
-    try #require(model.loadingMore)
 }
 
 @MainActor
