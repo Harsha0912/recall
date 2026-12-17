@@ -18,6 +18,18 @@ public struct AppRequest: Equatable, Codable, Sendable {
     }
 }
 
+public struct UpdateStopRequest: Equatable, Codable, Sendable {
+    public static let lifetime: TimeInterval = 15
+
+    public var launchID: UUID
+    public var requestedAt: Date
+
+    public init(launchID: UUID, requestedAt: Date) {
+        self.launchID = launchID
+        self.requestedAt = requestedAt
+    }
+}
+
 public struct AppRequestInbox: Equatable, Sendable {
     private var handled: Date?
 

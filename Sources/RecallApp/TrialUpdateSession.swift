@@ -1,6 +1,8 @@
+import AppKit
 import CryptoKit
 import Darwin
 import Foundation
+import RecallCore
 import RecallKit
 
 struct TrialUpdateSession: Sendable {
@@ -87,6 +89,26 @@ extension AppDelegate {
     func updateWorkIdle() -> Bool {
         context != nil && !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
             && googleSignIn == nil && !isFreePageScrubDue
+    }
+
+    func followUpdateStop(_ state: RecordingState) {
+        guard let stop = state.updateStop, stop.requestedAt != handledUpdateStop,
+            localUpdates != nil
+        else { return }
+        handledUpdateStop = stop.requestedAt
+        let now = Date()
+        let allowed = UpdateStopGate.allows(
+            stop,
+            launch: UpdateLaunchID.current,
+            control: controller.control.currentOrPaused(),
+            writesIdle: !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
+                && googleSignIn == nil,
+            enrolled: (try? UpdateEnrollment.read(in: dataDirectory, at: now)) != nil,
+            now: now
+        )
+        logger.log("update stop request \(allowed ? "accepted" : "refused", privacy: .public)")
+        guard allowed else { return }
+        RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
     }
 
     func checkForUpdate(manual: UUID? = nil) {

@@ -35,37 +35,82 @@ accepted, so the daily trigger never fires from this host.
 
 ## How the host knows which recorder is running
 
-The app adds two fields to `app-status.json`: `launchID`, taken from
-`RECALL_UPDATE_LAUNCH_ID` or generated at launch, and `updateReady`, which an
-enrolled build sets from the same checks the update menu uses. The host
-reports a recorder as running only when every one of these agrees:
+An enrolled app adds these fields to `app-status.json`:
+
+| Field | Meaning |
+| --- | --- |
+| `launchID` | From `RECALL_UPDATE_LAUNCH_ID`, or generated at launch |
+| `updateReady` | The same checks the update menu uses |
+| `databaseSchema` | `PRAGMA user_version` of the database the app has open |
+| `lastSavedAt` | The last capture actually saved or updated, not an excluded, unchanged or held result |
+
+The host reports a recorder as running only when every one of these agrees:
 
 - the status file is owned by the user, has one link, is not writable by
   others and is fresh;
 - the process with that pid belongs to the user, is not a zombie, and its
   executable is `<data>/Current.app/Contents/MacOS/RecallApp`;
 - the process started no later than the status was written;
+- the status names a database schema;
 - the revision in the status equals the verified identity of `Current.app`.
 
 Anything else is `unknown`, and the supervisor does not stop or launch. A pid
-that no longer exists is `stopped`.
+that no longer exists is `stopped`. The schema the supervisor compares is the
+one the recorder reported, so a missing or different schema holds the switch,
+and a relaunched original must report it again before recovery completes. The
+host never opens the database or the Keychain itself.
 
-## Stop, launch and health
+## Stop
 
-- Stop writes the existing `quit` request to `control.json`, the same request
-  as `recall quit` and the menu. A recorder that does not exit in time leaves
-  a stop intent and later passes report `attention` without asking again.
-- Launch opens `<data>/Current.app` through LaunchServices with `open -n -g
-  --env RECALL_UPDATE_LAUNCH_ID=<id>`. It throws `notStarted` only when the
-  bundle identity changed before spawning or the spawn itself failed. A
-  non-zero exit from `open` is an uncertain launch and is not retried.
-- Health takes the first capture from the new launch's status, then requires
-  a timeline entry since that capture and an MCP `tools/list` reply from the
-  same data.
+The host writes `updateStop` to `control.json` with the launch ID and the
+time. It never sends the plain `quit` request, which still works as before for
+`recall quit` and the menu. Older readers ignore the new field, so they never
+stop.
 
-Pause, call mode, screen capture off and a not-ready app come from
-`control.json` and `app-status.json`. A call or pause holds the switch before
-the stop. A recorder that is not ready cannot be approved.
+Before writing, the host checks the launch ID, call mode, pause, screen
+capture, the enrollment and that the recorder has a capture to measure the gap
+from. The supervisor has already validated the approval and the app's
+readiness. When the app reads the request it decides again from its live
+state, not the last heartbeat:
+
+- the launch ID is its own and the request is at most 15 seconds old;
+- the enrollment file is still valid;
+- no call, pause, timed pause, away state or screen capture off, read again
+  from `control.json`, with an unreadable file counting as paused;
+- no retention, Google Drive backup or sign-in is running.
+
+It quits only if all of these hold. Otherwise it keeps recording, the stop
+times out, and the journal keeps its stop intent, so later passes report
+`attention` and do not ask again. This applies to the forward stop and the
+rollback stop alike. Rollback still needs a live enrollment, so revoking it
+leaves a running candidate in place.
+
+## Launch
+
+The launch request is built in one place for the switch and for recovery.
+`open -n -g` passes `RECALL_DATA_DIR` set to the exact workspace,
+`RECALL_UPDATE_LAUNCH_ID`, and `RECALL_KEYCHAIN_SERVICE` and
+`RECALL_MODELS_DIR` when the host has them. Test hooks and tuning variables
+are not passed. Only a changed bundle identity before the spawn, or a failed
+spawn, is `notStarted`. A non-zero exit from `open` is an uncertain launch and
+is not retried.
+
+## Health
+
+- Evidence is `lastSavedAt` from the new launch, at or after its start. With
+  it, the host needs a timeline entry since that capture and an MCP
+  `tools/list` reply listing tools. A missing database, an empty timeline or no
+  reply is `pending`, not failure.
+- An MCP error reply, or a launch still reporting `error` or
+  `needsPermission` after a startup grace of half the health limit (at most 10
+  seconds) with no saved capture, is confirmed unhealthy and rolls back.
+- With no evidence by the end of the health limit, because every capture was
+  excluded, unchanged or held, the pass holds with `waiting` and keeps the
+  candidate running. A later pass checks again. It never rolls back for
+  missing data.
+
+Pause, call mode, screen capture off and a not-ready app hold the switch
+before the stop. A recorder that is not ready cannot be approved.
 
 The enrolled app's own receipt in `StagedUpdatePreview` stops writing
 `update-status.json` once `update-runner.json` exists, so the two writers do
@@ -75,22 +120,29 @@ not overwrite each other.
 
 `swift test --filter UpdateRunnerTests` compiles a small arm64 recorder with
 `clang`, places it in two disposable enrolled bundles with simulated
-signatures and a throwaway review key, and spawns it directly. It honours the
-real `control.json` quit request and writes the real `app-status.json`
-fields. The suite covers the locked prerequisites, a switch after the exact
-approval, one `run` holding its offer while a separate approval arrives, a
-call hold, a busy recorder, a status file that names another process, a stop
-that never finishes, a candidate that never captures and rolls back, a
-candidate that dies at launch or reports another launch ID, and a tampered
-candidate. Nothing records, signs, installs or touches a real
-recorder.
+signatures and a throwaway review key, and spawns it through the same launch
+request. The stand-in refuses to start unless `RECALL_DATA_DIR` is its own
+workspace. It writes the real `app-status.json` fields and applies the
+`updateStop` checks the app applies.
+
+The suite covers the locked prerequisites, a switch after the exact approval,
+one `run` holding its offer while a separate approval arrives, a call hold, a
+busy recorder, a status file naming another process, a missing or different
+schema, a call, pause or revoked enrollment arriving after the host's last
+check, an approval revoked before the next pass, a pass interrupted mid-switch
+and resumed by a new runner, a stop that never finishes, a candidate with no
+saved captures that holds, a candidate in `error` that rolls back, a candidate
+that dies at launch or reports another launch ID, a tampered candidate and an
+ordinary quit.
+
+`swift test --filter updateHealthProbes` runs the CLI's Search and MCP probes
+against a temporary database with an in-memory key. Nothing records, signs,
+installs or touches a real recorder.
 
 ## Still not proven
 
-- LaunchServices launch with `--env` and the Search and MCP probes against a
-  real database have not run. They need an attended, signed install.
-- `updateReady` is as fresh as the last status write, which can be up to the
-  status heartbeat old.
-- The schema the host reports is the reviewed build's schema, not one read
-  from the database. Only same-schema pairs are accepted.
+- LaunchServices launch with `--env`, and the app's own stop gate, have not
+  run against a real recorder. They need an attended, signed install.
+- `updateReady` is only as fresh as the last status write, up to one
+  heartbeat old. The app's stop gate reads its live state instead.
 - Capture times in the status file have whole-second precision.

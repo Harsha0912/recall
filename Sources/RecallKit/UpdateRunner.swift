@@ -2,20 +2,20 @@ import CryptoKit
 import Darwin
 import Foundation
 
-struct UpdateEnrollment: Codable, Equatable {
+package struct UpdateEnrollment: Codable, Equatable {
     struct Source: Codable, Equatable {
         let revision: String
         let digest: String
     }
 
-    static let fileName = "update-runner.json"
+    package static let fileName = "update-runner.json"
     static let longest: TimeInterval = 7 * 24 * 60 * 60
 
     let activate: Bool
     let source: Source
     let notAfter: Date
 
-    static func read(in directory: URL, at now: Date) throws -> UpdateEnrollment {
+    package static func read(in directory: URL, at now: Date) throws -> UpdateEnrollment {
         guard
             let data = try UpdateLocalFile.read(
                 directory.appendingPathComponent(fileName),
@@ -75,13 +75,15 @@ struct UpdateRunnerKeys {
 package struct UpdateRunner {
     package typealias Report = UpdateAutomationReport
 
+    package enum Check: Equatable, Sendable { case passed, pending, failed }
+
     package struct Probes: Sendable {
-        let search: @Sendable (Date) -> Bool
-        let mcp: @Sendable () -> Bool
+        package let search: @Sendable (Date) -> Check
+        package let mcp: @Sendable () -> Check
 
         package init(
-            search: @escaping @Sendable (Date) -> Bool,
-            mcp: @escaping @Sendable () -> Bool
+            search: @escaping @Sendable (Date) -> Check,
+            mcp: @escaping @Sendable () -> Check
         ) {
             self.search = search
             self.mcp = mcp
@@ -106,6 +108,7 @@ package struct UpdateRunner {
     let host: UpdateProcessHost
     let probes: Probes?
     var limits = UpdateRecorder.Limits()
+    var stepLimit = 12
     private let worker = Worker()
 
     init(
@@ -195,7 +198,6 @@ package struct UpdateRunner {
     private func automation(_ session: Session) -> UpdateAutomation {
         let host = self.host
         let workspace = self.workspace
-        let schema = (try? stage())?.review.payload.installed.schema
         func observe() throws -> UpdateCoordinator.Status {
             let seen = try host.observe()
             let control = seen.control
@@ -208,7 +210,7 @@ package struct UpdateRunner {
                 safety = .call
             } else if !paused && !control.recordsScreen {
                 safety = .unsafeCapture
-            } else if running && !paused && seen.status?.state != .recording {
+            } else if running && !paused && seen.status?.state == .starting {
                 safety = .uncertain
             } else {
                 safety = .safe
@@ -217,12 +219,16 @@ package struct UpdateRunner {
                 benchmark: .inactive,
                 paused: paused,
                 safety: safety,
-                schema: schema,
+                schema: seen.status?.databaseSchema,
                 runtime: seen.runtime
             )
         }
         let probes = session.probes
-        return UpdateAutomation(
+        func enrolled() -> Bool {
+            (try? UpdateEnrollment.read(in: workspace, at: host.platform.now()))
+                == session.enrollment
+        }
+        let automation = UpdateAutomation(
             directory: workspace,
             key: session.keys.journal,
             assessment: assessment,
@@ -239,26 +245,28 @@ package struct UpdateRunner {
                 idle: { false },
                 readiness: { trigger, step in
                     let seen = try host.observe()
-                    let enrolled =
-                        (try? UpdateEnrollment.read(in: workspace, at: host.platform.now()))
-                        == session.enrollment
                     var quiet = true
                     if case .running = seen.runtime, step == .awaitingConfirmation || step == .stop
                     {
                         quiet = appReady(seen)
                     }
                     return .init(
-                        authorized: trigger == .manual && enrolled,
+                        authorized: trigger == .manual && enrolled(),
                         writesIdle: quiet,
                         exclusionsReady: quiet,
                         fallbackReady: quiet
                     )
                 },
-                recorder: host.recorder(limits: limits) { capture in
-                    (probes.search(capture), probes.mcp())
-                }
+                recorder: host.recorder(
+                    limits: limits,
+                    authorized: enrolled,
+                    search: probes.search,
+                    mcp: probes.mcp
+                )
             )
         )
+        automation.stepLimit = stepLimit
+        return automation
     }
 
     private func locked(_ blockers: [Report.Blocker]) -> Report {

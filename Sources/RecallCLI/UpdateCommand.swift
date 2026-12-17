@@ -27,17 +27,24 @@ struct UpdateCommand: ParsableCommand {
     }
 
     static func probes(_ directory: URL) -> UpdateRunner.Probes {
+        probes {
+            try ServerSetup.recordedQueries(dataDirectory: directory, hidingFromClaude: false)
+        }
+    }
+
+    static func probes(
+        _ queries: @escaping @Sendable () throws -> RecallQueries?
+    ) -> UpdateRunner.Probes {
         UpdateRunner.Probes(
             search: { capture in
+                guard let found = try? queries() else { return .pending }
                 let since = ISO8601DateFormatter().string(from: capture)
-                let page = try? ServerSetup.recordedQueries(dataDirectory: directory)?
-                    .timeline(QueryParameters(["since": since, "limit": "1"]))
-                return page?.entries.isEmpty == false
+                let page = try? found.timeline(QueryParameters(["since": since, "limit": "1"]))
+                return page?.entries.isEmpty == false ? .passed : .pending
             },
             mcp: {
-                guard let queries = try? ServerSetup.recordedQueries(dataDirectory: directory)
-                else { return false }
-                let server = MCPServer(queries: queries)
+                guard let found = try? queries() else { return .pending }
+                let server = MCPServer(queries: found)
                 let request = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)
                 let answer = Answer()
                 let done = DispatchSemaphore(value: 0)
@@ -47,8 +54,9 @@ struct UpdateCommand: ParsableCommand {
                 }
                 guard done.wait(timeout: .now() + 10) == .success, let reply = answer.value,
                     let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
-                else { return false }
-                return object["error"] == nil && object["result"] != nil
+                else { return .pending }
+                let tools = (object["result"] as? [String: Any])?["tools"] as? [Any]
+                return object["error"] == nil && tools?.isEmpty == false ? .passed : .failed
             }
         )
     }

@@ -40,16 +40,23 @@ private let recorderSource = #"""
         strftime(out, 32, "%Y-%m-%dT%H:%M:%SZ", &parts);
     }
 
-    static void publish(const char *launch, const char *revision, time_t capture, int ready) {
-        char now[32], captured[32], path[PATH_MAX], scratch[PATH_MAX], body[2048];
+    static void publish(const char *launch, const char *revision, const char *mode,
+        time_t capture) {
+        char now[32], captured[32], path[PATH_MAX], scratch[PATH_MAX], body[2048], saved[64];
         stamp(now, time(NULL));
         stamp(captured, capture);
+        int keeps = capture && strcmp(mode, "silent") && strcmp(mode, "broken");
+        snprintf(saved, sizeof saved, ",\"lastSavedAt\":\"%s\"", captured);
+        const char *schema = !strcmp(mode, "noschema") ? ""
+            : !strcmp(mode, "schema8") ? ",\"databaseSchema\":8" : ",\"databaseSchema\":7";
         snprintf(body, sizeof body,
             "{\"pid\":%d,\"version\":\"2\",\"accessibilityTrusted\":true,"
-            "\"state\":\"recording\",\"writtenAt\":\"%s\",\"revision\":\"%s\","
-            "\"launchID\":\"%s\",\"updateReady\":%s%s%s%s}",
-            getpid(), now, revision, launch, ready ? "true" : "false",
-            capture ? ",\"lastCaptureAt\":\"" : "", capture ? captured : "", capture ? "\"" : "");
+            "\"state\":\"%s\",\"writtenAt\":\"%s\",\"revision\":\"%s\","
+            "\"launchID\":\"%s\",\"updateReady\":%s%s%s%s%s%s}",
+            getpid(), strcmp(mode, "broken") ? "recording" : "error", now, revision, launch,
+            strcmp(mode, "busy") ? "true" : "false", schema,
+            capture ? ",\"lastCaptureAt\":\"" : "", capture ? captured : "", capture ? "\"" : "",
+            keeps ? saved : "");
         snprintf(path, sizeof path, "%s/app-status.json", data);
         snprintf(scratch, sizeof scratch, "%s/.app-status-%d", data, getpid());
         int fd = open(scratch, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -59,13 +66,21 @@ private let recorderSource = #"""
         rename(scratch, path);
     }
 
+    static double seconds(void) {
+        struct timeval now;
+        gettimeofday(&now, NULL);
+        return now.tv_sec + now.tv_usec / 1e6;
+    }
+
     int main(int argc, char **argv) {
-        char mode[64], revision[64], path[PATH_MAX], control[PATH_MAX];
+        char mode[64], revision[64], path[PATH_MAX], control[PATH_MAX], given[PATH_MAX];
         static char initial[16384], current[16384];
         if (!realpath(argv[0], root)) return 2;
         up(root, 3);
         strcpy(data, root);
         up(data, 1);
+        const char *folder = getenv("RECALL_DATA_DIR");
+        if (!folder || !realpath(folder, given) || strcmp(given, data)) return 4;
         snprintf(path, sizeof path, "%s/Contents/Resources/mode", root);
         slurp(path, mode, sizeof mode);
         snprintf(path, sizeof path, "%s/Contents/Resources/revision", root);
@@ -73,20 +88,28 @@ private let recorderSource = #"""
         const char *launch = getenv("RECALL_UPDATE_LAUNCH_ID");
         if (!launch) launch = "00000000-0000-4000-8000-000000000000";
         if (!strcmp(mode, "panic")) return 3;
-        if (!strcmp(mode, "impostor")) launch = "00000000-0000-4000-8000-0000000000ff";
+        if (!strcmp(mode, "impostor")) launch = "00000000-0000-4000-8000-0000000000FF";
         snprintf(control, sizeof control, "%s/control.json", data);
+        snprintf(path, sizeof path, "%s/update-runner.json", data);
         slurp(control, initial, sizeof initial);
-        struct timeval begin, now;
-        gettimeofday(&begin, NULL);
+        double begin = seconds(), seen = 0;
+        int refused = 0;
         time_t capture = 0;
         for (;;) {
-            gettimeofday(&now, NULL);
-            double elapsed = (now.tv_sec - begin.tv_sec) + (now.tv_usec - begin.tv_usec) / 1e6;
-            if (!capture && strcmp(mode, "silent") && elapsed >= 1.5) capture = now.tv_sec;
-            publish(launch, revision, capture, strcmp(mode, "busy") != 0);
+            if (!capture && seconds() - begin >= 1.5) capture = time(NULL);
+            publish(launch, revision, mode, capture);
             slurp(control, current, sizeof current);
-            if (strcmp(current, initial) && strstr(current, "\"quit\"") && strcmp(mode, "stubborn"))
-                return 0;
+            if (strcmp(current, initial) && strstr(current, "\"quit\"")) return 0;
+            if (!refused && strstr(current, "\"updateStop\"") && strstr(current, launch)) {
+                if (!seen) seen = seconds();
+                if (seconds() - seen >= 0.3) {
+                    if (strstr(current, "\"callMode\" : true") || strstr(current, "\"paused\" : true")
+                        || access(path, F_OK) || !strcmp(mode, "stubborn"))
+                        refused = 1;
+                    else
+                        return 0;
+                }
+            }
             usleep(100000);
         }
     }
@@ -118,12 +141,10 @@ private final class Processes: @unchecked Sendable {
     }
     private var stored: [UUID] = []
 
-    func spawn(_ bundle: URL, _ id: UUID) throws {
-        let executable = bundle.appendingPathComponent("Contents/MacOS/RecallApp").path
-        let pid = try UpdateProcessHost.Platform.spawn(
-            [executable],
-            environment: ["\(UpdateLaunchID.environmentKey)=\(id.uuidString)"]
-        )
+    func spawn(_ request: UpdateLaunchRequest) throws {
+        let executable = request.bundle.appendingPathComponent("Contents/MacOS/RecallApp").path
+        let pid = try UpdateProcessHost.Platform.spawn([executable], environment: request.pairs)
+        let id = try #require(request.environment[UpdateLaunchID.environmentKey].flatMap(UUID.init))
         lock.withLock {
             all.append(pid)
             stored.append(id)
@@ -176,7 +197,7 @@ private struct Rig {
         )
     }
 
-    func runner(placed: Bool = true, probes: Bool = true) -> UpdateRunner {
+    func runner(placed: Bool = true, probes: Bool = true, steps: Int = 12) -> UpdateRunner {
         let checks = self.checks
         var runner = UpdateRunner(
             workspace: workspace,
@@ -186,13 +207,15 @@ private struct Rig {
             probes: probes
                 ? .init(
                     search: { _ in
-                        checks.searched(); return true
+                        checks.searched()
+                        return .passed
                     },
-                    mcp: { true }
+                    mcp: { .passed }
                 )
                 : nil
         )
         runner.limits = .init(stop: 5, launch: 4, health: 5, poll: 0.1)
+        runner.stepLimit = steps
         return runner
     }
 
@@ -206,7 +229,21 @@ private struct Rig {
     }
 
     var quitRequested: Bool {
-        (try? RecordingControl(dataDirectory: workspace).read().request?.kind) == .quit
+        (try? RecordingControl(dataDirectory: workspace).read().updateStop) != nil
+    }
+
+    func onStopRequest(_ change: @escaping @Sendable (URL) -> Void) {
+        let workspace = self.workspace
+        Thread.detachNewThread {
+            let deadline = Date().addingTimeInterval(20)
+            while Date() < deadline {
+                if (try? RecordingControl(dataDirectory: workspace).read().updateStop) != nil {
+                    change(workspace)
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
     }
 
     func enroll(_ source: UpdateBuild? = nil, for duration: TimeInterval = 3600) throws {
@@ -236,7 +273,14 @@ private struct Rig {
 
     func launchOriginal() throws -> UUID {
         let id = UUID()
-        try processes.spawn(installed, id)
+        try processes.spawn(
+            UpdateLaunchRequest(
+                bundle: installed,
+                launchID: id,
+                workspace: workspace,
+                inheriting: [:]
+            )
+        )
         try waitFor { status?.launchID == id && status?.lastCaptureAt != nil }
         return id
     }
@@ -446,6 +490,7 @@ struct UpdateRunnerTests {
             claim.buildStamp = AppBuildStamp(revision: rig.old.revision, verificationRevision: nil)
             claim.launchID = UUID()
             claim.updateReady = true
+            claim.databaseSchema = 7
             try AppStatusFile.write(claim, in: rig.workspace)
             let report = rig.runner().run()
             #expect(report.phase == .waiting && report.wait == .ineligible, "\(report)")
@@ -494,20 +539,109 @@ struct UpdateRunnerTests {
         }
     }
 
-    @Test func candidateThatNeverCapturesRollsBackToTheOriginalProcess() throws {
+    @Test func candidateWithoutSavedCapturesHoldsWithoutRollingBack() throws {
         try rig(new: "silent") { rig in
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
             let runner = rig.runner()
             try rig.offerAndApprove(runner)
+            let held = runner.run()
+            #expect(held.phase == .waiting && held.recovery == nil, "\(held)")
+            #expect(held.running == String(rig.new.revision.prefix(12)))
+            #expect(try rig.current == rig.new)
+            #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
+            #expect(runner.run().phase == .waiting)
+            #expect(rig.processes.launches.count == 2 && rig.checks.searches == 0)
+        }
+    }
+
+    @Test func candidateReportingAnErrorRollsBackAfterStartupGrace() throws {
+        try rig(new: "broken") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            try rig.offerAndApprove(runner)
             let report = runner.run()
-            #expect(report.phase == .rolledBack)
+            #expect(report.phase == .rolledBack, "\(report)")
             #expect(report.running == String(rig.old.revision.prefix(12)))
             #expect(report.recovery?.restored == true)
             #expect(try rig.current == rig.old)
             #expect(rig.processes.launches.count == 3 && rig.processes.alive.count == 1)
             #expect(rig.status?.launchID == rig.processes.launches.last)
+        }
+    }
+
+    @Test(arguments: ["call", "pause", "revoke"])
+    func recorderRefusesAStopThatBecameUnsafeAfterTheLastCheck(_ change: String) throws {
+        try rig { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            try rig.offerAndApprove(runner)
+            rig.onStopRequest { workspace in
+                switch change {
+                case "call":
+                    _ = try? RecordingControl(dataDirectory: workspace).update {
+                        $0.callMode = true
+                    }
+                case "pause":
+                    _ = try? RecordingControl(dataDirectory: workspace).update { $0.paused = true }
+                default:
+                    unlink(workspace.appendingPathComponent(UpdateEnrollment.fileName).path)
+                }
+            }
+            let report = runner.run()
+            #expect(report.phase == .attention, "\(report)")
+            #expect(rig.quitRequested && rig.processes.alive.count == 1)
+            #expect(rig.processes.launches.count == 1)
+            #expect(try rig.current == rig.old)
+        }
+    }
+
+    @Test func approvalRevokedBeforeTheNextPassNeverStops() throws {
+        try rig { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            try rig.offerAndApprove(runner)
+            unlink(rig.workspace.appendingPathComponent(UpdateEnrollment.fileName).path)
+            let report = runner.run()
+            #expect(report.phase == .waiting && report.blockers == [.enrollment])
+            #expect(!rig.quitRequested && rig.processes.launches.count == 1)
+            #expect(try rig.current == rig.old)
+        }
+    }
+
+    @Test func interruptedSwitchResumesFromTheJournalInANewProcess() throws {
+        try rig { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let first = rig.runner(steps: 1)
+            try rig.offerAndApprove(first)
+            #expect(first.run().phase == .switching)
+            let resumed = rig.runner().run()
+            #expect(resumed.phase == .updated, "\(resumed)")
+            #expect(try rig.current == rig.new)
+            #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
+        }
+    }
+
+    @Test(arguments: ["noschema", "schema8"])
+    func unknownOrDifferentDatabaseSchemaHoldsBeforeAnyStop(_ mode: String) throws {
+        try rig(old: mode) { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner()
+            let report = runner.run()
+            #expect(report.phase == .waiting || report.phase == .unverified, "\(report)")
+            #expect(runner.currentOffer() == nil && !rig.quitRequested)
+            #expect(rig.processes.alive.count == 1)
         }
     }
 
@@ -575,6 +709,103 @@ struct UpdateRunnerTests {
                     atPath: data.appendingPathComponent(Report.fileName).path
                 )
             )
+        }
+    }
+
+    @Test func launchRequestKeepsTheEnrolledFolderAndIdentityOnly() {
+        let id = UUID()
+        let bundle = URL(fileURLWithPath: "/fixture/data/Current.app", isDirectory: true)
+        let request = UpdateLaunchRequest(
+            bundle: bundle,
+            launchID: id,
+            workspace: URL(fileURLWithPath: "/fixture/data/", isDirectory: true),
+            inheriting: [
+                "RECALL_DATA_DIR": "/fixture/elsewhere",
+                "RECALL_KEYCHAIN_SERVICE": "fixture.service",
+                "RECALL_MODELS_DIR": "/fixture/models", "RECALL_TEST_HOOKS": "1",
+                "HOME": "/fixture",
+                "RECALL_VIDEO_SEGMENT_SECONDS": "5",
+            ]
+        )
+        #expect(
+            request.openArguments == [
+                "/usr/bin/open", "-n", "-g",
+                "--env", "RECALL_DATA_DIR=/fixture/data",
+                "--env", "RECALL_KEYCHAIN_SERVICE=fixture.service",
+                "--env", "RECALL_MODELS_DIR=/fixture/models",
+                "--env", "RECALL_UPDATE_LAUNCH_ID=\(id.uuidString)",
+                "/fixture/data/Current.app",
+            ]
+        )
+        let bare = UpdateLaunchRequest(
+            bundle: bundle,
+            launchID: id,
+            workspace: URL(fileURLWithPath: "/fixture/data", isDirectory: true),
+            inheriting: [:]
+        )
+        #expect(bare.environment.keys.sorted() == ["RECALL_DATA_DIR", "RECALL_UPDATE_LAUNCH_ID"])
+    }
+
+    @Test func recorderStopGateRechecksEverythingAtTheStop() {
+        let launch = UUID()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let request = UpdateStopRequest(launchID: launch, requestedAt: now)
+        func allows(
+            _ request: UpdateStopRequest = request,
+            launch: UUID = launch,
+            control: RecordingState = RecordingState(),
+            writesIdle: Bool = true,
+            enrolled: Bool = true,
+            at time: Date = now
+        ) -> Bool {
+            UpdateStopGate.allows(
+                request,
+                launch: launch,
+                control: control,
+                writesIdle: writesIdle,
+                enrolled: enrolled,
+                now: time
+            )
+        }
+        var away = RecordingState()
+        away.screenAway = true
+        #expect(allows())
+        #expect(!allows(launch: UUID()))
+        #expect(!allows(at: now.addingTimeInterval(UpdateStopRequest.lifetime + 1)))
+        #expect(!allows(at: now.addingTimeInterval(-3)))
+        #expect(!allows(control: RecordingState(callMode: true)))
+        #expect(!allows(control: RecordingState(paused: true)))
+        #expect(!allows(control: RecordingState(pausedUntil: now.addingTimeInterval(60))))
+        #expect(!allows(control: .unreadable))
+        #expect(!allows(control: away))
+        #expect(!allows(writesIdle: false))
+        #expect(!allows(enrolled: false))
+    }
+
+    @Test func stopRequestTravelsBesideOrdinaryQuitAndOldControlFilesStillRead() throws {
+        var state = RecordingState()
+        state.request = AppRequest(kind: .quit, requestedAt: Date(timeIntervalSince1970: 10))
+        state.updateStop = UpdateStopRequest(
+            launchID: UUID(),
+            requestedAt: Date(timeIntervalSince1970: 20)
+        )
+        let encoded = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(RecordingState.self, from: encoded)
+        #expect(decoded.request == state.request && decoded.updateStop == state.updateStop)
+        let older = try JSONDecoder().decode(
+            RecordingState.self,
+            from: Data(#"{"paused":false,"callMode":true,"updateStop":{"launchID":7}}"#.utf8)
+        )
+        #expect(older.callMode && older.updateStop == nil && older.request == nil)
+    }
+
+    @Test func ordinaryQuitStillStopsTheRecorder() throws {
+        try rig { rig in
+            _ = try rig.launchOriginal()
+            _ = try RecordingControl(dataDirectory: rig.workspace).update {
+                $0.request = AppRequest(kind: .quit, requestedAt: Date())
+            }
+            try rig.waitFor { rig.processes.alive.isEmpty }
         }
     }
 

@@ -58,12 +58,56 @@ enum UpdateProcessProbe: Equatable {
     }
 }
 
+package enum UpdateStopGate {
+    package static func allows(
+        _ request: UpdateStopRequest,
+        launch: UUID,
+        control: RecordingState,
+        writesIdle: Bool,
+        enrolled: Bool,
+        now: Date
+    ) -> Bool {
+        let age = now.timeIntervalSince(request.requestedAt)
+        return request.launchID == launch && age.isFinite && age >= -2
+            && age <= UpdateStopRequest.lifetime && enrolled && writesIdle && !control.paused
+            && control.pausedUntil == nil && !control.callMode && control.recordsScreen
+    }
+}
+
+struct UpdateLaunchRequest: Equatable {
+    static let inherited = ["RECALL_KEYCHAIN_SERVICE", "RECALL_MODELS_DIR"]
+
+    let bundle: URL
+    let environment: [String: String]
+
+    init(
+        bundle: URL,
+        launchID: UUID,
+        workspace: URL,
+        inheriting environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
+        self.bundle = bundle
+        var values = environment.filter { Self.inherited.contains($0.key) && !$0.value.isEmpty }
+        values[DataDirectory.environmentKey] = workspace.standardizedFileURL.path
+        values[UpdateLaunchID.environmentKey] = launchID.uuidString
+        self.environment = values
+    }
+
+    var pairs: [String] { environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" } }
+
+    var openArguments: [String] {
+        ["/usr/bin/open", "-n", "-g"] + pairs.flatMap { ["--env", $0] } + [bundle.path]
+    }
+}
+
 struct UpdateProcessHost {
     enum Failure: Error { case launchUncertain }
 
+    typealias Check = UpdateRunner.Check
+
     struct Platform {
         let inspect: (Int32) -> UpdateProcessProbe
-        let spawn: (URL, UUID) throws -> Void
+        let spawn: (UpdateLaunchRequest) throws -> Void
         let now: () -> Date
         let pause: (TimeInterval) -> Void
     }
@@ -135,6 +179,7 @@ struct UpdateProcessHost {
         case .running(let path, let start):
             let now = platform.now()
             guard path == executable, let launch = status.launchID,
+                status.databaseSchema != nil,
                 start.timeIntervalSince1970.rounded(.down)
                     <= status.writtenAt.timeIntervalSince1970,
                 !status.isStale(now: now, isRunning: { _ in true }),
@@ -151,19 +196,68 @@ struct UpdateProcessHost {
         }
     }
 
+    private func health(
+        _ id: UUID,
+        limits: UpdateRecorder.Limits,
+        search: (Date) -> Check,
+        mcp: () -> Check
+    ) throws -> UpdateRecorder.Probe {
+        let none = UpdateRecorder.Probe(firstCapture: nil, searchPassed: false, mcpPassed: false)
+        let seen = try observe()
+        let now = platform.now()
+        guard case .running(_, let running) = seen.runtime, running == id,
+            let started = seen.started, let status = seen.status
+        else {
+            if case .running = seen.runtime { throw UpdateJournal.Failure.ineligible }
+            return none
+        }
+        let age = now.timeIntervalSince(started)
+        let floor = started.timeIntervalSince1970.rounded(.down)
+        if let saved = status.lastSavedAt, saved.timeIntervalSince1970 >= floor, saved <= now {
+            let found = search(saved)
+            let answered = found == .passed ? mcp() : .pending
+            if found == .passed && answered == .passed {
+                return .init(firstCapture: saved, searchPassed: true, mcpPassed: true)
+            }
+            if found == .failed || answered == .failed {
+                return .init(
+                    firstCapture: saved,
+                    searchPassed: found == .passed,
+                    mcpPassed: false
+                )
+            }
+        } else if age >= min(10, limits.health / 2),
+            status.state == .error || status.state == .needsPermission
+        {
+            return none
+        }
+        guard age.isFinite, age < limits.health else { throw UpdateJournal.Failure.ineligible }
+        return none
+    }
+
     func recorder(
         limits: UpdateRecorder.Limits,
-        health: @escaping (Date) -> (search: Bool, mcp: Bool)
+        authorized: @escaping () -> Bool,
+        search: @escaping (Date) -> Check,
+        mcp: @escaping () -> Check
     ) -> UpdateRecorder {
         var recorder = UpdateRecorder(
             signalStop: { id in
-                guard case .running(_, let running) = try observe().runtime, running == id else {
-                    throw UpdateJournal.Failure.ineligible
-                }
+                let seen = try observe()
                 let now = platform.now()
-                try RecordingControl(dataDirectory: workspace).update {
-                    $0.request = AppRequest(kind: .quit, requestedAt: now)
-                }
+                let request = UpdateStopRequest(launchID: id, requestedAt: now)
+                guard case .running(_, let running) = seen.runtime, running == id,
+                    seen.status?.lastSavedAt ?? seen.status?.lastCaptureAt != nil, authorized(),
+                    UpdateStopGate.allows(
+                        request,
+                        launch: id,
+                        control: seen.control,
+                        writesIdle: true,
+                        enrolled: true,
+                        now: now
+                    )
+                else { throw UpdateJournal.Failure.ineligible }
+                try RecordingControl(dataDirectory: workspace).update { $0.updateStop = request }
             },
             start: { build, id in
                 guard try observe().runtime == .stopped else {
@@ -172,29 +266,19 @@ struct UpdateProcessHost {
                 guard try installedBuild() == build else {
                     throw UpdateTransaction.LaunchFailure.notStarted
                 }
-                try platform.spawn(installed, id)
+                try platform.spawn(
+                    UpdateLaunchRequest(bundle: installed, launchID: id, workspace: workspace)
+                )
             },
             runtime: { try observe().runtime },
             stoppedSource: {
                 let seen = try observe()
                 guard seen.runtime == .stopped, let launch = seen.status?.launchID,
-                    let capture = seen.status?.lastCaptureAt
+                    let capture = seen.status?.lastSavedAt ?? seen.status?.lastCaptureAt
                 else { throw UpdateJournal.Failure.ineligible }
                 return (launch, capture)
             },
-            probe: { id in
-                let seen = try observe()
-                guard case .running(_, let running) = seen.runtime, running == id,
-                    let started = seen.started, let capture = seen.status?.lastCaptureAt,
-                    capture.timeIntervalSince1970 >= started.timeIntervalSince1970.rounded(.down)
-                else { return .init(firstCapture: nil, searchPassed: false, mcpPassed: false) }
-                let checks = health(capture)
-                return .init(
-                    firstCapture: capture,
-                    searchPassed: checks.search,
-                    mcpPassed: checks.mcp
-                )
-            },
+            probe: { id in try health(id, limits: limits, search: search, mcp: mcp) },
             now: platform.now,
             pause: platform.pause
         )
@@ -207,14 +291,8 @@ extension UpdateProcessHost.Platform {
     static var production: UpdateProcessHost.Platform {
         UpdateProcessHost.Platform(
             inspect: UpdateProcessProbe.inspect,
-            spawn: { bundle, id in
-                let pid = try spawn(
-                    [
-                        "/usr/bin/open", "-n", "-g", "--env",
-                        "\(UpdateLaunchID.environmentKey)=\(id.uuidString)", bundle.path,
-                    ],
-                    environment: ["PATH=/usr/bin:/bin"]
-                )
+            spawn: { request in
+                let pid = try spawn(request.openArguments, environment: ["PATH=/usr/bin:/bin"])
                 var status: Int32 = 0
                 guard waitpid(pid, &status, 0) == pid, status & 0x7f == 0, (status >> 8) & 0xff == 0
                 else { throw UpdateProcessHost.Failure.launchUncertain }

@@ -16,6 +16,8 @@ final class AppStatusWriter {
     var lifecycle: LifecycleStatus?
     var loginItem: LoginItemStatus?
     var updateReady: (() -> Bool)?
+    var databaseSchema: (() -> Int?)?
+    private var lastSavedAt: Date?
     private var loginItemReadAt = Date.distantPast
     private let readPermissions: () -> PermissionReport
     private let readLoginItem: () -> LoginItemStatus
@@ -37,6 +39,10 @@ final class AppStatusWriter {
 
     func captured(at date: Date) {
         lastCaptureAt = date
+    }
+
+    func saved(at date: Date) {
+        lastSavedAt = date
     }
 
     private func heartbeatDue(at now: Date) -> Bool {
@@ -84,6 +90,8 @@ final class AppStatusWriter {
         status.buildStamp = state.buildStamp
         status.launchID = UpdateLaunchID.current
         status.updateReady = updateReady?()
+        status.databaseSchema = databaseSchema?() ?? nil
+        status.lastSavedAt = databaseSchema == nil ? nil : lastSavedAt
         if let last = lastStatus, !heartbeatDue(at: now), Self.sameExceptTimes(last, status) {
             return
         }
@@ -99,6 +107,7 @@ final class AppStatusWriter {
         var adjusted = new
         adjusted.writtenAt = old.writtenAt
         adjusted.lastCaptureAt = old.lastCaptureAt
+        adjusted.lastSavedAt = old.lastSavedAt
         return adjusted == old
     }
 }

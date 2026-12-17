@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             writer.updateReady = { [unowned self] in
                 updateWorkIdle() && !controller.state.backupRemovalPending
             }
+            writer.databaseSchema = { [unowned self] in try? context?.database.schemaVersion() }
         }
         return writer
     }()
@@ -55,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
+    var handledUpdateStop: Date?
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
 
@@ -187,6 +189,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if case .captured(let outcome, let total) = report {
             statusWriter.captured(at: Date())
+            switch outcome {
+            case .saved, .updated: statusWriter.saved(at: Date())
+            default: break
+            }
             logger.log(
                 "capture: \(outcome.logLabel, privacy: .public), total \(total, privacy: .public)"
             )
@@ -227,11 +233,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
                 self?.followRequest(state)
+                self?.followUpdateStop(state)
                 self?.refreshSourceLines()
             }
         }
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
+        handledUpdateStop = observation.initial.updateStop?.requestedAt
         controller.controlChanged(observation.initial)
     }
 
