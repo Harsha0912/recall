@@ -148,3 +148,70 @@ private func transcript(_ tools: MCPTools, _ args: [String: JSONValue]) async th
     )
     #expect(last.texts == ["long segment", "overlap"])
 }
+
+private func oldestFirstGroupStart(
+    _ lines: [TranscriptRecord],
+    count: Int,
+    before until: Date
+) -> Date? {
+    let speech =
+        lines
+        .filter { $0.startedAt < until && !$0.text.isEmpty }
+        .sorted { ($0.startedAt, $0.endedAt) < ($1.startedAt, $1.endedAt) }
+    var latestEnd = -Double.infinity
+    var starts: [Date] = []
+    for line in speech {
+        let gap = line.startedAt.timeIntervalSince1970 - latestEnd
+        latestEnd = max(latestEnd, line.endedAt.timeIntervalSince1970)
+        if gap >= 300 { starts.append(line.startedAt) }
+    }
+    return starts.isEmpty ? nil : starts[max(0, starts.count - count)]
+}
+
+@Test(arguments: 1...150) func aConversationStartMatchesAnOldestFirstWalk(seed: UInt64) throws {
+    var rng = SeededGenerator(seed: seed &* 0x9E37_79B9_7F4A_7C15)
+    let steps = [0, 0, 0.5, 5, 60, 299.9, 300, 300.1, 301, 900]
+    let lengths = [-900, -300.1, -300, -1, 0, 0.1, 5, 15, 299.9, 300, 600, 2_000]
+    var time = Double(Int.random(in: 0...400, using: &rng))
+    var lines: [TranscriptRecord] = []
+    for _ in 0..<Int.random(in: 0...70, using: &rng) {
+        time += steps[Int.random(in: 0..<steps.count, using: &rng)]
+        let length = lengths[Int.random(in: 0..<lengths.count, using: &rng)]
+        lines.append(
+            TranscriptRecord(
+                stream: Bool.random(using: &rng) ? .mic : .system,
+                startedAt: Date(timeIntervalSince1970: time),
+                endedAt: Date(timeIntervalSince1970: time + length),
+                text: Int.random(in: 0...4, using: &rng) == 0 ? "" : "words"
+            )
+        )
+    }
+    if Int.random(in: 0...9, using: &rng) == 0 {
+        lines.append(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: -.infinity),
+                endedAt: Date(timeIntervalSince1970: Double(Int.random(in: 0...900, using: &rng))),
+                text: "words"
+            )
+        )
+    }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    try database.inTransaction {
+        for line in lines.shuffled(using: &rng) { try database.transcripts.insert(line) }
+    }
+
+    var untils = [Date(timeIntervalSince1970: time + 1_000), Date(timeIntervalSince1970: 0)]
+    for line in lines.prefix(6) {
+        untils.append(line.startedAt)
+        untils.append(line.startedAt.addingTimeInterval(0.25))
+    }
+    for until in untils {
+        for count in [1, 2, 3, 5, 100] {
+            let found = try database.transcripts.speechGroupStart(count, before: until)
+            #expect(found == oldestFirstGroupStart(lines, count: count, before: until))
+        }
+    }
+}

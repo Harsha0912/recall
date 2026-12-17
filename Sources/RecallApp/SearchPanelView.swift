@@ -58,6 +58,10 @@ struct SearchPanelView: View {
         .task(id: model.search == nil ? nil : model.request) {
             if let search = model.search { await model.refresh(model.request, using: search) }
         }
+        .task(id: model.pageDemand) {
+            guard model.pageDemand != nil, let search = model.search else { return }
+            await model.loadMore(using: search) { canAccess(search.context) }
+        }
         .task(id: model.search != nil) {
             if let options = try? await model.search?.filters(), !Task.isCancelled {
                 model.apps = options.apps
@@ -280,7 +284,12 @@ struct SearchPanelView: View {
                         model.open()
                     },
                     focus: { model.selection = $0 },
-                    reachedRow: actions.reachedRow
+                    reachedRow: { index in
+                        model.reachedRow(index)
+                        actions.reachedRow(index)
+                    },
+                    trailer: model.hasMore ? AnyView(more) : nil,
+                    trailerHeight: 44
                 )
             }
             if SearchSelectionBar.isShown(marks, notice: nil) {
@@ -292,6 +301,22 @@ struct SearchPanelView: View {
                 }
             }
         }
+    }
+
+    private var more: some View {
+        HStack(spacing: 8) {
+            if let pageError = model.pageError {
+                Text(pageError).foregroundStyle(.secondary).lineLimit(1)
+                Button("Try again", action: model.retryPage).buttonStyle(.link)
+            } else if model.loadingMore || model.pageDemand != nil {
+                ProgressView().controlSize(.small).accessibilityLabel("Loading more results")
+            } else {
+                Button("Show more", action: model.retryPage).buttonStyle(.link)
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .accessibilityIdentifier("recall.search.more")
     }
 
     private var footer: some View {

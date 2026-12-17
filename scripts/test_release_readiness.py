@@ -107,7 +107,7 @@ class Readiness(unittest.TestCase):
         row["top"]["1"] -= 1
         self.assertIn("offline.hold", self.assess()["failures"])
         row["unsafe"] = 1
-        self.assertIn("offline.inconclusive", self.assess()["failures"])
+        self.assertIn("candidate.contradictory_score", self.assess()["failures"])
 
     def test_unpinned_diagnostic(self):
         for role in gate.ROLES:
@@ -144,6 +144,92 @@ class Readiness(unittest.TestCase):
             result = gate.assess(self.folder, None, 100)
             self.assertNotIn("diagnostic", result)
             self.assertEqual(result["status"], "hold")
+
+    def test_unpinned_bundle_names_every_cause_in_work_order(self):
+        trial = self.data["trial"]
+        trial.update(path="verification_only")
+        trial["checks"]["call_deferral"] = "fail"
+        del trial["checks"]["rollback_restored"]
+        self.data["baseline"]["dirty"] = True
+        self.data["candidate"]["fixture_sha256"]["held"] = "d" * 64
+        for name in gate.EVIDENCE:
+            save(self.folder, name, self.data[name])
+        result = gate.assess(self.folder, None, 100)
+        self.assertEqual(result["status"], "hold")
+        self.assertEqual(result["failures"], [
+            "baseline.need_clean_full_reports", "trial.upgrade_unproven", "trial.call_deferral.not_passed",
+            "trial.rollback_restored.missing", "review.missing_or_invalid", "review.unpinned",
+        ])
+        self.assertEqual(result["next"], [
+            gate.STEPS["baseline.need_clean_full_reports"], gate.STEPS["trial.upgrade_unproven"],
+            "Repeat the upgrade trial until it records pass for call_deferral, rollback_restored.",
+            gate.STEPS["review.missing_or_invalid"], gate.STEPS["review.unpinned"],
+        ])
+        self.data["baseline"]["dirty"] = False
+        save(self.folder, "baseline", self.data["baseline"])
+        self.assertIn("offline.fixture_mismatch", gate.assess(self.folder, None, 100)["failures"])
+
+    def test_complete_unpinned_bundle_still_holds(self):
+        bundle(self.folder, self.data, self.review)
+        result = gate.assess(self.folder, None, 100)
+        self.assertEqual((result["status"], result["failures"]), ("hold", ["review.unpinned"]))
+        self.assertFalse(result["upgrade_authorized"])
+        self.assertEqual(result["next"], [gate.STEPS["review.unpinned"]])
+        self.assertEqual(set(result["sha256"]), set(gate.EVIDENCE))
+        for key in ("pair", "offline", "trial", "measured"):
+            self.assertNotIn(key, result)
+
+    def test_unpinned_review_is_checked_against_the_files(self):
+        pin = bundle(self.folder, self.data, self.review)
+        for measured in (110, 90):
+            self.data["trial"]["measured"] = measured
+            save(self.folder, "trial", self.data["trial"])
+            result = gate.assess(self.folder, None, 100)
+            self.assertEqual(result["failures"],
+                             ["trial.digest_mismatch", "trial.measured_mismatch", "review.unpinned"])
+        result = gate.assess(self.folder, pin[::-1], 100)
+        self.assertEqual(result["failures"], ["review.pin_mismatch"])
+        self.assertNotIn("review", result["sha256"])
+        result = gate.assess(self.folder, pin, 100)
+        self.assertEqual(result["failures"], ["trial.digest_mismatch", "trial.measured_mismatch"])
+        self.assertNotIn("trial", result)
+        self.assertIn("offline", result)
+        self.data["candidate"]["timings_s"]["total"] = 11
+        save(self.folder, "candidate", self.data["candidate"])
+        result = gate.assess(self.folder, pin, 100)
+        self.assertNotIn("offline", result)
+        self.assertFalse(result["diagnostic"]["authoritative"])
+        (self.folder / "review.json").unlink()
+        self.assertEqual(gate.assess(self.folder, pin, 100)["failures"][-1], "review.missing_or_invalid")
+
+    def test_same_revision_is_named_before_review(self):
+        self.data["candidate"]["revision"] = self.data["baseline"]["revision"]
+        for role in gate.EVIDENCE:
+            save(self.folder, role, self.data[role])
+        self.assertEqual(gate.assess(self.folder, None, 100)["failures"],
+                         ["offline.same_revision", "review.missing_or_invalid", "review.unpinned"])
+
+    def test_every_hold_names_a_next_step(self):
+        self.assertEqual(gate.assess(self.folder, None, 100)["next"], [
+            gate.STEPS["baseline.missing_or_invalid"], gate.STEPS["candidate.missing_or_invalid"],
+            gate.STEPS["trial.missing_or_invalid"], gate.STEPS["review.missing_or_invalid"],
+            gate.STEPS["review.unpinned"],
+        ])
+        bundle(self.folder, self.data, self.review)
+        result = gate.assess(self.folder, None, 100, "Not A Slug")
+        self.assertEqual(result["next"][0], gate.STEPS["invalid_workspace"])
+        for trial in ({}, dict(self.data["trial"], measured="100"),
+                      dict(self.data["trial"], checks=dict(self.data["trial"]["checks"], extra="pass"))):
+            with self.subTest(trial=sorted(trial)):
+                self.review["reports"]["trial"]["sha256"] = save(self.folder, "trial", trial)
+                result = gate.assess(self.folder, save(self.folder, "review", self.review), 100)
+                self.assertEqual(result["failures"], ["trial.invalid"])
+                self.assertEqual(result["next"], [gate.STEPS["trial.invalid"]])
+        row = self.data["candidate"]["base"]["panel"]
+        row["ranks"]["q00"] = 2
+        row["top"]["1"] -= 1
+        result = self.assess()
+        self.assertEqual(result["next"], result["offline"]["next_tests"])
 
     def test_private_strings(self):
         self.review["changes"] = ["private-marker"]

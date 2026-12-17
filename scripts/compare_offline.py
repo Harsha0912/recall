@@ -30,6 +30,17 @@ NEXT = {
 }
 
 
+CAUSES = {
+    "need_clean_full_reports", "unsupported_configuration", "incomplete_run", "coverage_changed", "missing_tests",
+    "fixture_mismatch", "different_questions", "contradictory_score", "unexplained_failure", "invalid_control",
+}
+
+
+def cause(error):
+    reason = str(error)
+    return reason if reason in CAUSES else "invalid_evidence"
+
+
 def require(condition, reason="invalid_evidence"):
     if not condition:
         raise ValueError(reason)
@@ -291,10 +302,7 @@ def main(paths):
     try:
         result.update(compare(*(read(p) for p in paths)))
     except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError, OverflowError) as error:
-        reason = str(error)
-        result["cause"] = reason if reason in {"need_clean_full_reports", "unsupported_configuration",
-            "incomplete_run", "coverage_changed", "missing_tests", "fixture_mismatch",
-            "different_questions", "contradictory_score", "unexplained_failure", "invalid_control"} else "invalid_evidence"
+        result["cause"] = cause(error)
         result["next_tests"] = ["Repeat full verification on clean revisions with matching fixtures."]
     print(json.dumps(result, sort_keys=True, allow_nan=False))
     return {"pass": 0, "hold": 1, "inconclusive": 2}[result["status"]]

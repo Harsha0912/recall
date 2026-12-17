@@ -110,6 +110,29 @@ func panelScaleThreeDays() async throws {
         #expect(items.first?.time == timestamp(rareIndex))
         #expect(items.first?.snippet.localizedCaseInsensitiveContains("kingfisher") == true)
     }
+    try await measurePages("recent", panel, .init(query: "", limit: 40))
+    try await measurePages("common", panel, .init(query: "project", mode: .keyword, limit: 40))
+}
+
+private func measurePages(
+    _ name: String,
+    _ panel: PanelSearch,
+    _ request: RecallKit.SearchRequest
+) async throws {
+    var page = try await panel.page(request)
+    var keys = Set(page.items.map(\.rowKey))
+    var samples: [Double] = []
+    for _ in 0..<25 {
+        let next = try #require(page.next)
+        let start = ContinuousClock.now
+        page = try await panel.page(after: next)
+        let elapsed = start.duration(to: .now).components
+        samples.append(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
+        #expect(page.items.count == request.limit)
+        for item in page.items { #expect(keys.insert(item.rowKey).inserted) }
+    }
+    let shown = samples.map { String(format: "%.1f", $0) }.joined(separator: ",")
+    print("\(name) pages rows=\(keys.count) page_ms=\(shown)")
 }
 
 private func measurePanel<Value>(
