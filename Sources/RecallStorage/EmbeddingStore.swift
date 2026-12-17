@@ -11,6 +11,9 @@ public final class EmbeddingStore: @unchecked Sendable {
     }
 
     func matchesCurrentMoment(_ pending: PendingMoment) throws -> Bool {
+        if let generation = pending.chromeGeneration, try queueGeneration() != generation {
+            return false
+        }
         let current = try database.prepare(
             """
             SELECT \(MomentStore.text), m.window_title FROM moments AS m

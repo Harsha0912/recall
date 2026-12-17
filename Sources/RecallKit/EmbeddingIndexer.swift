@@ -27,6 +27,7 @@ public actor EmbeddingIndexer: CaptureSource {
     private var watermark: PendingWatermark?
     private var countedAt: Date?
     private var chromeCache: [String: ChromeEntry] = [:]
+    private var chromeGeneration: Int64?
     private let sleep: @Sendable (Duration) async -> Void
     private let now: @Sendable () -> Date
 
@@ -169,18 +170,24 @@ public actor EmbeddingIndexer: CaptureSource {
     private func indexRound(
         engine: any EmbeddingEngine,
         now: Date,
-        after mark: PendingWatermark? = nil
+        after mark: PendingWatermark? = nil,
+        canRefresh: Bool = true
     ) async throws -> IndexRound {
         let settled = now.addingTimeInterval(-Self.settleDelay)
         let store = database.embeddings
         let model = engine.modelID
-        let pending = try store.pendingMoments(
+        var pending = try store.pendingMoments(
             model: model,
             settledBefore: settled,
             limit: batchSize,
             after: mark?.momentRowID ?? 0
         )
         let chrome = try cachedChrome(for: pending, now: now)
+        let generation = chromeGeneration
+        for index in pending.indices
+        where chrome[Self.appKey(pending[index].moment)]?.isEmpty == false {
+            pending[index].chromeGeneration = generation
+        }
         let moments = try await index(
             pending,
             engine: engine,
@@ -194,6 +201,11 @@ public actor EmbeddingIndexer: CaptureSource {
             },
             markFailed: { try store.markFailed($0, model: model) }
         )
+        if canRefresh, moments.isEmpty, !pending.isEmpty,
+            try store.queueGeneration() != generation
+        {
+            return try await indexRound(engine: engine, now: now, canRefresh: false)
+        }
         let transcripts = try await index(
             try store.pendingTranscripts(
                 model: model,
@@ -224,6 +236,12 @@ public actor EmbeddingIndexer: CaptureSource {
     static let chromeLifetime: TimeInterval = 600
 
     func cachedChrome(for pending: [PendingMoment], now: Date) throws -> [String: Set<String>] {
+        guard !pending.isEmpty else { return [:] }
+        let generation = try database.embeddings.queueGeneration()
+        if generation != chromeGeneration {
+            chromeCache.removeAll()
+            chromeGeneration = generation
+        }
         var result: [String: Set<String>] = [:]
         var stale: [Moment] = []
         for row in pending {
