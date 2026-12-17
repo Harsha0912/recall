@@ -104,11 +104,14 @@ public final class CapturePipeline {
             return .saved(moment)
         }
 
-        let added = MomentMerge.newLines(in: moment.text, besides: [last.moment.text, last.screen])
         let grown = merged(moment, into: last, kind: kind)
-        if added.isEmpty || grown.text.count <= MomentMerge.maximumMergedCharacters
+        let fits =
+            grown.text.utf8.count <= MomentMerge.maximumMergedCharacters
             || (kind == .grown && grown.text == moment.text)
-        {
+            || grown.text.count <= MomentMerge.maximumMergedCharacters
+        let seen = [last.moment.text, last.screen]
+        let added = fits ? "" : MomentMerge.newLines(in: moment.text, besides: seen)
+        if fits || added.isEmpty {
             let base = heldBase ?? last.moment
             let hold = kind == .grown && withinGap(snapshot, since: base)
             if hold {
