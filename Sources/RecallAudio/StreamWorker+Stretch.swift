@@ -23,9 +23,8 @@ extension StreamWorker {
             await relabel(open, generation: generation)
             guard generation == stretchGeneration else { return }
         }
-        var current = stretch ?? SpeechStretch(startedAt: chunk.startedAt)
-        current.append(chunk)
-        stretch = current
+        if stretch == nil { stretch = SpeechStretch(startedAt: chunk.startedAt) }
+        stretch?.append(chunk)
     }
 
     private func relabel(_ finished: SpeechStretch, generation: Int) async {
