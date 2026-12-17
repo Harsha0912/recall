@@ -5,9 +5,11 @@ import SwiftUI
 @MainActor
 struct SearchPanelView: View {
     @ObservedObject var model: SearchPanelModel
+    @ObservedObject var marks: SearchSelectionModel
     let canAccess: @MainActor (CaptureContext) -> Bool
     let dismiss: () -> Void
     var openMenu: () -> Void = {}
+    var actions = SearchSelectionActions()
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
@@ -256,35 +258,37 @@ struct SearchPanelView: View {
     }
 
     private var results: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(model.listTitle)
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.leading, 23).padding(.top, 13)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(model.items.indices, id: \.self) { index in
-                            let item = model.items[index]
-                            Button {
-                                model.selection = index
-                                model.open()
-                            } label: {
-                                SearchPanelRow(
-                                    item: item,
-                                    query: model.request.phrase ? "" : model.request.query,
-                                    selected: model.selection == index
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("recall.search.row.\(index)")
-                            .accessibilityAddTraits(model.selection == index ? .isSelected : [])
-                            .id(index)
-                        }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(model.listTitle)
+                    Spacer(minLength: 0)
+                    if marks.isDragging {
+                        Text(SearchSelectionBar.title(marks.summary)).monospacedDigit()
+                            .accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 10).padding(.bottom, 8)
                 }
-                .onChange(of: model.selection, initial: true) { proxy.scrollTo(model.selection) }
-                .onChange(of: model.completed) { proxy.scrollTo(0, anchor: .top) }
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, 23).padding(.top, 13)
+                SearchResultsList(
+                    marks: marks,
+                    query: model.request.phrase ? "" : model.request.query,
+                    cursor: model.selection,
+                    completed: model.completed,
+                    open: { index in
+                        model.selection = index
+                        model.open()
+                    },
+                    reachedRow: actions.reachedRow
+                )
+            }
+            if SearchSelectionBar.isShown(marks, notice: nil) {
+                Divider()
+                SearchSelectionBar(marks: marks, actions: actions) {
+                    model.search.flatMap {
+                        marks.handoff(context: $0.context, canAccess: canAccess)
+                    }
+                }
             }
         }
     }
@@ -322,12 +326,19 @@ struct SearchPanelView: View {
                 Text(note).lineLimit(1).help(note)
             }
             Spacer(minLength: 6)
+            let marking = !marks.selection.isEmpty && !model.loading
             if !model.items.isEmpty && !model.loading {
                 hint("↑ ↓", "Select")
+                hint("⇧ ↑ ↓", "Extend")
                 hint("↩", "Open")
             }
-            Button(action: dismiss) { hint("esc", "Close") }
-                .buttonStyle(.plain).accessibilityLabel("Close search")
+            Button {
+                if !marking || !marks.escape() { dismiss() }
+            } label: {
+                hint("esc", marking ? "Clear" : "Close")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(marking ? "Clear selection" : "Close search")
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)

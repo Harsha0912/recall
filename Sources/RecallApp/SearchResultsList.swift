@@ -1,0 +1,633 @@
+import AppKit
+import Combine
+import RecallKit
+import SwiftUI
+
+struct SearchRowLayout: Equatable {
+    var rowHeight: CGFloat = 66
+    var spacing: CGFloat = 2
+    var inset: CGFloat = 10
+    var bottom: CGFloat = 8
+    var trailer: CGFloat = 0
+
+    var stride: CGFloat { rowHeight + spacing }
+
+    func rowsHeight(_ count: Int) -> CGFloat {
+        count == 0 ? 0 : CGFloat(count) * stride - spacing
+    }
+
+    func height(_ count: Int) -> CGFloat {
+        rowsHeight(count) + trailer + bottom
+    }
+
+    func frame(_ index: Int, width: CGFloat) -> CGRect {
+        CGRect(
+            x: inset,
+            y: CGFloat(index) * stride,
+            width: max(0, width - inset * 2),
+            height: rowHeight
+        )
+    }
+
+    func row(at y: CGFloat, count: Int) -> Int? {
+        guard y >= 0, y < rowsHeight(count) else { return nil }
+        return nearestRow(to: y, count: count)
+    }
+
+    func nearestRow(to y: CGFloat, count: Int) -> Int? {
+        guard count > 0, !y.isNaN else { return nil }
+        let bounded = min(max(y, 0), rowsHeight(count))
+        return min(count - 1, Int((bounded / stride).rounded(.down)))
+    }
+
+    func rows(from top: CGFloat, to bottom: CGFloat, count: Int) -> Range<Int> {
+        guard count > 0, bottom > 0, top < rowsHeight(count), top < bottom,
+            let first = nearestRow(to: top, count: count),
+            let last = nearestRow(to: bottom, count: count)
+        else { return 0..<0 }
+        return first..<(last + 1)
+    }
+}
+
+struct AutoscrollRamp: Equatable {
+    var zone: CGFloat = 32
+    var edgeSpeed: CGFloat = 260
+    var gain: CGFloat = 14
+    var limit: CGFloat = 4_200
+
+    func velocity(at y: CGFloat, top: CGFloat, bottom: CGFloat) -> CGFloat {
+        let zone = min(self.zone, (bottom - top) / 3)
+        guard zone > 0, !y.isNaN else { return 0 }
+        if y < top + zone { return -speed(top + zone - y, zone: zone) }
+        if y > bottom - zone { return speed(y - (bottom - zone), zone: zone) }
+        return 0
+    }
+
+    private func speed(_ depth: CGFloat, zone: CGFloat) -> CGFloat {
+        depth <= zone ? edgeSpeed * depth / zone : min(limit, edgeSpeed + gain * (depth - zone))
+    }
+}
+
+@MainActor
+struct SearchResultsList: NSViewRepresentable {
+    @ObservedObject var marks: SearchSelectionModel
+    let query: String
+    let cursor: Int
+    let completed: SearchRequest?
+    let open: @MainActor (Int) -> Void
+    var reachedRow: @MainActor (Int) -> Void = { _ in }
+    var trailer: AnyView?
+    var trailerHeight: CGFloat = 0
+
+    func makeNSView(context: Context) -> SearchResultsScrollView {
+        SearchResultsScrollView(marks: marks)
+    }
+
+    func updateNSView(_ view: SearchResultsScrollView, context: Context) {
+        view.rows.open = open
+        view.rows.reachedRow = reachedRow
+        view.rows.update(
+            query: query,
+            cursor: cursor,
+            completed: completed,
+            trailer: trailer,
+            trailerHeight: trailer == nil ? 0 : trailerHeight
+        )
+    }
+}
+
+@MainActor
+final class SearchResultsScrollView: NSScrollView {
+    let rows: SearchRowsView
+
+    init(marks: SearchSelectionModel) {
+        rows = SearchRowsView(marks: marks)
+        super.init(frame: .zero)
+        drawsBackground = false
+        contentView.drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        documentView = rows
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(scrolled),
+            name: NSView.boundsDidChangeNotification,
+            object: contentView
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    override func tile() {
+        super.tile()
+        rows.viewportChanged()
+    }
+
+    @objc private func scrolled() {
+        rows.viewportChanged()
+    }
+}
+
+@MainActor
+final class SearchRowsView: NSView {
+    let marks: SearchSelectionModel
+    var open: @MainActor (Int) -> Void = { _ in }
+    var reachedRow: @MainActor (Int) -> Void = { _ in }
+    var ramp = AutoscrollRamp()
+    var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    private(set) var layout = SearchRowLayout()
+    private var query = ""
+    private var cursor = 0
+    private var completed: SearchRequest?
+    private var hosts: [Int: NSHostingView<SearchPanelRow>] = [:]
+    private var spare: [NSHostingView<SearchPanelRow>] = []
+    private var trailerHost: NSHostingView<AnyView>?
+    private var elements: [SearchRowElement] = []
+    private var pressPoint: NSPoint?
+    private var pointer: NSPoint?
+    private var autoscroll: Task<Void, Never>?
+    private var lastTick: TimeInterval?
+    private var lastHold: TimeInterval?
+    private var residual: CGFloat = 0
+    private var reachedVisible: Int?
+    private var reachedDrag: Int?
+    private var primed = false
+    private var restored = false
+    private var revealing = true
+    private var settling: Task<Void, Never>?
+    private var watching: AnyCancellable?
+
+    init(marks: SearchSelectionModel) {
+        self.marks = marks
+        super.init(frame: .zero)
+        watching = marks.changes.sink { [weak self] in self?.modelChanged() }
+        modelChanged()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var acceptsFirstResponder: Bool { false }
+
+    var isAutoscrolling: Bool { autoscroll != nil }
+    var isSettling: Bool { settling != nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let superview, !isHidden else { return nil }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if let trailerHost, trailerHost.frame.contains(local) { return super.hitTest(point) }
+        return self
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        center.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
+        endGesture()
+        if marks.phase != .idle {
+            Task { [marks] in marks.cancelPointer(restoring: false) }
+        }
+        guard let window else { return }
+        center.addObserver(
+            self,
+            selector: #selector(interrupt),
+            name: NSWindow.didResignKeyNotification,
+            object: window
+        )
+        center.addObserver(
+            self,
+            selector: #selector(interrupt),
+            name: NSApplication.didResignActiveNotification,
+            object: nil
+        )
+    }
+
+    func update(
+        query: String,
+        cursor: Int,
+        completed: SearchRequest?,
+        trailer: AnyView? = nil,
+        trailerHeight: CGFloat = 0
+    ) {
+        var completed = completed
+        completed?.limit = 0
+        let moved = cursor != self.cursor
+        let replaced = completed != self.completed
+        self.query = query
+        self.cursor = cursor
+        self.completed = completed
+        place(trailer, height: trailerHeight)
+        arrange()
+        if replaced, primed {
+            revealing = false
+            scroll(to: 0)
+        } else if moved || !primed {
+            revealing = true
+        }
+        primed = true
+        revealCursor()
+        settleSoon()
+    }
+
+    func viewportChanged() {
+        arrange()
+        revealCursor()
+        if !revealing, let clip = enclosingScrollView?.contentView, clip.bounds.height > 0 {
+            marks.viewport = clip.bounds.minY
+        }
+        settleSoon()
+    }
+
+    func tick() {
+        guard isAutoscrolling, marks.isDragging, let pointer,
+            let clip = enclosingScrollView?.contentView
+        else { return }
+        let now = clock()
+        let elapsed = min(0.1, max(0, now - (lastTick ?? now)))
+        lastTick = now
+        let visible = clip.bounds
+        let velocity = ramp.velocity(
+            at: clip.convert(pointer, from: nil).y,
+            top: visible.minY,
+            bottom: visible.maxY
+        )
+        if velocity == 0 {
+            residual = 0
+        } else {
+            let scale = window?.backingScaleFactor ?? 1
+            let wanted = velocity * elapsed + residual
+            let step = (wanted * scale).rounded(.towardZero) / scale
+            let limit = max(0, frame.height - visible.height)
+            let target = min(limit, max(0, visible.minY + step))
+            residual = target == visible.minY + step ? wanted - step : 0
+            scroll(to: target)
+            settle()
+        }
+        let last = marks.rows.count - 1
+        guard last >= 0, reachedDrag == last else { return }
+        if let lastHold, now - lastHold < 0.25 { return }
+        lastHold = now
+        reachedRow(last)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        var modifiers: SearchSelectionModel.Modifiers = []
+        if event.modifierFlags.contains(.command) { modifiers.insert(.command) }
+        if event.modifierFlags.contains(.shift) { modifiers.insert(.shift) }
+        marks.pointerDown(
+            row: layout.row(at: point.y, count: marks.rows.count),
+            modifiers: modifiers,
+            cursor: cursor
+        )
+        guard marks.phase != .idle else { return }
+        pressPoint = event.locationInWindow
+        pointer = event.locationInWindow
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard marks.phase != .idle else { return }
+        let location = event.locationInWindow
+        pointer = location
+        let travel = pressPoint.map { hypot($0.x - location.x, $0.y - location.y) }
+        let exceeded = travel.map { $0 > 4 } ?? true
+        dragMoved(exceeded: exceeded)
+        if marks.isDragging, exceeded { startAutoscroll() }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let row =
+            visibleRect.contains(point) ? layout.row(at: point.y, count: marks.rows.count) : nil
+        let release = marks.pointerUp(row: row)
+        endGesture()
+        if case .open(let index) = release { open(index) }
+    }
+
+    @objc private func interrupt() {
+        marks.cancelPointer(restoring: false)
+        endGesture()
+    }
+
+    private var visibleRows: Range<Int> {
+        let visible = visibleRect
+        return layout.rows(from: visible.minY, to: visible.maxY, count: marks.rows.count)
+    }
+
+    private func modelChanged() {
+        let count = marks.rows.count
+        if elements.count != count {
+            reachedVisible = nil
+            reachedDrag = nil
+            if elements.count > count { elements.removeLast(elements.count - count) }
+            while elements.count < count {
+                elements.append(SearchRowElement(index: elements.count, list: self))
+            }
+            settleSoon()
+        }
+        if marks.phase == .idle { endGesture() } else if !marks.isDragging { stopAutoscroll() }
+        arrange()
+    }
+
+    private func settle() {
+        if marks.isDragging { dragMoved(exceeded: true) }
+        guard let last = visibleRows.last, last != reachedVisible else { return }
+        reachedVisible = last
+        reachedRow(last)
+    }
+
+    private func settleSoon() {
+        guard settling == nil else { return }
+        settling = Task { [weak self] in
+            guard let self else { return }
+            self.settling = nil
+            self.settle()
+        }
+    }
+
+    private func arrange() {
+        let rows = marks.rows
+        if let clip = enclosingScrollView?.contentView {
+            let size = NSSize(
+                width: clip.bounds.width,
+                height: max(layout.height(rows.count), clip.bounds.height)
+            )
+            if frame.size != size { setFrameSize(size) }
+        }
+        trailerHost?.frame = NSRect(
+            x: 0,
+            y: layout.rowsHeight(rows.count),
+            width: bounds.width,
+            height: layout.trailer
+        )
+        let visible = visibleRect
+        let wanted = layout.rows(
+            from: visible.minY - layout.stride,
+            to: visible.maxY + layout.stride,
+            count: rows.count
+        )
+        for (index, host) in hosts where !wanted.contains(index) {
+            host.isHidden = true
+            spare.append(host)
+            hosts[index] = nil
+        }
+        for index in wanted {
+            let row = SearchPanelRow(
+                item: rows.items[index],
+                query: query,
+                selected: cursor == index,
+                marked: marks.selection.contains(rows.ids[index])
+            )
+            let host = hosts[index] ?? spare.popLast() ?? makeHost(row)
+            host.rootView = row
+            host.frame = layout.frame(index, width: bounds.width)
+            host.isHidden = false
+            hosts[index] = host
+        }
+    }
+
+    private func makeHost(_ row: SearchPanelRow) -> NSHostingView<SearchPanelRow> {
+        let host = NSHostingView(rootView: row)
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        addSubview(host)
+        return host
+    }
+
+    private func place(_ trailer: AnyView?, height: CGFloat) {
+        layout.trailer = trailer == nil ? 0 : height
+        guard let trailer else {
+            trailerHost?.removeFromSuperview()
+            trailerHost = nil
+            return
+        }
+        if let trailerHost {
+            trailerHost.rootView = trailer
+        } else {
+            let host = NSHostingView(rootView: trailer)
+            host.sizingOptions = []
+            addSubview(host)
+            trailerHost = host
+        }
+    }
+
+    private func scroll(to y: CGFloat) {
+        guard let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView
+        let target = min(max(0, frame.height - clip.bounds.height), max(0, y))
+        guard target != clip.bounds.minY else { return }
+        clip.setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: target))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func revealCursor() {
+        guard revealing, let clip = enclosingScrollView?.contentView, clip.bounds.height > 0,
+            marks.rows.ids.indices.contains(cursor)
+        else { return }
+        revealing = false
+        if !restored, let viewport = marks.viewport {
+            restored = true
+            scroll(to: viewport)
+            return
+        }
+        restored = true
+        let row = layout.frame(cursor, width: bounds.width)
+        if row.minY < clip.bounds.minY {
+            scroll(to: row.minY)
+        } else if row.maxY > clip.bounds.maxY {
+            scroll(to: row.maxY - clip.bounds.height)
+        }
+    }
+
+    private func dragMoved(exceeded: Bool) {
+        guard let pointer else { return }
+        let visible = visibleRect
+        let y = min(max(convert(pointer, from: nil).y, visible.minY), visible.maxY - 1)
+        let row = layout.nearestRow(to: y, count: marks.rows.count)
+        marks.pointerMoved(row: row, exceeded: exceeded)
+        guard marks.isDragging, let row, row != reachedDrag else { return }
+        reachedDrag = row
+        reachedRow(row)
+    }
+
+    private func startAutoscroll() {
+        guard autoscroll == nil else { return }
+        lastTick = clock()
+        lastHold = nil
+        residual = 0
+        autoscroll = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                guard let self, self.isAutoscrolling else { return }
+                self.tick()
+            }
+        }
+    }
+
+    private func stopAutoscroll() {
+        autoscroll?.cancel()
+        autoscroll = nil
+        lastTick = nil
+        lastHold = nil
+        residual = 0
+    }
+
+    private func endGesture() {
+        stopAutoscroll()
+        pressPoint = nil
+        pointer = nil
+        reachedDrag = nil
+    }
+
+    fileprivate func label(_ index: Int) -> String? {
+        let items = marks.rows.items
+        guard items.indices.contains(index) else { return nil }
+        return SearchPanelRow(item: items[index], query: "", selected: false).summary
+    }
+
+    fileprivate func isSelected(_ index: Int) -> Bool {
+        guard marks.rows.ids.indices.contains(index) else { return false }
+        return marks.selection.isEmpty ? cursor == index : marks.isMarked(index)
+    }
+
+    fileprivate func screenFrame(_ index: Int) -> NSRect {
+        guard let window, marks.rows.ids.indices.contains(index) else { return .zero }
+        let frame = convert(layout.frame(index, width: bounds.width), to: nil)
+        return window.convertToScreen(frame)
+    }
+
+    fileprivate func press(_ index: Int) -> Bool {
+        guard marks.rows.ids.indices.contains(index) else { return false }
+        open(index)
+        return true
+    }
+
+    fileprivate func extend(to index: Int) -> Bool {
+        marks.extend(from: cursor, to: index)
+        return true
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .list }
+
+    override func accessibilityLabel() -> String? { "Search results" }
+
+    override func accessibilityIdentifier() -> String { "recall.search.results" }
+
+    override func accessibilityOrientation() -> NSAccessibilityOrientation { .vertical }
+
+    override func accessibilityChildren() -> [Any]? {
+        var children: [Any] = elements
+        if let trailerHost { children.append(trailerHost) }
+        return children
+    }
+
+    override func accessibilityVisibleChildren() -> [Any]? {
+        var children: [Any] = visibleRows.compactMap {
+            elements.indices.contains($0) ? elements[$0] : nil
+        }
+        if let trailerHost, trailerHost.frame.intersects(visibleRect) {
+            children.append(trailerHost)
+        }
+        return children
+    }
+
+    override func accessibilitySelectedChildren() -> [Any]? {
+        elements.filter { isSelected($0.index) }
+    }
+
+    override func setAccessibilitySelectedChildren(_ children: [Any]?) {
+        let wanted = Set((children ?? []).compactMap { ($0 as? SearchRowElement)?.index })
+        for index in marks.rows.ids.indices { marks.setMarked(wanted.contains(index), at: index) }
+    }
+
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        if let row = MainActor.assumeIsolated({ element(atScreen: point) }) { return row }
+        if let trailer = MainActor.assumeIsolated({ trailer(atScreen: point) }) { return trailer }
+        return self
+    }
+
+    private func trailer(atScreen point: NSPoint) -> NSHostingView<AnyView>? {
+        guard let window, let trailerHost else { return nil }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        return trailerHost.frame.contains(local) ? trailerHost : nil
+    }
+
+    private func element(atScreen point: NSPoint) -> SearchRowElement? {
+        guard let window else { return nil }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        guard let index = layout.row(at: local.y, count: marks.rows.count),
+            elements.indices.contains(index)
+        else { return nil }
+        return elements[index]
+    }
+}
+
+final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
+    let index: Int
+    private weak var list: SearchRowsView?
+
+    init(index: Int, list: SearchRowsView) {
+        self.index = index
+        self.list = list
+        super.init()
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityParent() -> Any? { list }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+
+    override func accessibilityIdentifier() -> String { "recall.search.row.\(index)" }
+
+    override func accessibilityLabel() -> String? {
+        MainActor.assumeIsolated { [list, index] in list?.label(index) }
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        MainActor.assumeIsolated { [list, index] in list?.screenFrame(index) ?? .zero }
+    }
+
+    override func isAccessibilitySelected() -> Bool {
+        MainActor.assumeIsolated { [list, index] in list?.isSelected(index) ?? false }
+    }
+
+    override func setAccessibilitySelected(_ selected: Bool) {
+        MainActor.assumeIsolated { [list, index] in list?.marks.setMarked(selected, at: index) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        MainActor.assumeIsolated { [list, index] in list?.press(index) ?? false }
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let marked = MainActor.assumeIsolated { [list, index] in
+            list?.marks.isMarked(index) ?? false
+        }
+        return [
+            NSAccessibilityCustomAction(
+                name: marked ? "Remove from selection" : "Add to selection"
+            ) { [weak list, index] in
+                MainActor.assumeIsolated {
+                    guard let list else { return false }
+                    list.marks.toggle(at: index)
+                    return true
+                }
+            },
+            NSAccessibilityCustomAction(name: "Select through here") { [weak list, index] in
+                MainActor.assumeIsolated { list?.extend(to: index) ?? false }
+            },
+        ]
+    }
+}

@@ -7,6 +7,7 @@ struct SearchPanelRow: View {
     let item: SearchItem
     let query: String
     let selected: Bool
+    var marked = false
     @State private var hovered = false
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
@@ -54,6 +55,20 @@ struct SearchPanelRow: View {
         return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
+    var summary: String {
+        let snippet = item.snippet.replacingOccurrences(of: "**", with: "")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let similar = item.similar > 0 ? "\(item.similar) similar moments" : ""
+        return [title, similar, time, String(snippet.prefix(160))].filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    private var fill: Color {
+        if marked { return Color.accentColor.opacity(selected ? 0.36 : 0.27) }
+        return selected
+            ? Color.accentColor.opacity(0.16) : Color.primary.opacity(hovered ? 0.06 : 0)
+    }
+
     var body: some View {
         HStack(spacing: 13) {
             icon.frame(width: 35, height: 35).accessibilityHidden(true)
@@ -75,13 +90,11 @@ struct SearchPanelRow: View {
                 Text(highlighted).font(.system(size: 14)).lineLimit(1)
                     .foregroundStyle(.primary.opacity(0.86))
             }
+            if differentiate && marked { Image(systemName: "checkmark.circle.fill") }
             if differentiate && selected { Image(systemName: "chevron.right") }
         }
         .padding(.horizontal, 13).frame(height: 66)
-        .background(
-            selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(hovered ? 0.06 : 0),
-            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-        )
+        .background(fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
     }
