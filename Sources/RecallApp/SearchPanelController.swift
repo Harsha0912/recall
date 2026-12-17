@@ -6,8 +6,10 @@ import SwiftUI
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
     var openMenu: ((NSWindow) -> Void)?
-    var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { _ in
-        SearchSelectionActions()
+    var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { model in
+        SearchSelectionActions(viewTimeline: { [weak model] selected in
+            model?.showTimeline(selected.items, canAccess: selected.canAccess)
+        })
     }
     private var window: SearchWindow?
     private(set) var model: SearchPanelModel?
@@ -117,6 +119,11 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 
     func handle(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
         guard let model else { return false }
+        if code == 13, flags == .command {
+            dismiss(restore: true)
+            return true
+        }
+        if model.timeline != nil { return model.timelineKey(code) }
         let marks = model.marks
         guard flags.isEmpty else {
             guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
@@ -139,8 +146,6 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             } else if model.loading || !marks.escape() {
                 dismiss(restore: true)
             }
-        case 13:
-            dismiss(restore: true)
         case 125, 126:
             guard model.detail == nil else { return false }
             guard marks.phase == .idle else { return true }
@@ -161,6 +166,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     }
 
     func dismiss(restore: Bool = false) {
+        model?.closeTimeline()
         model = nil
         guard let window else { return }
         window.delegate = nil
@@ -182,7 +188,7 @@ final class SearchWindow: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
         if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
-            if key == "w" { return keys?(13, []) ?? false }
+            if key == "w" { return keys?(13, .command) ?? false }
             if let editor = firstResponder as? NSTextView {
                 switch key {
                 case "a": editor.selectAll(nil)
@@ -210,9 +216,7 @@ final class SearchWindow: NSPanel {
         {
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
             if event.isARepeat, flags.isEmpty, event.keyCode == 36 || event.keyCode == 76 { return }
-            if !flags.isEmpty || event.keyCode != 13, keys?(event.keyCode, flags) == true {
-                return
-            }
+            if keys?(event.keyCode, flags) == true { return }
         }
         super.sendEvent(event)
     }

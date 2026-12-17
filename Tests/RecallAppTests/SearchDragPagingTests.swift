@@ -9,7 +9,7 @@ import Testing
 @testable import RecallApp
 
 @MainActor
-private final class PagedStage {
+final class PagedStage {
     static let size = NSSize(width: 720, height: 490)
 
     let fixture: PanelSearchFixture
@@ -131,12 +131,16 @@ private final class PagedStage {
         NSPoint(x: 240, y: clip.convert(clip.bounds, to: nil).minY - overshoot)
     }
 
-    func send(_ type: NSEvent.EventType, at point: NSPoint) throws {
+    func send(
+        _ type: NSEvent.EventType,
+        at point: NSPoint,
+        flags: NSEvent.ModifierFlags = []
+    ) throws {
         let event = try #require(
             NSEvent.mouseEvent(
                 with: type,
                 location: point,
-                modifierFlags: [],
+                modifierFlags: flags,
                 timestamp: now,
                 windowNumber: window.windowNumber,
                 context: nil,
