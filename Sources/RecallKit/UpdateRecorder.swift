@@ -8,12 +8,15 @@ struct UpdateRecorder {
         var launch: TimeInterval = 30
         var health: TimeInterval = 120
         var poll: TimeInterval = 0.5
+
+        var grace: TimeInterval { min(10, health / 2) }
     }
 
     struct Probe {
         let firstCapture: Date?
         let searchPassed: Bool
         let mcpPassed: Bool
+        var failed = false
     }
 
     let signalStop: ((UUID) throws -> Void)?
@@ -75,9 +78,12 @@ struct UpdateRecorder {
 
     func health(_ id: UUID) throws -> UpdateTransaction.Health {
         var result = try probe(id)
+        var failing: Date?
         _ = try wait(limits.health) {
             result = try probe(id)
-            return result.firstCapture != nil
+            failing = result.failed ? failing ?? now() : nil
+            guard let since = failing else { return result.firstCapture != nil }
+            return now().timeIntervalSince(since) >= limits.grace
         }
         return .init(
             launchID: id,
