@@ -15,17 +15,21 @@ struct SearchPanelView: View {
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
-        Group {
-            if let item = model.detail, let context = model.search?.context {
-                MomentDetail(
-                    item: item,
-                    context: context,
-                    canAccess: { model.detail == item && canAccess(context) },
-                    onBack: model.back,
-                    offloaded: model.search?.offloaded
-                )
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("recall.search.detail")
+        let context = model.search?.context
+        let session = context == nil ? nil : model.timeline
+        return ZStack {
+            if let item = model.detail, let context {
+                if session == nil {
+                    MomentDetail(
+                        item: item,
+                        context: context,
+                        canAccess: { model.detail == item && canAccess(context) },
+                        onBack: model.back,
+                        offloaded: model.search?.offloaded
+                    )
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("recall.search.detail")
+                }
             } else {
                 VStack(spacing: 0) {
                     header
@@ -39,6 +43,24 @@ struct SearchPanelView: View {
                     await Task.yield()
                     focused = true
                 }
+                .opacity(session == nil ? 1 : 0)
+                .disabled(session != nil)
+                .allowsHitTesting(session == nil)
+                .accessibilityHidden(session != nil)
+            }
+            if let session, let context {
+                MomentTimeline(
+                    items: session.items,
+                    context: context,
+                    canAccess: {
+                        model.timeline === session && session.canAccess() && canAccess(context)
+                    },
+                    onBack: model.closeTimeline,
+                    offloaded: model.search?.offloaded,
+                    player: session.player
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("recall.search.timeline")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

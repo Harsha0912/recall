@@ -47,6 +47,7 @@ final class SearchPanelModel: ObservableObject {
     @Published var speakers: [String] = []
     @Published var selection = 0
     @Published var detail: SearchItem?
+    @Published var timeline: TimelineSession?
     @Published var focus = 0
     let marks = SearchSelectionModel()
     @Published private(set) var items: [SearchItem] = [] {
@@ -219,6 +220,8 @@ final class SearchPanelModel: ObservableObject {
 
     func back() {
         openWhenReady = nil
+        timeline?.player.stop()
+        timeline = nil
         detail = nil
         focus += 1
     }
