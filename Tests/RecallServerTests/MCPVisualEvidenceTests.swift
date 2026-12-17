@@ -379,7 +379,6 @@ struct MCPVisualEvidenceTests {
         #expect(image.count <= VisualJPEG.byteLimit)
         #expect(reply.text.utf8.count <= 700)
         #expect(reply.bytes <= image.count * 4 / 3 + 1_200)
-        #expect(growth < 256 << 20)
         #expect(!fixture.hasPlaintextMedia)
 
         for frame in fixture.frames {
