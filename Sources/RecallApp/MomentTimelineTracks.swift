@@ -252,7 +252,7 @@ struct MomentTimelineTracks: View {
                 let rect = CGRect(x: left, y: Self.top(track), width: lane, height: Self.lane)
                 let path = Path(roundedRect: rect, cornerRadius: 3)
                 if track == .screen, frames.isEmpty {
-                    hatch(rect, color: .primary.opacity(0.28), in: &context)
+                    hatch(rect, from: origin, color: .primary.opacity(0.28), in: &context)
                     context.stroke(
                         path,
                         with: .color(.primary.opacity(0.3)),
@@ -289,7 +289,7 @@ struct MomentTimelineTracks: View {
                 )
                 let path = Path(roundedRect: rect, cornerRadius: 3)
                 if silent.contains(period.source) {
-                    hatch(rect, color: track.color.opacity(0.6), in: &context)
+                    hatch(rect, from: lower, color: track.color.opacity(0.6), in: &context)
                     context.stroke(
                         path,
                         with: .color(track.color),
@@ -325,11 +325,17 @@ struct MomentTimelineTracks: View {
         )
     }
 
-    private func hatch(_ rect: CGRect, color: Color, in context: inout GraphicsContext) {
+    private func hatch(
+        _ rect: CGRect,
+        from anchor: CGFloat? = nil,
+        color: Color,
+        in context: inout GraphicsContext
+    ) {
         var clipped = context
         clipped.clip(to: Path(roundedRect: rect, cornerRadius: 3))
         var lines = Path()
-        var x = rect.minX - rect.height
+        let start = anchor ?? rect.minX
+        var x = start + ((rect.minX - start) / 5).rounded(.down) * 5 - rect.height
         while x < rect.maxX {
             lines.move(to: CGPoint(x: x, y: rect.maxY))
             lines.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))

@@ -116,7 +116,6 @@ struct TimelineViewport {
         let step =
             Self.tickSteps.first { CGFloat($0) * layout.scale >= Self.tickSpacing }
             ?? Self.tickSteps[Self.tickSteps.count - 1]
-        let zone = TimeInterval(TimeZone.current.secondsFromGMT())
         var ticks: [TimelineTick] = []
         for (index, stretch) in selection.stretches.enumerated() where stretch.duration > 0 {
             let origin = layout.origin(of: index) - shift
@@ -124,6 +123,7 @@ struct TimelineViewport {
             guard end >= 0, origin <= width else { continue }
             let from = max(0, TimeInterval(-origin / layout.scale))
             let to = min(stretch.duration, TimeInterval((width - origin) / layout.scale))
+            let zone = TimeInterval(TimeZone.current.secondsFromGMT(for: stretch.start))
             let local = stretch.start.timeIntervalSinceReferenceDate + zone
             var mark = ((local + from) / step).rounded(.up) * step
             while mark - local <= to, ticks.count < 400 {
