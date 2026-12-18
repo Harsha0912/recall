@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RecallKit
+import RecallServer
 import Testing
 
 @testable import RecallCLI
@@ -39,20 +40,108 @@ import Testing
     }
 }
 
-@Test func connectVisualSetsNothingUpWithoutTheRelay() throws {
+private func visualFolder() throws -> URL {
     let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        .appendingPathComponent("recall-connect-dormant-\(UUID().uuidString)")
+        .appendingPathComponent("recall-connect-visual-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    return root
+}
+
+private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall")
+
+@Test func connectVisualRelayIsNotShippedYet() {
+    #expect(!ConnectCommand.relayAvailable)
+}
+
+@Test func connectVisualSetsNothingUpWithoutTheRelay() throws {
+    let root = try visualFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let command = try ConnectCommand.parse(
         ["--client", "t3", "--visual", "--data-dir", root.path]
     )
 
-    #expect(!ConnectCommand.relayAvailable)
     #expect(throws: (any Error).self) {
-        try command.runVisual(.t3, recall: URL(fileURLWithPath: "/nonexistent/recall"))
+        try command.runVisual(.t3, recall: shippedRecall, relay: false)
     }
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
+@Test func connectVisualWithTheRelayWritesOnlyTheT3Selector() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--data-dir", root.path]
+    )
+
+    try command.runVisual(.t3, recall: shippedRecall, relay: true)
+    try command.runVisual(.t3, recall: shippedRecall, relay: true)
+
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["visual-t3.json"])
+    let store = VisualRegistrations(dataDirectory: root)
+    let registration = try #require(try store.registration(for: .t3))
+    let launch = VisualLaunch(
+        recall: shippedRecall,
+        dataDirectory: root,
+        registration: registration
+    )
+    #expect(launch.arguments.first == "mcp-visual")
+    #expect(!launch.arguments.contains("mcp"))
+    #expect(!launch.t3Entry.contains("RECALL_"))
+}
+
+@Test func aNewSetupIsUnpairedSoItsSessionsGetACodeNotPixels() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try ConnectCommand.parse(["--client", "t3", "--visual", "--data-dir", root.path])
+        .runVisual(.t3, recall: shippedRecall, relay: true)
+    let store = VisualRegistrations(dataDirectory: root)
+    let registration = try #require(try store.registration(for: .t3))
+    let host = try #require(VisualHost(team: "TEAMID1234", identifier: "com.example.host"))
+    let pairings = VisualPairings(registrations: store)
+    let session = UUID()
+
+    #expect(
+        !pairings.isPaired(
+            session: session,
+            kind: .t3,
+            registration: registration.id,
+            host: host
+        )
+    )
+    guard
+        case .pending = pairings.request(
+            session: session,
+            kind: .t3,
+            registration: registration.id,
+            host: host
+        )
+    else {
+        Issue.record("expected a pairing code")
+        return
+    }
+    #expect(
+        !pairings.isPaired(
+            session: session,
+            kind: .t3,
+            registration: registration.id,
+            host: host
+        )
+    )
+}
+
+@Test func standardMCPStillListsOnlyItsNineTextTools() async throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let server = MCPServer(nothingRecordedIn: root)
+    let reply = try #require(
+        await server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8))
+    )
+    let json = try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+    let tools = try #require((json["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+    let names = tools.compactMap { $0["name"] as? String }
+
+    #expect(names.count == 9)
+    #expect(!names.contains("get_screen_image"))
 }
 
 @Test func connectVisualNotesStayTruthful() {
