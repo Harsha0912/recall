@@ -157,28 +157,7 @@ struct SearchPanelView: View {
                         .allowsHitTesting(false)
                 }
                 .help("Drag to move")
-            Button {
-                keepOpen.on.toggle()
-            } label: {
-                Image(
-                    systemName: keepOpen.on
-                        ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle"
-                )
-                .font(.system(size: 10, weight: .semibold))
-                .frame(width: 26, height: 18)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(keepOpen.on ? Color.accentColor : .secondary)
-            .help(
-                keepOpen.on
-                    ? "Kept open. Click to close it when you click elsewhere."
-                    : "Keep open while you work in other apps. This does not save a moment."
-            )
-            .accessibilityLabel("Keep open")
-            .accessibilityValue(keepOpen.on ? "On" : "Off")
-            .accessibilityAddTraits(.isToggle)
-            .accessibilityIdentifier("recall.search.keepOpen")
+            KeepOpenToggle(keepOpen: keepOpen).frame(width: 26, height: 18)
         }
         .padding(.top, 1)
     }
@@ -513,5 +492,60 @@ struct PanelGrip: NSViewRepresentable {
 
     func updateNSView(_ view: Handle, context: Context) {
         view.moved = moved
+    }
+}
+
+struct KeepOpenToggle: NSViewRepresentable {
+    @ObservedObject var keepOpen: KeepOpen
+
+    final class Toggle: NSButton {
+        var flip: () -> Void = {}
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            NSApplication.shared.preventWindowOrdering()
+            super.mouseDown(with: event)
+        }
+
+        @objc func toggled() {
+            flip()
+        }
+    }
+
+    func makeNSView(context: Context) -> Toggle {
+        let view = Toggle()
+        view.setButtonType(.pushOnPushOff)
+        view.isBordered = false
+        view.imagePosition = .imageOnly
+        view.refusesFirstResponder = true
+        view.target = view
+        view.action = #selector(Toggle.toggled)
+        view.setAccessibilityLabel("Keep open")
+        view.setAccessibilityIdentifier("recall.search.keepOpen")
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: Toggle, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: Toggle) {
+        let on = keepOpen.on
+        view.flip = { [keepOpen] in keepOpen.on.toggle() }
+        view.state = on ? .on : .off
+        view.image = NSImage(
+            systemSymbolName: on ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle",
+            accessibilityDescription: nil
+        )?
+        .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+        view.toolTip =
+            on
+            ? "Kept open. Click to close it when you click elsewhere."
+            : "Keep open while you work in other apps. This does not save a moment."
     }
 }
