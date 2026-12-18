@@ -109,7 +109,7 @@ final class StatusMenuRenderer: NSObject {
     func populate(_ menu: NSMenu, state: MenuState) {
         menu.removeAllItems()
         menu.autoenablesItems = false
-        menu.minimumWidth = 288
+        menu.minimumWidth = 304
         for entry in MenuModel.entries(for: state) {
             let item = makeItem(entry)
             menu.addItem(item)
