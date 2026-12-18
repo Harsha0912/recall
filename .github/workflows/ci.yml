@@ -59,6 +59,13 @@ jobs:
           set -euo pipefail
           probes='updateProcessHealth'
           audio=(
+            timelineZoomKeepsTheDefaultScrubAndExactEdges
+            timelineZoomKeysAnchorThePlayheadAndRefineTheScrub
+            timelineZoomScrollPansOnlyWhenZoomedAndCommandScrollZooms
+            timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd
+            timelineZoomEdgeDragDuringPlaybackScrollsWithoutJumping
+            timelineZoomFollowsJumpsAndKeepsTheRangeAcrossResize
+            timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments
             pausingKeepsTranscribedAudioReusingADeletedDeferredID
             aMicrophoneInUseIsRetriedWithGrowingWaits
             aMissingPermissionIsReportedAndCheckedCalmly
