@@ -284,11 +284,10 @@ struct MCPVisualEvidenceTests {
         try fixture.approve(fixture.frames[1])
         let spokenWith = try await screenImage(server, ["at": fixture.at(2)])
         #expect(spokenWith.images.count == 1)
-        let speech = try #require(spokenWith.stills.first?["speech"] as? [String: String])
-        #expect(
-            speech == ["startedAt": fixture.at(1.5), "endedAt": fixture.at(2.5), "speaker": "You"]
-        )
-        #expect(!spokenWith.text.contains("move that one"))
+        #expect(spokenWith.stills.first?["speech"] == nil)
+        for unshown in ["move that one", "You", fixture.at(1.5), fixture.at(2.5), "Sketch"] {
+            #expect(!spokenWith.text.contains(unshown), "\(unshown)")
+        }
 
         let timeline = try await toolText(server, "get_timeline", span)
         let page = try #require(
@@ -314,7 +313,7 @@ struct MCPVisualEvidenceTests {
             try await screenImage(server, ["at": fixture.at(4)]),
         ]
         #expect(silentWith.allSatisfy { $0.images.count == 1 })
-        #expect(silentWith.allSatisfy { $0.stills.first?["speech"] is NSNull })
+        #expect(silentWith.allSatisfy { $0.stills.first?["speech"] == nil })
         #expect(Set(silentWith.compactMap(\.images.first)).count == 2)
 
         try SampleFolder.write(
@@ -326,7 +325,6 @@ struct MCPVisualEvidenceTests {
                     "replyBytesWithStill": spokenWith.bytes,
                     "imagesWithoutStill": spokenWithout.images.count,
                     "imagesWithStill": spokenWith.images.count,
-                    "speechReference": speech,
                 ],
                 "silent": [
                     "screenEntries": screens.count,
@@ -576,7 +574,7 @@ struct MCPVisualEvidenceTests {
         try await record("Test server: tenth tool listed", server, method: "tools/list")
         try await record("Not approved: no pixels", server, at)
         try fixture.approve(fixture.frames[1])
-        try await record("Approved moment: one still with a speech reference", server, at)
+        try await record("Approved moment: one still, no app or speech", server, at)
         try await record("Same approval again: no pixels", server, at)
         try fixture.approve(fixture.frames[1], as: .decline)
         try await record("Declined in the preview: no pixels", server, at)

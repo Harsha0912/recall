@@ -64,7 +64,6 @@ struct VisualClaim: Equatable, Sendable {
     let ticket: UUID
     let ask: VisualAsk
     let stills: [VisualApprovedStill]
-    let more: Bool
 }
 
 enum VisualDecision: Equatable, Sendable {
@@ -251,7 +250,6 @@ package final class VisualGate: Sendable {
         _ ask: VisualAsk,
         display: UInt32?,
         candidates: [Int64],
-        more: Bool,
         on connection: VisualConnection
     ) -> VisualPending? {
         let refused = locked() || !standing(connection.recipient)
@@ -272,7 +270,6 @@ package final class VisualGate: Sendable {
                 recipient: recipient,
                 ask: ask,
                 display: display,
-                more: more,
                 reviewUntil: now + limits.review
             )
             let pending = VisualPending(
@@ -336,8 +333,7 @@ package final class VisualGate: Sendable {
                 attempt: id,
                 ticket: ticket,
                 ask: attempt.ask,
-                stills: stills,
-                more: attempt.more
+                stills: stills
             )
         }
     }
@@ -470,7 +466,6 @@ package final class VisualGate: Sendable {
         let recipient: VisualRecipient
         let ask: VisualAsk
         let display: UInt32?
-        let more: Bool
         let reviewUntil: ContinuousClock.Instant
         var submission: UUID?
         var phase = Phase.awaiting

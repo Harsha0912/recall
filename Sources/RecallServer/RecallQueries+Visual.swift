@@ -47,13 +47,6 @@ package enum VisualAsk: Equatable, Sendable {
         return at
     }
 
-    var start: Date {
-        switch self {
-        case .instant(let at): at
-        case .interval(let since, _): since
-        }
-    }
-
     var end: Date {
         switch self {
         case .instant(let at): at
@@ -62,20 +55,8 @@ package enum VisualAsk: Equatable, Sendable {
     }
 }
 
-struct VisualSpeech: Equatable, Sendable {
-    let startedAt: Date
-    let endedAt: Date
-    let speaker: String?
-}
-
-struct SharedStill: Equatable, Sendable {
-    let still: VisualStill
-    let offsetMilliseconds: Int
-    let speech: VisualSpeech?
-}
-
 struct VisualShare: Equatable, Sendable {
-    let stills: [SharedStill]
+    let stills: [VisualStill]
     let hasMore: Bool
 }
 
@@ -303,29 +284,33 @@ extension RecallQueries {
         }
     }
 
-    func visualCandidates(_ ask: VisualAsk, display: UInt32?) throws -> (
-        frames: [Int64], more: Bool
-    ) {
+    func visualCandidates(_ ask: VisualAsk, display: UInt32?) throws -> [Int64] {
         let raw = database.hiding(ShareFilter())
+        let shared = try refreshingClaudeFilter().database
         switch ask {
         case .instant(let at):
-            let newest = try raw.video.frames(
+            let recent = try raw.video.frames(
                 from: at - Self.visualStaleLimit,
                 to: at + Self.visualTimeGrain
             )
-            .last { $0.capturedAt <= at && (display == nil || $0.displayID == display) }
-            return (newest?.id.map { [$0] } ?? [], false)
+            guard
+                let newest = recent.last(where: {
+                    $0.capturedAt <= at && (display == nil || $0.displayID == display)
+                }),
+                let id = newest.id, try shared.video.frame(id: id) == newest
+            else { return [] }
+            return [id]
         case .interval(let since, let until):
-            let frames = try raw.video.frames(from: since, to: until)
+            let frames = try shared.video.frames(from: since, to: until)
                 .filter { display == nil || $0.displayID == display }
-            guard let first = frames.first else { return ([], false) }
+            guard let first = frames.first else { return [] }
             let shown = frames.filter { $0.displayID == first.displayID }
             let limit = Self.visualStillLimit
             let picked =
                 shown.count <= limit
                 ? shown
                 : (0..<limit).map { shown[$0 * (shown.count - 1) / (limit - 1)] }
-            return (picked.compactMap(\.id), shown.count > picked.count)
+            return picked.compactMap(\.id)
         }
     }
 
@@ -334,7 +319,7 @@ extension RecallQueries {
         approved: [VisualApprovedStill],
         origin: any VisualOrigin,
         now: @Sendable () -> Date
-    ) async -> Result<[SharedStill], VisualWithheld> {
+    ) async -> Result<VisualShare, VisualWithheld> {
         do {
             return .success(
                 try await deliveredStills(ask, approved: approved, origin: origin, now: now)
@@ -351,7 +336,7 @@ extension RecallQueries {
         approved: [VisualApprovedStill],
         origin: any VisualOrigin,
         now: @Sendable () -> Date
-    ) async throws -> [SharedStill] {
+    ) async throws -> VisualShare {
         guard !approved.isEmpty, ask.end <= now() else { throw VisualWithheld.future }
         func through(_ approval: VisualApprovedStill) -> Date? {
             ask.instant.map { max($0, approval.capturedAt) }
@@ -383,24 +368,11 @@ extension RecallQueries {
             )
             guard current == item.source else { throw VisualWithheld.sourceAmbiguous }
         }
-        return try rendered.map { item in
-            let offset = Int((item.still.capturedAt.timeIntervalSince(ask.start) * 1000).rounded())
-            return SharedStill(
-                still: item.still,
-                offsetMilliseconds: ask.instant == nil ? offset : min(0, offset),
-                speech: try visualSpeech(at: item.still.capturedAt)
-            )
-        }
-    }
-
-    private func visualSpeech(at time: Date) throws -> VisualSpeech? {
-        try database.transcripts.segments(
-            from: time,
-            to: time.addingTimeInterval(Self.visualTimeGrain),
-            limit: 1,
-            withTextOnly: true
-        ).first.map {
-            VisualSpeech(startedAt: $0.startedAt, endedAt: $0.endedAt, speaker: $0.speaker)
-        }
+        let stills = rendered.map(\.still)
+        guard case .interval(let since, let until) = ask, let display = stills.first?.displayID
+        else { return VisualShare(stills: stills, hasMore: false) }
+        let shown = try after.shared.video.frames(from: since, to: until)
+            .filter { $0.displayID == display }
+        return VisualShare(stills: stills, hasMore: shown.count > stills.count)
     }
 }

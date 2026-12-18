@@ -125,20 +125,16 @@ struct MCPVisualTests {
         #expect(note["boundaries"] as? String == VisualTool.boundaries)
         #expect((note["requested"] as? [String: String]) == ["at": fixture.at(2)])
         let still = try #require(reply.stills.first)
-        #expect(
-            Set(still.keys) == [
-                "capturedAt", "offsetMs", "display", "app", "mimeType", "width", "height", "speech",
-            ]
-        )
+        #expect(Set(still.keys) == ["capturedAt", "display", "mimeType", "width", "height"])
         #expect(still["capturedAt"] as? String == fixture.at(2))
-        #expect(still["offsetMs"] as? Int == 0)
         #expect(still["display"] as? Int == 1)
-        #expect(still["app"] as? String == "Sketch")
-        #expect(still["speech"] is NSNull)
         #expect(await fixture.user.eventually { $0.statuses.value[pending.attempt] == .delivered })
         #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
         #expect(!fixture.hasPlaintextMedia)
-        for leak in [fixture.folder.path, "media/", ".enc", "recall-visual", preview.sha256] {
+        for leak in [
+            fixture.folder.path, "media/", ".enc", "recall-visual", preview.sha256, "Sketch",
+            "Canvas", "draw.example.com",
+        ] {
             #expect(!reply.raw.contains(leak))
         }
 
@@ -324,7 +320,6 @@ struct MCPVisualTests {
             first.stills.compactMap { $0["capturedAt"] as? String }
                 == [fixture.at(0), fixture.at(2), fixture.at(6)]
         )
-        #expect(first.stills.compactMap { $0["offsetMs"] as? Int } == [0, 2_000, 6_000])
         #expect(first.note?["hasMore"] as? Bool == true)
         #expect((first.note?["requested"] as? [String: String]) == span)
 
@@ -347,6 +342,68 @@ struct MCPVisualTests {
         #expect(reply.isUnavailable)
         let attempt = try #require(fixture.user.requests.value.first?.attempt)
         #expect(fixture.gate.status(attempt: attempt) == .failed)
+    }
+
+    @Test func hiddenFramesAreNeitherSampledNorCounted() async throws {
+        let fixture = try await VisualFixture.make(spacing: 10) { start in
+            [
+                VisualFixture.moment(
+                    at: start.addingTimeInterval(-1),
+                    until: start.addingTimeInterval(5)
+                ),
+                VisualFixture.moment(
+                    at: start.addingTimeInterval(5),
+                    until: start.addingTimeInterval(25),
+                    bundleID: "example.vault"
+                ),
+                VisualFixture.moment(
+                    at: start.addingTimeInterval(25),
+                    until: start.addingTimeInterval(41)
+                ),
+            ]
+        }
+        defer { fixture.remove() }
+        let ids = fixture.frames.compactMap(\.id)
+        try #require(ids.count == 4)
+        let queries = fixture.queries()
+        let span = VisualAsk.interval(
+            since: fixture.start,
+            until: fixture.start.addingTimeInterval(35)
+        )
+        let asked = ["since": fixture.at(0), "until": fixture.at(35)]
+        let hide = #"{"claudeHiddenBundleIDs":["example.vault"]}"#
+        func instant(_ seconds: TimeInterval) throws -> [Int64] {
+            try queries.visualCandidates(
+                .instant(fixture.start.addingTimeInterval(seconds)),
+                display: nil
+            )
+        }
+
+        #expect(try queries.visualCandidates(span, display: nil) == [ids[0], ids[1], ids[3]])
+        try fixture.approve(fixture.frames[0], fixture.frames[3])
+        let open = try await screenImage(try fixture.server(), asked)
+        #expect(open.images.count == 2)
+        #expect(open.note?["hasMore"] as? Bool == true)
+
+        let folder = fixture.folder
+        try fixture.approve(fixture.frames[0], fixture.frames[3])
+        let hiddenWhileDecoding = try await screenImage(
+            try fixture.server { _ = try? VisualFixture.configure(hide, in: folder) },
+            asked
+        )
+        #expect(hiddenWhileDecoding.images.count == 2)
+        #expect(hiddenWhileDecoding.note?["hasMore"] as? Bool == false)
+
+        try fixture.configure(hide)
+        #expect(try queries.visualCandidates(span, display: nil) == [ids[0], ids[3]])
+        #expect(try instant(20) == [])
+        #expect(try instant(12) == [])
+        #expect(try instant(30) == [ids[3]])
+        try fixture.approve(fixture.frames[0], fixture.frames[3])
+        let hidden = try await screenImage(try fixture.server(), asked)
+        #expect(hidden.images.count == 2)
+        #expect(hidden.note?["hasMore"] as? Bool == false)
+        #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[3]])
     }
 
     @Test func sharingRulesChangedBeforeThePreviewWithholdTheStill() async throws {

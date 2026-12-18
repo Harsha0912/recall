@@ -60,14 +60,13 @@ private struct GateRig {
                 .instant(asked),
                 display: nil,
                 candidates: [7],
-                more: false,
                 on: connection
             )
         )
     }
 
     func reask(on connection: VisualConnection) -> VisualPending? {
-        gate.request(.instant(asked), display: nil, candidates: [], more: false, on: connection)
+        gate.request(.instant(asked), display: nil, candidates: [], on: connection)
     }
 
     func still(_ frameID: Int64 = 7, at time: Date? = nil) -> VisualApprovedStill {
