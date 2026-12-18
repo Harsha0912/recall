@@ -48,7 +48,7 @@ actor FrameFlow {
         session += 1
         self.plan = plan
         sync.started(on: displays, plan: plan)
-        witness.streamShows(plan.includedProcessIDs, on: displays, since: nil)
+        witness.streamShows(plan, on: displays, since: nil)
         gate.filterApplied(plan, exclusions: exclusions)
     }
 
@@ -93,12 +93,16 @@ actor FrameFlow {
             stamped.filter = admitted.filter
             stamped.visibility = frame.visibility.merged(with: admitted.visibility)
                 .merged(with: frame.fillTicket?.visibility ?? .eligible)
-            stamped.apps = witness.apps(
+            let exact = witness.apps(
                 for: admitted,
                 displayID: frame.displayID,
                 from: frame.earliestCapture,
                 listedAt: frame.heldAt
             )
+            stamped.apps = exact
+            stamped.shareApps = exact.flatMap {
+                witness.streamable(displayID: frame.displayID, at: frame.earliestCapture, exact: $0)
+            }
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.front = front.map {
                 FrameFront(
@@ -134,8 +138,8 @@ actor FrameFlow {
         ledger.surveyTook(now() - startedAt)
         var state = sync
         let witness = witness
+        witness.learn(target)
         let clock = now
-        let streamed = target.includedProcessIDs
         let outcome = await state.sync(
             to: target,
             displays: displays,
@@ -143,9 +147,9 @@ actor FrameFlow {
             gate: gate,
             exclusions: exclusions
         ) { display in
-            witness.streamMayShow(streamed, on: display)
+            witness.streamMayShow(target, on: display)
             let applied = await apply(display)
-            if applied { witness.streamShows(streamed, on: [display], since: clock()) }
+            if applied { witness.streamShows(target, on: [display], since: clock()) }
             return applied
         }
         guard current == session else { return Surveyed() }

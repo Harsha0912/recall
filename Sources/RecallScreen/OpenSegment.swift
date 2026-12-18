@@ -70,7 +70,7 @@ final class OpenSegment: @unchecked Sendable {
                 Mark(
                     windows: Self.affectedWindows(frame.visibility),
                     source: frame.origin == .snapshot ? .snapshot : .stream,
-                    apps: frame.apps
+                    apps: localOnly ? frame.apps : frame.shareApps
                 )
             )
             if !pendingReleased, let session {

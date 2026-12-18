@@ -78,6 +78,7 @@ public struct ScreenFrame: @unchecked Sendable {
     public var origin: FrameOrigin
     public var visibility: CaptureVisibility = .eligible
     public var apps: VisibleApps?
+    public var shareApps: VisibleApps?
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
     public var fillTicket: FillTicket?
