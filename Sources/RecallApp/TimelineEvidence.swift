@@ -20,6 +20,7 @@ enum TimelineMissing: Equatable, Sendable {
 struct TimelineFrame: Equatable, Sendable {
     let record: FrameRecord
     let momentID: UUID
+    let momentStart: Date
     var until: Date?
 }
 
@@ -437,11 +438,15 @@ struct TimelineEvidence: Sendable {
         }
         let linked = unique.compactMap { frame in
             frame.momentRowID.flatMap { moments[$0] }.map {
-                TimelineFrame(record: frame, momentID: $0.id, until: ends[frame.videoSegmentID])
+                TimelineFrame(
+                    record: frame,
+                    momentID: $0.id,
+                    momentStart: $0.timestamp,
+                    until: ends[frame.videoSegmentID]
+                )
             }
         }
-        let groups =
-            start == nil ? [linked] : Array(Dictionary(grouping: linked, by: \.momentID).values)
+        let groups = Dictionary(grouping: linked, by: \.momentID).values
         return groups.flatMap { Self.onBusiestDisplay($0, from: start) }.sorted {
             $0.record.capturedAt != $1.record.capturedAt
                 ? $0.record.capturedAt < $1.record.capturedAt
@@ -502,11 +507,14 @@ struct TimelineEvidence: Sendable {
         if stretch.bounded {
             return Self.frame(candidates, at: place.time, in: stretch, holdingText: true)
         }
-        let latest = candidates.last { $0.record.capturedAt <= place.time } ?? candidates.first
-        let newest = selection.stretches[place.stretch].periods
+        let latest = candidates.last {
+            $0.record.capturedAt <= place.time && $0.momentStart <= place.time
+        }
+        let newest = stretch.periods
             .filter { period in
                 let here =
                     period.contains(place.time)
+                    || (place.time == stretch.end && period.end == stretch.end)
                     || (period.isInstant && abs(place.time.timeIntervalSince(period.start)) < 0.001)
                 guard here, case .screen = period.source else { return false }
                 return true
