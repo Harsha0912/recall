@@ -168,14 +168,14 @@ struct MomentTimeline: View {
                     ContentUnavailableView {
                         Label(
                             player.recent == nil
-                                ? "Looking for saved frames" : "Still saving the screen",
+                                ? "Looking for saved frames" : "Waiting for a saved screen",
                             systemImage: "hourglass"
                         )
                     } description: {
                         Text(
                             player.recent == nil
                                 ? "Recall is checking whether frames for this part have been saved."
-                                : "New frames appear a few seconds after capture. Excluded apps and private windows are never saved."
+                                : "Recording is on. A new frame usually appears a few seconds after capture, unless the screen is still or shows something Recall leaves out."
                         )
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.saving")
@@ -226,7 +226,7 @@ struct MomentTimeline: View {
                             systemImage: "display.trianglebadge.exclamationmark"
                         )
                     } description: {
-                        Text("Recall is not saving the screen now. Speech can still be saved.")
+                        Text("Recall is not saving the screen now.")
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.off")
                 }
@@ -548,7 +548,7 @@ struct MomentTimeline: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("recall.search.timeline.live")
-                switch player.capture?() {
+                switch player.captureState {
                 case .paused:
                     Text("recording paused").font(.caption).foregroundStyle(.orange)
                 case .screenOff:

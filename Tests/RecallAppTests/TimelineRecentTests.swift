@@ -28,6 +28,17 @@ private func recentPlayer(
     return model
 }
 
+@MainActor
+private final class ReplayProbe {
+    weak var player: TimelinePlayerModel?
+    var count = 0
+    var heard: Bool?
+    var clips = 0
+    var capture: RecentCapture? = .recording
+    var asked: [ClosedRange<Date>] = []
+    var allowed = true
+}
+
 private func second(_ marker: Int16) -> [Int16] {
     [Int16](repeating: marker, count: TimelineFixture.rate)
 }
@@ -268,22 +279,22 @@ func recentReplayAsksToSaveTheWindowOnceThenOnlyWhatIsNew() async throws {
     let clock = WallClock(fixture.start.addingTimeInterval(30))
     let model = recentPlayer(SilentSounds(), TickScript(), clock)
     defer { model.stop() }
-    var asked: [ClosedRange<Date>] = []
-    model.requestSave = { asked.append($0) }
+    let probe = ReplayProbe()
+    model.requestSave = { probe.asked.append($0) }
 
     await model.load(items: [], context: fixture.context)
-    #expect(asked == [fixture.start...fixture.start.addingTimeInterval(30)])
+    #expect(probe.asked == [fixture.start...fixture.start.addingTimeInterval(30)])
 
     clock.date = fixture.start.addingTimeInterval(32)
     await model.refreshRecent()
-    #expect(asked.last == fixture.start.addingTimeInterval(30)...clock.date)
+    #expect(probe.asked.last == fixture.start.addingTimeInterval(30)...clock.date)
 
     model.chooseSpan(300)
     await model.finished()
     #expect(model.recent?.seconds == 300)
     #expect(model.evidence?.selection.length == 300)
-    #expect(asked.last == clock.date.addingTimeInterval(-300)...fixture.start)
-    #expect(asked.count == 3)
+    #expect(probe.asked.last == clock.date.addingTimeInterval(-300)...fixture.start)
+    #expect(probe.asked.count == 3)
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
@@ -292,25 +303,24 @@ func recentReplayPausesWhenARefreshEmptiesTheWindowDuringPlayback() async throws
     defer { fixture.clean() }
     _ = try fixture.moment(5, updated: 9, app: "Notes")
     let clock = WallClock(fixture.start.addingTimeInterval(30))
-    weak var player: TimelinePlayerModel?
-    var count = 0
+    let probe = ReplayProbe()
     let model = TimelinePlayerModel(
         makeSound: SilentSounds().make,
         tick: {
             await Task.yield()
-            count += 1
-            if count == 2 {
+            probe.count += 1
+            if probe.count == 2 {
                 _ = try fixture.context.database.moments.delete(
                     from: fixture.start,
                     to: fixture.start.addingTimeInterval(30)
                 )
-                await player?.refreshRecent()
+                await probe.player?.refreshRecent()
             }
             return 0.25
         },
         now: { clock.date }
     )
-    player = model
+    probe.player = model
     model.configureRecent(seconds: 30)
     defer { model.stop() }
 
@@ -319,7 +329,7 @@ func recentReplayPausesWhenARefreshEmptiesTheWindowDuringPlayback() async throws
     #expect(model.playing)
     await model.finished()
 
-    #expect(count == 2)
+    #expect(probe.count == 2)
     #expect(!model.playing)
     #expect(!model.hasRecentContent)
 }
@@ -337,13 +347,15 @@ func recentReplayWithNothingSavedStaysLiveAndUsable() async throws {
     #expect(!model.hasRecentContent)
     #expect(model.notice == nil)
     #expect(model.frameStage == .checking)
-    var state = RecentCapture.recording
-    model.capture = { state }
+    let probe = ReplayProbe()
+    model.capture = { probe.capture }
     #expect(model.frameStage == .saving)
-    state = .paused
+    probe.capture = .paused
     #expect(model.frameStage == .paused)
-    state = .screenOff
+    probe.capture = .screenOff
     #expect(model.frameStage == .screenOff)
+    probe.capture = nil
+    #expect(model.frameStage == .checking)
     model.togglePlayback()
     model.step(by: -1)
     #expect(!model.playing)
@@ -359,11 +371,11 @@ func recentReplayStopsWhenAccessIsLost() async throws {
     _ = try fixture.moment(5, updated: 9, app: "Notes")
     let clock = WallClock(fixture.start.addingTimeInterval(30))
     let model = recentPlayer(SilentSounds(), TickScript(), clock)
-    var allowed = true
-    await model.load(items: [], context: fixture.context, canAccess: { allowed })
+    let probe = ReplayProbe()
+    await model.load(items: [], context: fixture.context, canAccess: { probe.allowed })
     #expect(model.canShow)
 
-    allowed = false
+    probe.allowed = false
     await model.refreshRecent()
     #expect(model.evidence == nil)
     #expect(model.window == nil)
@@ -397,30 +409,28 @@ func recentReplayDropsDecodedSoundForARowDeletedWhilePlaying() async throws {
     _ = try fixture.moment(0, updated: 29, app: "Notes")
     let clock = WallClock(fixture.start.addingTimeInterval(30))
     let sounds = SilentSounds()
-    weak var player: TimelinePlayerModel?
-    var count = 0
-    var silentAfterDelete: Bool?
+    let probe = ReplayProbe()
     let model = TimelinePlayerModel(
         makeSound: sounds.make,
         tick: {
             await Task.yield()
-            count += 1
-            if count == 2 {
+            probe.count += 1
+            if probe.count == 2 {
                 _ = try fixture.context.database.transcripts.delete(
                     from: fixture.start,
                     to: fixture.start.addingTimeInterval(30)
                 )
-                await player?.refreshRecent()
+                await probe.player?.refreshRecent()
             }
-            if count == 3 {
-                silentAfterDelete = sounds.sounding.isEmpty
-                player?.pause()
+            if probe.count == 3 {
+                probe.heard = !sounds.sounding.isEmpty
+                probe.player?.pause()
             }
             return 0.25
         },
         now: { clock.date }
     )
-    player = model
+    probe.player = model
     model.configureRecent(seconds: 30)
     defer { model.stop() }
 
@@ -430,7 +440,7 @@ func recentReplayDropsDecodedSoundForARowDeletedWhilePlaying() async throws {
     await model.finished()
 
     #expect(sounds.events.first == .play(0, 0))
-    #expect(silentAfterDelete == true)
+    #expect(probe.heard == false)
     #expect(model.evidence?.lines.count == 1)
     #expect(model.staleSince == nil)
     #expect(!model.hasSpeech)
@@ -488,24 +498,22 @@ func recentReplayPlaysTheCurrentVersionOfSpeechRelabelledBeforePlay() async thro
     _ = try fixture.moment(0, updated: 29, app: "Notes")
     let clock = WallClock(fixture.start.addingTimeInterval(30))
     let sounds = SilentSounds()
-    weak var player: TimelinePlayerModel?
-    var count = 0
-    var refreshed = 0
+    let probe = ReplayProbe()
     let model = TimelinePlayerModel(
         makeSound: sounds.make,
         tick: {
             await Task.yield()
-            count += 1
-            if count == 1 {
-                await player?.refreshRecent()
-                refreshed = sounds.clips.count
+            probe.count += 1
+            if probe.count == 1 {
+                await probe.player?.refreshRecent()
+                probe.clips = sounds.clips.count
             }
-            if count == 3 { player?.pause() }
+            if probe.count == 3 { probe.player?.pause() }
             return 0.25
         },
         now: { clock.date }
     )
-    player = model
+    probe.player = model
     model.configureRecent(seconds: 30)
     defer { model.stop() }
 
@@ -521,7 +529,7 @@ func recentReplayPlaysTheCurrentVersionOfSpeechRelabelledBeforePlay() async thro
     model.consentToSound()
     await model.finished()
 
-    #expect(refreshed == 0)
+    #expect(probe.clips == 0)
     #expect(sounds.clips.count == 1)
     #expect(sounds.events.first == .play(0, 0.25))
     #expect(model.evidence?.lines.contains { $0.title.hasPrefix("Speaker 2") } == true)

@@ -42,7 +42,7 @@ final class TimelinePlayerModel {
     private(set) var window: RecentReplayWindow?
     var expanded = false
     var requestSave: (@MainActor (ClosedRange<Date>) -> Void)?
-    var capture: (@MainActor () -> RecentCapture)?
+    var capture: (@MainActor () -> RecentCapture?)?
     private(set) var staleSince: Date?
 
     private let makeSound: MakeSound
@@ -629,6 +629,11 @@ extension TimelinePlayerModel {
 
     var hasRecentContent: Bool { evidence?.selection.periods.isEmpty == false }
 
+    var captureState: RecentCapture? {
+        guard let capture else { return nil }
+        return capture()
+    }
+
     var lastFrameAt: Date? { evidence?.frames.last?.last?.record.capturedAt }
 
     func frameAge(at now: Date) -> TimeInterval? {
@@ -813,7 +818,7 @@ extension TimelinePlayerModel {
     private var recentStage: Stage {
         guard let evidence, let clock else { return .loading }
         if isLive || now().timeIntervalSince(clock) < RecentReplay.savingLag {
-            switch capture?() {
+            switch captureState {
             case .paused: return .paused
             case .screenOff: return .screenOff
             case .recording: return isLive && lastFrameAt != nil ? .missing : .saving
