@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 public struct SegmentSaver: Sendable {
@@ -51,6 +52,84 @@ public struct SegmentSaver: Sendable {
             }
             throw error
         }
+    }
+}
+
+package enum SavedSegment: Equatable, Sendable {
+    case shareable(VideoSegment, attested: Bool)
+    case localOnly(LocalOnlyMovie)
+}
+
+extension SegmentSaver {
+    @discardableResult
+    package func save(_ segment: ClosedSegment, evidence: SegmentEvidence) throws -> SavedSegment {
+        let writer = CoverageWriter(database: database, files: mediaFiles, busyRetry: busyRetry)
+        let frames = segment.frames.map {
+            PendingFrame(capturedAt: $0.capturedAt, offsetMilliseconds: $0.offsetMilliseconds)
+        }
+        guard try CoverageWriter.isLocalOnly(evidence, frames: frames) else {
+            let saved = try save(segment)
+            let attested = (try? writer.attest(saved, evidence: evidence)) != nil
+            return .shareable(saved, attested: attested)
+        }
+        return .localOnly(
+            try writer.saveLocalOnly(
+                movie: segment.movie,
+                displayID: segment.displayID,
+                startedAt: segment.startedAt,
+                endedAt: segment.endedAt,
+                width: segment.width,
+                height: segment.height,
+                evidence: evidence
+            )
+        )
+    }
+}
+
+extension SegmentEvidence {
+    package struct Kept: Sendable {
+        package var frame: KeptFrame
+        package var source: SampleSource
+        package var restriction: FrameRestriction
+        package var affectedWindows: [UInt32]
+        package var apps: VisibleApps?
+
+        package init(
+            frame: KeptFrame,
+            source: SampleSource = .stream,
+            restriction: FrameRestriction = .shareable,
+            affectedWindows: [UInt32] = [],
+            apps: VisibleApps? = nil
+        ) {
+            self.frame = frame
+            self.source = source
+            self.restriction = restriction
+            self.affectedWindows = affectedWindows
+            self.apps = apps
+        }
+    }
+
+    package static func kept(session: CaptureSessionID, frames: [Kept]) -> SegmentEvidence {
+        var slots: [CoverageSlot] = []
+        for (index, kept) in frames.enumerated() {
+            let start = kept.frame.capturedAt
+            var end = start.addingTimeInterval(0.001)
+            if index + 1 < frames.count { end = min(end, frames[index + 1].frame.capturedAt) }
+            slots.append(
+                CoverageSlot(
+                    start: start,
+                    end: end,
+                    state: .fresh(
+                        offsetMilliseconds: kept.frame.offsetMilliseconds,
+                        source: kept.source
+                    ),
+                    restriction: kept.restriction,
+                    affectedWindows: kept.affectedWindows.sorted(),
+                    apps: kept.apps
+                )
+            )
+        }
+        return SegmentEvidence(session: session, slots: slots)
     }
 }
 
