@@ -103,7 +103,7 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
     #expect(steadyButton(controller.state)?.isChecked == false)
 }
 
-@Test func theSteadyToggleWaitsOutsideTheRecordingSection() {
+@Test func theSteadyToggleSitsInTheRecordingSectionUnderVideo() {
     var state = MenuState()
     state.control = RecordingState(callMode: true, visualRecordEnabled: true)
     state.recordsPrivateWindows = true
@@ -125,6 +125,14 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
                 )
             ),
             .info("Turning off video still allows screen text capture."),
+            .button(
+                MenuButton(
+                    title: "Steady Video Sampling",
+                    action: .control(.toggleSteadySampling),
+                    isChecked: false
+                )
+            ),
+            .info(steadyLine),
             .info("Private windows included"),
             .button(
                 MenuButton(
@@ -157,7 +165,6 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
             + controlActions(section.entries(for: shown))
     }
     let actions = sections + controlActions(SettingsSection.steadyTrialEntries(for: shown))
-    #expect(!sections.contains(.toggleSteadySampling))
     #expect(actions.contains(.toggleSteadySampling))
 
     for keep in [false, true] {
