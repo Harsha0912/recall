@@ -15,6 +15,14 @@ struct OnboardingRecord: Codable, Equatable {
         return report.missing.contains { permissions.contains($0) && !record.skipped.contains($0) }
     }
 
+    static func checkCaptureStart(in dataDirectory: URL) throws {
+        guard load(from: dataDirectory) == nil else { return }
+        let control = RecordingControl(dataDirectory: dataDirectory)
+        guard let state = try? control.read(), state.paused, state.pausedUntil == nil else {
+            throw InitialCaptureError.pauseNotConfirmed
+        }
+    }
+
     static func url(in dataDirectory: URL) -> URL {
         dataDirectory.appendingPathComponent(fileName)
     }
@@ -33,5 +41,13 @@ struct OnboardingRecord: Codable, Equatable {
         let file = Self.url(in: dataDirectory)
         try JSONEncoder().encode(self).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+}
+
+enum InitialCaptureError: Error, CustomStringConvertible {
+    case pauseNotConfirmed
+
+    var description: String {
+        "Recall could not confirm the initial pause. Recording has not started. Check that the data folder is writable and reopen Recall."
     }
 }

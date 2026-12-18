@@ -138,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 var context = try await openContext(config: config)
                 context.config.server.enabled = controller.state.isServerEnabled
+                try OnboardingRecord.checkCaptureStart(in: directory)
                 let live = try makeSources(context: context)
                 self.context = context
                 todayReadAt = nil
