@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 struct MCPTools: Sendable {
     let queries: RecallQueries?
@@ -164,7 +165,13 @@ struct MCPTools: Sendable {
 
     static func outgoing(_ text: String, isURL: Bool = false) -> String {
         let shown = visible(text)
-        return isURL ? redactor.redactURL(shown) : redactor.redact(shown)
+        if isURL { return redactor.redactURL(shown) }
+        let masked = redactor.redact(shown)
+        let markers = [MomentStore.highlightStart, MomentStore.highlightEnd]
+        guard markers.contains(where: { shown.contains($0) }) else { return masked }
+        let plain = markers.reduce(shown) { $0.replacingOccurrences(of: $1, with: "") }
+        let unmarked = redactor.redact(plain)
+        return unmarked == plain ? masked : unmarked
     }
 
     static func masked(_ value: JSONValue, key: String? = nil) -> JSONValue {

@@ -1,0 +1,140 @@
+import Foundation
+import RecallCore
+import RecallKit
+import RecallStorage
+import RecallTestSupport
+import Testing
+
+@testable import RecallServer
+
+private let placeholder = "plc8kx3mq7"
+private let githubPlaceholder = "ghp_" + String(repeating: "Pl4cEh0ld", count: 4)
+private let bearerPlaceholder = "PlaceholderToken0123456789"
+
+@Test func outgoingMasksSecretsThatSearchHighlightsSplit() {
+    let cases: [(plain: String, highlighted: [String], secret: String)] = [
+        (
+            "password: \(placeholder)",
+            ["**password**: \(placeholder)", "password: **\(placeholder)**"], placeholder
+        ),
+        (
+            "PASSWORD=\(placeholder)",
+            ["**PASSWORD**=\(placeholder)", "PASSWORD=**\(placeholder)**"], placeholder
+        ),
+        (
+            "Authorization: Bearer \(bearerPlaceholder)",
+            ["Authorization: **Bearer** \(bearerPlaceholder)"], bearerPlaceholder
+        ),
+        (
+            "token \(githubPlaceholder)",
+            ["token **ghp**_" + githubPlaceholder.dropFirst(4)], githubPlaceholder
+        ),
+    ]
+    for (plain, highlighted, secret) in cases {
+        #expect(!MCPTools.outgoing(plain).contains(secret))
+        for text in highlighted {
+            let shown = MCPTools.outgoing(text)
+            #expect(!shown.contains(secret), "\(text)")
+            #expect(shown == MCPTools.outgoing(plain), "\(text)")
+        }
+    }
+}
+
+@Test func outgoingKeepsHighlightsWhereNothingIsSecret() {
+    let texts = [
+        "**deploy** notes ready", "雪が**降る**日 ✅ café", "**a**·**b** 2+2=4", "**",
+        "Review the **Atlas** board at 10:12", "**password** reset page opened",
+    ]
+    for text in texts {
+        #expect(MCPTools.outgoing(text) == text)
+    }
+}
+
+private func highlightTools(_ folder: URL) throws -> MCPTools {
+    let db = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let start = Date(timeIntervalSince1970: 1_741_078_800)
+    try db.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start,
+            endedAt: start.addingTimeInterval(6),
+            speaker: "Me",
+            text: "staging password: \(placeholder) for the demo"
+        )
+    )
+    try db.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start.addingTimeInterval(60),
+            endedAt: start.addingTimeInterval(66),
+            speaker: "Me",
+            text: "deploy finished on staging"
+        )
+    )
+    let filler = String(repeating: "release checklist item ", count: 12)
+    try db.moments.insert(
+        Moment(
+            timestamp: start.addingTimeInterval(120),
+            appName: "Terminal",
+            bundleID: "example.terminal",
+            windowTitle: "notes",
+            text: filler + "password: \(placeholder) " + filler,
+            source: .accessibility
+        )
+    )
+    let queries = RecallQueries(
+        database: db,
+        searcher: ServiceSearch(database: db, engine: nil),
+        control: RecordingControl(dataDirectory: folder),
+        dataDirectory: folder
+    )
+    return MCPTools(queries: queries, dataFolder: folder.path)
+}
+
+private func searchText(_ tools: MCPTools, _ arguments: [String: JSONValue]) async throws
+    -> String
+{
+    let result = await tools.call("search", arguments: arguments)
+    try #require(result.objectValue?["isError"] != .bool(true))
+    guard case .array(let blocks) = result.objectValue?["content"] else {
+        throw APIError.badRequest("Missing content")
+    }
+    return try #require(blocks.first?.objectValue?["text"]?.stringValue)
+}
+
+@Test func searchFormatsMaskSecretsBesideHighlights() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try highlightTools(folder)
+    let formats: [(arguments: [String: JSONValue], full: Bool)] = [
+        ([:], false), (["format": "json"], false),
+        (["format": "json", "limit": .integer(20)], true),
+        (["format": "lines"], true), (["format": "lines", "limit": .integer(20)], true),
+        (["format": "compact", "limit": .integer(20)], true), (["group": "day"], true),
+    ]
+    for query: JSONValue in ["password", .string(placeholder), "staging password"] {
+        for (format, full) in formats {
+            var arguments = format
+            arguments["q"] = query
+            arguments["mode"] = "keyword"
+            let text = try await searchText(tools, arguments)
+            #expect(!text.contains(placeholder), "\(arguments)")
+            #expect(!full || text.contains("REDACTED"), "\(arguments)")
+        }
+    }
+}
+
+@Test func searchFormatsKeepHighlightsOnOrdinaryHits() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try highlightTools(folder)
+    for format: [String: JSONValue] in [
+        ["format": "json", "limit": .integer(20)], ["format": "lines"],
+    ] {
+        var arguments = format
+        arguments["q"] = "deploy"
+        arguments["mode"] = "keyword"
+        let text = try await searchText(tools, arguments)
+        #expect(text.contains("**deploy** finished on staging"), "\(arguments)")
+    }
+}
