@@ -187,13 +187,15 @@ private final class DisplayJoin {
 @MainActor
 private func secondDisplayDuringLookup(
     _ model: TimelinePlayerModel,
-    _ fixture: TimelineFixture
+    _ fixture: TimelineFixture,
+    asked: TimeInterval
 ) {
     let join = DisplayJoin()
     let context = fixture.context
     let at = fixture.start.addingTimeInterval(10)
+    let when = fixture.start.addingTimeInterval(asked)
     model.beforeLocalLookup = { [weak model] in
-        guard join.armed, let model else { return }
+        guard join.armed, let model, model.place?.time == when else { return }
         join.armed = false
         _ = try? await LocalPlayRig.save(into: context, at: at, display: 2)
         await model.refreshRecent()
@@ -212,7 +214,7 @@ func aLookupDelayedPastADisplayChangeDuringPlaybackIsNeverShown() async throws {
     model.seek(to: 9.5)
     await model.settled()
     #expect(model.localDisplays == [1])
-    secondDisplayDuringLookup(model, fixture)
+    secondDisplayDuringLookup(model, fixture, asked: 10)
     clock.stopAfter = 3
 
     model.play()
@@ -239,7 +241,7 @@ func aLookupDelayedPastADisplayChangeWhilePausedIsNeverShown() async throws {
     await model.load(items: [], context: fixture.context)
     model.seek(to: 9.5)
     await model.settled()
-    secondDisplayDuringLookup(model, fixture)
+    secondDisplayDuringLookup(model, fixture, asked: 10.2)
 
     model.seek(to: 10.2)
     await model.settled()

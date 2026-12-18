@@ -438,11 +438,11 @@ final class TimelinePlayerModel {
         if found.isEmpty {
             guard local != localDisplays || !local.isEmpty else { return false }
             let grew = local != localDisplays
-            localDisplays = local
+            useLocal(local)
             showFrame(recheck: true)
             return grew
         }
-        localDisplays = local
+        useLocal(local)
         guard !found.isEmpty, !Task.isCancelled, token == loadID, allowed(),
             var shown = evidence, shown.selection == current.selection
         else { return false }
@@ -743,6 +743,13 @@ final class TimelinePlayerModel {
                     return
                 }
                 self.localPending = nil
+                guard displays == self.localDisplays,
+                    preferred == TimelineLocalScreen.preferred(in: self.evidence, at: self.place)
+                else {
+                    self.frameLoading = false
+                    self.showFrame(recheck: true)
+                    return
+                }
                 self.localAsked = time
                 self.frameLoading = false
                 self.localPicture = nil
@@ -751,6 +758,14 @@ final class TimelinePlayerModel {
                 self.frameMessage = "This frame is no longer available."
             }
         }
+    }
+
+    private func useLocal(_ displays: Set<UInt32>) {
+        guard displays != localDisplays else { return }
+        localDisplays = displays
+        guard frame == nil, localPicture != nil else { return }
+        localPicture = nil
+        image = nil
     }
 
     private func shown(_ found: LocalPlayShown?, asked time: Date) {
@@ -1104,7 +1119,7 @@ extension TimelinePlayerModel {
                 loaded.selection = silent
                 loaded.frames = [[]]
             }
-            localDisplays = local
+            useLocal(local)
             localInWindow = inWindow
             applied = mine
             staleSince = nil
