@@ -1,0 +1,69 @@
+# First run
+
+Record a harmless moment and find it again. [Features](FEATURES.md) explains each part.
+
+## 1. Install
+
+Building from source requires an Apple Silicon Mac running macOS 15.6 or later with a compatible Xcode 26 or later. The compiled app targets macOS 14 and later.
+
+```sh
+git clone https://github.com/Harsha0912/recall.git
+cd recall
+scripts/install.sh
+open ~/Applications/Recall.app
+```
+
+If Terminal cannot find `recall`, use `~/.local/bin/recall` or follow the PATH instructions printed by the installer.
+
+Look for a ring icon in the menu bar and a welcome window. If the installer warns about an ad hoc signature, read "Why the signing step matters" in the [README](../README.md) before you continue.
+
+## 2. Grant permissions
+
+In the welcome window, use the button on each row: Accessibility, Screen & System Audio Recording, Microphone. A row turns green once its switch is on. Screen Recording takes effect after macOS quits and reopens Recall.
+
+You can skip any of them. A skipped permission turns off only its part of Recall.
+
+## 3. Start recording
+
+Recall stays paused until you click **Start recording**. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
+
+The window should say Recall is recording and names the last app and window it saw. The menu bar icon shows a dot.
+
+## 4. Make a harmless moment
+
+Use made-up words so nothing private is involved.
+
+1. Open TextEdit and type: `purple harbor lantern 4417`.
+2. Leave it on screen for 10 seconds.
+3. Optional, with the Microphone permission: say "purple harbor lantern" out loud.
+
+## 5. Find it
+
+Press Control-Option-Command-F, type `purple harbor`, and press Return on the TextEdit result.
+
+The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match shows as audio with the speaker "Me" after it is transcribed. The first transcription can take longer while the speech model downloads.
+
+The same search from Terminal:
+
+```sh
+recall search "purple harbor" --since 30m
+```
+
+Press Control-Option-Command-T to replay the last 30 seconds. Sound starts muted and plays only after you choose **Play Sound**.
+
+## 6. Check the deletion scope
+
+Close the TextEdit window first. Open **Delete Recent** in the menu and review the choices. Skip this test if there is anything you want to keep in that period. It removes all activity in the selected range and can remove an entire overlapping recording.
+
+Only on a disposable history, choose **Last 15 minutes…** if it includes your sample and confirm. Run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
+
+## 7. Pause and quit
+
+- **Pause Recording** stops all capture. **Resume Recording** starts it again.
+- **Quit Recall** saves what is in progress and exits. `recall quit` does the same from Terminal.
+
+## Next
+
+- Connect an AI app: "AI apps and MCP" in [Features](FEATURES.md).
+- Start at login: `recall login-item enable`.
+- Remove Recall: `scripts/uninstall.sh --dry-run`, to preview its effects first.
