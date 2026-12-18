@@ -517,6 +517,37 @@ struct PeerTransportTests {
         #expect(app.waitForEnd(admission) == 1)
     }
 
+    @Test func aReleaseThatMissesItsDeadlineStopsThereWithAPartialCount() {
+        var pair: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        defer { pair.forEach { Darwin.close($0) } }
+        let reply = Data(repeating: 0x78, count: 4 << 20)
+        let started = ContinuousClock.now
+        let written = PeerSocket.release(pair[0], reply, within: .milliseconds(200))
+        let elapsed = ContinuousClock.now - started
+        #expect(written > 0)
+        #expect(written < reply.count)
+        #expect(elapsed >= .milliseconds(200))
+        #expect(elapsed < .seconds(2))
+    }
+
+    @Test func revokingAStalledWriteReportsPartialOnce() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let fd = try helloSocket(app.data, hello: #"{"recall-relay":1,"registration":""}"#)
+        defer { Darwin.close(fd) }
+        let lines = PeerLines(fd: fd)
+        #expect(lines.next().map { PeerSocket.isWelcome($0) } == true)
+        let admission = try #require(app.admissions.withLock { $0.first })
+        _ = PeerSocket.send(fd, Data(#"{"id":4,"method":"big"}"#.utf8 + [0x0A]))
+        var watched = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        #expect(poll(&watched, 1, 10_000) == 1)
+        usleep(50_000)
+        app.listener.close(session: admission.session)
+        #expect(app.waitForRelease(admission, id: 4) == [.partial])
+        #expect(app.session(admission)?.endCount == 1)
+    }
+
     @Test func tooManyRequestsInFlightCloseTheConnection() throws {
         let app = try App(data: try folder(), policy: try own())
         defer { app.listener.stop() }
