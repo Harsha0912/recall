@@ -137,6 +137,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         deliver = nil
     }
 
+    func coalesceRefreshes(_ work: @escaping @Sendable () async -> Void) {
+        refresher = CoalescingRefresh(work)
+    }
+
     func refresh() async {
         await refresher?.request()
     }
@@ -243,17 +247,31 @@ public actor ScreenCaptureFrameSource: FrameSource {
         if result.filterChanged {
             Self.log(plan)
         }
+        updateRetry(after: result)
+        for frame in result.released {
+            deliver?(frame)
+        }
+    }
+
+    @discardableResult
+    func updateRetry(after result: FrameFlow.Surveyed) -> Task<Void, Never>? {
         if let delay = result.retryIn {
             retryTask?.cancel()
             retryTask = Task { [weak self] in
                 try? await Task.sleep(for: delay)
-                guard !Task.isCancelled else { return }
-                await self?.refresh()
+                await self?.retryIfNeeded()
             }
+        } else if result.filterChanged {
+            retryTask?.cancel()
+            retryTask = nil
         }
-        for frame in result.released {
-            deliver?(frame)
-        }
+        return retryTask
+    }
+
+    private func retryIfNeeded() async {
+        guard !Task.isCancelled else { return }
+        retryTask = nil
+        await refresh()
     }
 
     static func updateFilters(
@@ -288,7 +306,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
-        refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
+        coalesceRefreshes { [weak self] in await self?.refreshOnce() }
         let host = LiveBrowserWatchHost(detection: detection, exclusions: exclusions)
         let events = BrowserWindowEvents(host: host)
         windowEvents = events

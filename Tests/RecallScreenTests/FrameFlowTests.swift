@@ -264,6 +264,77 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
     #expect(await flow.maySurvey)
 }
 
+@Test(arguments: [false, true])
+func recoveringBeforeTheFilterRetryCancelsIt(reverted: Bool) async throws {
+    let lines = Lines()
+    let flow = makeFlow(lines: lines)
+    let original = plan(apps: [10])
+    let tighter = plan(apps: [10], leavingOut: [7, 8])
+    await flow.started(plan: original, displays: [1])
+    let source = ScreenCaptureFrameSource()
+
+    func survey(_ target: CaptureFilterPlan, succeeds: Bool) async -> Task<Void, Never>? {
+        var result = await flow.surveyed(startedAt: lines.now, plan: target, displays: [1]) { _ in
+            succeeds
+        }
+        if result.retryIn != nil { result.retryIn = .seconds(3_600) }
+        return await source.updateRetry(after: result)
+    }
+
+    let retry = try #require(await survey(tighter, succeeds: false))
+    lines.set(at(0.4))
+    let waiting = await survey(tighter, succeeds: false)
+    #expect(waiting == retry)
+    #expect(!retry.isCancelled)
+    lines.set(at(0.6))
+    let pending = await survey(reverted ? original : tighter, succeeds: true)
+    #expect(retry.isCancelled)
+    #expect(pending == nil)
+    await source.stop()
+}
+
+@Test(arguments: [false, true])
+func aFiredRetryKeepsTheNextSurveyWarning(failedAgain: Bool) async throws {
+    let source = ScreenCaptureFrameSource()
+    let flow = makeFlow()
+    await source.beginFlow(flow, plan: plan(apps: [10]), displays: [1])
+    let runs = Counter()
+    await source.coalesceRefreshes {
+        runs.add()
+        if runs.value == 1 {
+            await source.refresh()
+            let result = FrameFlow.Surveyed(
+                retryIn: failedAgain ? .seconds(3_600) : nil,
+                filterChanged: !failedAgain
+            )
+            await source.updateRetry(after: result)
+        } else {
+            let _: CaptureFilterPlan? = await source.repeatSurvey(for: flow) { _ in
+                throw SurveyError.privateDetail
+            }
+        }
+    }
+    let retry = try #require(await source.updateRetry(after: .init(retryIn: .zero)))
+    await retry.value
+    #expect(runs.value == 2)
+    #expect(await source.leftOutNote() == "window survey failed, exclusions may be out of date")
+    await source.stop()
+}
+
+@Test func aCancelledTimerCannotClearItsReplacement() async throws {
+    func replace(on source: isolated ScreenCaptureFrameSource) async throws {
+        source.coalesceRefreshes { Issue.record("Stale retry") }
+        let old = source.updateRetry(after: .init(retryIn: .zero))
+        let next = source.updateRetry(after: .init(retryIn: .seconds(3_600)))
+        await old?.value
+        let replacement = try #require(next)
+        #expect(!replacement.isCancelled)
+        await source.stop()
+        #expect(replacement.isCancelled)
+    }
+    try await replace(on: ScreenCaptureFrameSource())
+}
+
 @Test func aStopAndStartDuringASurveyKeepTheNewSessionsPlan() async {
     let flow = makeFlow()
     await flow.started(plan: plan(apps: [10]), displays: [1])
