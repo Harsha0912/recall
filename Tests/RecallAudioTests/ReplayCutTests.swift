@@ -742,7 +742,8 @@ private let spoken =
     let handler = rig.handler
     defer { try? FileManager.default.removeItem(at: rig.context.dataDirectory) }
     try await rig.recorder.start()
-    let heard = Heard(by: [rig.mic], from: Date())
+    let began = Date()
+    let heard = Heard(by: [rig.mic], from: began)
 
     heard.push(spoken)
     let cut = await eventually(within: 5) {
@@ -756,6 +757,9 @@ private let spoken =
 
     let head = try #require(handler.chunks.first)
     let judged = try #require(check.judged.first)
+    let ended = head.endedAt.timeIntervalSince(began)
+    #expect(ended > 5.1 && ended < 5.4)
+    #expect(!head.skipsSpeechCheck)
     #expect(judged > 0)
     #expect(judged % 4_096 == 0)
     #expect(head.samples.count >= judged)
