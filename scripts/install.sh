@@ -9,6 +9,7 @@ app=""
 prefix="$HOME/Applications"
 bin_dir="$HOME/.local/bin"
 force=false
+update=false
 attended=false
 recovery=false
 allow_signature_downgrade=false
@@ -17,8 +18,13 @@ usage() {
     cat <<'USAGE'
 Installs Recall.app and puts the `recall` command on your PATH. No sudo.
 
-Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
+Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--update | --force]
                           [--allow-signature-downgrade] [--attended-upgrade | --attended-recovery CURRENT STANDBY]
+
+  --update       Update an existing install after git pull. Builds and checks
+                 the new app first, then asks the running Recall to quit, waits
+                 for it and its commands to close, replaces it and opens it
+                 again only if it was running. Never force-quits anything.
 
   --attended-upgrade
                  Replace a stopped signed install with a higher schema.
@@ -31,9 +37,10 @@ Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--force]
   --prefix DIR   Folder to copy Recall.app into. Default: ~/Applications.
                  /Applications works too if you can write to it.
   --bin-dir DIR  Folder for the `recall` link. Default: ~/.local/bin.
-  --force        If the installed copy is running, quit it, replace it and
-                 open it again. Also replaces a `recall` file that is not
-                 our link.
+  --force        If the installed copy is running, ask it to quit, replace it
+                 and open it again. Also replaces a `recall` file that is not
+                 our link. Never force-quits: if Recall does not quit, nothing
+                 is replaced.
   --allow-signature-downgrade
                  Replace a certificate-signed app with an ad hoc or unsigned
                  build. macOS may ask for permissions and Keychain access again.
@@ -60,6 +67,7 @@ while [[ $# -gt 0 ]]; do
             fi
             shift ;;
         --force) force=true; shift ;;
+        --update) update=true; shift ;;
         --allow-signature-downgrade) allow_signature_downgrade=true; shift ;;
         -h | --help) usage; exit 0 ;;
         *) echo "error: unknown option $1" >&2; usage >&2; exit 2 ;;
@@ -73,6 +81,40 @@ if [[ "$attended" == true && ( -z "$app" || "$force" == true || "$allow_signatur
     echo "error: attended replacement requires --app and forbids force or signature downgrade" >&2
     exit 1
 fi
+if [[ "$update" == true && ( "$attended" == true || "$force" == true ) ]]; then
+    echo "error: --update cannot be combined with --force or an attended mode" >&2
+    exit 2
+fi
+
+dest="$prefix/Recall.app"
+link="$bin_dir/recall"
+
+physical_folder() {
+    (cd "$1" 2>/dev/null && pwd -P)
+}
+
+is_our_link() {
+    local target here there
+    [[ -L "$link" ]] || return 1
+    target="$(readlink "$link")" || return 1
+    [[ "$target" == /* ]] || target="$(dirname "$link")/$target"
+    [[ "$(basename "$target")" == recall ]] || return 1
+    here="$(physical_folder "$(dirname "$target")")" || return 1
+    there="$(physical_folder "$dest/Contents/MacOS")" || return 1
+    [[ -n "$here" && "$here" == "$there" ]]
+}
+
+if [[ "$update" == true ]]; then
+    if [[ ! -x "$dest/Contents/MacOS/RecallApp" || ! -x "$dest/Contents/MacOS/recall" ]]; then
+        echo "error: there is no Recall.app to update at $dest. For a first install, run scripts/install.sh. If Recall is installed in another folder, pass that folder with --prefix." >&2
+        exit 1
+    fi
+    if [[ ( -e "$link" || -L "$link" ) ]] && ! is_our_link; then
+        echo "error: $link is not the command link for $dest. Pass the --prefix and --bin-dir you installed with, or move $link away and run again." >&2
+        exit 1
+    fi
+fi
+
 if [[ -z "$app" ]]; then
     echo "==> Building Recall.app"
     "$REPO/scripts/build-app.sh"
@@ -83,9 +125,6 @@ if [[ ! -x "$app/Contents/MacOS/RecallApp" || ! -x "$app/Contents/MacOS/recall" 
     echo "error: $app is not a Recall.app build (Contents/MacOS/RecallApp and recall are missing)" >&2
     exit 1
 fi
-
-dest="$prefix/Recall.app"
-link="$bin_dir/recall"
 
 mkdir -p "$prefix" "$bin_dir"
 if [[ ! -w "$prefix" ]]; then
@@ -139,6 +178,7 @@ rollback_install() {
     fi
     remove_stage "$stage"
     if [[ "$was_running" == true ]]; then
+        echo "==> Opening the Recall that was running again" >&2
         open_app "$dest"
     fi
 }
@@ -291,14 +331,67 @@ SWAP
     fi
 fi
 
-link_stage="$(mktemp -d "$bin_dir/.recall-link.XXXXXXXX")"
-if [[ -n "$(app_pids "$dest")" ]]; then
-    if [[ "$force" != true ]]; then
-        echo "error: Recall is running from $dest. Quit it from its menu, or pass --force." >&2
-        exit 1
+binaries=("$dest/Contents/MacOS/RecallApp" "$dest/Contents/MacOS/recall")
+
+copy_in_use() {
+    ! require_absent lsof -nP -a -u "$UID" -Fp -- "${binaries[@]}"
+}
+
+ask_to_quit() {
+    local running="$1" waited=0
+    echo "==> Asking Recall to quit"
+    "$dest/Contents/MacOS/recall" quit --wait 30 || true
+    while [[ -n "$(app_pids "$dest")" && $waited -lt 10 ]]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if [[ -n "$(app_pids "$dest")" ]]; then
+        cat >&2 <<STILL
+error: Recall is still running from $dest, so nothing was changed.
+Quit Recall from its menu bar icon and wait for it to close, then run the same command again.
+If Recall is still saving, wait for it to finish. If it uses another data folder, run this
+command with the same RECALL_DATA_DIR.
+STILL
+        return 1
     fi
-    was_running=true
-    quit_app "$dest"
+    if [[ -n "$running" ]]; then
+        was_running=true
+    fi
+}
+
+wait_until_unused() {
+    local waited=0 pids
+    while copy_in_use; do
+        if [[ $waited -ge 15 ]]; then
+            pids="$(lsof -nP -a -u "$UID" -Fp -- "${binaries[@]}" 2>/dev/null | sed -n 's/^p//p' | tr '\n' ' ')" || true
+            if [[ -n "${pids// /}" ]]; then
+                echo "error: a program from $dest is still running (pid ${pids% }), so nothing was replaced." >&2
+            else
+                echo "error: could not confirm that nothing from $dest is still running, so nothing was replaced." >&2
+                echo "Check with: lsof -- ${binaries[*]}" >&2
+            fi
+            cat >&2 <<BUSY
+This is usually an assistant app's Recall connection. The installer never stops it for you.
+Quit that assistant app, or turn off its Recall connection, then run the same command again.
+BUSY
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+link_stage="$(mktemp -d "$bin_dir/.recall-link.XXXXXXXX")"
+running="$(app_pids "$dest")"
+if [[ -n "$running" && "$force" != true && "$update" != true ]]; then
+    echo "error: Recall is running from $dest. Quit it from its menu, or run again with --update." >&2
+    exit 1
+fi
+if [[ -n "$running" ]] || { [[ "$update" == true ]] && copy_in_use; }; then
+    ask_to_quit "$running" || exit 1
+fi
+if [[ "$update" == true ]]; then
+    wait_until_unused || exit 1
 fi
 
 echo "==> Installing Recall.app at $dest"
@@ -332,6 +425,7 @@ esac
 echo ""
 echo "Start Recall:     open \"$dest\""
 echo "Start at login:   the welcome window, or: recall login-item enable"
-echo "Upgrade later:    use the same signing identity. macOS may ask for permissions again."
+echo "Update later:     git pull, then scripts/install.sh --update with the same --prefix and --bin-dir."
+echo "                  Use the same signing identity. macOS may ask for permissions again."
 echo ""
 "$dest/Contents/MacOS/recall" permissions

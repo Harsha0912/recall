@@ -312,7 +312,7 @@ func installChecksTheStagedSignatureBeforeQuitting(change: String) async throws 
         atPath: sandbox.installedApp.path,
         withDestinationPath: target
     )
-    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho 999999901\n")
+    try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
     try sandbox.addFakeTool("ln", "#!/bin/sh\nexit 1\n")
     try sandbox.addFakeTool(
         "open",
@@ -327,7 +327,7 @@ func installChecksTheStagedSignatureBeforeQuitting(change: String) async throws 
         try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.installedApp.path)
             == target
     )
-    #expect(sandbox.calls() == ["osascript", "restored"])
+    #expect(sandbox.calls() == [askedToQuit, "restored"])
 }
 
 @Test(arguments: ["install", "link"], [true, false])
@@ -337,7 +337,7 @@ func installReopensDespiteCleanupFailure(stage: String, failLink: Bool) async th
     try #require(try await sandbox.install().status == 0)
     let original = sandbox.installedApp.appendingPathComponent("original")
     try Data().write(to: original)
-    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho 999999901\n")
+    try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
     try sandbox.addFakeTool(
         "open",
         """
@@ -369,7 +369,155 @@ func installReopensDespiteCleanupFailure(stage: String, failLink: Bool) async th
     #expect(result.output.contains(".recall-\(stage)."))
     #expect(sandbox.exists(original) == failLink)
     let expected = failLink ? ["original"] : ["replacement", "recall permissions"]
-    #expect(sandbox.calls() == ["recall permissions", "osascript"] + expected)
+    #expect(sandbox.calls() == ["recall permissions", askedToQuit] + expected)
+}
+
+private let askedToQuit = "recall quit --wait 30"
+private let quitWasAsked = "grep -q 'recall quit' \"$FAKE_CALL_LOG\""
+private let appRunsUntilAskedToQuit = "#!/bin/sh\n\(quitWasAsked) && exit 1\necho 999999901\n"
+private let appKeepsRunning = """
+    #!/bin/sh
+    case "$*" in *MacOS/RecallApp*) echo 999999901 ;; *) exit 1 ;; esac
+    """
+
+private func installedRecall(says line: String, status: Int) -> String {
+    """
+    #!/bin/sh
+    echo "recall $*" >> "$FAKE_CALL_LOG"
+    echo "\(line)"
+    exit \(status)
+    """
+}
+
+@Test(arguments: [
+    "running", "stopped", "refused", "oldClient", "wrongFolder", "busyHelper", "helperCloses",
+    "helperStuck", "uncertain", "unrelated", "missing", "foreignLink", "fileLink", "downgrade",
+    "invalid", "force", "attended", "forceRefused",
+])
+func updateAsksRecallToQuitAndReopensOnlyTheCopyItReplaced(scenario: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let signature = sandbox.fakeApp.appendingPathComponent("signature")
+    if scenario == "downgrade" || scenario == "invalid" {
+        try "Authority=Apple Development: Test".write(
+            to: signature,
+            atomically: true,
+            encoding: .utf8
+        )
+    }
+    let marker = sandbox.installedApp.appendingPathComponent("original")
+    if scenario != "missing" {
+        try #require(try await sandbox.install().status == 0)
+        try Data().write(to: marker)
+    }
+    let first = scenario == "missing" ? [] : ["recall permissions"]
+    try sandbox.addFakeTool("bash-env", "kill() { echo \"kill $*\" >> \"$FAKE_CALL_LOG\"; }\n")
+    try sandbox.addFakeTool("sleep", "#!/bin/sh\nexit 0\n")
+    try sandbox.addFakeTool(
+        "open",
+        """
+        #!/bin/sh
+        copy=replacement
+        [ -f "$2/original" ] && copy=original
+        echo "open $copy $2" >> "$FAKE_CALL_LOG"
+        """
+    )
+    let recall = sandbox.installedApp.appendingPathComponent("Contents/MacOS/recall")
+    let busy = "#!/bin/sh\necho p999999902\n"
+    switch scenario {
+    case "running": try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
+    case "refused", "forceRefused":
+        try sandbox.addFakeTool("pgrep", appKeepsRunning)
+        try installedRecall(says: "Asked Recall.app to quit, but it is still running.", status: 1)
+            .write(to: recall, atomically: true, encoding: .utf8)
+    case "oldClient":
+        try sandbox.addFakeTool("pgrep", appKeepsRunning)
+        try installedRecall(says: "Error: Unexpected argument 'quit'", status: 64)
+            .write(to: recall, atomically: true, encoding: .utf8)
+    case "wrongFolder":
+        try sandbox.addFakeTool("pgrep", appKeepsRunning)
+        try installedRecall(says: "Recall.app is not running with this data folder.", status: 0)
+            .write(to: recall, atomically: true, encoding: .utf8)
+    case "busyHelper":
+        try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
+        try sandbox.addFakeTool("lsof", busy)
+    case "helperCloses":
+        try sandbox.addFakeTool("lsof", "#!/bin/sh\n\(quitWasAsked) && exit 1\necho p999999902\n")
+    case "helperStuck": try sandbox.addFakeTool("lsof", busy)
+    case "uncertain":
+        try sandbox.addFakeTool("lsof", "#!/bin/sh\necho 'lsof: WARNING' >&2\nexit 1\n")
+    case "unrelated":
+        try sandbox.addFakeTool(
+            "pgrep",
+            "#!/bin/sh\ncase \"$*\" in *MacOS/*) exit 1 ;; *) echo 999999909 ;; esac\n"
+        )
+    case "foreignLink":
+        try FileManager.default.removeItem(at: sandbox.link)
+        try FileManager.default.createSymbolicLink(
+            atPath: sandbox.link.path,
+            withDestinationPath: "/usr/bin/true"
+        )
+    case "fileLink":
+        try FileManager.default.removeItem(at: sandbox.link)
+        try "someone else's recall".write(to: sandbox.link, atomically: true, encoding: .utf8)
+    case "downgrade":
+        try sandbox.addFakeTool("pgrep", appKeepsRunning)
+        try FileManager.default.removeItem(at: signature)
+    case "invalid":
+        try sandbox.addFakeTool("pgrep", appKeepsRunning)
+        try Data().write(to: sandbox.fakeApp.appendingPathComponent("invalid"))
+    default: break
+    }
+    var options = ["--update"]
+    switch scenario {
+    case "force": options.append("--force")
+    case "attended": options.append("--attended-upgrade")
+    case "forceRefused": options = ["--force"]
+    default: break
+    }
+    let result = try await sandbox.install(options)
+    let calls = Array(sandbox.calls().dropFirst(first.count))
+    #expect(!calls.contains { $0.hasPrefix("kill") || $0 == "osascript" })
+    let opened = "open replacement \(sandbox.installedApp.path)"
+    let reopened = "open original \(sandbox.installedApp.path)"
+    let succeeds: [String: [String]] = [
+        "running": [askedToQuit, opened, "recall permissions"],
+        "stopped": ["recall permissions"],
+        "helperCloses": [askedToQuit, "recall permissions"],
+        "unrelated": ["recall permissions"],
+    ]
+    if let expected = succeeds[scenario] {
+        #expect(result.status == 0, "\(result.output)")
+        #expect(calls == expected)
+        #expect(!sandbox.exists(marker))
+        #expect(sandbox.exists(sandbox.link))
+        return
+    }
+    #expect(result.status != 0)
+    #expect(sandbox.exists(marker) == (scenario != "missing"))
+    let refusals: [String: ([String], String)] = [
+        "refused": ([askedToQuit], "still running from"),
+        "forceRefused": ([askedToQuit], "nothing was changed"),
+        "oldClient": ([askedToQuit], "menu bar icon"),
+        "wrongFolder": ([askedToQuit], "RECALL_DATA_DIR"),
+        "busyHelper": ([askedToQuit, reopened], "pid 999999902"),
+        "helperStuck": ([askedToQuit], "assistant app"),
+        "uncertain": ([askedToQuit], "could not confirm"),
+        "missing": ([], "first install"),
+        "foreignLink": ([], "not the command link"),
+        "fileLink": ([], "not the command link"),
+        "downgrade": ([], "keeping the certificate-signed app"),
+        "invalid": ([], "signature verification failed"),
+        "force": ([], "cannot be combined"),
+        "attended": ([], "cannot be combined"),
+    ]
+    let refusal = try #require(refusals[scenario])
+    #expect(calls == refusal.0)
+    #expect(result.output.contains(refusal.1), "\(result.output)")
+    if scenario == "foreignLink" {
+        let target = try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.link.path)
+        #expect(target == "/usr/bin/true")
+    }
 }
 
 @Test func installWillNotReplaceACommandThatIsNotItsLink() async throws {
