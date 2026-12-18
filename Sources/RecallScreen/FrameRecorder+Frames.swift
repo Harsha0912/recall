@@ -5,7 +5,10 @@ import RecallStorage
 extension FrameRecorder {
     func handle(_ checked: CheckedFrame) async {
         var frame = checked.frame
-        if session == nil { frame.apps = nil }
+        if session == nil {
+            frame.apps = nil
+            frame.shareApps = nil
+        }
         counts.seen += 1
         if let discardedUntil, frame.earliestCapture <= discardedUntil { return }
         if checked.capturedWhileAway || isAway() {

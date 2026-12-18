@@ -23,6 +23,8 @@ final class AppWitness: @unchecked Sendable {
     private let lock = NSLock()
     private var last: [UInt32: Listing] = [:]
     private var streamed: [UInt32: Streamed] = [:]
+    private var names: [Int32: Set<String>] = [:]
+    private var browsers: Set<Int32> = []
 
     func apps(
         for admitted: CaptureGate.Admitted,
@@ -41,16 +43,37 @@ final class AppWitness: @unchecked Sendable {
         return Self.apps(in: [before.admitted, admitted], streamShows: shown)
     }
 
-    func streamMayShow(_ processIDs: Set<Int32>, on displayID: UInt32) {
-        lock.withLock { _ = streamed[displayID]?.shows.formUnion(processIDs) }
+    func streamable(
+        displayID: UInt32,
+        at start: ContinuousClock.Instant,
+        exact: VisibleApps
+    ) -> VisibleApps? {
+        let (shown, names, browsers) = lock.withLock {
+            (streamed[displayID]?.processIDs(at: start), self.names, self.browsers)
+        }
+        guard let shown else { return nil }
+        return Self.streamable(shown, names: names, browsers: browsers, exact: exact)
+    }
+
+    func learn(_ plan: CaptureFilterPlan) {
+        lock.withLock { remember(plan) }
+    }
+
+    func streamMayShow(_ plan: CaptureFilterPlan, on displayID: UInt32) {
+        lock.withLock {
+            remember(plan)
+            _ = streamed[displayID]?.shows.formUnion(plan.includedProcessIDs)
+        }
     }
 
     func streamShows(
-        _ processIDs: Set<Int32>,
+        _ plan: CaptureFilterPlan,
         on displayIDs: [UInt32],
         since time: ContinuousClock.Instant?
     ) {
+        let processIDs = plan.includedProcessIDs
         lock.withLock {
+            remember(plan)
             for displayID in displayIDs {
                 guard let time, let before = streamed[displayID] else {
                     streamed[displayID] = Streamed(shows: processIDs)
@@ -73,7 +96,39 @@ final class AppWitness: @unchecked Sendable {
         lock.withLock {
             last = [:]
             streamed = [:]
+            names = [:]
+            browsers = []
         }
+    }
+
+    private func remember(_ plan: CaptureFilterPlan) {
+        for (processID, bundleID) in plan.bundleIDs {
+            names[processID, default: []].insert(bundleID)
+        }
+        browsers.formUnion(plan.browserProcessIDs)
+    }
+
+    static func streamable(
+        _ shown: Set<Int32>,
+        names: [Int32: Set<String>],
+        browsers: Set<Int32>,
+        exact: VisibleApps
+    ) -> VisibleApps? {
+        var bundleIDs = Set(exact.bundleIDs)
+        for processID in shown {
+            guard let named = names[processID], !named.isEmpty, !named.contains("") else {
+                return nil
+            }
+            bundleIDs.formUnion(named)
+        }
+        guard !bundleIDs.isEmpty, bundleIDs.count <= CoverageLimits.maxVisibleApps else {
+            return nil
+        }
+        let anyBrowser = !shown.isDisjoint(with: browsers)
+        return VisibleApps(
+            bundleIDs: bundleIDs.sorted(),
+            browserWindows: max(exact.browserWindows, anyBrowser ? 1 : 0)
+        )
     }
 
     static func apps(in listings: [CaptureGate.Admitted], streamShows: Set<Int32>)
