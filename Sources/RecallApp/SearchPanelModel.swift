@@ -64,12 +64,18 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var shown = 0
     @Published private(set) var arrivals = LatestArrivals()
     @Published private(set) var latestDemand: Int?
+    @Published private(set) var latestLoaded = 0
+    @Published private(set) var latestFailed = false
     private var cursor: PanelCursor?
     private var session = 0
     private var demands = 0
     private var furthest = 0
     private var latestMark: LatestMark?
     private var counted: LatestMark?
+    private var catchUp: CatchUp?
+    private var lastRead: ContinuousClock.Instant?
+    var screenPause: Duration = .seconds(3)
+    private var version = 0
     private var deferred: Deferred?
     private var extended = false
     private static let lookahead = 15
@@ -81,6 +87,14 @@ final class SearchPanelModel: ObservableObject {
         let height: CGFloat?
     }
 
+    private struct CatchUp {
+        let request: SearchRequest
+        let mark: LatestMark?
+        let first: PanelPage
+        var rows: [SearchItem]
+        var next: PanelCursor?
+    }
+
     struct LatestWatch: Equatable {
         let request: SearchRequest
         let shown: Int
@@ -89,6 +103,8 @@ final class SearchPanelModel: ObservableObject {
     enum LatestOffer: Equatable {
         case arrivals(LatestArrivals)
         case top
+        case loading(Int)
+        case failed
     }
 
     var loading: Bool { completed != request }
@@ -120,6 +136,8 @@ final class SearchPanelModel: ObservableObject {
 
     var latestOffer: LatestOffer? {
         guard watched != nil, !items.isEmpty else { return nil }
+        if latestDemand != nil, latestLoaded > 0 { return .loading(latestLoaded) }
+        if latestFailed { return .failed }
         if arrivals.count > 0 { return .arrivals(arrivals) }
         return marks.away ? .top : nil
     }
@@ -253,12 +271,7 @@ final class SearchPanelModel: ObservableObject {
         }
         guard let page, allowed() else { return }
         var rows = items
-        for (key, added) in page.similar {
-            if let index = rows.firstIndex(where: { $0.rowKey == key }) {
-                rows[index].similar += added
-            }
-        }
-        rows += page.items
+        page.extend(&rows)
         extended = true
         items = rows
         self.cursor = page.next
@@ -295,8 +308,17 @@ final class SearchPanelModel: ObservableObject {
         let mark: LatestMark
         let fresh: LatestPage
         do {
-            mark = try await search.latestMark(input, after: seen)
+            mark = try await search.latestMark(input)
             guard watched == input, self.session == session else { return }
+            if mark != seen, mark.speech == seen?.speech {
+                if mark.screen == nil, arrivals.count == 0 {
+                    if counted == nil { latestMark = mark } else { counted = mark }
+                    return
+                }
+                if mark.screen != nil, let lastRead, ContinuousClock.now - lastRead < screenPause {
+                    return
+                }
+            }
             if mark == seen {
                 let waiting = Deferred(
                     mark: mark,
@@ -305,6 +327,7 @@ final class SearchPanelModel: ObservableObject {
                 )
                 guard counted != nil, renewable == input, deferred != waiting else { return }
             }
+            lastRead = .now
             fresh = try await search.latest(input, over: items)
         } catch {
             return
@@ -347,8 +370,13 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func requestLatest() {
-        guard latestOffer != nil, latestDemand == nil else { return }
+        guard let offer = latestOffer else { return }
+        if latestDemand != nil {
+            if case .loading = offer { latestDemand = nil }
+            return
+        }
         demands += 1
+        if latestLoaded != 0 { latestLoaded = 0 }
         latestDemand = demands
     }
 
@@ -356,54 +384,89 @@ final class SearchPanelModel: ObservableObject {
         using search: PanelSearch,
         allowed: @MainActor () -> Bool = { true }
     ) async {
-        guard latestDemand != nil else { return }
-        guard let input = watched, allowed() else {
-            latestDemand = nil
-            return
+        guard let demand = latestDemand else { return }
+        defer {
+            if latestDemand == demand { latestDemand = nil }
         }
+        guard let input = watched, allowed() else { return }
         let session = self.session
-        let keeping = !marks.selection.isEmpty
-        let count = items.count
-        var mark: LatestMark?
-        var page: PanelPage?
-        var joined: [SearchItem]?
+        let version = self.version
+        if latestFailed { latestFailed = false }
+        var state = catchUp.flatMap { $0.request == input && !marks.selection.isEmpty ? $0 : nil }
+        let resumed = state?.rows.count ?? 0
+        if latestLoaded != resumed { latestLoaded = resumed }
         do {
-            mark = try await search.latestMark(input, after: counted ?? latestMark)
-            if keeping {
-                joined = try await search.join(input, onto: items)
-            } else {
-                page = try await search.page(input)
+            while true {
+                if let ready = state {
+                    if marks.selection.isEmpty {
+                        accept(
+                            SearchResponse(
+                                items: ready.first.items,
+                                mode: ready.first.mode,
+                                note: ready.first.note
+                            ),
+                            for: input,
+                            next: ready.first.next,
+                            mark: ready.mark
+                        )
+                        marks.scrollToTop()
+                        return
+                    }
+                    if caughtUp(ready) {
+                        let joined = PanelSearch.merge(ready.rows, into: items)
+                        furthest = 0
+                        current(ready.mark)
+                        items = joined
+                        selection = 0
+                        marks.scrollToTop()
+                        return
+                    }
+                }
+                if var known = state, let next = known.next {
+                    let page = try await search.page(after: next)
+                    guard self.session == session, self.version == version else { return }
+                    page.extend(&known.rows)
+                    known.next = page.next
+                    state = known
+                } else {
+                    let mark = try await search.latestMark(input)
+                    let page = try await search.page(input)
+                    guard self.session == session, self.version == version else { return }
+                    state = CatchUp(
+                        request: input,
+                        mark: mark,
+                        first: page,
+                        rows: page.items,
+                        next: page.next
+                    )
+                }
+                catchUp = state
+                guard allowed(), latestDemand == demand, !Task.isCancelled, watched == input
+                else { return }
+                let loaded = state?.rows.count ?? 0
+                if latestLoaded != loaded { latestLoaded = loaded }
             }
+        } catch is CancellationError {
         } catch {
+            guard self.session == session, self.version == version, latestDemand == demand
+            else { return }
+            latestFailed = true
         }
-        guard self.session == session else { return }
-        latestDemand = nil
-        guard !Task.isCancelled, watched == input, keeping != marks.selection.isEmpty,
-            !keeping || items.count == count, allowed()
-        else { return }
-        if let page {
-            accept(
-                SearchResponse(items: page.items, mode: page.mode, note: page.note),
-                for: input,
-                next: page.next,
-                mark: mark
-            )
-        } else if let joined {
-            stopPage()
-            furthest = 0
-            current(mark)
-            items = joined
-            selection = 0
-        } else {
-            return
-        }
-        marks.scrollToTop()
+    }
+
+    private func caughtUp(_ state: CatchUp) -> Bool {
+        guard state.next != nil, let last = state.rows.last, let newest = items.first
+        else { return true }
+        return last.time <= newest.time
     }
 
     private func current(_ mark: LatestMark?) {
+        version += 1
         latestMark = mark
         counted = nil
         deferred = nil
+        catchUp = nil
+        if latestFailed { latestFailed = false }
         if arrivals != LatestArrivals() { arrivals = LatestArrivals() }
     }
 

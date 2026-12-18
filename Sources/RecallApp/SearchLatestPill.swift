@@ -10,19 +10,39 @@ struct SearchLatestPill: View {
         switch offer {
         case .top: "Latest"
         case .arrivals(let arrivals): "\(arrivals.count)\(arrivals.more ? "+" : "") new"
+        case .loading(let loaded): "Loading \(loaded)…"
+        case .failed: "Try again"
         }
     }
 
     static func detail(_ offer: SearchPanelModel.LatestOffer) -> String {
-        guard case .arrivals(let arrivals) = offer else { return "Jump to the latest moments" }
-        if arrivals.more { return "Show \(arrivals.count) or more new moments" }
-        return arrivals.count == 1 ? "Show 1 new moment" : "Show \(arrivals.count) new moments"
+        switch offer {
+        case .top: return "Jump to the latest moments"
+        case .loading: return "Loading new moments. Click to stop"
+        case .failed: return "New moments could not be loaded. Try again"
+        case .arrivals(let arrivals):
+            if arrivals.more { return "Show \(arrivals.count) or more new moments" }
+            return arrivals.count == 1
+                ? "Show 1 new moment" : "Show \(arrivals.count) new moments"
+        }
+    }
+
+    private var symbol: String {
+        switch offer {
+        case .loading: "xmark"
+        case .failed: "arrow.clockwise"
+        case .top, .arrivals: "arrow.up"
+        }
+    }
+
+    private var stoppable: Bool {
+        if case .loading = offer { true } else { false }
     }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
+                Image(systemName: symbol).font(.system(size: 10, weight: .bold))
                 Text(Self.title(offer)).monospacedDigit()
             }
             .font(.system(size: 12, weight: .semibold))
@@ -34,7 +54,7 @@ struct SearchLatestPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(busy)
+        .disabled(busy && !stoppable)
         .help(Self.detail(offer))
         .accessibilityLabel(Self.detail(offer))
         .accessibilityIdentifier("recall.search.latest")
