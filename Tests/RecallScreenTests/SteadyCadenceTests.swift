@@ -182,6 +182,34 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
     #expect(afterOneReturns != nil)
 }
 
+@Test func abandonedFillsExpireAfterAMinuteSoFillsComeBack() {
+    var cadence = SteadyCadence(startedAt: at(0))
+    var requested: [Int] = []
+    for second in 1...70 {
+        if cadence.tick(at: at(Double(second)), displayAsleep: false) != nil {
+            requested.append(second)
+        }
+    }
+
+    #expect(requested == [1, 3, 5, 7, 63, 65, 67])
+    #expect(cadence.report(at: at(70)).failed[.lost] == 6)
+}
+
+@Test func aLateFillPushesTheNextOneBackInsteadOfCrowdingIt() throws {
+    var cadence = SteadyCadence(startedAt: at(0))
+    let lateRequest = cadence.tick(at: at(1.15), displayAsleep: false)
+    let late = try #require(lateRequest)
+    let lateArrival = cadence.snapshotFinished(late, at: at(1.17), failure: nil)
+    #expect(lateArrival)
+
+    let crowded = cadence.tick(at: at(2), displayAsleep: false)
+    #expect(crowded == nil)
+    #expect(cadence.due == at(2.05))
+    let nextRequest = cadence.tick(at: at(2.05), displayAsleep: false)
+    #expect(nextRequest != nil)
+    #expect(cadence.report(at: at(2.05)).skipped.isEmpty)
+}
+
 @Test func aSlowFillIsDroppedEvenWhenItArrives() throws {
     var cadence = SteadyCadence(startedAt: at(0))
     let request = cadence.tick(at: at(1), displayAsleep: false)

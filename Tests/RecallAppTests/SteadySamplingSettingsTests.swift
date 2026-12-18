@@ -6,7 +6,7 @@ import Testing
 @testable import RecallApp
 
 private let steadyLine =
-    "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk, so older video is removed sooner."
+    "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
 
 private func temporaryFolder() -> URL {
     FileManager.default.temporaryDirectory

@@ -68,13 +68,15 @@ struct SteadyCadence: Sendable {
     static let slowest: Duration = .milliseconds(150)
     static let lost: Duration = .seconds(2)
     static let mostAbandoned = 3
+    static let abandonedFor: Duration = .seconds(60)
 
     private let startedAt: Instant
     private(set) var due: Instant
     private var lastFresh: Instant?
+    private var lastStream: Instant?
     private var lastStatus = StreamStatus.other
     private var inFlight: (token: Int, at: Instant, filter: Int)?
-    private var abandoned: Set<Int> = []
+    private var abandoned: [Int: Instant] = [:]
     private var tokens = 0
     private var counts = SteadyCounts()
 
@@ -87,6 +89,7 @@ struct SteadyCadence: Sendable {
         lastStatus = status
         switch status {
         case .fresh:
+            lastStream = now
             guard lastFresh.map({ now - $0 >= Self.spacing }) ?? true else {
                 counts.extra += 1
                 return
@@ -103,15 +106,20 @@ struct SteadyCadence: Sendable {
 
     mutating func tick(at now: Instant, displayAsleep: Bool, filter: Int = 0) -> Int? {
         guard now >= due else { return nil }
+        if let lastFresh, now - lastFresh < Self.spacing {
+            due = lastFresh + Self.spacing
+            return nil
+        }
         due += Self.period
         if due <= now { due = now + Self.period }
         let status = lastStatus
         lastStatus = .other
+        abandoned = abandoned.filter { now - $0.value < Self.abandonedFor }
         if let request = inFlight {
             guard now - request.at >= Self.lost, abandoned.count < Self.mostAbandoned else {
                 return skip(.pending)
             }
-            abandoned.insert(request.token)
+            abandoned[request.token] = now
             inFlight = nil
             counts.failed[.lost, default: 0] += 1
         }
@@ -134,7 +142,7 @@ struct SteadyCadence: Sendable {
         failure: SteadyCounts.Failure?
     ) -> Bool {
         guard let request = inFlight, request.token == token else {
-            abandoned.remove(token)
+            abandoned[token] = nil
             return false
         }
         inFlight = nil
@@ -146,7 +154,7 @@ struct SteadyCadence: Sendable {
             counts.failed[outcome, default: 0] += 1
             return false
         }
-        if let lastFresh, lastFresh >= request.at {
+        if let lastStream, lastStream >= request.at {
             counts.extra += 1
             return false
         }
