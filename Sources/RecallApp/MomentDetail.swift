@@ -218,19 +218,22 @@ struct MomentDetail: View {
                     .padding()
                 }
             }
-            .frame(height: model.screen?.frames.isEmpty == false ? 232 : 76)
+            .frame(
+                height: model.screen?.frames.isEmpty == false || model.localPicture != nil
+                    ? 232 : 76
+            )
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
-            if model.image != nil, let frame = model.screenFrame {
-                let saved = frame.record.capturedAt
+            if model.image != nil, let saved = model.screenSaved {
                 let age = Int(model.screenAge ?? 0)
+                let kind = model.localPicture == nil ? "Saved" : "Local only · saved"
                 Group {
                     if age >= 1 {
                         Text(
-                            "Saved \(saved, format: .dateTime.hour().minute().second()) · \(age) s before this point"
+                            "\(kind) \(saved, format: .dateTime.hour().minute().second()) · \(age) s before this point"
                         )
                     } else {
-                        Text("Saved \(saved, format: .dateTime.hour().minute().second())")
+                        Text("\(kind) \(saved, format: .dateTime.hour().minute().second())")
                     }
                 }
                 .font(.caption.monospacedDigit())
