@@ -43,6 +43,7 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var openFailed = false
     @Published var paused = false
     @Published private(set) var systemAudioWarning: String?
+    private(set) var audioCapture = AudioCapture.unknown
     @Published var shortcutIssue: String?
     @Published var apps: [String] = []
     @Published var speakers: [String] = []
@@ -170,6 +171,7 @@ final class SearchPanelModel: ObservableObject {
             self.search = search
         }
         if paused != state.control.paused { paused = state.control.paused }
+        audioCapture = AudioCapture(state)
         let warning = state.systemAudioWarning
         if systemAudioWarning != warning { systemAudioWarning = warning }
     }

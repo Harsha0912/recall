@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import RecallAudio
 import RecallKit
 import RecallStorage
 
@@ -38,6 +39,8 @@ final class TimelinePlayerModel {
     private(set) var frameMessage: String?
     private(set) var silent: Set<TimelineSource> = []
     private(set) var sound = Sound.muted
+    private(set) var soundPlan: SoundPlan?
+    var audio: @MainActor () -> AudioCapture = { .unknown }
     private(set) var recent: RecentReplay?
     private(set) var window: RecentReplayWindow?
     var expanded = false
@@ -46,6 +49,7 @@ final class TimelinePlayerModel {
     private(set) var staleSince: Date?
 
     private let makeSound: MakeSound
+    private let gate: PreviewAudioGate
     private let tick: Tick
     private let refreshDelay: Duration
     private let watchWindow: (hold: Duration, settle: Duration)
@@ -64,7 +68,7 @@ final class TimelinePlayerModel {
     private var probes: [Int: Int] = [:]
     private var reloading = false
     private var sounds: (stretch: Int, ready: [TimelineSource: any TimelineSound])?
-    private var sounding: Set<TimelineSource> = []
+    private var leases: [TimelineSource: PreviewAudioGate.Playback] = [:]
     private var soundID = UUID()
     private var liveTask: Task<Void, Never>?
     private var fetched: (items: [SearchItem], from: Date, through: Date, full: Date)?
@@ -75,6 +79,7 @@ final class TimelinePlayerModel {
 
     init(
         makeSound: @escaping MakeSound = { try RecordedSound(clip: $0) },
+        gate: PreviewAudioGate = .shared,
         tick: @escaping Tick = {
             let clock = ContinuousClock()
             let start = clock.now
@@ -87,6 +92,7 @@ final class TimelinePlayerModel {
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.makeSound = makeSound
+        self.gate = gate
         self.tick = tick
         self.refreshDelay = refreshDelay
         self.watchWindow = watchWindow
@@ -95,7 +101,7 @@ final class TimelinePlayerModel {
 
     var canShow: Bool { evidence != nil && message == nil && canAccess() }
 
-    var audible: Bool { !sounding.isEmpty }
+    var audible: Bool { !leases.isEmpty }
 
     var hasSpeech: Bool { evidence?.speech.isEmpty == false }
 
@@ -271,16 +277,23 @@ final class TimelinePlayerModel {
 
     func askForSound() {
         guard sound == .muted, hasSpeech, allowed() else { return }
+        soundPlan = SoundPlan(audio(), gate: gate)
         sound = .asking
     }
 
     func cancelSound() {
         guard sound == .asking else { return }
         sound = .muted
+        soundPlan = nil
     }
 
     func allowSound() {
-        guard sound == .asking, allowed() else { return }
+        guard sound == .asking, allowed(), let shown = soundPlan else { return }
+        let current = SoundPlan(audio(), gate: gate)
+        guard current == shown else {
+            soundPlan = current
+            return
+        }
         sound = .on
         soundID = UUID()
         quiet()
@@ -292,6 +305,7 @@ final class TimelinePlayerModel {
     func mute() {
         guard sound != .muted else { return }
         sound = .muted
+        soundPlan = nil
         soundID = UUID()
         quiet()
         sounds = sounds.map { ($0.stretch, [:]) }
@@ -365,6 +379,7 @@ final class TimelinePlayerModel {
         applied = refreshes
         if let seconds = recent?.seconds { recent = RecentReplay(seconds: seconds) }
         sound = .muted
+        soundPlan = nil
         soundID = UUID()
         loadID = UUID()
         imageID = UUID()
@@ -409,8 +424,23 @@ final class TimelinePlayerModel {
     }
 
     private func quiet() {
-        for source in sounding { sounds?.ready[source]?.stop() }
-        sounding = []
+        for source in leases.keys { sounds?.ready[source]?.stop() }
+        leases = [:]
+    }
+
+    private func soundStillAllowed() -> Bool {
+        guard sound == .on, let soundPlan else { return true }
+        let current = SoundPlan(audio(), gate: gate)
+        guard current != soundPlan else { return true }
+        askAgain(current)
+        return false
+    }
+
+    private func askAgain(_ current: SoundPlan) {
+        pause()
+        soundID = UUID()
+        sound = .asking
+        soundPlan = current
     }
 
     private func watchForFrames(token: UUID) {
@@ -499,8 +529,9 @@ final class TimelinePlayerModel {
                 }
                 continue
             }
+            guard soundStillAllowed() else { return }
             sync(at: place, in: evidence)
-            guard let elapsed = try? await tick() else { return }
+            guard playing, let elapsed = try? await tick() else { return }
             guard !Task.isCancelled, token == loadID, playing, allowed() else { return }
             advance(by: elapsed)
         }
@@ -511,8 +542,8 @@ final class TimelinePlayerModel {
         let periods = soundPeriods(stretch, in: evidence)
         let items = Dictionary(uniqueKeysWithValues: periods.map { ($0.source, $0.item) })
         let carried = recent == nil ? [:] : (sounds?.ready ?? [:]).filter { items[$0.key] != nil }
-        for source in sounding where carried[source] == nil { sounds?.ready[source]?.stop() }
-        sounding.formIntersection(carried.keys)
+        for source in leases.keys where carried[source] == nil { sounds?.ready[source]?.stop() }
+        leases = leases.filter { carried[$0.key] != nil }
         if carried.isEmpty { sounds = nil }
         preparing = true
         defer {
@@ -543,8 +574,8 @@ final class TimelinePlayerModel {
                 }
             }
             if ContinuousClock.now - began > .milliseconds(250) {
-                for source in sounding { ready[source]?.stop() }
-                sounding = []
+                for source in leases.keys { ready[source]?.stop() }
+                leases = [:]
             }
             sounds = (stretch, ready)
             return true
@@ -571,11 +602,14 @@ final class TimelinePlayerModel {
     private func reload() async {
         guard !Task.isCancelled, let context else { return }
         let kept = currentLine
-        let audible = sound == .on
+        let consent = sound == .on ? soundPlan : nil
         reloading = true
         defer { reloading = false }
         await load(items: items, context: context, offloaded: offloaded, canAccess: canAccess)
-        if audible, hasSpeech, canShow { sound = .on }
+        if let consent, hasSpeech, canShow {
+            sound = .on
+            soundPlan = consent
+        }
         if let kept { seek(toLine: kept) }
     }
 
@@ -585,16 +619,21 @@ final class TimelinePlayerModel {
             guard let sound = ready[period.source] else { continue }
             let local = place.time.timeIntervalSince(period.start)
             let wanted = period.contains(place.time) && local < sound.duration
-            if wanted, !sounding.contains(period.source) {
-                if sound.play(from: local) {
-                    sounding.insert(period.source)
-                } else {
+            if wanted, leases[period.source] == nil {
+                guard self.sound == .on, let soundPlan else { return }
+                switch soundPlan.start(on: gate, { sound.play(from: local) }) {
+                case .playing(let lease):
+                    leases[period.source] = lease
+                case .changed:
+                    askAgain(SoundPlan(audio(), gate: gate))
+                    return
+                case .failed:
                     silent.insert(period.source)
                     sounds?.ready[period.source] = nil
                 }
-            } else if !wanted, sounding.contains(period.source) {
+            } else if !wanted, leases[period.source] != nil {
                 sound.stop()
-                sounding.remove(period.source)
+                leases[period.source] = nil
             }
         }
     }
@@ -780,7 +819,10 @@ extension TimelinePlayerModel {
         guard var current = sounds else { return }
         for (source, sound) in current.ready where new[source] == nil || new[source] != old[source]
         {
-            if sounding.remove(source) != nil { sound.stop() }
+            if leases[source] != nil {
+                sound.stop()
+                leases[source] = nil
+            }
             current.ready[source] = nil
         }
         sounds = current

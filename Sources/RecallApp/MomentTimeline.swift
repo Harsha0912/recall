@@ -33,10 +33,10 @@ struct MomentTimeline: View {
                 .frame(maxHeight: .infinity)
                 if let recent = player.recent {
                     Divider()
-                    recentControls(evidence, recent: recent)
+                    recentControls(evidence, recent: recent).layoutPriority(1)
                 } else if staged {
                     Divider()
-                    controls(evidence)
+                    controls(evidence).layoutPriority(1)
                 }
             } else {
                 Spacer(minLength: 0)
@@ -382,34 +382,25 @@ struct MomentTimeline: View {
                         + TimelineClock.elapsed(evidence.selection.length)
                 )
                 .font(.callout.monospacedDigit())
+                .fixedSize()
                 if let place = player.place {
                     Text(place.time, format: .dateTime.hour().minute().second())
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                         .accessibilityIdentifier("recall.search.timeline.time")
                 }
                 if player.preparing { ProgressView().controlSize(.small) }
                 if player.hasSpeech { soundButton }
-                if player.audible {
-                    Text("Audio recording is paused while sound plays.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                HStack(spacing: 10) {
-                    hint("space", "Play")
-                    hint("← →", "Scrub")
-                    hint("↑ ↓", "Moment")
-                    hint("F", "Expand")
-                    if player.hasSpeech { hint("M", "Sound") }
-                    hint("esc", "Back")
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+                TimelineKeyHints(
+                    full: [.init("space", "Play"), .init("← →", "Scrub"), .init("↑ ↓", "Moment")]
+                        + [.init("F", "Expand")] + soundHint + [.init("esc", "Back")],
+                    short: [.init("space", "Play")] + soundHint + [.init("esc", "Back")]
+                )
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 6)
             }
-            if player.sound == .asking { soundWarning }
+            TimelineSoundNotes(player: player)
             MomentTimelineTracks(
                 evidence: evidence,
                 offset: player.offset,
@@ -423,6 +414,7 @@ struct MomentTimeline: View {
 
     private var soundButton: some View {
         let on = player.sound == .on
+        let asking = player.sound == .asking
         return Button(action: player.toggleSound) {
             Label(
                 on ? "Sound On" : "Muted",
@@ -430,30 +422,20 @@ struct MomentTimeline: View {
             )
         }
         .controlSize(.small)
-        .accessibilityLabel(on ? "Mute timeline sound" : "Turn on timeline sound")
-        .accessibilityIdentifier("recall.search.timeline.sound")
-        .help(on ? "Mute the timeline" : "Play the selected speech out loud")
-    }
-
-    private var soundWarning: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            Text("Incoming audio is not recorded while timeline sound plays.")
-                .font(.callout)
-                .accessibilityIdentifier("recall.search.timeline.sound.warning")
-            Spacer(minLength: 6)
-            Button("Cancel", action: player.cancelSound)
-                .accessibilityIdentifier("recall.search.timeline.sound.cancel")
-            Button("Play Sound", action: player.allowSound)
-                .accessibilityIdentifier("recall.search.timeline.sound.allow")
+        .fixedSize()
+        .accessibilityLabel(
+            on ? "Mute timeline sound" : asking ? "Cancel sound warning" : "Turn on timeline sound"
+        )
+        .onChange(of: asking ? player.soundPlan?.warning : nil) { _, lines in
+            guard let lines else { return }
+            AccessibilityNotification.Announcement(lines.joined(separator: " ")).post()
         }
-        .controlSize(.small)
-        .padding(8)
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("recall.search.timeline.sound.ask")
+        .accessibilityIdentifier("recall.search.timeline.sound")
+        .help(
+            on
+                ? "Mute the timeline"
+                : asking ? "Cancel the sound warning" : "Play the selected speech out loud"
+        )
     }
 
     private func recentControls(_ evidence: TimelineEvidence, recent: RecentReplay)
@@ -473,27 +455,18 @@ struct MomentTimeline: View {
                         liveState(at: tick.date)
                     }
                     .frame(minWidth: 112, alignment: .leading)
+                    .fixedSize()
                     if player.preparing { ProgressView().controlSize(.small) }
                     if player.hasSpeech { soundButton }
-                    if player.audible {
-                        Text("Audio recording is paused while sound plays.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    HStack(spacing: 10) {
-                        hint("space", player.isLive ? "Replay" : "Play")
-                        hint("← →", "Scrub")
-                        hint("L", "Live")
-                        if player.hasSpeech { hint("M", "Sound") }
-                        hint("esc", "Back")
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                    TimelineKeyHints(
+                        full: [replayHint, .init("← →", "Scrub"), .init("L", "Live")]
+                            + soundHint + [.init("esc", "Back")],
+                        short: [replayHint, .init("L", "Live")] + soundHint + [.init("esc", "Back")]
+                    )
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.leading, 6)
                 }
-                if player.sound == .asking { soundWarning }
+                TimelineSoundNotes(player: player)
                 recentNote(recent, at: tick.date)
                 if evidence.selection.stretches.isEmpty {
                     RoundedRectangle(cornerRadius: 3)
@@ -605,13 +578,11 @@ struct MomentTimeline: View {
         }
     }
 
-    private func hint(_ key: String, _ title: String) -> some View {
-        HStack(spacing: 4) {
-            Text(key).font(.system(size: 10, weight: .medium))
-                .padding(.horizontal, 4).frame(height: 16)
-                .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-            Text(title)
-        }
-        .fixedSize()
+    private var replayHint: TimelineKeyHints.Hint {
+        .init("space", player.isLive ? "Replay" : "Play")
+    }
+
+    private var soundHint: [TimelineKeyHints.Hint] {
+        player.hasSpeech ? [.init("M", "Sound")] : []
     }
 }

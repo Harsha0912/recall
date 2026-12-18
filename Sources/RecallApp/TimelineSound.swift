@@ -13,7 +13,6 @@ protocol TimelineSound: AnyObject {
 @MainActor
 final class RecordedSound: TimelineSound {
     private let player: AVAudioPlayer
-    private var playback: PreviewAudioGate.Playback?
 
     init(clip: Data) throws {
         player = try AVAudioPlayer(data: clip)
@@ -23,16 +22,13 @@ final class RecordedSound: TimelineSound {
     var duration: TimeInterval { player.duration }
 
     func play(from offset: TimeInterval) -> Bool {
-        stop()
-        let player = self.player
+        player.pause()
         player.currentTime = min(max(offset, 0), player.duration)
-        playback = PreviewAudioGate.shared.start { player.play() }
-        return playback != nil
+        return player.play()
     }
 
     func stop() {
         player.pause()
-        playback = nil
     }
 }
 

@@ -7,6 +7,7 @@ import RecallStorage
 import Testing
 
 @testable import RecallApp
+@testable import RecallAudio
 @testable import RecallScreen
 
 struct TimelineFixture {
@@ -270,7 +271,11 @@ final class TickScript {
     }
 
     func player(_ sounds: SilentSounds) -> TimelinePlayerModel {
-        let model = TimelinePlayerModel(makeSound: sounds.make, tick: tick)
+        let model = TimelinePlayerModel(
+            makeSound: sounds.make,
+            gate: PreviewAudioGate(),
+            tick: tick
+        )
         self.model = model
         return model
     }

@@ -140,9 +140,11 @@ extension SystemAudioInput {
     private func applyFilters(session current: Int) async {
         while let target = lock.withLock({ session == current ? filter : nil }) {
             let applied: SystemAudioFilter?
+            var ownLeftOut = false
             do {
                 try await source.update(session: current, filter: target)
                 applied = target
+                ownLeftOut = leavesOutOwnApp(session: current)
                 Self.log(target)
             } catch {
                 applied = nil
@@ -158,6 +160,11 @@ extension SystemAudioInput {
                     lastAudibleFilter = applied
                 } else if applied == nil {
                     ledger.dropped(.settling, held.dropAll())
+                }
+                if !ownLeftOut {
+                    selfExcludedSince = nil
+                } else if selfExcludedSince == nil {
+                    selfExcludedSince = now() + HeldSystemAudio.filterSettleTime
                 }
                 appliedFilter = applied
                 if filter != target { return true }
@@ -259,10 +266,11 @@ extension SystemAudioInput {
                 silenced: silence.bundleIDs
             ).map { $0.lowercased() }
         )
-        let excluded = SystemAudioExclusions.processIDs(
+        var excluded = SystemAudioExclusions.processIDs(
             running: apps.map { ($0.processID, $0.bundleID) },
             silenced: silence.bundleIDs
         )
+        if let ownApp, apps.contains(ownApp) { excluded.insert(ownApp.processID) }
         let wanted =
             silence.whilePlaying
             + running.filter { unlisted.contains($0.bundleID.lowercased()) }
