@@ -67,9 +67,16 @@ final class SearchPanelModel: ObservableObject {
     private var demands = 0
     private var furthest = 0
     private var latestMark: TranscriptStore.Mark?
+    private var deferred: Deferred?
     private var extended = false
     private static let lookahead = 15
     static let latestInterval: Duration = .seconds(1)
+
+    private struct Deferred: Equatable {
+        let mark: TranscriptStore.Mark?
+        let selection: Int
+        let height: CGFloat?
+    }
 
     struct LatestWatch: Equatable {
         let request: SearchRequest
@@ -166,6 +173,7 @@ final class SearchPanelModel: ObservableObject {
         stopPage()
         furthest = 0
         latestMark = mark
+        deferred = nil
         extended = false
         items = result.items
         note = result.note
@@ -268,7 +276,9 @@ final class SearchPanelModel: ObservableObject {
         let page: PanelPage
         do {
             mark = try await search.newestSpeech()
-            guard mark != latestMark, renewable == input, self.session == session else { return }
+            guard mark != latestMark, renewable == input, self.session == session,
+                deferred != Deferred(mark: mark, selection: selection, height: marks.viewportHeight)
+            else { return }
             page = try await search.page(input)
         } catch {
             return
@@ -285,18 +295,23 @@ final class SearchPanelModel: ObservableObject {
         guard renewable == input else { return }
         let kept = items.indices.contains(selection) ? items[selection].rowKey : nil
         let index = kept.flatMap { key in page.items.firstIndex { $0.rowKey == key } }
-        if let index, index != selection, let height = marks.viewportHeight,
-            SearchRowLayout().frame(index, width: 0).maxY > height
-        {
+        let hidden =
+            index.map { moved in
+                guard moved != selection, let height = marks.viewportHeight else { return false }
+                return SearchRowLayout().frame(moved, width: 0).maxY > height
+            } ?? false
+        if hidden, selection > 0 {
+            deferred = Deferred(mark: mark, selection: selection, height: marks.viewportHeight)
             return
         }
+        deferred = nil
         items = page.items
         note = page.note
         error = nil
         cursor = page.next
         hasMore = page.next != nil
         latestMark = mark
-        selection = index ?? min(selection, max(items.count - 1, 0))
+        selection = hidden ? 0 : index ?? min(selection, max(items.count - 1, 0))
         furthest = selection
     }
 

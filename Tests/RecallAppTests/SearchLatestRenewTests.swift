@@ -342,3 +342,20 @@ func latestMeasuresVisibilityAfterSave() async throws {
     #expect(model.items[model.selection].rowKey == before[2])
     #expect(kept == before[3])
 }
+
+@MainActor @Test func latestFollowsTheTopWhenTheFirstRowWouldLeaveTheView() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try speech(fixture, at: 0)
+    let model = await latestPanel(fixture)
+    model.marks.viewport = 0
+    model.marks.viewportHeight = SearchRowLayout().frame(1, width: 0).maxY
+    #expect(model.selection == 0)
+    for index in 1...5 { try speech(fixture, at: Double(index) * 10) }
+
+    await model.renewLatest(using: fixture.search)
+
+    #expect(model.items.count == 6)
+    #expect(model.selection == 0)
+    #expect(model.items.first?.time == fixture.start.addingTimeInterval(50))
+}
