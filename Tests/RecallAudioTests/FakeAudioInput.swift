@@ -12,12 +12,15 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private let stopDelay: Duration
     private let startDelay = Duration.milliseconds(100)
     private let holdsStoppingStarts: Bool
+    private let holdsStops: Bool
     private let heard: @Sendable (Date) -> ContinuousClock.Instant
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
     private var startWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var heldStart: CheckedContinuation<Void, Never>?
     private var startReleased = false
+    private var heldStop: CheckedContinuation<Void, Never>?
+    private var stopReleased = false
 
     init(
         permission: AudioPermission = .granted,
@@ -25,6 +28,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         stoppingStarts: Int = 0,
         stopDelay: Duration = .zero,
         holdingStoppingStarts: Bool = false,
+        holdingStops: Bool = false,
         heard: @escaping @Sendable (Date) -> ContinuousClock.Instant = heardMatchingWallClock
     ) {
         self.heard = heard
@@ -33,11 +37,14 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         stopsLeft = stoppingStarts
         self.stopDelay = stopDelay
         holdsStoppingStarts = holdingStoppingStarts
+        holdsStops = holdingStops
     }
 
     var isRunning: Bool { lock.withLock { onSamples != nil } }
 
     var isHoldingStart: Bool { lock.withLock { heldStart != nil } }
+
+    var isHoldingStop: Bool { lock.withLock { heldStop != nil } }
 
     func permission() -> AudioPermission {
         lock.withLock {
@@ -104,8 +111,28 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
+    func releaseStop() {
+        let held = lock.withLock {
+            stopReleased = true
+            defer { heldStop = nil }
+            return heldStop
+        }
+        held?.resume()
+    }
+
     func stop() async {
-        try? await Task.sleep(for: stopDelay)
+        if holdsStops {
+            await withCheckedContinuation { continuation in
+                let released = lock.withLock {
+                    if stopReleased { return true }
+                    heldStop = continuation
+                    return false
+                }
+                if released { continuation.resume() }
+            }
+        } else {
+            try? await Task.sleep(for: stopDelay)
+        }
         lock.withLock {
             onSamples = nil
             onStop = nil
