@@ -2,6 +2,11 @@ import Foundation
 import RecallStorage
 
 public struct RecentDeleter: Sendable {
+    package static let scopeWarning =
+        "A recording that overlaps this period is deleted whole. "
+        + "Recall also deletes all local database backups made before upgrades, "
+        + "even those older than this period."
+
     private let database: RecallDatabase
     private let mediaFolder: MediaFolder
 
