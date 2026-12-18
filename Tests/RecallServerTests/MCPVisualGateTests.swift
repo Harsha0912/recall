@@ -12,7 +12,7 @@ private struct GateRig {
     let gate: VisualGate
     let asked = Date().addingTimeInterval(-60)
 
-    init(wait: Duration = .zero) {
+    init(wait: Duration = .zero, wall: Date? = nil, pausesAdvanceTheClock: Bool = false) {
         trust = TestTrust(owners: [registration: "t3"])
         var limits = VisualLimits()
         limits.wait = wait
@@ -26,8 +26,23 @@ private struct GateRig {
             locked: { locked.value },
             limits: limits,
             onEvent: { event in events.update { $0.append(event) } },
-            clock: { now.value }
+            clock: { now.value },
+            wallClock: { wall ?? Date() },
+            pause: { duration in
+                if pausesAdvanceTheClock {
+                    now.update { $0 = $0 + duration }
+                } else {
+                    try await Task.sleep(for: duration)
+                }
+            }
         )
+    }
+
+    func statuses(of attempt: UUID) -> [VisualAttemptStatus] {
+        events.value.compactMap { event in
+            guard case .changed(attempt, let status, _) = event else { return nil }
+            return status
+        }
     }
 
     func evidence(
@@ -55,7 +70,8 @@ private struct GateRig {
     func advance(_ duration: Duration) { now.update { $0 = $0 + duration } }
 
     func request(on connection: VisualConnection) throws -> VisualPending {
-        try #require(
+        try #require(gate.reserve(on: connection))
+        return try #require(
             gate.request(
                 .instant(asked),
                 display: nil,
@@ -66,7 +82,8 @@ private struct GateRig {
     }
 
     func reask(on connection: VisualConnection) -> VisualPending? {
-        gate.request(.instant(asked), display: nil, candidates: [], on: connection)
+        guard gate.reserve(on: connection) else { return nil }
+        return gate.request(.instant(asked), display: nil, candidates: [], on: connection)
     }
 
     func still(_ frameID: Int64 = 7, at time: Date? = nil) -> VisualApprovedStill {
@@ -195,6 +212,7 @@ struct MCPVisualGateTests {
             [rig.still(at: rig.asked.addingTimeInterval(-6))],
             [digest(String(repeating: "A", count: 64))],
             [digest(String(repeating: "a", count: 63))],
+            [rig.still(9)],
         ]
         for stills in shapes {
             let outcome = rig.gate.approve(
@@ -228,8 +246,9 @@ struct MCPVisualGateTests {
         #expect(rig.gate.consume(pending.attempt, on: connection) == nil)
         #expect(rig.gate.commit(claim, on: other, digests: [good.sha256]) == false)
         #expect(rig.gate.commit(claim, on: connection, digests: [good.sha256]))
-        #expect(rig.status(pending) == .delivered)
+        #expect(rig.status(pending) == .sending)
         #expect(rig.gate.commit(claim, on: connection, digests: [good.sha256]) == false)
+        #expect(rig.settle(pending, .whole, on: connection) == .delivered)
     }
 
     @Test func concurrentFetchesConsumeExactlyOnce() async throws {
@@ -495,7 +514,7 @@ struct MCPVisualGateTests {
         #expect(rig.gate.settle(attempt: UUID(), on: connection, release: .whole, at: at) == nil)
         #expect(rig.settle(early, .whole, on: other, at: at) == nil)
         #expect(rig.status(early) == .sending)
-        #expect(rig.settle(early, .none, on: connection, at: at) == .failed)
+        #expect(rig.settle(early, .nothing, on: connection, at: at) == .failed)
         #expect(rig.settle(early, .whole, on: connection, at: at) == .failed)
         #expect(rig.gate.consume(early.attempt, on: connection) == nil)
         #expect(rig.approve(early) == .unavailable)
@@ -545,8 +564,9 @@ struct MCPVisualGateTests {
         #expect(rig.gate.revoke(submission: submission) == .delivered)
     }
 
-    @Test func aMissingReportEndsUnconfirmedAtTheDeadline() throws {
-        let rig = GateRig()
+    @Test func aMissingReportEndsUnconfirmedAtTheDeadline() async throws {
+        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let rig = GateRig(wall: wall)
         let connection = try rig.connect()
         let pending = try rig.request(on: connection)
         let submission = UUID()
@@ -562,6 +582,34 @@ struct MCPVisualGateTests {
         #expect(rig.settle(pending, .whole, on: connection, at: Date()) == .unconfirmed)
         #expect(rig.gate.revoke(submission: submission) == .unconfirmed)
         #expect(rig.gate.consume(pending.attempt, on: connection) == nil)
+        for _ in 0..<400 where !rig.statuses(of: pending.attempt).contains(.unconfirmed) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let deadline = VisualEvent.changed(attempt: pending.attempt, status: .unconfirmed, at: wall)
+        #expect(rig.events.value.contains(deadline))
+    }
+
+    @Test func aMissingReportIsRaisedWithoutAnotherCall() async throws {
+        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let rig = GateRig(wall: wall, pausesAdvanceTheClock: true)
+        let connection = try rig.connect()
+        let pending = try rig.request(on: connection)
+        _ = rig.approve(pending)
+        let claim = try #require(rig.gate.consume(pending.attempt, on: connection))
+        #expect(rig.gate.commit(claim, on: connection, digests: claim.stills.map(\.sha256)))
+
+        for _ in 0..<400 where !rig.statuses(of: pending.attempt).contains(.unconfirmed) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        let path: [VisualAttemptStatus] = [.approved, .delivering, .sending, .unconfirmed]
+        #expect(rig.statuses(of: pending.attempt) == path)
+        let late = VisualEvent.changed(
+            attempt: pending.attempt,
+            status: .unconfirmed,
+            at: wall.addingTimeInterval(-0.5)
+        )
+        #expect(rig.events.value.last == late)
     }
 
     @Test func eventsArriveInOrderWithTheirTimes() async throws {
@@ -572,7 +620,7 @@ struct MCPVisualGateTests {
         _ = rig.approve(second)
         let claim = try #require(rig.gate.consume(second.attempt, on: connection))
         #expect(rig.gate.commit(claim, on: connection, digests: claim.stills.map(\.sha256)))
-        let released = Date(timeIntervalSince1970: 2_000_000_000)
+        let released = Date()
         rig.settle(second, .whole, on: connection, at: released)
         for _ in 0..<400 where rig.events.value.count < 7 {
             try await Task.sleep(for: .milliseconds(5))

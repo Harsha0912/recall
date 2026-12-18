@@ -27,7 +27,7 @@ package enum VisualAttemptStatus: Equatable, Sendable {
 }
 
 package enum VisualRelease: Equatable, Sendable {
-    case whole, partial, none
+    case whole, partial, nothing
 }
 
 package enum VisualApproveOutcome: Equatable, Sendable {
@@ -255,14 +255,15 @@ package final class VisualGate: Sendable {
             guard let attempt = state.attempts[id], attempt.connection == connection.id else {
                 return nil
             }
+            guard case .sending(_, let since) = attempt.phase else { return attempt.status }
             let outcome: VisualAttemptStatus =
                 switch release {
                 case .whole: .delivered
                 case .partial: .interrupted
-                case .none: .failed
+                case .nothing: .failed
                 }
-            state.resolve(id, outcome, now: now, at: time)
-            return state.attempts[id]?.status
+            state.resolve(id, outcome, now: now, at: min(max(time, since), state.wall))
+            return outcome
         }
     }
 
@@ -271,6 +272,17 @@ package final class VisualGate: Sendable {
             trust.owner(of: connection.recipient.registration) == connection.recipient.client.kind
         else { return .refused }
         return trust.pair(connection.recipient)
+    }
+
+    func reserve(on connection: VisualConnection) -> Bool {
+        let refused = locked() || !standing(connection.recipient)
+        return update { state, now in
+            guard !refused, state.connections[connection.id] != nil else { return false }
+            let recent = state.asked[connection.id, default: []]
+            guard recent.count < limits.requests else { return false }
+            state.asked[connection.id] = recent + [now]
+            return true
+        }
     }
 
     func request(
@@ -282,9 +294,6 @@ package final class VisualGate: Sendable {
         let refused = locked() || !standing(connection.recipient)
         return update { state, now in
             guard !refused, let recipient = state.connections[connection.id] else { return nil }
-            let recent = state.asked[connection.id, default: []]
-            guard recent.count < limits.requests else { return nil }
-            state.asked[connection.id] = recent + [now]
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 switch attempt.phase {
                 case .awaiting, .approved, .delivering: state.end(id, .cancelled, now: now)
@@ -297,6 +306,7 @@ package final class VisualGate: Sendable {
                 recipient: recipient,
                 ask: ask,
                 display: display,
+                candidates: candidates,
                 reviewUntil: now + limits.review
             )
             let pending = VisualPending(
@@ -367,7 +377,7 @@ package final class VisualGate: Sendable {
 
     func commit(_ claim: VisualClaim, on connection: VisualConnection, digests: [String]) -> Bool {
         let refused = locked() || !standing(connection.recipient)
-        return update { state, now in
+        let committed = update { state, now in
             guard let attempt = state.attempts[claim.attempt],
                 attempt.connection == connection.id,
                 case .delivering(let stills, let fetchUntil, let ticket) = attempt.phase,
@@ -382,13 +392,23 @@ package final class VisualGate: Sendable {
                 return false
             }
             var sent = attempt
-            sent.phase = .sending(settleBy: now + limits.settle)
+            sent.phase = .sending(settleBy: now + limits.settle, since: state.wall)
             state.attempts[claim.attempt] = sent
             if let submission = sent.submission {
                 state.submissions[submission] = Use(status: .sending, at: now)
             }
             state.events.append(.changed(attempt: claim.attempt, status: .sending, at: state.wall))
             return true
+        }
+        if committed { wake(after: limits.settle + .milliseconds(500)) }
+        return committed
+    }
+
+    private func wake(after duration: Duration) {
+        let pause = pause
+        Task { [weak self] in
+            try? await pause(duration)
+            self?.update { _, _ in }
         }
     }
 
@@ -455,6 +475,7 @@ package final class VisualGate: Sendable {
         let hex = Set("0123456789abcdef")
         guard (1...RecallQueries.visualStillLimit).contains(stills.count),
             Set(stills.map(\.frameID)).count == stills.count,
+            stills.allSatisfy({ attempt.candidates.contains($0.frameID) }),
             Set(stills.map(\.displayID)).count == 1,
             attempt.display.map({ wanted in stills.allSatisfy { $0.displayID == wanted } }) ?? true,
             zip(stills, stills.dropFirst()).allSatisfy({ $0.capturedAt < $1.capturedAt }),
@@ -491,7 +512,7 @@ package final class VisualGate: Sendable {
             fetchUntil: ContinuousClock.Instant,
             ticket: UUID
         )
-        case sending(settleBy: ContinuousClock.Instant)
+        case sending(settleBy: ContinuousClock.Instant, since: Date)
         case ended(VisualAttemptStatus)
     }
 
@@ -500,6 +521,7 @@ package final class VisualGate: Sendable {
         let recipient: VisualRecipient
         let ask: VisualAsk
         let display: UInt32?
+        let candidates: [Int64]
         let reviewUntil: ContinuousClock.Instant
         var submission: UUID?
         var phase = Phase.awaiting
@@ -571,7 +593,7 @@ package final class VisualGate: Sendable {
                 case .approved(_, let fetchUntil) where now >= fetchUntil,
                     .delivering(_, let fetchUntil, _) where now >= fetchUntil:
                     end(id, .expired, now: now)
-                case .sending(let settleBy) where now >= settleBy:
+                case .sending(let settleBy, _) where now >= settleBy:
                     let deadline = wall.addingTimeInterval(-VisualGate.seconds(now - settleBy))
                     resolve(id, .unconfirmed, now: now, at: deadline)
                 default:

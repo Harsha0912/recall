@@ -591,7 +591,7 @@ struct MCPVisualEvidenceTests {
         for frame in fixture.frames {
             try fixture.approve(frame)
         }
-        try await record("Approved interval: three ordered stills, more waiting", server, span)
+        try await record("Approved interval: three ordered stills", server, span)
         try await record("Same interval again: nothing approved, no pixels", server, span)
         try await record("Relative time: refused", server, ["at": "2h"])
         try await record(

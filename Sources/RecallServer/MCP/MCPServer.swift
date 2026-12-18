@@ -21,6 +21,10 @@ public struct MCPServer: Sendable {
         self.activity = activity
     }
 
+    package static func releasedScreenAttempt(in reply: Data) -> UUID? {
+        VisualTool.releasedAttempt(in: reply)
+    }
+
     package init(queries: RecallQueries, activity: MCPActivity? = nil, visual: VisualChannel) {
         mode = .history(MCPTools(queries: queries, dataFolder: ""))
         self.visual = visual

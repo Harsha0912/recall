@@ -89,7 +89,7 @@ enum VisualTool {
             case .pending(let code, let until): return pairingRequired(code, until: until)
             case .refused: return status(nil, unavailable)
             }
-            guard ask.end <= Date(),
+            guard ask.end <= Date(), gate.reserve(on: connection),
                 let found = try? queries.visualCandidates(
                     ask,
                     display: display,
@@ -150,6 +150,18 @@ enum VisualTool {
             result: .object(["content": .array([text] + images)]),
             contextBytes: summary.count + pixels * 4 / 750
         )
+    }
+
+    static func releasedAttempt(in reply: Data) -> UUID? {
+        guard let response = try? JSONDecoder().decode(JSONValue.self, from: reply),
+            case .array(let content)? = response.objectValue?["result"]?.objectValue?["content"],
+            content.contains(where: { $0.objectValue?["type"] == "image" }),
+            let text = content.first?.objectValue?["text"]?.stringValue,
+            let note = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
+            note.objectValue?["kind"] == "screen_stills",
+            let request = note.objectValue?["request"]?.stringValue
+        else { return nil }
+        return UUID(uuidString: request)
     }
 
     private static func status(_ attempt: UUID?, _ guidance: String) -> Reply {

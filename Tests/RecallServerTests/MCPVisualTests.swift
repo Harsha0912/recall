@@ -256,6 +256,29 @@ struct MCPVisualTests {
         #expect(other.images.count == 1)
     }
 
+    @Test func onlyAWholeWriteIsRecordedAsDelivered() async throws {
+        let fixture = try await VisualFixture.make()
+        defer { fixture.remove() }
+        let cases: [(VisualRelease?, VisualAttemptStatus)] = [
+            (.whole, .delivered), (.partial, .interrupted), (.nothing, .failed), (nil, .sending),
+        ]
+        for (release, expected) in cases {
+            let label = release.map { "\($0)" } ?? "no report"
+            try fixture.approve(fixture.frames[1])
+            let reply = try await screenImage(
+                try fixture.server(release: release),
+                ["at": fixture.at(2)]
+            )
+            #expect(reply.images.count == 1, "\(label)")
+            let attempt = try #require(reply.request.flatMap(UUID.init(uuidString:)))
+            #expect(fixture.gate.status(attempt: attempt) == expected, "\(label)")
+            #expect(fixture.gate.decline(attempt: attempt) == expected, "\(label)")
+        }
+        let text = try await screenImage(try fixture.server(), ["at": fixture.at(60)])
+        #expect(text.isUnavailable)
+        #expect(MCPServer.releasedScreenAttempt(in: Data(text.raw.utf8)) == nil)
+    }
+
     @Test func onlyExactUTCTimesAndKnownArgumentsAreAccepted() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }

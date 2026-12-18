@@ -415,7 +415,7 @@ struct VisualRelay: VisualEndpoint {
 
     func handle(_ message: Data) async -> Data? {
         let reply = await server.handle(message)
-        if let release, let reply, let attempt = Self.sharedAttempt(in: reply) {
+        if let release, let reply, let attempt = MCPServer.releasedScreenAttempt(in: reply) {
             channel.gate.settle(
                 attempt: attempt,
                 on: channel.connection,
@@ -424,17 +424,6 @@ struct VisualRelay: VisualEndpoint {
             )
         }
         return reply
-    }
-
-    static func sharedAttempt(in reply: Data) -> UUID? {
-        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
-            let blocks = (object["result"] as? [String: Any])?["content"] as? [[String: Any]],
-            blocks.contains(where: { $0["type"] as? String == "image" }),
-            let text = blocks.first?["text"] as? String,
-            let note = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-            let request = note["request"] as? String
-        else { return nil }
-        return UUID(uuidString: request)
     }
 }
 
