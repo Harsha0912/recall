@@ -132,9 +132,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public func streamChange(from shown: CaptureFilterPlan) -> StreamChange {
         if !exceptedWindowIDs.isSubset(of: shown.exceptedWindowIDs)
             || !leftOutProcessIDs.isDisjoint(with: shown.includedProcessIDs)
-            || localOnlyBrowserWindows.keys.contains(where: {
-                shown.localOnlyBrowserWindows[$0] == nil && !shown.exceptedWindowIDs.contains($0)
-            })
+            || makesLocalOnly(beyond: shown)
         {
             return .tightens
         }
@@ -144,6 +142,12 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             return .widens
         }
         return .none
+    }
+
+    func makesLocalOnly(beyond judged: CaptureFilterPlan) -> Bool {
+        localOnlyBrowserWindows.keys.contains {
+            judged.localOnlyBrowserWindows[$0] == nil && !judged.exceptedWindowIDs.contains($0)
+        }
     }
 
     public var leftOutNote: String? {

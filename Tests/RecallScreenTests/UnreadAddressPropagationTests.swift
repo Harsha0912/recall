@@ -680,3 +680,104 @@ private struct BlockOnlyFront: FrontWindowCheck {
             .blockedBy == nil
     )
 }
+
+private func readableBoard() -> CaptureFilterPlan {
+    var plan = trialPlan()
+    plan.localOnlyBrowserWindows = [:]
+    plan.clearedBrowserWindows[201] = "Board"
+    plan.exceptedWindowIDs = []
+    return plan
+}
+
+private func afterAFailedWidening(
+    to readable: CaptureFilterPlan,
+    from shown: CaptureFilterPlan,
+    gate: CaptureGate
+) async -> FilterSync {
+    var state = FilterSync()
+    state.started(on: [1], plan: shown)
+    let failed = await state.sync(
+        to: readable,
+        displays: [1],
+        now: at(0),
+        gate: gate,
+        exclusions: .defaults,
+        apply: { _ in false }
+    )
+    #expect(failed == .failed(retryIn: .milliseconds(500), tightened: false))
+    return state
+}
+
+@Test func aWindowThatLosesItsAddressAgainAfterAFailedWideningClosesTheGate() async {
+    let listing = Listing()
+    listing.set([docs, board])
+    let shown = trialPlan()
+    var lost = trialPlan()
+    lost.exceptedWindowIDs = []
+
+    let gate = makeGate(listing, plan: shown)
+    var state = await afterAFailedWidening(to: readableBoard(), from: shown, gate: gate)
+    drain(gate, 1, left)
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
+    let waiting = await state.sync(
+        to: lost,
+        displays: [1],
+        now: at(0.1),
+        gate: gate,
+        exclusions: .defaults,
+        apply: { _ in true }
+    )
+    #expect(waiting == .waiting(tightened: true))
+    #expect(gate.admission(onDisplay: 1, at: left) == .filterChanging)
+    let applied = await state.sync(
+        to: lost,
+        displays: [1],
+        now: at(1),
+        gate: gate,
+        exclusions: .defaults,
+        apply: { _ in true }
+    )
+    #expect(applied == .applied(tightened: true))
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+
+    let returning = makeGate(listing, plan: shown)
+    var back = await afterAFailedWidening(to: readableBoard(), from: shown, gate: returning)
+    let recovered = await back.sync(
+        to: shown,
+        displays: [1],
+        now: at(1),
+        gate: returning,
+        exclusions: .defaults,
+        apply: { _ in true }
+    )
+    #expect(recovered == .applied(tightened: true))
+    #expect(visibility(returning.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+}
+
+@Test func theSameFailedWideningWithoutLocalOnlyWindowsKeepsItsOutcomes() async {
+    var shown = trialPlan()
+    shown.localOnlyBrowserWindows = [:]
+    var lost = shown
+    lost.exceptedWindowIDs = []
+
+    let gate = makeGate(Listing(), plan: shown)
+    var state = await afterAFailedWidening(to: readableBoard(), from: shown, gate: gate)
+    let waiting = await state.sync(
+        to: lost,
+        displays: [1],
+        now: at(0.1),
+        gate: gate,
+        exclusions: .defaults,
+        apply: { _ in true }
+    )
+    #expect(waiting == .waiting(tightened: false))
+    let recovered = await state.sync(
+        to: shown,
+        displays: [1],
+        now: at(1),
+        gate: gate,
+        exclusions: .defaults,
+        apply: { _ in true }
+    )
+    #expect(recovered == .applied(tightened: false))
+}

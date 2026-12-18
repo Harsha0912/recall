@@ -53,15 +53,17 @@ struct FilterSync: Sendable {
         apply: @Sendable (UInt32) async -> Bool
     ) async -> Outcome {
         let generation = gate.generation
+        let relabels = agreed.map { target.makesLocalOnly(beyond: $0) } ?? false
         let behind = behind(target, displays: displays)
         guard !behind.isEmpty else {
             for display in displays { onDisplay[display] = target }
             guard isFailing || agreed != target else { return .unchanged }
             let recovered = isFailing
             succeed(target, gate: gate, exclusions: exclusions)
-            return recovered ? .applied(tightened: false) : .adopted
+            return recovered || relabels ? .applied(tightened: relabels) : .adopted
         }
-        let tightening = behind.contains { change(to: target, on: $0) == .tightens }
+        let tightening =
+            relabels || behind.contains { change(to: target, on: $0) == .tightens }
         if tightening {
             gate.filterChanging()
         }
