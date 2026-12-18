@@ -131,11 +131,12 @@ struct PromptSubmitHookCommand: ParsableCommand {
     }
 
     static func clipped(_ text: String, to length: Int) -> String {
-        let unmarked =
-            text
-            .replacingOccurrences(of: MomentStore.highlightStart, with: "")
-            .replacingOccurrences(of: MomentStore.highlightEnd, with: "")
-        let plain = OutgoingText.shown(unmarked)
+        let marks = [MomentStore.highlightStart, MomentStore.highlightEnd]
+        let unmarked = marks.reduce(OutgoingText.snippet(text)) {
+            $0.replacingOccurrences(of: $1, with: "", options: .literal)
+        }
+        let plain =
+            unmarked
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
         guard plain.count > length else { return plain }

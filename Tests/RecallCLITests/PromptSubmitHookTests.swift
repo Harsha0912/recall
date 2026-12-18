@@ -122,6 +122,41 @@ private let cue = #"find "connection refused by the server" I saw"#
     #expect(!line.unicodeScalars.contains { $0.value == 0x202E || $0.value == 0xE0041 })
 }
 
+@Test func aSnippetIsMaskedWithAndWithoutItsHighlightMarks() throws {
+    let london = try #require(TimeZone(identifier: "Europe/London"))
+    let key = "AK" + "IA" + String(repeating: "Q7", count: 8)
+    var split = hit(0)
+    split.title = ""
+    split.snippet = "…id " + key + "**Z** end"
+    var labelled = hit(0)
+    labelled.title = ""
+    labelled.snippet = "…the **password**: hunter2 then"
+
+    let withheld = PromptSubmitHookCommand.line(split, now: afternoon, timeZone: london)
+    let masked = PromptSubmitHookCommand.line(labelled, now: afternoon, timeZone: london)
+
+    #expect(withheld.hasSuffix(" | [REDACTED:snippet]"))
+    #expect(!withheld.contains(key))
+    #expect(masked.hasSuffix(" | …the password: [REDACTED:password]"))
+}
+
+@Test func everyHookFieldUsesTheSameMaskingBeforeRemovingMarks() throws {
+    let london = try #require(TimeZone(identifier: "Europe/London"))
+    var marked = hit(0)
+    marked.title = "**Release** notes"
+
+    let line = PromptSubmitHookCommand.line(marked, now: afternoon, timeZone: london)
+
+    #expect(line.contains(": Release notes | …the connection refused by the server"))
+    marked.title = "**Password**: example"
+    marked.app = "**PIN**: 4321"
+    let hidden = PromptSubmitHookCommand.line(marked, now: afternoon, timeZone: london)
+    #expect(!hidden.contains("example"))
+    #expect(!hidden.contains("4321"))
+    #expect(hidden.contains("[REDACTED:password]"))
+    #expect(hidden.contains("[REDACTED:pin]"))
+}
+
 @Test func theHookNeverCopiesTheDatabaseForAnUpgrade() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
