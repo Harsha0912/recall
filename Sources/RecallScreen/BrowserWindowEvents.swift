@@ -8,12 +8,19 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
     public static let slowRetry = Duration.seconds(30)
     public static let trustCheck = Duration.seconds(5)
 
+    private struct Watch {
+        let id = UUID()
+        var token: (any BrowserWatchToken)?
+        var observing = false
+        var attempt = -1
+    }
+
     private let host: any BrowserWatchHost
     private let lock = NSLock()
     private var session = 0
     private var onEvent: (@Sendable () -> Void)?
-    private var watched: [Int32: any BrowserWatchToken] = [:]
-    private var retries: [Int32: any BrowserWatchToken] = [:]
+    private var watches: [Int32: Watch] = [:]
+    private var quitDuringScan: Set<Int32>?
     private var browsers: (any BrowserWatchToken)?
     private var trustTimer: (any BrowserWatchToken)?
     private var watchesWindows = false
@@ -27,7 +34,7 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
     }
 
     public var watchedProcessIDs: Set<Int32> {
-        lock.withLock { Set(watched.keys) }
+        lock.withLock { Set(watches.compactMap { $0.value.observing ? $0.key : nil }) }
     }
 
     public func start(onEvent: @escaping @Sendable () -> Void) {
@@ -38,7 +45,7 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
             return session
         }
         let observer = host.observeBrowsers(
-            launched: { [weak self] in self?.launched($0, session: current) },
+            launched: { [weak self] in self?.begin($0, session: current, launched: true) },
             quit: { [weak self] in self?.quit($0, session: current) }
         )
         let kept = lock.withLock {
@@ -58,13 +65,13 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
             defer {
                 session += 1
                 onEvent = nil
-                watched = [:]
-                retries = [:]
+                watches = [:]
+                quitDuringScan = nil
                 browsers = nil
                 trustTimer = nil
                 watchesWindows = false
             }
-            return Array(watched.values) + Array(retries.values)
+            return watches.values.compactMap(\.token)
                 + [browsers, trustTimer].compactMap { $0 }
         }
         for token in tokens {
@@ -89,81 +96,70 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
             guard current == session else { return false }
             trustTimer = nil
             watchesWindows = true
+            quitDuringScan = []
             return true
         }
         guard kept else { return }
         for processID in host.runningBrowsers() {
-            watch(processID, attempt: 0, session: current)
+            begin(processID, session: current, launched: false)
+        }
+        lock.withLock {
+            if current == session { quitDuringScan = nil }
         }
     }
 
-    private func launched(_ processID: Int32, session current: Int) {
-        let (handler, watches) = lock.withLock { () -> ((@Sendable () -> Void)?, Bool) in
-            current == session ? (onEvent, watchesWindows) : (nil, false)
+    private func begin(_ processID: Int32, session current: Int, launched: Bool) {
+        let registration = Watch()
+        let start = lock.withLock { () -> (handler: @Sendable () -> Void, old: Watch?)? in
+            guard current == session, let onEvent else { return nil }
+            if !launched, watches[processID] != nil || quitDuringScan?.contains(processID) == true {
+                return nil
+            }
+            let old = watchesWindows ? watches.updateValue(registration, forKey: processID) : nil
+            return (onEvent, old)
         }
-        guard let handler else { return }
-        handler()
-        guard watches else { return }
-        forget(processID, session: current)
-        watch(processID, attempt: 0, session: current)
+        guard let start else { return }
+        if launched { start.handler() }
+        start.old?.token?.cancel()
+        watch(processID, attempt: 0, id: registration.id)
     }
 
     private func quit(_ processID: Int32, session current: Int) {
-        forget(processID, session: current)
-    }
-
-    private func forget(_ processID: Int32, session current: Int) {
-        let tokens = lock.withLock { () -> [any BrowserWatchToken] in
-            guard current == session else { return [] }
-            defer {
-                watched[processID] = nil
-                retries[processID] = nil
-            }
-            return [watched[processID], retries[processID]].compactMap { $0 }
-        }
-        for token in tokens {
-            token.cancel()
-        }
-    }
-
-    private func watch(_ processID: Int32, attempt: Int, session current: Int) {
-        guard let onEvent = lock.withLock({ current == session ? onEvent : nil }) else { return }
-        guard let token = host.watchWindowsCreated(processID: processID, onEvent: onEvent) else {
-            retry(processID, attempt: attempt, session: current)
-            return
-        }
-        let replaced = lock.withLock { () -> [any BrowserWatchToken]? in
+        let old = lock.withLock { () -> Watch? in
             guard current == session else { return nil }
-            defer {
-                watched[processID] = token
-                retries[processID] = nil
-            }
-            return [watched[processID], retries[processID]].compactMap { $0 }
+            quitDuringScan?.insert(processID)
+            return watches.removeValue(forKey: processID)
         }
-        guard let replaced else {
-            token.cancel()
-            return
-        }
-        for old in replaced {
-            old.cancel()
-        }
+        old?.token?.cancel()
     }
 
-    private func retry(_ processID: Int32, attempt: Int, session current: Int) {
-        let delay =
-            attempt < Self.retryDelays.count ? Self.retryDelays[attempt] : Self.slowRetry
-        let timer = host.schedule(after: delay) { [weak self] in
-            self?.watch(processID, attempt: attempt + 1, session: current)
-        }
-        let replaced = lock.withLock { () -> (any BrowserWatchToken)?? in
-            guard current == session else { return nil }
-            defer { retries[processID] = timer }
-            return .some(retries[processID])
-        }
-        guard let replaced else {
-            timer.cancel()
+    private func watch(_ processID: Int32, attempt: Int, id: UUID) {
+        guard let handler = lock.withLock({ watches[processID]?.id == id ? onEvent : nil }) else {
             return
         }
-        replaced?.cancel()
+        let observer = host.watchWindowsCreated(processID: processID, onEvent: handler)
+        let token: any BrowserWatchToken
+        if let observer {
+            token = observer
+        } else {
+            guard lock.withLock({ watches[processID]?.id == id }) else { return }
+            let delay =
+                attempt < Self.retryDelays.count ? Self.retryDelays[attempt] : Self.slowRetry
+            token = host.schedule(after: delay) { [weak self] in
+                self?.watch(processID, attempt: attempt + 1, id: id)
+            }
+        }
+        let unused = lock.withLock { () -> (any BrowserWatchToken)? in
+            guard var entry = watches[processID], entry.id == id, entry.attempt < attempt else {
+                return token
+            }
+            let old = entry.token
+            entry.token = token
+            entry.observing = observer != nil
+            entry.attempt = attempt
+            watches[processID] = entry
+            return old
+        }
+        unused?.cancel()
     }
 }
