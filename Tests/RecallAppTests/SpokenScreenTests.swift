@@ -290,7 +290,9 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
 private func heard(_ fixture: TimelineFixture, _ offset: TimeInterval, length: TimeInterval)
     throws -> SearchItem
 {
-    try fixture.speech(offset, length: length, segment: try fixture.recording(33, seconds: 8))
+    let whole = Int(length.rounded(.up)) + 1
+    let tape = try fixture.recording(offset, seconds: whole)
+    return try fixture.speech(offset, length: length, segment: tape)
 }
 
 private func everywhere(
