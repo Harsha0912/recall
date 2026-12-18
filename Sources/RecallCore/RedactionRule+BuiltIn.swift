@@ -37,6 +37,8 @@ extension RedactionRule {
         urlRandomParameter,
     ]
 
+    static let assignmentSign = #"[:=\x{FF1A}\x{FF1D}]"#
+
     static func wrapped(_ keyCharacters: String) -> String {
         #"(?:\r?\n"# + keyCharacters + #"{1,100}(?=\r?\n|\z))?"#
     }
@@ -142,7 +144,7 @@ extension RedactionRule {
         name: "Key, token or secret assignment",
         label: "api-key",
         regex: #"(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:key|token|secret)[A-Za-z0-9_.-]{0,40}"#
-            + #"["']?\s{0,5}[:=]\s{0,5}["']?([A-Za-z0-9_+/=.-]{20,})"#,
+            + #"["']?\s{0,5}"# + assignmentSign + #"\s{0,5}["']?([A-Za-z0-9_+/=.-]{20,})"#,
         caseInsensitive: true,
         secretGroup: 1,
         isSecret: SecretChecks.looksRandom

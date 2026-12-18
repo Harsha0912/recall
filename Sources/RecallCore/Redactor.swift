@@ -91,9 +91,7 @@ public struct Redactor: Sendable {
         {
             return (text, [])
         }
-        if rule.requiresAssignmentSeparator,
-            !text.utf8.contains(where: { $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: "=") })
-        {
+        if rule.requiresAssignmentSeparator, !Self.containsAssignmentSign(text) {
             return (text, [])
         }
         let original = text as NSString
@@ -137,6 +135,22 @@ public struct Redactor: Sendable {
     }
 
     private static let overlapWindow = 1_024
+
+    static func containsAssignmentSign(_ text: String) -> Bool {
+        var lead: UInt8 = 0
+        var middle: UInt8 = 0
+        for byte in text.utf8 {
+            if byte == UInt8(ascii: ":") || byte == UInt8(ascii: "=") {
+                return true
+            }
+            if lead == 0xEF, middle == 0xBC, byte == 0x9A || byte == 0x9D {
+                return true
+            }
+            lead = middle
+            middle = byte
+        }
+        return false
+    }
 
     private static func merged(_ ranges: [NSRange]) -> [NSRange] {
         var result: [NSRange] = []
