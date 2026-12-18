@@ -367,6 +367,7 @@ final class ShareApprovalModel {
     private(set) var state = ShareApprovalState.empty
     private(set) var presentation = UUID()
     private(set) var replaced = false
+    private(set) var earlierSent: Date?
     private var current: ShareSubmission?
     private var deadline = Date.distantPast
     private var timer: Task<Void, Never>?
@@ -389,13 +390,14 @@ final class ShareApprovalModel {
 
     func review(_ material: ShareMaterial) {
         let replacing = state != .empty
-        leave()
+        let answer = leave()
         replaced = replacing
+        earlierSent = if case .sent(let time) = answer { time } else { nil }
         state = .reviewing(material)
     }
 
-    func requestEnded(_ ending: ShareEnding) {
-        guard case .reviewing(let material) = state else { return }
+    func requestEnded(_ ending: ShareEnding, for shown: ShareFingerprint) {
+        guard case .reviewing(let material) = state, material.fingerprint == shown else { return }
         switch ending {
         case .sent, .withdrawn: return
         case .expired, .replaced, .disconnected, .blocked: break
@@ -479,10 +481,9 @@ final class ShareApprovalModel {
     private func expire(_ submission: ShareSubmission) {
         guard current == submission, case .submitting(let material) = state else { return }
         state =
-            if case .sent(let time) = leave() {
-                .ended(material, .sent(time))
-            } else {
-                .refused(material, .timedOut)
+            switch leave() ?? .withdrawn {
+            case .withdrawn: .refused(material, .timedOut)
+            case let ending: .ended(material, ending)
             }
     }
 

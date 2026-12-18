@@ -68,7 +68,7 @@ struct ShareApprovalView: View {
         guard let shown else {
             return model.state == .empty ? "Nothing selected" : "No active approval"
         }
-        let name = shown.material.recipient.name
+        let name = Self.plain(shown.material.recipient.name)
         return switch shown.phase {
         case .open, .waiting: "Share with \(name)?"
         case .approved: "Approved once for \(name)"
@@ -82,9 +82,9 @@ struct ShareApprovalView: View {
         guard let material = shown?.material else { return nil }
         let recipient = material.recipient
         let parts: [String?] = [
-            recipient.launcher.map { "Started by \($0)" },
-            recipient.pairing.map { "Paired \($0)" },
-            recipient.code.map { "Request \($0)" },
+            recipient.launcher.map { "Started by \(Self.plain($0))" },
+            recipient.pairing.map { "Paired \(Self.plain($0))" },
+            recipient.code.map { "Request \(Self.plain($0))" },
             "Connection \(recipient.registration.uuidString.prefix(8))",
             material.displayID.map { "Display \($0)" },
         ]
@@ -93,19 +93,29 @@ struct ShareApprovalView: View {
 
     var consequence: String? {
         guard let shown, shown.material.screenCount > 0 else { return nil }
-        let name = shown.material.recipient.name
+        let name = Self.plain(shown.material.recipient.name)
         let limit =
             "Revoke stops a fetch that hasn’t happened. It can’t take back screens already sent."
         let seconds = ShareApprovalModel.lifetime.components.seconds
         return switch shown.phase {
-        case .open, .waiting, .refused:
+        case .open, .waiting:
             "\(name) can fetch exactly these pixels once, within \(seconds) seconds of approval. "
                 + limit
         case .approved(let until):
             "Waiting for \(name) to fetch these pixels once, until "
                 + "\(until.formatted(.dateTime.hour().minute().second())). \(limit)"
-        case .ended: nil
+        case .refused, .ended: nil
         }
+    }
+
+    private static func plain(_ text: String) -> String {
+        let kept = text.unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: false
+            default: scalar != "·"
+            }
+        }
+        return String(String(String.UnicodeScalarView(kept)).prefix(40))
     }
 
     var warning: String? {
@@ -117,7 +127,10 @@ struct ShareApprovalView: View {
         guard let shown else { return nil }
         return switch shown.phase {
         case .open where model.replaced && shown.material.screenCount > 0:
-            "The preview or recipient changed. Check both before approving."
+            (model.earlierSent.map {
+                "The earlier approval was already sent at "
+                    + "\($0.formatted(.dateTime.hour().minute().second())). "
+            } ?? "") + "The preview or recipient changed. Check both before approving."
         case .open, .approved: shown.material.summary
         case .waiting: "Waiting for confirmation…"
         case .refused(let reason): reason.message
