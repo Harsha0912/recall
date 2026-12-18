@@ -225,14 +225,15 @@ public struct TextWalker {
         state.seen.insert(text)
 
         let room = limits.maxCharacters - state.characterCount
-        if text.count > room {
+        let count = text.count
+        if count > room {
             if let cut = Self.cutAtWordBoundary(text, maxLength: room) {
                 state.lines.append(cut)
             }
             state.characterCount = limits.maxCharacters
         } else {
             state.lines.append(text)
-            state.characterCount += text.count
+            state.characterCount += count
         }
         if state.characterCount >= limits.maxCharacters {
             Self.dropTrailingDigits(from: &state.lines)
