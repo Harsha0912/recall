@@ -137,7 +137,13 @@ struct TimelineEvidence: Sendable {
                 continue
             }
             guard current == period.item.source else {
-                withhold(period.item, .changed)
+                var item = period.item
+                item.source = current
+                if window != nil, let fresh = TimelinePeriod(item), fresh.source == period.source {
+                    kept.append(fresh)
+                } else {
+                    withhold(period.item, .changed)
+                }
                 continue
             }
             kept.append(period)

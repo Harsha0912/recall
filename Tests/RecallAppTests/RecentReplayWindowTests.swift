@@ -330,3 +330,59 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
     #expect(shown(60) == 8)
     #expect(evidence.selection.length == 60)
 }
+
+@Test func replayLoadTakesTheCurrentVersionOfGrownRecordsAndNothingDeleted() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let database = context.database
+    let tape = try fixture.recording(0, seconds: 30)
+    let growing = try fixture.moment(10, updated: 12, app: "Growing", text: "First line")
+    let spoken = try fixture.speech(14, segment: tape, text: "Words")
+    _ = try fixture.moment(30, updated: 32, app: "Gone")
+    try fixture.frameRows([11, 16, 19])
+    let window = replayWindow(fixture, 0, 40)
+    let items = try await RecentReplayWindow.items(in: window, context: context)
+    let before = try await TimelineEvidence.load(items: items, context: context, window: window)
+    guard case .screen(var moment) = growing.source, case .audio(var record) = spoken.source else {
+        Issue.record("Expected one screen moment and one transcript")
+        return
+    }
+    moment.text += "\nSecond line"
+    moment.updatedAt = fixture.start.addingTimeInterval(20)
+    try database.moments.update(moment)
+    record.speaker = "Speaker 2"
+    #expect(try database.transcripts.updateSpeakers(of: [record]) == 1)
+    try database.moments.delete(
+        from: fixture.start.addingTimeInterval(29),
+        to: fixture.start.addingTimeInterval(33)
+    )
+
+    let evidence = try await TimelineEvidence.load(items: items, context: context, window: window)
+
+    #expect(evidence.lines.map(\.text) == ["First line\nSecond line", "Words"])
+    #expect(evidence.unavailable.map(\.reason) == [.deleted])
+    let current = try #require(try TimelineEvidence.stored(growing.source, database: database))
+    #expect(evidence.selection.periods.first?.item.source == current)
+    #expect(
+        evidence.selection.periods.map {
+            [$0.start, $0.end].map { $0.timeIntervalSince(fixture.start) }
+        } == [[10, 20], [14, 16]]
+    )
+    #expect(
+        evidence.frames.map { $0.map { $0.record.capturedAt.timeIntervalSince(fixture.start) } }
+            == [[11, 16, 19]]
+    )
+    let late = try #require(evidence.selection.place(at: 18))
+    #expect(evidence.frame(at: late)?.record.capturedAt == fixture.start.addingTimeInterval(16))
+    let speech = try #require(evidence.speech[try timelineSource(spoken)])
+    #expect(speech.record.speaker == "Speaker 2")
+    #expect(try speech.isCurrent(in: database))
+
+    await #expect(throws: TimelineChanged.self) {
+        try await TimelineEvidence.probe(before.selection.stretches[0], context: context)
+    }
+    let focused = try await TimelineEvidence.load(items: items, context: context)
+    #expect(focused.lines.isEmpty)
+    #expect(focused.unavailable.map(\.reason) == [.changed, .changed, .deleted])
+}
