@@ -276,7 +276,8 @@ actor StreamRecorder {
     }
 
     private var heardSteadyAudio: Bool {
-        Double(runSamples) / Double(AudioChunk.transcriptionSampleRate) >= timing.steadyAudio
+        stream == .mic
+            && Double(runSamples) / Double(AudioChunk.transcriptionSampleRate) >= timing.steadyAudio
     }
 
     private func scheduleRetry(after delay: TimeInterval) {

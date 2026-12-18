@@ -24,7 +24,9 @@ private enum Run {
     static let blip = Run.audio(seconds: 0.1)
 }
 
-private func restartWaits(failingStarts: Int = 0, runs: [Run]) async throws -> [TimeInterval] {
+private func restartWaits(stream: AudioStream = .mic, failingStarts: Int = 0, runs: [Run])
+    async throws -> [TimeInterval]
+{
     let waits = RetryWaits()
     let away = AwaySwitch()
     var timing = RetryTiming(afterInterruption: 1, afterFailure: 5, longest: 60, steadyAudio: 3)
@@ -32,38 +34,43 @@ private func restartWaits(failingStarts: Int = 0, runs: [Run]) async throws -> [
     let frozen = ContinuousClock.now
     let context = try makeTestContext()
     defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
-    let mic = FakeAudioInput(failingStarts: failingStarts)
+    let input = FakeAudioInput(failingStarts: failingStarts)
     let recorder = AudioRecorder(
         context: context,
         chunkHandler: CollectingHandler(),
-        inputs: [.mic: mic],
-        options: AudioRecorderOptions(streams: [.mic]),
+        inputs: [stream: input],
+        options: AudioRecorderOptions(streams: [stream]),
         timing: timing,
         workFolder: context.dataDirectory.appendingPathComponent("work"),
         watchesSleep: false,
         isAway: { away.isAway },
         now: { frozen }
     )
+    if stream == .system { await recorder.apply(RecordingState(callMode: true)) }
     try await recorder.start()
     for (index, run) in runs.enumerated() {
         let attempt = failingStarts + index + 1
-        await mic.started(times: attempt)
+        await input.started(times: attempt)
         switch run {
         case .audio(let seconds):
-            mic.push(TestAudio.syllables(seconds: seconds), startingAt: Date())
+            input.push(TestAudio.syllables(seconds: seconds), startingAt: Date())
         case .awayOnly:
             away.set(true)
-            mic.push(TestAudio.syllables(seconds: 5), startingAt: Date())
+            input.push(TestAudio.syllables(seconds: 5), startingAt: Date())
             away.set(false)
         case .silent:
             break
         }
-        mic.interrupt()
+        input.interrupt()
         _ = await waits.requested(attempt)
     }
-    await mic.started(times: failingStarts + runs.count + 1)
+    await input.started(times: failingStarts + runs.count + 1)
     let delays = await waits.requested(failingStarts + runs.count)
-    #expect(await eventually(within: 5) { await recorder.statusLine().hasPrefix("mic recording") })
+    #expect(
+        await eventually(within: 5) {
+            await recorder.statusLine().hasPrefix("\(stream.rawValue) recording")
+        }
+    )
     await recorder.stop()
     return delays
 }
@@ -72,6 +79,14 @@ private func restartWaits(failingStarts: Int = 0, runs: [Run]) async throws -> [
     @Test func deviceChangesAfterSteadyAudioRestartAfterTheShortWait() async throws {
         let waits = try await restartWaits(runs: Array(repeating: .steady, count: 5))
         #expect(waits == [1, 1, 1, 1, 1])
+    }
+
+    @Test func systemAudioKeepsBackingOffEvenWhenSamplesArrive() async throws {
+        let waits = try await restartWaits(
+            stream: .system,
+            runs: Array(repeating: .audio(seconds: 5), count: 5)
+        )
+        #expect(waits == [1, 10, 20, 40, 60])
     }
 
     @Test func aFlappingDeviceThatDeliversOneShortBatchKeepsBackingOff() async throws {

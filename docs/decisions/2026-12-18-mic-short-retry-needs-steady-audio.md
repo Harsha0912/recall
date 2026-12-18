@@ -15,6 +15,8 @@ The recorder counts the audio each run actually takes in. It counts samples afte
 
 A device that flaps when the mic opens usually delivers a callback or two, about 100 ms each, before it posts a change. A real switch, such as putting on a headset during a call, delivers continuous audio for longer than that. 3 seconds is 30 typical batches. That is well above a flapping device's output and still much shorter than the 30 second rule. Before a flapping device that delivers 3 seconds of audio per run can restart, it has to wait those 3 seconds plus a 1 second wait. That caps it at about one restart every 4 seconds. A device that delivers less keeps backing off to 60 seconds.
 
+This faster recovery is limited to the microphone. A system audio stream that stops repeatedly still backs off even if it delivers a few seconds of sound on each attempt. This limits requests to the shared screen capture service.
+
 ## Boundaries
 
 Permission handling, discards, pause, away and what is saved do not change. Only the time before the next start changes. A short chunk is still saved when the device stops.
