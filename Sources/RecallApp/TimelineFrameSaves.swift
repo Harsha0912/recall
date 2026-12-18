@@ -28,6 +28,72 @@ enum TimelineFrameRanges {
     }
 }
 
+enum SpokenFrameRanges {
+    static func isSpeechOnly(_ items: [SearchItem]) -> Bool {
+        !items.isEmpty
+            && items.allSatisfy { item in
+                if case .audio = item.source { true } else { false }
+            }
+    }
+
+    static func speech(
+        _ items: [SearchItem],
+        now: Date,
+        stored: (SearchItem.Source) throws -> SearchItem.Source?,
+        away: (Date, Date) throws -> [DateInterval]
+    ) rethrows -> [ClosedRange<Date>] {
+        var found: [ClosedRange<Date>] = []
+        for item in items {
+            guard case .audio(let record) = item.source, record.startedAt < record.endedAt,
+                record.endedAt <= now,
+                now.timeIntervalSince(record.endedAt) < TimelineEvidence.recentLimit,
+                let current = try stored(item.source),
+                TimelineEvidence.continues(current, from: item.source),
+                try away(record.startedAt, now).isEmpty
+            else { return [] }
+            found.append(record.startedAt...record.endedAt)
+        }
+        return TimelineFrameSaves.merged(found)
+    }
+
+    @concurrent
+    static func speech(_ items: [SearchItem], now: Date, database: RecallDatabase) async
+        -> [ClosedRange<Date>]
+    {
+        let found = try? speech(
+            items,
+            now: now,
+            stored: { try TimelineEvidence.stored($0, database: database) },
+            away: { try database.moments.awayStretches(from: $0, to: $1) }
+        )
+        return found ?? []
+    }
+
+    @concurrent
+    static func load(_ items: [SearchItem], now: Date, database: RecallDatabase) async
+        -> [ClosedRange<Date>]
+    {
+        let spoken = await speech(items, now: now, database: database)
+        guard !spoken.isEmpty else { return [] }
+        return await RecentFrameRanges.load(spoken, now: now, database: database)
+    }
+
+    static func rechecked(
+        _ items: [SearchItem],
+        database: RecallDatabase,
+        now: @escaping @Sendable () -> Date,
+        save: @escaping TimelineFrameSaves.Save
+    ) -> TimelineFrameSaves.Save {
+        { ranges, isWanted in
+            await save(ranges) {
+                guard await isWanted() else { return false }
+                let spoken = await speech(items, now: now(), database: database)
+                return !spoken.isEmpty
+            }
+        }
+    }
+}
+
 @MainActor
 final class TimelineFrameSaves {
     typealias Ranges = @Sendable ([SearchItem]) async -> [ClosedRange<Date>]
@@ -114,18 +180,40 @@ extension AppDelegate {
                 show(selected)
                 guard let self, let sources = self.sources else { return }
                 let database = selected.context.database
+                let spoken = SpokenFrameRanges.isSpeechOnly(selected.items)
+                let save: TimelineFrameSaves.Save = { ranges, isWanted in
+                    await sources.saveBuffered(capturedIn: ranges, isWanted: isWanted)
+                }
                 self.timelineFrames.timelineOpened(
                     selected.items,
-                    ranges: { await TimelineFrameRanges.load($0, database: database) },
+                    ranges: { items in
+                        guard spoken else {
+                            return await TimelineFrameRanges.load(items, database: database)
+                        }
+                        return await SpokenFrameRanges.load(items, now: Date(), database: database)
+                    },
                     isShowing: { [weak self, weak model] in
                         guard let self, !self.controller.state.control.paused else {
                             return false
                         }
+                        if spoken {
+                            let capture = RecentCapture(
+                                self.controller.state,
+                                visualAllowed: self.lifecycleCoordinator.visualRecordAllowed
+                            )
+                            guard capture == .recording, self.sources === sources else {
+                                return false
+                            }
+                        }
                         return model?.timeline?.items == selected.items && selected.canAccess()
                     },
-                    save: { ranges, isWanted in
-                        await sources.saveBuffered(capturedIn: ranges, isWanted: isWanted)
-                    }
+                    save: spoken
+                        ? SpokenFrameRanges.rechecked(
+                            selected.items,
+                            database: database,
+                            now: { Date() },
+                            save: save
+                        ) : save
                 )
             }
             return actions
