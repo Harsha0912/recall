@@ -49,6 +49,26 @@ final class OnboardingModel {
         }
     }
 
+    private(set) var startError: String?
+
+    func requestRecording(in directory: URL) -> Bool {
+        refresh()
+        guard steps.contains(where: { $0.isDone }) else {
+            startError = "Allow at least one permission, or choose Skip for now."
+            return false
+        }
+        do {
+            try OnboardingRecord(skipped: missing).save(in: directory)
+            _ = try RecordingControl(dataDirectory: directory).update { $0.paused = false }
+            startError = nil
+            return true
+        } catch {
+            startError =
+                "Could not confirm recording. Check the Recall menu and free disk space, then retry."
+            return false
+        }
+    }
+
     func startPolling() {
         polling?.cancel()
         polling = Task { [weak self] in
