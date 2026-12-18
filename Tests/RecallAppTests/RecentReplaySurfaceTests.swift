@@ -42,6 +42,11 @@ private func row(_ name: String, at offset: TimeInterval) -> SearchItem {
 }
 
 @MainActor
+private final class Flag {
+    var on = true
+}
+
+@MainActor
 private final class Opened {
     var sessions: [TimelineSession] = []
 }
@@ -148,10 +153,10 @@ private func openPanel(_ fixture: PanelSearchFixture?) throws -> (
     let (panel, model, _) = try openPanel(fixture)
     panel.enterRecent()
     let session = try #require(model.timeline)
-    var allowed = true
-    let gate = model.gate(session) { allowed }
+    let allowed = Flag()
+    let gate = model.gate(session) { allowed.on }
     #expect(gate())
-    allowed = false
+    allowed.on = false
     #expect(!gate())
     for _ in 0..<20 where model.timeline != nil { await Task.yield() }
     #expect(model.timeline == nil)
