@@ -163,6 +163,79 @@ struct VisualPeerGlueTests {
         session.released(list, .none)
     }
 
+    @Test func revokingCodexInAnotherProcessAlsoEndsTextOnItsOpenRelay() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString
+        )
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let registrations = VisualRegistrations(dataDirectory: folder)
+        let codex = try registrations.register(.codex, now: .now)
+        let t3 = try registrations.register(.t3, now: .now)
+        let pairings = VisualPairings(registrations: registrations)
+        let trust = VisualRegisteredTrust(
+            relay: VisualCodeIdentity(team: "RELAYTEAM1", identifier: "recall"),
+            registrations: registrations,
+            pairings: pairings,
+            isLocked: { false }
+        )
+        let glue = VisualPeerGlue(
+            gate: VisualGate(trust: trust, origin: VisualUnprovenOrigin(), locked: { false }),
+            pairings: pairings,
+            serve: { _ in MCPServer(nothingRecordedIn: folder) },
+            isLocked: { false }
+        )
+        let sockets = Sockets()
+        glue.attach(sockets)
+        let first = admission(registration: codex.id)
+        let other = admission(registration: t3.id)
+        let session = try #require(glue.admit(first))
+        let independent = try #require(glue.admit(other))
+        sockets.open(first.session)
+        sockets.open(other.session)
+        let list = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)
+        #expect(await session.handle(list) != nil)
+        let cli = VisualRegistrations(dataDirectory: folder)
+        try cli.revoke(.codex)
+        let fresh = try cli.register(.codex, now: .now)
+        #expect(fresh.id != codex.id)
+        #expect(await session.handle(list) == nil)
+        #expect(sockets.closed == [first.session])
+        #expect(glue.admit(admission(registration: codex.id)) == nil)
+        #expect(glue.admit(admission(registration: fresh.id)) != nil)
+        #expect(await independent.handle(list) != nil)
+    }
+
+    @Test func aReplyLosingAccessWhileInFlightIsWithheldAndSettledOnce() async throws {
+        let attempt = UUID()
+        let image = try imageReply(attempt)
+        let text = Data(#"{"jsonrpc":"2.0","id":1,"result":{}}"#.utf8)
+        for reply in [text, image] {
+            let allowed = OSAllocatedUnfairLock(initialState: true)
+            let closed = OSAllocatedUnfairLock(initialState: false)
+            let withheld = OSAllocatedUnfairLock(initialState: [UUID]())
+            let session = VisualPeerSession(
+                serve: { _ in
+                    allowed.withLock { $0 = false }
+                    return reply
+                },
+                live: { allowed.withLock { $0 } },
+                close: { closed.withLock { $0 = true } },
+                end: {},
+                releases: VisualReleases(),
+                settle: { found, outcome in
+                    #expect(outcome == .nothing)
+                    withheld.withLock { $0.append(found) }
+                }
+            )
+            let fetch = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#.utf8)
+            #expect(await session.handle(fetch) == nil)
+            session.released(fetch, .whole)
+            #expect(closed.withLock { $0 })
+            #expect(withheld.withLock { $0 } == (reply == image ? [attempt] : []))
+        }
+    }
+
     private func glue(
         _ trust: Trust,
         _ ended: Ended,

@@ -3,11 +3,13 @@ import Foundation
 public enum VisualClientKind: String, CaseIterable, Codable, Sendable {
     case claudeCode = "claude-code"
     case t3
+    case codex
 
     public var displayName: String {
         switch self {
         case .claudeCode: "Claude Code"
         case .t3: "T3 Code"
+        case .codex: "Codex"
         }
     }
 }
@@ -117,6 +119,9 @@ private struct VisualReceipt: Codable {
 public struct VisualLaunch: Equatable, Sendable {
     public static let serverName = "recall-visual"
     public static let subcommand = ["mcp-visual"]
+    public static let codexTextAccess =
+        "Codex can also use Recall’s text tools. Screen text and transcripts can reach "
+        + "the model provider without a review."
 
     public let command: String
     public let arguments: [String]
@@ -135,6 +140,13 @@ public struct VisualLaunch: Equatable, Sendable {
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
         let entry = T3Entry(command: command, args: arguments, env: [:])
         return (try? encoder.encode(entry)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    public static func codexConnectCommand(recall: URL, dataDirectory: URL) -> String {
+        [
+            ClaudeSetup.quoted(recall.path), "connect", "--client", "codex", "--visual",
+            "--data-dir", ClaudeSetup.quoted(dataDirectory.standardizedFileURL.path),
+        ].joined(separator: " ")
     }
 }
 

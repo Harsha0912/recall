@@ -59,15 +59,9 @@ final class VisualAccessModel {
         refresh()
     }
 
-    func register(_ kind: VisualClientKind) {
+    func showSetup(_ kind: VisualClientKind) {
         do {
-            let registration = try registrations.register(kind, now: Date())
-            let launch = VisualLaunch(
-                recall: recall,
-                dataDirectory: registrations.dataDirectory,
-                registration: registration
-            )
-            setup = (kind, kind == .t3 ? launch.t3Entry : launch.claudeCommand)
+            setup = (kind, try setupText(kind))
             message = nil
         } catch {
             message = "Recall couldn’t save the \(kind.displayName) setup."
@@ -75,13 +69,33 @@ final class VisualAccessModel {
         refresh()
     }
 
+    private func setupText(_ kind: VisualClientKind) throws -> String {
+        switch kind {
+        case .codex:
+            return VisualLaunch.codexConnectCommand(
+                recall: recall,
+                dataDirectory: registrations.dataDirectory
+            )
+        case .t3:
+            return try launch(kind).t3Entry
+        case .claudeCode:
+            return try launch(kind).claudeCommand
+        }
+    }
+
+    private func launch(_ kind: VisualClientKind) throws -> VisualLaunch {
+        VisualLaunch(
+            recall: recall,
+            dataDirectory: registrations.dataDirectory,
+            registration: try registrations.register(kind, now: Date())
+        )
+    }
+
     func remove(_ kind: VisualClientKind) {
         if setup?.kind == kind { setup = nil }
         do {
             try registrations.revoke(kind)
-            message =
-                "Removed \(kind.displayName). Recall refuses its screen image sessions. "
-                + "Also remove \(VisualLaunch.serverName) from its MCP settings."
+            message = Self.removedNote(kind)
         } catch {
             message = "Recall couldn’t remove the \(kind.displayName) setup."
         }
@@ -93,6 +107,32 @@ final class VisualAccessModel {
 
     func closeSetup() {
         setup = nil
+        refresh()
+    }
+
+    static func setupHeading(_ kind: VisualClientKind) -> String {
+        switch kind {
+        case .t3:
+            "Add this MCP server in T3 Code, scoped to one project:"
+        case .claudeCode:
+            "Run this once in Terminal:"
+        case .codex:
+            "Run this once in Terminal. It checks Codex’s MCP settings, then adds "
+                + "\(VisualLaunch.serverName) for your Codex user across projects. "
+                + VisualLaunch.codexTextAccess
+                + " A Codex session must still pair, and you approve every image."
+        }
+    }
+
+    static func removedNote(_ kind: VisualClientKind) -> String {
+        let removed = "Removed \(kind.displayName). Recall refuses its screen image sessions. "
+        switch kind {
+        case .t3, .claudeCode:
+            return removed + "Also remove \(VisualLaunch.serverName) from its MCP settings."
+        case .codex:
+            return removed + "If the \(VisualLaunch.serverName) entry belongs to this setup, "
+                + "also run codex mcp remove \(VisualLaunch.serverName)."
+        }
     }
 }
 

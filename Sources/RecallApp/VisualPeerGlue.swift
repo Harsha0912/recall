@@ -84,7 +84,7 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
             serve: { await server.handle($0) },
             live: { [weak self] in
                 guard let self, !self.isLocked() else { return false }
-                return self.live(peer)
+                return self.live(peer) && self.gate.isRegistered(connection)
             },
             close: { [weak self] in self?.closePeer(peer) },
             end: { [weak self] in self?.ended(connection, peer: peer) },
@@ -136,10 +136,14 @@ struct VisualPeerSession: PeerSession {
             close()
             return nil
         }
-        let reply = await serve(message)
-        if let reply, let attempt = MCPServer.releasedScreenAttempt(in: reply) {
-            releases.expect(request: message, attempt: attempt)
+        guard let reply = await serve(message) else { return nil }
+        let attempt = MCPServer.releasedScreenAttempt(in: reply)
+        guard live() else {
+            if let attempt { settle(attempt, .nothing) }
+            close()
+            return nil
         }
+        if let attempt { releases.expect(request: message, attempt: attempt) }
         return reply
     }
 

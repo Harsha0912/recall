@@ -15,15 +15,17 @@ import Testing
     #expect(try ConnectCommand.parse(["--prompt-hook"]).promptHook)
 }
 
-@Test func connectVisualSelectsOnlyClaudeCodeOrT3() throws {
+@Test func connectVisualSelectsEachClientSeparately() throws {
     #expect(try ConnectCommand.parse(["--client", "t3", "--visual"]).visualKind == .t3)
+    #expect(try ConnectCommand.parse(["--client", "codex", "--visual"]).visualKind == .codex)
     #expect(try ConnectCommand.parse(["--visual"]).visualKind == .claudeCode)
     #expect(try ConnectCommand.parse(["--client", "t3", "--visual", "--revoke"]).revoke)
 
     for refused in [
         ["--client", "t3"],
-        ["--client", "codex", "--visual"],
         ["--revoke"],
+        ["--client", "codex", "--revoke"],
+        ["--client", "codex", "--visual", "--prompt-hook"],
         ["--visual", "--prompt-hook"],
         ["--client", "t3", "--visual", "--prompt-hook"],
     ] {
