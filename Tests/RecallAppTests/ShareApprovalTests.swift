@@ -1325,11 +1325,45 @@ struct ShareApprovalTests {
         }
         #expect(sink.recorded.isEmpty)
 
-        let plain = try material(recipient: labelled(launcher: "T3"))
-        let marked = try material(recipient: labelled(launcher: "T3\u{200B}"))
+        let plain = try material(recipient: labelled(launcher: "com.example.client" + team))
+        let marked = try material(
+            recipient: labelled(launcher: "com.example.client\u{200B}" + team)
+        )
         #expect(plain.fingerprint != marked.fingerprint)
+        model.review(plain)
+        #expect(
+            ShareApprovalView(model: model).detail?.hasPrefix(
+                "Started by com.example.client (ABCDE12345)\n"
+            ) == true
+        )
         model.review(marked)
-        #expect(ShareApprovalView(model: model).detail?.contains("Started by T3\n") == false)
+        #expect(
+            ShareApprovalView(model: model).detail?.hasPrefix(
+                "Started by an app Recall can’t name\n"
+            ) == true
+        )
+
+        let pairingSymbols = Array("ABCDEFGHJKMNPQRSTVWXYZ23456789")
+        for start in stride(from: 0, to: pairingSymbols.count, by: 8) {
+            let symbols = (0..<8).map { pairingSymbols[(start + $0) % pairingSymbols.count] }
+            let pairing = String(symbols[..<4]) + "-" + String(symbols[4...])
+            let issued = labelled(pairing: pairing)
+            #expect(issued.readablePairing == pairing)
+            #expect(issued.isReadable)
+        }
+        let requestSymbols = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        for start in stride(from: 0, to: requestSymbols.count, by: 4) {
+            let code = String((0..<4).map { requestSymbols[start + $0] })
+            let issued = labelled(code: code)
+            #expect(issued.readableCode == code)
+            #expect(issued.isReadable)
+        }
+        for launcher in [
+            "COM.Example.Client9 (Z9Y8X7W6V5)", "com.apple.Terminal (0123456789)",
+            "io.github.some-org.Tool-2 (QWERTYUIOP)",
+        ] {
+            #expect(labelled(launcher: launcher).readableLauncher == launcher)
+        }
     }
 
     @MainActor
