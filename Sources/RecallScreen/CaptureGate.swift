@@ -89,6 +89,8 @@ final class CaptureGate: @unchecked Sendable {
         var visibility: CaptureVisibility
         var windows: [OnScreenWindow]
         var bundleIDs: [Int32: String]
+        var browserProcessIDs: Set<Int32> = []
+        var outsidePlan: Set<Int32> = []
     }
 
     enum Admission: Equatable, Sendable {
@@ -222,12 +224,15 @@ final class CaptureGate: @unchecked Sendable {
             }
         }
         let processes = Set(judged.map(\.processID))
+        let onDisplay = windows.filter { $0.frame.intersects(displayFrame) }.map(\.processID)
         return .allowed(
             Admitted(
                 filter: FilterInEffect(plan),
                 visibility: localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
                 windows: judged,
-                bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) }
+                bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },
+                browserProcessIDs: plan.browserProcessIDs.intersection(processes),
+                outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs)
             )
         )
     }

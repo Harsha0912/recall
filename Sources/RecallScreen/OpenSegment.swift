@@ -1,18 +1,40 @@
 import Foundation
+import RecallCore
 
 final class OpenSegment: @unchecked Sendable {
     let displayID: UInt32
     let startedAt: Date
+    let localOnly: Bool
+    let session: CaptureSessionID?
+    private let coverage: CaptureCoverage?
+    private let pendingKey = UUID()
     private let encoder: any VideoSegmentEncoder
     private let lock = NSLock()
     private var keptFrames: [KeptFrame] = []
+    private var keptMarks: [Mark] = []
+
+    private struct Mark {
+        var windows: [UInt32]
+        var source: SampleSource
+        var apps: VisibleApps?
+    }
     private var busy = false
     private var cancelRequested = false
     private var encoderDone = false
+    private var pendingReleased = false
 
-    init(startingWith frame: ScreenFrame, makeEncoder: MakeVideoEncoder = makeHEVCEncoder) throws {
+    init(
+        startingWith frame: ScreenFrame,
+        localOnly: Bool = false,
+        session: CaptureSessionID? = nil,
+        coverage: CaptureCoverage? = nil,
+        makeEncoder: MakeVideoEncoder = makeHEVCEncoder
+    ) throws {
         displayID = frame.displayID
         startedAt = frame.capturedAt
+        self.localOnly = localOnly
+        self.session = session
+        self.coverage = session == nil ? nil : coverage
         encoder = try makeEncoder(frame.width, frame.height)
     }
 
@@ -44,8 +66,29 @@ final class OpenSegment: @unchecked Sendable {
                     offsetMilliseconds: Int(SegmentEncoder.presentationTime(offset).value)
                 )
             )
+            keptMarks.append(
+                Mark(
+                    windows: Self.affectedWindows(frame.visibility),
+                    source: frame.origin == .snapshot ? .snapshot : .stream,
+                    apps: frame.apps
+                )
+            )
+            if !pendingReleased, let session {
+                coverage?.hold(
+                    pendingKey,
+                    displayID: displayID,
+                    session: session,
+                    from: startedAt,
+                    through: frame.capturedAt
+                )
+            }
             return true
         }
+    }
+
+    func releasePending() {
+        lock.withLock { pendingReleased = true }
+        coverage?.release(pendingKey)
     }
 
     func finish(at end: Date) async throws -> ClosedSegment {
@@ -70,7 +113,30 @@ final class OpenSegment: @unchecked Sendable {
         )
     }
 
+    func evidence() -> SegmentEvidence? {
+        guard let session else { return nil }
+        let restriction: FrameRestriction = localOnly ? .localOnly(.addressUnknown) : .shareable
+        let kept = lock.withLock {
+            zip(keptFrames, keptMarks).map { frame, mark in
+                SegmentEvidence.Kept(
+                    frame: frame,
+                    source: mark.source,
+                    restriction: restriction,
+                    affectedWindows: localOnly ? mark.windows : [],
+                    apps: mark.apps
+                )
+            }
+        }
+        return .kept(session: session, frames: kept)
+    }
+
+    private static func affectedWindows(_ visibility: CaptureVisibility) -> [UInt32] {
+        guard case .localOnly(let windowIDs) = visibility else { return [] }
+        return Array(windowIDs.sorted().prefix(CoverageLimits.maxAffectedWindows))
+    }
+
     func cancel() {
+        releasePending()
         lock.withLock {
             cancelRequested = true
             if !busy { cancelEncoderLocked() }

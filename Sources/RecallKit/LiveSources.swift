@@ -78,7 +78,8 @@ public actor LiveSources {
         screenText: ScreenTextSource,
         isAway: @escaping @Sendable () -> Bool = { false },
         audioAway: @escaping @Sendable () -> Bool = { false },
-        frames: RecentFrames? = nil
+        frames: RecentFrames? = nil,
+        liveCoverage: CaptureCoverage? = nil
     ) -> [any StatusSource] {
         guard let launch = VerificationLaunch.current else { return [] }
         let detection = BrowserDetection(config: context.config)
@@ -112,7 +113,8 @@ public actor LiveSources {
                 context: context,
                 isAway: isAway,
                 recentFrames: frames,
-                reportsSurveyCounts: VerificationLaunch.marked
+                reportsSurveyCounts: VerificationLaunch.marked,
+                liveCoverage: liveCoverage
             ),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]

@@ -11,6 +11,7 @@ actor FrameFlow {
     nonisolated let gate: CaptureGate
     nonisolated let held: HeldFrames
     nonisolated let ledger: FrameLedger
+    nonisolated let witness = AppWitness()
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sync = FilterSync()
@@ -47,6 +48,7 @@ actor FrameFlow {
         session += 1
         self.plan = plan
         sync.started(on: displays, plan: plan)
+        witness.streamShows(plan.includedProcessIDs, on: displays, since: nil)
         gate.filterApplied(plan, exclusions: exclusions)
     }
 
@@ -56,6 +58,7 @@ actor FrameFlow {
         sync.reset()
         gate.reset()
         held.reset()
+        witness.reset()
     }
 
     nonisolated func fillTicket(onDisplay displayID: UInt32, at frame: CGRect) -> FillTicket? {
@@ -64,6 +67,11 @@ actor FrameFlow {
 
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
+        guard frame.origin != .snapshot || frame.fillTicket != nil else {
+            witness.forget(frame.displayID)
+            ledger.dropped(.filterChanging)
+            return false
+        }
         switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
         case .allowed(let admitted):
             let front = gate.frontWindow()
@@ -77,6 +85,7 @@ actor FrameFlow {
                     at: now()
                 )
             {
+                witness.forget(frame.displayID)
                 ledger.dropped(refusal)
                 return refusal == .unjudgedWindow
             }
@@ -84,6 +93,12 @@ actor FrameFlow {
             stamped.filter = admitted.filter
             stamped.visibility = frame.visibility.merged(with: admitted.visibility)
                 .merged(with: frame.fillTicket?.visibility ?? .eligible)
+            stamped.apps = witness.apps(
+                for: admitted,
+                displayID: frame.displayID,
+                from: frame.earliestCapture,
+                listedAt: frame.heldAt
+            )
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.front = front.map {
                 FrameFront(
@@ -95,9 +110,11 @@ actor FrameFlow {
             held.add(stamped)
             return false
         case .filterChanging:
+            witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
             return false
         case .unjudgedWindow:
+            witness.forget(frame.displayID)
             ledger.dropped(.unjudgedWindow)
             return true
         }
@@ -116,14 +133,21 @@ actor FrameFlow {
         let current = session
         ledger.surveyTook(now() - startedAt)
         var state = sync
+        let witness = witness
+        let clock = now
+        let streamed = target.includedProcessIDs
         let outcome = await state.sync(
             to: target,
             displays: displays,
             now: now(),
             gate: gate,
-            exclusions: exclusions,
-            apply: apply
-        )
+            exclusions: exclusions
+        ) { display in
+            witness.streamMayShow(streamed, on: display)
+            let applied = await apply(display)
+            if applied { witness.streamShows(streamed, on: [display], since: clock()) }
+            return applied
+        }
         guard current == session else { return Surveyed() }
         sync = state
         var result = Surveyed()
