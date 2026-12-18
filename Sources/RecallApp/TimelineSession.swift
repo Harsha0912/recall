@@ -4,6 +4,8 @@ import SwiftUI
 
 @MainActor
 final class TimelineSession {
+    static let recentSeconds: TimeInterval = 30
+
     let items: [SearchItem]
     let canAccess: @MainActor () -> Bool
     let player: TimelinePlayerModel
@@ -17,6 +19,8 @@ final class TimelineSession {
         self.canAccess = canAccess
         self.player = player
     }
+
+    var isRecent: Bool { items.isEmpty }
 }
 
 extension SearchPanelModel {
@@ -28,6 +32,35 @@ extension SearchPanelModel {
         guard !items.isEmpty else { return }
         timeline?.player.stop()
         timeline = TimelineSession(items: items, canAccess: canAccess, player: player)
+    }
+
+    @discardableResult
+    func showRecent(player: TimelinePlayerModel = TimelinePlayerModel()) -> TimelineSession? {
+        guard search != nil else { return nil }
+        if let timeline, timeline.isRecent { return timeline }
+        timeline?.player.stop()
+        player.configureRecent(seconds: TimelineSession.recentSeconds)
+        let session = TimelineSession(items: [], canAccess: { true }, player: player)
+        timeline = session
+        return session
+    }
+
+    func gate(
+        _ session: TimelineSession,
+        access: @escaping @MainActor () -> Bool
+    ) -> @MainActor () -> Bool {
+        { [weak self] in
+            guard let self else { return false }
+            guard self.timeline === session else { return false }
+            if session.canAccess() && access() { return true }
+            if session.isRecent {
+                Task { @MainActor [weak self] in
+                    guard let self, self.timeline === session else { return }
+                    self.closeTimeline()
+                }
+            }
+            return false
+        }
     }
 
     func closeTimeline() {

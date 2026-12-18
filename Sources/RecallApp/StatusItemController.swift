@@ -173,6 +173,7 @@ final class StatusMenuRenderer: NSObject {
             )
             switch button.action {
             case .openSearchPage: line.image = image("magnifyingglass")
+            case .openRecentReplay: line.image = image("gobackward.30")
             case .pinFrontWindow: line.image = image("pin")
             case .control(.pause): line.image = image("pause")
             case .control(.resume): line.image = image("play")

@@ -72,7 +72,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             default: nil
             }
         } == [
-            "Search Recall…", "Pin This Window", "Pause Recording", "Pause For", "Delete Recent",
+            "Search Recall…", "Replay Last 30 Seconds", "Pin This Window", "Pause Recording",
+            "Pause For", "Delete Recent",
             "Settings…",
             "Quit Recall",
         ]
@@ -162,10 +163,10 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(options.dropLast().last == .separator)
     let hideIndex = try #require(entries.firstIndex(of: .submenu(title, options)))
-    #expect(hideIndex >= 2)
+    #expect(hideIndex >= 3)
     #expect(
-        buttons(Array(entries.prefix(hideIndex).suffix(2))).map(\.action) == [
-            .openSearchPage, .pinFrontWindow,
+        buttons(Array(entries.prefix(hideIndex).suffix(3))).map(\.action) == [
+            .openSearchPage, .openRecentReplay, .pinFrontWindow,
         ]
     )
     state.isAway = true
@@ -286,7 +287,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(infoLines(entries) == ["Database Unavailable"])
     #expect(infoLines(SettingsSection.diagnostics.entries(for: state)).contains("Error: wrong key"))
     #expect(buttons(entries).contains { $0.action == .retry })
-    #expect(buttons(entries).filter { !$0.isEnabled }.count == 6)
+    #expect(buttons(entries).filter { !$0.isEnabled }.count == 7)
+    #expect(buttons(entries).first { $0.action == .openRecentReplay }?.isEnabled == false)
 }
 
 @Test func sourceLinesRemainInDiagnostics() {

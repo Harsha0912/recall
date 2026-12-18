@@ -10,6 +10,7 @@ struct SearchPanelView: View {
     let dismiss: () -> Void
     var openMenu: () -> Void = {}
     var actions = SearchSelectionActions()
+    var replay: () -> Void = {}
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
@@ -52,9 +53,7 @@ struct SearchPanelView: View {
                 MomentTimeline(
                     items: session.items,
                     context: context,
-                    canAccess: {
-                        model.timeline === session && session.canAccess() && canAccess(context)
-                    },
+                    canAccess: model.gate(session) { canAccess(context) },
                     onBack: model.closeTimeline,
                     offloaded: model.search?.offloaded,
                     player: session.player
@@ -121,6 +120,15 @@ struct SearchPanelView: View {
                 .accessibilityLabel("Clear search")
             }
             Divider().frame(height: 22)
+            Button(action: replay) {
+                Image(systemName: "gobackward.30").font(.system(size: 19))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(model.search == nil)
+            .help("Replay the last 30 seconds (⌥⌘R)")
+            .accessibilityLabel("Replay the last 30 seconds")
+            .accessibilityIdentifier("recall.search.replay")
             periodMenu
             filters
         }

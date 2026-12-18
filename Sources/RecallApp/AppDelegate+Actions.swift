@@ -44,6 +44,8 @@ extension AppDelegate {
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
             openSearchPage()
+        case .openRecentReplay:
+            openRecentReplay()
         case .copyContext:
             copyContext()
         case .pinFrontWindow:
@@ -99,6 +101,7 @@ extension AppDelegate {
             ("Search", settings.searchCombo, .openSearchPage),
             ("Context", settings.contextCombo, .copyContext),
             ("Pin", settings.pinCombo, .pinFrontWindow),
+            ("Replay", settings.replayCombo, .openRecentReplay),
         ]
         for (name, combo, action) in wanted {
             guard let combo else {
@@ -113,6 +116,7 @@ extension AppDelegate {
                 case .openSearchPage: controller.update { $0.searchHotKey = combo }
                 case .copyContext: controller.update { $0.contextHotKey = combo }
                 case .pinFrontWindow: controller.update { $0.pinHotKey = combo }
+                case .openRecentReplay: controller.update { $0.replayHotKey = combo }
                 default: break
                 }
             } catch {
