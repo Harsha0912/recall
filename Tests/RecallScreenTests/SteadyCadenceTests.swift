@@ -182,17 +182,32 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
     #expect(afterOneReturns != nil)
 }
 
-@Test func abandonedFillsExpireAfterAMinuteSoFillsComeBack() {
+@Test func lostFillsProbeAgainMoreSlowlyAndNeverExceedEightOutstanding() {
     var cadence = SteadyCadence(startedAt: at(0))
     var requested: [Int] = []
-    for second in 1...70 {
+    for second in 1...4_000 {
         if cadence.tick(at: at(Double(second)), displayAsleep: false) != nil {
             requested.append(second)
         }
     }
 
-    #expect(requested == [1, 3, 5, 7, 63, 65, 67])
-    #expect(cadence.report(at: at(70)).failed[.lost] == 6)
+    #expect(requested == [1, 3, 5, 7, 67, 187, 427, 907, 1_867])
+    #expect(cadence.report(at: at(4_000)).failed[.lost] == 8)
+}
+
+@Test func anArrivingLostFillFreesItsPlace() throws {
+    var cadence = SteadyCadence(startedAt: at(0))
+    var tokens: [Int] = []
+    for second in 1...10 {
+        if let token = cadence.tick(at: at(Double(second)), displayAsleep: false) {
+            tokens.append(token)
+        }
+    }
+    let late = cadence.snapshotFinished(try #require(tokens.first), at: at(10.5), failure: nil)
+    #expect(!late)
+
+    let next = cadence.tick(at: at(11), displayAsleep: false)
+    #expect(next != nil)
 }
 
 @Test func aLateFillPushesTheNextOneBackInsteadOfCrowdingIt() throws {
@@ -204,10 +219,10 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
 
     let crowded = cadence.tick(at: at(2), displayAsleep: false)
     #expect(crowded == nil)
-    #expect(cadence.due == at(2.05))
-    let nextRequest = cadence.tick(at: at(2.05), displayAsleep: false)
+    #expect(cadence.due == at(2.075))
+    let nextRequest = cadence.tick(at: at(2.075), displayAsleep: false)
     #expect(nextRequest != nil)
-    #expect(cadence.report(at: at(2.05)).skipped.isEmpty)
+    #expect(cadence.report(at: at(2.075)).skipped.isEmpty)
 }
 
 @Test func aSlowFillIsDroppedEvenWhenItArrives() throws {

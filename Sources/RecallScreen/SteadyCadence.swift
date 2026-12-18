@@ -67,8 +67,10 @@ struct SteadyCadence: Sendable {
     static let streamGrace: Duration = .milliseconds(150)
     static let slowest: Duration = .milliseconds(150)
     static let lost: Duration = .seconds(2)
+    static let margin: Duration = .milliseconds(25)
     static let mostAbandoned = 3
-    static let abandonedFor: Duration = .seconds(60)
+    static let mostOutstanding = 8
+    static let firstProbe: Duration = .seconds(60)
 
     private let startedAt: Instant
     private(set) var due: Instant
@@ -106,17 +108,16 @@ struct SteadyCadence: Sendable {
 
     mutating func tick(at now: Instant, displayAsleep: Bool, filter: Int = 0) -> Int? {
         guard now >= due else { return nil }
-        if let lastFresh, now - lastFresh < Self.spacing {
-            due = lastFresh + Self.spacing
+        if let lastFresh, now - lastFresh < Self.spacing + Self.margin {
+            due = lastFresh + Self.spacing + Self.margin
             return nil
         }
         due += Self.period
         if due <= now { due = now + Self.period }
         let status = lastStatus
         lastStatus = .other
-        abandoned = abandoned.filter { now - $0.value < Self.abandonedFor }
         if let request = inFlight {
-            guard now - request.at >= Self.lost, abandoned.count < Self.mostAbandoned else {
+            guard now - request.at >= Self.lost, mayAbandon(at: now) else {
                 return skip(.pending)
             }
             abandoned[request.token] = now
@@ -168,6 +169,14 @@ struct SteadyCadence: Sendable {
         report.slots = Int((now - startedAt) / Self.period)
         report.longestGap = max(report.longestGap, now - (lastFresh ?? startedAt))
         return report
+    }
+
+    private func mayAbandon(at now: Instant) -> Bool {
+        guard abandoned.count >= Self.mostAbandoned else { return true }
+        guard abandoned.count < Self.mostOutstanding,
+            let latest = abandoned.values.max()
+        else { return false }
+        return now - latest >= Self.firstProbe * (1 << (abandoned.count - Self.mostAbandoned))
     }
 
     private mutating func skip(_ reason: SteadyCounts.Skip) -> Int? {
