@@ -78,21 +78,29 @@ extension EncryptedFileStore {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         for name in names where isAbandonedPlayback(name) {
             let url = folder.appendingPathComponent(name)
-            do {
-                try FileManager.default.removeItem(at: url)
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                info.st_uid == geteuid(), info.st_nlink == 1
+            else { continue }
+            if unlink(url.path) == 0 {
                 report.removed += 1
-            } catch {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    report.errors.append("\(name): \(error)")
-                }
+            } else if errno != ENOENT {
+                report.errors.append("\(name): \(POSIXErrorCode(rawValue: errno) ?? .EIO)")
             }
         }
         return report
     }
 
     static func isAbandonedPlayback(_ name: String) -> Bool {
-        let parts = name.split(separator: "_", maxSplits: 1)
-        guard parts.count == 2, let owner = pid_t(parts[0]), owner > 0 else { return false }
+        let parts = name.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let owner = pid_t(parts[0]), owner > 0, String(owner) == parts[0]
+        else {
+            return false
+        }
+        let copy = parts[1].split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard copy.count == 2, !copy[1].isEmpty, UUID(uuidString: String(copy[0])) != nil else {
+            return false
+        }
         return kill(owner, 0) != 0 && errno == ESRCH
     }
 

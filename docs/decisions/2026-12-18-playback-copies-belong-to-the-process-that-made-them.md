@@ -28,3 +28,5 @@ A process that ended without that cleanup left its copy behind. That happens aft
 - `Sources/RecallStorage/EncryptedFileStore+Reading.swift`: `decryptToTemporaryFile`, `removeAbandonedPlayback`, `isAbandonedPlayback`.
 - `Sources/RecallStorage/MediaSweep.swift`: the playback part of `run`.
 - Tests: `playbackRemovesCopiesOfEndedProcessesAndKeepsThoseStillPlaying` and `sweepRemovesPlaybackCopiesOfEndedProcessesAndKeepsRunningOnes`.
+
+Early cleanup accepts only regular files owned by the current user with one hard link and a playback name containing a process ID, a UUID and a file extension. It leaves folders, links and other names alone. The regular age-based sweep still runs separately.
