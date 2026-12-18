@@ -229,15 +229,25 @@ struct TimelineEvidence: Sendable {
             periods: TimelineSelection.ordered(screens),
             bounded: true
         )
-        return TimelineScreen(
-            stretch: stretch,
-            frames: try frames(
-                in: stretch,
-                database: context.database,
-                verify: false,
-                strict: true
-            )
-        )
+        let found = try frames(in: stretch, database: context.database, verify: false, strict: true)
+        return TimelineScreen(stretch: stretch, frames: Self.showable(found, in: stretch))
+    }
+
+    private static func showable(_ frames: [TimelineFrame], in stretch: TimelineStretch)
+        -> [TimelineFrame]
+    {
+        let dwell = TimelineStretch.instantDwell
+        let edges = stretch.periods.filter(isScreen).flatMap { period in
+            [period.start, period.isInstant ? period.start.addingTimeInterval(dwell) : period.end]
+        }
+        return frames.filter { frame in
+            let first = max(frame.record.capturedAt, stretch.start)
+            let last = min(frame.record.capturedAt.addingTimeInterval(dwell), stretch.end)
+            let times = [first] + edges.filter { $0 > first && $0 <= last }
+            return times.contains {
+                Self.frame(frames, at: $0, in: stretch, holdingText: false) == frame
+            }
+        }
     }
 
     private static func isScreen(_ period: TimelinePeriod) -> Bool {
