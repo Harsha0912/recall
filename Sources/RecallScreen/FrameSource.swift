@@ -75,6 +75,7 @@ public struct ScreenFrame: @unchecked Sendable {
     public var displayID: UInt32
     public var heldAt: ContinuousClock.Instant
     public var filter: FilterInEffect?
+    public var visibility: CaptureVisibility = .eligible
     public var origin: FrameOrigin
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?

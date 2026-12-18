@@ -6,9 +6,11 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var exceptedWindowIDs: Set<UInt32>
     public var browserProcessIDs: Set<Int32> = []
     public var clearedBrowserWindows: [UInt32: String] = [:]
+    public var localOnlyBrowserWindows: [UInt32: String] = [:]
     public var leftOutProcessIDs: Set<Int32> = []
     public var titleCheckedProcessIDs: Set<Int32> = []
     public var clearedWindows: [UInt32: String] = [:]
+    public var bundleIDs: [Int32: String] = [:]
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -25,7 +27,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         ownProcessID: Int32,
         ownBundleID: String? = nil,
         browserReads: BrowserWindowReads = BrowserWindowReads(),
-        titleReads: WindowTitleReads = WindowTitleReads()
+        titleReads: WindowTitleReads = WindowTitleReads(),
+        unreadAddress: UnreadAddressPolicy = .leaveOut
     ) -> CaptureFilterPlan {
         var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
         plan.leftOutProcessIDs = leftOut(
@@ -37,6 +40,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         var included: [Int32: ScreenApp] = [:]
         for app in apps where !plan.leftOutProcessIDs.contains(app.processID) {
             plan.includedProcessIDs.insert(app.processID)
+            plan.bundleIDs[app.processID] = app.bundleID
             included[app.processID] = app
             if app.isBrowser {
                 plan.browserProcessIDs.insert(app.processID)
@@ -58,6 +62,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
                 case .leftOut(let doubt):
                     plan.exceptedWindowIDs.insert(window.windowID)
                     if let doubt { doubts.insert(doubt) }
+                case .localOnly:
+                    plan.exceptedWindowIDs.insert(window.windowID)
                 case .cleared:
                     if titleReads.trusted, window.isNormalOnScreen {
                         plan.clearedWindows[window.windowID] = window.title
@@ -69,10 +75,13 @@ public struct CaptureFilterPlan: Equatable, Sendable {
                 window: window,
                 app: app,
                 reads: browserReads,
-                exclusions: exclusions
+                exclusions: exclusions,
+                unreadAddress: unreadAddress
             ) {
             case .cleared:
                 plan.clearedBrowserWindows[window.windowID] = window.title
+            case .localOnly:
+                plan.localOnlyBrowserWindows[window.windowID] = window.title
             case .leftOut(let doubt):
                 plan.exceptedWindowIDs.insert(window.windowID)
                 if let doubt, window.isOnScreen, window.mayHoldAPage(among: windows),
@@ -123,6 +132,9 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public func streamChange(from shown: CaptureFilterPlan) -> StreamChange {
         if !exceptedWindowIDs.isSubset(of: shown.exceptedWindowIDs)
             || !leftOutProcessIDs.isDisjoint(with: shown.includedProcessIDs)
+            || localOnlyBrowserWindows.keys.contains(where: {
+                shown.localOnlyBrowserWindows[$0] == nil && !shown.exceptedWindowIDs.contains($0)
+            })
         {
             return .tightens
         }
