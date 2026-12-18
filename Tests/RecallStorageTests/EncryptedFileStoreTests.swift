@@ -186,6 +186,25 @@ func roundTripsSmallAndMultiChunkData(length: Int) throws {
     #expect(try permissions(of: playback) == 0o600)
 }
 
+@Test func playbackRemovesCopiesOfEndedProcessesAndKeepsThoseStillPlaying() throws {
+    let store = try makeStore()
+    defer { try? FileManager.default.removeItem(at: store.folder.dataDirectory) }
+    let path = try store.write(sample, kind: .video, startedAt: day, fileExtension: "mov")
+    let playing = try store.decryptToTemporaryFile(path)
+    let other = store.playbackFolder.appendingPathComponent("\(getppid())_\(UUID().uuidString).mov")
+    let ended = store.playbackFolder.appendingPathComponent("\(pid_t.max)_\(UUID().uuidString).mov")
+    try sample.write(to: other)
+    try sample.write(to: ended)
+
+    let next = try store.decryptToTemporaryFile(path)
+
+    #expect(!FileManager.default.fileExists(atPath: ended.path))
+    #expect(try Data(contentsOf: playing) == sample)
+    #expect(try Data(contentsOf: other) == sample)
+    #expect(try Data(contentsOf: next) == sample)
+    #expect(next != playing)
+}
+
 @Test func deleteRemovesTheFileAndRefusesPathsOutsideMedia() throws {
     let store = try makeStore()
     let path = try store.write(sample, kind: .audio, startedAt: day, fileExtension: "m4a")

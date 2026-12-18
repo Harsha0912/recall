@@ -107,6 +107,28 @@ private struct SweepFixture {
     #expect(report.removed == 0)
 }
 
+@Test func sweepRemovesPlaybackCopiesOfEndedProcessesAndKeepsRunningOnes() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let ended = fixture.playback.appendingPathComponent("\(pid_t.max)_\(UUID().uuidString).mov")
+    let own = fixture.playback.appendingPathComponent("\(getpid())_\(UUID().uuidString).mov")
+    let other = fixture.playback.appendingPathComponent("\(getppid())_\(UUID().uuidString).mov")
+    let unowned = fixture.playback
+        .appendingPathComponent("12345678-1234-4234-8234-123456789012.mov")
+    for url in [ended, own, other, unowned] {
+        try fixture.looseFile(url)
+    }
+
+    let report = try fixture.sweep.run(now: fixture.now)
+
+    #expect(!fixture.exists(ended))
+    #expect(fixture.exists(own))
+    #expect(fixture.exists(other))
+    #expect(fixture.exists(unowned))
+    #expect(report.removed == 1)
+    #expect(report.errors.isEmpty)
+}
+
 @Test func aLeftoverPartialFileDoesNotCountAsSavedMedia() throws {
     let fixture = try SweepFixture()
     defer { try? FileManager.default.removeItem(at: fixture.folder) }

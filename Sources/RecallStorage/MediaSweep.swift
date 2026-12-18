@@ -50,6 +50,9 @@ public struct MediaSweep: Sendable {
             guard isPartial || !known.contains(relative) else { continue }
             remove(mediaFolder.root.appendingPathComponent(path), olderThan: cutoff, &report)
         }
+        let abandoned = EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder)
+        report.removed += abandoned.removed
+        report.errors += abandoned.errors
         for path in Self.files(under: playbackFolder) {
             remove(playbackFolder.appendingPathComponent(path), olderThan: cutoff, &report)
         }
