@@ -2,7 +2,7 @@ import Foundation
 
 public struct SteadyCounts: Equatable, Sendable {
     public enum Skip: String, CaseIterable, Sendable {
-        case pending, asleep, blank, suspended, stopped
+        case pending, asleep, blank, suspended, stopped, noTicket
     }
 
     public enum Failure: String, CaseIterable, Sendable {
@@ -79,6 +79,7 @@ struct SteadyCadence: Sendable {
     private var lastStatus = StreamStatus.other
     private var inFlight: (token: Int, at: Instant, filter: Int)?
     private var abandoned: [Int: Instant] = [:]
+    private var denied = false
     private var tokens = 0
     private var counts = SteadyCounts()
 
@@ -134,6 +135,18 @@ struct SteadyCadence: Sendable {
         tokens += 1
         inFlight = (tokens, now, filter)
         return tokens
+    }
+
+    mutating func withdraw(_ token: Int) {
+        guard inFlight?.token == token else { return }
+        inFlight = nil
+        denied = true
+        counts.skipped[.noTicket, default: 0] += 1
+    }
+
+    mutating func takeDenial() -> Bool {
+        defer { denied = false }
+        return denied
     }
 
     mutating func snapshotFinished(
