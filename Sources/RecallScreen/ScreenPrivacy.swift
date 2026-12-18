@@ -59,6 +59,12 @@ public enum FrontWindowVerdict: Equatable, Sendable {
         }
     }
 
+    static func refusal(of frame: ScreenFrame, unreadAddress: UnreadAddressPolicy)
+        -> FrontWindowVerdict?
+    {
+        unreadAddress == .leaveOut && frame.visibility.isLocalOnly ? .excluded(.unreadAddress) : nil
+    }
+
     public var failSafeBlock: FrontWindowBlock? {
         switch self {
         case .eligible: nil
@@ -77,7 +83,8 @@ extension FrontWindowCheck {
     public func verdict(for frame: ScreenFrame, unreadAddress: UnreadAddressPolicy)
         -> FrontWindowVerdict
     {
-        block(for: frame).map(FrontWindowVerdict.excluded) ?? .eligible
+        FrontWindowVerdict.refusal(of: frame, unreadAddress: unreadAddress)
+            ?? block(for: frame).map(FrontWindowVerdict.excluded) ?? .eligible
     }
 
     func checked(
@@ -121,7 +128,7 @@ public struct NoFrontWindowCheck: FrontWindowCheck {
     public func verdict(for frame: ScreenFrame, unreadAddress: UnreadAddressPolicy)
         -> FrontWindowVerdict
     {
-        .eligible
+        FrontWindowVerdict.refusal(of: frame, unreadAddress: unreadAddress) ?? .eligible
     }
 }
 
@@ -250,14 +257,16 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
     }
 
     public func block(for frame: ScreenFrame) -> FrontWindowBlock? {
-        guard !frame.visibility.isLocalOnly else { return .unreadAddress }
-        return verdict(for: frame, unreadAddress: .leaveOut).failSafeBlock
+        verdict(for: frame, unreadAddress: .leaveOut).failSafeBlock
     }
 
     public func verdict(for frame: ScreenFrame, unreadAddress: UnreadAddressPolicy)
         -> FrontWindowVerdict
     {
-        FrontWindowJudge.verdict(
+        if let refused = FrontWindowVerdict.refusal(of: frame, unreadAddress: unreadAddress) {
+            return refused
+        }
+        return FrontWindowJudge.verdict(
             windows: OnScreenWindow.all(),
             ownProcessID: ProcessInfo.processInfo.processIdentifier,
             filter: frame.filter,
