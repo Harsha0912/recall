@@ -19,6 +19,7 @@ enum MenuAction: Equatable {
     case settings(SettingsSection)
     case openDataFolder
     case openSearchPage
+    case openRecentReplay
     case copyContext
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)

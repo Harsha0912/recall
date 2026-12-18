@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchControlFile()
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         saveFramesWhenTimelineOpens()
+        saveFramesWhileRecentShows()
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }

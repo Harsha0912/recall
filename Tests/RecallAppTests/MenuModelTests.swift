@@ -72,7 +72,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             default: nil
             }
         } == [
-            "Search Recall…", "Pin This Window", "Pause Recording", "Pause For", "Delete Recent",
+            "Search Recall…", "Replay Last 30 Seconds", "Pin This Window", "Pause Recording",
+            "Pause For", "Delete Recent",
             "Settings…",
             "Quit Recall",
         ]

@@ -27,6 +27,7 @@ import Testing
     #expect(defaults.searchCombo?.text == "ctrl+opt+cmd+F")
     #expect(defaults.contextCombo?.text == "ctrl+opt+cmd+K")
     #expect(defaults.pinCombo?.text == "ctrl+opt+cmd+P")
+    #expect(defaults.replayCombo?.text == "ctrl+opt+cmd+T")
     let off = HotKeySettings(pause: "", callMode: "ctrl+shift+K")
     #expect(off.pauseCombo == nil)
     #expect(off.callModeCombo?.symbols == "⌃⇧K")
@@ -92,4 +93,28 @@ import Testing
     ) {
         try UserSettings.decode(from: clash).applied(to: RecallConfig())
     }
+}
+
+@Test func replayHotKeyIsReadFromTheConfigFileAndCanBeTurnedOff() throws {
+    let moved = Data(#"{"hotKeys": {"replay": "ctrl+shift+T"}}"#.utf8)
+    let config = try UserSettings.decode(from: moved).applied(to: RecallConfig())
+    #expect(config.hotKeys.replayCombo?.text == "ctrl+shift+T")
+
+    let off = Data(#"{"hotKeys": {"replay": ""}}"#.utf8)
+    #expect(
+        try UserSettings.decode(from: off).applied(to: RecallConfig()).hotKeys.replayCombo == nil
+    )
+
+    let clash = Data(#"{"hotKeys": {"search": "ctrl+opt+cmd+T"}}"#.utf8)
+    #expect(
+        throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: "ctrl+opt+cmd+T")
+    ) {
+        try UserSettings.decode(from: clash).applied(to: RecallConfig())
+    }
+    let defaults = HotKeySettings()
+    let taken = [
+        defaults.pauseCombo, defaults.callModeCombo, defaults.searchCombo, defaults.contextCombo,
+        defaults.pinCombo,
+    ]
+    #expect(!taken.contains(defaults.replayCombo))
 }

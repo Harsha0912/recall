@@ -372,7 +372,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "audio": {"retentionDays": 30, "multilingual": false},
   "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false, "textRetentionDays": 90},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F", "context": "ctrl+opt+cmd+K", "pin": "ctrl+opt+cmd+P"}
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F", "context": "ctrl+opt+cmd+K", "pin": "ctrl+opt+cmd+P", "replay": "ctrl+opt+cmd+T"}
 }
 ```
 

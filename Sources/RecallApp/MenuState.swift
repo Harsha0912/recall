@@ -41,6 +41,7 @@ struct MenuState: Equatable {
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
+    var replayHotKey: HotKeyCombo?
     var contextHotKey: HotKeyCombo?
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
