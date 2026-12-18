@@ -120,6 +120,10 @@ public final class VisualPairings: @unchecked Sendable {
             )
             return (.pending(code: shown, until: until), true)
         }
+        if changed, registrations.owner(of: registration) != kind {
+            remove { $0.matches(session, kind, registration, host) }
+            return .refused
+        }
         if changed { onChange() }
         return answer
     }

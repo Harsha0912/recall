@@ -39,6 +39,22 @@ import Testing
     }
 }
 
+@Test func connectVisualSetsNothingUpWithoutTheRelay() throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-connect-dormant-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--data-dir", root.path]
+    )
+
+    #expect(!ConnectCommand.relayAvailable)
+    #expect(throws: (any Error).self) {
+        try command.runVisual(.t3, recall: URL(fileURLWithPath: "/nonexistent/recall"))
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
 @Test func connectVisualNotesStayTruthful() {
     let note = ConnectCommand.visualNote(.t3)
     #expect(note.contains("T3 Code"))

@@ -127,10 +127,14 @@ struct ConnectCommand: ParsableCommand {
             print(Self.revokeNote(kind, removed: removed != nil))
             guard kind == .claudeCode else { return }
             let claude = Self.findClaude(path: path)
-            if try claude.map({ try VisualLaunch.disconnectClaude(using: $0) }) != 0 {
+            if claude.flatMap({ try? VisualLaunch.disconnectClaude(using: $0) }) != 0 {
                 print(Self.claudeLeftover)
             }
             return
+        }
+        guard Self.relayAvailable else {
+            print("This recall has no screen image relay yet, so nothing was set up.")
+            throw ExitCode.failure
         }
         if !Self.isInsideApp(recall) {
             print("Note: \(recall.path) is not the recall inside Recall.app. Recall refuses")
@@ -180,8 +184,14 @@ struct ConnectCommand: ParsableCommand {
         }
     }
 
+    static var relayAvailable: Bool {
+        RecallCommand.configuration.subcommands.contains {
+            $0.configuration.commandName == VisualLaunch.subcommand.first
+        }
+    }
+
     static let claudeLeftover =
-        "Could not remove \(VisualLaunch.serverName) from Claude Code. Run: "
+        "If Claude Code still lists \(VisualLaunch.serverName), run: "
         + "claude mcp remove --scope user \(VisualLaunch.serverName)"
 
     static func promptHookNote(_ added: Bool) -> String {

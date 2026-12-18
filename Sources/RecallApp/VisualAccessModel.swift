@@ -76,9 +76,6 @@ final class VisualAccessModel {
     }
 
     func remove(_ kind: VisualClientKind) {
-        let ending = pairings.sessions.filter { $0.kind == kind }.map(\.id)
-        pairings.end(kind: kind)
-        ending.forEach(endSession)
         if setup?.kind == kind { setup = nil }
         do {
             try registrations.revoke(kind)
@@ -88,6 +85,9 @@ final class VisualAccessModel {
         } catch {
             message = "Recall couldn’t remove the \(kind.displayName) setup."
         }
+        let ending = pairings.sessions.filter { $0.kind == kind }.map(\.id)
+        pairings.end(kind: kind)
+        ending.forEach(endSession)
         refresh()
     }
 
