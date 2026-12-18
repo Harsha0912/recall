@@ -144,19 +144,19 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     private func tick() {
         let now = ContinuousClock.Instant.now
         let asleep = CGDisplayIsAsleep(displayID) != 0
-        let request: (token: Int, generation: Int)? = lock.withLock {
+        let requestedAt = Date()
+        let request: (token: Int, filter: SCContentFilter)? = lock.withLock {
             guard var cadence else { return nil }
-            let token = cadence.tick(at: now, displayAsleep: asleep)
+            let token = cadence.tick(at: now, displayAsleep: asleep, filter: filterGeneration)
             self.cadence = cadence
             timer?.schedule(deadline: Self.deadline(cadence.due), leeway: .milliseconds(20))
-            return token.map { ($0, filterGeneration) }
+            return token.map { ($0, filter) }
         }
         guard let request else { return }
-        snapshot(token: request.token, generation: request.generation)
+        snapshot(token: request.token, filter: request.filter, requestedAt: requestedAt)
     }
 
-    private func snapshot(token: Int, generation: Int) {
-        let filter = lock.withLock { self.filter }
+    private func snapshot(token: Int, filter: SCContentFilter, requestedAt: Date) {
         let displayID = displayID
         SCScreenshotManager.captureSampleBuffer(
             contentFilter: filter,
@@ -168,7 +168,7 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             let frame = pixelBuffer.map {
                 ScreenFrame(
                     pixelBuffer: $0,
-                    capturedAt: Date(),
+                    capturedAt: requestedAt,
                     displayID: displayID,
                     heldAt: heldAt,
                     origin: .snapshot
@@ -176,7 +176,7 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             }
             guard let self else { return }
             queue.async {
-                self.snapshotArrived(frame, token: token, generation: generation, at: heldAt)
+                self.snapshotArrived(frame, token: token, at: heldAt)
             }
         }
     }
@@ -184,16 +184,16 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     private func snapshotArrived(
         _ frame: ScreenFrame?,
         token: Int,
-        generation: Int,
         at heldAt: ContinuousClock.Instant
     ) {
         let delivered = lock.withLock {
             guard var cadence else { return false }
-            let failure = Self.snapshotFailure(
-                frame,
-                sameFilter: generation == filterGeneration
+            let delivered = cadence.snapshotFinished(
+                token,
+                at: heldAt,
+                filter: filterGeneration,
+                failure: Self.snapshotFailure(frame)
             )
-            let delivered = cadence.snapshotFinished(token, at: heldAt, failure: failure)
             self.cadence = cadence
             return delivered
         }
@@ -201,12 +201,10 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         onFrame(frame)
     }
 
-    static func snapshotFailure(_ frame: ScreenFrame?, sameFilter: Bool) -> SteadyCounts.Failure? {
+    static func snapshotFailure(_ frame: ScreenFrame?) -> SteadyCounts.Failure? {
         guard let frame else { return .error }
-        guard CVPixelBufferGetPixelFormatType(frame.pixelBuffer) == PixelFormat.screen else {
-            return .format
-        }
-        return sameFilter ? nil : .filterChanged
+        return CVPixelBufferGetPixelFormatType(frame.pixelBuffer) == PixelFormat.screen
+            ? nil : .format
     }
 
     private static func deadline(_ instant: ContinuousClock.Instant) -> DispatchTime {

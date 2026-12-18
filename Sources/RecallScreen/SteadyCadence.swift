@@ -6,11 +6,12 @@ public struct SteadyCounts: Equatable, Sendable {
     }
 
     public enum Failure: String, CaseIterable, Sendable {
-        case error, slow, filterChanged, format
+        case error, slow, lost, filterChanged, format
     }
 
     public var slots = 0
     public var stream = 0
+    public var extra = 0
     public var snapshots = 0
     public var idle = 0
     public var skipped: [Skip: Int] = [:]
@@ -24,6 +25,7 @@ public struct SteadyCounts: Equatable, Sendable {
     public mutating func add(_ other: SteadyCounts) {
         slots += other.slots
         stream += other.stream
+        extra += other.extra
         snapshots += other.snapshots
         idle += other.idle
         skipped.merge(other.skipped, uniquingKeysWith: +)
@@ -37,6 +39,7 @@ public struct SteadyCounts: Equatable, Sendable {
             + Double(longestGap.components.attoseconds) / 1e18
         var parts = [
             "steady 1/s: \(slots) slots, \(fresh) fresh (\(stream) stream, \(snapshots) filled)",
+            "\(extra) extra stream frames",
             "\(idle) idle reports",
         ]
         let skips = Skip.allCases.compactMap { skip in
@@ -60,27 +63,34 @@ struct SteadyCadence: Sendable {
     }
 
     static let period: Duration = .seconds(1)
+    static let spacing: Duration = .milliseconds(Int(FrameKeeper.steadyShortestGap * 1_000))
     static let streamGrace: Duration = .milliseconds(150)
-    static let slowest: Duration = .milliseconds(500)
+    static let slowest: Duration = .milliseconds(150)
+    static let lost: Duration = .seconds(2)
+    static let mostAbandoned = 3
 
     private let startedAt: Instant
     private(set) var due: Instant
-    private var lastFresh: Instant
+    private var lastFresh: Instant?
     private var lastStatus = StreamStatus.other
-    private var inFlight: (token: Int, at: Instant)?
+    private var inFlight: (token: Int, at: Instant, filter: Int)?
+    private var abandoned: Set<Int> = []
     private var tokens = 0
     private var counts = SteadyCounts()
 
     init(startedAt: Instant) {
         self.startedAt = startedAt
         due = startedAt + Self.period
-        lastFresh = startedAt
     }
 
     mutating func streamReported(_ status: StreamStatus, at now: Instant) {
         lastStatus = status
         switch status {
         case .fresh:
+            guard lastFresh.map({ now - $0 >= Self.spacing }) ?? true else {
+                counts.extra += 1
+                return
+            }
             freshFrame(at: now)
             counts.stream += 1
             due = now + Self.period + Self.streamGrace
@@ -91,13 +101,20 @@ struct SteadyCadence: Sendable {
         }
     }
 
-    mutating func tick(at now: Instant, displayAsleep: Bool) -> Int? {
+    mutating func tick(at now: Instant, displayAsleep: Bool, filter: Int = 0) -> Int? {
         guard now >= due else { return nil }
         due += Self.period
         if due <= now { due = now + Self.period }
         let status = lastStatus
         lastStatus = .other
-        if inFlight != nil { return skip(.pending) }
+        if let request = inFlight {
+            guard now - request.at >= Self.lost, abandoned.count < Self.mostAbandoned else {
+                return skip(.pending)
+            }
+            abandoned.insert(request.token)
+            inFlight = nil
+            counts.failed[.lost, default: 0] += 1
+        }
         if displayAsleep { return skip(.asleep) }
         switch status {
         case .blank: return skip(.blank)
@@ -106,23 +123,34 @@ struct SteadyCadence: Sendable {
         case .fresh, .idle, .other: break
         }
         tokens += 1
-        inFlight = (tokens, now)
+        inFlight = (tokens, now, filter)
         return tokens
     }
 
     mutating func snapshotFinished(
         _ token: Int,
         at now: Instant,
+        filter: Int = 0,
         failure: SteadyCounts.Failure?
     ) -> Bool {
-        guard let request = inFlight, request.token == token else { return false }
+        guard let request = inFlight, request.token == token else {
+            abandoned.remove(token)
+            return false
+        }
         inFlight = nil
-        let outcome = failure ?? (now - request.at > Self.slowest ? .slow : nil)
+        let outcome =
+            failure
+            ?? (now - request.at > Self.slowest
+                ? .slow : request.filter != filter ? .filterChanged : nil)
         if let outcome {
             counts.failed[outcome, default: 0] += 1
             return false
         }
-        freshFrame(at: now)
+        if let lastFresh, lastFresh >= request.at {
+            counts.extra += 1
+            return false
+        }
+        freshFrame(at: request.at)
         counts.snapshots += 1
         return true
     }
@@ -130,7 +158,7 @@ struct SteadyCadence: Sendable {
     func report(at now: Instant) -> SteadyCounts {
         var report = counts
         report.slots = Int((now - startedAt) / Self.period)
-        report.longestGap = max(report.longestGap, now - lastFresh)
+        report.longestGap = max(report.longestGap, now - (lastFresh ?? startedAt))
         return report
     }
 
@@ -140,7 +168,7 @@ struct SteadyCadence: Sendable {
     }
 
     private mutating func freshFrame(at now: Instant) {
-        counts.longestGap = max(counts.longestGap, now - lastFresh)
+        counts.longestGap = max(counts.longestGap, now - (lastFresh ?? startedAt))
         lastFresh = now
     }
 }

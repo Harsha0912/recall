@@ -36,8 +36,13 @@ private struct Simulation {
 
     var keptGaps: [Double] { zip(kept.dropFirst(), kept).map { $0 - $1 } }
 
-    mutating func run(until end: Double, stream: [Double] = [], latency: Double = 0.03) {
+    mutating func run(
+        until end: Double,
+        stream: [Double] = [],
+        latency: (Int) -> Double = { _ in 0.03 }
+    ) {
         var pending = stream.sorted()[...]
+        var fills = 0
         while true {
             let dueAt = cadence.due
             let due = seconds(dueAt - origin)
@@ -49,9 +54,10 @@ private struct Simulation {
             }
             guard due < end else { return }
             guard let token = cadence.tick(at: dueAt, displayAsleep: false) else { continue }
-            let arrived = dueAt + .microseconds(Int(latency * 1_000_000))
+            let arrived = dueAt + .microseconds(Int(latency(fills) * 1_000_000))
+            fills += 1
             if cadence.snapshotFinished(token, at: arrived, failure: nil) {
-                deliver(seconds(arrived - origin))
+                deliver(due)
             }
         }
     }
@@ -99,11 +105,31 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
     run.run(until: 150, stream: stream)
     let report = run.cadence.report(at: at(150))
 
-    #expect(report.snapshots == 89)
-    #expect(report.fresh == 149)
-    #expect(run.kept.count == 148)
-    #expect(run.keptGaps.allSatisfy { $0 >= 0.9 && $0 < 2 })
-    #expect(seconds(report.longestGap) < 1.25)
+    #expect(report.snapshots == 93)
+    #expect(report.extra == 4)
+    #expect(run.kept.count == 149)
+    #expect(run.keptGaps.allSatisfy { $0 >= 0.9 && $0 < 1.2 })
+    #expect(seconds(report.longestGap) < 1.2)
+}
+
+@Test func aPointerTwitchRightAfterAFillDoesNotCostTheNextSecond() throws {
+    var run = Simulation(still: try stillThumbnail())
+    run.run(until: 10, stream: [0.05, 2.7])
+    let report = run.cadence.report(at: at(10))
+
+    #expect(report.extra == 1)
+    #expect(run.kept == [0.05, 1.2, 2.2, 3.2, 4.2, 5.2, 6.2, 7.2, 8.2, 9.2])
+}
+
+@Test func fillLatencyNeverMovesAFillOutOfItsSecond() throws {
+    var run = Simulation(still: try stillThumbnail())
+    run.run(until: 60, stream: [0.05]) { $0.isMultiple(of: 2) ? 0.14 : 0.01 }
+    let report = run.cadence.report(at: at(60))
+
+    #expect(report.snapshots == 59)
+    #expect(report.failed.isEmpty)
+    #expect(run.kept.count == 60)
+    #expect(run.keptGaps.dropFirst().allSatisfy { abs($0 - 1) < 0.000_01 })
 }
 
 @Test func anIdleReportIsCountedButIsNeverAFreshCapture() {
@@ -118,27 +144,72 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
     #expect(seconds(before.longestGap) == 1)
 }
 
-@Test func aStuckSnapshotIsNeverStackedAndArrivesTooLateToCount() throws {
+@Test func aStuckFillWaitsTwoSecondsThenIsAbandonedAndArrivesTooLateToCount() throws {
     var cadence = SteadyCadence(startedAt: at(0))
     let firstRequest = cadence.tick(at: at(1), displayAsleep: false)
     let first = try #require(firstRequest)
 
     let whileStuck = cadence.tick(at: at(2), displayAsleep: false)
     #expect(whileStuck == nil)
-    let stillStuck = cadence.tick(at: at(3), displayAsleep: false)
-    #expect(stillStuck == nil)
+    let secondRequest = cadence.tick(at: at(3), displayAsleep: false)
+    let second = try #require(secondRequest)
+    let nextArrival = cadence.snapshotFinished(second, at: at(3.05), failure: nil)
+    #expect(nextArrival)
     let lateArrival = cadence.snapshotFinished(first, at: at(3.5), failure: nil)
     #expect(!lateArrival)
-    let secondRequest = cadence.tick(at: at(4), displayAsleep: false)
-    let second = try #require(secondRequest)
-    let nextArrival = cadence.snapshotFinished(second, at: at(4.05), failure: nil)
-    #expect(nextArrival)
 
-    let report = cadence.report(at: at(4.05))
-    #expect(report.skipped[.pending] == 2)
-    #expect(report.failed[.slow] == 1)
+    let report = cadence.report(at: at(3.05))
+    #expect(report.skipped[.pending] == 1)
+    #expect(report.failed[.lost] == 1)
     #expect(report.snapshots == 1)
-    #expect(seconds(report.longestGap) > 4)
+    #expect(seconds(report.longestGap) == 3)
+}
+
+@Test func lostFillsAreAbandonedAtMostThreeAtATime() {
+    var cadence = SteadyCadence(startedAt: at(0))
+    var requests: [Int] = []
+    for second in 1...20 {
+        if let token = cadence.tick(at: at(Double(second)), displayAsleep: false) {
+            requests.append(token)
+        }
+    }
+    #expect(requests.count == 4)
+    #expect(cadence.report(at: at(20)).failed[.lost] == 3)
+
+    let stale = cadence.snapshotFinished(requests[0], at: at(20.5), failure: nil)
+    #expect(!stale)
+    let afterOneReturns = cadence.tick(at: at(21), displayAsleep: false)
+    #expect(afterOneReturns != nil)
+}
+
+@Test func aSlowFillIsDroppedEvenWhenItArrives() throws {
+    var cadence = SteadyCadence(startedAt: at(0))
+    let request = cadence.tick(at: at(1), displayAsleep: false)
+    let token = try #require(request)
+    let slow = cadence.snapshotFinished(token, at: at(1.2), failure: nil)
+
+    #expect(!slow)
+    #expect(cadence.report(at: at(1.2)).failed == [.slow: 1])
+}
+
+@Test func aFillOverlappingAFilterChangeOrBeatenByAStreamFrameIsNotFresh() throws {
+    var cadence = SteadyCadence(startedAt: at(0))
+    let firstRequest = cadence.tick(at: at(1), displayAsleep: false, filter: 4)
+    let first = try #require(firstRequest)
+    let changed = cadence.snapshotFinished(first, at: at(1.05), filter: 6, failure: nil)
+    #expect(!changed)
+
+    let secondRequest = cadence.tick(at: at(2), displayAsleep: false, filter: 6)
+    let second = try #require(secondRequest)
+    cadence.streamReported(.fresh, at: at(2.02))
+    let beaten = cadence.snapshotFinished(second, at: at(2.05), filter: 6, failure: nil)
+    #expect(!beaten)
+
+    let report = cadence.report(at: at(2.05))
+    #expect(report.failed == [.filterChanged: 1])
+    #expect(report.extra == 1)
+    #expect(report.stream == 1)
+    #expect(report.snapshots == 0)
 }
 
 @Test func asleepBlankSuspendedAndStoppedDisplaysAreSkippedNotFilled() throws {
@@ -165,7 +236,7 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
 @Test func aFailedOrStaleSnapshotIsNeverFresh() throws {
     var cadence = SteadyCadence(startedAt: at(0))
     var second = 1.0
-    for failure in SteadyCounts.Failure.allCases where failure != .slow {
+    for failure in [SteadyCounts.Failure.error, .format] {
         let tokenRequest = cadence.tick(at: at(second), displayAsleep: false)
         let token = try #require(tokenRequest)
         let failed = cadence.snapshotFinished(token, at: at(second + 0.01), failure: failure)
@@ -177,10 +248,10 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
 
     let report = cadence.report(at: at(second))
     #expect(report.fresh == 0)
-    #expect(report.failed == [.error: 1, .filterChanged: 1, .format: 1])
+    #expect(report.failed == [.error: 1, .format: 1])
 }
 
-@Test func aSnapshotFromAnotherFilterOrFormatIsRejected() throws {
+@Test func aSnapshotWithoutPicturesOrInAnotherFormatIsRejected() throws {
     let good = try #require(PixelBuffers.make(width: 64, height: 64))
     var wrong: CVPixelBuffer?
     CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &wrong)
@@ -188,10 +259,9 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
         ScreenFrame(pixelBuffer: buffer, capturedAt: moment(0), displayID: 1, origin: .snapshot)
     }
 
-    #expect(DisplayStream.snapshotFailure(nil, sameFilter: true) == .error)
-    #expect(DisplayStream.snapshotFailure(frame(try #require(wrong)), sameFilter: true) == .format)
-    #expect(DisplayStream.snapshotFailure(frame(good), sameFilter: false) == .filterChanged)
-    #expect(DisplayStream.snapshotFailure(frame(good), sameFilter: true) == nil)
+    #expect(DisplayStream.snapshotFailure(nil) == .error)
+    #expect(DisplayStream.snapshotFailure(frame(try #require(wrong))) == .format)
+    #expect(DisplayStream.snapshotFailure(frame(good)) == nil)
 }
 
 @Test func onlySteadySamplingShowsThePointerAndIgnoresRest() {
@@ -253,7 +323,8 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
     #expect(first.longestGap == .seconds(2))
     #expect(
         first.line
-            == "steady 1/s: 20 slots, 19 fresh (10 stream, 9 filled), 0 idle reports, "
+            == "steady 1/s: 20 slots, 19 fresh (10 stream, 9 filled), 0 extra stream frames, "
+            + "0 idle reports, "
             + "skipped 1 asleep, failed 1 slow, longest gap 2.0 s"
     )
 }
