@@ -4,10 +4,21 @@ import RecallCore
 public final class VideoStore: @unchecked Sendable {
     let database: Database
     let hidden: ShareFilter
+    let coverage: CoverageFiles?
 
-    init(database: Database, hidden: ShareFilter = ShareFilter()) {
+    init(
+        database: Database,
+        hidden: ShareFilter = ShareFilter(),
+        coverage: CoverageFiles? = nil
+    ) {
         self.database = database
         self.hidden = hidden
+        self.coverage = coverage
+    }
+
+    func dropped(_ segments: [VideoSegment]) -> [VideoSegment] {
+        coverage?.discard(witnesses: segments.map(\.file))
+        return segments
     }
 
     @discardableResult
@@ -63,7 +74,7 @@ public final class VideoStore: @unchecked Sendable {
                     + "RETURNING \(Self.segmentColumns)"
             )
             try TimeRange.bind(start, end, to: statement)
-            return try Self.segments(from: statement)
+            return dropped(try Self.segments(from: statement))
         }
     }
 
@@ -76,7 +87,7 @@ public final class VideoStore: @unchecked Sendable {
             )
             try statement.bind(id, at: 1)
             try statement.bind(matchingFile, at: 2)
-            return try Self.segments(from: statement).first
+            return dropped(try Self.segments(from: statement)).first
         }
     }
 

@@ -76,9 +76,6 @@ extension RecallDatabase {
             }
             return deleted
         }
-        CoverageFiles(dataDirectory: directory).discard(
-            witnesses: deleted.videoSegments.map(\.file)
-        )
         deleted.purged = (try? purgeDeletedContent()) ?? false
         if !deleted.purged {
             markPurgePending()
