@@ -103,6 +103,32 @@ private let githubBody = String(githubPlaceholder.dropFirst(4))
     #expect(!text.contains(placeholder))
 }
 
+@Test func evidenceExcerptsWithholdWhenOnlyTheHighlightedTextIsMasked() {
+    let snippet = "**curl**\u{200C} -u builder:\(placeholder) https://example.test/build"
+    #expect(MCPTools.outgoingSnippet(snippet) == MCPTools.withheldSnippet)
+    let hit = SearchResult(
+        kind: .screen,
+        startedAt: Date(timeIntervalSince1970: 1_741_078_800),
+        snippet: snippet,
+        app: "Terminal"
+    )
+    let reply = SearchReply(mode: .keyword, results: [hit])
+    let text = MCPSearchEvidence.text(reply, now: Date(timeIntervalSince1970: 1_741_080_000))
+    #expect(!text.contains(placeholder))
+    #expect(text.contains("\"" + MCPTools.withheldSnippet + "\""))
+    let ordinary = SearchResult(
+        kind: .screen,
+        startedAt: Date(timeIntervalSince1970: 1_741_078_800),
+        snippet: "Review the **Atlas** board at 10:12",
+        app: "Browser"
+    )
+    let plain = MCPSearchEvidence.text(
+        SearchReply(mode: .keyword, results: [ordinary]),
+        now: Date(timeIntervalSince1970: 1_741_080_000)
+    )
+    #expect(plain.contains("\"Review the Atlas board at 10:12\""))
+}
+
 @Test func textOutsideSearchSnippetsKeepsItsMarkers() {
     let text = "x = 2**32; y = f(**kwargs); glob src/**/*.swift; **Password**: ask ops"
     #expect(MCPTools.outgoing(text) == text)
