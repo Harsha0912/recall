@@ -53,6 +53,7 @@ final class TimelinePlayerModel {
     private var playbackTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var probes: [Int: Int] = [:]
     private var reloading = false
     private var sounds: (stretch: Int, ready: [TimelineSource: any TimelineSound])?
     private var sounding: Set<TimelineSource> = []
@@ -157,7 +158,7 @@ final class TimelinePlayerModel {
         guard allowed(), let evidence else { return }
         offset = min(max(value, 0), evidence.selection.length)
         quiet()
-        showFrame(retry: true)
+        showFrame()
     }
 
     func retryFrame() {
@@ -178,30 +179,49 @@ final class TimelinePlayerModel {
             return false
         }
         let token = loadID
-        let wanted = Dictionary(
-            uniqueKeysWithValues: current.saving.map { ($0, current.selection.stretches[$0]) }
-        )
-        guard let fresh = try? await TimelineEvidence.frames(in: wanted, context: context),
-            !Task.isCancelled, token == loadID, allowed(), var shown = evidence,
+        var counts: [Int: Int] = [:]
+        var grown: [Int: TimelineStretch] = [:]
+        var fresh: [Int: [TimelineFrame]?] = [:]
+        for index in current.saving.sorted() {
+            let stretch = current.selection.stretches[index]
+            do {
+                let count = try await TimelineEvidence.probe(stretch, context: context)
+                counts[index] = count
+                if count != probes[index] { grown[index] = stretch }
+            } catch is TimelineChanged {
+                fresh[index] = .some(nil)
+            } catch {
+                continue
+            }
+        }
+        if !grown.isEmpty,
+            let found = try? await TimelineEvidence.frames(in: grown, context: context)
+        {
+            fresh.merge(found) { kept, _ in kept }
+        }
+        guard !Task.isCancelled, token == loadID, allowed(), var shown = evidence,
             shown.selection == current.selection
         else { return false }
         var grew = false
-        var changed = false
+        var altered = false
         for (index, result) in fresh {
             guard let frames = result else {
                 shown.saving.remove(index)
-                changed = true
+                probes[index] = nil
+                if !shown.frames[index].isEmpty { shown.frames[index] = [] }
+                altered = true
                 continue
             }
+            probes[index] = counts[index]
             if shown.frames[index] != frames {
                 shown.frames[index] = frames
                 grew = true
             }
         }
-        if grew || changed { evidence = shown }
-        guard grew else { return false }
+        guard grew || altered else { return false }
+        evidence = shown
         showFrame()
-        return true
+        return grew
     }
 
     func seek(toLine source: TimelineSource) {
@@ -326,6 +346,7 @@ final class TimelinePlayerModel {
         frameLoading = false
         frameMessage = nil
         evidence = nil
+        probes = [:]
         silent = []
         offset = 0
     }

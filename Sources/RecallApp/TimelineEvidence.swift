@@ -151,6 +151,21 @@ struct TimelineEvidence: Sendable {
     }
 
     @concurrent
+    static func probe(_ stretch: TimelineStretch, context: CaptureContext) async throws -> Int {
+        let screens = stretch.periods.filter {
+            if case .screen = $0.source { true } else { false }
+        }
+        guard let newest = screens.max(by: { $0.start < $1.start }),
+            case .screen(let moment) = newest.item.source
+        else { return 0 }
+        let database = context.database
+        guard try Self.stored(newest.item.source, database: database) == newest.item.source,
+            let rowID = try database.moments.rowID(for: moment.id)
+        else { throw TimelineChanged() }
+        return try database.video.frames(forMomentRowID: rowID).count
+    }
+
+    @concurrent
     static func frames(in stretches: [Int: TimelineStretch], context: CaptureContext)
         async throws -> [Int: [TimelineFrame]?]
     {
@@ -250,13 +265,14 @@ struct TimelineEvidence: Sendable {
                 let here =
                     period.contains(place.time)
                     || (period.isInstant && abs(place.time.timeIntervalSince(period.start)) < 0.001)
-                guard here, case .screen(let id) = period.source else { return false }
-                return candidates.contains { $0.momentID == id }
+                guard here, case .screen = period.source else { return false }
+                return true
             }
             .max { $0.start < $1.start }
-        guard let newest, case .screen(let id) = newest.source,
-            latest.map({ $0.record.capturedAt < newest.start }) ?? true
-        else { return latest }
+        guard let newest, case .screen(let id) = newest.source else { return latest }
+        if let latest, latest.momentID == id || latest.record.capturedAt >= newest.start {
+            return latest
+        }
         let own = candidates.filter { $0.momentID == id }
         return own.last { $0.record.capturedAt <= place.time } ?? own.first
     }
