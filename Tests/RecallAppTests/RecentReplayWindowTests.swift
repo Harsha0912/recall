@@ -18,8 +18,8 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
 @Test func replayFetchesEverythingOverlappingTheWindowInStableOrder() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
-    let tape = try fixture.recording(-10, seconds: 80)
-    let room = try fixture.recording(-10, seconds: 80, stream: .system)
+    let tape = try fixture.recording(-10, seconds: 32)
+    let room = try fixture.recording(-10, seconds: 32, stream: .system)
     _ = try fixture.moment(-60, updated: -40, app: "Before")
     let spanning = try fixture.moment(-20, updated: 5, app: "Spanning")
     let system = try fixture.speech(30, stream: .system, segment: room, text: "Room")
