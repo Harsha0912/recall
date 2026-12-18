@@ -256,11 +256,28 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     }
     #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
 
-    let control = makeGate(listing)
-    drain(control, 1, left)
-    control.filterApplied(cleared, exclusions: .defaults)
+    let control = makeGate(listing, plan: cleared)
     drain(control, 1, left)
     #expect(visibility(control.admission(onDisplay: 2, at: right)) == .eligible)
+}
+
+@Test func aFirstFrameAfterASurveyClearedALocalOnlyWindowIsStillMarked() {
+    let listing = Listing()
+    var cleared = trialPlan()
+    cleared.localOnlyBrowserWindows = [:]
+    cleared.clearedBrowserWindows[201] = "Board"
+    listing.set([docs, boardRight])
+
+    let gate = makeGate(listing)
+    gate.filterApplied(cleared, exclusions: .defaults)
+    for _ in 0..<CaptureGate.framesInFlight {
+        #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
+    }
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
+
+    gate.reset()
+    gate.filterApplied(cleared, exclusions: .defaults)
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
 }
 
 @Test func aDroppedFrameDoesNotUseUpTheMarkAndAQueryNeverDoes() {

@@ -11,6 +11,7 @@ final class CaptureGate: @unchecked Sendable {
     private var listedLocalOnly: [UInt32: Set<UInt32>] = [:]
     private var localOnlyPlaces: [UInt32: CGRect] = [:]
     private var departed: [UInt32: [UInt32: Int]] = [:]
+    private var everLocalOnly: Set<UInt32> = []
     private let listWindows: @Sendable () -> [OnScreenWindow]
 
     init(
@@ -37,6 +38,7 @@ final class CaptureGate: @unchecked Sendable {
             self.plan = plan
             self.exclusions = exclusions
             isUpdating = false
+            everLocalOnly.formUnion(plan.localOnlyBrowserWindows.keys)
         }
     }
 
@@ -55,6 +57,7 @@ final class CaptureGate: @unchecked Sendable {
             listedLocalOnly = [:]
             localOnlyPlaces = [:]
             departed = [:]
+            everLocalOnly = []
         }
     }
 
@@ -105,8 +108,7 @@ final class CaptureGate: @unchecked Sendable {
         let snapshot = lock.withLock {
             if listedLocalOnly[displayID] == nil {
                 listedLocalOnly[displayID] = []
-                let pending = departed.values.reduce(into: Set<UInt32>()) { $0.formUnion($1.keys) }
-                for window in pending.union((plan?.localOnlyBrowserWindows ?? [:]).keys) {
+                for window in everLocalOnly {
                     departed[displayID, default: [:]][window] = Self.framesInFlight
                 }
             }
