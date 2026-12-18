@@ -65,6 +65,8 @@ final class TimelinePlayerModel {
     private var playbackTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var speechTask: Task<Void, Never>?
+    private var speechCounts: [Int: Int] = [:]
     private var probes: [Int: Int] = [:]
     private var reloading = false
     private var sounds: (stretch: Int, ready: [TimelineSource: any TimelineSound])?
@@ -169,6 +171,7 @@ final class TimelinePlayerModel {
             loading = false
             showFrame()
             watchForFrames(token: token)
+            watchSpeech(token: token)
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             fail()
@@ -367,6 +370,45 @@ final class TimelinePlayerModel {
         await refreshTask?.value
     }
 
+    func speechWatched() async {
+        await speechTask?.value
+    }
+
+    @discardableResult
+    func refreshSpeech(_ indices: [Int]) async -> Bool {
+        guard let context, let current = evidence, allowed() else { return false }
+        let token = loadID
+        var found: [Int: TimelineScreen] = [:]
+        for index in indices {
+            guard let spoken = current.spoken[index] else { continue }
+            let span = RecentReplayWindow(start: spoken.start, end: spoken.end)
+            let count = try? await Task.detached(priority: .utility) {
+                try context.database.video.frames(from: span.start, to: span.end).count
+            }.value
+            guard let count, count != speechCounts[index],
+                let screen = try? await TimelineEvidence.screen(during: span, context: context)
+            else { continue }
+            guard token == loadID else { return false }
+            speechCounts[index] = count
+            found[index] = screen
+        }
+        guard !found.isEmpty, !Task.isCancelled, token == loadID, allowed(),
+            var shown = evidence, shown.selection == current.selection
+        else { return false }
+        var changed = false
+        for (index, screen) in found where shown.spoken[index] != nil {
+            guard shown.frames[index] != screen.frames || shown.spoken[index] != screen.stretch
+            else { continue }
+            shown.frames[index] = screen.frames
+            shown.spoken[index] = screen.stretch
+            changed = true
+        }
+        guard changed else { return false }
+        evidence = shown
+        showFrame()
+        return true
+    }
+
     func stop() {
         canAccess = { false }
         liveTask?.cancel()
@@ -389,6 +431,9 @@ final class TimelinePlayerModel {
         frameTask = nil
         refreshTask?.cancel()
         refreshTask = nil
+        speechTask?.cancel()
+        speechTask = nil
+        speechCounts = [:]
         if !reloading {
             reloadTask?.cancel()
             reloadTask = nil
@@ -464,6 +509,30 @@ final class TimelinePlayerModel {
             shown.saving = []
             self.evidence = shown
             self.refreshTask = nil
+        }
+    }
+
+    private func watchSpeech(token: UUID) {
+        speechTask?.cancel()
+        speechTask = nil
+        guard let evidence else { return }
+        let moment = now()
+        let indices = evidence.spoken.filter {
+            moment.timeIntervalSince($0.value.end) < TimelineEvidence.recentLimit
+        }.keys.sorted()
+        guard !indices.isEmpty else { return }
+        let delay = refreshDelay
+        let window = watchWindow
+        speechTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            let cap = clock.now + window.hold + window.settle * 3
+            var deadline = clock.now + window.hold + window.settle
+            while clock.now < deadline {
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, token == self.loadID else { return }
+                guard await self.refreshSpeech(indices) else { continue }
+                deadline = min(cap, clock.now + window.settle)
+            }
         }
     }
 
