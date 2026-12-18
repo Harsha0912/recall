@@ -1,0 +1,101 @@
+import Foundation
+
+@MainActor
+final class UpdateHolds {
+    enum Reason: String, CaseIterable, Sendable {
+        case recording
+        case clientRequest
+        case userInteraction
+        case onboarding
+    }
+
+    private var taken: [UUID: Reason] = [:]
+
+    var active: [Reason] {
+        let reasons = Set(taken.values)
+        return Reason.allCases.filter { reasons.contains($0) }
+    }
+
+    func take(_ reason: Reason) -> UpdateHold {
+        let id = UUID()
+        taken[id] = reason
+        return UpdateHold { [weak self] in self?.taken[id] = nil }
+    }
+}
+
+@MainActor
+final class UpdateHold {
+    private var end: (() -> Void)?
+
+    init(end: @escaping () -> Void) {
+        self.end = end
+    }
+
+    var isHeld: Bool { end != nil }
+
+    func release() {
+        end?()
+        end = nil
+    }
+}
+
+enum UpdateWait: Equatable, Sendable {
+    case held(UpdateHolds.Reason)
+    case locked
+    case inCall
+    case backupRemoval
+    case busy
+    case startupFailed
+    case restartChoice
+    case userActive
+
+    static let quietInput: TimeInterval = 90
+
+    static func decide(
+        requested: Bool,
+        holds: [UpdateHolds.Reason],
+        app: UpdateWait?,
+        idle: TimeInterval,
+        interacting: Bool
+    ) -> UpdateWait? {
+        if let hold = holds.first { return .held(hold) }
+        if app == .startupFailed, requested { return nil }
+        if let app { return app }
+        if requested { return nil }
+        return idle >= quietInput && !interacting ? nil : .userActive
+    }
+
+    var explanation: String {
+        switch self {
+        case .held(.recording): "Waiting for Recall to finish saving or cleaning up recordings."
+        case .held(.clientRequest): "Waiting for a connected app to finish its request."
+        case .held(.userInteraction): "Waiting for you to answer an open Recall window."
+        case .held(.onboarding): "Waiting for setup to finish."
+        case .locked: "Waiting until this Mac is unlocked."
+        case .inCall: "Waiting for call mode to end."
+        case .backupRemoval: "Waiting for a backup cleanup to finish."
+        case .busy: "Waiting for Recall to finish background work."
+        case .startupFailed:
+            "Recall couldn’t open its library, so it won’t restart by itself. Choose Restart to Update to install the fix."
+        case .restartChoice:
+            "Choose Restart to Update when it suits you. Otherwise it installs the next time you quit Recall."
+        case .userActive: "Will restart Recall after a short break from the keyboard and mouse."
+        }
+    }
+}
+
+struct UpdateClientWindow {
+    private var quietSince: ContinuousClock.Instant?
+
+    mutating func ready(busy: Bool, at now: ContinuousClock.Instant) -> Bool {
+        if busy {
+            quietSince = nil
+            return false
+        }
+        guard let quietSince, now >= quietSince else {
+            quietSince = now
+            return false
+        }
+        return now - quietSince >= .milliseconds(350)
+    }
+}

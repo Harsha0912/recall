@@ -6,13 +6,21 @@ final class HTTPListener: @unchecked Sendable {
 
     private let handler: Handler
     private let timeouts: HTTPTimeouts
+    private let activity: RequestActivity
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server")
     private var listener: NWListener?
 
-    init(timeouts: HTTPTimeouts = .standard, handler: @escaping Handler) {
+    init(
+        timeouts: HTTPTimeouts = .standard,
+        activity: RequestActivity = RequestActivity(),
+        handler: @escaping Handler
+    ) {
         self.timeouts = timeouts
+        self.activity = activity
         self.handler = handler
     }
+
+    var hasActiveRequests: Bool { activity.isBusy }
 
     static func parameters(port: UInt16) -> NWParameters {
         let parameters = NWParameters.tcp
@@ -26,8 +34,13 @@ final class HTTPListener: @unchecked Sendable {
 
     func start(port: UInt16) async throws -> UInt16 {
         let listener = try NWListener(using: Self.parameters(port: port))
-        listener.newConnectionHandler = { [handler, timeouts] connection in
-            HTTPConnection(connection: connection, timeouts: timeouts, handler: handler).start()
+        listener.newConnectionHandler = { [handler, timeouts, activity] connection in
+            HTTPConnection(
+                connection: connection,
+                timeouts: timeouts,
+                activity: activity,
+                handler: handler
+            ).start()
         }
         return try await withCheckedThrowingContinuation { continuation in
             let reply = OnceReply(continuation)

@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import RecallCore
 import RecallDrive
 import RecallKit
@@ -66,11 +67,28 @@ extension AppDelegate {
             checkLocalUpdate(manual: true)
         case .updateNow(let id):
             checkForUpdate(manual: id)
+        case .checkForUpdates:
+            appUpdater.checkForUpdates()
+        case .setUpdateConsent(let consent):
+            appUpdater.setConsent(consent)
+        case .installPendingUpdate:
+            appUpdater.installPendingNow()
         case .retry:
             controller.update { $0.openFailure = nil }
             start()
         case .quit:
             NSApp.terminate(nil)
+        }
+    }
+
+    func followAppUpdater() {
+        let snapshot = withObservationTracking {
+            AppUpdateMenuState(self.appUpdater)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followAppUpdater() }
+        }
+        if controller.state.appUpdate != snapshot {
+            controller.update { $0.appUpdate = snapshot }
         }
     }
 
@@ -146,7 +164,9 @@ extension AppDelegate {
             database: context.database,
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
+        let hold = appUpdater.hold(.recording)
         Task {
+            defer { hold.release() }
             guard isCurrent() else { return }
             searchPanel.dismiss()
             await sources?.discardBuffered()

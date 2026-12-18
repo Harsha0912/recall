@@ -1,0 +1,44 @@
+import AppKit
+import RecallKit
+import RecallServer
+
+extension AppDelegate {
+    func wireAppUpdater() {
+        let updater = appUpdater
+        guard updater.isAvailable else {
+            if case .unavailable(let reason) = updater.availability {
+                logger.log("signed updates off: \(String(describing: reason), privacy: .public)")
+            }
+            return
+        }
+        updater.mayStart = { [unowned self] in
+            !awayGate.isAway && !controller.state.isAsleep
+                && OnboardingRecord.load(from: dataDirectory) != nil
+        }
+        var quiet = UpdateClientWindow()
+        updater.appWait = { [unowned self] in
+            let busy = localServer?.hasActiveRequests == true || visualSharing.hasActiveRequests
+            let settled = quiet.ready(busy: busy, at: .now)
+            if let reason = updateRelaunchWait() { return reason }
+            return settled ? nil : .held(.clientRequest)
+        }
+        updater.idleSeconds = { ScreenTextSource.secondsSinceLastInput() }
+        updater.interacting = {
+            NSApp.modalWindow != nil
+                || NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+        }
+        updater.showsOffers = true
+        updater.log = { [logger] line in logger.log("\(line, privacy: .public)") }
+        updater.tick()
+    }
+
+    func updateRelaunchWait() -> UpdateWait? {
+        let state = controller.state
+        if awayGate.isAway || state.isAway || state.isAsleep { return .locked }
+        if state.control.callMode { return .inCall }
+        if state.backupRemovalPending { return .backupRemoval }
+        if state.openFailure != nil, context == nil { return .startupFailed }
+        guard context != nil else { return .busy }
+        return updateWorkIdle() ? nil : .busy
+    }
+}

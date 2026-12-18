@@ -3,9 +3,14 @@ import RecallKit
 import RecallServer
 
 protocol VisualListening: AnyObject {
+    var hasActiveRequests: Bool { get }
     func close(session: UUID)
     func closeAll()
     func stop()
+}
+
+extension VisualListening {
+    var hasActiveRequests: Bool { false }
 }
 
 protocol VisualSessionEnding: AnyObject {
@@ -30,6 +35,7 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
     private let serve: @Sendable (VisualChannel) -> MCPServer
     private let connected: @Sendable (UUID) -> Void
     private let isLocked: @Sendable () -> Bool
+    private let activity = RequestActivity()
     private let lock = NSLock()
     private var listener: (any VisualPeerSockets)?
     private var peers: [UUID: UUID] = [:]
@@ -47,6 +53,8 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
         self.connected = connected
         self.isLocked = isLocked
     }
+
+    var hasActiveRequests: Bool { activity.isBusy }
 
     func attach(_ listener: any VisualPeerSockets) {
         lock.withLock { self.listener = listener }
@@ -88,10 +96,11 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
             },
             close: { [weak self] in self?.closePeer(peer) },
             end: { [weak self] in self?.ended(connection, peer: peer) },
-            releases: VisualReleases(),
+            releases: VisualReleases(activity: activity),
             settle: { [gate] attempt, release in
                 gate.settle(attempt: attempt, on: connection, release: release, at: Date())
-            }
+            },
+            activity: activity
         )
     }
 
@@ -130,8 +139,11 @@ struct VisualPeerSession: PeerSession {
     let end: @Sendable () -> Void
     let releases: VisualReleases
     let settle: @Sendable (UUID, VisualRelease) -> Void
+    var activity = RequestActivity()
 
     func handle(_ message: Data) async -> Data? {
+        let hold = activity.begin()
+        defer { hold.end() }
         guard live() else {
             close()
             return nil
@@ -154,13 +166,24 @@ struct VisualPeerSession: PeerSession {
     }
 
     func ended() {
+        releases.drop()
         end()
     }
 }
 
 final class VisualReleases: @unchecked Sendable {
+    private struct Expected {
+        let attempt: UUID
+        let hold: RequestActivity.Hold
+    }
+
     private let lock = NSLock()
-    private var waiting: [Data: [UUID]] = [:]
+    private let activity: RequestActivity
+    private var waiting: [Data: [Expected]] = [:]
+
+    init(activity: RequestActivity = RequestActivity()) {
+        self.activity = activity
+    }
 
     static func outcome(_ release: PeerRelease) -> VisualRelease {
         switch release {
@@ -171,16 +194,29 @@ final class VisualReleases: @unchecked Sendable {
     }
 
     func expect(request: Data, attempt: UUID) {
-        lock.withLock { waiting[request, default: []].append(attempt) }
+        let expected = Expected(attempt: attempt, hold: activity.begin())
+        lock.withLock { waiting[request, default: []].append(expected) }
     }
 
     func take(request: Data) -> (attempt: UUID, shared: Bool)? {
-        lock.withLock {
+        let taken: (Expected, Bool)? = lock.withLock {
             guard var attempts = waiting[request], !attempts.isEmpty else { return nil }
             let shared = attempts.count > 1
-            let attempt = attempts.removeFirst()
+            let expected = attempts.removeFirst()
             waiting[request] = attempts.isEmpty ? nil : attempts
-            return (attempt, shared)
+            return (expected, shared)
         }
+        guard let (expected, shared) = taken else { return nil }
+        expected.hold.end()
+        return (expected.attempt, shared)
+    }
+
+    func drop() {
+        let dropped: [Expected] = lock.withLock {
+            let all = waiting.values.flatMap { $0 }
+            waiting = [:]
+            return all
+        }
+        for expected in dropped { expected.hold.end() }
     }
 }

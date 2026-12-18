@@ -100,6 +100,10 @@ public actor LocalServer: CaptureSource {
 
     public func apply(_ state: RecordingState) async {}
 
+    nonisolated package var hasActiveRequests: Bool {
+        server.hasActiveRequests
+    }
+
     public func statusLine() async -> String {
         status
     }
