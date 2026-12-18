@@ -390,6 +390,37 @@ private struct Rig {
     }
 }
 
+private final class ProbeScript {
+    private let answers: [UpdateRecorder.Probe]
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+    private var clock: Date
+    private(set) var calls = 0
+
+    init(_ answers: [UpdateRecorder.Probe]) {
+        self.answers = answers
+        clock = start
+    }
+
+    var elapsed: TimeInterval { clock.timeIntervalSince(start) }
+
+    func recorder() -> UpdateRecorder {
+        var recorder = UpdateRecorder(
+            signalStop: nil,
+            start: nil,
+            runtime: { .unknown },
+            stoppedSource: { throw UpdateJournal.Failure.ineligible },
+            probe: { _ in
+                defer { self.calls += 1 }
+                return self.answers[min(self.calls, self.answers.count - 1)]
+            },
+            now: { self.clock },
+            pause: { self.clock.addTimeInterval($0) }
+        )
+        recorder.limits = .init(stop: 5, launch: 5, health: 10, poll: 1)
+        return recorder
+    }
+}
+
 private actor RigSlots {
     static let shared = RigSlots(ProcessInfo.processInfo.activeProcessorCount)
 
@@ -723,6 +754,114 @@ struct UpdateRunnerTests {
             let restarted = try #require(rig.status?.lastSavedAt)
             #expect(recovery.restored)
             #expect(recovery.captureGapSeconds == restarted.timeIntervalSince(lastSaved))
+            #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
+        }
+    }
+
+    @Test func healthWaitEndsOnACaptureOrAFailureThatLastsTheGraceAndOtherwiseRunsToTheLimit()
+        throws
+    {
+        let none = UpdateRecorder.Probe(firstCapture: nil, searchPassed: false, mcpPassed: false)
+        let failed = UpdateRecorder.Probe(
+            firstCapture: nil,
+            searchPassed: false,
+            mcpPassed: false,
+            failed: true
+        )
+        let saved = Date(timeIntervalSince1970: 1_000_005)
+        let captured = UpdateRecorder.Probe(
+            firstCapture: saved,
+            searchPassed: true,
+            mcpPassed: true
+        )
+        let flapping =
+            [none] + Array(repeating: [failed, failed, failed, none], count: 3).flatMap { $0 }
+        for (answers, capture, waited, calls) in [
+            ([none], nil, 10.0, 12), ([none, none, failed], nil, 6, 8),
+            ([none, failed, failed, none, failed], nil, 8, 10), (flapping, nil, 10, 12),
+            ([none, none, captured], saved, 1, 3),
+        ] as [([UpdateRecorder.Probe], Date?, TimeInterval, Int)] {
+            let script = ProbeScript(answers)
+            let id = UUID()
+            let health = try script.recorder().health(id)
+            #expect(health.launchID == id && health.firstCapture == capture)
+            #expect(health.searchPassed == (capture != nil) && health.mcpPassed == (capture != nil))
+            #expect(script.elapsed == waited && script.calls == calls, "\(answers.count)")
+        }
+    }
+
+    @Test func onlyACandidateWhoseDatabaseNeverOpenedEndsTheHealthWaitEarly() async throws {
+        try await rig(old: "hang") { rig in
+            let id = try rig.launchOriginal()
+            Thread.sleep(forTimeInterval: 0.4)
+            var status = try #require(rig.status)
+            let workspace = rig.workspace
+            let enrolled = workspace.appendingPathComponent(UpdateEnrollment.fileName)
+            func probe(
+                _ launch: UUID,
+                enrolled source: UpdateBuild?,
+                health: TimeInterval = 3
+            ) throws -> UpdateRecorder.Probe {
+                status.writtenAt = Date()
+                try AppStatusFile.write(status, in: workspace)
+                if let source { try rig.enroll(source) } else { unlink(enrolled.path) }
+                let recorder = UpdateProcessHost(
+                    workspace: workspace,
+                    identity: rig.gate.identity,
+                    platform: rig.platform
+                ).recorder(
+                    limits: .init(stop: 5, launch: 4, health: health, poll: 0.1),
+                    enrollment: { try? UpdateEnrollment.read(in: workspace, at: Date()) },
+                    search: { _ in .passed },
+                    mcp: { .passed }
+                )
+                return try recorder.probe(launch)
+            }
+            status.lastSavedAt = nil
+            status.state = .error
+            status.message = "synthetic open failure"
+            status.databaseSchema = nil
+            let candidate = try probe(id, enrolled: rig.new)
+            #expect(candidate.failed && candidate.firstCapture == nil)
+            #expect(try !probe(id, enrolled: rig.old).failed)
+            #expect(try !probe(id, enrolled: nil).failed)
+            #expect(throws: (any Error).self) { try probe(UUID(), enrolled: rig.new) }
+            status.sources = ["Screen text: on"]
+            #expect(try !probe(id, enrolled: rig.new).failed)
+            status.sources = nil
+            for (state, schema) in [
+                (AppStatus.State.error, 7), (.needsPermission, nil), (.needsPermission, 7),
+            ] as [(AppStatus.State, Int?)] {
+                status.state = state
+                status.databaseSchema = schema
+                #expect(try !probe(id, enrolled: rig.new).failed, "\(state) \(schema ?? 0)")
+            }
+            status.databaseSchema = nil
+            for (state, message) in [
+                (AppStatus.State.recording, nil), (.starting, nil), (.starting, "Setup pending"),
+            ] as [(AppStatus.State, String?)] {
+                status.state = state
+                status.message = message
+                let early = try probe(id, enrolled: rig.new, health: 60)
+                #expect(!early.failed && early.firstCapture == nil, "\(state)")
+            }
+            #expect(!rig.quitRequested && rig.processes.alive.count == 1)
+        }
+    }
+
+    @Test func candidateWhoseDatabaseNeverOpensRollsBackBeforeTheHealthLimit() async throws {
+        try await rig(new: "broken") { rig in
+            _ = try rig.launchOriginal()
+            try rig.key()
+            try rig.enroll()
+            let runner = rig.runner(limits: .init(stop: 5, launch: 4, health: 40, poll: 0.1))
+            try rig.offerAndApprove(runner)
+            let report = runner.run()
+            #expect(report.phase == .rolledBack, "\(report)")
+            #expect(try rig.current == rig.old)
+            #expect(rig.processes.launches.count == 3 && rig.processes.alive.count == 1)
+            let gap = try #require(report.recovery?.captureGapSeconds)
+            #expect(gap < 40, "\(gap)")
             #expect(runner.run().phase == .rolledBack && rig.processes.launches.count == 3)
         }
     }

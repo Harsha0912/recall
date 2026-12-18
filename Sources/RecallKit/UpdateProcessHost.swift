@@ -223,13 +223,14 @@ struct UpdateProcessHost {
     private func health(
         _ id: UUID,
         limits: UpdateRecorder.Limits,
+        enrollment: () -> UpdateEnrollment?,
         search: (Date) -> Check,
         mcp: () -> Check
     ) throws -> UpdateRecorder.Probe {
         let none = UpdateRecorder.Probe(firstCapture: nil, searchPassed: false, mcpPassed: false)
         let seen = try observe()
         let now = platform.now()
-        guard case .running(_, let running) = seen.runtime, running == id,
+        guard case .running(let build, let running) = seen.runtime, running == id,
             let started = seen.started, let status = seen.status
         else {
             if case .running = seen.runtime { throw UpdateJournal.Failure.ineligible }
@@ -250,10 +251,14 @@ struct UpdateProcessHost {
                     mcpPassed: false
                 )
             }
-        } else if age >= min(10, limits.health / 2),
+        } else if age >= limits.grace,
             status.state == .error || status.state == .needsPermission
         {
-            return none
+            var verdict = none
+            verdict.failed =
+                status.state == .error && status.databaseSchema == nil && status.sources == nil
+                && enrollment()?.admits(build) == false
+            return verdict
         }
         if status.lastSavedAt == nil, status.state == .starting, status.message == nil,
             age >= limits.health
@@ -316,7 +321,9 @@ struct UpdateProcessHost {
                 else { throw UpdateJournal.Failure.ineligible }
                 return (launch, capture)
             },
-            probe: { id in try health(id, limits: limits, search: search, mcp: mcp) },
+            probe: { id in
+                try health(id, limits: limits, enrollment: enrollment, search: search, mcp: mcp)
+            },
             now: platform.now,
             pause: platform.pause
         )
