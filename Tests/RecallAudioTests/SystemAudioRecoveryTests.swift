@@ -1,0 +1,365 @@
+import Foundation
+import RecallCore
+import Testing
+
+@testable import RecallAudio
+
+private let caller = ListedApp(processID: 10, bundleID: "com.example.call")
+private let browser = ListedApp(processID: 20, bundleID: "com.example.browser")
+private let updateFailed = "the system audio filter could not be updated"
+
+private final class StallingSource: SystemAudioSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private let apps: [ListedApp]
+    private var listingsLeft: Int
+    private var stallsStarts: Bool
+    private var failsUpdates: Bool
+    private var stalledListings: [CheckedContinuation<Void, Never>] = []
+    private var stalledStarts: [CheckedContinuation<Void, Never>] = []
+    private var timedOut = 0
+    private var listings = 0
+    private var starts = 0
+    private var updates = 0
+
+    init(
+        apps: [ListedApp],
+        answeringListings: Int = .max,
+        stallingStarts: Bool = false,
+        failingUpdates: Bool = false
+    ) {
+        self.apps = apps
+        listingsLeft = answeringListings
+        stallsStarts = stallingStarts
+        failsUpdates = failingUpdates
+    }
+
+    var waitingListings: Int { lock.withLock { stalledListings.count } }
+
+    var waitingStarts: Int { lock.withLock { stalledStarts.count } }
+
+    var listingCount: Int { lock.withLock { listings } }
+
+    var startCount: Int { lock.withLock { starts } }
+
+    var updateCount: Int { lock.withLock { updates } }
+
+    func permission() -> AudioPermission { .granted }
+
+    func listedApps(session: Int) async throws -> [ListedApp] {
+        let answers = lock.withLock { () -> Bool in
+            listings += 1
+            guard listingsLeft > 0 else { return false }
+            listingsLeft -= 1
+            return true
+        }
+        if !answers { await stall(listing: true) }
+        return apps
+    }
+
+    func start(
+        session: Int,
+        filter: SystemAudioFilter,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        let stalls = lock.withLock { () -> Bool in
+            starts += 1
+            return stallsStarts
+        }
+        if stalls { await stall(listing: false) }
+    }
+
+    func update(session: Int, filter: SystemAudioFilter) async throws {
+        let fails = lock.withLock { () -> Bool in
+            updates += 1
+            return failsUpdates
+        }
+        if fails { throw CocoaError(.featureUnsupported) }
+    }
+
+    func stop(session: Int) async {}
+
+    func setFailingUpdates(_ value: Bool) {
+        lock.withLock { failsUpdates = value }
+    }
+
+    func outlastStalledListing() async {
+        while !Task.isCancelled {
+            let stalledOne = lock.withLock { () -> Bool in
+                guard stalledListings.count > timedOut else { return false }
+                timedOut += 1
+                return true
+            }
+            if stalledOne { return }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    func answerListings() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            listingsLeft = .max
+            defer { stalledListings.removeAll() }
+            return stalledListings
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    func finishStarts() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            stallsStarts = false
+            defer { stalledStarts.removeAll() }
+            return stalledStarts
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    private func stall(listing: Bool) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.withLock {
+                if listing {
+                    stalledListings.append(continuation)
+                } else {
+                    stalledStarts.append(continuation)
+                }
+            }
+        }
+    }
+}
+
+private final class SilenceAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bundleIDs: Set<String> = []
+
+    var current: AudioSilence { lock.withLock { AudioSilence(bundleIDs: bundleIDs) } }
+
+    func leaveOut(_ ids: Set<String>) {
+        lock.withLock { bundleIDs = ids }
+    }
+}
+
+private final class StopReports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reasons: [String] = []
+
+    var all: [String] { lock.withLock { reasons } }
+
+    func record(_ reason: String) {
+        lock.withLock { reasons.append(reason) }
+    }
+}
+
+private func systemInput(
+    _ source: StallingSource,
+    silence: SilenceAnswer = SilenceAnswer(),
+    refreshInterval: Duration? = nil,
+    deadline: SurveyDeadline = SurveyDeadline(),
+    sourceDeadline: SurveyDeadline = SurveyDeadline()
+) -> SystemAudioInput {
+    SystemAudioInput(
+        silencedApps: { silence.current },
+        source: source,
+        runningApps: { [caller, browser] },
+        refreshInterval: refreshInterval,
+        deadline: deadline,
+        sourceDeadline: sourceDeadline,
+        ledger: AudioHoldLedger(write: { _ in }),
+        logSurvey: { _ in },
+        ownApp: nil,
+        previews: PreviewAudioGate()
+    )
+}
+
+private func systemRecorder(
+    _ input: SystemAudioInput,
+    timing: RetryTiming = .fast
+) throws -> AudioRecorder {
+    let context = try makeTestContext()
+    return AudioRecorder(
+        context: context,
+        chunkHandler: CollectingHandler(),
+        inputs: [.system: input],
+        options: AudioRecorderOptions(streams: [.system]),
+        timing: timing,
+        workFolder: context.dataDirectory.appendingPathComponent("work"),
+        watchesSleep: false
+    )
+}
+
+private func listingIsOverdue(_ input: SystemAudioInput) -> Bool {
+    input.lock.withLock { input.listingCalls.anyOverdue }
+}
+
+private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
+    input.lock.withLock { input.sourceCalls.anyOverdue }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct SystemAudioRecoveryTests {
+    @Test func aTimedOutSurveyKeepsOneWindowListingWaitingAndFailsClosed() async throws {
+        let source = StallingSource(apps: [caller], answeringListings: 1)
+        let input = systemInput(
+            source,
+            deadline: SurveyDeadline(sleep: { _ in await source.outlastStalledListing() })
+        )
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+
+        for _ in 0..<3 {
+            await input.refreshFilter()
+        }
+
+        #expect(source.waitingListings == 1)
+        #expect(source.listingCount == 2)
+        #expect(input.statusNote() == "silenced: the privacy check did not finish")
+
+        await input.stop()
+        do {
+            try await input.start(onSamples: { _ in }, onStop: { _ in })
+            Issue.record("system audio started while a window listing was still waiting")
+        } catch {
+            #expect("\(error)" == "the privacy check did not finish")
+        }
+        #expect(source.listingCount == 2)
+
+        source.answerListings()
+        #expect(await eventually(within: 5) { !listingIsOverdue(input) })
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        #expect(source.listingCount == 3)
+        #expect(input.statusNote() == nil)
+        await input.stop()
+    }
+
+    @Test func aLateWindowListingThatEndsBringsAFreshSurvey() async throws {
+        let source = StallingSource(apps: [caller], answeringListings: 1)
+        let input = systemInput(
+            source,
+            refreshInterval: .seconds(3600),
+            deadline: SurveyDeadline(sleep: { _ in await source.outlastStalledListing() })
+        )
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        await input.refreshFilter()
+        await input.refreshFilter()
+        #expect(source.waitingListings == 1)
+        #expect(input.statusNote() == "silenced: the privacy check did not finish")
+
+        source.answerListings()
+
+        #expect(await eventually(within: 5) { input.statusNote() == nil })
+        #expect(source.waitingListings == 0)
+        #expect(source.listingCount >= 3)
+        await input.stop()
+    }
+
+    @Test func aSystemAudioStartThatNeverReturnsIsGivenUpAndRetriedOnceItEnds() async throws {
+        let source = StallingSource(apps: [caller], stallingStarts: true)
+        let timer = TestTimer()
+        let retries = TestTimer()
+        defer {
+            timer.setFiresAtOnce(true)
+            timer.releaseAll()
+            retries.setFiresAtOnce(true)
+            retries.releaseAll()
+        }
+        let input = systemInput(
+            source,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await timer.wait() })
+        )
+        let recorder = try systemRecorder(
+            input,
+            timing: RetryTiming(wait: { _ in await retries.wait() })
+        )
+        try await recorder.start()
+        let callStart = Task { await recorder.apply(RecordingState(callMode: true)) }
+        #expect(await eventually(within: 5) { source.waitingStarts == 1 })
+
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+        await callStart.value
+        timer.setFiresAtOnce(false)
+
+        let stalled =
+            "system waiting to retry (system audio capture did not respond), 0 clips saved"
+        #expect(await recorder.statusLine() == stalled)
+        await recorder.apply(RecordingState())
+        #expect(await recorder.statusLine() == "system off, 0 clips saved")
+        await recorder.apply(RecordingState(callMode: true))
+        #expect(await recorder.statusLine() == stalled)
+        #expect(source.startCount == 1)
+
+        source.finishStarts()
+        #expect(await eventually(within: 5) { !sourceIsOverdue(input) })
+        retries.setFiresAtOnce(true)
+        retries.releaseAll()
+
+        #expect(
+            await eventually(within: 5) {
+                await recorder.statusLine().hasPrefix("system recording")
+            }
+        )
+        #expect(source.startCount == 2)
+        await recorder.stop()
+    }
+
+    @Test func aFilterUpdateThatKeepsFailingRestartsTheStreamWithAFreshSurvey() async throws {
+        let source = StallingSource(apps: [caller, browser], failingUpdates: true)
+        let silence = SilenceAnswer()
+        let input = systemInput(source, silence: silence)
+        let recorder = try systemRecorder(input)
+        try await recorder.start()
+        await recorder.apply(RecordingState(callMode: true))
+        #expect(
+            await eventually(within: 5) {
+                await recorder.statusLine().hasPrefix("system recording")
+            }
+        )
+        silence.leaveOut([browser.bundleID])
+
+        for _ in 0..<2 {
+            await input.refreshFilter()
+        }
+        #expect(source.startCount == 1)
+        #expect(await recorder.statusLine().contains("silenced: \(updateFailed)"))
+
+        await input.refreshFilter()
+
+        #expect(source.updateCount == 3)
+        #expect(await eventually(within: 5) { source.startCount == 2 })
+        #expect(
+            await eventually(within: 5) {
+                await recorder.statusLine().hasPrefix("system recording")
+            }
+        )
+        #expect(input.statusNote() == nil)
+        #expect(source.updateCount == 3)
+        await recorder.stop()
+    }
+
+    @Test func onlyFilterUpdatesThatFailInARowRestartTheStream() async throws {
+        let source = StallingSource(apps: [caller, browser], failingUpdates: true)
+        let silence = SilenceAnswer()
+        let stops = StopReports()
+        let input = systemInput(source, silence: silence)
+        try await input.start(onSamples: { _ in }, onStop: { stops.record($0) })
+        silence.leaveOut([browser.bundleID])
+
+        for _ in 0..<2 {
+            await input.refreshFilter()
+        }
+        source.setFailingUpdates(false)
+        await input.refreshFilter()
+        #expect(input.statusNote() == nil)
+
+        source.setFailingUpdates(true)
+        silence.leaveOut([])
+        for _ in 0..<2 {
+            await input.refreshFilter()
+        }
+        #expect(stops.all.isEmpty)
+        #expect(input.statusNote() == "silenced: \(updateFailed)")
+
+        await input.refreshFilter()
+        await input.refreshFilter()
+
+        #expect(source.updateCount == 7)
+        #expect(stops.all == [updateFailed])
+        await input.stop()
+    }
+}

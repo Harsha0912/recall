@@ -11,6 +11,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let refreshInterval: Duration?
     let windowEvents: (any WindowEventWatch)?
     let deadline: SurveyDeadline
+    let sourceDeadline: SurveyDeadline
     let outputWatch: (any AudioOutputWatch)?
     let ledger: AudioHoldLedger
     let reportsSurveyCounts: Bool
@@ -23,10 +24,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var forcedMute = false
     var windowEventTimes: [ContinuousClock.Instant] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
+    var onStop: (@Sendable (String) -> Void)?
     var filter: SystemAudioFilter?
     var appliedFilter: SystemAudioFilter?
     var lastAudibleFilter = SystemAudioFilter.hearingNothing
     var filterTask: Task<Void, Never>?
+    var failedUpdates = 0
+    var listingCalls = OverdueCalls()
+    var sourceCalls = OverdueCalls()
     var sourceStarted = false
     private var requestedAt: ContinuousClock.Instant?
     var held = HeldSystemAudio()
@@ -59,6 +64,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         refreshInterval: Duration? = .seconds(2),
         deadline: SurveyDeadline = SurveyDeadline(),
+        sourceDeadline: SurveyDeadline = SurveyDeadline(timeout: .seconds(10)),
         outputWatch: (any AudioOutputWatch)? = nil,
         ledger: AudioHoldLedger = AudioHoldLedger(),
         reportsSurveyCounts: Bool = false,
@@ -78,6 +84,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.refreshInterval = refreshInterval
         self.windowEvents = windowEvents
         self.deadline = deadline
+        self.sourceDeadline = sourceDeadline
         self.outputWatch = outputWatch
         self.ledger = ledger
         self.reportsSurveyCounts = reportsSurveyCounts
@@ -136,6 +143,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let requested = source.delivery.map { _ in now() }
         let current = await resetSession()
         guard lock.withLock({ session == current }) else { throw CancellationError() }
+        guard !lock.withLock({ sourceCalls.anyOverdue }) else { throw SystemAudioNotResponding() }
         startWatchingOutput(session: current)
         let surveyedAt = now()
         let filter: SystemAudioFilter
@@ -158,6 +166,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             ledger.restart()
             requestedAt = requested
             self.onSamples = onSamples
+            self.onStop = onStop
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
             windowEventTimes = []
@@ -166,30 +175,36 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             return self.filter ?? filter
         }
         remember(note, session: current)
-        do {
+        let samples: @Sendable (AudioSamples) -> Void = { [weak self] in
+            self?.received($0, session: current)
+        }
+        let stopped: @Sendable (String) -> Void = { [weak self] in
+            self?.reportStop($0, session: current)
+        }
+        let started = await withinSourceDeadline { [source] in
             try await source.start(
                 session: current,
                 filter: effective,
-                onSamples: { [weak self] in self?.received($0, session: current) },
-                onStop: { [weak self] reason in
-                    guard let self else { return }
-                    let stillRunning = self.lock.withLock {
-                        self.session == current && self.filter != nil
-                    }
-                    guard stillRunning else { return }
-                    onStop(reason)
-                }
+                onSamples: samples,
+                onStop: stopped
             )
-        } catch {
+        }
+        switch started {
+        case .finished: break
+        case .failed(let error):
             let active = lock.withLock {
                 guard session == current else { return false }
                 self.onSamples = nil
+                self.onStop = nil
                 self.filter = nil
                 markSilence()
                 return true
             }
             if active { outputWatch?.stop() }
             throw error
+        case .timedOut:
+            abandonStart(session: current)
+            throw SystemAudioNotResponding()
         }
         let ownLeftOut = leavesOutOwnApp(session: current)
         let active = lock.withLock {
@@ -212,16 +227,25 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     private func resetSession() async -> Int {
-        let (current, refresh, observer, update) = lock.withLock {
+        let (current, stalled) = endSession()
+        guard !stalled else { return current }
+        _ = await withinSourceDeadline { [source] in await source.stop(session: current) }
+        return current
+    }
+
+    private func endSession() -> (session: Int, stalled: Bool) {
+        let (current, refresh, observer, update, stalled) = lock.withLock {
             session += 1
             if reportsSurveyCounts { surveyCounts = AudioSurveyCounts() }
             defer {
                 onSamples = nil
+                onStop = nil
                 filter = nil
                 appliedFilter = nil
                 selfExcludedSince = nil
                 sourceStarted = false
                 filterTask = nil
+                failedUpdates = 0
                 surveying = false
                 surveyAgain = false
                 markSilence()
@@ -233,7 +257,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 forcedMute = false
                 silencedForPlayback = false
             }
-            return (session, refreshTask, launchObserver, filterTask)
+            return (session, refreshTask, launchObserver, filterTask, sourceCalls.anyOverdue)
         }
         update?.cancel()
         refresh?.cancel()
@@ -242,8 +266,43 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         if let observer {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
-        await source.stop(session: current)
-        return current
+        return (current, stalled)
+    }
+
+    private func abandonStart(session current: Int) {
+        guard lock.withLock({ session == current }) else { return }
+        let next = endSession().session
+        let call = lock.withLock { sourceCalls.beginOverdue() }
+        Task { [weak self, source] in
+            await source.stop(session: next)
+            self?.sourceCallEnded(call)
+        }
+        AudioLog.logger.error("system audio did not start in time")
+    }
+
+    private func withinSourceDeadline(
+        _ work: @escaping @Sendable () async throws -> Void
+    ) async -> SurveyOutcome<Void> {
+        let call = lock.withLock {
+            let next = sourceCalls.next()
+            sourceCalls.begin(next)
+            return next
+        }
+        let outcome = await sourceDeadline.run { [weak self] in
+            defer { self?.sourceCallEnded(call) }
+            try await work()
+        }
+        if case .timedOut = outcome { lock.withLock { sourceCalls.passDeadline(call) } }
+        return outcome
+    }
+
+    private func sourceCallEnded(_ call: Int) {
+        lock.withLock { _ = sourceCalls.end(call) }
+    }
+
+    func reportStop(_ reason: String, session current: Int) {
+        let report = lock.withLock { session == current && filter != nil ? onStop : nil }
+        report?(reason)
     }
 
     func discardHeld() {
@@ -286,6 +345,43 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     func leavesOutOwnApp(session current: Int) -> Bool {
         guard let ownApp else { return false }
         return source.leavesOut(ownApp, session: current)
+    }
+}
+
+struct SystemAudioNotResponding: Error, CustomStringConvertible {
+    var description: String { "system audio capture did not respond" }
+}
+
+struct OverdueCalls {
+    private var last = 0
+    private var running: Set<Int> = []
+    private var overdue: Set<Int> = []
+
+    var anyOverdue: Bool { !overdue.isEmpty }
+
+    mutating func next() -> Int {
+        last += 1
+        return last
+    }
+
+    mutating func begin(_ call: Int) {
+        running.insert(call)
+    }
+
+    mutating func beginOverdue() -> Int {
+        let call = next()
+        running.insert(call)
+        overdue.insert(call)
+        return call
+    }
+
+    mutating func passDeadline(_ call: Int) {
+        if running.contains(call) { overdue.insert(call) }
+    }
+
+    mutating func end(_ call: Int) -> Bool {
+        running.remove(call)
+        return overdue.remove(call) != nil && overdue.isEmpty
     }
 }
 
