@@ -48,8 +48,10 @@ struct QuitCommand: ParsableCommand {
     var wait: Double = 20
 
     func run() throws {
+        let sessions = closeSessions()
         guard let app = AppRequests.runningApp(in: data.directory) else {
             print("Recall.app is not running with this data folder.")
+            if let sessions { report(sessions) }
             return
         }
         try AppRequests.send(.quit, dataDirectory: data.directory)
@@ -57,6 +59,7 @@ struct QuitCommand: ParsableCommand {
         while Date() < deadline {
             if !AppStatus.processIsRunning(app.pid) {
                 print("Recall.app (pid \(app.pid)) has quit.")
+                if let sessions { report(sessions) }
                 return
             }
             Thread.sleep(forTimeInterval: 0.2)
@@ -66,5 +69,24 @@ struct QuitCommand: ParsableCommand {
                 + "\(Int(wait)) seconds. It may still be saving; run `recall status` to check."
         )
         throw ExitCode.failure
+    }
+
+    private func closeSessions() -> Int? {
+        guard FileManager.default.fileExists(atPath: data.directory.path) else { return nil }
+        do {
+            try RecallSessions.requestStop(.quit, hold: SessionStop.quitHold, in: data.directory)
+        } catch {
+            print("Could not ask assistant connections to close (\(error)).")
+            return nil
+        }
+        return RecallSessions.live(in: data.directory).count
+    }
+
+    private func report(_ before: Int) {
+        let drain = RecallSessions.waitForDrain(
+            in: data.directory,
+            timeout: min(wait, SessionStop.grace + 2)
+        )
+        if let line = SessionLines.drained(drain, before: before) { print(line) }
     }
 }

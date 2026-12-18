@@ -228,7 +228,12 @@ private final class Relay: Sendable {
     private let finished = DispatchSemaphore(value: 0)
     private let open = OSAllocatedUnfairLock(initialState: true)
 
-    init(data: URL, registration: UUID? = nil, policy: PeerPolicy) {
+    init(
+        data: URL,
+        registration: UUID? = nil,
+        policy: PeerPolicy,
+        cancel: PeerRelayCancel? = nil
+    ) {
         var toRelay: [Int32] = [-1, -1]
         var fromRelay: [Int32] = [-1, -1]
         _ = pipe(&toRelay)
@@ -246,7 +251,8 @@ private final class Relay: Sendable {
                 registration: registration,
                 policy: policy,
                 input: relayInput,
-                output: relayOutput
+                output: relayOutput,
+                cancel: cancel
             )
             Darwin.close(relayOutput)
             if case .refused = end { Darwin.close(relayInput) }
@@ -413,6 +419,35 @@ struct PeerTransportTests {
         #expect(await app.waitForEnd(admission) == 1)
         #expect(await app.waitForSessions([]))
         #expect(!app.listener.recheck(session: admission.session))
+    }
+
+    @Test func aCancelledRelayClosesItsConnectionAndTheAppEndsTheSession() async throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let cancel = PeerRelayCancel()
+        let relay = Relay(data: app.data, policy: try own(), cancel: cancel)
+        relay.send(#"{"id":1,"method":"ping"}"#)
+        #expect(await relay.reply()?.result == "ping")
+        let admission = try #require(app.first)
+
+        cancel.cancel()
+
+        #expect(await relay.end() == .recallClosed)
+        #expect(cancel.isCancelled)
+        #expect(await app.waitForEnd(admission) == 1)
+        #expect(await app.waitForSessions([]))
+    }
+
+    @Test func aRelayCancelledBeforeItIsReadyEndsWithoutCarryingAnything() async throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let cancel = PeerRelayCancel()
+        cancel.cancel()
+
+        let relay = Relay(data: app.data, policy: try own(), cancel: cancel)
+
+        #expect(await relay.end() == .recallClosed)
+        #expect(await app.waitForSessions([]))
     }
 
     @Test func eachConnectionGetsItsOwnSessionAndNonce() async throws {
