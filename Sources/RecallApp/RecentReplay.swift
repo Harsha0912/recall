@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallKit
 import RecallStorage
 
