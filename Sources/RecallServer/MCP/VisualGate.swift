@@ -43,6 +43,7 @@ package struct VisualPending: Equatable, Sendable {
     package let display: UInt32?
     package let candidates: [Int64]
     package let reviewUntil: Date
+    package var region: VisualRegion?
 }
 
 package enum VisualEvent: Equatable, Sendable {
@@ -60,6 +61,7 @@ package struct VisualLimits: Sendable {
     package var requests = 6
     package var requestWindow: Duration = .seconds(60)
     package var settle: Duration = .seconds(30)
+    package var regions = false
 
     package init() {}
 }
@@ -289,11 +291,15 @@ package final class VisualGate: Sendable {
         _ ask: VisualAsk,
         display: UInt32?,
         candidates: [Int64],
+        region: VisualRegion? = nil,
         on connection: VisualConnection
     ) -> VisualPending? {
         let refused = locked() || !standing(connection.recipient)
         return update { state, now in
-            guard !refused, let recipient = state.connections[connection.id] else { return nil }
+            guard !refused,
+                region == nil || (limits.regions && ask.instant != nil && display != nil),
+                let recipient = state.connections[connection.id]
+            else { return nil }
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 switch attempt.phase {
                 case .awaiting, .approved, .delivering: state.end(id, .cancelled, now: now)
@@ -307,6 +313,7 @@ package final class VisualGate: Sendable {
                 ask: ask,
                 display: display,
                 candidates: candidates,
+                region: region,
                 reviewUntil: now + limits.review
             )
             let pending = VisualPending(
@@ -316,7 +323,8 @@ package final class VisualGate: Sendable {
                 ask: ask,
                 display: display,
                 candidates: candidates,
-                reviewUntil: state.wall.addingTimeInterval(Self.seconds(limits.review))
+                reviewUntil: state.wall.addingTimeInterval(Self.seconds(limits.review)),
+                region: region
             )
             state.events.append(.requested(pending))
             return pending
@@ -480,7 +488,8 @@ package final class VisualGate: Sendable {
             attempt.display.map({ wanted in stills.allSatisfy { $0.displayID == wanted } }) ?? true,
             zip(stills, stills.dropFirst()).allSatisfy({ $0.capturedAt < $1.capturedAt }),
             stills.allSatisfy({ $0.sha256.count == 64 && $0.sha256.allSatisfy(hex.contains) }),
-            stills.allSatisfy({ $0.capturedAt <= now })
+            stills.allSatisfy({ $0.capturedAt <= now }),
+            stills.allSatisfy({ $0.crop?.region == attempt.region })
         else { return false }
         switch attempt.ask {
         case .instant(let at):
@@ -522,6 +531,7 @@ package final class VisualGate: Sendable {
         let ask: VisualAsk
         let display: UInt32?
         let candidates: [Int64]
+        let region: VisualRegion?
         let reviewUntil: ContinuousClock.Instant
         var submission: UUID?
         var phase = Phase.awaiting

@@ -202,7 +202,8 @@ public struct MCPServer: Sendable {
         let id = request.id
         switch request.method {
         case "tools/list":
-            let listed = MCPTools.definitions + (visual == nil ? [] : [VisualTool.definition])
+            let image = visual.map { VisualTool.definition(regions: $0.gate.limits.regions) }
+            let listed = MCPTools.definitions + (image.map { [$0] } ?? [])
             return .ready(.success(id: id, result: .object(["tools": .array(listed)])))
         case "tools/call":
             return .callTool(tools)

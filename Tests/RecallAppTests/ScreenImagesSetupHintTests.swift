@@ -30,7 +30,14 @@ struct ScreenImagesSetupHintTests {
         #expect(hint.contains("such as Steady Video Sampling"))
         #expect(hint.contains("Recording"))
         #expect(hint.contains("can’t be shared"))
-        #expect(hint.contains("Each request still needs your review."))
+        #expect(
+            hint
+                == "When on, a paired AI app can ask for recorded screens, or a close-up of part "
+                + "of one, which can show small text. You review each request before any image "
+                + "is sent. For new images, turn on Save Screen Video and a sampling mode such as "
+                + "Steady Video Sampling in Recording. Screens recorded without them can’t be "
+                + "shared."
+        )
         #expect(!hint.contains("Without an Address"))
         for shown in [VisualSharingState.off, .on, .unavailable("Recall’s data isn’t open.")] {
             let listed = entries(shown)

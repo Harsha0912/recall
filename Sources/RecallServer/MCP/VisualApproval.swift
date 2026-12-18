@@ -95,12 +95,20 @@ package struct VisualApprovedStill: Equatable, Sendable {
     package let displayID: UInt32
     package let capturedAt: Date
     package let sha256: String
+    package let crop: VisualCrop?
 
-    package init(frameID: Int64, displayID: UInt32, capturedAt: Date, sha256: String) {
+    package init(
+        frameID: Int64,
+        displayID: UInt32,
+        capturedAt: Date,
+        sha256: String,
+        crop: VisualCrop? = nil
+    ) {
         self.frameID = frameID
         self.displayID = displayID
         self.capturedAt = capturedAt
         self.sha256 = sha256
+        self.crop = crop
     }
 
     package init(_ still: VisualStill) {
@@ -108,7 +116,8 @@ package struct VisualApprovedStill: Equatable, Sendable {
             frameID: still.frameID,
             displayID: still.displayID,
             capturedAt: still.capturedAt,
-            sha256: still.sha256
+            sha256: still.sha256,
+            crop: still.crop
         )
     }
 }

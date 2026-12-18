@@ -248,14 +248,110 @@ struct ShareStill: Hashable, Sendable {
     }
 }
 
+struct ShareRegion: Hashable, Sendable {
+    static let whole = 1_000
+    static let smallest = 10
+    static let largestArea = whole * whole / 2
+    static let largestFrame = 33_177_600
+
+    let left: Int
+    let top: Int
+    let width: Int
+    let height: Int
+    let frameWidth: Int
+    let frameHeight: Int
+
+    init?(left: Int, top: Int, width: Int, height: Int, frameWidth: Int, frameHeight: Int) {
+        let sides = Self.smallest...Self.whole
+        guard sides.contains(width), sides.contains(height), width * height <= Self.largestArea,
+            (0...(Self.whole - width)).contains(left), (0...(Self.whole - height)).contains(top),
+            frameWidth > 0, frameHeight > 0, frameWidth <= Self.largestFrame / frameHeight
+        else { return nil }
+        self.left = left
+        self.top = top
+        self.width = width
+        self.height = height
+        self.frameWidth = frameWidth
+        self.frameHeight = frameHeight
+        let cut = pixels
+        guard cut.width < frameWidth || cut.height < frameHeight else { return nil }
+    }
+
+    var pixels: (left: Int, top: Int, width: Int, height: Int) {
+        let first = self.left * frameWidth / Self.whole
+        let upper = self.top * frameHeight / Self.whole
+        let right = ((self.left + width) * frameWidth + Self.whole - 1) / Self.whole
+        let bottom = ((self.top + height) * frameHeight + Self.whole - 1) / Self.whole
+        return (first, upper, right - first, bottom - upper)
+    }
+
+    var unit: CGRect {
+        let cut = pixels
+        return CGRect(
+            x: Double(cut.left) / Double(frameWidth),
+            y: Double(cut.top) / Double(frameHeight),
+            width: Double(cut.width) / Double(frameWidth),
+            height: Double(cut.height) / Double(frameHeight)
+        )
+    }
+}
+
+struct SharePart: Hashable, Sendable {
+    static let edges = [768, 512]
+
+    let outgoing: ShareStill
+    let context: ShareStill
+    let region: ShareRegion
+
+    init?(outgoing: ShareStill, context: ShareStill, region: ShareRegion) {
+        let cut = region.pixels
+        guard outgoing.frameID == context.frameID, outgoing.displayID == context.displayID,
+            outgoing.capturedAt == context.capturedAt,
+            Self.edges.contains(where: {
+                Self.encoded(cut.width, cut.height, edge: $0) == [outgoing.width, outgoing.height]
+            }),
+            Self.sameShape(context.width, context.height, region.frameWidth, region.frameHeight)
+        else { return nil }
+        self.outgoing = outgoing
+        self.context = context
+        self.region = region
+    }
+
+    var isNative: Bool {
+        let cut = region.pixels
+        return outgoing.width == cut.width && outgoing.height == cut.height
+    }
+
+    private static func encoded(_ width: Int, _ height: Int, edge: Int) -> [Int] {
+        let scale = min(1, Double(edge) / Double(max(width, height)))
+        return [width, height].map { max(1, Int((Double($0) * scale).rounded())) }
+    }
+
+    private static func sameShape(_ width: Int, _ height: Int, _ fullWidth: Int, _ fullHeight: Int)
+        -> Bool
+    {
+        abs(width * fullHeight - height * fullWidth) <= fullWidth + fullHeight
+    }
+}
+
 enum ShareFrame: Hashable, Sendable {
     case screen(ShareStill)
+    case part(SharePart)
     case withheld(capturedAt: Date, reason: ShareWithheld)
 
     var capturedAt: Date {
         switch self {
         case .screen(let still): still.capturedAt
+        case .part(let part): part.outgoing.capturedAt
         case .withheld(let capturedAt, _): capturedAt
+        }
+    }
+
+    var outgoing: ShareStill? {
+        switch self {
+        case .screen(let still): still
+        case .part(let part): part.outgoing
+        case .withheld: nil
         }
     }
 }
@@ -274,11 +370,9 @@ struct ShareMaterial: Hashable, Sendable {
     let fingerprint: ShareFingerprint
 
     init?(time: Date, recipient: ShareRecipient, frames: [ShareFrame]) {
-        let stills = frames.compactMap { frame -> ShareStill? in
-            guard case .screen(let still) = frame else { return nil }
-            return still
-        }
-        guard (1...Self.frameLimit).contains(frames.count),
+        let stills = frames.compactMap(\.outgoing)
+        let parts = frames.count(where: { if case .part = $0 { true } else { false } })
+        guard (1...Self.frameLimit).contains(frames.count), parts == 0 || frames.count == 1,
             zip(frames, frames.dropFirst()).allSatisfy({ $0.capturedAt < $1.capturedAt }),
             let first = frames.first?.capturedAt, let last = frames.last?.capturedAt,
             last.timeIntervalSince(first) <= Self.span,
@@ -292,18 +386,19 @@ struct ShareMaterial: Hashable, Sendable {
         fingerprint = Self.fingerprint(time: time, recipient: recipient, frames: frames)
     }
 
-    var screenCount: Int {
-        frames.count(where: { if case .screen = $0 { true } else { false } })
-    }
+    var outgoing: [ShareStill] { frames.compactMap(\.outgoing) }
 
-    var displayID: UInt32? {
-        frames.lazy.compactMap { frame -> UInt32? in
-            guard case .screen(let still) = frame else { return nil }
-            return still.displayID
-        }.first
+    var screenCount: Int { outgoing.count }
+
+    var displayID: UInt32? { outgoing.first?.displayID }
+
+    var part: SharePart? {
+        guard case .part(let part) = frames.first else { return nil }
+        return part
     }
 
     var summary: String {
+        if part != nil { return "1 part of a screen" }
         let shared =
             switch screenCount {
             case 0: "Nothing to share"
@@ -329,7 +424,13 @@ struct ShareMaterial: Hashable, Sendable {
         }
         func add(_ id: UUID) { withUnsafeBytes(of: id.uuid) { hasher.update(bufferPointer: $0) } }
         func add(_ date: Date) { add(date.timeIntervalSinceReferenceDate.bitPattern) }
-        add(Data("recall.share.v4".utf8))
+        func add(_ still: ShareStill) {
+            add(UInt64(bitPattern: still.frameID))
+            add(UInt64(still.displayID))
+            add(still.capturedAt)
+            add(still.jpeg)
+        }
+        add(Data("recall.share.v5".utf8))
         add(time)
         add(Data(recipient.name.utf8))
         add(recipient.registration)
@@ -342,10 +443,19 @@ struct ShareMaterial: Hashable, Sendable {
             switch frame {
             case .screen(let still):
                 add(0)
-                add(UInt64(bitPattern: still.frameID))
-                add(UInt64(still.displayID))
-                add(still.capturedAt)
-                add(still.jpeg)
+                add(still)
+            case .part(let part):
+                add(2)
+                let region = part.region
+                let cut = region.pixels
+                for number in [
+                    region.left, region.top, region.width, region.height, region.frameWidth,
+                    region.frameHeight, cut.left, cut.top, cut.width, cut.height,
+                ] {
+                    add(UInt64(number))
+                }
+                add(part.outgoing)
+                add(part.context)
             case .withheld(let capturedAt, let reason):
                 add(1)
                 add(capturedAt)

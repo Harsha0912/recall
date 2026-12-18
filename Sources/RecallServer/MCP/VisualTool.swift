@@ -72,8 +72,9 @@ enum VisualTool {
         channel: VisualChannel
     ) async -> Reply {
         let call: VisualCall
+        let region: VisualRegion?
         do {
-            call = try request(arguments)
+            (call, region) = try request(arguments, regions: channel.gate.limits.regions)
         } catch {
             let message = (error as? APIError)?.message ?? "\(error)"
             return Reply(result: MCPTools.errorResult(message), contextBytes: message.utf8.count)
@@ -95,7 +96,13 @@ enum VisualTool {
                     display: display,
                     origin: gate.origin
                 ),
-                let pending = gate.request(ask, display: display, candidates: found, on: connection)
+                let pending = gate.request(
+                    ask,
+                    display: display,
+                    candidates: found,
+                    region: region,
+                    on: connection
+                )
             else { return status(nil, unavailable) }
             attempt = pending.attempt
         case .resume(let id):
@@ -275,7 +282,7 @@ enum VisualTool {
         }
         let images = stills.map { still in
             let offset = Int((still.capturedAt.timeIntervalSince(start) * 1000).rounded())
-            return JSONValue.object([
+            let image = JSONValue.object([
                 "capturedAt": .string(stamp(still.capturedAt)),
                 "offsetMs": .integer(ask.instant == nil ? offset : min(0, offset)),
                 "display": .integer(Int(still.displayID)),
@@ -283,6 +290,7 @@ enum VisualTool {
                 "width": .integer(still.width),
                 "height": .integer(still.height),
             ])
+            return disclosed(image, still)
         }
         return .object([
             "kind": "screen_stills",

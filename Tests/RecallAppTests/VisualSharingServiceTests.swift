@@ -49,8 +49,8 @@ private final class Rig {
                 if fails { throw VisualSharingUnavailable.notInThisBuild }
                 return VisualSharingParts(
                     gate: gate,
-                    preview: { [unowned self] in
-                        previewed.append($0)
+                    preview: { [unowned self] frame, _ in
+                        previewed.append(frame)
                         return .failure(.deleted)
                     },
                     pairings: ends,
@@ -128,6 +128,17 @@ struct VisualSharingServiceTests {
         try FileManager.default.removeItem(at: file)
         try FileManager.default.moveItem(at: moved, to: file)
         #expect(locked() == false)
+    }
+
+    @Test func screenRegionsAreTheOnlyLimitThisBuildChanges() {
+        let limits = VisualSharingService.limits
+        let base = VisualLimits()
+        #expect(limits.regions)
+        #expect(!base.regions)
+        #expect(limits.attestation == base.attestation && limits.review == base.review)
+        #expect(limits.fetch == base.fetch && limits.wait == base.wait && limits.poll == base.poll)
+        #expect(limits.memory == base.memory && limits.settle == base.settle)
+        #expect(limits.requests == base.requests && limits.requestWindow == base.requestWindow)
     }
 
     @Test func aBuildWithoutTheRelayStaysUnavailableAndRunsNothing() throws {
@@ -210,7 +221,8 @@ struct VisualSharingServiceTests {
                     ask: .instant(Date()),
                     display: nil,
                     candidates: [frame],
-                    reviewUntil: Date().addingTimeInterval(120)
+                    reviewUntil: Date().addingTimeInterval(120),
+                    region: nil
                 )
             )
             for _ in 0..<100 { await Task.yield() }

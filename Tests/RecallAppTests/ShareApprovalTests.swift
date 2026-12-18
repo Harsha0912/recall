@@ -146,9 +146,13 @@ private func makeModel(_ sink: ReceiptSink, clock: Clock) -> ShareApprovalModel 
     ShareApprovalModel(sink: sink, wait: clock.wait, now: { moment })
 }
 
-private func image(width: Int = 64, height: Int = 40, marked: Bool = false, noise: Bool = false)
-    -> CGImage
-{
+private func image(
+    width: Int = 64,
+    height: Int = 40,
+    marked: Bool = false,
+    noise: Bool = false,
+    fill: (red: CGFloat, green: CGFloat, blue: CGFloat) = (1, 0, 1)
+) -> CGImage {
     guard
         let context = CGContext(
             data: nil,
@@ -160,7 +164,7 @@ private func image(width: Int = 64, height: Int = 40, marked: Bool = false, nois
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
     else { preconditionFailure("Could not draw a synthetic image") }
-    context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))
+    context.setFillColor(CGColor(srgbRed: fill.red, green: fill.green, blue: fill.blue, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     if marked {
         context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
@@ -262,6 +266,44 @@ private func material(
     )
 }
 
+private let cutRegion = ShareRegion(
+    left: 350,
+    top: 400,
+    width: 400,
+    height: 300,
+    frameWidth: 1920,
+    frameHeight: 1200
+)
+
+private func cut(_ region: ShareRegion?) throws -> Data {
+    let pixels = try #require(region).pixels
+    let scale = min(1, 768 / Double(max(pixels.width, pixels.height)))
+    return jpeg(
+        image(
+            width: max(1, Int((Double(pixels.width) * scale).rounded())),
+            height: max(1, Int((Double(pixels.height) * scale).rounded())),
+            fill: (0, 0.6, 1)
+        )
+    )
+}
+
+private func part(
+    outgoing: Data = jpeg(image(width: 768, height: 360, fill: (0, 0.6, 1))),
+    context: Data = jpeg(image(width: 768, height: 480)),
+    region: ShareRegion? = cutRegion,
+    contextFrame: Int64 = 1
+) throws -> SharePart {
+    let region = try #require(region)
+    let made = SharePart(
+        outgoing: try still(data: outgoing),
+        context: try still(contextFrame, data: context),
+        region: region
+    )
+    return try #require(made)
+}
+
+private typealias Pixel = (red: Int, green: Int, blue: Int)
+
 @MainActor
 private struct Node {
     let object: AnyObject
@@ -279,6 +321,11 @@ private struct Node {
     var identifier: String? {
         let read: (() -> String)? = object.accessibilityIdentifier
         return read?()
+    }
+
+    var value: String? {
+        let read: (() -> Any?)? = object.accessibilityValue
+        return (read?() ?? nil) as? String
     }
 
     var frame: NSRect? {
@@ -422,6 +469,40 @@ private final class Harness {
         try #require(found.label == title)
         try #require(found.role == .button)
         return await click(point)
+    }
+
+    func rect(_ node: Node) -> CGRect? {
+        node.frame.map { host.convert(window.convertFromScreen($0), from: nil) }
+    }
+
+    func pixels(_ name: String) throws -> (bytes: [UInt8], width: Int, height: Int, scale: CGFloat)
+    {
+        refresh()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let folder = ProcessInfo.processInfo.environment["RECALL_SHARE_RENDER_DIR"] {
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+        let image = try #require(rep.cgImage)
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer in
+            guard
+                let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: image.width,
+                    height: image.height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: image.width * 4,
+                    space: sRGB,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        try #require(drawn)
+        return (bytes, image.width, image.height, CGFloat(image.width) / host.bounds.width)
     }
 
     func render(_ name: String, bands: Int = 2) throws -> (bands: [Int], runs: Int) {
@@ -926,7 +1007,19 @@ struct ShareApprovalTests {
         harness.key("\r", code: 36)
         #expect(await harness.click(NSPoint(x: 2, y: 2)) == false)
         let screen = try #require(harness.node { $0.label?.hasPrefix("Screen at ") == true })
-        let tile = try #require(harness.center(screen))
+        let tileRect = try #require(harness.rect(screen))
+        let tileCorners = try corners(
+            of: try still(),
+            in: tileRect,
+            harness: harness,
+            name: "tile",
+            matching: { $0.red > 160 && $0.blue > 160 && $0.red > $0.green + 100 }
+        )
+        #expect(tileCorners.whole && tileCorners.shown == [true, true, true, true])
+        let shownScreen = try #require(
+            harness.node { $0.label?.hasPrefix("Screen at ") == true }
+        )
+        let tile = try #require(harness.center(shownScreen))
         #expect(harness.hit(tile)?.label?.hasPrefix("Screen at ") == true)
         #expect(harness.hit(tile)?.role != .button)
         #expect(await harness.click(tile) == false)
@@ -1582,5 +1675,447 @@ struct ShareApprovalTests {
         } else {
             Issue.record("The approved material lost its screen")
         }
+    }
+
+    @Test func aRegionAndItsPartAcceptOnlyConsistentGeometry() throws {
+        let region = try #require(cutRegion)
+        let cut = region.pixels
+        #expect(cut.left == 672 && cut.top == 480 && cut.width == 768 && cut.height == 360)
+        #expect(region.unit == CGRect(x: 0.35, y: 0.4, width: 0.4, height: 0.3))
+        func make(_ l: Int, _ t: Int, _ w: Int, _ h: Int, _ fw: Int = 1920, _ fh: Int = 1200)
+            -> ShareRegion?
+        {
+            ShareRegion(left: l, top: t, width: w, height: h, frameWidth: fw, frameHeight: fh)
+        }
+        #expect(make(0, 0, 10, 10) != nil)
+        #expect(make(0, 0, 9, 10) == nil)
+        #expect(make(0, 0, 1000, 500) != nil)
+        #expect(make(0, 0, 1000, 501) == nil)
+        #expect(make(0, 0, 501, 1000) == nil)
+        #expect(make(991, 0, 10, 10) == nil)
+        #expect(make(0, 991, 10, 10) == nil)
+        #expect(make(-1, 0, 10, 10) == nil)
+        #expect(make(0, 0, 10, 10, 0, 1200) == nil)
+        #expect(make(0, 0, 10, 10, 7681, 4320) == nil)
+        #expect(make(0, 0, 1000, 500, 1, 1) == nil)
+        let narrow = try #require(make(1, 2, 3 + 7, 10, 3, 3))
+        #expect(narrow.pixels.width == 1 && narrow.pixels.height == 1)
+
+        #expect(try part().isNative)
+        #expect(
+            try part().label
+                == "Part of Display 1, 768 × 360 px at 672, 480 of 1920 × 1200. "
+                + "Its position and size on the screen, and the screen size, are also sent."
+        )
+        let scaled = try part(
+            outgoing: jpeg(image(width: 512, height: 320, fill: (0, 0.6, 1))),
+            region: make(200, 200, 500, 500)
+        )
+        #expect(!scaled.isNative)
+        #expect(
+            scaled.label
+                == "Part of Display 1, 960 × 600 px at 384, 240 of 1920 × 1200, "
+                + "sent scaled to 512 × 320 px. "
+                + "Its position and size on the screen, and the screen size, are also sent."
+        )
+        let outgoing = try still(data: jpeg(image(width: 768, height: 360, fill: (0, 0.6, 1))))
+        let context = try still(data: jpeg(image(width: 768, height: 480)))
+        #expect(
+            SharePart(
+                outgoing: outgoing,
+                context: try still(2, data: jpeg(image(width: 768, height: 480))),
+                region: region
+            ) == nil
+        )
+        #expect(
+            SharePart(
+                outgoing: outgoing,
+                context: try still(display: 2, data: jpeg(image(width: 768, height: 480))),
+                region: region
+            ) == nil
+        )
+        #expect(
+            SharePart(
+                outgoing: outgoing,
+                context: try still(at: later, data: jpeg(image(width: 768, height: 480))),
+                region: region
+            ) == nil
+        )
+        #expect(
+            SharePart(
+                outgoing: try still(data: jpeg(image(width: 768, height: 400))),
+                context: context,
+                region: region
+            ) == nil
+        )
+        #expect(
+            SharePart(
+                outgoing: try still(data: jpeg(image(width: 700, height: 360))),
+                context: context,
+                region: region
+            ) == nil
+        )
+        #expect(
+            SharePart(
+                outgoing: outgoing,
+                context: try still(data: jpeg(image(width: 768, height: 768))),
+                region: region
+            ) == nil
+        )
+        #expect(SharePart(outgoing: outgoing, context: context, region: region) != nil)
+        for (width, height) in [(767, 360), (768, 359), (100, 47), (1, 1), (512, 241), (640, 300)] {
+            let near = try still(data: jpeg(image(width: width, height: height, fill: (0, 0.6, 1))))
+            #expect(SharePart(outgoing: near, context: context, region: region) == nil)
+        }
+        let wide = try #require(make(0, 0, 700, 300, 1000, 1000))
+        let wideContext = try still(data: jpeg(image(width: 768, height: 768)))
+        for (width, height) in [(699, 300), (700, 299), (512, 220)] {
+            let near = try still(data: jpeg(image(width: width, height: height, fill: (0, 0.6, 1))))
+            #expect(SharePart(outgoing: near, context: wideContext, region: wide) == nil)
+        }
+        #expect(
+            SharePart(
+                outgoing: try still(data: jpeg(image(width: 700, height: 300, fill: (0, 0.6, 1)))),
+                context: wideContext,
+                region: wide
+            ) != nil
+        )
+        func fitted(_ width: Int, _ height: Int, into box: (Int, Int)) -> (Int, Int) {
+            let scale = min(1, Double(box.0) / Double(width), Double(box.1) / Double(height))
+            return (
+                max(1, Int((Double(width) * scale).rounded())),
+                max(1, Int((Double(height) * scale).rounded()))
+            )
+        }
+        for (frameWidth, frameHeight) in [
+            (1920, 1200), (2560, 1600), (3024, 1964), (1366, 768), (5120, 2880), (1440, 900),
+        ] {
+            let decoded = fitted(frameWidth, frameHeight, into: (1440, 900))
+            let shown = fitted(decoded.0, decoded.1, into: (768, 768))
+            for (l, t, w, h) in [
+                (350, 400, 400, 300), (0, 0, 707, 707), (123, 1, 10, 999), (990, 0, 10, 10),
+            ] {
+                let asked = try #require(make(l, t, w, h, frameWidth, frameHeight))
+                let cut = asked.pixels
+                for edge in [768, 512] {
+                    let sent = fitted(cut.width, cut.height, into: (edge, edge))
+                    let piece = SharePart(
+                        outgoing: try still(
+                            data: jpeg(image(width: sent.0, height: sent.1, fill: (0, 0.6, 1)))
+                        ),
+                        context: try still(data: jpeg(image(width: shown.0, height: shown.1))),
+                        region: asked
+                    )
+                    #expect(piece != nil)
+                    #expect(piece?.isNative == (sent.0 == cut.width && sent.1 == cut.height))
+                }
+            }
+        }
+
+        let whole = try material(frames: [.part(part())])
+        #expect(whole.outgoing == [outgoing])
+        #expect(!whole.outgoing.contains(context))
+        #expect(whole.summary == "1 part of a screen")
+        let crowded: [ShareFrame] = [.part(try part()), .screen(try still(2, at: later))]
+        #expect(ShareMaterial(time: moment, recipient: assistant, frames: crowded) == nil)
+        let withGap: [ShareFrame] = [
+            .withheld(capturedAt: moment.addingTimeInterval(-1), reason: .notSaved),
+            .part(try part()),
+        ]
+        #expect(ShareMaterial(time: moment, recipient: assistant, frames: withGap) == nil)
+    }
+
+    @Test func aPartBindsItsRegionGeometryAndBothPictures() throws {
+        let base = try material(frames: [.part(part())])
+        #expect(try material(frames: [.part(part())]).fingerprint == base.fingerprint)
+        func region(_ l: Int, _ t: Int, _ w: Int, _ h: Int, _ fw: Int = 1920, _ fh: Int = 1200)
+            -> ShareRegion?
+        {
+            ShareRegion(left: l, top: t, width: w, height: h, frameWidth: fw, frameHeight: fh)
+        }
+        let first = try #require(region(350, 400, 400, 300, 100, 100))
+        let second = try #require(region(351, 400, 399, 300, 100, 100))
+        #expect(
+            first.pixels.left == second.pixels.left && first.pixels.width == second.pixels.width
+        )
+        #expect(
+            first.pixels.top == second.pixels.top && first.pixels.height == second.pixels.height
+        )
+        let small = jpeg(image(width: 40, height: 30, fill: (0, 0.6, 1)))
+        let square = jpeg(image(width: 100, height: 100))
+        let firstPart = try material(frames: [
+            .part(part(outgoing: small, context: square, region: first))
+        ])
+        let secondPart = try material(frames: [
+            .part(part(outgoing: small, context: square, region: second))
+        ])
+        #expect(firstPart.fingerprint != secondPart.fingerprint)
+        func varied(_ changed: ShareRegion?) throws -> ShareMaterial {
+            try material(frames: [.part(part(outgoing: cut(changed), region: changed))])
+        }
+        func piece(_ frame: Int64 = 1, display: UInt32 = 1, at time: Date = moment) throws
+            -> SharePart
+        {
+            let region = try #require(cutRegion)
+            let made = SharePart(
+                outgoing: try still(frame, at: time, display: display, data: cut(cutRegion)),
+                context: try still(
+                    frame,
+                    at: time,
+                    display: display,
+                    data: jpeg(image(width: 768, height: 480))
+                ),
+                region: region
+            )
+            return try #require(made)
+        }
+        let moved = [
+            try material(frames: [.part(piece(2))]),
+            try material(frames: [.part(piece(display: 2))]),
+            try material(time: later, frames: [.part(piece(at: later))]),
+        ]
+        let tiny = jpeg(image(width: 2, height: 2, fill: (0, 0.6, 1)))
+        let board = jpeg(image(width: 100, height: 100))
+        let single = try [
+            region(0, 0, 15, 15, 100, 100), region(1, 0, 15, 15, 100, 100),
+            region(0, 1, 15, 15, 100, 100), region(0, 0, 16, 15, 100, 100),
+            region(0, 0, 15, 16, 100, 100), region(0, 0, 15, 15, 101, 100),
+            region(0, 0, 15, 15, 100, 101),
+        ].map { changed in
+            let pixels = try #require(changed).pixels
+            #expect(pixels.left == 0 && pixels.top == 0 && pixels.width == 2 && pixels.height == 2)
+            return try material(frames: [
+                .part(part(outgoing: tiny, context: board, region: changed))
+            ])
+        }
+        #expect(Set(single.map(\.fingerprint)).count == single.count)
+        let movedBase = try material(time: later, frames: [.part(part())])
+        #expect(Set(moved.map(\.fingerprint) + [base.fingerprint]).count == moved.count + 1)
+        #expect(moved[2].fingerprint != movedBase.fingerprint)
+        let variants = [
+            try varied(region(351, 400, 400, 300)),
+            try varied(region(350, 401, 400, 300)),
+            try varied(region(350, 400, 401, 300)),
+            try varied(region(350, 400, 400, 300, 1920, 1201)),
+            try varied(region(350, 400, 400, 300, 1921, 1200)),
+            try material(frames: [
+                .part(part(outgoing: jpeg(image(width: 768, height: 360, marked: true))))
+            ]),
+            try material(frames: [
+                .part(part(context: jpeg(image(width: 768, height: 480, marked: true))))
+            ]),
+            try material(frames: [
+                .part(part(context: jpeg(image(width: 768, height: 480, fill: (1, 0, 0.9)))))
+            ]),
+            try material(frames: [
+                .screen(still(data: jpeg(image(width: 768, height: 360, fill: (0, 0.6, 1)))))
+            ]),
+        ]
+        let prints = Set(variants.map(\.fingerprint) + [base.fingerprint])
+        #expect(prints.count == variants.count + 1)
+    }
+
+    @MainActor
+    private func corners(
+        of still: ShareStill,
+        in panel: CGRect,
+        harness: Harness,
+        name: String,
+        matching: (Pixel) -> Bool
+    ) throws -> (whole: Bool, shown: [Bool]) {
+        let bitmap = try harness.pixels(name)
+        func pixel(_ x: Int, _ y: Int) -> Pixel {
+            let offset = (y * bitmap.width + x) * 4
+            return (
+                Int(bitmap.bytes[offset]), Int(bitmap.bytes[offset + 1]),
+                Int(bitmap.bytes[offset + 2])
+            )
+        }
+        let columns =
+            max(
+                0,
+                Int((panel.minX * bitmap.scale).rounded())
+            )..<min(bitmap.width, Int((panel.maxX * bitmap.scale).rounded()))
+        let rows =
+            max(
+                0,
+                Int((panel.minY * bitmap.scale).rounded())
+            )..<min(bitmap.height, Int((panel.maxY * bitmap.scale).rounded()))
+        var found: (left: Int, top: Int, right: Int, bottom: Int)?
+        for y in rows {
+            for x in columns where matching(pixel(x, y)) {
+                found =
+                    found.map {
+                        (min($0.left, x), min($0.top, y), max($0.right, x), max($0.bottom, y))
+                    }
+                    ?? (x, y, x, y)
+            }
+        }
+        let box = try #require(found)
+        let width = box.right - box.left + 1
+        let height = box.bottom - box.top + 1
+        let whole =
+            abs(width * still.height - height * still.width) <= 2 * (still.width + still.height)
+        let shown = [
+            (box.left, box.top), (box.right, box.top), (box.left, box.bottom),
+            (box.right, box.bottom),
+        ]
+        .map { matching(pixel($0.0, $0.1)) }
+        return (whole, shown)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func aPartSendsOnlyTheCutAndOutlinesItLocally() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
+        let shown = try part()
+        let shared = try material(frames: [.part(shown)])
+        model.review(shared)
+        let harness = Harness(model)
+        defer { harness.close() }
+        let view = ShareApprovalView(model: model)
+        #expect(view.status == "1 part of a screen")
+        #expect(view.detail?.hasSuffix("\nDisplay 1") == true)
+
+        let outgoingNode = try #require(
+            harness.node { $0.label?.hasPrefix("Will be shared: part of the screen at ") == true }
+        )
+        let outgoingRect = try #require(harness.rect(outgoingNode))
+        #expect(outgoingNode.label?.hasSuffix(", 768 by 360 pixels") == true)
+        #expect(outgoingNode.identifier == "recall.share.outgoing")
+        let contextNode = try #require(
+            harness.node {
+                $0.label?.hasPrefix("Only on this Mac, not shared: whole screen at ") == true
+            }
+        )
+        let contextRect = try #require(harness.rect(contextNode))
+        #expect(contextNode.label?.hasSuffix(" with the shared part outlined") == true)
+        #expect(contextNode.identifier == "recall.share.context")
+        let labelNode = try #require(harness.node { $0.identifier == "recall.share.part" })
+        #expect((labelNode.label ?? labelNode.value) == shown.label)
+
+        #expect(outgoingRect.maxX <= contextRect.minX)
+        for panel in [contextRect, outgoingRect] {
+            #expect(panel.width > 150 && panel.height > 150)
+            #expect(harness.host.bounds.contains(panel))
+        }
+        let inner = contextRect.insetBy(dx: SharePartView.inset, dy: SharePartView.inset)
+        let expected = shown.outline(in: inner.size).offsetBy(dx: inner.minX, dy: inner.minY)
+        let bitmap = try harness.pixels("part")
+        var found: CGRect?
+        var outgoingOrange = 0
+        var colours = (outgoingBlue: 0, contextBlue: 0, outgoingMagenta: 0, contextMagenta: 0)
+        for y in 0..<bitmap.height {
+            for x in 0..<bitmap.width {
+                let offset = (y * bitmap.width + x) * 4
+                let red = bitmap.bytes[offset]
+                let green = bitmap.bytes[offset + 1]
+                let blue = bitmap.bytes[offset + 2]
+                let centre = CGPoint(
+                    x: (CGFloat(x) + 0.5) / bitmap.scale,
+                    y: (CGFloat(y) + 0.5) / bitmap.scale
+                )
+                if red < 40, (130...175).contains(green), blue > 230 {
+                    if outgoingRect.contains(centre) { colours.outgoingBlue += 1 }
+                    if contextRect.contains(centre) { colours.contextBlue += 1 }
+                }
+                if red > 220, green < 40, blue > 220 {
+                    if outgoingRect.contains(centre) { colours.outgoingMagenta += 1 }
+                    if contextRect.contains(centre) { colours.contextMagenta += 1 }
+                }
+                guard red > 220, (110...190).contains(green), blue < 70 else { continue }
+                let point = CGRect(
+                    x: CGFloat(x) / bitmap.scale,
+                    y: CGFloat(y) / bitmap.scale,
+                    width: 1 / bitmap.scale,
+                    height: 1 / bitmap.scale
+                )
+                if outgoingRect.intersects(point) { outgoingOrange += 1 }
+                found = found.map { $0.union(point) } ?? point
+            }
+        }
+        let outline = try #require(found)
+        #expect(outgoingOrange == 0)
+        let area = { (rect: CGRect) in Int(rect.width * rect.height * bitmap.scale * bitmap.scale) }
+        #expect(colours.outgoingBlue > area(outgoingRect) / 4)
+        #expect(colours.contextBlue == 0 && colours.outgoingMagenta == 0)
+        #expect(colours.contextMagenta > area(contextRect) / 4)
+        #expect(abs(outline.minX - expected.minX) <= 3 && abs(outline.maxX - expected.maxX) <= 3)
+        #expect(abs(outline.minY - expected.minY) <= 3 && abs(outline.maxY - expected.maxY) <= 3)
+
+        let isBlue = { (pixel: Pixel) in pixel.blue > 200 && pixel.blue > pixel.red + 100 }
+        let shownCorners = try corners(
+            of: shown.outgoing,
+            in: outgoingRect,
+            harness: harness,
+            name: "part-corners",
+            matching: isBlue
+        )
+        #expect(shownCorners.whole && shownCorners.shown == [true, true, true, true])
+        let box = outgoingRect.insetBy(dx: SharePartView.inset, dy: SharePartView.inset)
+        let tall = 600
+        let wide = Int((box.width / box.height * CGFloat(tall) * 1200 / 1920).rounded())
+        let snug = try #require(
+            ShareRegion(
+                left: 0,
+                top: 0,
+                width: wide,
+                height: tall,
+                frameWidth: 1920,
+                frameHeight: 1200
+            )
+        )
+        let filling = try part(outgoing: cut(snug), region: snug)
+        let aspect = CGFloat(filling.outgoing.width) / CGFloat(filling.outgoing.height)
+        #expect(abs(aspect - box.width / box.height) < 0.01)
+        let fillingModel = makeModel(sink, clock: clock)
+        fillingModel.review(try material(frames: [.part(filling)]))
+        let fillingHarness = Harness(fillingModel)
+        defer { fillingHarness.close() }
+        let fillingNode = try #require(
+            fillingHarness.node { $0.identifier == "recall.share.outgoing" }
+        )
+        let fillingRect = try #require(fillingHarness.rect(fillingNode))
+        let fillingCorners = try corners(
+            of: filling.outgoing,
+            in: fillingRect,
+            harness: fillingHarness,
+            name: "part-filling",
+            matching: isBlue
+        )
+        #expect(fillingCorners.whole && fillingCorners.shown == [true, true, true, true])
+
+        #expect(harness.host.fittingSize.width == 560)
+        #expect(harness.host.fittingSize.height <= 640)
+        let dark = Harness(model, appearance: .darkAqua)
+        defer { dark.close() }
+        #expect(try dark.render("part-dark").runs >= 1)
+
+        harness.key("\r", code: 36)
+        await settle()
+        #expect(sink.recorded.isEmpty)
+        #expect(try await harness.press("Approve once"))
+        #expect(sink.recorded.count == 1)
+        let sent = try #require(sink.recorded.first?.material)
+        #expect(sent == shared)
+        #expect(sent.outgoing == [shown.outgoing])
+        #expect(sent.outgoing.allSatisfy { $0.jpeg != shown.context.jpeg })
+
+        let changedContext = try material(frames: [
+            .part(part(context: jpeg(image(width: 768, height: 480, marked: true))))
+        ])
+        model.review(changedContext)
+        #expect(sink.revoked.count == 1)
+        #expect(harness.element("Approve once")?.enabled == false)
+        #expect(!model.approve(shared.fingerprint, presentation: model.presentation))
+        #expect(!model.approve(changedContext.fingerprint, presentation: model.presentation))
+        #expect(try await harness.press("Approve once") == false)
+        #expect(try await harness.press("Use this preview"))
+        harness.key("\u{1b}", code: 53)
+        #expect(model.state == .cancelled)
+        #expect(sink.recorded.count == 1)
     }
 }

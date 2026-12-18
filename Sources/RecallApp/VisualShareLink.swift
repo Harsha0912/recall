@@ -17,7 +17,8 @@ protocol VisualGating: AnyObject, Sendable {
 
 extension VisualGate: VisualGating {}
 
-typealias VisualPreviewing = @MainActor (Int64) async -> Result<VisualStill, VisualWithheld>
+typealias VisualPreviewing =
+    @MainActor (Int64, VisualRegion?) async -> Result<VisualStill, VisualWithheld>
 
 extension ShareEnding {
     init(_ status: VisualAttemptStatus, at time: Date, spent: Bool = false) {
@@ -103,6 +104,7 @@ final class VisualShareLink: ShareApprovalSink {
     private struct Offer {
         let attempt: UUID
         let recipient: VisualRecipient
+        let crop: VisualCrop?
     }
 
     private enum Phase {
@@ -131,8 +133,13 @@ final class VisualShareLink: ShareApprovalSink {
         self.now = now
     }
 
-    func offer(_ material: ShareMaterial, attempt: UUID, recipient: VisualRecipient) {
-        offers[material.fingerprint] = Offer(attempt: attempt, recipient: recipient)
+    func offer(
+        _ material: ShareMaterial,
+        attempt: UUID,
+        recipient: VisualRecipient,
+        crop: VisualCrop?
+    ) {
+        offers[material.fingerprint] = Offer(attempt: attempt, recipient: recipient, crop: crop)
     }
 
     func withdrawOffers(for attempt: UUID) {
@@ -156,12 +163,12 @@ final class VisualShareLink: ShareApprovalSink {
         }
         phases[submission.id] = .recording(offer.attempt)
         var stills: [VisualApprovedStill] = []
-        for frame in submission.material.frames {
-            guard case .screen(let shown) = frame else { continue }
+        for shown in submission.material.outgoing {
             guard case .recording = phases[submission.id] else { return .refused(.unavailable) }
-            guard case .success(let again) = await preview(shown.frameID),
-                again.image == shown.jpeg, again.displayID == shown.displayID,
-                again.capturedAt == shown.capturedAt
+            guard case .success(let again) = await preview(shown.frameID, offer.crop?.region),
+                again.frameID == shown.frameID, again.image == shown.jpeg,
+                again.displayID == shown.displayID,
+                again.capturedAt == shown.capturedAt, again.crop == offer.crop
             else {
                 guard case .recording = phases[submission.id] else { return .refused(.unavailable) }
                 settle(submission.id, .withdrawn)
@@ -174,7 +181,8 @@ final class VisualShareLink: ShareApprovalSink {
                     frameID: shown.frameID,
                     displayID: shown.displayID,
                     capturedAt: shown.capturedAt,
-                    sha256: digest
+                    sha256: digest,
+                    crop: again.crop
                 )
             )
         }
