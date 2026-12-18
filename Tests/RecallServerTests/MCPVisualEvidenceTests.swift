@@ -44,7 +44,7 @@ private func milliseconds(_ work: () async throws -> Void) async rethrows -> Dou
         + Double(elapsed.components.attoseconds) / 1e15
 }
 
-private func toolText(_ server: MCPServer, _ name: String, _ arguments: [String: Any])
+private func toolText(_ server: any VisualEndpoint, _ name: String, _ arguments: [String: Any])
     async throws -> String
 {
     let reply = try await visualRPC(
@@ -547,7 +547,7 @@ struct MCPVisualEvidenceTests {
         var cases: [[String: Any]] = []
         func record(
             _ name: String,
-            _ server: MCPServer,
+            _ server: any VisualEndpoint,
             method: String = "tools/call",
             _ arguments: [String: Any] = [:]
         ) async throws {

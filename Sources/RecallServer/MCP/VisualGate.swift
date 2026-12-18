@@ -22,8 +22,12 @@ package enum VisualAttestRefusal: Error, Equatable, Sendable {
 }
 
 package enum VisualAttemptStatus: Equatable, Sendable {
-    case awaiting, approved, delivering, delivered
-    case declined, cancelled, expired, revoked, disconnected, failed
+    case awaiting, approved, delivering, sending, delivered
+    case declined, cancelled, expired, revoked, disconnected, failed, interrupted, unconfirmed
+}
+
+package enum VisualRelease: Equatable, Sendable {
+    case whole, partial, none
 }
 
 package enum VisualApproveOutcome: Equatable, Sendable {
@@ -55,6 +59,7 @@ package struct VisualLimits: Sendable {
     package var memory: Duration = .seconds(86_400)
     package var requests = 6
     package var requestWindow: Duration = .seconds(60)
+    package var settle: Duration = .seconds(30)
 
     package init() {}
 }
@@ -192,7 +197,7 @@ package final class VisualGate: Sendable {
             switch attempt.phase {
             case .ended(.expired): return .expired
             case .ended: return .unavailable
-            case .approved, .delivering: return .alreadyDecided
+            case .approved, .delivering, .sending: return .alreadyDecided
             case .awaiting: break
             }
             guard !refused, state.connections[attempt.connection] == recipient,
@@ -229,13 +234,35 @@ package final class VisualGate: Sendable {
                 case .approved, .delivering:
                     state.end(found.key, .revoked, now: now)
                     return .revoked
-                case .awaiting, .ended:
+                case .awaiting, .sending, .ended:
                     return found.value.status
                 }
             }
             if let use = state.submissions[submission] { return use.status }
             state.submissions[submission] = Use(status: .revoked, at: now)
             return .revoked
+        }
+    }
+
+    @discardableResult
+    package func settle(
+        attempt id: UUID,
+        on connection: VisualConnection,
+        release: VisualRelease,
+        at time: Date
+    ) -> VisualAttemptStatus? {
+        update { state, now in
+            guard let attempt = state.attempts[id], attempt.connection == connection.id else {
+                return nil
+            }
+            let outcome: VisualAttemptStatus =
+                switch release {
+                case .whole: .delivered
+                case .partial: .interrupted
+                case .none: .failed
+                }
+            state.resolve(id, outcome, now: now, at: time)
+            return state.attempts[id]?.status
         }
     }
 
@@ -261,7 +288,7 @@ package final class VisualGate: Sendable {
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 switch attempt.phase {
                 case .awaiting, .approved, .delivering: state.end(id, .cancelled, now: now)
-                case .ended: break
+                case .sending, .ended: break
                 }
             }
             let id = UUID()
@@ -296,7 +323,7 @@ package final class VisualGate: Sendable {
                 switch attempt.phase {
                 case .awaiting: return .awaiting
                 case .approved: return .approved
-                case .delivering, .ended: return .ended
+                case .delivering, .sending, .ended: return .ended
                 }
             }
             switch phase {
@@ -354,7 +381,13 @@ package final class VisualGate: Sendable {
                 state.end(claim.attempt, reason, now: now)
                 return false
             }
-            state.end(claim.attempt, .delivered, now: now)
+            var sent = attempt
+            sent.phase = .sending(settleBy: now + limits.settle)
+            state.attempts[claim.attempt] = sent
+            if let submission = sent.submission {
+                state.submissions[submission] = Use(status: .sending, at: now)
+            }
+            state.events.append(.changed(attempt: claim.attempt, status: .sending, at: state.wall))
             return true
         }
     }
@@ -458,6 +491,7 @@ package final class VisualGate: Sendable {
             fetchUntil: ContinuousClock.Instant,
             ticket: UUID
         )
+        case sending(settleBy: ContinuousClock.Instant)
         case ended(VisualAttemptStatus)
     }
 
@@ -476,6 +510,7 @@ package final class VisualGate: Sendable {
             case .awaiting: .awaiting
             case .approved: .approved
             case .delivering: .delivering
+            case .sending: .sending
             case .ended(let status): status
             }
         }
@@ -496,15 +531,36 @@ package final class VisualGate: Sendable {
         var wall = Date.distantPast
 
         mutating func end(_ id: UUID, _ status: VisualAttemptStatus, now: ContinuousClock.Instant) {
+            switch attempts[id]?.phase {
+            case .awaiting, .approved, .delivering: close(id, status, now: now, at: wall)
+            case .sending, .ended, nil: break
+            }
+        }
+
+        mutating func resolve(
+            _ id: UUID,
+            _ status: VisualAttemptStatus,
+            now: ContinuousClock.Instant,
+            at time: Date
+        ) {
+            guard case .sending = attempts[id]?.phase else { return }
+            close(id, status, now: now, at: time)
+        }
+
+        private mutating func close(
+            _ id: UUID,
+            _ status: VisualAttemptStatus,
+            now: ContinuousClock.Instant,
+            at time: Date
+        ) {
             guard var attempt = attempts[id] else { return }
-            if case .ended = attempt.phase { return }
             attempt.phase = .ended(status)
             attempt.endedAt = now
             attempts[id] = attempt
             if let submission = attempt.submission {
                 submissions[submission] = Use(status: status, at: now)
             }
-            events.append(.changed(attempt: id, status: status, at: wall))
+            events.append(.changed(attempt: id, status: status, at: time))
         }
 
         mutating func settle(now: ContinuousClock.Instant, limits: VisualLimits) {
@@ -515,6 +571,9 @@ package final class VisualGate: Sendable {
                 case .approved(_, let fetchUntil) where now >= fetchUntil,
                     .delivering(_, let fetchUntil, _) where now >= fetchUntil:
                     end(id, .expired, now: now)
+                case .sending(let settleBy) where now >= settleBy:
+                    let deadline = wall.addingTimeInterval(-VisualGate.seconds(now - settleBy))
+                    resolve(id, .unconfirmed, now: now, at: deadline)
                 default:
                     break
                 }

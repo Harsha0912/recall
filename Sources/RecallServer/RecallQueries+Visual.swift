@@ -55,11 +55,6 @@ package enum VisualAsk: Equatable, Sendable {
     }
 }
 
-struct VisualShare: Equatable, Sendable {
-    let stills: [VisualStill]
-    let hasMore: Bool
-}
-
 struct VisualPolicy: Sendable {
     let exclusions: ExclusionList
     let hidden: ShareFilter
@@ -284,12 +279,20 @@ extension RecallQueries {
         }
     }
 
-    func visualCandidates(_ ask: VisualAsk, display: UInt32?) throws -> [Int64] {
-        let raw = database.hiding(ShareFilter())
-        let shared = try refreshingClaudeFilter().database
+    func visualCandidates(
+        _ ask: VisualAsk,
+        display: UInt32?,
+        origin: any VisualOrigin,
+        now: Date = Date()
+    ) throws -> [Int64] {
+        let evidence = try visualEvidence(origin: origin)
+        func eligible(_ frame: FrameRecord, through: Date?) -> Bool {
+            guard let id = frame.id else { return false }
+            return (try? evidence.source(frameID: id, through: through, now: now)) != nil
+        }
         switch ask {
         case .instant(let at):
-            let recent = try raw.video.frames(
+            let recent = try evidence.raw.video.frames(
                 from: at - Self.visualStaleLimit,
                 to: at + Self.visualTimeGrain
             )
@@ -297,12 +300,13 @@ extension RecallQueries {
                 let newest = recent.last(where: {
                     $0.capturedAt <= at && (display == nil || $0.displayID == display)
                 }),
-                let id = newest.id, try shared.video.frame(id: id) == newest
+                let id = newest.id, eligible(newest, through: at)
             else { return [] }
             return [id]
         case .interval(let since, let until):
-            let frames = try shared.video.frames(from: since, to: until)
-                .filter { display == nil || $0.displayID == display }
+            let frames = try evidence.shared.video.frames(from: since, to: until).filter {
+                (display == nil || $0.displayID == display) && eligible($0, through: nil)
+            }
             guard let first = frames.first else { return [] }
             let shown = frames.filter { $0.displayID == first.displayID }
             let limit = Self.visualStillLimit
@@ -319,7 +323,7 @@ extension RecallQueries {
         approved: [VisualApprovedStill],
         origin: any VisualOrigin,
         now: @Sendable () -> Date
-    ) async -> Result<VisualShare, VisualWithheld> {
+    ) async -> Result<[VisualStill], VisualWithheld> {
         do {
             return .success(
                 try await deliveredStills(ask, approved: approved, origin: origin, now: now)
@@ -336,7 +340,7 @@ extension RecallQueries {
         approved: [VisualApprovedStill],
         origin: any VisualOrigin,
         now: @Sendable () -> Date
-    ) async throws -> VisualShare {
+    ) async throws -> [VisualStill] {
         guard !approved.isEmpty, ask.end <= now() else { throw VisualWithheld.future }
         func through(_ approval: VisualApprovedStill) -> Date? {
             ask.instant.map { max($0, approval.capturedAt) }
@@ -368,11 +372,6 @@ extension RecallQueries {
             )
             guard current == item.source else { throw VisualWithheld.sourceAmbiguous }
         }
-        let stills = rendered.map(\.still)
-        guard case .interval(let since, let until) = ask, let display = stills.first?.displayID
-        else { return VisualShare(stills: stills, hasMore: false) }
-        let shown = try after.shared.video.frames(from: since, to: until)
-            .filter { $0.displayID == display }
-        return VisualShare(stills: stills, hasMore: shown.count > stills.count)
+        return rendered.map(\.still)
     }
 }

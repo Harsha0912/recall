@@ -350,16 +350,19 @@ struct VisualFixture {
 
     func server(
         on connection: VisualConnection? = nil,
+        release: VisualRelease? = .whole,
         whileDecoding work: (@Sendable () -> Void)? = nil
-    ) throws -> MCPServer {
+    ) throws -> VisualRelay {
         let opens = opens
-        return MCPServer(
+        let channel = VisualChannel(gate: gate, connection: try connection ?? connect())
+        let server = MCPServer(
             queries: queries {
                 opens.add()
                 work?()
             },
-            visual: VisualChannel(gate: gate, connection: try connection ?? connect())
+            visual: channel
         )
+        return VisualRelay(server: server, channel: channel, release: release)
     }
 
     func preview(_ frame: FrameRecord) async throws -> Result<VisualStill, VisualWithheld> {
@@ -399,7 +402,44 @@ struct VisualFixture {
     }
 }
 
-func visualRPC(_ server: MCPServer, method: String, params: [String: Any] = [:]) async throws
+protocol VisualEndpoint: Sendable {
+    func handle(_ message: Data) async -> Data?
+}
+
+extension MCPServer: VisualEndpoint {}
+
+struct VisualRelay: VisualEndpoint {
+    let server: MCPServer
+    let channel: VisualChannel
+    let release: VisualRelease?
+
+    func handle(_ message: Data) async -> Data? {
+        let reply = await server.handle(message)
+        if let release, let reply, let attempt = Self.sharedAttempt(in: reply) {
+            channel.gate.settle(
+                attempt: attempt,
+                on: channel.connection,
+                release: release,
+                at: Date()
+            )
+        }
+        return reply
+    }
+
+    static func sharedAttempt(in reply: Data) -> UUID? {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+            let blocks = (object["result"] as? [String: Any])?["content"] as? [[String: Any]],
+            blocks.contains(where: { $0["type"] as? String == "image" }),
+            let text = blocks.first?["text"] as? String,
+            let note = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+            let request = note["request"] as? String
+        else { return nil }
+        return UUID(uuidString: request)
+    }
+}
+
+func visualRPC(_ server: any VisualEndpoint, method: String, params: [String: Any] = [:])
+    async throws
     -> (reply: [String: Any], raw: Data)
 {
     let message = try JSONSerialization.data(
@@ -412,13 +452,15 @@ func visualRPC(_ server: MCPServer, method: String, params: [String: Any] = [:])
     return (reply, data)
 }
 
-func visualToolNames(_ server: MCPServer) async throws -> [String] {
+func visualToolNames(_ server: any VisualEndpoint) async throws -> [String] {
     let listed = try await visualRPC(server, method: "tools/list").reply
     let tools = try #require((listed["result"] as? [String: Any])?["tools"] as? [[String: Any]])
     return tools.compactMap { $0["name"] as? String }
 }
 
-func screenImage(_ server: MCPServer, _ arguments: [String: Any]) async throws -> VisualReply {
+func screenImage(_ server: any VisualEndpoint, _ arguments: [String: Any]) async throws
+    -> VisualReply
+{
     let (reply, data) = try await visualRPC(
         server,
         method: "tools/call",

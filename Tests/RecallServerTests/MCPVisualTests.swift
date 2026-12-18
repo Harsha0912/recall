@@ -114,19 +114,19 @@ struct MCPVisualTests {
         #expect(pending.recipient.client.launcher == TestTrust.launcherIdentity)
         #expect(pending.code.count == 4)
         let note = try #require(reply.note)
-        let keys: Set = [
-            "kind", "request", "continuous", "requested", "images", "hasMore", "boundaries",
-        ]
+        let keys: Set = ["kind", "request", "continuous", "requested", "images", "boundaries"]
         #expect(Set(note.keys) == keys)
         #expect(note["kind"] as? String == "screen_stills")
         #expect(note["request"] as? String == pending.attempt.uuidString)
         #expect(note["continuous"] as? Bool == false)
-        #expect(note["hasMore"] as? Bool == false)
         #expect(note["boundaries"] as? String == VisualTool.boundaries)
         #expect((note["requested"] as? [String: String]) == ["at": fixture.at(2)])
         let still = try #require(reply.stills.first)
-        #expect(Set(still.keys) == ["capturedAt", "display", "mimeType", "width", "height"])
+        #expect(
+            Set(still.keys) == ["capturedAt", "offsetMs", "display", "mimeType", "width", "height"]
+        )
         #expect(still["capturedAt"] as? String == fixture.at(2))
+        #expect(still["offsetMs"] as? Int == 0)
         #expect(still["display"] as? Int == 1)
         #expect(await fixture.user.eventually { $0.statuses.value[pending.attempt] == .delivered })
         #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
@@ -320,13 +320,13 @@ struct MCPVisualTests {
             first.stills.compactMap { $0["capturedAt"] as? String }
                 == [fixture.at(0), fixture.at(2), fixture.at(6)]
         )
-        #expect(first.note?["hasMore"] as? Bool == true)
+        #expect(first.stills.compactMap { $0["offsetMs"] as? Int } == [0, 2_000, 6_000])
+        #expect(first.note?["hasMore"] == nil)
         #expect((first.note?["requested"] as? [String: String]) == span)
 
         try fixture.approve(fixture.frames[0])
         let edge = try await screenImage(server, ["since": fixture.at(0), "until": fixture.at(2)])
         #expect(edge.stills.compactMap { $0["capturedAt"] as? String } == [fixture.at(0)])
-        #expect(edge.note?["hasMore"] as? Bool == false)
         #expect(await fixture.user.eventually { $0.open.isEmpty })
     }
 
@@ -344,7 +344,50 @@ struct MCPVisualTests {
         #expect(fixture.gate.status(attempt: attempt) == .failed)
     }
 
-    @Test func hiddenFramesAreNeitherSampledNorCounted() async throws {
+    @Test func onlyFramesThatPassEveryCheckTakeASampleSlot() async throws {
+        let fixture = try await VisualFixture.make()
+        defer { fixture.remove() }
+        let ids = fixture.frames.compactMap(\.id)
+        try #require(ids.count == 4)
+        let queries = fixture.queries()
+        let origin = fixture.origin
+        let start = fixture.start
+        func picked(_ ask: VisualAsk) throws -> [Int64] {
+            try queries.visualCandidates(ask, display: nil, origin: origin)
+        }
+        func instant(_ seconds: TimeInterval) -> VisualAsk {
+            .instant(start.addingTimeInterval(seconds))
+        }
+        let span = VisualAsk.interval(since: start, until: start.addingTimeInterval(7))
+
+        #expect(try picked(span) == [ids[0], ids[1], ids[3]])
+        #expect(try picked(instant(2.5)) == [ids[1]])
+
+        try fixture.configure(#"{"claudeHiddenBundleIDs":["example.vault"]}"#)
+        origin.surfaces.update {
+            $0[ids[1]] = .witnessed(
+                bundleIDs: [VisualFixture.bundleID, "example.vault"],
+                browserWindows: 0
+            )
+        }
+        #expect(try picked(span) == [ids[0], ids[2], ids[3]])
+        #expect(try picked(instant(2.5)) == [])
+        #expect(try picked(instant(4)) == [ids[2]])
+
+        try fixture.approve(fixture.frames[0], fixture.frames[2], fixture.frames[3])
+        let reply = try await screenImage(
+            try fixture.server(),
+            ["since": fixture.at(0), "until": fixture.at(7)]
+        )
+        #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[2], ids[3]])
+        #expect(
+            reply.stills.compactMap { $0["capturedAt"] as? String }
+                == [fixture.at(0), fixture.at(4), fixture.at(6)]
+        )
+        #expect(reply.note?["hasMore"] == nil)
+    }
+
+    @Test func framesOfAHiddenAppNeverTakeASampleSlot() async throws {
         let fixture = try await VisualFixture.make(spacing: 10) { start in
             [
                 VisualFixture.moment(
@@ -366,43 +409,26 @@ struct MCPVisualTests {
         let ids = fixture.frames.compactMap(\.id)
         try #require(ids.count == 4)
         let queries = fixture.queries()
-        let span = VisualAsk.interval(
-            since: fixture.start,
-            until: fixture.start.addingTimeInterval(35)
-        )
-        let asked = ["since": fixture.at(0), "until": fixture.at(35)]
-        let hide = #"{"claudeHiddenBundleIDs":["example.vault"]}"#
-        func instant(_ seconds: TimeInterval) throws -> [Int64] {
-            try queries.visualCandidates(
-                .instant(fixture.start.addingTimeInterval(seconds)),
-                display: nil
-            )
+        let origin = fixture.origin
+        let start = fixture.start
+        func picked(_ ask: VisualAsk) throws -> [Int64] {
+            try queries.visualCandidates(ask, display: nil, origin: origin)
         }
+        try fixture.configure(#"{"claudeHiddenBundleIDs":["example.vault"]}"#)
 
-        #expect(try queries.visualCandidates(span, display: nil) == [ids[0], ids[1], ids[3]])
-        try fixture.approve(fixture.frames[0], fixture.frames[3])
-        let open = try await screenImage(try fixture.server(), asked)
-        #expect(open.images.count == 2)
-        #expect(open.note?["hasMore"] as? Bool == true)
-
-        let folder = fixture.folder
-        try fixture.approve(fixture.frames[0], fixture.frames[3])
-        let hiddenWhileDecoding = try await screenImage(
-            try fixture.server { _ = try? VisualFixture.configure(hide, in: folder) },
-            asked
+        #expect(
+            try picked(.interval(since: start, until: start.addingTimeInterval(35)))
+                == [ids[0], ids[3]]
         )
-        #expect(hiddenWhileDecoding.images.count == 2)
-        #expect(hiddenWhileDecoding.note?["hasMore"] as? Bool == false)
-
-        try fixture.configure(hide)
-        #expect(try queries.visualCandidates(span, display: nil) == [ids[0], ids[3]])
-        #expect(try instant(20) == [])
-        #expect(try instant(12) == [])
-        #expect(try instant(30) == [ids[3]])
+        #expect(try picked(.instant(start.addingTimeInterval(20))) == [])
+        #expect(try picked(.instant(start.addingTimeInterval(12))) == [])
+        #expect(try picked(.instant(start.addingTimeInterval(30))) == [ids[3]])
         try fixture.approve(fixture.frames[0], fixture.frames[3])
-        let hidden = try await screenImage(try fixture.server(), asked)
-        #expect(hidden.images.count == 2)
-        #expect(hidden.note?["hasMore"] as? Bool == false)
+        let reply = try await screenImage(
+            try fixture.server(),
+            ["since": fixture.at(0), "until": fixture.at(35)]
+        )
+        #expect(reply.images.count == 2)
         #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[3]])
     }
 
@@ -625,13 +651,17 @@ struct MCPVisualTests {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
         try fixture.approve(fixture.frames[1])
+        let channel = VisualChannel(gate: fixture.gate, connection: try fixture.connect())
         let server = MCPServer(
             queries: fixture.queries(),
             activity: MCPActivity(dataDirectory: fixture.folder),
-            visual: VisualChannel(gate: fixture.gate, connection: try fixture.connect())
+            visual: channel
         )
 
-        let reply = try await screenImage(server, ["at": fixture.at(2)])
+        let reply = try await screenImage(
+            VisualRelay(server: server, channel: channel, release: .whole),
+            ["at": fixture.at(2)]
+        )
 
         let image = try #require(reply.images.first)
         let size = try #require(visualPixelSize(image))
