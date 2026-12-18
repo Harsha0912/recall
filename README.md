@@ -1,6 +1,6 @@
 # Recall
 
-Recall records what is on your Mac's screen and what you hear, so you can search it later. It is free and open source, runs on Apple Silicon, and keeps everything on your Mac unless you turn on the optional Google Drive archive for old video and audio. There are no accounts, no telemetry and nothing to pay for.
+Recall is a free, open-source menu bar app for Apple Silicon Macs. Search your screen history and transcripts, then replay the moment you remember. Recording and search run on your Mac. You can choose to archive encrypted media to Google Drive or connect an AI app. An AI app can send the results it retrieves to its provider.
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
 
@@ -8,7 +8,7 @@ New here? [First run](docs/first-run.md) records one harmless moment and finds i
 
 ## Status
 
-Milestones 1 and 2 are merged. A menu bar app records screen text, audio and a video of the screen, turns speech into text with speaker names, and indexes everything for search by words and by meaning. You can search in the native search panel, from a terminal, on the search page in your browser (`recall ui`), or from other programs through a local REST and MCP server.
+[Recall 1.0](docs/releases/1.0.md) is available as a source release candidate. [Build it on your Mac](#install) with Xcode. There is no prebuilt Mac download. No Recall account is required, and Recall has no telemetry.
 
 ## What Recall records
 
@@ -39,8 +39,8 @@ You need an Apple Silicon Mac. Recall runs on macOS 14 or newer, and meaning sea
 Building needs Xcode 26 or newer, because the package needs Swift 6.2 (`swift-tools-version: 6.2` in `Package.swift`). Xcode 26 itself needs macOS 15.6 or newer, so you build on a newer macOS than the oldest one Recall runs on.
 
 ```sh
-git clone https://github.com/Harsha0912/recall.git
-cd recall
+git clone https://github.com/Harsha0912/recall.git recall-source
+cd recall-source
 scripts/install.sh
 ```
 
