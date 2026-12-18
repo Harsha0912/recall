@@ -26,6 +26,7 @@ final class TimelinePlayerModel {
         case checking
         case paused
         case screenOff
+        case withheld
     }
 
     private(set) var evidence: TimelineEvidence?
@@ -38,6 +39,9 @@ final class TimelinePlayerModel {
     private(set) var image: NSImage?
     private(set) var frameLoading = false
     private(set) var frameMessage: String?
+    private(set) var localPicture: LocalPicture?
+    private(set) var localStatus: LocalPlayStatus?
+    private(set) var localDisplays: Set<UInt32> = []
     private(set) var silent: Set<TimelineSource> = []
     private(set) var sound = Sound.muted
     private(set) var soundPlan: SoundPlan?
@@ -63,6 +67,10 @@ final class TimelinePlayerModel {
     private var loadID = UUID()
     private var imageID = UUID()
     private var reader = MomentMovieReader()
+    private var localScreen = LocalPlayScreen()
+    private var localPending: (time: Date, displays: Set<UInt32>, preferred: UInt32?)?
+    private var localInWindow = false
+    private var localAsked: Date?
     private var frameTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
@@ -125,9 +133,10 @@ final class TimelinePlayerModel {
     }
 
     var frameStage: Stage {
-        if image != nil, frame != nil { return .shown }
+        if image != nil, frame != nil || localPicture != nil { return .shown }
         if frameLoading { return .loading }
         if frameMessage != nil { return .failed }
+        if localStatus != nil { return .withheld }
         if recent != nil { return recentStage }
         guard let evidence, let place, evidence.showsScreen(in: place.stretch) else {
             return .speechOnly
@@ -138,10 +147,25 @@ final class TimelinePlayerModel {
     var canCheckAgain: Bool { recent == nil && frameStage == .missing }
 
     var frameAccessibilityLabel: String? {
-        guard canShow, image != nil, let frame else { return nil }
-        let time = frame.record.capturedAt.formatted(date: .abbreviated, time: .standard)
-        return "Screen frame saved at \(time)"
+        guard canShow, image != nil else { return nil }
+        if let frame {
+            let time = frame.record.capturedAt.formatted(date: .abbreviated, time: .standard)
+            return "Screen frame saved at \(time)"
+        }
+        guard let localPicture else { return nil }
+        let time = localPicture.capturedAt.formatted(date: .abbreviated, time: .standard)
+        let whole = Int(localAge ?? 0)
+        guard whole >= 1 else { return "Local-only screen frame saved at \(time)" }
+        let unit = whole == 1 ? "second" : "seconds"
+        return "Local-only screen frame saved at \(time), \(whole) \(unit) before this point"
     }
+
+    var localAge: TimeInterval? {
+        guard image != nil, frame == nil, let localPicture, let time = localTime else { return nil }
+        return localPicture.age(at: time)
+    }
+
+    private var localTime: Date? { isLive ? clock : place?.time }
 
     func load(
         items: [SearchItem],
@@ -169,7 +193,10 @@ final class TimelinePlayerModel {
         do {
             var loaded = try await TimelineEvidence.load(items: items, context: context)
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            let local = await findLocal(in: loaded, window: nil, context: context)
+            guard !Task.isCancelled, token == loadID, canAccess() else { return }
             loaded.saving = TimelineEvidence.recent(loaded.selection, now: now())
+            localDisplays = local
             evidence = loaded
             silent = Self.silent(in: loaded)
             loading = false
@@ -359,10 +386,14 @@ final class TimelinePlayerModel {
         playbackTask = nil
         quiet()
         sounds = nil
+        if localPicture == nil, !localDisplays.isEmpty, localAsked != localTime { showFrame() }
     }
 
     func settled() async {
-        await frameTask?.value
+        while let task = frameTask {
+            await task.value
+            guard frameTask != task else { return }
+        }
     }
 
     func finished() async {
@@ -399,6 +430,18 @@ final class TimelinePlayerModel {
             speechStamps[index] = screen == nil ? nil : stamp
             found[index] = .some(screen)
         }
+        let local = await findLocal(in: current, window: nil, context: context)
+        guard token == loadID, allowed(), evidence?.selection == current.selection else {
+            return false
+        }
+        if found.isEmpty {
+            guard local != localDisplays || !local.isEmpty else { return false }
+            let grew = local != localDisplays
+            localDisplays = local
+            showFrame(recheck: true)
+            return grew
+        }
+        localDisplays = local
         guard !found.isEmpty, !Task.isCancelled, token == loadID, allowed(),
             var shown = evidence, shown.selection == current.selection
         else { return false }
@@ -413,9 +456,12 @@ final class TimelinePlayerModel {
             shown.spoken[index] = stretch
             changed = true
         }
-        guard changed else { return false }
+        guard changed else {
+            showFrame(recheck: true)
+            return false
+        }
         evidence = shown
-        showFrame()
+        showFrame(recheck: true)
         return true
     }
 
@@ -453,6 +499,13 @@ final class TimelinePlayerModel {
         playing = false
         preparing = false
         reader = MomentMovieReader()
+        localScreen = LocalPlayScreen()
+        localPending = nil
+        localInWindow = false
+        localAsked = nil
+        localPicture = nil
+        localStatus = nil
+        localDisplays = []
         context = nil
         offloaded = nil
         items = []
@@ -574,25 +627,168 @@ final class TimelinePlayerModel {
         }
     }
 
-    private func showFrame(retry: Bool = false, immediate: Bool = false) {
+    private func showFrame(retry: Bool = false, immediate: Bool = false, recheck: Bool = false) {
         let next = isLive ? liveFrame : place.flatMap { evidence?.frame(at: $0) }
-        let stuck = retry && next != nil && image == nil && !frameLoading
-        guard next != frame || stuck else { return }
+        let time = localTime
+        let local = next == nil && !localDisplays.isEmpty && context != nil && time != nil
+        if local, frame == nil, !retry, let time {
+            if !recheck, image != nil, localPicture?.covers(time) == true { return }
+            if playing, localPending != nil {
+                if localPicture?.covers(time) != true {
+                    image = nil
+                    localPicture = nil
+                }
+                return
+            }
+            if recheck, let pending = localPending, pending.time == time,
+                pending.displays == localDisplays,
+                pending.preferred == TimelineLocalScreen.preferred(in: evidence, at: place)
+            {
+                return
+            }
+            if playing, localPicture == nil, let asked = localAsked,
+                abs(time.timeIntervalSince(asked)) < TimelineLocalScreen.throttle
+            {
+                return
+            }
+            if !recheck, !playing, localPending == nil, localAsked == time, image == nil,
+                frameMessage == nil
+            {
+                return
+            }
+        }
+        let stuck = retry && (next != nil || local) && image == nil && !frameLoading
+        let left = localPicture != nil || localStatus != nil || localPending != nil
+        guard next != frame || stuck || local || left else { return }
+        let kept = local && frame == nil && !retry && (recheck || playing)
         frame = next
-        image = nil
         frameMessage = nil
         frameTask?.cancel()
         let token = UUID()
         imageID = token
+        localPending = nil
+        if !kept || localPicture?.covers(time ?? .distantPast) != true {
+            image = nil
+            localPicture = nil
+        }
+        if !kept, !(local && localAsked == time) { localStatus = nil }
         guard let next, let context else {
             frameLoading = false
             frameTask = nil
+            if local, let time, let context {
+                showLocal(
+                    at: time,
+                    token: token,
+                    context: context,
+                    immediate: immediate,
+                    recheck: recheck
+                )
+            } else {
+                localAsked = nil
+                localStatus = nil
+            }
             return
         }
+        localAsked = nil
+        localPicture = nil
+        localStatus = nil
         frameLoading = true
         frameTask = Task { [weak self] in
             await self?.decode(next, token: token, context: context, immediate: immediate)
         }
+    }
+
+    private func showLocal(
+        at time: Date,
+        token: UUID,
+        context: CaptureContext,
+        immediate: Bool,
+        recheck: Bool
+    ) {
+        let displays = localDisplays
+        let preferred = TimelineLocalScreen.preferred(in: evidence, at: place)
+        localPending = (time, displays, preferred)
+        let settle = !playing && !immediate
+        frameLoading = settle && !recheck && image == nil && localStatus == nil
+        frameTask = Task { [weak self] in
+            do {
+                if settle { try await Task.sleep(for: .milliseconds(65)) }
+                guard let self, !Task.isCancelled, token == self.imageID, self.allowed() else {
+                    return
+                }
+                let found = try await self.localScreen.show(
+                    at: time,
+                    among: displays,
+                    preferring: preferred,
+                    context: context,
+                    hidden: { try TimelineLocalScreen.hidden(in: context) },
+                    preview: false
+                )
+                guard !Task.isCancelled, token == self.imageID, self.allowed() else { return }
+                self.shown(found, asked: time)
+            } catch {
+                guard let self, !Task.isCancelled, token == self.imageID, self.allowed() else {
+                    return
+                }
+                self.localPending = nil
+                self.localAsked = time
+                self.frameLoading = false
+                self.localPicture = nil
+                self.localStatus = nil
+                self.image = nil
+                self.frameMessage = "This frame is no longer available."
+            }
+        }
+    }
+
+    private func shown(_ found: LocalPlayShown?, asked time: Date) {
+        localPending = nil
+        frameLoading = false
+        let current = localTime
+        if case .picture(let picture, let decoded) = found, frame == nil, let current,
+            picture.covers(current)
+        {
+            localAsked = time
+            localPicture = picture
+            localStatus = nil
+            image = NSImage(cgImage: decoded, size: .zero)
+            return
+        }
+        localPicture = nil
+        image = nil
+        guard current == time || playing else {
+            localAsked = nil
+            localStatus = nil
+            showFrame()
+            return
+        }
+        localAsked = time
+        if case .status(let status) = found {
+            localStatus = status
+        } else {
+            localStatus = nil
+        }
+    }
+
+    private func findLocal(
+        in evidence: TimelineEvidence,
+        window: RecentReplayWindow?,
+        context: CaptureContext
+    ) async -> Set<UInt32> {
+        let near = TimelineLocalScreen.displays(of: evidence)
+        var found = Set<UInt32>()
+        for span in TimelineLocalScreen.spans(of: evidence, window: window) {
+            let more =
+                (try? await localScreen.displays(
+                    from: span.start,
+                    to: span.end,
+                    near: near,
+                    context: context,
+                    hidden: { try TimelineLocalScreen.hidden(in: context) }
+                )) ?? []
+            found.formUnion(more)
+        }
+        return found
     }
 
     private func decode(
@@ -773,7 +969,11 @@ extension TimelinePlayerModel {
 
     var isLive: Bool { recent?.live == true }
 
-    var hasRecentContent: Bool { evidence?.selection.periods.isEmpty == false }
+    var hasRecentContent: Bool {
+        guard let evidence else { return false }
+        return !evidence.selection.periods.isEmpty
+            || (localInWindow && evidence.selection.length > 0)
+    }
 
     var captureState: RecentCapture? {
         guard let capture else { return nil }
@@ -879,8 +1079,21 @@ extension TimelinePlayerModel {
                 context: context,
                 window: window
             )
+            let local = await findLocal(in: loaded, window: window, context: context)
+            var inWindow = false
+            if !local.isEmpty {
+                inWindow = await TimelineLocalScreen.shows(in: window, context: context)
+            }
             guard !Task.isCancelled, token == loadID, recent == mode, mine > applied, allowed()
             else { return }
+            if loaded.selection.stretches.isEmpty, inWindow,
+                let silent = TimelineSelection(silent: window)
+            {
+                loaded.selection = silent
+                loaded.frames = [[]]
+            }
+            localDisplays = local
+            localInWindow = inWindow
             applied = mine
             staleSince = nil
             if soundStale {
@@ -906,7 +1119,7 @@ extension TimelinePlayerModel {
                 offset = min(max(kept.timeIntervalSince(window.start), 0), window.duration)
             }
             askSave(window)
-            showFrame()
+            showFrame(recheck: true)
         } catch {
             guard !Task.isCancelled, token == loadID, mine > applied, canAccess() else { return }
             guard evidence != nil else {
@@ -959,8 +1172,10 @@ extension TimelinePlayerModel {
     }
 
     private var firstContent: TimeInterval? {
-        guard let evidence, let first = evidence.selection.periods.min(by: { $0.start < $1.start })
-        else { return nil }
+        guard let evidence else { return nil }
+        guard let first = evidence.selection.periods.min(by: { $0.start < $1.start }) else {
+            return !localInWindow || evidence.selection.length <= 0 ? nil : 0
+        }
         return evidence.selection.offset(of: first.source)
     }
 
