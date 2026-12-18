@@ -49,8 +49,49 @@ private func visualFolder() throws -> URL {
 
 private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall")
 
-@Test func connectVisualRelayIsNotShippedYet() {
-    #expect(!ConnectCommand.relayAvailable)
+@Test func connectVisualFindsTheShippedRelay() {
+    #expect(ConnectCommand.relayAvailable)
+}
+
+@Test func connectVisualDefaultPathFollowsRelayAvailability() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--data-dir", root.path]
+    )
+
+    if ConnectCommand.relayAvailable {
+        try command.runVisual(.t3, recall: shippedRecall)
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: root.path) == ["visual-t3.json"]
+        )
+    } else {
+        #expect(throws: ExitCode.self) { try command.runVisual(.t3, recall: shippedRecall) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+}
+
+@Test func connectVisualRevokeWorksOnTheDefaultPathWithOrWithoutAnything() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let revoke = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--revoke", "--data-dir", root.path]
+    )
+
+    try revoke.runVisual(.t3, recall: shippedRecall)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+
+    let store = VisualRegistrations(dataDirectory: root)
+    let t3 = try store.register(.t3, now: Date())
+    store.recordConnection(registration: t3.id, at: Date())
+    try revoke.runVisual(.t3, recall: shippedRecall)
+    #expect(store.owner(of: t3.id) == nil)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
+@Test func connectVisualUnavailableNoteStaysTruthful() {
+    #expect(ConnectCommand.unavailableNote.contains("nothing was set up"))
+    #expect(!ConnectCommand.unavailableNote.contains("relay"))
 }
 
 @Test func connectVisualSetsNothingUpWithoutTheRelay() throws {

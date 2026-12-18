@@ -12,6 +12,11 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case advanced = "Advanced"
     case diagnostics = "Diagnostics"
 
+    static let screenImagesSetup =
+        "For new images, turn on Save Screen Video and a sampling mode such as Steady Video "
+        + "Sampling in Recording. Screens recorded without them can’t be shared. Each request "
+        + "still needs your review."
+
     var id: Self { self }
 
     var symbol: String {
@@ -99,6 +104,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 if case .unavailable(let reason) = state.screenImages {
                     entries.append(.info(reason))
                 }
+                entries.append(.info(Self.screenImagesSetup))
             }
         case .hiddenApps:
             entries.append(.info(FrontApp.sharingScope))
