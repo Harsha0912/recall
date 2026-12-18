@@ -7,7 +7,8 @@ extension SharePart {
             "Part of Display \(outgoing.displayID), \(cut.width) × \(cut.height) px "
             + "at \(cut.left), \(cut.top) of \(region.frameWidth) × \(region.frameHeight)"
         let size = isNative ? "" : ", sent scaled to \(outgoing.width) × \(outgoing.height) px"
-        return place + size + ". This position and the screen size are sent with it."
+        return place + size
+            + ". Its position and size on the screen, and the screen size, are also sent."
     }
 
     func outline(in size: CGSize) -> CGRect {

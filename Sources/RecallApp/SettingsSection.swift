@@ -13,10 +13,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case diagnostics = "Diagnostics"
 
     static let screenImagesSetup =
-        "When on, a paired AI app can ask for a screen or a close-up of part of one, which can "
-        + "show small text. You review each request before anything is sent. For new images, "
-        + "turn on Save Screen Video and a sampling mode such as Steady Video Sampling in "
-        + "Recording. Screens recorded without them can’t be shared."
+        "When on, a paired AI app can ask for recorded screens, or a close-up of part of one, "
+        + "which can show small text. You review each request before any image is sent. For new "
+        + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
+        + "in Recording. Screens recorded without them can’t be shared."
 
     var id: Self { self }
 

@@ -1686,7 +1686,7 @@ struct ShareApprovalTests {
         #expect(
             try part().label
                 == "Part of Display 1, 768 × 360 px at 672, 480 of 1920 × 1200. "
-                + "This position and the screen size are sent with it."
+                + "Its position and size on the screen, and the screen size, are also sent."
         )
         let scaled = try part(
             outgoing: jpeg(image(width: 512, height: 320, fill: (0, 0.6, 1))),
@@ -1696,7 +1696,8 @@ struct ShareApprovalTests {
         #expect(
             scaled.label
                 == "Part of Display 1, 960 × 600 px at 384, 240 of 1920 × 1200, "
-                + "sent scaled to 512 × 320 px. This position and the screen size are sent with it."
+                + "sent scaled to 512 × 320 px. "
+                + "Its position and size on the screen, and the screen size, are also sent."
         )
         let outgoing = try still(data: jpeg(image(width: 768, height: 360, fill: (0, 0.6, 1))))
         let context = try still(data: jpeg(image(width: 768, height: 480)))

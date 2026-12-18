@@ -6,7 +6,7 @@ It builds on [Share a screen still over MCP only after an approval for that exac
 
 ## What you get today
 
-Nothing changes until you turn on Screen Images for Paired Sessions in Settings. It is off by default. That one switch covers full stills and parts. With it on, a paired session can ask for a full still or for one part of one, and each request waits for your review. The text under the switch reads "When on, a paired AI app can ask for a screen or a close-up of part of one, which can show small text. You review each request before anything is sent." It then names the recording settings that new images need.
+Nothing changes until you turn on Screen Images for Paired Sessions in Settings. It is off by default. That one switch covers full stills and parts. With it on, a paired session can ask for a full still or for one part of one, and each request waits for your review. The text under the switch says that a paired AI app can then ask for recorded screens or a close-up of part of one, that these images can show small text, and that you review each request before any image is sent. It then names the recording settings that new images need.
 
 In the server, `VisualLimits.regions` is false by default. With it false, `get_screen_image` lists the same five parameters, and a call with `region` gets the same "Unknown parameter" error as any other unknown name. No request is opened. The app sets `regions` to true only for the gate it builds when that switch is on, and changes no other limit.
 
@@ -31,7 +31,7 @@ A request for a part opens the same window as a full still, with two images side
 
 - "Will be shared" is the part, as the exact image bytes that would be sent.
 - "Only on this Mac, not shared" is the whole still with the part outlined. It is never sent and cannot be approved.
-- A line under them names the display, the part's pixels and the frame. It ends by saying that the position and the screen size go out with the part. An unscaled part reads "Part of Display 1, 768 × 360 px at 672, 480 of 1920 × 1200. This position and the screen size are sent with it." A scaled part also gets its sent size, as in "Part of Display 1, 960 × 600 px at 480, 300 of 1920 × 1200, sent scaled to 768 × 480 px. This position and the screen size are sent with it." The status line reads "1 part of a screen".
+- A line under them names the display, the part's pixels and the frame, as in "Part of Display 1, 768 × 360 px at 672, 480 of 1920 × 1200". A scaled part adds its sent size, such as "sent scaled to 768 × 480 px". The line always ends with "Its position and size on the screen, and the screen size, are also sent." The status line reads "1 part of a screen".
 - The window opens only when both images come from the same frame, display and capture time, the part's region is the one asked, and its pixels match the cut. The app checks the region limits again by itself. If anything differs, no window opens and the request runs out unapproved.
 - A part is the only image in its request. It cannot be mixed with full stills.
 - "Approve once" cuts the part again. The approval goes through only when the new image has the same bytes, frame, display, capture time and cut as the one shown. It names the part, never the whole still.
@@ -42,10 +42,10 @@ A request for a part opens the same window as a full still, with two images side
 - A part at screen resolution shows small text that the full still blurs. The preview is the only protection for a secret in it, so the preview must show the part's exact pixels.
 - The checks cover the whole frame, not the part. A frame that is refused for something outside the part stays refused.
 - Decoding at the recorded size takes more memory than the preview size. Frames above 33,177,600 pixels are refused.
-- One switch covers full stills and parts. Someone who turns it on for full stills also gets requests for parts. The text under the switch says a close-up can show small text, and the window shows each part before it is sent.
+- One switch covers full stills and parts. Someone who turns it on for full stills also gets requests for parts. The text under the switch names close-ups and warns about small text, and the window shows each part before it is sent.
 - Any other gate that sets `regions` to true needs a window that does the same four things: show the part's exact image, show where it sits in the full still, bind the region to the approval, and never show or approve the full still in its place.
 - The half-screen limit is on the asked region, not on the cut. Rounding outward can add up to one pixel on each side, on any screen size, so the cut can be slightly more than half the pixels: about 50.3 percent at most on common screen sizes, and more only on a frame a few pixels across.
-- The reply gives the recorded frame size in pixels, which the image alone does not show. The window shows the frame size and the part's position, and says both are sent.
+- The reply gives the recorded frame size in pixels, which the image alone does not show. The window shows the frame size and the part's position and size, and says they are sent.
 - The window needs two previews of the same frame, the part and the whole still. If either fails, the request cannot be approved.
 - The preview call can cut a part even while `regions` is false. The gate refuses to open or approve such a request, so nothing leaves the app.
 
