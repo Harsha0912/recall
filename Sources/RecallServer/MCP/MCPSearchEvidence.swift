@@ -133,8 +133,9 @@ enum MCPSearchEvidence {
                         + "matched these words. Try other words, an earlier since, "
                         + "mode=meaning or a wider range."
                 case .missing:
-                    "No match. No screen text or speech is available \(span). It may have "
-                        + "been paused, hidden, deleted or not captured."
+                    "No match. No screen text or speech starts \(span). Earlier text may have "
+                        + "stayed on screen, so try an earlier since. Otherwise it may have been "
+                        + "paused, hidden, deleted or not captured."
                 case .unchecked:
                     "No match for these words and filters \(span). Absence is not proof. "
                         + "It may be worded differently, paused, hidden, deleted or not captured."

@@ -222,9 +222,25 @@ private func heads(_ text: String) -> [Substring] {
     ])
     #expect(
         gap
-            == "No match. No screen text or speech is available from 2025-03-04T12:05:00Z to "
-            + "2025-03-04T12:55:00Z. It may have been paused, hidden, deleted or not captured."
+            == "No match. No screen text or speech starts from 2025-03-04T12:05:00Z to "
+            + "2025-03-04T12:55:00Z. Earlier text may have stayed on screen, so try an earlier "
+            + "since. Otherwise it may have been paused, hidden, deleted or not captured."
     )
+    try day.insertScreen(
+        at: at(11, 59, 30),
+        ("Editor", "example.editor", "lunch notes", nil),
+        "Long lived lunch window",
+        updatedAt: at(12, 40)
+    )
+    let lingering = try await day.evidence([
+        "q": "zebra", "since": "2025-03-04T12:05:00Z", "until": "2025-03-04T12:55:00Z",
+    ])
+    #expect(lingering == gap)
+    let earlier = try await day.evidence([
+        "q": "lunch window", "since": "2025-03-04T11:50:00Z", "until": "2025-03-04T12:55:00Z",
+    ])
+    #expect(earlier.contains("screen Editor | lunch notes, 1 hit"))
+    #expect(earlier.contains("seen to 12:40:00Z"))
     let anywhere = try await day.evidence(["q": "zebra"])
     #expect(anywhere.hasPrefix("No match in permitted history."))
     for reply in [unmatched, gap, anywhere] { #expect(estimatedTokens(reply) <= 500) }
@@ -250,7 +266,7 @@ private func heads(_ text: String) -> [Substring] {
             )
             #expect(reply.hasPrefix("No match for these words and filters from "))
             #expect(!reply.contains("permitted records"))
-            #expect(!reply.contains("is available"))
+            #expect(!reply.contains("speech starts"))
         }
     }
     for range: [String: JSONValue] in [
@@ -301,7 +317,7 @@ private func heads(_ text: String) -> [Substring] {
     try day.share(#"{"claudeHiddenHosts":["board.example.test"]}"#)
     for query: JSONValue in ["zebra", "roadmap"] {
         let reply = try await day.evidence(lunch.merging(["q": query]) { $1 })
-        #expect(reply.hasPrefix("No match. No screen text or speech is available from"))
+        #expect(reply.hasPrefix("No match. No screen text or speech starts from"))
         #expect(!reply.contains("roadmap") && !reply.contains("Roadmap"))
     }
     try day.share("{}")
@@ -309,7 +325,7 @@ private func heads(_ text: String) -> [Substring] {
     _ = try day.database.moments.delete(from: at(9, 59), to: at(10, 31))
     _ = try day.database.transcripts.delete(from: at(9, 59), to: at(10, 31))
     let deleted = try await day.evidence(window)
-    #expect(deleted.hasPrefix("No match. No screen text or speech is available from"))
+    #expect(deleted.hasPrefix("No match. No screen text or speech starts from"))
 }
 
 @Test func evidenceStaysWithinBudgetForLongDigitHeavyHits() {
