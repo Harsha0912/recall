@@ -58,14 +58,32 @@ actor FrameFlow {
         held.reset()
     }
 
+    nonisolated func fillTicket(onDisplay displayID: UInt32, at frame: CGRect) -> FillTicket? {
+        gate.ticket(onDisplay: displayID, at: frame, requestedAt: now())
+    }
+
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
         switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
         case .allowed(let admitted):
+            let front = gate.frontWindow()
+            if let ticket = frame.fillTicket,
+                let refusal = ticket.refusal(
+                    issuer: gate.identity,
+                    change: gate.change,
+                    displayID: frame.displayID,
+                    admitted: admitted,
+                    front: FrontWindowStamp(front),
+                    at: now()
+                )
+            {
+                ledger.dropped(refusal)
+                return refusal == .unjudgedWindow
+            }
             var stamped = frame
             stamped.filter = admitted.filter
             stamped.visibility = frame.visibility.merged(with: admitted.visibility)
-            let front = gate.frontWindow()
+                .merged(with: frame.fillTicket?.visibility ?? .eligible)
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.front = front.map {
                 FrameFront(

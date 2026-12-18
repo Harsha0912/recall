@@ -67,6 +67,7 @@ public struct ScreenFrame: @unchecked Sendable {
     public var visibility: CaptureVisibility = .eligible
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
+    public var fillTicket: FillTicket?
 
     public init(
         pixelBuffer: CVPixelBuffer,
