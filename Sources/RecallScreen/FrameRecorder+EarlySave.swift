@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 struct EarlySaveTiming: Sendable {
@@ -15,6 +16,9 @@ struct EarlySaveTiming: Sendable {
 struct EarlyCut: Sendable {
     var asked: Date
     var frames: [ClosedRange<Date>]
+    var carried: [ClosedRange<Date>] = []
+
+    var watched: [ClosedRange<Date>] { frames + carried }
 }
 
 struct SettlingSegment {
@@ -24,21 +28,40 @@ struct SettlingSegment {
 
 extension FrameRecorder {
     public func saveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> Task<Void, Never>? {
-        guard capturing, state.recordsScreenPixels, !state.paused, !isAway() else { return nil }
+        await askToSaveBuffered(capturedIn: ranges).save
+    }
+
+    public func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
+        let none = EarlySaveAnswer(save: nil)
+        guard capturing, state.recordsScreenPixels, !state.paused, !isAway() else { return none }
         let asked = now()
         let frames = ranges.filter { $0.lowerBound <= asked }.map {
             $0.lowerBound...min($0.upperBound, asked)
         }
         let open = openSegments.filter { $0.value.holdsFrames(in: frames) }
         let held = asked.addingTimeInterval(-earlySaveTiming.holdWindow)...asked
-        guard !open.isEmpty || frames.contains(where: { $0.overlaps(held) }) else { return nil }
+        guard !open.isEmpty || frames.contains(where: { $0.overlaps(held) }) else { return none }
         if let last = lastEarlySave {
             let since = asked.timeIntervalSince(last)
-            if since >= 0, since < earlySaveTiming.spacing { return lastEarlySaveTask }
+            if since >= 0, since < earlySaveTiming.spacing {
+                let watched = earlyCut?.watched ?? []
+                let unwatched = frames.contains { range in
+                    range.overlaps(held)
+                        && !watched.contains {
+                            $0.lowerBound <= range.lowerBound && range.upperBound <= $0.upperBound
+                        }
+                }
+                let newer = !open.isEmpty || unwatched || frames.contains { $0.upperBound > last }
+                let retry = EarlySaveRetry(
+                    at: last.addingTimeInterval(earlySaveTiming.spacing),
+                    ranges: frames
+                )
+                return EarlySaveAnswer(save: lastEarlySaveTask, retry: newer ? retry : nil)
+            }
         }
         lastEarlySave = asked
         lastEarlySaveTask = nil
-        earlyCut = EarlyCut(asked: asked, frames: frames)
+        earlyCut = EarlyCut(asked: asked, frames: frames, carried: earlyCut?.frames ?? [])
         earlyCutEnd?.cancel()
         earlyCutEnd = Task { [weak self, timing = earlySaveTiming] in
             var waited: TimeInterval = 0
@@ -50,15 +73,15 @@ extension FrameRecorder {
             }
             await self?.endEarlyCut(asked: asked)
         }
-        guard !open.isEmpty else { return nil }
+        guard !open.isEmpty else { return none }
         let save = detachAndSave(open)
         lastEarlySaveTask = save
-        return save
+        return EarlySaveAnswer(save: save)
     }
 
     func cutsEarly(_ frame: ScreenFrame, after open: OpenSegment) -> Bool {
         guard let cut = earlyCut, frame.capturedAt > cut.asked else { return false }
-        return open.holdsFrames(in: cut.frames)
+        return open.holdsFrames(in: cut.watched)
     }
 
     @discardableResult
@@ -118,7 +141,7 @@ extension FrameRecorder {
 
     private func saveLate(asked: Date) {
         guard let cut = earlyCut, cut.asked == asked else { return }
-        let late = openSegments.filter { $0.value.holdsFrames(in: cut.frames) }
+        let late = openSegments.filter { $0.value.holdsFrames(in: cut.watched) }
         guard !late.isEmpty else { return }
         _ = detachAndSave(late)
     }

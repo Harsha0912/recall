@@ -4,6 +4,7 @@ import RecallCore
 public struct AudioChunker: Sendable {
     public let stream: AudioStream
     public let rules: ChunkingRules
+    public let replayCut: ReplayCutRules
     private var detector: any VoiceActivityDetector
     private let sampleRate = Double(AudioChunk.transcriptionSampleRate)
     static let gapTolerance: TimeInterval = 1
@@ -20,6 +21,10 @@ public struct AudioChunker: Sendable {
     private var open: OpenChunk?
     private var preRoll: [Float] = []
     private var preRollStart = Date.distantPast
+    private var replayCutSamplesLeft: Int?
+    private var samplesSinceReplayCut: Int?
+    private var pauseMark: PauseMark?
+    private var replayCutMark: PauseMark?
 
     private struct OpenChunk {
         var startedAt: Date
@@ -27,16 +32,72 @@ public struct AudioChunker: Sendable {
         var quietFramesAtEnd = 0
         var speechSamples = 0
         var loudestFrame: Float = -120
+        var samplesBefore = 0
+        var continuesSpeech: Bool { samplesBefore > 0 }
+    }
+
+    private struct PauseMark {
+        var position: Int
+        var speechSamples: Int
+        var loudestFrame: Float
     }
 
     public init(
         stream: AudioStream,
         rules: ChunkingRules = .standard,
+        replayCut: ReplayCutRules = .standard,
         detector: any VoiceActivityDetector = EnergyVoiceDetector()
     ) {
         self.stream = stream
         self.rules = rules
+        self.replayCut = replayCut
         self.detector = detector
+    }
+
+    @discardableResult
+    mutating func cutAtNextPause(heardBy cutoff: Date = .distantFuture) -> Bool {
+        guard let open, !open.continuesSpeech, open.startedAt <= cutoff,
+            samplesSinceReplayCut == nil
+        else { return false }
+        if replayCutSamplesLeft == nil {
+            replayCutSamplesLeft = sampleCount(for: replayCut.waitLimit)
+            replayCutMark = pauseMark
+        }
+        return true
+    }
+
+    var replayCutHead: ArraySlice<Float>? {
+        guard replayCutSamplesLeft != nil, let open, let mark = replayCutMark,
+            open.samples.count - mark.position >= followOnSamples, keepsHead(mark, of: open)
+        else { return nil }
+        return open.samples[..<mark.position]
+    }
+
+    mutating func cutForReplay() -> AudioChunk? {
+        guard replayCutHead != nil, let chunk = open, let mark = replayCutMark else { return nil }
+        skipReplayCut()
+        pauseMark = nil
+        open = OpenChunk(
+            startedAt: chunk.startedAt.addingTimeInterval(Double(mark.position) / sampleRate),
+            samples: Array(chunk.samples[mark.position...]),
+            quietFramesAtEnd: chunk.quietFramesAtEnd,
+            speechSamples: chunk.speechSamples - mark.speechSamples,
+            loudestFrame: chunk.loudestFrame,
+            samplesBefore: mark.position
+        )
+        gates?.emitted += 1
+        gates?.opened += 1
+        return AudioChunk(
+            stream: stream,
+            startedAt: chunk.startedAt,
+            samples: Array(chunk.samples[..<mark.position])
+        )
+    }
+
+    mutating func skipReplayCut() {
+        replayCutSamplesLeft = nil
+        replayCutMark = nil
+        samplesSinceReplayCut = 0
     }
 
     public var isHoldingAudio: Bool {
@@ -97,11 +158,18 @@ public struct AudioChunker: Sendable {
         open = nil
         leftover = []
         preRoll = []
+        replayCutSamplesLeft = nil
+        replayCutMark = nil
+        pauseMark = nil
     }
 
     private mutating func take(_ frame: ArraySlice<Float>, at date: Date) -> AudioChunk? {
         let level = frame.decibels
         let speech = detector.isSpeech(frame, decibels: level)
+        if let since = samplesSinceReplayCut {
+            let heard = since + frame.count
+            samplesSinceReplayCut = heard < sampleCount(for: replayCut.spacing) ? heard : nil
+        }
         guard var chunk = open ?? opened(at: date, speech: speech) else {
             gates?.frame(level: level, speech: speech)
             holdForPreRoll(frame, at: date)
@@ -114,18 +182,56 @@ public struct AudioChunker: Sendable {
         chunk.quietFramesAtEnd = speech ? 0 : chunk.quietFramesAtEnd + 1
         chunk.speechSamples += speech ? frame.count : 0
 
-        let length = chunk.samples.count
+        let length = chunk.samplesBefore + chunk.samples.count
         let quiet = chunk.quietFramesAtEnd * frame.count
         let atPause =
             quiet >= sampleCount(for: rules.pauseLength)
             && length >= sampleCount(for: rules.earliestCut)
         let ended = rules.gatesOnSpeech && quiet >= sampleCount(for: rules.quietToClose)
         guard atPause || ended || length >= sampleCount(for: rules.maximumLength) else {
+            notePause(in: chunk, quiet: quiet, frame: frame.count)
             open = chunk
             return nil
         }
         open = nil
+        replayCutSamplesLeft = nil
+        replayCutMark = nil
+        pauseMark = nil
         return keepUnlessSilent(chunk)
+    }
+
+    private mutating func notePause(in chunk: OpenChunk, quiet: Int, frame: Int) {
+        let pause = sampleCount(for: replayCut.pauseLength)
+        if quiet == 0 {
+            pauseMark = nil
+        } else if quiet >= pause, quiet - frame < pause {
+            let mark = PauseMark(
+                position: chunk.samples.count,
+                speechSamples: chunk.speechSamples,
+                loudestFrame: chunk.loudestFrame
+            )
+            pauseMark = mark
+            let waits = replayCutSamplesLeft != nil
+            if waits, replayCutMark.map({ !keepsHead($0, of: chunk) }) ?? true {
+                replayCutMark = mark
+            }
+        }
+        guard let left = replayCutSamplesLeft, left <= frame else {
+            replayCutSamplesLeft = replayCutSamplesLeft.map { $0 - frame }
+            return
+        }
+        replayCutSamplesLeft = nil
+        replayCutMark = nil
+    }
+
+    private func keepsHead(_ mark: PauseMark, of chunk: OpenChunk) -> Bool {
+        guard mark.position >= sampleCount(for: replayCut.shortestChunk) else { return false }
+        if let gate = rules.silenceGate, mark.loudestFrame < gate { return false }
+        return !rules.gatesOnSpeech || mark.speechSamples >= sampleCount(for: rules.leastSpeech)
+    }
+
+    private var followOnSamples: Int {
+        sampleCount(for: max(replayCut.followOnLength, rules.shortestFinalChunk))
     }
 
     private mutating func opened(at date: Date, speech: Bool) -> OpenChunk? {
@@ -160,16 +266,20 @@ public struct AudioChunker: Sendable {
     }
 
     private mutating func keepUnlessSilent(_ chunk: OpenChunk) -> AudioChunk? {
-        if let gate = rules.silenceGate, chunk.loudestFrame < gate {
-            gates?.silent += 1
-            return nil
-        }
-        if rules.gatesOnSpeech, chunk.speechSamples < sampleCount(for: rules.leastSpeech) {
-            gates?.insufficientSpeech += 1
-            return nil
+        if !chunk.continuesSpeech {
+            if let gate = rules.silenceGate, chunk.loudestFrame < gate {
+                gates?.silent += 1
+                return nil
+            }
+            if rules.gatesOnSpeech, chunk.speechSamples < sampleCount(for: rules.leastSpeech) {
+                gates?.insufficientSpeech += 1
+                return nil
+            }
         }
         gates?.emitted += 1
-        return AudioChunk(stream: stream, startedAt: chunk.startedAt, samples: chunk.samples)
+        var kept = AudioChunk(stream: stream, startedAt: chunk.startedAt, samples: chunk.samples)
+        kept.skipsSpeechCheck = chunk.continuesSpeech
+        return kept
     }
 
     private func sampleCount(for seconds: TimeInterval) -> Int {
