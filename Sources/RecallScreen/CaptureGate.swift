@@ -8,6 +8,7 @@ final class CaptureGate: @unchecked Sendable {
     private var isUpdating = false
     private var resets = 0
     private var exclusions: ExclusionList
+    private var lastLocalOnly: [(display: CGRect, windows: Set<UInt32>)] = []
     private let listWindows: @Sendable () -> [OnScreenWindow]
 
     init(
@@ -49,11 +50,25 @@ final class CaptureGate: @unchecked Sendable {
             resets += 1
             plan = nil
             isUpdating = false
+            lastLocalOnly = []
         }
     }
 
     enum Verdict: Equatable, Sendable {
         case allowed(FilterInEffect)
+        case filterChanging
+        case unjudgedWindow
+    }
+
+    struct Admitted: Equatable, Sendable {
+        var filter: FilterInEffect
+        var visibility: CaptureVisibility
+        var windows: [OnScreenWindow]
+        var bundleIDs: [Int32: String]
+    }
+
+    enum Admission: Equatable, Sendable {
+        case allowed(Admitted)
         case filterChanging
         case unjudgedWindow
     }
@@ -64,18 +79,32 @@ final class CaptureGate: @unchecked Sendable {
     }
 
     func verdict(onDisplayAt displayFrame: CGRect) -> Verdict {
+        switch admission(onDisplayAt: displayFrame) {
+        case .allowed(let admitted):
+            admitted.visibility.isLocalOnly ? .unjudgedWindow : .allowed(admitted.filter)
+        case .filterChanging: .filterChanging
+        case .unjudgedWindow: .unjudgedWindow
+        }
+    }
+
+    func admission(onDisplayAt displayFrame: CGRect) -> Admission {
         let (plan, isUpdating, exclusions) = lock.withLock {
             (self.plan, self.isUpdating, self.exclusions)
         }
         guard let plan, !isUpdating else { return .filterChanging }
+        var judged: [OnScreenWindow] = []
+        var localOnly: Set<UInt32> = []
         for window in listWindows() where window.frame.intersects(displayFrame) {
             guard plan.includedProcessIDs.contains(window.processID),
                 !plan.exceptedWindowIDs.contains(window.windowID)
             else { continue }
+            judged.append(window)
             if plan.browserProcessIDs.contains(window.processID) {
-                guard plan.clearedBrowserWindows[window.windowID] == window.title else {
+                guard plan.clearedBrowserWindows[window.windowID] != window.title else { continue }
+                guard plan.localOnlyBrowserWindows[window.windowID] == window.title else {
                     return .unjudgedWindow
                 }
+                localOnly.insert(window.windowID)
             } else if plan.titleCheckedProcessIDs.contains(window.processID), window.isNormal,
                 plan.clearedWindows[window.windowID] != window.title
             {
@@ -88,7 +117,27 @@ final class CaptureGate: @unchecked Sendable {
                 return .unjudgedWindow
             }
         }
-        return .allowed(FilterInEffect(plan))
+        let processes = Set(judged.map(\.processID))
+        let marked = localOnly.union(carriedLocalOnly(replacingWith: localOnly, on: displayFrame))
+        return .allowed(
+            Admitted(
+                filter: FilterInEffect(plan),
+                visibility: marked.isEmpty ? .eligible : .localOnly(windowIDs: marked),
+                windows: judged,
+                bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) }
+            )
+        )
+    }
+
+    private func carriedLocalOnly(replacingWith windows: Set<UInt32>, on display: CGRect)
+        -> Set<UInt32>
+    {
+        lock.withLock {
+            let carried = lastLocalOnly.first { $0.display == display }?.windows ?? []
+            lastLocalOnly.removeAll { $0.display == display }
+            if !windows.isEmpty { lastLocalOnly.append((display, windows)) }
+            return carried
+        }
     }
 }
 

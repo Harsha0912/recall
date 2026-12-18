@@ -70,11 +70,59 @@ public enum FrontWindowVerdict: Equatable, Sendable {
 
 public protocol FrontWindowCheck: Sendable {
     func block(for frame: ScreenFrame) -> FrontWindowBlock?
+    func verdict(for frame: ScreenFrame, unreadAddress: UnreadAddressPolicy) -> FrontWindowVerdict
+}
+
+extension FrontWindowCheck {
+    public func verdict(for frame: ScreenFrame, unreadAddress: UnreadAddressPolicy)
+        -> FrontWindowVerdict
+    {
+        block(for: frame).map(FrontWindowVerdict.excluded) ?? .eligible
+    }
+
+    func checked(
+        _ frame: ScreenFrame,
+        unreadAddress: UnreadAddressPolicy,
+        capturedWhileAway: Bool
+    ) -> CheckedFrame {
+        let front = verdict(for: frame, unreadAddress: unreadAddress)
+        var checked = CheckedFrame(
+            frame: frame,
+            blockedBy: nil,
+            blockedApp: nil,
+            capturedWhileAway: capturedWhileAway
+        )
+        guard let visibility = front.visibility else {
+            checked.blockedBy = front.failSafeBlock?.reason
+            checked.blockedApp = front.failSafeBlock?.app
+            return checked
+        }
+        let merged = frame.visibility.merged(with: visibility)
+        if merged.isLocalOnly, unreadAddress == .leaveOut {
+            checked.blockedBy = .browserURLUnavailable
+        } else {
+            checked.frame.visibility = merged
+        }
+        return checked
+    }
+}
+
+extension FrontWindowBlock {
+    static let unreadAddress = FrontWindowBlock(reason: .browserURLUnavailable, app: nil)
 }
 
 public struct NoFrontWindowCheck: FrontWindowCheck {
     public init() {}
-    public func block(for frame: ScreenFrame) -> FrontWindowBlock? { nil }
+
+    public func block(for frame: ScreenFrame) -> FrontWindowBlock? {
+        frame.visibility.isLocalOnly ? .unreadAddress : nil
+    }
+
+    public func verdict(for frame: ScreenFrame, unreadAddress: UnreadAddressPolicy)
+        -> FrontWindowVerdict
+    {
+        .eligible
+    }
 }
 
 struct FrontApp: Equatable, Sendable {
@@ -202,11 +250,19 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
     }
 
     public func block(for frame: ScreenFrame) -> FrontWindowBlock? {
-        FrontWindowJudge.block(
+        guard !frame.visibility.isLocalOnly else { return .unreadAddress }
+        return verdict(for: frame, unreadAddress: .leaveOut).failSafeBlock
+    }
+
+    public func verdict(for frame: ScreenFrame, unreadAddress: UnreadAddressPolicy)
+        -> FrontWindowVerdict
+    {
+        FrontWindowJudge.verdict(
             windows: OnScreenWindow.all(),
             ownProcessID: ProcessInfo.processInfo.processIdentifier,
             filter: frame.filter,
             exclusions: exclusions,
+            unreadAddress: unreadAddress,
             app: { Self.app(processID: $0, detection: detection) },
             read: read(_:window:),
             arrived: frame.arrivedFront

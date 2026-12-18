@@ -60,10 +60,11 @@ actor FrameFlow {
 
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
-        switch gate.verdict(onDisplayAt: displayFrame) {
-        case .allowed(let filter):
+        switch gate.admission(onDisplayAt: displayFrame) {
+        case .allowed(let admitted):
             var stamped = frame
-            stamped.filter = filter
+            stamped.filter = admitted.filter
+            stamped.visibility = frame.visibility.merged(with: admitted.visibility)
             let front = gate.frontWindow()
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.front = front.map {

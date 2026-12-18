@@ -10,6 +10,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var leftOutProcessIDs: Set<Int32> = []
     public var titleCheckedProcessIDs: Set<Int32> = []
     public var clearedWindows: [UInt32: String] = [:]
+    public var bundleIDs: [Int32: String] = [:]
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -39,6 +40,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         var included: [Int32: ScreenApp] = [:]
         for app in apps where !plan.leftOutProcessIDs.contains(app.processID) {
             plan.includedProcessIDs.insert(app.processID)
+            plan.bundleIDs[app.processID] = app.bundleID
             included[app.processID] = app
             if app.isBrowser {
                 plan.browserProcessIDs.insert(app.processID)
