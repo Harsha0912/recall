@@ -151,7 +151,8 @@ embed_sparkle() {
 sign_sparkle() {
     local identity="$1" framework="$2"
     [[ -d "$framework" ]] || return 0
-    sign_code "$identity" "$framework/Versions/B/Autoupdate" &&
+    sign_code "$identity" --identifier org.sparkle-project.Sparkle.Autoupdate \
+        "$framework/Versions/B/Autoupdate" &&
         sign_code "$identity" "$framework/Versions/B/Updater.app" &&
         sign_code "$identity" "$framework"
 }

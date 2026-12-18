@@ -263,7 +263,7 @@ rm Products/Sparkle.framework/Versions/B/Autoupdate
 expect_refusal "Sparkle.framework is missing Autoupdate or Updater.app" embed_sparkle Products Bundle/Contents Bundle/Contents/MacOS/RecallApp
 
 sign_sparkle "$identity" "$embedded"
-expect_codesign "--force --timestamp --options runtime --sign $identity $embedded/Versions/B/Autoupdate --force --timestamp --options runtime --sign $identity $embedded/Versions/B/Updater.app --force --timestamp --options runtime --sign $identity $embedded"
+expect_codesign "--force --timestamp --options runtime --sign $identity --identifier org.sparkle-project.Sparkle.Autoupdate $embedded/Versions/B/Autoupdate --force --timestamp --options runtime --sign $identity $embedded/Versions/B/Updater.app --force --timestamp --options runtime --sign $identity $embedded"
 sign_sparkle "$identity" Bundle/Contents/Frameworks/Missing.framework
 expect_codesign ""
 
