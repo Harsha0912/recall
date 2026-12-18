@@ -79,6 +79,7 @@ public struct ScreenFrame: @unchecked Sendable {
     public var origin: FrameOrigin
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
+    public var fillTicket: FillTicket?
 
     public init(
         pixelBuffer: CVPixelBuffer,

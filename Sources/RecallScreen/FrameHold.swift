@@ -6,7 +6,7 @@ struct FrameHold<Item> {
 
     var maxItems: Int
     var maxBytes: Int
-    private var items: [(item: Item, at: Instant, bytes: Int)] = []
+    private var items: [(item: Item, at: Instant, earliest: Instant, bytes: Int)] = []
     private var dropBefore: Instant?
     private var unaccountedSince: Instant?
     private var lastEvent: Instant?
@@ -25,14 +25,17 @@ struct FrameHold<Item> {
     var heldTimes: [Instant] { items.map(\.at) }
 
     @discardableResult
-    mutating func add(_ item: Item, capturedAt: Instant, bytes: Int = 0) -> Bool {
-        let tooEarly = dropBefore.map { capturedAt < $0 } ?? false
+    mutating func add(_ item: Item, capturedAt: Instant, pixelsFrom: Instant? = nil, bytes: Int = 0)
+        -> Bool
+    {
+        let earliest = min(pixelsFrom ?? capturedAt, capturedAt)
+        let tooEarly = dropBefore.map { earliest < $0 } ?? false
         let unaccounted = unaccountedSince.map { capturedAt >= $0 } ?? false
         guard !tooEarly, !unaccounted else {
             drops[unaccounted ? .windowAppeared : dropBeforeReason, default: 0] += 1
             return false
         }
-        items.append((item, capturedAt, bytes))
+        items.append((item, capturedAt, earliest, bytes))
         var total = items.reduce(0) { $0 + $1.bytes }
         while items.count > maxItems || (total > maxBytes && items.count > 1) {
             total -= items.remove(at: thinningIndex()).bytes
@@ -56,7 +59,7 @@ struct FrameHold<Item> {
         let from = time - Self.lookback
         unaccountedSince = min(unaccountedSince ?? from, from)
         lastEvent = max(lastEvent ?? time, time)
-        remove(.windowAppeared) { $0 >= from }
+        remove(.windowAppeared) { $0.at >= from }
     }
 
     mutating func surveyFinished(startedAt: Instant, appliedAt: Instant?, tightened: Bool)
@@ -94,12 +97,15 @@ struct FrameHold<Item> {
         let cutoff = max(dropBefore ?? time, time)
         if cutoff != dropBefore { dropBeforeReason = reason }
         dropBefore = cutoff
-        remove(reason) { $0 < cutoff }
+        remove(reason) { $0.earliest < cutoff }
     }
 
-    private mutating func remove(_ reason: FrameDrop, where test: (Instant) -> Bool) {
+    private mutating func remove(
+        _ reason: FrameDrop,
+        where test: ((item: Item, at: Instant, earliest: Instant, bytes: Int)) -> Bool
+    ) {
         let before = items.count
-        items.removeAll { test($0.at) }
+        items.removeAll { test($0) }
         guard items.count < before else { return }
         drops[reason, default: 0] += before - items.count
     }

@@ -34,7 +34,11 @@ final class HeldFrames: @unchecked Sendable {
         var held = frame
         held.pixelBuffer = copy
         let bytes = CVPixelBufferGetDataSize(copy)
-        if tracking({ $0.add(held, capturedAt: frame.heldAt, bytes: bytes) }) { ledger.held() }
+        let pixelsFrom = frame.fillTicket?.requestedAt
+        let kept = tracking {
+            $0.add(held, capturedAt: frame.heldAt, pixelsFrom: pixelsFrom, bytes: bytes)
+        }
+        if kept { ledger.held() }
     }
 
     func windowAppeared(at time: ContinuousClock.Instant) {

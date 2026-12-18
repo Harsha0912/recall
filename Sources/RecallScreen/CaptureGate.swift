@@ -12,6 +12,8 @@ final class CaptureGate: @unchecked Sendable {
     private var localOnlyPlaces: [UInt32: CGRect] = [:]
     private var departed: [UInt32: [UInt32: Int]] = [:]
     private var everLocalOnly: Set<UInt32> = []
+    private var changes = 0
+    let identity = UUID()
     private let listWindows: @Sendable () -> [OnScreenWindow]
 
     init(
@@ -23,10 +25,15 @@ final class CaptureGate: @unchecked Sendable {
     }
 
     func filterChanging() {
-        lock.withLock { isUpdating = true }
+        lock.withLock {
+            isUpdating = true
+            changes += 1
+        }
     }
 
     var generation: Int { lock.withLock { resets } }
+
+    var change: Int { lock.withLock { changes } }
 
     func filterApplied(
         _ plan: CaptureFilterPlan,
@@ -35,6 +42,7 @@ final class CaptureGate: @unchecked Sendable {
     ) {
         lock.withLock {
             guard generation == nil || generation == resets else { return }
+            changes += 1
             let dropped = (self.plan?.localOnlyBrowserWindows ?? [:]).keys.filter {
                 plan.localOnlyBrowserWindows[$0] == nil
             }
@@ -60,6 +68,7 @@ final class CaptureGate: @unchecked Sendable {
     func reset() {
         lock.withLock {
             resets += 1
+            changes += 1
             plan = nil
             isUpdating = false
             listedLocalOnly = [:]
@@ -140,6 +149,39 @@ final class CaptureGate: @unchecked Sendable {
             with: carried(listed: listed, places: places, on: displayID)
         )
         return .allowed(admitted)
+    }
+
+    func ticket(
+        onDisplay displayID: UInt32,
+        at displayFrame: CGRect,
+        requestedAt: ContinuousClock.Instant
+    ) -> FillTicket? {
+        let snapshot: (CaptureFilterPlan, ExclusionList, Int, Set<UInt32>)? = lock.withLock {
+            guard !isUpdating, let plan else { return nil }
+            let seeded = listedLocalOnly[displayID] == nil ? everLocalOnly : []
+            let pending = seeded.union((departed[displayID] ?? [:]).keys)
+            return (plan, exclusions, changes, pending)
+        }
+        guard let (plan, exclusions, change, pending) = snapshot else { return nil }
+        let windows = listWindows()
+        let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
+        guard case .allowed(let admitted) = judged else { return nil }
+        let front = FrontWindowJudge.frontWindow(
+            in: windows,
+            ownProcessID: ProcessInfo.processInfo.processIdentifier
+        )
+        return FillTicket(
+            issuer: identity,
+            change: change,
+            displayID: displayID,
+            filter: admitted.filter,
+            windows: admitted.windows,
+            front: FrontWindowStamp(front),
+            visibility: pending.isEmpty
+                ? admitted.visibility
+                : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
+            requestedAt: requestedAt
+        )
     }
 
     private func judge(
