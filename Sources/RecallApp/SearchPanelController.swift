@@ -11,10 +11,12 @@ final class KeepOpen: ObservableObject {
 struct PanelDisplay: Equatable {
     let id: CGDirectDisplayID
     let visible: NSRect
+    let frame: NSRect
 
-    init(id: CGDirectDisplayID, visible: NSRect) {
+    init(id: CGDirectDisplayID, visible: NSRect, frame: NSRect? = nil) {
         self.id = id
         self.visible = visible
+        self.frame = frame ?? visible
     }
 
     @MainActor
@@ -23,7 +25,11 @@ struct PanelDisplay: Equatable {
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
                 as? NSNumber
         else { return nil }
-        self.init(id: number.uint32Value, visible: screen.visibleFrame)
+        self.init(id: number.uint32Value, visible: screen.visibleFrame, frame: screen.frame)
+    }
+
+    static func under(_ point: NSPoint, in displays: [PanelDisplay]) -> PanelDisplay? {
+        displays.first { $0.frame.contains(point) } ?? nearest(point, in: displays)
     }
 
     static func nearest(_ point: NSPoint, in displays: [PanelDisplay]) -> PanelDisplay? {
@@ -50,11 +56,15 @@ struct PanelPlaces {
                 x: visible.midX,
                 y: visible.maxY - Self.size.height / 2 - (visible.height - Self.size.height) * 0.32
             )
-        return TimelineWindowSize.frame(
-            Self.size,
-            around: NSRect(origin: center, size: .zero),
-            within: visible
-        )
+        return Self.place(Self.size, around: center, within: visible)
+    }
+
+    static func place(_ size: NSSize, around center: NSPoint, within visible: NSRect) -> NSRect {
+        let width = min(size.width, max(0, visible.width - 20))
+        let height = min(size.height, max(0, visible.height - 20))
+        let x = min(max(center.x - width / 2, visible.minX + 10), visible.maxX - 10 - width)
+        let y = min(max(center.y - height / 2, visible.minY + 10), visible.maxY - 10 - height)
+        return NSRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
     }
 
     static func fitted(_ frame: NSRect, among displays: [PanelDisplay]) -> (
@@ -62,7 +72,7 @@ struct PanelPlaces {
     )? {
         let center = NSPoint(x: frame.midX, y: frame.midY)
         guard let display = PanelDisplay.nearest(center, in: displays) else { return nil }
-        return (TimelineWindowSize.frame(frame.size, around: frame, within: display.visible), display)
+        return (Self.place(frame.size, around: center, within: display.visible), display)
     }
 
     mutating func remember(_ frame: NSRect, on display: PanelDisplay) {
@@ -146,7 +156,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.contentView = NSHostingView(
             rootView: content(model, in: window, canAccess: canAccess)
         )
-        if let display = PanelDisplay.nearest(pointer(), in: displays()) {
+        if let display = PanelDisplay.under(pointer(), in: displays()) {
             window.setFrame(places.opening(on: display), display: false)
         }
         watch()
@@ -174,7 +184,8 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                     object: nil,
                     queue: .main
                 ) { [weak self] note in
-                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    let app =
+                        note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                     MainActor.assumeIsolated { self?.activated(app) }
                 }
             ),

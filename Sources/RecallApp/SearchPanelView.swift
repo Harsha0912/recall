@@ -146,37 +146,41 @@ struct SearchPanelView: View {
     }
 
     private var handle: some View {
-        PanelGrip(moved: moved)
-            .frame(width: 72, height: 14)
-            .overlay {
-                Capsule()
-                    .fill(.secondary.opacity(0.5))
-                    .frame(width: 36, height: 5)
-                    .allowsHitTesting(false)
-            }
-            .help("Drag to move")
-            .overlay(alignment: .trailing) {
-                Button {
-                    keepOpen.on.toggle()
-                } label: {
-                    Image(systemName: keepOpen.on ? "pin.fill" : "pin")
-                        .font(.system(size: 9, weight: .semibold))
-                        .frame(width: 20, height: 14)
-                        .contentShape(Rectangle())
+        HStack(spacing: 4) {
+            Color.clear.frame(width: 26, height: 18).accessibilityHidden(true)
+            PanelGrip(moved: moved)
+                .frame(width: 72, height: 18)
+                .overlay {
+                    Capsule()
+                        .fill(.secondary.opacity(0.5))
+                        .frame(width: 36, height: 5)
+                        .allowsHitTesting(false)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(keepOpen.on ? Color.accentColor : .secondary)
-                .offset(x: 24)
-                .help(
-                    keepOpen.on
-                        ? "Kept open. Click to close it when you click elsewhere."
-                        : "Keep open while you work in other apps. This does not save a moment."
+                .help("Drag to move")
+            Button {
+                keepOpen.on.toggle()
+            } label: {
+                Image(
+                    systemName: keepOpen.on
+                        ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle"
                 )
-                .accessibilityLabel("Keep open")
-                .accessibilityValue(keepOpen.on ? "On" : "Off")
-                .accessibilityAddTraits(.isToggle)
-                .accessibilityIdentifier("recall.search.keepOpen")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 26, height: 18)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(keepOpen.on ? Color.accentColor : .secondary)
+            .help(
+                keepOpen.on
+                    ? "Kept open. Click to close it when you click elsewhere."
+                    : "Keep open while you work in other apps. This does not save a moment."
+            )
+            .accessibilityLabel("Keep open")
+            .accessibilityValue(keepOpen.on ? "On" : "Off")
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityIdentifier("recall.search.keepOpen")
+        }
+        .padding(.top, 1)
     }
 
     private var periodMenu: some View {
