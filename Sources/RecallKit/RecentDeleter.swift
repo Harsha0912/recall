@@ -72,7 +72,10 @@ public struct DeletionReport: Equatable, Sendable {
             + count(records.frames, "frame")
         var notes = backupNote
         if driveRemovalQueued {
-            notes += " Removal of matching copies on Google Drive is pending."
+            notes +=
+                records.audioSegments.isEmpty && records.videoSegments.isEmpty
+                ? " A previous removal on Google Drive is pending."
+                : " Removal of matching copies on Google Drive is pending."
         }
         notes += " Copies shared outside Recall are unaffected."
         guard records.purged else {
