@@ -303,8 +303,8 @@ struct PeerTransportTests {
         #expect(app.admissions.withLock { $0.isEmpty })
     }
 
-    @Test func theProductionPolicyRefusesAPeerWithoutTeamAndHardenedRuntime() throws {
-        try #require(PeerSignature.own()?.signature.hardened == false)
+    @Test(.enabled(if: PeerSignature.own()?.signature.hardened == false))
+    func theProductionPolicyRefusesAPeerWithoutTeamAndHardenedRuntime() throws {
         #expect(throws: PeerFailure.unsigned) { _ = try PeerPolicy.recall() }
         let hardened = PeerPolicy(
             requirement: try PeerPolicy.ownRequirement(),
@@ -393,6 +393,7 @@ struct PeerTransportTests {
         defer { app.listener.stop() }
         let relay = Relay(data: app.data, policy: try own())
         #expect(app.arrived.wait(timeout: .now() + 5) == .success)
+        defer { app.release.signal() }
         let admission = try #require(app.admissions.withLock { $0.first })
         if all {
             app.listener.closeAll()
