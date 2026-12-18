@@ -521,3 +521,18 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
 
     #expect(try await everywhere(fixture, spoken, at: [36.9, 37.3]) == [35, nil])
 }
+
+@Test func aFrameSavedWhileEarlierBriefTextShowedDoesNotCarryIntoTheSpeech() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(32, app: "Brief")
+    try fixture.frameRows([33.5, 40])
+    let spoken = try fixture.speech(35, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35, 35.25]) == [nil, nil])
+    let detail = try await TimelineEvidence.screen(
+        during: span(fixture, 35, 37.5),
+        context: fixture.context
+    )
+    #expect(detail.frames.isEmpty)
+}

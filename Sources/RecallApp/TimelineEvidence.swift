@@ -262,7 +262,7 @@ struct TimelineEvidence: Sendable {
         }
         let before = try await screens(
             RecentReplayWindow(
-                start: window.start.addingTimeInterval(-TimelineStretch.instantDwell),
+                start: window.start.addingTimeInterval(-2 * TimelineStretch.instantDwell),
                 end: window.start
             )
         )
