@@ -51,7 +51,7 @@ private final class SteppingClock: @unchecked Sendable {
     }
 }
 
-private final class RetryWaits: @unchecked Sendable {
+final class RetryWaits: @unchecked Sendable {
     private let lock = NSLock()
     private var delays: [TimeInterval] = []
     private var watchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
@@ -91,11 +91,6 @@ private func retryDelays(steadyTimeBetweenReads step: Duration) async throws -> 
     await rig.mic.started(times: 2)
 
     rig.mic.pushInOnePiece(TestAudio.syllables(seconds: 1), startingAt: Date())
-    var away = RecordingState()
-    away.isAway = true
-    await rig.recorder.apply(away)
-    await rig.recorder.apply(RecordingState())
-    await rig.mic.started(times: 3)
     rig.mic.interrupt()
     let delays = await waits.requested(2)
     await rig.recorder.stop()

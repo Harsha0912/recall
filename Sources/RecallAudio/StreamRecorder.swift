@@ -40,7 +40,7 @@ actor StreamRecorder {
     private var offSince: ContinuousClock.Instant?
     private var offDuringStart: [Range<ContinuousClock.Instant>] = []
     private var failuresInARow = 0
-    private var runDeliveredAudio = false
+    private var runSamples = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -225,7 +225,7 @@ actor StreamRecorder {
         running = true
         discardOnStop = false
         runningSince = now()
-        runDeliveredAudio = false
+        runSamples = 0
         samplesIn = continuation
         phase = .recording
         drainTask = Task { await self.drain(pieces, session: current) }
@@ -267,12 +267,16 @@ actor StreamRecorder {
         }
         await stopInput(keepingOpenChunk: true)
         guard wanted else { return }
-        failuresInARow = runDeliveredAudio ? 1 : failuresInARow + 1
+        failuresInARow = heardSteadyAudio ? 1 : failuresInARow + 1
         phase = .waiting(reason)
         scheduleRetry(
             after: failuresInARow == 1
                 ? timing.afterInterruption : timing.delay(afterFailures: failuresInARow)
         )
+    }
+
+    private var heardSteadyAudio: Bool {
+        Double(runSamples) / Double(AudioChunk.transcriptionSampleRate) >= timing.steadyAudio
     }
 
     private func scheduleRetry(after delay: TimeInterval) {
@@ -287,7 +291,6 @@ actor StreamRecorder {
     private func drain(_ pieces: AsyncStream<AudioSamples?>, session drained: Int) async {
         var interrupted = false
         for await batch in pieces {
-            if drained == session { runDeliveredAudio = true }
             guard let batch else {
                 interrupted = true
                 continue
@@ -318,6 +321,7 @@ actor StreamRecorder {
                     startsNewStretch = true
                 }
                 if reportsStreamCounts { processedSamples += piece.range.count }
+                runSamples += piece.range.count
                 for chunk in chunker.appendSlice(
                     batch.samples[piece.range],
                     startingAt: piece.startedAt

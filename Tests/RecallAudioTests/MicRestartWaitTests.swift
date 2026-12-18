@@ -4,42 +4,30 @@ import Testing
 
 @testable import RecallAudio
 
-private final class RequestedWaits: @unchecked Sendable {
+private final class AwaySwitch: @unchecked Sendable {
     private let lock = NSLock()
-    private var delays: [TimeInterval] = []
-    private var watchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var away = false
 
-    func wait(_ delay: TimeInterval) async {
-        let ready = lock.withLock {
-            delays.append(delay)
-            let count = delays.count
-            defer { watchers.removeAll { $0.count <= count } }
-            return watchers.filter { $0.count <= count }.map(\.continuation)
-        }
-        ready.forEach { $0.resume() }
-    }
+    var isAway: Bool { lock.withLock { away } }
 
-    func requested(_ count: Int) async -> [TimeInterval] {
-        await withCheckedContinuation { continuation in
-            let done = lock.withLock {
-                if delays.count >= count { return true }
-                watchers.append((count, continuation))
-                return false
-            }
-            if done { continuation.resume() }
-        }
-        return lock.withLock { delays }
+    func set(_ value: Bool) {
+        lock.withLock { away = value }
     }
 }
 
 private enum Run {
-    case heard
+    case audio(seconds: Double)
+    case awayOnly
     case silent
+
+    static let steady = Run.audio(seconds: 3)
+    static let blip = Run.audio(seconds: 0.1)
 }
 
 private func restartWaits(failingStarts: Int = 0, runs: [Run]) async throws -> [TimeInterval] {
-    let waits = RequestedWaits()
-    var timing = RetryTiming(afterInterruption: 1, afterFailure: 5, longest: 60)
+    let waits = RetryWaits()
+    let away = AwaySwitch()
+    var timing = RetryTiming(afterInterruption: 1, afterFailure: 5, longest: 60, steadyAudio: 3)
     timing.wait = { await waits.wait($0) }
     let frozen = ContinuousClock.now
     let context = try makeTestContext()
@@ -53,13 +41,23 @@ private func restartWaits(failingStarts: Int = 0, runs: [Run]) async throws -> [
         timing: timing,
         workFolder: context.dataDirectory.appendingPathComponent("work"),
         watchesSleep: false,
+        isAway: { away.isAway },
         now: { frozen }
     )
     try await recorder.start()
     for (index, run) in runs.enumerated() {
         let attempt = failingStarts + index + 1
         await mic.started(times: attempt)
-        if run == .heard { mic.push(TestAudio.syllables(seconds: 1), startingAt: Date()) }
+        switch run {
+        case .audio(let seconds):
+            mic.push(TestAudio.syllables(seconds: seconds), startingAt: Date())
+        case .awayOnly:
+            away.set(true)
+            mic.push(TestAudio.syllables(seconds: 5), startingAt: Date())
+            away.set(false)
+        case .silent:
+            break
+        }
         mic.interrupt()
         _ = await waits.requested(attempt)
     }
@@ -71,9 +69,24 @@ private func restartWaits(failingStarts: Int = 0, runs: [Run]) async throws -> [
 }
 
 @Suite(.timeLimit(.minutes(1))) struct MicRestartWaitTests {
-    @Test func deviceChangesAfterHeardAudioRestartAfterTheShortWait() async throws {
-        let waits = try await restartWaits(runs: Array(repeating: .heard, count: 5))
+    @Test func deviceChangesAfterSteadyAudioRestartAfterTheShortWait() async throws {
+        let waits = try await restartWaits(runs: Array(repeating: .steady, count: 5))
         #expect(waits == [1, 1, 1, 1, 1])
+    }
+
+    @Test func aFlappingDeviceThatDeliversOneShortBatchKeepsBackingOff() async throws {
+        let waits = try await restartWaits(runs: Array(repeating: .blip, count: 6))
+        #expect(waits == [1, 10, 20, 40, 60, 60])
+    }
+
+    @Test func audioJustUnderTheSteadyMinimumKeepsBackingOff() async throws {
+        let waits = try await restartWaits(runs: Array(repeating: .audio(seconds: 2.9), count: 3))
+        #expect(waits == [1, 10, 20])
+    }
+
+    @Test func runsThatOnlyDeliverAwayGapsKeepBackingOff() async throws {
+        let waits = try await restartWaits(runs: Array(repeating: .awayOnly, count: 4))
+        #expect(waits == [1, 10, 20, 40])
     }
 
     @Test func deviceChangesBeforeAnyAudioKeepDoublingTheWait() async throws {
@@ -81,18 +94,18 @@ private func restartWaits(failingStarts: Int = 0, runs: [Run]) async throws -> [
         #expect(waits == [1, 10, 20, 40, 60])
     }
 
-    @Test func failedStartsKeepDoublingUntilAudioArrives() async throws {
-        let waits = try await restartWaits(failingStarts: 3, runs: [.heard])
+    @Test func failedStartsKeepDoublingUntilSteadyAudioArrives() async throws {
+        let waits = try await restartWaits(failingStarts: 3, runs: [.steady])
         #expect(waits == [5, 10, 20, 1])
     }
 
-    @Test func failedStartsThenASilentRunKeepDoubling() async throws {
-        let waits = try await restartWaits(failingStarts: 3, runs: [.silent])
+    @Test func failedStartsThenABlipKeepDoubling() async throws {
+        let waits = try await restartWaits(failingStarts: 3, runs: [.blip])
         #expect(waits == [5, 10, 20, 40])
     }
 
-    @Test func silentRunsBackOffAndTheNextHeardRunResetsTheWait() async throws {
-        let waits = try await restartWaits(runs: [.heard, .silent, .silent, .heard, .heard])
-        #expect(waits == [1, 10, 20, 1, 1])
+    @Test func blipsBackOffAndTheNextSteadyRunResetsTheWait() async throws {
+        let waits = try await restartWaits(runs: [.steady, .blip, .blip, .steady, .blip])
+        #expect(waits == [1, 10, 20, 1, 10])
     }
 }
