@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct ShareRecipient: Hashable, Sendable {
     static let labelLimit = 40
+    static let identifierLimit = 128
 
     let name: String
     let registration: UUID
@@ -14,9 +15,13 @@ struct ShareRecipient: Hashable, Sendable {
     var code: String?
 
     var readableName: String? { Self.readable(name) }
-    var readableLauncher: String? { launcher.flatMap(Self.readable) }
-    var readablePairing: String? { pairing.flatMap { Self.code($0, shape: "XXX-XXX") } }
-    var readableCode: String? { code.flatMap { Self.code($0, shape: "XXXX") } }
+    var readableLauncher: String? { launcher.flatMap(Self.signed) }
+    var readablePairing: String? {
+        pairing.flatMap { Self.code($0, shape: "XXXX-XXXX", from: Self.pairingCharacters) }
+    }
+    var readableCode: String? {
+        code.flatMap { Self.code($0, shape: "XXXX", from: Self.requestCharacters) }
+    }
 
     var isReadable: Bool {
         readableName != nil && readablePairing != nil && readableCode != nil
@@ -26,7 +31,9 @@ struct ShareRecipient: Hashable, Sendable {
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars
     )
     private static let marks = Set(" -_()'&+".unicodeScalars)
-    private static let codeCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars)
+    private static let pairingCharacters = Set("ABCDEFGHJKMNPQRSTVWXYZ23456789".unicodeScalars)
+    private static let requestCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".unicodeScalars)
+    private static let teamCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars)
 
     private static func readable(_ label: String) -> String? {
         let scalars = Array(label.unicodeScalars)
@@ -38,13 +45,34 @@ struct ShareRecipient: Hashable, Sendable {
         return label
     }
 
-    private static func code(_ value: String, shape: String) -> String? {
+    private static func code(
+        _ value: String,
+        shape: String,
+        from characters: Set<Unicode.Scalar>
+    ) -> String? {
         let scalars = Array(value.unicodeScalars)
         let pattern = Array(shape.unicodeScalars)
         guard scalars.count == pattern.count,
-            zip(scalars, pattern).allSatisfy({ $1 == "X" ? codeCharacters.contains($0) : $0 == $1 })
+            zip(scalars, pattern).allSatisfy({ $1 == "X" ? characters.contains($0) : $0 == $1 })
         else { return nil }
         return value
+    }
+
+    private static func signed(_ label: String) -> String? {
+        let scalars = Array(label.unicodeScalars)
+        let tail = scalars.suffix(13)
+        guard scalars.count > 13, tail.first == " ", tail.dropFirst().first == "(",
+            tail.last == ")", tail.dropFirst(2).dropLast().allSatisfy(teamCharacters.contains)
+        else { return nil }
+        let identifier = scalars.dropLast(13)
+        let parts = identifier.split(separator: ".", omittingEmptySubsequences: false)
+        guard identifier.count <= identifierLimit, parts.count >= 2,
+            parts.allSatisfy({ part in
+                !part.isEmpty && part.first != "-" && part.last != "-"
+                    && part.allSatisfy { letters.contains($0) || $0 == "-" }
+            })
+        else { return nil }
+        return label
     }
 }
 
