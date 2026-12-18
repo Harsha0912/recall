@@ -13,8 +13,13 @@ package struct PeerAdmission: Sendable {
     package let registration: UUID?
 }
 
+package enum PeerRelease: Equatable, Sendable {
+    case whole, partial, none
+}
+
 package protocol PeerSession: Sendable {
     func handle(_ message: Data) async -> Data?
+    func released(_ request: Data, _ release: PeerRelease)
     func ended()
 }
 
@@ -314,23 +319,28 @@ final class PeerConnection: Sendable {
             flight.next += 1
             flight.tasks[number] = Task { [self] in
                 let reply = await session.handle(line)
-                finish(number, id: message.id, reply: reply)
+                finish(number, id: message.id, request: line, reply: reply)
             }
             return true
         }
     }
 
-    private func finish(_ number: Int, id: String?, reply: Data?) {
+    private func finish(_ number: Int, id: String?, request: Data, reply: Data?) {
         let live = flight.withLock { flight -> Bool in
             flight.tasks[number] = nil
             if let id, flight.ids[id] == number { flight.ids[id] = nil }
             return !flight.ended
         }
-        guard live, let reply else { return }
+        guard let reply else { return }
+        guard live else { return session.released(request, .none) }
         let line = reply + Data([0x0A])
         writes.async { [self] in
-            guard !closed.withLock({ $0 }), !PeerSocket.send(fd, line) else { return }
-            shutdown(fd, SHUT_RDWR)
+            let open = !closed.withLock { $0 }
+            let written = open ? PeerSocket.write(fd, line) : 0
+            if open && written < line.count { shutdown(fd, SHUT_RDWR) }
+            let release: PeerRelease =
+                written == line.count ? .whole : written > 0 ? .partial : .none
+            session.released(request, release)
         }
     }
 }

@@ -11,6 +11,7 @@ private final class EchoSession: PeerSession {
     let listed: @Sendable (UUID) -> Bool
     let ends = OSAllocatedUnfairLock(initialState: [Bool]())
     let cancelled = OSAllocatedUnfairLock(initialState: [Int]())
+    let releases = OSAllocatedUnfairLock(initialState: [Int: [PeerRelease]]())
 
     init(id: UUID, listed: @escaping @Sendable (UUID) -> Bool) {
         self.id = id
@@ -35,10 +36,18 @@ private final class EchoSession: PeerSession {
                 )
             }
         }
+        let result = method == "big" ? String(repeating: "x", count: 4 << 20) : method
         return try? JSONSerialization.data(
-            withJSONObject: ["id": id, "result": method],
+            withJSONObject: ["id": id, "result": result],
             options: .sortedKeys
         )
+    }
+
+    func released(_ request: Data, _ release: PeerRelease) {
+        guard let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
+            let id = object["id"] as? Int
+        else { return }
+        releases.withLock { $0[id, default: []].append(release) }
     }
 
     func ended() {
@@ -90,6 +99,17 @@ private final class App: Sendable {
         return 0
     }
 
+    func waitForRelease(_ admission: PeerAdmission, id: Int) -> [PeerRelease] {
+        for _ in 0..<500 {
+            if session(admission)?.releases.withLock({ $0[id]?.isEmpty == false }) == true {
+                usleep(100_000)
+                return session(admission)?.releases.withLock { $0[id] } ?? []
+            }
+            usleep(10_000)
+        }
+        return []
+    }
+
     func waitForSessions(_ expected: Set<UUID>) -> Bool {
         for _ in 0..<200 {
             if listener.sessions == expected { return true }
@@ -101,6 +121,7 @@ private final class App: Sendable {
 
 private final class Relay {
     let input: Int32
+    private let output: Int32
     private let lines: PeerLines
     private let result = OSAllocatedUnfairLock<PeerRelayEnd?>(initialState: nil)
     private let finished = DispatchSemaphore(value: 0)
@@ -113,6 +134,7 @@ private final class Relay {
         _ = fcntl(toRelay[1], F_SETNOSIGPIPE, 1)
         _ = fcntl(fromRelay[1], F_SETNOSIGPIPE, 1)
         input = toRelay[1]
+        output = fromRelay[0]
         lines = PeerLines(fd: fromRelay[0])
         let (relayInput, relayOutput) = (toRelay[0], fromRelay[1])
         let result = result
@@ -137,6 +159,10 @@ private final class Relay {
     }
 
     func reply() -> [String: Any]? {
+        if !lines.buffer.contains(0x0A) {
+            var watched = pollfd(fd: output, events: Int16(POLLIN), revents: 0)
+            guard poll(&watched, 1, 10_000) > 0 else { return nil }
+        }
         guard let line = lines.next() else { return nil }
         return try? JSONSerialization.jsonObject(with: line) as? [String: Any]
     }
@@ -441,6 +467,50 @@ struct PeerTransportTests {
         #expect(relay.reply()?["id"] as? Int == 9)
         relay.closeInput()
         #expect(relay.end() == .clientClosed)
+    }
+
+    @Test func everyWrittenReplyIsReleasedWholeOnce() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let relay = Relay(data: app.data, policy: try own())
+        relay.send(#"{"id":1,"method":"ping"}"#)
+        relay.send(#"{"id":2,"method":"ping"}"#)
+        #expect(relay.reply() != nil)
+        #expect(relay.reply() != nil)
+        let admission = try #require(app.admissions.withLock { $0.first })
+        #expect(app.waitForRelease(admission, id: 1) == [.whole])
+        #expect(app.waitForRelease(admission, id: 2) == [.whole])
+        relay.closeInput()
+        #expect(relay.end() == .clientClosed)
+    }
+
+    @Test func aReplyAfterTheConnectionEndsIsNeverWrittenAndReleasesNothing() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let relay = Relay(data: app.data, policy: try own())
+        relay.send(#"{"id":1,"method":"ping"}"#)
+        #expect(relay.reply() != nil)
+        relay.send(#"{"id":5,"method":"wait"}"#)
+        usleep(100_000)
+        relay.closeInput()
+        #expect(relay.end() == .clientClosed)
+        let admission = try #require(app.admissions.withLock { $0.first })
+        #expect(app.waitForRelease(admission, id: 5) == [.none])
+        #expect(app.session(admission)?.cancelled.withLock { $0 } == [5])
+    }
+
+    @Test func anInterruptedWriteIsReportedPartialAndEndsTheConnection() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let fd = try helloSocket(app.data, hello: #"{"recall-relay":1,"registration":""}"#)
+        let lines = PeerLines(fd: fd)
+        #expect(lines.next().map { PeerSocket.isWelcome($0) } == true)
+        let admission = try #require(app.admissions.withLock { $0.first })
+        _ = PeerSocket.send(fd, Data(#"{"id":3,"method":"big"}"#.utf8 + [0x0A]))
+        usleep(300_000)
+        Darwin.close(fd)
+        #expect(app.waitForRelease(admission, id: 3) == [.partial])
+        #expect(app.waitForEnd(admission) == 1)
     }
 
     @Test func tooManyRequestsInFlightCloseTheConnection() throws {

@@ -99,16 +99,20 @@ enum PeerSocket {
     }
 
     static func send(_ fd: Int32, _ data: Data) -> Bool {
+        write(fd, data) == data.count
+    }
+
+    static func write(_ fd: Int32, _ data: Data) -> Int {
         data.withUnsafeBytes { buffer in
-            guard let base = buffer.baseAddress else { return true }
+            guard let base = buffer.baseAddress else { return 0 }
             var offset = 0
             while offset < buffer.count {
                 let sent = Darwin.write(fd, base + offset, buffer.count - offset)
                 if sent < 0 && errno == EINTR { continue }
-                guard sent > 0 else { return false }
+                guard sent > 0 else { break }
                 offset += sent
             }
-            return true
+            return offset
         }
     }
 
