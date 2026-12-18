@@ -67,6 +67,9 @@ actor StreamRecorder {
 
     func turnOn(sendingTo queue: ChunkQueue) async {
         self.queue = queue
+        if !wanted, busy, !running, discardOnStop {
+            discardedUntil = now()
+        }
         wanted = true
         guard !running, !busy, retryTask == nil else { return }
         await tryStart()
@@ -140,6 +143,7 @@ actor StreamRecorder {
         defer { busy = false }
         session += 1
         stopDuringStart = nil
+        discardOnStop = false
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
         let previews = self.previews
