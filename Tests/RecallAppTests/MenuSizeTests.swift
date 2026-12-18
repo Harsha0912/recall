@@ -159,6 +159,10 @@ import Testing
     #expect(actions.last == .settings(.general))
     try invoke(try #require(menu.item(withTitle: "Search Recall…")))
     #expect(actions.last == .openSearchPage)
+    try invoke(try #require(menu.item(withTitle: "Quit & Close AI Connections")))
+    #expect(actions.last == .quitClosingConnections)
+    try invoke(try #require(menu.item(withTitle: "Quit Recall")))
+    #expect(actions.last == .quit)
     state.isDatabaseOpen = false
     state.openFailure = "synthetic failure"
     renderer.populate(menu, state: state)

@@ -75,7 +75,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             "Search Recall…", "Replay Last 30 Seconds", "Pin This Window", "Pause Recording",
             "Pause For", "Delete Recent",
             "Settings…",
-            "Quit and Close AI Connections", "Quit Recall",
+            "Quit & Close AI Connections", "Quit Recall",
         ]
     )
     #expect(

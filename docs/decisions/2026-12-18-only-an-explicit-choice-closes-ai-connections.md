@@ -4,10 +4,10 @@ Recall can ask each running `recall mcp` and `recall mcp-visual` to close. That 
 
 ## Decision
 
-- **Quit Recall** in the menu stays as it was: it quits the app and leaves open connections alone. It keeps its place as the last item.
-- A new menu item, **Quit and Close AI Connections**, sits just above it. It quits the app and asks every connection to close.
+- **Quit Recall** in the menu stays as it was: it quits the app and leaves standalone text connections open. It keeps its place as the last item.
+- A new menu item, **Quit & Close AI Connections**, sits just above it. It quits the app and asks every connection to close.
 - `recall quit` closes connections too, because a person typing it in a terminal is asking for everything to stop. `recall quit --app-only` quits only the app, for an installer or script that wants the plain menu behaviour.
-- The update flow quits through the same path as **Quit Recall**, so a routine update that keeps the same data layout no longer ends any assistant session.
+- The update flow quits through the same path as **Quit Recall**, so a routine update that keeps the same data layout can leave standalone text helpers running. Screen image sessions end when Recall closes its listener.
 - `recall quit` counts the open connections before it asks them to close, so a connection that exits at once is still counted as closed.
 
 The label says "Close AI Connections", not "Disconnect", because **Disconnect** in AI Apps already means removing the entry from the client's settings.

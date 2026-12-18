@@ -138,7 +138,7 @@ recall login-item enable       # or disable: Open at Login
 recall quit                    # Quit Recall and close its AI connections
 ```
 
-`recall quit` does what **Quit and Close AI Connections** does: it asks the running app to quit, waits up to 20 seconds for it to finish saving, and prints how many AI connections closed. `recall quit --app-only` quits only the app, like **Quit Recall**.
+`recall quit` does what **Quit & Close AI Connections** does: it asks the running app to quit, waits up to 20 seconds for it to finish saving, and prints how many AI connections closed. `recall quit --app-only` quits only the app, like **Quit Recall**.
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
@@ -147,8 +147,8 @@ The menu shows recording status, whether private windows are included and an act
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
 - **Settings…** opens a window with the controls below.
-- **Quit and Close AI Connections** stops Recall and asks every open `recall mcp` and `recall mcp-visual` to close. Each finishes the request it is answering and exits within 12 seconds. For the next 30 seconds a new connection is turned away. To use Recall in that AI app again, reconnect its Recall server or start a new session.
-- **Quit Recall** stops Recall. AI connections that are already open stay open and keep answering from your history. Updates quit Recall the same way.
+- **Quit & Close AI Connections** stops Recall and asks every registered `recall mcp` and `recall mcp-visual` helper for this data folder to close. Each finishes the request it is answering and exits within 12 seconds. For the next 30 seconds a new connection is turned away. To use Recall in that AI app again, reconnect its Recall server or start a new session.
+- **Quit Recall** stops Recall. Open text connections can keep answering from your history. Screen image sessions end when the app closes, including during an update. Reconnect and pair again to request more images.
 
 | Settings section | What you can do |
 | --- | --- |
@@ -415,7 +415,7 @@ Choose **Settings… > AI Apps > Manage Codex and Claude Desktop…** in Recall.
 
 **Configured** means Recall saved the local MCP entry. Quit and reopen Claude Desktop or start a new Codex CLI session. Approve Recall if prompted, then click **Check** within five minutes. **Connected** means Recall verified a recent session from that app at the last check. After five minutes a new check can show **Configured** even while the session still has access.
 
-To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access, or choose **Quit and Close AI Connections** in Recall's menu to end every open session at once. Manage manual entries in the client.
+To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access, or choose **Quit & Close AI Connections** in Recall's menu to end every open session at once. Manage manual entries in the client.
 
 ### Record private windows
 
