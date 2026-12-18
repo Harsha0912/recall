@@ -150,8 +150,8 @@ extension SystemAudioInput {
                 applied = nil
                 Self.logFailure(error)
             }
-            let changed = lock.withLock {
-                guard session == current else { return false }
+            let (changed, restart) = lock.withLock { () -> (Bool, Bool) in
+                guard session == current else { return (false, false) }
                 if let applied, applied != .hearingNothing {
                     if appliedFilter == nil {
                         let settled = now() + HeldSystemAudio.filterSettleTime
@@ -167,16 +167,23 @@ extension SystemAudioInput {
                     selfExcludedSince = now() + HeldSystemAudio.filterSettleTime
                 }
                 appliedFilter = applied
-                if filter != target { return true }
+                failedUpdates = applied == nil ? failedUpdates + 1 : 0
+                let exhausted = failedUpdates == Self.failedUpdatesBeforeRestart
+                if filter != target { return (true, exhausted) }
                 filterTask = nil
                 if applied == nil {
                     note = "silenced: the system audio filter could not be updated"
                 }
-                return false
+                return (false, exhausted)
+            }
+            if restart {
+                reportStop("the system audio filter could not be updated", session: current)
             }
             if !changed { return }
         }
     }
+
+    static let failedUpdatesBeforeRestart = 3
 
     func remember(_ note: SurveyNote, session current: Int) {
         let line = note.logLine
@@ -192,6 +199,13 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
+        let listing = lock.withLock { listingCalls.anyOverdue ? nil : listingCalls.next() }
+        guard let listing else {
+            countSurvey(session: current) {
+                $0.record(SurveyOutcome<(SystemAudioFilter, SurveyNote)>.timedOut)
+            }
+            return .failure(ListingStillRunning())
+        }
         let outcome = await deadline.run { [self] in
             try Task.checkCancellation()
             guard lock.withLock({ session == current }) else { throw CancellationError() }
@@ -200,7 +214,9 @@ extension SystemAudioInput {
             do {
                 countSurvey(session: current) { $0.listing.attempts += 1 }
                 let start = reportsSurveyCounts ? now() : nil
+                lock.withLock { listingCalls.begin(listing) }
                 defer {
+                    listingEnded(listing)
                     if let start {
                         let elapsed = now() - start
                         countSurvey(session: current) { $0.listing.finish(elapsed) }
@@ -213,6 +229,7 @@ extension SystemAudioInput {
             ledger.surveys.phase("privacy check")
             return try await filter(for: apps, surveyedAt: surveyedAt, session: current)
         }
+        if case .timedOut = outcome { lock.withLock { listingCalls.passDeadline(listing) } }
         countSurvey(session: current) { $0.record(outcome) }
         return switch outcome {
         case .finished(let found): .success(found)
@@ -221,14 +238,27 @@ extension SystemAudioInput {
         }
     }
 
+    private func listingEnded(_ listing: Int) {
+        let resurvey = lock.withLock { () -> Int? in
+            guard listingCalls.end(listing), refreshInterval != nil, filter != nil else {
+                return nil
+            }
+            return session
+        }
+        guard let resurvey else { return }
+        Task { [weak self] in await self?.refreshFilter(session: resurvey) }
+    }
+
     private func failClosed(because error: any Error, session current: Int) {
-        let reason = error is SurveyTimedOut ? "did not finish" : "failed"
+        let refused = error is ListingStillRunning
+        let reason = error is SurveyTimedOut || refused ? "did not finish" : "failed"
         lock.withLock {
             guard session == current else { return }
             note = "silenced: the privacy check \(reason)"
             noteDetails = []
             ledger.dropped(.surveyFailed, held.dropAll())
         }
+        guard !refused else { return }
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
     }
 
@@ -325,6 +355,10 @@ extension SystemAudioInput {
             "system audio filter not updated: \(String(describing: error), privacy: .public)"
         )
     }
+}
+
+struct ListingStillRunning: Error, CustomStringConvertible {
+    var description: String { SurveyTimedOut().description }
 }
 
 struct SurveyNote: Equatable, Sendable {
