@@ -345,6 +345,42 @@ func carriedKeyStartDoesNotHideTheRestOfTheKey(joiner: String) throws {
     #expect(next.contains("Done"))
 }
 
+@Test func aScrolledWindowOfWideCharactersIsCappedByCharactersNotBytes() throws {
+    let lines = (0..<700).map { "第\($0)行の会議メモと確認事項" }
+    let first = lines.joined(separator: "\n")
+    let second = (lines.dropFirst() + ["新しい行"]).joined(separator: "\n")
+    #expect(first.utf8.count > 20_000)
+    #expect(second.count + lines[0].count < 20_000)
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot(first, at: 1_800_000_000),
+        makeSnapshot(second, at: 1_800_000_002),
+    ])
+    try pipeline.captureOnce()
+    guard case .updated(let merged) = try pipeline.captureOnce() else {
+        Issue.record("expected the scrolled screen to update the first moment")
+        return
+    }
+    #expect(merged.text.contains(lines[0]))
+    #expect(merged.text.contains("新しい行"))
+    #expect(try store.count() == 1)
+}
+
+@Test func carriedPasswordWithAnUnpairedSurrogateStaysMasked() throws {
+    func bridged(_ text: String) -> String {
+        let units = text.utf16.flatMap { $0 == 0xFFFD ? [0xD800] : [$0] }
+        return NSString(characters: units, length: units.count) as String
+    }
+    let value = "zz\u{FFFD} 4111111111111111 qq"
+    let (pipeline, _) = try makePipeline([
+        makeSnapshot(bridged("password: \(value)"), at: 1_800_000_000),
+        makeSnapshot(bridged(value), at: 1_800_000_005),
+    ])
+    try pipeline.captureOnce()
+    let next = try #require(savedText(try pipeline.captureOnce()))
+    #expect(!next.contains("zz"))
+    #expect(!next.contains("qq"))
+}
+
 @Test func recallWindowsStayOutOfTextCaptureAcrossProcesses() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }

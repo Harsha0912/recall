@@ -75,7 +75,8 @@ public final class CapturePipeline {
             try finishHeld()
             return .nothingOnScreen
         }
-        guard changeDetector.hasChanged(snapshot) else {
+        let fingerprint = ChangeDetector.fingerprint(of: snapshot)
+        guard fingerprint != changeDetector.lastFingerprint else {
             guard let base = heldBase else { return .unchanged }
             if withinGap(snapshot, since: base) { return .held }
             return try flushHeld().map(CaptureOutcome.updated) ?? .unchanged
@@ -100,15 +101,18 @@ public final class CapturePipeline {
         else {
             try flushHeld()
             try store.insert(moment)
-            remember(moment, from: snapshot, onlyNewLines: false)
+            remember(moment, from: snapshot, fingerprint: fingerprint, onlyNewLines: false)
             return .saved(moment)
         }
 
-        let added = MomentMerge.newLines(in: moment.text, besides: [last.moment.text, last.screen])
         let grown = merged(moment, into: last, kind: kind)
-        if added.isEmpty || grown.text.count <= MomentMerge.maximumMergedCharacters
+        let fits =
+            grown.text.utf8.count <= MomentMerge.maximumMergedCharacters
             || (kind == .grown && grown.text == moment.text)
-        {
+            || grown.text.count <= MomentMerge.maximumMergedCharacters
+        let seen = [last.moment.text, last.screen]
+        let added = fits ? "" : MomentMerge.newLines(in: moment.text, besides: seen)
+        if fits || added.isEmpty {
             let base = heldBase ?? last.moment
             let hold = kind == .grown && withinGap(snapshot, since: base)
             if hold {
@@ -119,6 +123,7 @@ public final class CapturePipeline {
             remember(
                 grown,
                 from: snapshot,
+                fingerprint: fingerprint,
                 screen: moment.text,
                 onlyNewLines: last.onlyNewLines
             )
@@ -129,7 +134,13 @@ public final class CapturePipeline {
         rest.text = added
         try flushHeld()
         try store.insert(rest)
-        remember(rest, from: snapshot, screen: moment.text, onlyNewLines: true)
+        remember(
+            rest,
+            from: snapshot,
+            fingerprint: fingerprint,
+            screen: moment.text,
+            onlyNewLines: true
+        )
         return .saved(rest)
     }
 
@@ -188,12 +199,13 @@ public final class CapturePipeline {
     private func remember(
         _ moment: Moment,
         from snapshot: ScreenSnapshot,
+        fingerprint: String,
         screen: String? = nil,
         onlyNewLines: Bool
     ) {
         lastSecrets = pendingSecrets
         pendingSecrets = nil
-        changeDetector.markSaved(snapshot)
+        changeDetector = ChangeDetector(lastFingerprint: fingerprint)
         lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines)
     }
 
@@ -218,7 +230,7 @@ public final class CapturePipeline {
     private static func lines(of secret: Redactor.Secret) -> [Redactor.Secret] {
         secret.text.split(whereSeparator: \.isNewline)
             .filter { $0.count >= minimumCarriedLength }
-            .map { Redactor.Secret(text: String($0), mask: secret.mask) }
+            .map { Redactor.Secret(text: native(String($0)), mask: secret.mask) }
     }
 
     private static let minimumCarriedLength = 8
@@ -248,8 +260,10 @@ public final class CapturePipeline {
         carrying carried: [Redactor.Secret]
     ) -> Moment {
         let longestFirst = carried.sorted { $0.text.count > $1.text.count }
-        let escaped = carried.isEmpty ? redacted : redactor.redact(redacted)
-        let text = Self.masking(longestFirst, in: redactor.redactEscapes(redacted: escaped))
+        let escaped = Self.native(carried.isEmpty ? redacted : redactor.redact(redacted))
+        let text = Self.native(
+            Self.masking(longestFirst, in: redactor.redactEscapes(redacted: escaped))
+        )
         return Moment(
             timestamp: snapshot.capturedAt,
             appName: snapshot.appName,
@@ -259,6 +273,13 @@ public final class CapturePipeline {
             text: text,
             source: source
         )
+    }
+
+    private static func native(_ text: String) -> String {
+        guard !text.isContiguousUTF8 else { return text }
+        var copy = text
+        copy.makeContiguousUTF8()
+        return (copy as NSString).isEqual(to: text) ? copy : text
     }
 
     private static func masking(_ secrets: [Redactor.Secret], in text: String) -> String {

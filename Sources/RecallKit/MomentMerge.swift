@@ -81,8 +81,24 @@ enum MomentMerge {
     }
 
     private static func lines(of text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        text.unicodeScalars.split(whereSeparator: isLineBreak).compactMap(trimmed)
+    }
+
+    private static func isLineBreak(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0A...0x0D, 0x85, 0x2028, 0x2029: true
+        default: false
+        }
+    }
+
+    private static let whitespace = CharacterSet.whitespaces
+
+    private static func trimmed(_ line: Substring.UnicodeScalarView) -> String? {
+        guard let first = line.firstIndex(where: { !whitespace.contains($0) }),
+            let last = line.lastIndex(where: { !whitespace.contains($0) })
+        else {
+            return nil
+        }
+        return String(line[first...last])
     }
 }

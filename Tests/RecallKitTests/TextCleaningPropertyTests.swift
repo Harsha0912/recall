@@ -140,3 +140,26 @@ private func longer(_ line: String, _ rng: inout SeededGenerator) -> String {
         "\(oldText.debugDescription) -> \(newText.debugDescription)"
     )
 }
+
+private let linePieces = [
+    "a", "日本", "é", "e\u{301}", "\u{301}", " \u{301}", "\u{0600}", "\u{0E33}", "\u{200D}",
+    "\u{200B}", "\u{FEFF}", "\u{1F3FD}", "🇺🇸", "👩‍👩‍👧‍👦", " ", "\t", "\u{A0}", "\u{3000}",
+    "\u{2009}", "\u{1680}", "\u{0B}", "\u{0C}", "\r", "\n", "\r\n", "\u{85}", "\u{2028}",
+    "\u{2029}",
+]
+
+@Test(arguments: 1...300) func screenLinesFollowCharacterLineBreaksAndTrimming(seed: UInt64) {
+    var rng = SeededGenerator(seed: seed &* 0x9E37_79B9_7F4A_7C15)
+    let screen = (0..<Int.random(in: 0...40, using: &rng)).map { _ in pick(linePieces, &rng) }
+        .joined()
+    var seen = Set<String>()
+    let expected = screen.split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty && seen.insert($0).inserted }
+        .joined(separator: "\n")
+    let found = MomentMerge.newLines(in: screen, besides: [])
+    #expect(
+        Array(found.unicodeScalars) == Array(expected.unicodeScalars),
+        "\(screen.debugDescription)"
+    )
+}
