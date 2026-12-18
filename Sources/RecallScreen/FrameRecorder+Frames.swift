@@ -34,13 +34,11 @@ extension FrameRecorder {
             return
         }
         let discardsBefore = discardCount
-        let previous = keeper.lastKeptAt(displayID: frame.displayID)
         do {
             guard try await append(frame), discardCount == discardsBefore else { return }
             keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
             if capturing && !isAway() { recentFrames?.keep(frame) }
             counts.kept += 1
-            if keeper.steady { counts.countSteady(frame, changed: changed, after: previous) }
             failuresInARow = 0
         } catch {
             lastFailure = "could not encode a frame: \(error)"
@@ -83,16 +81,6 @@ extension FrameRecorder {
             await save(segment, endingAt: end)
         }
         await savesFinished()
-    }
-
-    func steadyLine() async -> String? {
-        guard keeper.steady, capturing, let source = await source.steadyCounts() else {
-            return nil
-        }
-        let gap = counts.longestKeptGap.formatted(.number.precision(.fractionLength(1)))
-        return source.line
-            + ", kept \(counts.kept) (\(counts.keptUnchanged) unchanged, "
-            + "\(counts.keptFromSnapshots) filled), longest kept gap \(gap) s"
     }
 
     func savesFinished() async {
@@ -161,19 +149,8 @@ public struct FrameCounts: Equatable, Sendable {
     public var skippedUnchanged = 0
     public var skippedTinyChange = 0
     public var skippedSmallChange = 0
-    public var keptUnchanged = 0
-    public var keptFromSnapshots = 0
-    public var longestKeptGap: TimeInterval = 0
 
     public init() {}
-
-    mutating func countSteady(_ frame: ScreenFrame, changed: Double?, after previous: Date?) {
-        if changed == 0 { keptUnchanged += 1 }
-        if frame.origin == .snapshot { keptFromSnapshots += 1 }
-        if let previous {
-            longestKeptGap = max(longestKeptGap, frame.capturedAt.timeIntervalSince(previous))
-        }
-    }
 
     mutating func countSkipped(_ changedFraction: Double?) {
         guard let changedFraction else { return }

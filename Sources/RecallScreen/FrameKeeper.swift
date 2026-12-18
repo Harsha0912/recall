@@ -27,11 +27,6 @@ public struct FrameKeeper: Sendable {
         self.minChangedFraction = minChangedFraction
     }
 
-    public init(steady: Bool, maxFramesPerSecond: Double) {
-        self.init(maxFramesPerSecond: steady ? Self.steadyFramesPerSecond : maxFramesPerSecond)
-        self.steady = steady
-    }
-
     public func shouldKeep(_ thumbnail: LumaThumbnail, displayID: UInt32, at date: Date) -> Bool {
         shouldKeep(
             changed: changedFraction(thumbnail, displayID: displayID),
@@ -66,5 +61,10 @@ public struct FrameKeeper: Sendable {
 
     public mutating func reset() {
         lastKept = [:]
+    }
+
+    public mutating func reset(steady: Bool) {
+        self.steady = steady
+        reset()
     }
 }

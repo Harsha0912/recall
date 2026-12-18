@@ -21,10 +21,16 @@ private func stillThumbnail() throws -> LumaThumbnail {
     try #require(LumaThumbnail(pixelBuffer: squareFrame(x: 0, at: 0).pixelBuffer))
 }
 
+private func steadyKeeper() -> FrameKeeper {
+    var keeper = FrameKeeper(maxFramesPerSecond: 0.5)
+    keeper.reset(steady: true)
+    return keeper
+}
+
 private struct Simulation {
     let still: LumaThumbnail
     var cadence = SteadyCadence(startedAt: at(0))
-    var keeper = FrameKeeper(steady: true, maxFramesPerSecond: 1)
+    var keeper = steadyKeeper()
     var fresh: [Double] = []
     var kept: [Double] = []
 
@@ -209,9 +215,8 @@ private func changingScreen(from start: Double, to end: Double) -> [Double] {
 
 @Test func theSteadyKeeperKeepsStillFramesOncePerSecondAndNeverTwice() throws {
     let still = try #require(LumaThumbnail(pixelBuffer: squareFrame(x: 0, at: 0).pixelBuffer))
-    var steady = FrameKeeper(steady: true, maxFramesPerSecond: 0.5)
+    var steady = steadyKeeper()
     var plain = FrameKeeper(maxFramesPerSecond: 0.5)
-    #expect(steady.maxFramesPerSecond == 1)
 
     var kept: [Double] = []
     for half in 0..<120 {

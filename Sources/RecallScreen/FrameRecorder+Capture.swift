@@ -14,9 +14,6 @@ extension FrameRecorder {
 
     private func startOrStopCapture() async {
         let wanted = started && context.visualRecord.enabled && state.recordsScreenPixels
-        if wanted && capturing && keeper.steady != state.visualTrial.steadySampling {
-            await stopCapture(keepOpenSegments: true)
-        }
         if wanted && !capturing {
             await startCapture()
         } else if !wanted && capturing {
@@ -35,25 +32,21 @@ extension FrameRecorder {
     private func startCapture() async {
         restartTask?.cancel()
         restartTask = nil
-        keeper = FrameKeeper(
-            steady: state.visualTrial.steadySampling,
-            maxFramesPerSecond: context.visualRecord.maxFramesPerSecond
-        )
+        keeper.reset()
         captureCount += 1
         let current = captureCount
         let inbox = FrameInbox(
             capacity: FrameInbox.capacity(
-                maxFramesPerSecond: keeper.maxFramesPerSecond,
+                maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
                 displays: FrameInbox.activeDisplays()
             ),
             ledger: ledger
         )
         let settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
-            maxFramesPerSecond: keeper.maxFramesPerSecond,
+            maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
             exclusions: context.config.exclusions,
-            ledger: ledger,
-            trial: VisualTrial(steadySampling: keeper.steady)
+            ledger: ledger
         )
         let frontWindow = self.frontWindow
         let isAway = self.isAway
