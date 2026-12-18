@@ -14,6 +14,15 @@ final class TimelinePlayerModel {
         case on
     }
 
+    enum Stage: Equatable {
+        case shown
+        case loading
+        case failed
+        case saving
+        case missing
+        case speechOnly
+    }
+
     private(set) var evidence: TimelineEvidence?
     private(set) var loading = true
     private(set) var message: String?
@@ -30,6 +39,9 @@ final class TimelinePlayerModel {
 
     private let makeSound: MakeSound
     private let tick: Tick
+    private let refreshDelay: Duration
+    private let watchWindow: (hold: Duration, settle: Duration)
+    private let now: @MainActor () -> Date
     private var items: [SearchItem] = []
     private var context: CaptureContext?
     private var offloaded: OffloadedMedia?
@@ -40,6 +52,7 @@ final class TimelinePlayerModel {
     private var frameTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
     private var reloading = false
     private var sounds: (stretch: Int, ready: [TimelineSource: any TimelineSound])?
     private var sounding: Set<TimelineSource> = []
@@ -53,10 +66,16 @@ final class TimelinePlayerModel {
             try await Task.sleep(for: .milliseconds(50))
             let passed = (clock.now - start).components
             return TimeInterval(passed.seconds) + TimeInterval(passed.attoseconds) / 1e18
-        }
+        },
+        refreshDelay: Duration = .milliseconds(500),
+        watchWindow: (hold: Duration, settle: Duration) = (.seconds(2), .seconds(10)),
+        now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.makeSound = makeSound
         self.tick = tick
+        self.refreshDelay = refreshDelay
+        self.watchWindow = watchWindow
+        self.now = now
     }
 
     var canShow: Bool { evidence != nil && message == nil && canAccess() }
@@ -77,6 +96,18 @@ final class TimelinePlayerModel {
         guard let evidence, let place else { return nil }
         return evidence.line(at: place)
     }
+
+    var frameStage: Stage {
+        if image != nil, frame != nil { return .shown }
+        if frameLoading { return .loading }
+        if frameMessage != nil { return .failed }
+        guard let evidence, let place, evidence.showsScreen(in: place.stretch) else {
+            return .speechOnly
+        }
+        return evidence.saving.contains(place.stretch) ? .saving : .missing
+    }
+
+    var canCheckAgain: Bool { frameStage == .missing }
 
     var frameAccessibilityLabel: String? {
         guard canShow, image != nil, let frame else { return nil }
@@ -104,8 +135,9 @@ final class TimelinePlayerModel {
         loading = true
         message = nil
         do {
-            let loaded = try await TimelineEvidence.load(items: items, context: context)
+            var loaded = try await TimelineEvidence.load(items: items, context: context)
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            loaded.saving = TimelineEvidence.recent(loaded.selection, now: now())
             evidence = loaded
             silent = Set(
                 loaded.selection.periods.map(\.source).filter {
@@ -114,6 +146,7 @@ final class TimelinePlayerModel {
             )
             loading = false
             showFrame()
+            watchForFrames(token: token)
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             fail()
@@ -124,7 +157,51 @@ final class TimelinePlayerModel {
         guard allowed(), let evidence else { return }
         offset = min(max(value, 0), evidence.selection.length)
         quiet()
+        showFrame(retry: true)
+    }
+
+    func retryFrame() {
+        guard allowed(), frameStage == .failed else { return }
+        showFrame(retry: true, immediate: true)
+    }
+
+    func checkAgain() {
+        guard allowed(), canCheckAgain, var shown = evidence, let place else { return }
+        shown.saving.insert(place.stretch)
+        evidence = shown
+        watchForFrames(token: loadID)
+    }
+
+    @discardableResult
+    func refreshFrames() async -> Bool {
+        guard let context, let current = evidence, !current.saving.isEmpty, allowed() else {
+            return false
+        }
+        let token = loadID
+        let wanted = Dictionary(
+            uniqueKeysWithValues: current.saving.map { ($0, current.selection.stretches[$0]) }
+        )
+        guard let fresh = try? await TimelineEvidence.frames(in: wanted, context: context),
+            !Task.isCancelled, token == loadID, allowed(), var shown = evidence,
+            shown.selection == current.selection
+        else { return false }
+        var grew = false
+        var changed = false
+        for (index, result) in fresh {
+            guard let frames = result else {
+                shown.saving.remove(index)
+                changed = true
+                continue
+            }
+            if shown.frames[index] != frames {
+                shown.frames[index] = frames
+                grew = true
+            }
+        }
+        if grew || changed { evidence = shown }
+        guard grew else { return false }
         showFrame()
+        return true
     }
 
     func seek(toLine source: TimelineSource) {
@@ -216,6 +293,10 @@ final class TimelinePlayerModel {
         await reloadTask?.value
     }
 
+    func watched() async {
+        await refreshTask?.value
+    }
+
     func stop() {
         canAccess = { false }
         sound = .muted
@@ -226,6 +307,8 @@ final class TimelinePlayerModel {
         playbackTask = nil
         frameTask?.cancel()
         frameTask = nil
+        refreshTask?.cancel()
+        refreshTask = nil
         if !reloading {
             reloadTask?.cancel()
             reloadTask = nil
@@ -264,9 +347,34 @@ final class TimelinePlayerModel {
         sounding = []
     }
 
-    private func showFrame() {
+    private func watchForFrames(token: UUID) {
+        refreshTask?.cancel()
+        refreshTask = nil
+        guard evidence?.saving.isEmpty == false else { return }
+        let delay = refreshDelay
+        let window = watchWindow
+        refreshTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            let cap = clock.now + window.hold + window.settle * 3
+            var deadline = clock.now + window.hold + window.settle
+            while clock.now < deadline {
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, token == self.loadID, self.evidence?.saving.isEmpty == false
+                else { return }
+                if await self.refreshFrames() { deadline = min(cap, clock.now + window.settle) }
+            }
+            guard let self, !Task.isCancelled, token == self.loadID, var shown = self.evidence
+            else { return }
+            shown.saving = []
+            self.evidence = shown
+            self.refreshTask = nil
+        }
+    }
+
+    private func showFrame(retry: Bool = false, immediate: Bool = false) {
         let next = place.flatMap { evidence?.frame(at: $0) }
-        guard next != frame else { return }
+        let stuck = retry && next != nil && image == nil && !frameLoading
+        guard next != frame || stuck else { return }
         frame = next
         image = nil
         frameMessage = nil
@@ -280,13 +388,18 @@ final class TimelinePlayerModel {
         }
         frameLoading = true
         frameTask = Task { [weak self] in
-            await self?.decode(next, token: token, context: context)
+            await self?.decode(next, token: token, context: context, immediate: immediate)
         }
     }
 
-    private func decode(_ frame: TimelineFrame, token: UUID, context: CaptureContext) async {
+    private func decode(
+        _ frame: TimelineFrame,
+        token: UUID,
+        context: CaptureContext,
+        immediate: Bool
+    ) async {
         do {
-            if !playing { try await Task.sleep(for: .milliseconds(65)) }
+            if !playing, !immediate { try await Task.sleep(for: .milliseconds(65)) }
             guard !Task.isCancelled, token == imageID, allowed() else { return }
             let decoded = try await reader.image(
                 frame: frame.record,

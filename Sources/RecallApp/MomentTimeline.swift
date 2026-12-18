@@ -125,16 +125,47 @@ struct MomentTimeline: View {
                     .scaledToFit()
                     .accessibilityIdentifier("recall.search.timeline.frame")
                     .accessibilityLabel(Text(label))
-            } else if player.frameLoading {
-                if !player.playing { ProgressView() }
             } else {
-                ContentUnavailableView {
-                    Label("No saved frame", systemImage: "display")
-                } description: {
-                    Text(
-                        player.frameMessage
-                            ?? "Recall has no screen frame for this part of the timeline."
-                    )
+                switch player.frameStage {
+                case .shown:
+                    EmptyView()
+                case .loading:
+                    if !player.playing { ProgressView() }
+                case .failed:
+                    ContentUnavailableView {
+                        Label("Frame not shown", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(player.frameMessage ?? "This frame is no longer available.")
+                    } actions: {
+                        Button("Try Again") { player.retryFrame() }
+                            .accessibilityIdentifier("recall.search.timeline.frame.retry")
+                    }
+                case .saving:
+                    ContentUnavailableView {
+                        Label("Looking for saved frames", systemImage: "hourglass")
+                    } description: {
+                        Text("This part was recorded recently, so its frames may still be saving.")
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.saving")
+                case .missing:
+                    ContentUnavailableView {
+                        Label("No saved frame", systemImage: "display")
+                    } description: {
+                        Text("Recall has no screen frame for this part of the timeline.")
+                    } actions: {
+                        if player.canCheckAgain {
+                            Button("Check Again") { player.checkAgain() }
+                                .accessibilityIdentifier("recall.search.timeline.frame.check")
+                        }
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.missing")
+                case .speechOnly:
+                    ContentUnavailableView {
+                        Label("Speech only", systemImage: "waveform")
+                    } description: {
+                        Text("No screen moment is selected for this part of the timeline.")
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.speech")
                 }
             }
         }
