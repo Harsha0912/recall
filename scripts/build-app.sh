@@ -10,20 +10,30 @@ APP="build/Recall.app"
 CONTENTS="$APP/Contents"
 
 source scripts/lib/build-identity.sh
+source scripts/lib/build-signing.sh
+check_release_inputs
 SOURCE_REVISION="$(clean_source_revision || true)"
+if shipping_build && [[ -z "$SOURCE_REVISION" ]]; then
+    echo "error: a shipping build requires a clean source revision" >&2
+    exit 1
+fi
 
 echo "==> Building release binaries"
-swift build -c release --product RecallApp
 swift build -c release --product recall
+swift build -c release --product RecallApp
 BIN="$(swift build -c release --show-bin-path)"
 VERSION="$("$BIN/recall" version)"
 
 echo "==> Assembling $APP (version $VERSION)"
 rm -rf "$APP"
+if shipping_build; then
+    trap '[[ $? == 0 ]] || rm -rf "$APP"' EXIT
+fi
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks"
 cp "$BIN/RecallApp" "$CONTENTS/MacOS/RecallApp"
 cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
+embed_sparkle "$BIN" "$CONTENTS" "$CONTENTS/MacOS/RecallApp"
 
 mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do
@@ -136,16 +146,17 @@ else
 fi
 
 stamp_update_channel "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY" "${RECALL_VERIFICATION_ONLY-0}"
+stamp_update_feed "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY"
+if shipping_build; then
+    echo "==> Shipping build: updates come from ${RECALL_FEED_URL-$RECALL_DEFAULT_FEED_URL}"
+fi
 
 sign() {
-    if [[ "$IDENTITY" == "-" ]]; then
-        codesign --force --timestamp=none --sign - "$@"
-    else
-        codesign --force --timestamp=none --options runtime --sign "$IDENTITY" "$@"
-    fi
+    sign_code "$IDENTITY" "$@"
 }
 
 xattr -cr "$APP"
+sign_sparkle "$IDENTITY" "$CONTENTS/Frameworks/Sparkle.framework"
 sign "$CONTENTS/Frameworks/SQLCipher.framework"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$CONTENTS/MacOS/recall"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
@@ -154,10 +165,17 @@ echo "==> Verifying"
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "device.audio-input" ||
     { echo "error: the app is missing the microphone entitlement"; exit 1; }
+if shipping_build; then
+    check_shipping_signatures "$CONTENTS" "$ENTITLEMENTS"
+fi
 echo ""
 echo "Built $APP"
 if [[ "${RECALL_VERIFICATION_ONLY-0}" == 1 ]]; then
     echo "Verification only. Preflight the signed bundle before isolated launch."
+    exit 0
+fi
+if shipping_build; then
+    echo "Shipping build. Notarize and staple it before publishing an update."
     exit 0
 fi
 echo "Start it with: open $APP"

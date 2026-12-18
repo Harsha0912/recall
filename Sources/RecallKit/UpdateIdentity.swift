@@ -17,6 +17,11 @@ struct UpdateIdentity {
         let team: String
         let requirement: Data
         let entitlements: Data?
+        var flags = SecCodeSignatureFlags()
+
+        private enum CodingKeys: String, CodingKey {
+            case identifier, team, requirement, entitlements
+        }
     }
 
     private struct Permissions: Encodable {
@@ -42,6 +47,21 @@ struct UpdateIdentity {
     private static let worker = "Contents/MacOS/recall-digest-worker"
     private static let frameworks = [
         "SQLCipher": "net.zetetic.SQLCipher", "llama": "org.ggml.llama",
+    ]
+    private static let sparkle = "Contents/Frameworks/Sparkle.framework"
+    private static let sparkleCode = [
+        "": "org.sparkle-project.Sparkle",
+        "/Versions/B/Autoupdate": "org.sparkle-project.Sparkle.Autoupdate",
+        "/Versions/B/Updater.app": "org.sparkle-project.Sparkle.Updater",
+    ]
+    private static let sparkleLinks = [
+        "Sparkle", "Autoupdate", "Updater.app", "Resources", "Headers", "Modules", "PrivateHeaders",
+    ]
+    private static let sparkleRequired = [
+        "Versions/Current", "Sparkle", "Autoupdate", "Updater.app", "Resources",
+        "Versions/B/Sparkle", "Versions/B/Autoupdate", "Versions/B/Resources/Info.plist",
+        "Versions/B/Updater.app/Contents/MacOS/Updater",
+        "Versions/B/Updater.app/Contents/Info.plist",
     ]
 
     private let check: (URL) throws -> Signature
@@ -179,6 +199,15 @@ struct UpdateIdentity {
             else { throw Failure.identityMismatch }
             digestWorker = try Self.digest([worker, llama])
         }
+        if snapshot.files[Self.sparkle + "/Versions/Current"] != nil {
+            for (path, expected) in Self.sparkleCode {
+                let part = try check(bundle.appendingPathComponent(Self.sparkle + path))
+                guard part.identifier == expected, part.team == app.team,
+                    part.entitlements == nil, part.flags.contains(.runtime),
+                    !part.requirement.isEmpty
+                else { throw Failure.identityMismatch }
+            }
+        }
         guard try Self.snapshot(bundle) == snapshot else { throw Failure.identityMismatch }
 
         let permissions = Permissions(
@@ -237,7 +266,10 @@ struct UpdateIdentity {
             identifier: identifier,
             team: team,
             requirement: bytes as Data,
-            entitlements: info[kSecCodeInfoEntitlements as String] as? Data
+            entitlements: info[kSecCodeInfoEntitlements as String] as? Data,
+            flags: SecCodeSignatureFlags(
+                rawValue: (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+            )
         )
     }
 
@@ -260,15 +292,24 @@ struct UpdateIdentity {
             "Contents/MacOS/RecallApp": UInt32(MH_EXECUTE),
             "Contents/MacOS/recall": UInt32(MH_EXECUTE),
             worker: UInt32(MH_EXECUTE),
+            sparkle + "/Versions/B/Sparkle": UInt32(MH_DYLIB),
+            sparkle + "/Versions/B/Autoupdate": UInt32(MH_EXECUTE),
+            sparkle + "/Versions/B/Updater.app/Contents/MacOS/Updater": UInt32(MH_EXECUTE),
         ]
-        var links = [String: String]()
+        var links = [String: (target: String, physical: String)]()
         for name in frameworks.keys {
             let base = "Contents/Frameworks/\(name).framework/"
             binaries[base + "Versions/A/" + name] = UInt32(MH_DYLIB)
-            links[base + "Versions/Current"] = "A"
+            links[base + "Versions/Current"] = ("A", base + "Versions/A")
             for leaf in [name, "Resources", "Headers", "Modules"] {
-                links[base + leaf] = "Versions/Current/" + leaf
+                links[base + leaf] = ("Versions/Current/" + leaf, base + "Versions/A/" + leaf)
             }
+        }
+        links[sparkle + "/Versions/Current"] = ("B", sparkle + "/Versions/B")
+        for leaf in sparkleLinks {
+            links[sparkle + "/" + leaf] = (
+                "Versions/Current/" + leaf, sparkle + "/Versions/B/" + leaf
+            )
         }
         var result = Snapshot()
         var failed = false
@@ -285,25 +326,19 @@ struct UpdateIdentity {
         for case let url as URL in entries {
             let path = String(url.path.dropFirst(bundle.path.count + 1))
             var info = stat()
-            if let target = links[path] {
+            if let link = links[path] {
                 let destination = try FileManager.default.destinationOfSymbolicLink(
                     atPath: url.path
                 )
-                let physical =
-                    path.hasSuffix("/Current")
-                    ? url.deletingLastPathComponent().appendingPathComponent("A")
-                    : url.deletingLastPathComponent().appendingPathComponent(
-                        "Versions/A/" + url.lastPathComponent
-                    )
-                guard destination == target,
-                    fstatat(root, physical.path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0
+                guard destination == link.target,
+                    fstatat(root, link.physical, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0
                 else { throw Failure.invalidBundle }
-                result.files[path] = target
+                result.files[path] = link.target
                 continue
             }
-            guard fstatat(root, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
-                throw Failure.invalidBundle
-            }
+            guard fstatat(root, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0,
+                !path.hasPrefix(sparkle + "/") || permitsSparkle(path, mode: info.st_mode, binaries)
+            else { throw Failure.invalidBundle }
             if info.st_mode & S_IFMT == S_IFDIR { continue }
             guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
                 throw Failure.invalidBundle
@@ -317,7 +352,13 @@ struct UpdateIdentity {
             while let chunk = try file.read(upToCount: 1024 * 1024), !chunk.isEmpty {
                 if count == 0, let kind = binaries[path] {
                     guard info.st_mode & 0o111 != 0 else { throw Failure.invalidBundle }
-                    try validateHeader(chunk, kind: kind, fd: fd, size: info.st_size)
+                    try validateHeader(
+                        chunk,
+                        kind: kind,
+                        universal: kind == UInt32(MH_DYLIB) || path.hasPrefix(sparkle + "/"),
+                        fd: fd,
+                        size: info.st_size
+                    )
                 }
                 count += chunk.count
                 if path == "Contents/Info.plist" {
@@ -353,10 +394,42 @@ struct UpdateIdentity {
                 throw Failure.invalidBundle
             }
         }
+        if result.files.keys.contains(where: { $0.hasPrefix(sparkle + "/") }) {
+            for path in sparkleRequired where result.files[sparkle + "/" + path] == nil {
+                throw Failure.invalidBundle
+            }
+        }
         return result
     }
 
-    private static func validateHeader(_ chunk: Data, kind: UInt32, fd: Int32, size: off_t) throws {
+    private static func permitsSparkle(
+        _ path: String,
+        mode: mode_t,
+        _ binaries: [String: UInt32]
+    ) -> Bool {
+        let rest = path.dropFirst(sparkle.count + 1)
+        let parts = rest.split(separator: "/", omittingEmptySubsequences: false)
+        let nested = [".xpc", ".app", ".framework", ".bundle", ".appex", ".plugin"]
+        let helper = "Versions/B/Updater.app/Contents/MacOS/"
+        guard rest.hasPrefix("Versions/B/") else {
+            return mode & S_IFMT == S_IFDIR && (rest == "Versions" || rest == "Versions/B")
+        }
+        return parts.enumerated().allSatisfy { index, part in
+            part != "XPCServices"
+                && (!nested.contains(where: { part.hasSuffix($0) })
+                    || (index == 2 && part == "Updater.app"))
+        }
+            && (!rest.hasPrefix(helper) || binaries[path] != nil)
+            && (mode & S_IFMT == S_IFDIR || mode & 0o111 == 0 || binaries[path] != nil)
+    }
+
+    private static func validateHeader(
+        _ chunk: Data,
+        kind: UInt32,
+        universal: Bool,
+        fd: Int32,
+        size: off_t
+    ) throws {
         let headerSize = MemoryLayout<mach_header_64>.size
         guard chunk.count >= headerSize else { throw Failure.unsupportedArchitecture }
         let header = chunk.withUnsafeBytes { $0.loadUnaligned(as: mach_header_64.self) }
@@ -368,7 +441,7 @@ struct UpdateIdentity {
         let fat = chunk.withUnsafeBytes { $0.loadUnaligned(as: fat_header.self) }
         let offset = MemoryLayout<fat_header>.size
         let stride = MemoryLayout<fat_arch>.size
-        guard kind == UInt32(MH_DYLIB), fat.magic == FAT_CIGAM, fat.nfat_arch.bigEndian == 2,
+        guard universal, fat.magic == FAT_CIGAM, fat.nfat_arch.bigEndian == 2,
             chunk.count >= offset + 2 * stride
         else { throw Failure.unsupportedArchitecture }
         var expected: Set<cpu_type_t> = [CPU_TYPE_X86_64, CPU_TYPE_ARM64]
