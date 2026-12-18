@@ -1,0 +1,338 @@
+import Foundation
+import RecallCore
+import RecallKit
+import RecallStorage
+import Testing
+
+@testable import RecallApp
+
+@MainActor
+private final class WallClock {
+    var date: Date
+
+    init(_ date: Date) {
+        self.date = date
+    }
+}
+
+@MainActor
+private func recentPlayer(
+    _ sounds: SilentSounds,
+    _ script: TickScript,
+    _ clock: WallClock,
+    seconds: TimeInterval = 30
+) -> TimelinePlayerModel {
+    let model = TimelinePlayerModel(makeSound: sounds.make, tick: script.tick, now: { clock.date })
+    script.model = model
+    model.configureRecent(seconds: seconds)
+    return model
+}
+
+private func second(_ marker: Int16) -> [Int16] {
+    [Int16](repeating: marker, count: TimelineFixture.rate)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayOpensLiveAndMutedOnTheRealWindowWithGapsKept() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(2, updated: 6, app: "Notes")
+    let tape = try fixture.recording(18, seconds: 8)
+    _ = try fixture.speech(20, length: 3, segment: tape)
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let sounds = SilentSounds()
+    let model = recentPlayer(sounds, TickScript(), clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+
+    #expect(model.canShow)
+    #expect(model.isLive)
+    #expect(model.sound == .muted)
+    #expect(!model.playing)
+    #expect(model.window == RecentReplayWindow(start: fixture.start, end: clock.date))
+    #expect(model.evidence?.selection.stretches.count == 1)
+    #expect(model.evidence?.selection.length == 30)
+    #expect(model.offset == 30)
+    #expect(model.clock == clock.date)
+    #expect(model.evidence?.lines.count == 2)
+    #expect(model.hasRecentContent)
+    #expect(sounds.events.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplaySpanSnapsToTheVisibleChoices() {
+    let model = TimelinePlayerModel()
+    model.configureRecent(seconds: 200)
+    #expect(model.recent?.seconds == 300)
+    model.configureRecent(seconds: 5_000)
+    #expect(model.recent?.seconds == 3_600)
+    model.configureRecent(seconds: 1)
+    #expect(model.recent?.seconds == 30)
+    #expect(RecentReplay.spans.map(RecentReplay.label) == ["30s", "5m", "1h"])
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayPlayFromLiveRewindsToTheFirstContentAndReturnsToLive() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(5, updated: 9, app: "Notes")
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let script = TickScript(step: 0.5)
+    let model = recentPlayer(SilentSounds(), script, clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    model.togglePlayback()
+    #expect(model.playing)
+    #expect(!model.isLive)
+    #expect(model.offset == 5)
+    await model.finished()
+
+    #expect(!model.playing)
+    #expect(model.isLive)
+    #expect(model.offset == 30)
+    #expect(script.times.first == fixture.start.addingTimeInterval(5))
+    #expect(script.times.count > 40)
+    let increasing = zip(script.times, script.times.dropFirst()).allSatisfy { $0 < $1 }
+    #expect(increasing)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayConsentFromLivePlaysTheLatestSpeechAndAScrubHearsMidClip() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(8, seconds: 8)
+    _ = try fixture.speech(10, length: 4, segment: tape)
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let sounds = SilentSounds()
+    let script = TickScript(step: 0.5)
+    let model = recentPlayer(sounds, script, clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    script.onTick = { if $0 == 2 { model.pause() } }
+    model.consentToSound()
+    #expect(model.sound == .on)
+    #expect(model.playing)
+    #expect(model.offset == 10)
+    await model.finished()
+
+    #expect(sounds.events.first == .play(0, 0))
+    #expect(sounds.clips == [second(3_000) + second(4_000) + second(5_000) + second(6_000)])
+
+    script.onTick = { if $0 == 3 { model.pause() } }
+    model.seek(to: 12)
+    model.play()
+    await model.finished()
+
+    #expect(sounds.events.contains(.play(1, 2)))
+    #expect(sounds.sounding.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayKeepsAClipPlayingAcrossAChunkBoundary() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let after = fixture.start.addingTimeInterval(40).timeIntervalSince1970
+    let boundary = Date(
+        timeIntervalSince1970: (after / RecentReplay.chunk).rounded(.up) * RecentReplay.chunk
+    )
+    let edge = boundary.timeIntervalSince(fixture.start)
+    let tape = try fixture.recording(edge - 4, seconds: 12)
+    _ = try fixture.speech(edge - 2, length: 4, segment: tape)
+    _ = try fixture.speech(edge + 5, length: 2, segment: tape)
+    let clock = WallClock(boundary.addingTimeInterval(20))
+    let sounds = SilentSounds()
+    let script = TickScript(step: 0.25)
+    let model = recentPlayer(sounds, script, clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    #expect(model.evidence?.lines.count == 2)
+    model.seek(to: 8)
+    script.onTick = { _ in
+        if let time = model.place?.time, time > boundary.addingTimeInterval(8) { model.pause() }
+    }
+    model.consentToSound()
+    #expect(model.playing)
+    await model.finished()
+
+    #expect(script.times.contains { $0 < boundary })
+    #expect(script.times.contains { $0 > boundary })
+    #expect(sounds.clips.count == 2)
+    #expect(sounds.clips.first == second(3_000) + second(4_000) + second(5_000) + second(6_000))
+    #expect(sounds.clips.last == second(10_000) + second(11_000))
+    #expect(sounds.events.first == .play(0, 0))
+    #expect(sounds.events.contains(.play(1, 0)))
+    #expect(sounds.events.firstIndex(of: .stop(0)) ?? 0 > 0)
+    #expect(sounds.sounding.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayShowsNothingInARealGapInsteadOfTheLastImage() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(0, updated: 5, app: "Notes")
+    try fixture.frameRows([1, 4])
+    _ = try fixture.moment(20, updated: 28, app: "Mail")
+    let clock = WallClock(fixture.start.addingTimeInterval(100))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock, seconds: 300)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    let window = try #require(model.window)
+    #expect(model.evidence?.selection.length == 300)
+
+    model.seek(to: fixture.start.addingTimeInterval(4.5).timeIntervalSince(window.start))
+    #expect(model.frame?.record.capturedAt == fixture.start.addingTimeInterval(4))
+
+    model.seek(to: fixture.start.addingTimeInterval(12).timeIntervalSince(window.start))
+    #expect(model.frame == nil)
+    #expect(model.image == nil)
+    #expect(model.frameStage == .missing)
+    #expect(!model.canCheckAgain)
+    #expect(model.clock == fixture.start.addingTimeInterval(12))
+    #expect(model.behind(at: clock.date) == 88)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayLiveShowsTheNewestFrameOnlyWhileItIsRecent() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(0, updated: 5, app: "Notes")
+    try fixture.frameRows([1, 4])
+    let clock = WallClock(fixture.start.addingTimeInterval(20))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    #expect(model.isLive)
+    #expect(model.frame?.record.capturedAt == fixture.start.addingTimeInterval(4))
+
+    clock.date = fixture.start.addingTimeInterval(29)
+    model.configureRecent(seconds: 300)
+    await model.load(items: [], context: fixture.context)
+    #expect(model.frame != nil)
+
+    clock.date = fixture.start.addingTimeInterval(120)
+    await model.refreshRecent()
+    #expect(model.isLive)
+    #expect(model.frame == nil)
+    #expect(model.frameStage == .missing)
+    #expect(model.lastScreen == fixture.start.addingTimeInterval(5))
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayKeepsAScrubbedPositionWhileDataRefreshesAndGoLiveFollowsNow() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(5, updated: 9, app: "Notes")
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    model.seek(to: 10)
+    #expect(!model.isLive)
+
+    _ = try fixture.moment(25, updated: 33, app: "Mail")
+    clock.date = fixture.start.addingTimeInterval(36)
+    await model.refreshRecent()
+    let frozen = RecentReplayWindow(
+        start: fixture.start,
+        end: fixture.start.addingTimeInterval(30)
+    )
+    #expect(model.window == frozen)
+    #expect(model.clock == fixture.start.addingTimeInterval(10))
+    #expect(model.evidence?.lines.count == 2)
+    #expect(model.behind(at: clock.date) == 26)
+
+    model.goLive()
+    await model.finished()
+    #expect(model.isLive)
+    #expect(model.window?.end == clock.date)
+    #expect(model.clock == clock.date)
+    #expect(model.behind(at: clock.date) == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayAsksToSaveTheWindowOnceThenOnlyWhatIsNew() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(5, updated: 9, app: "Notes")
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock)
+    defer { model.stop() }
+    var asked: [ClosedRange<Date>] = []
+    model.requestSave = { asked.append($0) }
+
+    await model.load(items: [], context: fixture.context)
+    #expect(asked == [fixture.start...fixture.start.addingTimeInterval(30)])
+
+    clock.date = fixture.start.addingTimeInterval(32)
+    await model.refreshRecent()
+    #expect(asked.last == fixture.start.addingTimeInterval(30)...clock.date)
+
+    model.chooseSpan(300)
+    await model.finished()
+    #expect(model.recent?.seconds == 300)
+    #expect(model.evidence?.selection.length == 300)
+    #expect(asked.last == clock.date.addingTimeInterval(-300)...fixture.start)
+    #expect(asked.count == 3)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayWithNothingSavedStaysLiveAndUsable() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    #expect(model.canShow)
+    #expect(!model.hasRecentContent)
+    #expect(model.notice == nil)
+    #expect(model.frameStage == .saving)
+    model.togglePlayback()
+    #expect(!model.playing)
+    #expect(model.isLive)
+    #expect(model.recent?.wider == 300)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayStopsWhenAccessIsLost() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(5, updated: 9, app: "Notes")
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock)
+    var allowed = true
+    await model.load(items: [], context: fixture.context, canAccess: { allowed })
+    #expect(model.canShow)
+
+    allowed = false
+    await model.refreshRecent()
+    #expect(model.evidence == nil)
+    #expect(model.window == nil)
+    #expect(!model.canShow)
+    #expect(model.recent?.live == true)
+}
+
+@Test func recentReplayTailMergeKeepsSettledItemsAndDropsReplacedOnes() throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let early = try fixture.moment(0, updated: 4, app: "Old")
+    let settled = try fixture.moment(10, updated: 20, app: "Settled")
+    let open = try fixture.moment(25, updated: 40, app: "Open")
+    let grown = try fixture.moment(26, updated: 50, app: "Grown")
+    let from = fixture.start.addingTimeInterval(30)
+    let merged = RecentReplay.merged(
+        [early, settled, open],
+        tail: [grown],
+        from: from,
+        start: fixture.start.addingTimeInterval(5)
+    )
+    #expect(merged.map(\.source) == [settled.source, grown.source])
+}

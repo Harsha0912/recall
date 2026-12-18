@@ -23,17 +23,18 @@ struct MomentTimeline: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if player.canShow, let evidence = player.evidence {
+                let staged = player.recent != nil || !evidence.selection.stretches.isEmpty
                 HStack(alignment: .top, spacing: 14) {
-                    if !evidence.selection.stretches.isEmpty { stage }
+                    if staged { stage }
                     transcript(evidence)
-                        .frame(
-                            maxWidth: evidence.selection.stretches.isEmpty
-                                ? .infinity : player.expanded ? 340 : 250
-                        )
+                        .frame(maxWidth: staged ? player.expanded ? 340 : 250 : .infinity)
                 }
                 .padding(14)
                 .frame(maxHeight: .infinity)
-                if !evidence.selection.stretches.isEmpty {
+                if let recent = player.recent {
+                    Divider()
+                    recentControls(evidence, recent: recent)
+                } else if staged {
                     Divider()
                     controls(evidence)
                 }
@@ -57,6 +58,13 @@ struct MomentTimeline: View {
 
     private var subtitle: String? {
         guard player.canShow, let evidence = player.evidence else { return nil }
+        if let recent = player.recent, let window = player.window {
+            let from = window.start.formatted(date: .omitted, time: .standard)
+            let to = window.end.formatted(date: .omitted, time: .standard)
+            let shown = evidence.lines.count
+            let count = shown == 1 ? "1 moment" : "\(shown) moments"
+            return "\(RecentReplay.title(recent.seconds)) · \(from) to \(to) · \(count)"
+        }
         let shown = evidence.lines.count
         var parts = [shown == 1 ? "1 moment" : "\(shown) moments"]
         if let first = evidence.selection.stretches.first,
@@ -86,12 +94,28 @@ struct MomentTimeline: View {
             .accessibilityIdentifier("recall.search.timeline.back")
             .help("Back to search results")
             VStack(alignment: .leading, spacing: 4) {
-                Text("Timeline").font(.headline)
+                Text(player.recent == nil ? "Timeline" : "Replay").font(.headline)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
+            if let recent = player.recent {
+                Picker(
+                    "Replay length",
+                    selection: Binding(get: { recent.seconds }, set: { player.chooseSpan($0) })
+                ) {
+                    ForEach(RecentReplay.spans, id: \.self) { span in
+                        Text(RecentReplay.label(span)).tag(span)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!player.canShow)
+                .accessibilityIdentifier("recall.search.timeline.span")
+                .help("How far back to replay")
+            }
             Button {
                 player.expanded.toggle()
             } label: {
@@ -142,16 +166,27 @@ struct MomentTimeline: View {
                     }
                 case .saving:
                     ContentUnavailableView {
-                        Label("Looking for saved frames", systemImage: "hourglass")
+                        Label(
+                            player.recent == nil
+                                ? "Looking for saved frames" : "Still saving the screen",
+                            systemImage: "hourglass"
+                        )
                     } description: {
-                        Text("Recall is checking whether frames for this part have been saved.")
+                        Text(
+                            player.recent == nil
+                                ? "Recall is checking whether frames for this part have been saved."
+                                : "The last few seconds appear here as soon as they are saved."
+                        )
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.saving")
                 case .missing:
                     ContentUnavailableView {
-                        Label("No saved frame", systemImage: "display")
+                        Label(
+                            player.recent == nil ? "No saved frame" : "Nothing saved here",
+                            systemImage: "display"
+                        )
                     } description: {
-                        Text("Recall has no screen frame for this part of the timeline.")
+                        Text(missingText)
                     } actions: {
                         if player.canCheckAgain {
                             Button("Check Again") { player.checkAgain() }
@@ -163,7 +198,11 @@ struct MomentTimeline: View {
                     ContentUnavailableView {
                         Label("Speech only", systemImage: "waveform")
                     } description: {
-                        Text("No screen moment is selected for this part of the timeline.")
+                        Text(
+                            player.recent == nil
+                                ? "No screen moment is selected for this part of the timeline."
+                                : "No screen was saved at this time. Speech plays on."
+                        )
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.speech")
                 }
@@ -185,10 +224,31 @@ struct MomentTimeline: View {
         }
     }
 
+    private var missingText: String {
+        guard let recent = player.recent else {
+            return "Recall has no screen frame for this part of the timeline."
+        }
+        if player.isLive, let last = player.lastScreen {
+            let time = last.formatted(date: .omitted, time: .standard)
+            return "No new screen since \(time). Recording may be paused or the screen idle."
+        }
+        return "Recall saved no screen at this time in \(RecentReplay.phrase(recent.seconds))."
+    }
+
     private func transcript(_ evidence: TimelineEvidence) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
+                    if let recent = player.recent, evidence.lines.isEmpty {
+                        Label(
+                            "Nothing saved in \(RecentReplay.phrase(recent.seconds)) yet.",
+                            systemImage: "clock"
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .accessibilityIdentifier("recall.search.timeline.recent.empty")
+                    }
                     ForEach(Array(evidence.lines.enumerated()), id: \.element.id) { index, line in
                         let current = line.source == player.currentLine
                         Button {
@@ -222,7 +282,7 @@ struct MomentTimeline: View {
                 if let current = player.currentLine { proxy.scrollTo(current, anchor: .center) }
             }
         }
-        .accessibilityLabel("Selected moments")
+        .accessibilityLabel(player.recent == nil ? "Selected moments" : "Recent moments")
     }
 
     private func row(_ line: TimelineLine, current: Bool) -> some View {
@@ -351,6 +411,133 @@ struct MomentTimeline: View {
         .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recall.search.timeline.sound.ask")
+    }
+
+    private func recentControls(_ evidence: TimelineEvidence, recent: RecentReplay)
+        -> some View
+    {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 14) {
+                    replayButton(recent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(
+                            player.isLive ? tick.date : player.clock ?? tick.date,
+                            format: .dateTime.hour().minute().second()
+                        )
+                        .font(.title3.monospacedDigit().weight(.semibold))
+                        .accessibilityIdentifier("recall.search.timeline.time")
+                        liveState(at: tick.date)
+                    }
+                    .frame(minWidth: 112, alignment: .leading)
+                    if player.preparing { ProgressView().controlSize(.small) }
+                    if player.hasSpeech { soundButton }
+                    if player.audible {
+                        Text("Audio recording is paused while sound plays.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    HStack(spacing: 10) {
+                        hint("space", player.isLive ? "Replay" : "Play")
+                        hint("← →", "Scrub")
+                        hint("L", "Live")
+                        if player.hasSpeech { hint("M", "Sound") }
+                        hint("esc", "Back")
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                }
+                if player.sound == .asking { soundWarning }
+                recentNote(recent, at: tick.date)
+                if evidence.selection.stretches.isEmpty {
+                    RoundedRectangle(cornerRadius: 3)
+                        .strokeBorder(
+                            .primary.opacity(0.25),
+                            style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+                        )
+                        .frame(height: 30)
+                        .accessibilityHidden(true)
+                } else {
+                    MomentTimelineTracks(
+                        evidence: evidence,
+                        offset: player.offset,
+                        silent: player.silent,
+                        seek: player.seek(to:),
+                        step: player.step(by:)
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+    }
+
+    private func replayButton(_ recent: RecentReplay) -> some View {
+        let label =
+            player.playing
+            ? "Pause"
+            : player.isLive ? "Replay \(RecentReplay.phrase(recent.seconds))" : "Play"
+        return Button {
+            player.togglePlayback()
+        } label: {
+            Image(
+                systemName: player.playing
+                    ? "pause.fill" : player.isLive ? "gobackward" : "play.fill"
+            )
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 40, height: 40)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.circle)
+        .disabled(!player.hasRecentContent)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("recall.search.timeline.play")
+        .help(label)
+    }
+
+    @ViewBuilder
+    private func liveState(at now: Date) -> some View {
+        if player.isLive {
+            Label("Live", systemImage: "circle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("recall.search.timeline.live")
+        } else {
+            HStack(spacing: 6) {
+                Text("\(TimelineClock.elapsed(player.behind(at: now) ?? 0)) behind live")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button("Go Live", action: player.goLive)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("recall.search.timeline.golive")
+                    .help("Jump to now and follow along")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func recentNote(_ recent: RecentReplay, at now: Date) -> some View {
+        if !player.hasRecentContent {
+            HStack(spacing: 8) {
+                Text("Nothing to replay from \(RecentReplay.phrase(recent.seconds)) yet.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if let wider = recent.wider {
+                    Button("Show \(RecentReplay.phrase(wider))") { player.chooseSpan(wider) }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("recall.search.timeline.span.wider")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("recall.search.timeline.recent.nothing")
+        } else if player.awaitingSpeech(at: now) {
+            Label("Speech can take a few seconds to appear.", systemImage: "waveform")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("recall.search.timeline.recent.speech")
+        }
     }
 
     private func hint(_ key: String, _ title: String) -> some View {

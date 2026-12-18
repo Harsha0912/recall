@@ -65,6 +65,7 @@ extension TimelinePlayerModel {
         case 119: seek(to: .greatestFiniteMagnitude)
         case 3: expanded.toggle()
         case 46: toggleSound()
+        case 37: goLive()
         default: break
         }
     }
