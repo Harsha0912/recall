@@ -39,14 +39,39 @@ private let githubBody = String(githubPlaceholder.dropFirst(4))
     }
 }
 
-@Test func snippetsKeepEverySecretEitherPassFinds() {
-    let text = "**note**\(githubPlaceholder) **password**: \(placeholder)"
-    let shown = MCPTools.outgoingSnippet(text)
-    #expect(!shown.contains(githubBody))
-    #expect(!shown.contains(placeholder))
+@Test func snippetsWithholdWhenThePassesDisagree() {
+    let label = "SPRING_DATASOURCE_HIKARI_CONNECTION_POOL_**DB**_PASSWORD="
+    let disagreeing = [
+        "**note**\(githubPlaceholder) **password**: \(placeholder)",
+        label + "\(placeholder) \(githubPlaceholder)",
+        label + String(repeating: "x", count: 63) + "**tail**",
+    ]
+    for text in disagreeing {
+        #expect(MCPTools.outgoingSnippet(text) == MCPTools.withheldSnippet, "\(text)")
+    }
+}
+
+@Test func snippetsNeverRevealShortOrOverlappingSecrets() {
+    let cases: [(text: String, secret: String)] = [
+        ("**PIN**: 4321", "4321"), ("PIN: **4321**", "4321"), ("**PIN** code: 4321", "4321"),
+        ("password: **ab12**", "ab12"), ("**pwd**=q9", "q9"),
+        ("**password**: \(placeholder) Bearer \(bearerPlaceholder)", placeholder),
+        ("password: **\(placeholder)** **Bearer** \(bearerPlaceholder)", bearerPlaceholder),
+        ("**token**: \(githubPlaceholder) **PIN**: 4321", "4321"),
+    ]
+    for (text, secret) in cases {
+        let shown = MCPTools.outgoingSnippet(text)
+        #expect(!shown.contains(secret), "\(text)")
+        #expect(!MCPTools.outgoing(text.replacingOccurrences(of: "**", with: "")).contains(secret))
+    }
+}
+
+@Test func snippetsKeepHighlightedContextWhenThePassesAgree() {
     let kept = MCPTools.outgoingSnippet("**deploy** notes password: \(placeholder)")
     #expect(kept.hasPrefix("**deploy** notes password: [REDACTED:"))
     #expect(!kept.contains(placeholder))
+    let value = MCPTools.outgoingSnippet("password: **\(placeholder)**")
+    #expect(value == MCPTools.outgoing("password: \(placeholder)"))
 }
 
 @Test func snippetsKeepHighlightsWhereNothingIsSecret() {

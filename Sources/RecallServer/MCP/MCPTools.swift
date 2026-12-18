@@ -168,16 +168,16 @@ struct MCPTools: Sendable {
         return isURL ? redactor.redactURL(shown) : redactor.redact(shown)
     }
 
+    static let withheldSnippet = "[REDACTED:snippet]"
+
     static func outgoingSnippet(_ text: String) -> String {
         let shown = visible(text)
-        let marked = redactor.redactCollectingSecrets(shown)
+        let marked = redactor.redact(shown)
         let plain = unhighlighted(shown)
-        guard plain != shown else { return marked.text }
-        let carried = marked.secrets.flatMap { secret in
-            [secret, Redactor.Secret(text: unhighlighted(secret.text), mask: secret.mask)]
-        }
-        let union = redactor.redact(plain, carrying: carried)
-        return unhighlighted(marked.text) == union ? marked.text : union
+        guard plain != shown else { return marked }
+        let unmarked = redactor.redact(plain)
+        if marked == shown { return unmarked == plain ? marked : unmarked }
+        return unhighlighted(marked) == unmarked ? marked : withheldSnippet
     }
 
     private static let highlights = Set([MomentStore.highlightStart, MomentStore.highlightEnd])
