@@ -4,6 +4,8 @@ Recall records what is on your Mac's screen and what you hear, so you can search
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
 
+New here? [First run](docs/first-run.md) records one harmless moment and finds it again. [Features](docs/FEATURES.md) lists what Recall does, what is opt-in and what it does not do.
+
 ## Status
 
 Milestones 1 and 2 are merged. A menu bar app records screen text, audio and a video of the screen, turns speech into text with speaker names, and indexes everything for search by words and by meaning. You can search in the native search panel, from a terminal, on the search page in your browser (`recall ui`), or from other programs through a local REST and MCP server.
