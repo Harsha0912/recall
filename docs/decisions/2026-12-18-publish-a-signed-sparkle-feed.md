@@ -202,3 +202,7 @@ alerts show only the version. `CFBundleVersion` must grow with every
 release, or Sparkle offers nothing. The feed URL and key go into the
 app, so moving the feed or replacing the key needs a release that still
 trusts the old ones.
+
+## Build order
+
+Build the command first and the app last. SwiftPM can remove Sparkle from the products folder when the last requested product is the command, because only the app links the framework. Packaging must fail if the executable links a framework that is absent.

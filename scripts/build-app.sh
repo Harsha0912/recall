@@ -19,8 +19,8 @@ if shipping_build && [[ -z "$SOURCE_REVISION" ]]; then
 fi
 
 echo "==> Building release binaries"
-swift build -c release --product RecallApp
 swift build -c release --product recall
+swift build -c release --product RecallApp
 BIN="$(swift build -c release --show-bin-path)"
 VERSION="$("$BIN/recall" version)"
 
