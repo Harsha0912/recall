@@ -51,7 +51,7 @@ private final class SteppingClock: @unchecked Sendable {
     }
 }
 
-private final class RetryWaits: @unchecked Sendable {
+final class RetryWaits: @unchecked Sendable {
     private let lock = NSLock()
     private var delays: [TimeInterval] = []
     private var watchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []

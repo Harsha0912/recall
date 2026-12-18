@@ -40,6 +40,7 @@ actor StreamRecorder {
     private var offSince: ContinuousClock.Instant?
     private var offDuringStart: [Range<ContinuousClock.Instant>] = []
     private var failuresInARow = 0
+    private var runSamples = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -224,6 +225,7 @@ actor StreamRecorder {
         running = true
         discardOnStop = false
         runningSince = now()
+        runSamples = 0
         samplesIn = continuation
         phase = .recording
         drainTask = Task { await self.drain(pieces, session: current) }
@@ -265,12 +267,17 @@ actor StreamRecorder {
         }
         await stopInput(keepingOpenChunk: true)
         guard wanted else { return }
-        failuresInARow += 1
+        failuresInARow = heardSteadyAudio ? 1 : failuresInARow + 1
         phase = .waiting(reason)
         scheduleRetry(
             after: failuresInARow == 1
                 ? timing.afterInterruption : timing.delay(afterFailures: failuresInARow)
         )
+    }
+
+    private var heardSteadyAudio: Bool {
+        stream == .mic
+            && Double(runSamples) / Double(AudioChunk.transcriptionSampleRate) >= timing.steadyAudio
     }
 
     private func scheduleRetry(after delay: TimeInterval) {
@@ -315,6 +322,7 @@ actor StreamRecorder {
                     startsNewStretch = true
                 }
                 if reportsStreamCounts { processedSamples += piece.range.count }
+                runSamples += piece.range.count
                 for chunk in chunker.appendSlice(
                     batch.samples[piece.range],
                     startingAt: piece.startedAt
