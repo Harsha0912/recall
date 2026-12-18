@@ -304,12 +304,72 @@ struct MCPVisualGateTests {
         let all = try rig.request(on: live)
         rig.gate.revokeAll()
         #expect(rig.status(all) == .revoked)
-        let session = try rig.request(on: live)
-        rig.gate.revoke(session: live.recipient.session)
-        #expect(rig.status(session) == .revoked)
+        #expect(rig.trust.ended.value == [connection.recipient.session, live.recipient.session])
         let declined = try rig.request(on: live)
         rig.gate.decline(attempt: declined.attempt)
         #expect(rig.status(declined) == .declined)
+
+        let cut = try rig.connect()
+        let session = try rig.request(on: cut)
+        rig.gate.revoke(session: cut.recipient.session)
+        rig.gate.revoke(session: cut.recipient.session)
+        rig.gate.disconnect(cut)
+        #expect(rig.status(session) == .revoked)
+        #expect(rig.reask(on: cut) == nil)
+        #expect(rig.gate.pairing(on: cut) == .refused)
+        #expect(
+            rig.trust.ended.value == [
+                connection.recipient.session, live.recipient.session, cut.recipient.session,
+            ]
+        )
+    }
+
+    @Test func aConnectionMayAskSixTimesAMinute() throws {
+        let rig = GateRig()
+        let connection = try rig.connect()
+        let limit = VisualLimits().requests
+        #expect(limit == 6)
+        var last: VisualPending?
+        for _ in 0..<limit { last = try rig.request(on: connection) }
+        let kept = try #require(last)
+
+        #expect(rig.reask(on: connection) == nil)
+        #expect(rig.status(kept) == .awaiting)
+        #expect(rig.reask(on: try rig.connect()) != nil)
+        rig.advance(.seconds(60))
+        #expect(rig.reask(on: connection) != nil)
+    }
+
+    @Test func everyStopEndsADeliveryInProgress() throws {
+        let rig = GateRig()
+        let connection = try rig.connect()
+        func delivering() throws -> (VisualPending, VisualClaim) {
+            let pending = try rig.request(on: connection)
+            _ = rig.approve(pending)
+            return (pending, try #require(rig.gate.consume(pending.attempt, on: connection)))
+        }
+        func committed(_ claim: VisualClaim) -> Bool {
+            rig.gate.commit(claim, on: connection, digests: claim.stills.map(\.sha256))
+        }
+
+        let (declined, first) = try delivering()
+        #expect(rig.gate.decline(attempt: declined.attempt) == .declined)
+        #expect(!committed(first))
+        #expect(rig.status(declined) == .declined)
+
+        let (superseded, second) = try delivering()
+        let newer = try rig.request(on: connection)
+        #expect(rig.status(superseded) == .cancelled)
+        rig.gate.release(second)
+        #expect(!committed(second))
+        #expect(rig.status(superseded) == .cancelled)
+        #expect(rig.status(newer) == .awaiting)
+
+        let (stuck, third) = try delivering()
+        rig.advance(.seconds(60))
+        #expect(rig.status(stuck) == .expired)
+        #expect(!committed(third))
+        #expect(rig.status(stuck) == .expired)
     }
 
     @Test func aRevokedSubmissionCanNeverRecordAndRevokeReportsDelivery() throws {

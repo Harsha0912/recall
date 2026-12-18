@@ -4,45 +4,48 @@ Text tools can tell an AI app what was on screen. They cannot show it. This adds
 
 ## What you get today
 
-Nothing changes. `tools/list` still returns nine tools, and a call to `get_screen_image` gets the same "Unknown tool" error as any other unknown name. The tenth tool exists only on an `MCPServer` built with a `VisualSharing` value, through an initializer that is internal to `RecallServer`. Only tests use it. No setting, environment variable or tool argument can turn it on, and passing `approved` or `registration` as an argument is refused as an unknown parameter.
+Nothing changes. Over stdio and HTTP, `tools/list` still returns nine tools, and a call to `get_screen_image` gets the same "Unknown tool" error as any other unknown name. The tenth tool exists only on an `MCPServer` built with a `VisualChannel`: a `VisualGate` and a connection that gate attested. Nothing outside tests builds one. No setting, environment variable or tool argument can turn it on.
 
 ## The rule
 
-Access to screen text is not access to pixels. A still is shared only when an approval names that exact image for that exact recipient.
+Access to screen text is not access to pixels. A still is shared only when the person approved that exact image for that exact connection.
 
-- The approval names the frame row, its capture time, its display, the SHA-256 of the image bytes, the data folder, the user and the recipient. It lasts at most 10 minutes.
-- One request uses up every approval it picks, whether or not the still is then shared. A second request cannot probe the same approval at another time to learn when the screen changed.
-- The recipient is an AI app registration: the app and the registration ID in its `mcp-<app>.json` owner file. The server reads that file on every call and again after decoding. A disconnect, or the same ID under two apps, suspends every approval for it, and a new registration always gets a new ID, so old approvals never match it. The client name a caller sends is never used.
-- An approval holds no pixels. The server decodes the frame again, encodes it the same way and shares it only when the digest matches. So the bytes sent are the bytes that were approved, and deleting a recording ends its approvals with no extra work.
-- A request is `at`, one exact UTC time, or `since` and `until`, an exact interval of at most 60 seconds. Relative times such as `2h` and times with another offset are refused. A reply carries at most 3 stills. In an interval, a still that fails a check is left out and the others are still shared.
-- For `at`, the still is the newest frame on its display at or before that time, at most 5 seconds old, with the same app still seen at that time and the same video file still recording. A later frame is never used, and neither is the nearest frame within 10 minutes that `/v1/frame` accepts. Times are compared to the millisecond, so asking for a still at the time its reply reported finds it.
-- Every refusal of a well-formed request gives the same reply, "Unavailable" with no pixels, so a refusal does not reveal whether a hidden app or a deleted frame was there. The one exception is older than this change: when the settings file cannot be read, every tool call gets a JSON-RPC error before the tool runs.
-- The tool says it is not read-only, because a call spends approvals.
+- A connection is attested once, from evidence a signed Recall relay supplies: a one-time 32-byte nonce no older than 10 seconds, the same user, a specific signed relay and a specific signed launcher in another process, and a registration with an owner. Shells, interpreters and other generic runtimes are refused as launchers. The client name a caller sends is never used.
+- Before any request, the connection must be paired: the person matches a short code shown for that connection. Pairing ends when the connection closes or the person revokes it. A revoked connection cannot ask for a new code.
+- Each request opens one attempt bound to its connection. A newer request on the same connection ends the older one, even mid-delivery. A connection can make at most 6 requests a minute.
+- The person previews the candidate stills and approves once. The approval names each still's frame, display, capture time and the SHA-256 of its image bytes. Only the connection that asked can fetch it, once, within 60 seconds. A review expires after 2 minutes.
+- An approval holds no pixels. The server decodes the frame again, encodes it the same way and shares it only when every digest matches. So the bytes sent are the bytes that were approved.
+- Declining, revoking, disconnecting, locking the screen, losing the pairing or losing the registration ends an open attempt, including one being decoded. A fetch the client cancels before anything is sent keeps the approval for the same connection.
+- A request is `at`, one exact UTC time, or `since` and `until`, an exact interval of at most 60 seconds. Relative times such as `2h` and times with another offset are refused. A reply carries at most 3 stills. An interval is all or nothing: if any approved still fails a check, nothing is shared.
+- For `at`, the still is the newest frame on its display at or before that time, at most 5 seconds old, with the same app still seen at that time and the same video file still recording. A later frame is never used. Times are compared to the millisecond.
+- Every refusal of a well-formed request gives the same reply, "unavailable" with no pixels, so a refusal does not reveal whether a hidden app or a deleted frame was there. The one exception is older than this change: when the settings file cannot be read, every tool call gets a JSON-RPC error before the tool runs.
+- The tool says it is not read-only, because a fetch spends an approval.
 
 ## What is checked
 
-`VisualEvidence.source` in `Sources/RecallServer/RecallQueries+Visual.swift` runs before decoding and again after it, each time with freshly read settings:
+`VisualEvidence.source` in `Sources/RecallServer/RecallQueries+Visual.swift` runs for the preview, and for a fetch both before decoding and after it, each time with freshly read settings:
 
+- A witness of the apps visible in that frame, from the capture record through a `VisualOrigin`. A frame with no witness, an empty list or a blank app is refused. Every witnessed app is checked against excluded apps and hide-from-AI rules. Any browser window, or any browser app in the list, is refused while hidden sites exist. The only origin in this change proves nothing, so every frame is refused until a capture record backs it.
 - The frame row, its video file row and that no other frame shares its instant.
 - No other display recorded anything within an hour before or after, and no frame from another display within 2 seconds.
 - No away stretch within 2 seconds.
 - A linked moment, and a known app in front that was seen both at or before the frame and at or after it, with the same app in every moment within 2 seconds.
-- Excluded apps, blocked sites, private-window titles and hide-from-AI rules, against every one of those moments across its whole seen span. A private-window title is refused even when private windows are recorded.
+- Excluded apps, blocked sites, private-window titles and hide-from-AI rules, against every one of those moments across its whole seen span. A browser in front with no known address is refused.
 - The visual record is not turned off.
 
 Decoding reads the encrypted file into memory (`VisualMovie`), so no plain copy of the video is written.
 
 ## What it costs
 
-- A still is a JPEG with a longest edge of 768 pixels and at most 196,608 bytes, so three fit in one reply under 1 MiB. It carries no Exif or other metadata: the encoder keeps only the JFIF header, the tables, one frame header and the scans, and those are the bytes that are previewed, hashed and sent. Small text on a large screen may not be readable.
-- Pixels are not masked. The redaction rules cover text only, so the preview before approval is the only protection for a secret that is visible in the image.
-- A frame is judged by the app in front. A hidden app in a window behind it, or beside it in split view, can still appear. So can a hidden app on a second display that recorded nothing within the hour, or whose video file was still open. The preview has to carry that weight until frames record which windows were on screen.
-- A moment's span is read as one unbroken sighting. A hidden app with no title and no text that was in front for a moment between two sightings of the same app leaves no trace and would pass.
-- The registration ID is not a secret. Any process of the same user that starts `recall mcp` with it is taken for that app. The step that turns this on must tie the recipient to something the caller cannot choose.
+- A still is a JPEG with a longest edge of 768 pixels and at most 196,608 bytes, so three fit in one reply under 1 MiB. It carries no Exif or other metadata. Small text on a large screen may not be readable.
+- Pixels are not masked. The preview before approval is the only protection for a secret that is visible in the image.
+- The witness lists apps, not sites or private windows. A site blocked after capture, or a private browser window, behind the front app is caught only when hidden sites exist, or by the person in the preview.
+- A moment's span is read as one unbroken sighting. A hidden app with no title and no text that was in front for a moment between two sightings of the same app leaves no trace in the moments.
 - Anything unclear is refused: two displays, an app change within 2 seconds, a frame with no linked moment, a frame whose pixels changed while the text did not.
-- A request that picks an approval and then fails spends it, and the person has to approve again.
-- Sharing depends on the decode and the JPEG encoder giving the same bytes twice. If they ever differ, the reply is "Unavailable".
-- The whole encrypted video file is read into memory to decode a frame, up to 256 MB, once per request.
-- The store that carries approvals from the app to `recall mcp`, and the window where a person previews and approves, are not built. That store must not be a file another process can write. Its `redeem` must work across processes as one step that consumes the whole batch or nothing, and must itself refuse anything revoked, expired or approved for another recipient.
+- Sharing depends on the decode and the JPEG encoder giving the same bytes twice. If they ever differ, the reply is "unavailable".
+- One encrypted video file at a time is read into memory to decode a frame, up to 256 MB.
+- An expired review or fetch window is noticed on the next call to the gate, so the approval window should count down from the deadline it was given.
+- The screen lock, pairing and registration are read again just before the final commit. The app must also tell the gate when they change, so open attempts end at once.
+- The relay, the pairing screen, the approval window and the capture witness are not part of this change.
 
-Tests: `Tests/RecallServerTests/MCPVisualTests.swift` and `MCPVisualEvidenceTests.swift`, on synthetic recordings. The protocol tests go through `MCPServer.handle`. A few check the preview's reason or the encoder directly.
+Tests: `Tests/RecallServerTests/MCPVisualGateTests.swift`, `MCPVisualTests.swift` and `MCPVisualEvidenceTests.swift`, on synthetic recordings and injected relay evidence. The protocol tests go through `MCPServer.handle`.

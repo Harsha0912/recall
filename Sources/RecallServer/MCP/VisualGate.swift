@@ -53,6 +53,8 @@ package struct VisualLimits: Sendable {
     package var wait: Duration = .seconds(20)
     package var poll: Duration = .milliseconds(50)
     package var memory: Duration = .seconds(86_400)
+    package var requests = 6
+    package var requestWindow: Duration = .seconds(60)
 
     package init() {}
 }
@@ -155,12 +157,15 @@ package final class VisualGate: Sendable {
     }
 
     package func revoke(session: UUID) {
-        update { state, now in
+        let closed = update { state, now in
             for (id, attempt) in state.attempts where attempt.recipient.session == session {
                 state.end(id, .revoked, now: now)
             }
+            let open = state.connections.count
+            state.connections = state.connections.filter { $0.value.session != session }
+            return state.connections.count < open
         }
-        trust.end(session: session)
+        if closed { trust.end(session: session) }
     }
 
     package func revokeAll() {
@@ -210,7 +215,7 @@ package final class VisualGate: Sendable {
     package func decline(attempt id: UUID) -> VisualAttemptStatus? {
         update { state, now in
             switch state.attempts[id]?.phase {
-            case .awaiting, .approved: state.end(id, .declined, now: now)
+            case .awaiting, .approved, .delivering: state.end(id, .declined, now: now)
             default: break
             }
             return state.attempts[id]?.status
@@ -252,10 +257,13 @@ package final class VisualGate: Sendable {
         let refused = locked() || !standing(connection.recipient)
         return update { state, now in
             guard !refused, let recipient = state.connections[connection.id] else { return nil }
+            let recent = state.asked[connection.id, default: []]
+            guard recent.count < limits.requests else { return nil }
+            state.asked[connection.id] = recent + [now]
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 switch attempt.phase {
-                case .awaiting, .approved: state.end(id, .cancelled, now: now)
-                case .delivering, .ended: break
+                case .awaiting, .approved, .delivering: state.end(id, .cancelled, now: now)
+                case .ended: break
                 }
             }
             let id = UUID()
@@ -487,6 +495,7 @@ package final class VisualGate: Sendable {
         var nonces: [Data: ContinuousClock.Instant] = [:]
         var connections: [UUID: VisualRecipient] = [:]
         var attempts: [UUID: Attempt] = [:]
+        var asked: [UUID: [ContinuousClock.Instant]] = [:]
         var submissions: [UUID: Use] = [:]
         var events: [VisualEvent] = []
         var wall = Date.distantPast
@@ -508,7 +517,8 @@ package final class VisualGate: Sendable {
                 switch attempt.phase {
                 case .awaiting where now >= attempt.reviewUntil:
                     end(id, .expired, now: now)
-                case .approved(_, let fetchUntil) where now >= fetchUntil:
+                case .approved(_, let fetchUntil) where now >= fetchUntil,
+                    .delivering(_, let fetchUntil, _) where now >= fetchUntil:
                     end(id, .expired, now: now)
                 default:
                     break
@@ -517,6 +527,10 @@ package final class VisualGate: Sendable {
             let horizon = limits.review + limits.fetch + limits.attestation
             attempts = attempts.filter { entry in
                 entry.value.endedAt.map { now - $0 < horizon } ?? true
+            }
+            asked = asked.compactMapValues { times in
+                let recent = times.filter { now - $0 < limits.requestWindow }
+                return recent.isEmpty ? nil : recent
             }
             submissions = submissions.filter { now - $0.value.at < limits.memory }
             nonces = nonces.filter { now - $0.value < limits.attestation }

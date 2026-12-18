@@ -133,7 +133,9 @@ struct VisualEvidence: Sendable {
                 throw VisualWithheld.hidden
             }
         }
-        if browserWindows > 0, !policy.hidden.hosts.isEmpty { throw VisualWithheld.hidden }
+        let browsing =
+            browserWindows > 0 || apps.contains { BrowserURLReader.isBrowser(bundleID: $0) }
+        if browsing, !policy.hidden.hosts.isEmpty { throw VisualWithheld.hidden }
         guard let segment = try raw.video.segment(id: frame.videoSegmentID) else {
             throw VisualWithheld.deleted
         }
@@ -255,6 +257,7 @@ extension RecallQueries {
         let image: CGImage
         do {
             let file = source.segment.file
+            if movies[file] == nil { movies.removeAll() }
             let movie = try movies[file] ?? VisualMovie(data: mediaFiles.store().read(file))
             movies[file] = movie
             image = try await movie.image(

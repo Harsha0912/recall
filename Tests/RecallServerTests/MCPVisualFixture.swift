@@ -292,6 +292,7 @@ struct VisualFixture {
         var limits = VisualLimits()
         limits.wait = .seconds(10)
         limits.poll = .milliseconds(5)
+        limits.requests = 1_000
         return limits
     }
 

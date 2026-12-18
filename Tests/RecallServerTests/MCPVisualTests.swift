@@ -237,6 +237,29 @@ struct MCPVisualTests {
         #expect(await fixture.user.eventually { $0.open.isEmpty })
     }
 
+    @Test func aConnectionThatAsksTooOftenReachesNoOne() async throws {
+        var limits = VisualFixture.limits
+        limits.requests = VisualLimits().requests
+        let allowed = limits.requests
+        let fixture = try await VisualFixture.make(limits: limits)
+        defer { fixture.remove() }
+        let server = try fixture.server()
+
+        for _ in 0..<allowed {
+            #expect(try await screenImage(server, ["at": fixture.at(2)]).isUnavailable)
+        }
+        #expect(await fixture.user.eventually { $0.requests.value.count == allowed })
+        try fixture.approve(fixture.frames[1])
+        let refused = try await screenImage(server, ["at": fixture.at(2)])
+
+        #expect(refused.isUnavailable)
+        #expect(refused.request == nil)
+        #expect(!(await fixture.user.eventually { $0.requests.value.count > allowed }))
+        #expect(fixture.opens.value == 0)
+        let other = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
+        #expect(other.images.count == 1)
+    }
+
     @Test func onlyExactUTCTimesAndKnownArgumentsAreAccepted() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
@@ -326,7 +349,7 @@ struct MCPVisualTests {
         #expect(fixture.gate.status(attempt: attempt) == .failed)
     }
 
-    @Test func sharingRulesChangedAfterApprovalWithholdTheStill() async throws {
+    @Test func sharingRulesChangedBeforeThePreviewWithholdTheStill() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
         let later = fixture.start.addingTimeInterval(7).timeIntervalSinceReferenceDate
@@ -388,13 +411,17 @@ struct MCPVisualTests {
         }
         func latest() -> UUID? { user.requests.value.last?.attempt }
 
-        #expect(try await decoded { gate.revokeAll() }.isUnavailable)
+        let first = try fixture.connect()
+        #expect(try await decoded(on: first) { gate.revokeAll() }.isUnavailable)
         #expect(latest().flatMap { gate.status(attempt: $0) } == .revoked)
+        #expect(trust.ended.value == [first.recipient.session])
 
         let leaving = try fixture.connect()
         #expect(try await decoded(on: leaving) { gate.disconnect(leaving) }.isUnavailable)
         #expect(latest().flatMap { gate.status(attempt: $0) } == .disconnected)
-        #expect(trust.ended.value == [leaving.recipient.session])
+        #expect(trust.ended.value == [first.recipient.session, leaving.recipient.session])
+        gate.disconnect(leaving)
+        #expect(trust.ended.value == [first.recipient.session, leaving.recipient.session])
 
         #expect(try await decoded { locked.update { $0 = true } }.isUnavailable)
         locked.update { $0 = false }
@@ -414,14 +441,22 @@ struct MCPVisualTests {
         )
         trust.owners.update { $0[registration] = "t3" }
 
+        let later = start.addingTimeInterval(7).timeIntervalSinceReferenceDate
+        let span = #"{"bundleID":"example.sketch","start":\#(later),"end":\#(later + 1)}"#
         for rule in [
             #"{"claudeHiddenBundleIDs":["example.sketch"]}"#,
+            #"{"claudeHiddenHosts":["example.com"]}"#,
+            #"{"aiHiddenIntervals":[\#(span)]}"#,
             #"{"excludedBundleIDs":["example.sketch"]}"#,
+            #"{"excludedHosts":["draw.example.com"]}"#,
+            #"{"visualRecord":{"enabled":false}}"#,
         ] {
             #expect(
                 try await decoded { _ = try? VisualFixture.configure(rule, in: folder) }
-                    .isUnavailable
+                    .isUnavailable,
+                "\(rule)"
             )
+            #expect(latest().flatMap { gate.status(attempt: $0) } == .failed, "\(rule)")
             try fixture.configure("{}")
         }
 
@@ -472,7 +507,6 @@ struct MCPVisualTests {
     @Test func framesWithoutAWitnessedSurfaceOrWithAnUnknownAddressAreWithheld() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        let server = try fixture.server()
         let frame = fixture.frames[1]
         let surfaces: [(VisualSurface, VisualWithheld, String)] = [
             (.unproven, .unprovenOrigin, "{}"),
@@ -490,6 +524,10 @@ struct MCPVisualTests {
                 .witnessed(bundleIDs: ["example.sketch"], browserWindows: 1),
                 .hidden, #"{"claudeHiddenHosts":["bank.example.org"]}"#
             ),
+            (
+                .witnessed(bundleIDs: ["example.sketch", "com.apple.Safari"], browserWindows: 0),
+                .hidden, #"{"claudeHiddenHosts":["bank.example.org"]}"#
+            ),
         ]
 
         for (surface, reason, config) in surfaces {
@@ -497,7 +535,9 @@ struct MCPVisualTests {
             fixture.origin.fallback.update { $0 = surface }
             #expect(try await fixture.preview(frame) == .failure(reason), "\(surface)")
             try fixture.approve(frame, as: .forge)
-            #expect(try await screenImage(server, ["at": fixture.at(2)]).isUnavailable)
+            #expect(
+                try await screenImage(try fixture.server(), ["at": fixture.at(2)]).isUnavailable
+            )
         }
         #expect(fixture.opens.value == 0)
 
