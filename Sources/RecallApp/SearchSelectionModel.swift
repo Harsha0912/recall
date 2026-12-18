@@ -44,7 +44,7 @@ final class SearchSelectionModel: ObservableObject {
     @Published private(set) var summary = SearchSelection.Summary()
     @Published private(set) var rejected = 0
     @Published private(set) var withdrawn = 0
-    private(set) var withdrawnChanged = 0
+    @Published private(set) var withdrawnChanged = 0
     @Published private(set) var away = false
     private(set) var rows = SearchRows() {
         didSet { changes.send() }
@@ -85,12 +85,19 @@ final class SearchSelectionModel: ObservableObject {
         apply(next)
         let counted = selection.summary(in: rows)
         if counted != summary { summary = counted }
-        if dropped.missing > 0 {
-            withdrawnChanged += dropped.changed
-            withdrawn += dropped.missing
+        if dropped.missing > 0 || (withdrawn > 0 && dropped.changed > 0) {
+            if dropped.changed > 0 { withdrawnChanged += dropped.changed }
+            if dropped.missing > 0 { withdrawn += dropped.missing }
         } else if dropped.changed > 0 {
             rejected += dropped.changed
         }
+    }
+
+    func settle(items: [SearchItem], scope request: SearchRequest) {
+        sync(items: items, scope: request)
+        guard withdrawn > 0, rejected > 0 else { return }
+        withdrawnChanged += rejected
+        rejected = 0
     }
 
     var withdrawnNotice: String? {
@@ -248,7 +255,7 @@ final class SearchSelectionModel: ObservableObject {
     }
 
     private func forgetWithdrawn() {
-        withdrawnChanged = 0
+        if withdrawnChanged != 0 { withdrawnChanged = 0 }
         if withdrawn != 0 { withdrawn = 0 }
     }
 

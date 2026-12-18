@@ -487,6 +487,23 @@ private final class Steps {
     #expect(model.marks.selection.count == 1)
     let handed = model.marks.handoff(context: fixture.context) { _ in true }
     #expect(handed?.items.map(\.rowKey) == [steady])
+
+    try removeSpeech(fixture, from: 10, through: 10)
+    try said(fixture, at: 200)
+    await model.renewLatest(using: fixture.search)
+    model.requestLatest()
+    await model.showLatest(using: fixture.search)
+
+    #expect(model.items.count == 5)
+    #expect(model.items.first?.time == fixture.start.addingTimeInterval(200))
+    #expect(model.marks.selection.isEmpty)
+    #expect(model.marks.rejected == 0)
+    #expect(
+        model.marks.withdrawnNotice
+            == "2 moments changed or are no longer available and were deselected"
+    )
+    let nothing = model.marks.handoff(context: fixture.context) { _ in true }
+    #expect(nothing == nil)
 }
 
 @MainActor @Test func latestNeverShowsABufferedRecordDeletedOrHiddenSinceItWasRead() async throws {

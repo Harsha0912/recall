@@ -420,11 +420,11 @@ final class SearchPanelModel: ObservableObject {
                     guard self.session == session, self.version == version, allowed(),
                         latestDemand == demand, !Task.isCancelled, watched == input
                     else { return }
-                    guard !marks.selection.isEmpty, items.count == shown.count else { continue }
+                    guard !marks.selection.isEmpty, items == shown else { continue }
                     let joined = PanelSearch.merge(checked.rows, into: checked.shown)
                     furthest = 0
                     current(ready.mark)
-                    marks.sync(items: checked.shown, scope: request)
+                    marks.settle(items: checked.shown, scope: request)
                     items = joined
                     selection = 0
                     marks.scrollToTop()
