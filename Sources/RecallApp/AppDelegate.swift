@@ -80,6 +80,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let onboarding = OnboardingRecord.load(from: dataDirectory)
+        do {
+            try controller.pauseIfFirstLaunch(record: onboarding)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Recall could not start safely"
+            alert.informativeText =
+                "Recording has not started. Check available disk space and write access to the Recall data folder, then reopen Recall."
+            alert.addButton(withTitle: "Quit Recall")
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
         watchControlFile()
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         saveFramesWhenTimelineOpens()
@@ -92,20 +105,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
         statusWriter.write(controller.state)
-        showOnboardingIfNeeded()
+        showOnboardingIfNeeded(record: onboarding)
         attachLifecycle()
         startHousekeeping()
         setUpGoogleDrive()
         start()
     }
 
-    private func showOnboardingIfNeeded() {
+    private func showOnboardingIfNeeded(record: OnboardingRecord?) {
         let window = OnboardingWindow.shared(for: dataDirectory)
         window.onOpenSearch = { [weak self] in self?.openSearchPage() }
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
-        let opened = window.showIfNeeded(controller: controller)
+        let opened = window.showIfNeeded(record: record)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
         }

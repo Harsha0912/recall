@@ -40,9 +40,9 @@ final class AppController {
         }
     }
 
-    func pauseIfFirstLaunch(record: OnboardingRecord?) {
+    func pauseIfFirstLaunch(record: OnboardingRecord?) throws {
         guard record == nil else { return }
-        try? perform(.pause)
+        try perform(.pause)
     }
 
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
