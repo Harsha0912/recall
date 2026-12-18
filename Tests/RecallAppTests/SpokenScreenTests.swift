@@ -287,6 +287,12 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
     #expect(focused.frames == [[]])
 }
 
+private func heard(_ fixture: TimelineFixture, _ offset: TimeInterval, length: TimeInterval)
+    throws -> SearchItem
+{
+    try fixture.speech(offset, length: length, segment: try fixture.recording(33, seconds: 8))
+}
+
 private func everywhere(
     _ fixture: TimelineFixture,
     _ spoken: SearchItem,
@@ -304,6 +310,7 @@ private func everywhere(
         context: context,
         window: window
     )
+    #expect(replay.selection.stretches.map(\.start) == [window.start])
     let focused = try await TimelineEvidence.load(items: [spoken], context: context)
     let detail = try await TimelineEvidence.screen(
         during: RecentReplayWindow(start: record.startedAt, end: record.endedAt),
@@ -333,7 +340,7 @@ private func everywhere(
     let context = fixture.context
     _ = try fixture.moment(20, updated: 30, app: "Later")
     try fixture.frameRows([23, 26, 35, 40])
-    let spoken = try fixture.speech(35.25, length: 2.5)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
 
     #expect(
         try await everywhere(fixture, spoken, at: [35.25, 35.5, 36.75, 37.25, 37.5])
@@ -359,7 +366,7 @@ private func everywhere(
     defer { fixture.clean() }
     _ = try fixture.moment(20, updated: 30, app: "Later")
     try fixture.frameRows([33.25, 35.5, 38.5, 45])
-    let spoken = try fixture.speech(35.25, length: 5)
+    let spoken = try heard(fixture, 35.25, length: 5)
 
     #expect(
         try await everywhere(
@@ -376,7 +383,7 @@ private func everywhere(
     _ = try fixture.moment(20, updated: 30, app: "Later")
     try fixture.frameRows([35, 40])
     try fixture.frameRows([34.5], display: 2)
-    let spoken = try fixture.speech(35.25, length: 2.5)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
 
     #expect(try await everywhere(fixture, spoken, at: [35.25, 36]) == [nil, nil])
 }
@@ -387,13 +394,14 @@ private func everywhere(
     let context = fixture.context
     _ = try fixture.moment(30, updated: 34.9, app: "Secret")
     try fixture.frameRows([35, 40])
-    let spoken = try fixture.speech(35.25, length: 2.5)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
     #expect(try await everywhere(fixture, spoken, at: [35.25]) == [35])
+    let wide: [TimeInterval] = [35.25, 35.5, 36, 37, 37.75]
 
     var hiding = context
     hiding.database = context.database.hiding(ShareFilter(bundleIDs: ["test.Secret"]))
     #expect(
-        try await everywhere(fixture, spoken, at: [35.25, 36], context: hiding) == [nil, nil]
+        try await everywhere(fixture, spoken, at: wide, context: hiding) == wide.map { _ in nil }
     )
     let detail = try await TimelineEvidence.screen(
         during: span(fixture, 35.25, 37.75),
@@ -409,24 +417,26 @@ private func everywhere(
     let context = fixture.context
     _ = try fixture.moment(20, updated: 30, app: "Later")
     try fixture.frameRows([35, 40])
-    let spoken = try fixture.speech(35.25, length: 2.5)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
     #expect(try await everywhere(fixture, spoken, at: [35.25]) == [35])
+    let wide: [TimeInterval] = [35.25, 35.5, 36, 37, 37.75]
     _ = try context.database.deleteRecords(
         from: fixture.start.addingTimeInterval(34.9),
         to: fixture.start.addingTimeInterval(35.1)
     )
-    #expect(try await everywhere(fixture, spoken, at: [35.25, 36]) == [nil, nil])
+    #expect(try await everywhere(fixture, spoken, at: wide) == wide.map { _ in nil })
 
     let orphan = try TimelineFixture()
     defer { orphan.clean() }
     _ = try orphan.moment(20, updated: 30, app: "Later")
     try orphan.frameRows([35, 40])
-    let unowned = try orphan.speech(35.25, length: 2.5)
+    let unowned = try heard(orphan, 35.25, length: 2.5)
+    #expect(try await everywhere(orphan, unowned, at: [35.25]) == [35])
     try orphan.context.database.moments.delete(
         from: orphan.start.addingTimeInterval(19),
         to: orphan.start.addingTimeInterval(21)
     )
-    #expect(try await everywhere(orphan, unowned, at: [35.25, 36]) == [nil, nil])
+    #expect(try await everywhere(orphan, unowned, at: wide) == wide.map { _ in nil })
 }
 
 @Test func aFrameSavedUnderThePriorSelectedMomentDoesNotCarryIntoTheSpeech() async throws {
@@ -435,7 +445,7 @@ private func everywhere(
     let context = fixture.context
     let prior = try fixture.moment(33, updated: 35.1, app: "Prior")
     try fixture.frameRows([35])
-    let spoken = try fixture.speech(35.25, length: 2.5)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
 
     #expect(try await everywhere(fixture, spoken, at: [35.25, 36]) == [nil, nil])
     let detail = try await TimelineEvidence.screen(
@@ -506,7 +516,7 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
     _ = try fixture.moment(30, updated: 40, app: "Reading")
     try fixture.frameRows([33.5], display: 2)
     try fixture.frameRows([34.5, 36])
-    let spoken = try fixture.speech(35.25, length: 2.5)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
 
     #expect(try await everywhere(fixture, spoken, at: [35.5, 36.5]) == [34.5, 36])
 }
@@ -517,7 +527,7 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
     _ = try fixture.moment(20, updated: 30, app: "Later")
     try fixture.frameRows([35, 40])
     _ = try fixture.moment(37.2, app: "Popup")
-    let spoken = try fixture.speech(35.25, length: 2.5)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
 
     #expect(try await everywhere(fixture, spoken, at: [36.9, 37.3]) == [35, nil])
 }
@@ -527,7 +537,7 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
     defer { fixture.clean() }
     _ = try fixture.moment(32, app: "Brief")
     try fixture.frameRows([33.5, 40])
-    let spoken = try fixture.speech(35, length: 2.5)
+    let spoken = try heard(fixture, 35, length: 2.5)
 
     #expect(try await everywhere(fixture, spoken, at: [35, 35.25]) == [nil, nil])
     let detail = try await TimelineEvidence.screen(
