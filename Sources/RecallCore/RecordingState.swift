@@ -13,6 +13,12 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var updateStop: UpdateStopRequest?
     public var isAway = false
     public var screenAway = false
+    private var trial: VisualTrial?
+
+    public var visualTrial: VisualTrial {
+        get { trial ?? .off }
+        set { trial = newValue == .off ? nil : newValue }
+    }
 
     public init(
         paused: Bool = false,
@@ -44,6 +50,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
         simulation = try container.decodeIfPresent(SimulationRequest.self, forKey: .simulation)
         request = try container.decodeIfPresent(AppRequest.self, forKey: .request)
         updateStop = try? container.decodeIfPresent(UpdateStopRequest.self, forKey: .updateStop)
+        visualTrial = (try? container.decodeIfPresent(VisualTrial.self, forKey: .trial)) ?? .off
     }
 
     public static let unreadable = RecordingState(paused: true)
@@ -64,5 +71,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
         case simulation, request, updateStop
+        case trial = "visualTrial"
     }
 }

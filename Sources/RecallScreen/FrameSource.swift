@@ -23,17 +23,20 @@ public struct FrameSourceSettings: Equatable, Sendable {
     public var maxFramesPerSecond: Double
     public var exclusions: ExclusionList
     public var ledger: FrameLedger
+    public var trial: VisualTrial
 
     public init(
         resolutionScale: Double,
         maxFramesPerSecond: Double,
         exclusions: ExclusionList,
-        ledger: FrameLedger = FrameLedger()
+        ledger: FrameLedger = FrameLedger(),
+        trial: VisualTrial = .off
     ) {
         self.resolutionScale = resolutionScale
         self.maxFramesPerSecond = maxFramesPerSecond
         self.exclusions = exclusions
         self.ledger = ledger
+        self.trial = trial
     }
 }
 
