@@ -67,7 +67,16 @@ extension SegmentSaver {
         let frames = segment.frames.map {
             PendingFrame(capturedAt: $0.capturedAt, offsetMilliseconds: $0.offsetMilliseconds)
         }
-        guard try CoverageWriter.isLocalOnly(evidence, frames: frames) else {
+        let localOnly: Bool
+        do {
+            localOnly = try CoverageWriter.isLocalOnly(evidence, frames: frames)
+        } catch {
+            if let files = try? mediaFiles.store() {
+                MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
+            }
+            throw error
+        }
+        guard localOnly else {
             let saved = try save(segment)
             let attested = (try? writer.attest(saved, evidence: evidence)) != nil
             return .shareable(saved, attested: attested)
