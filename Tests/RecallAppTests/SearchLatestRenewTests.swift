@@ -317,3 +317,28 @@ func latestMeasuresVisibilityAfterSave() async throws {
     await model.renewLatest(using: fixture.search)
     #expect(model.items.first?.rowKey == .audio(fresh.id))
 }
+
+@MainActor @Test func latestWaitsWhenTheSelectedRowWouldLeaveTheView() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<8 { try speech(fixture, at: Double(index) * 10) }
+    let model = await latestPanel(fixture)
+    let layout = SearchRowLayout()
+    model.marks.viewport = 0
+    model.marks.viewportHeight = layout.frame(3, width: 0).maxY
+    model.move(3)
+    let kept = model.items[model.selection].rowKey
+    let before = model.items.map(\.rowKey)
+    let fresh = try speech(fixture, at: 500)
+
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.map(\.rowKey) == before)
+    #expect(model.selection == 3)
+
+    model.move(-1)
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.first?.rowKey == .audio(fresh.id))
+    #expect(model.selection == 3)
+    #expect(model.items[model.selection].rowKey == before[2])
+    #expect(kept == before[3])
+}

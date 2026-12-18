@@ -284,13 +284,18 @@ final class SearchPanelModel: ObservableObject {
     ) {
         guard renewable == input else { return }
         let kept = items.indices.contains(selection) ? items[selection].rowKey : nil
+        let index = kept.flatMap { key in page.items.firstIndex { $0.rowKey == key } }
+        if let index, index != selection, let height = marks.viewportHeight,
+            SearchRowLayout().frame(index, width: 0).maxY > height
+        {
+            return
+        }
         items = page.items
         note = page.note
         error = nil
         cursor = page.next
         hasMore = page.next != nil
         latestMark = mark
-        let index = kept.flatMap { key in items.firstIndex { $0.rowKey == key } }
         selection = index ?? min(selection, max(items.count - 1, 0))
         furthest = selection
     }
