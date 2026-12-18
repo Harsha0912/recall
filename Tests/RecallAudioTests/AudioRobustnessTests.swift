@@ -7,7 +7,8 @@ import Testing
 
 private func makeRecorder(
     mic: FakeAudioInput,
-    handler: CollectingHandler = CollectingHandler()
+    handler: CollectingHandler = CollectingHandler(),
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
 ) throws -> AudioRecorder {
     let context = try makeTestContext()
     return AudioRecorder(
@@ -17,8 +18,20 @@ private func makeRecorder(
         options: AudioRecorderOptions(streams: [.mic]),
         timing: .fast,
         workFolder: context.dataDirectory.appendingPathComponent("work"),
-        watchesSleep: false
+        watchesSleep: false,
+        now: now
     )
+}
+
+private final class ManualClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = ContinuousClock.now
+
+    var now: ContinuousClock.Instant { lock.withLock { current } }
+
+    func advance(by duration: Duration) {
+        lock.withLock { current += duration }
+    }
 }
 
 @Test func aMissingPermissionIsReportedAndCheckedCalmly() async throws {
@@ -176,6 +189,52 @@ private func makeRecorder(
     await recorder.stop()
     #expect(handler.chunks.isEmpty)
     #expect(mic.startCount == 1)
+}
+
+@Test func audioHeardBeforeAResumeDuringAStartIsNotKept() async throws {
+    let clock = ManualClock()
+    let mic = FakeAudioInput(stoppingStarts: 1, holdingStoppingStarts: true)
+    let handler = CollectingHandler()
+    let recorder = try makeRecorder(mic: mic, handler: handler, now: { clock.now })
+    let starting = Task { try await recorder.start() }
+    defer { mic.releaseStart() }
+    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    let began = Date()
+    let origin = clock.now
+    let heardBeforeResume = { (from: Double, seconds: Double) in
+        mic.push(
+            Array(repeating: 0.5, count: Int((seconds * TestAudio.rate).rounded())),
+            startingAt: began.addingTimeInterval(from),
+            heardAt: origin + .milliseconds(Int64((from * 1000).rounded()))
+        )
+    }
+
+    clock.advance(by: .seconds(1))
+    heardBeforeResume(0, 1)
+    await recorder.apply(RecordingState(paused: true))
+    clock.advance(by: .milliseconds(1500))
+    heardBeforeResume(1, 1.5)
+    clock.advance(by: .milliseconds(500))
+    await recorder.apply(RecordingState(paused: false))
+    heardBeforeResume(2.5, 0.45)
+    heardBeforeResume(2.95, 0.1)
+    mic.push(
+        TestAudio.syllables(seconds: 3),
+        startingAt: began.addingTimeInterval(3),
+        heardAt: origin + .seconds(3)
+    )
+    #expect(mic.startCount == 1)
+    #expect(mic.isHoldingStart)
+    mic.releaseStart()
+    try await starting.value
+
+    #expect(await eventually(within: 5) { handler.chunks.count == 1 })
+    let chunks = handler.chunks
+    #expect(chunks.count == 1)
+    #expect(chunks.allSatisfy { $0.samples.allSatisfy { abs($0) < 0.4 } })
+    #expect(chunks.allSatisfy { $0.startedAt >= began.addingTimeInterval(3) })
+    #expect(chunks.allSatisfy { abs($0.duration - 3) < 0.05 })
+    await recorder.stop()
 }
 
 @Test func pausingWhileWaitingForPermissionStopsChecking() async throws {
