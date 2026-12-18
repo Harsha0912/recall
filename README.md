@@ -599,7 +599,7 @@ Press Control-Option-Command-F to see recent moments. Type words you saw on scre
 
 Open a result to browse nearby frames or play the matching audio. Recent frames can take a few minutes to appear. Recall checks again while the result stays open. Some results have text only.
 
-To avoid recording its own playback, Recall drops microphone and system audio buffers that overlap playback and the next half second. Anything you say during that gap is also lost.
+Sound from a recording starts muted. Before it plays, Recall says what playing will do to each audio stream, including one whose state it cannot tell, and waits for you to choose **Play Sound**. While Recall plays sound, microphone recording pauses, so anything you say then is not recorded. System audio keeps recording, without Recall's own sound, only when Recall can leave that sound out. Otherwise system audio pauses too. A paused stream stays paused for about half a second after playback ends. If what playing would do changes while sound plays, playback stops and Recall asks again.
 
 ## Replay
 
