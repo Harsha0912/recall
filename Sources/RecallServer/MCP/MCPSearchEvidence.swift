@@ -65,7 +65,12 @@ enum MCPSearchEvidence {
         for name in ["since", "until"] {
             guard let date = try parameters.time(name) else { continue }
             let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded() / 1_000
-            pinned.values[name] = exact(Date(timeIntervalSince1970: milliseconds))
+            let rounded = Date(timeIntervalSince1970: milliseconds)
+            let text = exact(rounded)
+            guard let back = QueryParameters.date(from: text, now: parameters.now),
+                abs(back.timeIntervalSince(rounded)) < 0.001
+            else { continue }
+            pinned.values[name] = text
         }
         return pinned
     }
