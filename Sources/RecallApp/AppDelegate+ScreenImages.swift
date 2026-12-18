@@ -4,7 +4,7 @@ import RecallServer
 
 extension AppDelegate {
     static let screenImageOrigin: (any VisualOrigin)? = VisualCoverageOrigin()
-    static let screenImageRelayShipped = false
+    static let screenImageRelayShipped = true
     static var screenImagesOffered: Bool { screenImageOrigin != nil && screenImageRelayShipped }
 
     static func screenImagesWanted(saved: Bool, offered: Bool = screenImagesOffered) -> Bool {

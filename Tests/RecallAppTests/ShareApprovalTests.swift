@@ -1017,7 +1017,8 @@ struct ShareApprovalTests {
                 #expect(message.hasSuffix("Revoking can’t take it back."))
             case .uncertain:
                 #expect(view.headline == "Possibly released to Claude Desktop")
-                #expect(message.contains("treat it as sent"))
+                #expect(message.contains("can’t tell how much left. Treat it as sent."))
+                #expect(!message.contains("stopped") && !message.contains("Part of it"))
                 #expect(message.hasSuffix("This approval is used up and won’t be retried."))
             case .unreleased:
                 #expect(view.headline == "Not released to Claude Desktop")

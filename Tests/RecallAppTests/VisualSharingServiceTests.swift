@@ -82,14 +82,28 @@ struct VisualSharingServiceTests {
         service.quit()
     }
 
-    @Test func thisBuildOffersNoScreenImagesSoASavedOnStillStartsOff() {
+    @Test func thisBuildOffersScreenImagesButStartsThemOnlyAfterTheSwitchIsSaved() throws {
         #expect(AppDelegate.screenImageOrigin is VisualCoverageOrigin)
-        #expect(AppDelegate.screenImageRelayShipped == false)
-        #expect(AppDelegate.screenImagesOffered == false)
-        #expect(AppDelegate.screenImagesWanted(saved: true) == false)
+        #expect(AppDelegate.screenImageRelayShipped)
+        #expect(AppDelegate.screenImagesOffered)
         #expect(AppDelegate.screenImagesWanted(saved: false) == false)
-        #expect(AppDelegate.screenImagesWanted(saved: true, offered: true))
-        #expect(AppDelegate.screenImagesWanted(saved: false, offered: true) == false)
+        #expect(AppDelegate.screenImagesWanted(saved: true))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-offered-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let choice = ScreenImagesChoice(dataDirectory: directory)
+        #expect(AppDelegate.launchChoice(choice) == false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        var state = MenuState()
+        state.screenImagesOffered = AppDelegate.screenImagesOffered
+        let row = SettingsSection.aiApps.entries(for: state).contains {
+            if case .button(let button) = $0 {
+                return button.action == .toggleScreenImages && !button.isChecked
+            }
+            return false
+        }
+        #expect(row)
     }
 
     @Test func aMissingOrReplacedDatabaseCountsAsLocked() throws {

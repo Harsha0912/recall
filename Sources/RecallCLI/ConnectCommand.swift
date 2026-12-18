@@ -137,7 +137,7 @@ struct ConnectCommand: ParsableCommand {
             return
         }
         guard relay else {
-            print("This recall has no screen image relay yet, so nothing was set up.")
+            print(Self.unavailableNote)
             throw ExitCode.failure
         }
         if !Self.isInsideApp(recall) {
@@ -169,6 +169,10 @@ struct ConnectCommand: ParsableCommand {
         }
         print(Self.visualNote(kind))
     }
+
+    static let unavailableNote =
+        "Screen images aren't available in this copy of Recall yet, so nothing was set up. "
+        + "Your other AI app settings are unchanged."
 
     static func visualNote(_ kind: VisualClientKind) -> String {
         "Screen images stay off until you turn them on in Recall. When a \(kind.displayName) "

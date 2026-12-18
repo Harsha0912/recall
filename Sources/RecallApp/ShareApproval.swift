@@ -409,8 +409,8 @@ enum ShareEnding: Hashable, Sendable {
             "Released once to the paired session at \(Self.clock(time)). "
                 + "Recall can’t confirm it arrived or was read. Revoking can’t take it back."
         case .uncertain(let time):
-            "Releasing to the paired session stopped at \(Self.clock(time)). "
-                + "Part of it may have left Recall, so treat it as sent. "
+            "Recall was releasing it to the paired session at \(Self.clock(time)) "
+                + "and can’t tell how much left. Treat it as sent. "
                 + "This approval is used up and won’t be retried."
         case .unreleased:
             "Nothing left Recall. This approval is used up and won’t be retried."
