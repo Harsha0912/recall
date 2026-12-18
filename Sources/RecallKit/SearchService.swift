@@ -30,6 +30,23 @@ public struct SearchService: Sendable {
             mode = .keyword
             note = "Keyword search only. \(unavailableReason)"
         }
+        func fallBackToKeywords(after error: any Error) throws {
+            guard mode == .hybrid, !(error is CancellationError) else { throw error }
+            try Task.checkCancellation()
+            mode = .keyword
+            note = "Keyword search only. Meaning search failed."
+        }
+        var query: [Float]?
+        if mode != .keyword, let engine, !request.query.trimmingCharacters(in: .whitespaces).isEmpty
+        {
+            try Task.checkCancellation()
+            do {
+                query = try await engine.embed([request.query], as: .query).first
+            } catch {
+                try fallBackToKeywords(after: error)
+            }
+            try Task.checkCancellation()
+        }
         var lists = ResultLists()
         if mode != .meaning {
             try addKeywordResults(for: request, to: &lists)
@@ -37,16 +54,16 @@ public struct SearchService: Sendable {
         if mode != .keyword, let engine {
             do {
                 var combined = lists
-                try await addMeaningResults(for: request, engine: engine, to: &combined)
+                if let query {
+                    try addMeaningResults(for: request, query: query, engine: engine, to: &combined)
+                }
                 let counts = try database.embeddings.counts(model: engine.modelID)
                 lists = combined
                 if counts.indexedMoments == 0, counts.indexedTranscripts == 0 {
                     note = "Nothing is indexed for meaning search yet. Run `recall index run`."
                 }
-            } catch let error where mode == .hybrid && !(error is CancellationError) {
-                try Task.checkCancellation()
-                mode = .keyword
-                note = "Keyword search only. Meaning search failed."
+            } catch {
+                try fallBackToKeywords(after: error)
             }
         }
         let items = lists.fused(limit: request.limit)
@@ -96,12 +113,10 @@ public struct SearchService: Sendable {
 
     private func addMeaningResults(
         for request: SearchRequest,
+        query: [Float],
         engine: any EmbeddingEngine,
         to lists: inout ResultLists
-    ) async throws {
-        guard !request.query.trimmingCharacters(in: .whitespaces).isEmpty,
-            let query = try await engine.embed([request.query], as: .query).first
-        else { return }
+    ) throws {
         let floor = MeaningSearch.weakMatchFloor(model: engine.modelID)
         let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
         let candidates = request.limit * Self.candidateFactor
