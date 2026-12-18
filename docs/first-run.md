@@ -4,6 +4,8 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 ## 1. Install
 
+For a release, start with the source archive linked from its [release page](https://github.com/Harsha0912/recall/releases) and run the last two commands from the extracted folder. The clone below follows the development branch.
+
 Building from source requires an Apple Silicon Mac running macOS 15.6 or later with a compatible Xcode 26 or later. The compiled app targets macOS 14 and later.
 
 ```sh
@@ -21,13 +23,13 @@ Look for a ring icon in the menu bar and a welcome window. If the installer warn
 
 In the welcome window, use the button on each row: Accessibility, Screen & System Audio Recording, Microphone. A row turns green once its switch is on. Screen Recording takes effect after macOS quits and reopens Recall.
 
-You can skip any of them. A skipped permission turns off only its part of Recall.
+Permissions are optional. The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and screen video.
 
 ## 3. Start recording
 
 Recall stays paused until you click **Start recording**. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
 
-The window should say Recall is recording and names the last app and window it saw. The menu bar icon shows a dot.
+The window should say Recall is recording and name the last app and window it saw. The menu bar icon shows a dot.
 
 ## 4. Make a harmless moment
 
@@ -46,7 +48,7 @@ The result should show TextEdit and the time you typed it. Opening it shows near
 The same search from Terminal:
 
 ```sh
-recall search "purple harbor" --since 30m
+recall search "purple harbor" --app TextEdit --since 30m
 ```
 
 Press Control-Option-Command-T to replay the last 30 seconds. Sound starts muted and plays only after you choose **Play Sound**.
@@ -54,6 +56,8 @@ Press Control-Option-Command-T to replay the last 30 seconds. Sound starts muted
 ## 6. Check the deletion scope
 
 Close the TextEdit window first. Open **Delete Recent** in the menu and review the choices. Skip this test if there is anything you want to keep in that period. It removes all activity in the selected range and can remove an entire overlapping recording.
+
+Deletion can also remove older database upgrade backups outside the chosen interval.
 
 Only on a disposable history, choose **Last 15 minutes…** if it includes your sample and confirm. Run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
 

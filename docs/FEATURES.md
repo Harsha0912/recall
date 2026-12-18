@@ -66,7 +66,7 @@ recall status
 
 Expected: the data folder, the moment count and what the app is doing. A missing permission is named, for example "Visual record: needs Screen Recording permission".
 
-### Screen-video options
+### Screen video options
 
 **Steady Video Sampling** aims for one frame per second per display, including pointer movement. It can use more storage. A recording gap can mean a moment is unavailable.
 
@@ -81,7 +81,7 @@ Expected: the data folder, the moment count and what the app is doing. A missing
 | Delete recent | **Delete Recent** (last 5 or 15 minutes, 1 hour, 24 hours) or `recall delete --last 15m --yes` | Deletes text, transcripts, audio, video and vectors in that range, after you confirm |
 | Quit | **Quit Recall** or `recall quit` | Saves the open audio chunk and video file, then exits. `recall quit` waits up to 20 seconds |
 
-Preview the scope before deleting anything. Deleting an interval affects all activity in that range. It can also remove an entire recording that only partly overlaps it.
+Preview the scope before deleting anything. Deleting an interval affects all activity in that range. It can also remove an entire recording that only partly overlaps it, as well as older database upgrade backups from outside the interval.
 
 ```sh
 recall delete --last 5m
