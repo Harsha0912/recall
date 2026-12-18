@@ -326,7 +326,10 @@ struct TimelineEvidence: Sendable {
                 grouping: found.filter { $0.capturedAt < stretch.start },
                 by: \.momentRowID
             ).values.compactMap { group in group.max { $0.capturedAt < $1.capturedAt } }
-            let open = strict ? carried + saved : Self.uncovered(saved, in: stretch)
+            let recent = carried.filter {
+                stretch.start.timeIntervalSince($0.capturedAt) < TimelineStretch.instantDwell
+            }
+            let open = strict ? recent + saved : Self.uncovered(saved, in: stretch)
             let ids = Set(open.compactMap(\.id))
             let kept = strict ? [] : found.filter { $0.id.map { !ids.contains($0) } ?? false }
             found = kept + (try Self.vetted(open, among: carried + saved, database: database))

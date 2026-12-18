@@ -231,7 +231,10 @@ final class MomentDetailModel {
         now: Date,
         wait: @MainActor (Duration) async throws -> Void
     ) async {
-        guard record.endedAt > record.startedAt else { return }
+        guard record.endedAt > record.startedAt else {
+            previewMessage = "No saved frame during this speech."
+            return
+        }
         let token = loadID
         let window = RecentReplayWindow(start: record.startedAt, end: record.endedAt)
         spokenAt = record.startedAt
@@ -259,6 +262,13 @@ final class MomentDetailModel {
             waitingForFrames = false
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            screenTask?.cancel()
+            screenTask = nil
+            imageID = UUID()
+            screen = nil
+            screenFrame = nil
+            image = nil
+            frameLoading = false
             waitingForFrames = false
             previewMessage = "The screen for this speech is no longer available."
         }

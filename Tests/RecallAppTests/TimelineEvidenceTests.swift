@@ -116,7 +116,9 @@ import Testing
     #expect(try await offsets([first]) == [[1]])
     #expect(try await owners(first) == [notes.id])
     #expect(try await offsets([long]) == [[41, 44]])
+    #expect(try await offsets([spoken]) == [[]])
     #expect(try await offsets([early]) == [[]])
+    #expect(try await offsets([spoken, second]) == [[9], []])
     #expect(try await offsets([long, first]) == [[1], [41, 44]])
 
     let evidence = try await TimelineEvidence.load(items: [long], context: context)

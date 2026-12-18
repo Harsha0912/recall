@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 import Testing
 
@@ -84,22 +85,24 @@ func spokenDetailPicksUpAFrameSavedAfterItOpened() async throws {
     let tape = try fixture.recording(8, seconds: 6)
     let spoken = try fixture.speech(9, length: 4, segment: tape)
     let model = MomentDetailModel()
+    let segment = FrameRecorder.segmentDuration(environment: ProcessInfo.processInfo.environment)
     var checks = 0
 
     await model.load(
         item: spoken,
         context: context,
-        now: fixture.start.addingTimeInterval(14),
+        now: fixture.start.addingTimeInterval(13 + segment + 27),
         wait: { _ in
             checks += 1
-            guard checks == 1 else { throw CancellationError() }
             #expect(model.waitingForFrames)
             #expect(model.screen?.frames.isEmpty == true)
             try await fixture.movie(10, first: red, second: blue)
         }
     )
 
-    #expect(checks == 2)
+    #expect(checks == 1)
+    #expect(!model.waitingForFrames)
+    #expect(model.previewMessage == nil)
     #expect(model.screen?.frames.map { seconds($0, fixture) } == [10, 10.75])
     model.seek(to: 1.5)
     await model.settled()
@@ -181,7 +184,7 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
         seconds(screen.frame(at: fixture.start.addingTimeInterval(second)), fixture)
     }
 
-    #expect(screen.frames.map { seconds($0, fixture) } == [2, 9, 14.5])
+    #expect(screen.frames.map { seconds($0, fixture) } == [9, 14.5])
     #expect(shown(8.5) == nil)
     #expect(shown(10) == 9)
     #expect(shown(11.5) == nil)
@@ -208,7 +211,7 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
         to: fixture.start.addingTimeInterval(14.5)
     )
     let deleted = try await TimelineEvidence.screen(during: span(fixture, 8, 20), context: context)
-    #expect(deleted.frames.map { seconds($0, fixture) } == [2, 9])
+    #expect(deleted.frames.map { seconds($0, fixture) } == [9])
     #expect(deleted.frame(at: fixture.start.addingTimeInterval(15)) == nil)
 }
 
