@@ -136,7 +136,7 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
     )
 }
 
-@Test func replayWithholdsRecordsThatChangedAfterTheFetch() async throws {
+@Test func replayTakesAFreshSpeakerLabelButWithholdsErasedRows() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
     let database = fixture.context.database
@@ -147,6 +147,11 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
     let window = replayWindow(fixture, 0, 20)
     let items = try await RecentReplayWindow.items(in: window, context: fixture.context)
     #expect(items.map(\.source) == [kept, renamed, erased].map(\.source))
+    let before = try await TimelineEvidence.load(
+        items: items,
+        context: fixture.context,
+        window: window
+    )
     guard case .audio(var record) = renamed.source else {
         Issue.record("Expected a transcript")
         return
@@ -164,9 +169,84 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
         window: window
     )
 
-    #expect(evidence.lines.map(\.text) == ["Kept"])
-    #expect(evidence.unavailable.map(\.reason) == [.changed, .deleted])
+    let keptSource = try timelineSource(kept)
+    let renamedSource = try timelineSource(renamed)
+    #expect(evidence.lines.map(\.text) == ["Kept", "Renamed"])
+    #expect(evidence.lines.map(\.title) == ["Speaker 1 · Microphone", "Speaker 2 · Microphone"])
+    #expect(evidence.unavailable.map(\.reason) == [.deleted])
     #expect(evidence.selection.length == 20)
+    #expect(evidence.selection.periods.first?.item == items.first)
+    #expect(evidence.speech[keptSource] == before.speech[keptSource])
+    let steady = try #require(before.speech[keptSource])
+    #expect(try steady.isCurrent(in: database))
+    let stale = try #require(before.speech[renamedSource])
+    #expect(try !stale.isCurrent(in: database))
+    let fresh = try #require(evidence.speech[renamedSource])
+    #expect(fresh.record.speaker == "Speaker 2")
+    #expect(fresh.range == stale.range)
+    #expect(try fresh.isCurrent(in: database))
+
+    let focused = try await TimelineEvidence.load(items: items, context: fixture.context)
+    #expect(focused.lines.map(\.text) == ["Kept"])
+    #expect(focused.unavailable.map(\.reason) == [.changed, .deleted])
+}
+
+@Test func replayNeverLetsAReplacedRowRideOnAReusedID() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let database = fixture.context.database
+    let tape = try fixture.recording(0, seconds: 20)
+    let kept = try fixture.speech(2, segment: tape, text: "Kept")
+    let last = try fixture.speech(8, segment: tape, text: "Original")
+    let window = replayWindow(fixture, 0, 20)
+    let items = try await RecentReplayWindow.items(in: window, context: fixture.context)
+    #expect(items.map(\.source) == [kept, last].map(\.source))
+    guard case .audio(let original) = last.source else {
+        Issue.record("Expected a transcript")
+        return
+    }
+    try database.transcripts.delete(
+        from: fixture.start.addingTimeInterval(8),
+        to: fixture.start.addingTimeInterval(10)
+    )
+    let replaced = try database.transcripts.insert(
+        TranscriptRecord(
+            audioSegmentID: tape.id,
+            stream: .mic,
+            startedAt: fixture.start.addingTimeInterval(8),
+            endedAt: fixture.start.addingTimeInterval(10),
+            speaker: "Speaker 1",
+            text: "Replacement"
+        )
+    )
+    #expect(replaced.id == original.id)
+    #expect(try TimelineEvidence.stored(last.source, database: database) != last.source)
+
+    let evidence = try await TimelineEvidence.load(
+        items: items,
+        context: fixture.context,
+        window: window
+    )
+
+    #expect(evidence.lines.map(\.text) == ["Kept"])
+    #expect(evidence.unavailable.map(\.reason) == [.changed])
+    #expect(evidence.speech.count == 1)
+    #expect(
+        !TimelineEvidence.continues(
+            .audio(replaced),
+            from: .audio(original)
+        )
+    )
+    var moved = original
+    moved.startedAt = fixture.start.addingTimeInterval(40)
+    moved.endedAt = fixture.start.addingTimeInterval(42)
+    #expect(!TimelineEvidence.continues(.audio(moved), from: .audio(original)))
+    var unlinked = original
+    unlinked.audioSegmentID = nil
+    #expect(!TimelineEvidence.continues(.audio(unlinked), from: .audio(original)))
+    var relabeled = original
+    relabeled.speaker = "Speaker 3"
+    #expect(TimelineEvidence.continues(.audio(relabeled), from: .audio(original)))
 }
 
 @Test func replaySoundPlaysOnlyTheWindowFromBothOverlappingSources() async throws {

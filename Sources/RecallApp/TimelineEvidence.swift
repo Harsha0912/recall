@@ -88,6 +88,21 @@ struct TimelineEvidence: Sendable {
         }
     }
 
+    static func continues(_ current: SearchItem.Source, from original: SearchItem.Source) -> Bool {
+        switch (original, current) {
+        case (.screen(let old), .screen(let new)):
+            return new.id == old.id && new.timestamp == old.timestamp
+                && new.appName == old.appName && new.bundleID == old.bundleID
+                && new.source == old.source
+                && (new.updatedAt ?? new.timestamp) >= (old.updatedAt ?? old.timestamp)
+        case (.audio(let old), .audio(var new)):
+            new.speaker = old.speaker
+            return new == old && new.audioSegmentID != nil && !new.text.isEmpty
+        default:
+            return false
+        }
+    }
+
     static func speech(for record: TranscriptRecord, database: RecallDatabase) throws
         -> TimelineSpeech?
     {
@@ -139,7 +154,10 @@ struct TimelineEvidence: Sendable {
             guard current == period.item.source else {
                 var item = period.item
                 item.source = current
-                if window != nil, let fresh = TimelinePeriod(item), fresh.source == period.source {
+                if let window, Self.continues(current, from: period.item.source),
+                    let fresh = TimelinePeriod(item), fresh.source == period.source,
+                    fresh.clipped(to: window) != nil
+                {
                     kept.append(fresh)
                 } else {
                     withhold(period.item, .changed)
