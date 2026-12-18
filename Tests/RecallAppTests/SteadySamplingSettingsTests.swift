@@ -30,7 +30,7 @@ private func controlActions(_ entries: [MenuEntry]) -> [ControlAction] {
 }
 
 private func steadyButton(_ state: MenuState) -> MenuButton? {
-    flat(SettingsSection.recording.entries(for: state)).compactMap {
+    flat(SettingsSection.steadyTrialEntries(for: state)).compactMap {
         if case .button(let button) = $0, button.action == .control(.toggleSteadySampling) {
             return button
         }
@@ -103,7 +103,7 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
     #expect(steadyButton(controller.state)?.isChecked == false)
 }
 
-@Test func recordingSettingsPlaceSteadySamplingAfterSaveScreenVideo() {
+@Test func theSteadyToggleWaitsOutsideTheRecordingSection() {
     var state = MenuState()
     state.control = RecordingState(callMode: true, visualRecordEnabled: true)
     state.recordsPrivateWindows = true
@@ -125,14 +125,6 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
                 )
             ),
             .info("Turning off video still allows screen text capture."),
-            .button(
-                MenuButton(
-                    title: "Steady Video Sampling",
-                    action: .control(.toggleSteadySampling),
-                    isChecked: false
-                )
-            ),
-            .info(steadyLine),
             .info("Private windows included"),
             .button(
                 MenuButton(
@@ -142,16 +134,30 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
             ),
         ]
     )
+    #expect(
+        SettingsSection.steadyTrialEntries(for: state) == [
+            .button(
+                MenuButton(
+                    title: "Steady Video Sampling",
+                    action: .control(.toggleSteadySampling),
+                    isChecked: false
+                )
+            ),
+            .info(steadyLine),
+        ]
+    )
 }
 
 @MainActor
 @Test func noSettingsSectionTogglesKeepUnreadAddressLocally() throws {
     var shown = MenuState()
     shown.control.visualTrial.steadySampling = true
-    let actions = SettingsSection.allCases.flatMap { section in
+    let sections = SettingsSection.allCases.flatMap { section in
         controlActions(section.entries(for: MenuState()))
             + controlActions(section.entries(for: shown))
     }
+    let actions = sections + controlActions(SettingsSection.steadyTrialEntries(for: shown))
+    #expect(!sections.contains(.toggleSteadySampling))
     #expect(actions.contains(.toggleSteadySampling))
 
     for keep in [false, true] {

@@ -332,8 +332,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         buttons(SettingsSection.recording.entries(for: state)).map(\.action) == [
-            .control(.toggleCallMode), .control(.toggleVisualRecord),
-            .control(.toggleSteadySampling), .browserAudioSettings,
+            .control(.toggleCallMode), .control(.toggleVisualRecord), .browserAudioSettings,
         ]
     )
     #expect(

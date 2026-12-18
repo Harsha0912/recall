@@ -58,16 +58,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 checked: state.control.visualRecordEnabled
             )
             entries.append(.info("Turning off video still allows screen text capture."))
-            button(
-                "Steady Video Sampling",
-                .control(.toggleSteadySampling),
-                checked: state.control.visualTrial.steadySampling
-            )
-            entries.append(
-                .info(
-                    "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk, so older video is removed sooner."
-                )
-            )
             if let records = state.recordsPrivateWindows {
                 entries.append(
                     .info(records ? "Private windows included" : "Private windows excluded")
@@ -143,6 +133,21 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             entries += state.sourceLines.map(MenuEntry.info)
         }
         return entries
+    }
+
+    static func steadyTrialEntries(for state: MenuState) -> [MenuEntry] {
+        [
+            .button(
+                MenuButton(
+                    title: "Steady Video Sampling",
+                    action: .control(.toggleSteadySampling),
+                    isChecked: state.control.visualTrial.steadySampling
+                )
+            ),
+            .info(
+                "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk, so older video is removed sooner."
+            ),
+        ]
     }
 
     private func localUpdateItems(
