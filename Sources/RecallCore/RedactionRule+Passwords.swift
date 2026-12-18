@@ -48,7 +48,8 @@ extension RedactionRule {
     public static let passwordAssignment = RedactionRule(
         name: "Password assignment",
         label: "password",
-        regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}[:=][\t\p{Zs}\p{Cf}]{0,40}"#
+        regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}"# + assignmentSign
+            + #"[\t\p{Zs}\p{Cf}]{0,40}"#
             + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
         caseInsensitive: true,
         secretGroup: 1
@@ -59,7 +60,7 @@ extension RedactionRule {
         label: "password",
         regex: #"\b"# + spelled("password", "passcode", "passphrase")
             + #"[\t\p{Zs}\p{Cf}]{1,6}(?:is|was)"#
-            + #"[\t\p{Zs}\p{Cf}:]{1,6}"#
+            + #"[\t\p{Zs}\p{Cf}:\x{FF1A}]{1,6}"#
             + #"("# + quotedPassword + #"|[^\s"'\[]{1,64}"# + moreDigits + ")",
         caseInsensitive: true,
         secretGroup: 1
@@ -72,8 +73,8 @@ extension RedactionRule {
 
     private static func numberAfter(_ cue: String) -> String {
         #"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{0,30}[_-])?(?:"# + cue + ")"
-            + #"(?:(?:'s|’s|[\t\p{Zs}\p{Cf}]{1,6}(?:is|was))[\t\p{Zs}\p{Cf}:]{1,6}"#
-            + #"|["']?[\t\p{Zs}\p{Cf}]{0,6}[:=][\t\p{Zs}\p{Cf}]{0,6}["']?)"#
+            + #"(?:(?:'s|’s|[\t\p{Zs}\p{Cf}]{1,6}(?:is|was))[\t\p{Zs}\p{Cf}:\x{FF1A}]{1,6}"#
+            + #"|["']?[\t\p{Zs}\p{Cf}]{0,6}"# + assignmentSign + #"[\t\p{Zs}\p{Cf}]{0,6}["']?)"#
             + "(" + digitToken + moreDigits + ")"
     }
 
