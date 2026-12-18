@@ -58,7 +58,7 @@ enum MCPSearchLines {
             number: number,
             time: time,
             source: label(hit),
-            snippet: flat(hit.snippet, snippet: true)
+            snippet: flatSnippet(hit.snippet)
         )
     }
 
@@ -92,7 +92,7 @@ enum MCPSearchLines {
                 lines.append("#\(id) \(source)")
             }
             let time = clock.string(from: hit.startedAt)
-            let snippet = flat(hit.snippet, snippet: true)
+            let snippet = flatSnippet(hit.snippet)
             plain.append(
                 row(number: index + 1, time: date + " " + time, source: source, snippet: snippet)
             )
@@ -125,9 +125,16 @@ enum MCPSearchLines {
         url.flatMap { URLComponents(string: $0)?.host }.map { MCPTools.outgoing($0) }
     }
 
-    static func flat(_ text: String, snippet: Bool = false) -> String {
+    static func flat(_ text: String) -> String {
+        oneLine(MCPTools.outgoing(text))
+    }
+
+    static func flatSnippet(_ text: String) -> String {
+        oneLine(MCPTools.outgoingSnippet(text))
+    }
+
+    private static func oneLine(_ masked: String) -> String {
         var kept = String.UnicodeScalarView()
-        let masked = snippet ? MCPTools.outgoingSnippet(text) : MCPTools.outgoing(text)
         for scalar in masked.unicodeScalars {
             kept.append(scalar.properties.generalCategory == .control ? " " : scalar)
         }
