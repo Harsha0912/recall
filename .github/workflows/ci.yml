@@ -59,6 +59,13 @@ jobs:
           set -euo pipefail
           probes='updateProcessHealth'
           audio=(
+            timelineZoomKeepsTheDefaultScrubAndExactEdges
+            timelineZoomKeysAnchorThePlayheadAndRefineTheScrub
+            timelineZoomScrollPansOnlyWhenZoomedAndCommandScrollZooms
+            timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd
+            timelineZoomEdgeDragDuringPlaybackScrollsWithoutJumping
+            timelineZoomFollowsJumpsAndKeepsTheRangeAcrossResize
+            timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments
             pausingKeepsTranscribedAudioReusingADeletedDeferredID
             aMicrophoneInUseIsRetriedWithGrowingWaits
             aMissingPermissionIsReportedAndCheckedCalmly
@@ -66,13 +73,18 @@ jobs:
             pauseDropsTheChunksWaitingForTranscription
             discardingAlsoDropsChunksWaitingForTheHandler
             anUnsureSpeechCheckKeepsTheAudio
+            aChunkIsSavedEncryptedWithARowAndHandedOver
+            audioAfterAPauseAndResumeDuringAStartIsKept
+            theWatchFiresWhenTheParentExits
+            theWatchFiresAtOnceForAParentThatIsAlreadyGone
           )
           for test_name in "${audio[@]}"; do
             probes="$probes|$test_name"
           done
           legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
+          app='^RecallAppTests\.'
           log="$RUNNER_TEMP/swift-tests.log"
-          swift test -Xswiftc -enable-incremental-file-hashing --skip "$probes|$legacy" 2>&1 | tee "$log"
+          swift test -Xswiftc -enable-incremental-file-hashing --skip "$probes|$legacy|$app" 2>&1 | tee "$log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
           log="$RUNNER_TEMP/process-and-audio-tests.log"
           swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
@@ -89,6 +101,9 @@ jobs:
           grep -F 'Test legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() passed' "$log"
           grep -F 'Test originalWriterRecoversEachFractionalFrameByOrdinal() passed' "$log"
           grep -F 'Suite LegacyFrameTests passed' "$log"
+          log="$RUNNER_TEMP/app-tests.log"
+          swift test --skip-build --no-parallel --filter "$app" --skip "$probes|$legacy" 2>&1 | tee "$log"
+          grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
 
       - name: Test MCP over stdio
         run: /usr/bin/python3 scripts/test_mcp_stdio.py "$(swift build --show-bin-path)/recall"

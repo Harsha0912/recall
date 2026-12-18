@@ -33,24 +33,73 @@ final class TimelineFrameSaves {
     typealias Ranges = @Sendable ([SearchItem]) async -> [ClosedRange<Date>]
     typealias Save =
         @Sendable ([ClosedRange<Date>], @escaping @Sendable () async -> Bool) async -> Void
+    typealias Request = @MainActor (ClosedRange<Date>) -> Void
+
+    private struct Session {
+        let id: Int
+        var waiting: [ClosedRange<Date>] = []
+        var sending = false
+    }
+
+    private struct Handlers: Sendable {
+        let isShowing: @MainActor () -> Bool
+        let save: Save
+    }
 
     private var opens = 0
+    private var session: Session?
 
+    @discardableResult
     func timelineOpened(
         _ items: [SearchItem],
         ranges: @escaping Ranges,
         isShowing: @escaping @MainActor () -> Bool,
         save: @escaping Save
-    ) {
+    ) -> Request {
         opens += 1
         let mine = opens
-        Task {
-            let wanted = await ranges(items)
-            guard !wanted.isEmpty, self.opens == mine, isShowing() else { return }
-            await save(wanted) { [weak self] in
-                guard let self else { return false }
-                return await MainActor.run { self.opens == mine && isShowing() }
+        session = Session(id: mine)
+        let handlers = Handlers(isShowing: isShowing, save: save)
+        Task { self.want(await ranges(items), in: mine, handlers) }
+        return { [weak self] range in self?.want([range], in: mine, handlers) }
+    }
+
+    nonisolated static func merged(_ ranges: [ClosedRange<Date>]) -> [ClosedRange<Date>] {
+        ranges.sorted { $0.lowerBound < $1.lowerBound }.reduce(into: []) { result, range in
+            guard let last = result.last, range.lowerBound <= last.upperBound else {
+                result.append(range)
+                return
             }
+            result[result.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
+        }
+    }
+
+    private func want(_ ranges: [ClosedRange<Date>], in id: Int, _ handlers: Handlers) {
+        guard !ranges.isEmpty, var current = session, current.id == id, handlers.isShowing()
+        else { return }
+        current.waiting = Self.merged(current.waiting + ranges)
+        session = current
+        if !current.sending { send(id, handlers) }
+    }
+
+    private func send(_ id: Int, _ handlers: Handlers) {
+        guard var current = session, current.id == id else { return }
+        guard !current.waiting.isEmpty, handlers.isShowing() else {
+            current.waiting = []
+            current.sending = false
+            session = current
+            return
+        }
+        let wanted = current.waiting
+        current.waiting = []
+        current.sending = true
+        session = current
+        Task {
+            await handlers.save(wanted) { [weak self] in
+                guard let self else { return false }
+                return await MainActor.run { self.session?.id == id && handlers.isShowing() }
+            }
+            self.send(id, handlers)
         }
     }
 }

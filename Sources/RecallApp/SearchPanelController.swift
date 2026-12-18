@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
     var openMenu: ((NSWindow) -> Void)?
+    var recentOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
     var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { model in
         SearchSelectionActions(viewTimeline: { [weak model] selected in
             model?.showTimeline(selected.items, canAccess: selected.canAccess)
@@ -85,6 +86,27 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    func showRecent(
+        search: PanelSearch?,
+        state: MenuState,
+        canAccess: @escaping @MainActor (CaptureContext) -> Bool
+    ) {
+        if let window, model != nil {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            show(search: search, state: state, canAccess: canAccess)
+        }
+        enterRecent()
+    }
+
+    func enterRecent() {
+        guard let model else { return }
+        let shown = model.timeline
+        guard let session = model.showRecent(), session !== shown else { return }
+        recentOpened(model, session)
+    }
+
     func content(
         _ model: SearchPanelModel,
         in window: NSWindow,
@@ -104,7 +126,8 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 guard let self, let window, window === self.window else { return }
                 self.openMenu?(window)
             },
-            actions: actions(model)
+            actions: actions(model),
+            replay: { [weak self] in self?.enterRecent() }
         )
     }
 
@@ -122,6 +145,14 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         guard let model else { return false }
         if code == 13, flags == .command {
             dismiss(restore: true)
+            return true
+        }
+        if code == 15, flags == [.command, .option] {
+            if let session = model.timeline, session.isRecent {
+                model.closeTimeline()
+            } else {
+                enterRecent()
+            }
             return true
         }
         if model.timeline != nil { return model.timelineKey(code) }

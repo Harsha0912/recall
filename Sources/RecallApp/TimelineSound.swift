@@ -75,7 +75,7 @@ struct TimelineClip: Sendable {
         let segment = wanted.segment
         do {
             guard let id = segment.id,
-                try TimelineEvidence.speech(for: wanted.record, database: database) == wanted
+                try wanted.isCurrent(in: database)
             else { return nil }
             if files[segment.file] == nil {
                 try await offloaded?.ensure(segment.file) {
@@ -86,7 +86,7 @@ struct TimelineClip: Sendable {
             }
             guard let bytes = files[segment.file] else { return nil }
             let clip = try await BoundedAudio.clip(data: bytes, range: wanted.range)
-            guard try TimelineEvidence.speech(for: wanted.record, database: database) == wanted
+            guard try wanted.isCurrent(in: database)
             else { return nil }
             return clip
         } catch is CancellationError {
