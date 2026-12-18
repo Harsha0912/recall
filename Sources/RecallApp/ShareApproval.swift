@@ -19,14 +19,13 @@ struct ShareRecipient: Hashable, Sendable {
     var readableCode: String? { code.flatMap { Self.code($0, shape: "XXXX") } }
 
     var isReadable: Bool {
-        readableName != nil && (pairing == nil || readablePairing != nil)
-            && (code == nil || readableCode != nil)
+        readableName != nil && readablePairing != nil && readableCode != nil
     }
 
     private static let letters = Set(
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars
     )
-    private static let marks = Set(" -_.()'&+".unicodeScalars)
+    private static let marks = Set(" -_()'&+".unicodeScalars)
     private static let codeCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars)
 
     private static func readable(_ label: String) -> String? {

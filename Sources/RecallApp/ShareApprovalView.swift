@@ -87,16 +87,14 @@ struct ShareApprovalView: View {
                 recipient.readableLauncher.map { "Started by \($0)" }
                     ?? "Started by an app Recall can’t name"
             },
-            recipient.pairing.map { _ in
-                recipient.readablePairing.map { "Paired \($0)" } ?? "Pairing code unreadable"
-            },
-            recipient.code.map { _ in
-                recipient.readableCode.map { "Request \($0)" } ?? "Request code unreadable"
-            },
+            recipient.readablePairing.map { "Paired \($0)" }
+                ?? (recipient.pairing == nil ? "Not paired" : "Pairing code unreadable"),
+            recipient.readableCode.map { "Request \($0)" }
+                ?? (recipient.code == nil ? "No request code" : "Request code unreadable"),
             "Connection \(recipient.registration.uuidString.prefix(8))",
             material.displayID.map { "Display \($0)" },
         ]
-        return parts.compactMap(\.self).joined(separator: " · ")
+        return parts.compactMap(\.self).joined(separator: "\n")
     }
 
     var consequence: String? {
