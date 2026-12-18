@@ -268,7 +268,7 @@ public struct CoveragePage: Equatable, Sendable {
         else { throw CoverageProblem.badSlot(index) }
         guard let apps = slot.apps else { return }
         let ids = apps.bundleIDs
-        guard ids.count <= CoverageLimits.maxVisibleApps, apps.browserWindows >= 0,
+        guard !ids.isEmpty, ids.count <= CoverageLimits.maxVisibleApps, apps.browserWindows >= 0,
             zip(ids, ids.dropFirst()).allSatisfy({ $0 < $1 }),
             ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= CoverageLimits.maxTextBytes })
         else { throw CoverageProblem.badSlot(index) }

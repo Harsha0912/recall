@@ -256,7 +256,7 @@ package struct CoverageReader: Sendable {
             )
             for slot in found.page.slots where slot.start >= start && slot.start < end {
                 guard case .fresh(let offset, _) = slot.state,
-                    !hides(slot.apps, at: slot.start, unattributedHides: true)
+                    !hides(slot.apps, at: slot.start, through: slot.end, unattributedHides: true)
                 else { continue }
                 frames.append(
                     LocalOnlyFrame(
@@ -290,13 +290,18 @@ package struct CoverageReader: Sendable {
         database.video.hidden.isEmpty ? .deleted : .hidden
     }
 
-    private func hides(_ apps: VisibleApps?, at time: Date, unattributedHides: Bool) -> Bool {
+    private func hides(
+        _ apps: VisibleApps?,
+        at time: Date,
+        through end: Date,
+        unattributedHides: Bool
+    ) -> Bool {
         let filter = database.video.hidden
         guard !filter.isEmpty else { return false }
         guard let apps else { return unattributedHides }
         if apps.browserWindows > 0 && !filter.hosts.isEmpty { return true }
         return apps.bundleIDs.contains {
-            filter.hidesScreen(bundleID: $0, url: nil, at: time)
+            filter.hidesScreen(bundleID: $0, url: nil, at: time, through: end)
         }
     }
 
@@ -318,15 +323,16 @@ package struct CoverageReader: Sendable {
             guard segment.bytes == 0, !onMain else { return .broken(.mismatch) }
             return .found(Found(segment: segment, page: page, kind: .gap))
         }
-        guard movie.file == segment.file, movie.bytes == segment.bytes,
-            movie.width == segment.width, movie.height == segment.height
+        guard movie.bytes == segment.bytes, movie.width == segment.width,
+            movie.height == segment.height
         else { return .broken(.mismatch) }
         guard page.isLocalOnly else {
+            guard movie.file == segment.file else { return .broken(.mismatch) }
             return .found(Found(segment: segment, page: page, kind: .shareable))
         }
-        guard !onMain, Self.size(of: segment.file, in: store.sealed) == movie.bytes else {
-            return .broken(.mismatch)
-        }
+        guard !onMain, movie.file == CoverageFiles.localPath(forWitness: segment.file),
+            Self.size(of: movie.file, in: store.sealed) == movie.bytes
+        else { return .broken(.mismatch) }
         return .found(Found(segment: segment, page: page, kind: .localOnly))
     }
 
@@ -353,7 +359,9 @@ package struct CoverageReader: Sendable {
                     abs(saved.timeIntervalSince(slot.start)) < CoverageLimits.timeTolerance
                 else { return .unknown(gone) }
             }
-            if hides(slot.apps, at: slot.start, unattributedHides: found.kind == .localOnly) {
+            let unattributed = found.kind == .localOnly
+            if hides(slot.apps, at: slot.start, through: slot.end, unattributedHides: unattributed)
+            {
                 return .unknown(.hidden)
             }
             return .kept(
@@ -369,12 +377,12 @@ package struct CoverageReader: Sendable {
                 )
             )
         case .unchanged(let since):
-            guard let sample = try sample(at: since, near: found, store: store, rows: &rows)
-            else { return .unknown(.deleted) }
+            let sample = try sample(at: since, near: found, store: store, rows: &rows)
             guard case .kept(let kept) = sample else { return sample }
             let strict = kept.restriction.isLocalOnly ? kept.restriction : restriction
             let apps = slot.apps ?? kept.apps
-            if hides(apps, at: slot.start, unattributedHides: strict.isLocalOnly) {
+            let unattributed = strict.isLocalOnly
+            if hides(apps, at: slot.start, through: slot.end, unattributedHides: unattributed) {
                 return .unknown(.hidden)
             }
             return .kept(
@@ -397,19 +405,25 @@ package struct CoverageReader: Sendable {
         near found: Found,
         store: CoverageStore,
         rows: inout Rows
-    ) throws -> CoverageAnswer? {
+    ) throws -> CoverageAnswer {
         if let slot = found.page.freshSlot(at: since) {
             return try answer(for: slot, in: found, store: store, rows: &rows)
         }
+        var reason = UnknownReason.noRecord
         let instant = since.addingTimeInterval(CoverageLimits.timeTolerance)
         for segment in try database.video.segments(from: since, to: instant)
         where segment.displayID == found.segment.displayID && segment.id != found.segment.id {
-            guard case .found(let other) = lookup(segment, in: store),
-                let slot = other.page.freshSlot(at: since)
-            else { continue }
-            return try answer(for: slot, in: other, store: store, rows: &rows)
+            switch lookup(segment, in: store) {
+            case .none:
+                continue
+            case .broken(let why):
+                reason = why
+            case .found(let other):
+                guard let slot = other.page.freshSlot(at: since) else { continue }
+                return try answer(for: slot, in: other, store: store, rows: &rows)
+            }
         }
-        return nil
+        return .unknown(reason)
     }
 
     private func savedFrames(of segment: VideoSegment, rows: inout Rows) throws -> [Int: Date] {

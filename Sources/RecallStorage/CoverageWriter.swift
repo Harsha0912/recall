@@ -92,12 +92,12 @@ package struct CoverageWriter: Sendable {
             date: startedAt,
             fileExtension: "mp4"
         )
-        guard let path = CoverageFiles.pagePath(forWitness: witness) else {
-            throw CoverageProblem.badMovie
-        }
-        try store.write(movie: movie, at: witness)
+        guard let path = CoverageFiles.pagePath(forWitness: witness),
+            let local = CoverageFiles.localPath(forWitness: witness)
+        else { throw CoverageProblem.badMovie }
         do {
-            let sealed = try CoverageStore.digest(of: store.sealed.folder.url(for: witness))
+            try store.write(movie: movie, at: local)
+            let sealed = try CoverageStore.digest(of: store.sealed.folder.url(for: local))
             try store.write(
                 CoveragePage(
                     path: path,
@@ -106,7 +106,7 @@ package struct CoverageWriter: Sendable {
                     start: startedAt,
                     end: endedAt,
                     movie: CoverageMovie(
-                        file: witness,
+                        file: local,
                         bytes: sealed.bytes,
                         width: width,
                         height: height,
@@ -126,7 +126,7 @@ package struct CoverageWriter: Sendable {
             )
             _ = try busyRetry.run { try database.insertVideo(row, frames: []) }
             return LocalOnlyMovie(
-                file: witness,
+                file: local,
                 displayID: displayID,
                 startedAt: startedAt,
                 endedAt: endedAt,
@@ -137,6 +137,7 @@ package struct CoverageWriter: Sendable {
             )
         } catch {
             store.paths.discard(witnesses: [witness])
+            MediaLossLog(dataDirectory: store.main.folder.dataDirectory).record(1, at: Date())
             throw error
         }
     }

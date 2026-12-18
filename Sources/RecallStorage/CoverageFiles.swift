@@ -4,7 +4,9 @@ import RecallCore
 
 package struct CoverageFiles: Equatable, Sendable {
     package static let folderName = "coverage"
+    package static let inFlightAllowance: TimeInterval = 120
     static let pageKind = "page"
+    static let localKind = "local"
     static let pageExtension = "cov"
 
     package let dataDirectory: URL
@@ -25,6 +27,12 @@ package struct CoverageFiles: Equatable, Sendable {
         return [MediaFolder.folderName, pageKind, name.day, leaf].joined(separator: "/")
     }
 
+    package static func localPath(forWitness file: String) -> String? {
+        guard let name = WitnessName(file) else { return nil }
+        let leaf = "\(name.id).mp4.\(EncryptedFileFormat.fileExtension)"
+        return [MediaFolder.folderName, localKind, name.day, leaf].joined(separator: "/")
+    }
+
     static func witness(forStored path: String) -> String? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3, let id = parts[2].split(separator: ".").first else { return nil }
@@ -35,7 +43,7 @@ package struct CoverageFiles: Equatable, Sendable {
         let page = "\(id).\(pageExtension).\(EncryptedFileFormat.fileExtension)"
         switch parts[0] {
         case pageKind: return parts[2] == page ? witness : nil
-        case MediaKind.video.rawValue: return parts[2] == leaf ? witness : nil
+        case localKind: return parts[2] == leaf ? witness : nil
         default: return nil
         }
     }
@@ -44,7 +52,7 @@ package struct CoverageFiles: Equatable, Sendable {
     package func discard(witnesses files: [String]) -> Int {
         var removed = 0
         for file in files {
-            let paths = [Self.pagePath(forWitness: file), WitnessName(file).map { _ in file }]
+            let paths = [Self.pagePath(forWitness: file), Self.localPath(forWitness: file)]
             for path in paths.compactMap({ $0 }) {
                 guard let url = try? folder.url(for: path) else { continue }
                 if (try? PendingMediaRows.unlinkPending(url)) == true { removed += 1 }
@@ -143,9 +151,9 @@ package struct CoverageStore: Sendable {
         try sealed.write(data, at: page.path)
     }
 
-    func write(movie: Data, at witness: String) throws {
+    func write(movie: Data, at path: String) throws {
         try makeRoot()
-        try sealed.write(movie, at: witness)
+        try sealed.write(movie, at: path)
     }
 
     private func makeRoot() throws {
@@ -247,7 +255,6 @@ package struct CoverageRetention: Sendable {
                     try database.video.deleteSegment(id: id, matchingFile: segment.file)
                 }
                 guard deleted != nil else { continue }
-                paths.discard(witnesses: [segment.file])
                 expiry.removed += 1
                 expiry.bytes += material.bytes
             } catch {
@@ -273,13 +280,14 @@ package struct CoverageRetention: Sendable {
         for segment in try database.video.segments(from: .distantPast, to: cutoff)
         where segment.endedAt < cutoff {
             guard let page = CoverageFiles.pagePath(forWitness: segment.file),
+                let local = CoverageFiles.localPath(forWitness: segment.file),
                 Self.size(of: segment.file, in: main) == nil
             else { continue }
-            let movieBytes = Self.size(of: segment.file, in: paths.folder)
+            let movieBytes = Self.size(of: local, in: paths.folder)
             let pageBytes = Self.size(of: page, in: paths.folder)
             guard movieBytes != nil || (segment.bytes == 0 && pageBytes != nil) else { continue }
             var files: [String] = []
-            if movieBytes != nil { files.append(segment.file) }
+            if movieBytes != nil { files.append(local) }
             if pageBytes != nil { files.append(page) }
             found.append(
                 (
