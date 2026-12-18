@@ -26,8 +26,11 @@ extension AppDelegate {
             interval: context.config.captureInterval,
             isAway: isAway,
             secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
-            onReport: { [weak self] report in
-                Task { @MainActor in self?.handle(report) }
+            onReport: { [weak self, database = context.database] report in
+                DispatchQueue.main.async {
+                    guard let self, self.context?.database === database else { return }
+                    self.handle(report)
+                }
             }
         )
         let recorders = LiveSources.standard(
@@ -85,7 +88,7 @@ extension AppDelegate {
             logger.warning("delete request: a stopping source could not confirm its discard")
         }
         searchPanel.dismiss()
-        controller.update { $0.lastScreenText = nil }
+        controller.clearScreenSave()
         refreshSourceLines()
     }
 }

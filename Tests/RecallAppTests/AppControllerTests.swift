@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -192,4 +193,45 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     controller.show(.captured(.unchanged, momentCount: 1))
     controller.show(.captured(.nothingOnScreen, momentCount: 1))
     #expect(controller.state.lastScreenText == moment.updatedAt)
+}
+
+@MainActor
+@Test(arguments: [-360, -8, 0])
+func menuDeletionChecksTheReportedSaveEvenWhileLocked(offset: Int) async throws {
+    let controller = makeController()
+    let folder = controller.control.dataDirectory
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let deleter = RecentDeleter(database: database, mediaFolder: MediaFolder(dataDirectory: folder))
+    controller.update { $0.isDatabaseOpen = true }
+    let moment = Moment(
+        timestamp: start.addingTimeInterval(Double(offset)),
+        appName: "Notes",
+        bundleID: "example.notes",
+        windowTitle: "Draft",
+        text: "New",
+        source: .accessibility
+    )
+    func save() throws {
+        try database.moments.insert(moment)
+        controller.show(.captured(.saved(moment), momentCount: 1))
+    }
+    if offset < 0 {
+        try save()
+        #expect(throws: StorageError.self) {
+            _ = try deleter.delete(from: start, to: start)
+        }
+        await controller.verifyScreenSave(in: database.moments) { true }
+        #expect(controller.state.lastScreenText == moment.timestamp)
+    }
+    try deleter.deleteLast(minutes: 5, now: start)
+    if offset == 0 { try save() }
+    controller.update { $0.isAway = true }
+    await controller.verifyScreenSave(in: database.moments) { false }
+    #expect(controller.state.lastScreenText == moment.timestamp)
+    await controller.verifyScreenSave(in: database.moments) { true }
+    controller.update { $0.isAway = false }
+    controller.show(.captured(.unchanged, momentCount: 0))
+    let expected = offset == -360 ? "Screen 6m ago" : (offset == 0 ? "Screen 0s ago" : nil)
+    #expect(controller.state.savedAges(at: start) == expected)
 }
