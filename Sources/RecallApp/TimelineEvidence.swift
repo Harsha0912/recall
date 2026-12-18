@@ -72,8 +72,29 @@ struct TimelineScreen: Equatable, Sendable {
     let stretch: TimelineStretch
     let frames: [TimelineFrame]
 
+    var leadIn: TimelineStretch {
+        TimelineStretch(
+            start: stretch.start.addingTimeInterval(-TimelineStretch.instantDwell),
+            end: stretch.end,
+            periods: TimelineSelection.ordered(stretch.periods),
+            bounded: true
+        )
+    }
+
     func frame(at time: Date) -> TimelineFrame? {
-        TimelineEvidence.frame(frames, at: time, in: stretch, holdingText: false)
+        guard stretch.start <= time, time <= stretch.end else { return nil }
+        let within = TimelineStretch(
+            start: stretch.start,
+            end: stretch.end,
+            periods: stretch.periods.filter { $0.start >= stretch.start },
+            bounded: true
+        )
+        if let inside = TimelineEvidence.frame(frames, at: time, in: within, holdingText: false) {
+            return inside
+        }
+        let carried = TimelineEvidence.frame(frames, at: time, in: leadIn, holdingText: false)
+        guard let carried, carried.record.capturedAt < stretch.start else { return nil }
+        return carried
     }
 }
 
@@ -218,18 +239,67 @@ struct TimelineEvidence: Sendable {
     static func screen(during window: RecentReplayWindow, context: CaptureContext) async throws
         -> TimelineScreen
     {
-        let screens = try await RecentReplayWindow.items(in: window, context: context).compactMap {
-            item -> TimelinePeriod? in
-            guard case .screen = item.source else { return nil }
-            return TimelinePeriod(item)?.clipped(to: window)
+        func screens(_ span: RecentReplayWindow) async throws -> [TimelinePeriod] {
+            let items = try await RecentReplayWindow.items(in: span, context: context)
+            return TimelineSelection.ordered(
+                items.compactMap { item -> TimelinePeriod? in
+                    guard case .screen = item.source else { return nil }
+                    return TimelinePeriod(item)?.clipped(to: span)
+                }
+            )
         }
+        let inside = try await screens(window)
+        guard window.duration > 0 else {
+            return TimelineScreen(
+                stretch: TimelineStretch(
+                    start: window.start,
+                    end: window.end,
+                    periods: inside,
+                    bounded: true
+                ),
+                frames: []
+            )
+        }
+        let before = try await screens(
+            RecentReplayWindow(
+                start: window.start.addingTimeInterval(-2 * TimelineStretch.instantDwell),
+                end: window.start
+            )
+        )
         let stretch = TimelineStretch(
             start: window.start,
             end: window.end,
-            periods: TimelineSelection.ordered(screens),
+            periods: inside + before,
             bounded: true
         )
-        let found = try frames(in: stretch, database: context.database, verify: false, strict: true)
+        let database = context.database
+        let own = TimelineStretch(
+            start: window.start,
+            end: window.end,
+            periods: inside,
+            bounded: true
+        )
+        let near = RecentReplayWindow(
+            start: window.start.addingTimeInterval(-TimelineStretch.instantDwell),
+            end: window.start
+        )
+        let reach = TimelineStretch(
+            start: near.start,
+            end: window.end,
+            periods: TimelineSelection.ordered(inside + before.compactMap { $0.clipped(to: near) }),
+            bounded: true
+        )
+        let during = try frames(in: own, database: database, verify: false, strict: true)
+        let lead = try frames(in: reach, database: database, verify: false, strict: true)
+            .filter { $0.record.capturedAt < window.start }
+        let ids = Set(during.compactMap(\.record.id))
+        let extra = lead.filter { frame in frame.record.id.map { !ids.contains($0) } ?? false }
+        let found = (during + extra)
+            .sorted {
+                $0.record.capturedAt != $1.record.capturedAt
+                    ? $0.record.capturedAt < $1.record.capturedAt
+                    : ($0.record.id ?? 0) < ($1.record.id ?? 0)
+            }
         return TimelineScreen(stretch: stretch, frames: Self.showable(found, in: stretch))
     }
 
@@ -237,6 +307,7 @@ struct TimelineEvidence: Sendable {
         -> [TimelineFrame]
     {
         let dwell = TimelineStretch.instantDwell
+        let screen = TimelineScreen(stretch: stretch, frames: frames)
         let edges = stretch.periods.filter(isScreen).flatMap { period in
             [period.start, period.isInstant ? period.start.addingTimeInterval(dwell) : period.end]
         }
@@ -244,9 +315,7 @@ struct TimelineEvidence: Sendable {
             let first = max(frame.record.capturedAt, stretch.start)
             let last = min(frame.record.capturedAt.addingTimeInterval(dwell), stretch.end)
             let times = [first] + edges.filter { $0 > first && $0 <= last }
-            return times.contains {
-                Self.frame(frames, at: $0, in: stretch, holdingText: false) == frame
-            }
+            return times.contains { screen.frame(at: $0) == frame }
         }
     }
 
@@ -427,7 +496,7 @@ struct TimelineEvidence: Sendable {
         else { return nil }
         let candidates = frames[place.stretch]
         if let spoken = spoken[place.stretch] {
-            return Self.frame(candidates, at: place.time, in: spoken, holdingText: false)
+            return TimelineScreen(stretch: spoken, frames: candidates).frame(at: place.time)
         }
         let stretch = selection.stretches[place.stretch]
         if stretch.bounded {

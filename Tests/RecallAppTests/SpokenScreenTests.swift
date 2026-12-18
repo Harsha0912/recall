@@ -286,3 +286,276 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
     let focused = try await TimelineEvidence.load(items: [spoken], context: context)
     #expect(focused.frames == [[]])
 }
+
+private func heard(_ fixture: TimelineFixture, _ offset: TimeInterval, length: TimeInterval)
+    throws -> SearchItem
+{
+    let whole = Int(length.rounded(.up)) + 1
+    let tape = try fixture.recording(offset, seconds: whole)
+    return try fixture.speech(offset, length: length, segment: tape)
+}
+
+private func everywhere(
+    _ fixture: TimelineFixture,
+    _ spoken: SearchItem,
+    at instants: [TimeInterval],
+    context: CaptureContext? = nil
+) async throws -> [TimeInterval?] {
+    let context = context ?? fixture.context
+    guard case .audio(let record) = spoken.source else {
+        Issue.record("Expected speech")
+        return []
+    }
+    let window = span(fixture, 0, 60)
+    let replay = try await TimelineEvidence.load(
+        items: try await RecentReplayWindow.items(in: window, context: context),
+        context: context,
+        window: window
+    )
+    #expect(replay.selection.stretches.map(\.start) == [window.start])
+    let focused = try await TimelineEvidence.load(items: [spoken], context: context)
+    let detail = try await TimelineEvidence.screen(
+        during: RecentReplayWindow(start: record.startedAt, end: record.endedAt),
+        context: context
+    )
+    let began = record.startedAt.timeIntervalSince(fixture.start)
+    var shown: [TimeInterval?] = []
+    for instant in instants {
+        let time = fixture.start.addingTimeInterval(instant)
+        let inReplay = try #require(replay.selection.place(at: instant))
+        let inFocused = try #require(focused.selection.place(at: instant - began))
+        #expect(inReplay.time == time)
+        #expect(inFocused.time == time)
+        let fromDetail = detail.frame(at: time)
+        #expect(focused.frame(at: inFocused) == fromDetail)
+        #expect(replay.frame(at: inReplay) == fromDetail)
+        shown.append(seconds(fromDetail, fixture))
+    }
+    return shown
+}
+
+@Test func aFrameSavedJustBeforeTheSpeechShowsAtItsFirstSyllableInDetailFocusedAndReplay()
+    async throws
+{
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try fixture.frameRows([23, 26, 35, 40])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(
+        try await everywhere(fixture, spoken, at: [35.25, 35.5, 36.75, 37.25, 37.5])
+            == [35, 35, 35, nil, nil]
+    )
+    let detail = try await TimelineEvidence.screen(
+        during: span(fixture, 35.25, 37.75),
+        context: context
+    )
+    #expect(detail.frames.map { seconds($0, fixture) } == [35])
+    #expect(detail.frame(at: fixture.start.addingTimeInterval(35)) == nil)
+    #expect(detail.frame(at: fixture.start.addingTimeInterval(35.2)) == nil)
+    #expect(detail.frame(at: fixture.start.addingTimeInterval(37.8)) == nil)
+    let focused = try await TimelineEvidence.load(items: [spoken], context: context)
+    #expect(focused.selection.length == 2.5)
+    #expect(focused.selection.stretches.map(\.start) == [fixture.start.addingTimeInterval(35.25)])
+    #expect(focused.lines.map(\.source) == [try timelineSource(spoken)])
+    #expect(focused.showsScreen(in: 0) == false)
+}
+
+@Test func aSpokenSecondNeverBorrowsALaterFrameOrOneAtTheDwellLimit() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try fixture.frameRows([33.25, 35.5, 38.5, 45])
+    let spoken = try heard(fixture, 35.25, length: 5)
+
+    #expect(
+        try await everywhere(
+            fixture,
+            spoken,
+            at: [35.25, 35.4, 35.5, 37.25, 37.5, 38, 38.5, 40]
+        ) == [nil, nil, 35.5, 35.5, nil, nil, 38.5, 38.5]
+    )
+}
+
+@Test func aFrameBeforeTheSpeechWithAnUnclearDisplayShowsNowhere() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try fixture.frameRows([35, 40])
+    try fixture.frameRows([34.5], display: 2)
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35.25, 36]) == [nil, nil])
+}
+
+@Test func aFrameBeforeTheSpeechOwnedByHiddenTextShowsNowhere() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(30, updated: 34.9, app: "Secret")
+    try fixture.frameRows([35, 40])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+    #expect(try await everywhere(fixture, spoken, at: [35.25]) == [35])
+    let wide: [TimeInterval] = [35.25, 35.5, 36, 37, 37.75]
+
+    var hiding = context
+    hiding.database = context.database.hiding(ShareFilter(bundleIDs: ["test.Secret"]))
+    #expect(
+        try await everywhere(fixture, spoken, at: wide, context: hiding) == wide.map { _ in nil }
+    )
+    let detail = try await TimelineEvidence.screen(
+        during: span(fixture, 35.25, 37.75),
+        context: hiding
+    )
+    #expect(detail.frames.isEmpty)
+    #expect(detail.stretch.periods.isEmpty)
+}
+
+@Test func aDeletedFrameOrOwnerBeforeTheSpeechShowsNowhere() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try fixture.frameRows([35, 40])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+    #expect(try await everywhere(fixture, spoken, at: [35.25]) == [35])
+    let wide: [TimeInterval] = [35.25, 35.5, 36, 37, 37.75]
+    _ = try context.database.deleteRecords(
+        from: fixture.start.addingTimeInterval(34.9),
+        to: fixture.start.addingTimeInterval(35.1)
+    )
+    #expect(try await everywhere(fixture, spoken, at: wide) == wide.map { _ in nil })
+
+    let orphan = try TimelineFixture()
+    defer { orphan.clean() }
+    _ = try orphan.moment(20, updated: 30, app: "Later")
+    try orphan.frameRows([35, 40])
+    let unowned = try heard(orphan, 35.25, length: 2.5)
+    #expect(try await everywhere(orphan, unowned, at: [35.25]) == [35])
+    try orphan.context.database.moments.delete(
+        from: orphan.start.addingTimeInterval(19),
+        to: orphan.start.addingTimeInterval(21)
+    )
+    #expect(try await everywhere(orphan, unowned, at: wide) == wide.map { _ in nil })
+}
+
+@Test func aFrameSavedUnderThePriorSelectedMomentDoesNotCarryIntoTheSpeech() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let prior = try fixture.moment(33, updated: 35.1, app: "Prior")
+    try fixture.frameRows([35])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35.25, 36]) == [nil, nil])
+    let detail = try await TimelineEvidence.screen(
+        during: span(fixture, 35.25, 37.75),
+        context: context
+    )
+    #expect(detail.frames.isEmpty)
+
+    let both = try await TimelineEvidence.load(items: [prior, spoken], context: context)
+    #expect(both.selection.stretches.count == 2)
+    #expect(both.spoken[0] == nil)
+    #expect(both.spoken[1] != nil)
+    #expect(abs(both.selection.length - 4.6) < 0.001)
+    let first = try #require(both.selection.place(at: both.selection.starts[1]))
+    #expect(first.stretch == 1)
+    #expect(first.time == fixture.start.addingTimeInterval(35.25))
+    #expect(both.frame(at: first) == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnds()
+    async throws
+{
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try await fixture.movie(34, first: red, second: blue)
+    let tape = try fixture.recording(33, seconds: 6)
+    let spoken = try fixture.speech(35, length: 3, segment: tape)
+    let model = MomentDetailModel()
+
+    await model.load(
+        item: spoken,
+        context: context,
+        now: fixture.start.addingTimeInterval(3_600)
+    )
+    await model.settled()
+
+    #expect(model.screen?.frames.map { seconds($0, fixture) } == [34.75])
+    #expect(seconds(model.screenFrame, fixture) == 34.75)
+    #expect(try TimelineFixture.color(of: model.image).blueComponent > 0.8)
+    #expect(abs((model.screenAge ?? -1) - 0.25) < 0.001)
+    let saved = fixture.start.addingTimeInterval(34.75)
+        .formatted(date: .abbreviated, time: .standard)
+    #expect(model.screenAccessibilityLabel == "Screen frame saved at \(saved)")
+
+    model.seek(to: 0.4)
+    await model.settled()
+    #expect(seconds(model.screenFrame, fixture) == 34.75)
+    #expect(abs((model.screenAge ?? -1) - 0.65) < 0.001)
+
+    model.seek(to: 0.5)
+    await model.settled()
+    #expect(model.screenFrame == nil)
+    #expect(model.image == nil)
+
+    model.seek(to: 2.5)
+    await model.settled()
+    #expect(model.screenFrame == nil)
+    #expect(model.image == nil)
+    model.stop()
+}
+
+@Test func aLeadInFrameOnAnotherDisplayLeavesFramesSavedDuringTheSpeechAlone() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(30, updated: 40, app: "Reading")
+    try fixture.frameRows([33.5], display: 2)
+    try fixture.frameRows([34.5, 36])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35.5, 36.5]) == [34.5, 36])
+}
+
+@Test func textThatStartsDuringTheSpeechStopsAFrameSavedBeforeIt() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    _ = try fixture.moment(37.2, app: "Popup")
+    try fixture.frameRows([35, 40])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [36.9, 37.3]) == [35, nil])
+}
+
+@Test func aFrameSavedWhileEarlierBriefTextShowedDoesNotCarryIntoTheSpeech() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(32, app: "Brief")
+    try fixture.frameRows([33.5, 40])
+    let spoken = try heard(fixture, 35, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35, 35.25]) == [nil, nil])
+    let detail = try await TimelineEvidence.screen(
+        during: span(fixture, 35, 37.5),
+        context: fixture.context
+    )
+    #expect(detail.frames.isEmpty)
+}
+
+@Test func anOwnerSeenOnTwoDisplaysJustBeforeTheLeadInShowsNowhere() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 33.75, app: "Long")
+    try fixture.frameRows([32.25], display: 2)
+    try fixture.frameRows([34.25, 40])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35.25, 35.5]) == [nil, nil])
+}
