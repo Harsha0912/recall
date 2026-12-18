@@ -196,7 +196,7 @@ struct TimelineEvidence: Sendable {
             guard case .screen(let moment) = period.item.source else { continue }
             if verify, try Self.stored(period.item.source, database: database) != period.item.source
             {
-                throw TimelineChanged()
+                continue
             }
             guard let rowID = try database.moments.rowID(for: moment.id) else { continue }
             let linked = try database.video.frames(forMomentRowID: rowID)

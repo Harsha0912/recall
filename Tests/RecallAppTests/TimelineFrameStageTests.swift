@@ -356,3 +356,34 @@ func timelineNeverLendsAnOlderMomentsFrameToANewerOneWithoutFrames() async throw
     let all = model.evidence?.frames.joined().map(\.record.capturedAt) ?? []
     #expect(!all.isEmpty && !all.contains(unselected))
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func timelineRefreshDropsAChangedOlderMomentAndKeepsTheNewOnesLateFrames() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let older = try fixture.moment(20, updated: 22, app: "Notes")
+    try await fixture.movie(18.5, first: blue, second: blue)
+    let recent = try fixture.moment(22, updated: 25, app: "Slides")
+    let model = watcher(fixture, at: 30, settle: .seconds(30))
+    defer { model.stop() }
+
+    await model.load(items: [recent, older], context: fixture.context)
+    await model.settled()
+    #expect(model.evidence?.selection.stretches.count == 1)
+    #expect(model.evidence?.saving == [0])
+    guard case .screen(var edited) = older.source, case .screen(let slides) = recent.source else {
+        Issue.record("Expected screen moments")
+        return
+    }
+    #expect(try TimelineFixture.color(of: model.image).blueComponent > 0.8)
+    edited.text += "\nAnother line"
+    try fixture.context.database.moments.update(edited)
+    try await fixture.movie(22.5, first: red, second: red)
+    func owners() -> [UUID] { model.evidence?.frames.joined().map(\.momentID) ?? [] }
+    try await waitFor { owners().contains(slides.id) }
+    #expect(owners().allSatisfy { $0 == slides.id })
+    #expect(model.evidence?.saving == [0])
+    #expect(model.frame?.momentID == slides.id)
+    await model.settled()
+    #expect(try TimelineFixture.color(of: model.image).redComponent > 0.8)
+}
