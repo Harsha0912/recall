@@ -465,6 +465,30 @@ private final class Steps {
     #expect(model.marks.selection.count == 1)
 }
 
+@MainActor @Test func latestCountsAndShowsARecordThatReusesADeletedRowsIdentity() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<3 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    scrollDown(model)
+    let gone = model.items.first?.rowKey
+    try removeSpeech(fixture, from: 20, through: 20)
+    let reused = try said(fixture, at: 100)
+    #expect(PanelRowKey.audio(reused.id) == gone)
+
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.map(\.time) == [20, 10, 0].map { fixture.start.addingTimeInterval($0) })
+    #expect(model.latestOffer == .arrivals(LatestArrivals(count: 1)))
+
+    model.marks.toggle(at: 1)
+    model.requestLatest()
+    await model.showLatest(using: fixture.search)
+    #expect(model.items.map(\.time) == [100, 10, 0].map { fixture.start.addingTimeInterval($0) })
+    #expect(model.marks.isMarked(1))
+    #expect(model.marks.selection.count == 1)
+    #expect(model.latestOffer == nil)
+}
+
 @MainActor @Test func latestReadsAFreshPageWhenMarksClearAfterAStoppedLoad() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }

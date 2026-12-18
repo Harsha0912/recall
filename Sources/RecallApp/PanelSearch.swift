@@ -18,6 +18,15 @@ extension SearchItem {
     }
 }
 
+private struct ShownRow: Hashable {
+    let key: PanelRowKey
+    let time: Date
+}
+
+extension SearchItem {
+    fileprivate var shownRow: ShownRow { ShownRow(key: rowKey, time: time) }
+}
+
 struct PanelPage: Sendable {
     var items: [SearchItem] = []
     var similar: [PanelRowKey: Int] = [:]
@@ -303,8 +312,8 @@ struct PanelSearch: Sendable {
 
     static func merge(_ rows: [SearchItem], into shown: [SearchItem]) -> [SearchItem] {
         guard let oldest = shown.last else { return rows }
-        let keys = Set(shown.map(\.rowKey))
-        var added = rows.filter { $0.time > oldest.time && !keys.contains($0.rowKey) }[...]
+        let known = Set(shown.map(\.shownRow))
+        var added = rows.filter { $0.time > oldest.time && !known.contains($0.shownRow) }[...]
         var items: [SearchItem] = []
         for item in shown {
             while let next = added.first, next.time >= item.time {
@@ -317,15 +326,16 @@ struct PanelSearch: Sendable {
     }
 
     static func arrivals(in page: PanelPage, over shown: [SearchItem]) -> LatestArrivals {
-        let keys = Set(shown.map(\.rowKey))
-        let reach = page.items.lastIndex { keys.contains($0.rowKey) }
+        let known = Set(shown.map(\.shownRow))
+        let reach = page.items.lastIndex { known.contains($0.shownRow) }
         var folds = Folds(window: .max)
         for item in shown.prefix(max(page.items.count, 1) * 3) {
             _ = folds.representative(for: item)
         }
         let newest = reach == nil ? shown.first?.time : nil
         var arrivals = LatestArrivals()
-        for item in page.items[..<(reach ?? page.items.count)] where !keys.contains(item.rowKey) {
+        for item in page.items[..<(reach ?? page.items.count)]
+        where !known.contains(item.shownRow) {
             if let newest, item.time <= newest { continue }
             if folds.representative(for: item) == nil { arrivals.count += 1 }
         }

@@ -303,12 +303,14 @@ final class SearchPanelModel: ObservableObject {
     ) async {
         guard let input = watched, latestDemand == nil else { return }
         let session = self.session
+        let version = self.version
         let seen = counted ?? latestMark
         let mark: LatestMark
         let fresh: LatestPage
         do {
             mark = try await search.latestMark(input)
-            guard watched == input, self.session == session else { return }
+            guard watched == input, self.session == session, self.version == version
+            else { return }
             if mark != seen, mark.speech == seen?.speech {
                 if mark.screen == nil, arrivals.count == 0 {
                     if counted == nil { latestMark = mark } else { counted = mark }
@@ -331,8 +333,8 @@ final class SearchPanelModel: ObservableObject {
         } catch {
             return
         }
-        guard !Task.isCancelled, self.session == session, watched == input, latestDemand == nil,
-            allowed()
+        guard !Task.isCancelled, self.session == session, self.version == version,
+            watched == input, latestDemand == nil, allowed()
         else { return }
         if renew(with: fresh.page, for: input, mark: mark) { return }
         counted = mark
