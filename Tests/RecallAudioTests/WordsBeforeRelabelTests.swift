@@ -103,6 +103,33 @@ private func savedChunk(_ database: RecallDatabase, after seconds: TimeInterval)
     #expect(await pipeline.counts().relabeledStretches == 1)
 }
 
+@Test func audioWithNoSavedClipIsRelabelledBeforeTheNextStretchIsHeard() async throws {
+    let database = try makeTestDatabase()
+    let engine = ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] }
+    let offline = HeldDiarizer()
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in offline },
+        database: database,
+        storedAudio: nil
+    )
+
+    for seconds in [0.0, 1.0, 62.0] {
+        let time = firstWords.addingTimeInterval(seconds)
+        try await pipeline.handle(AudioChunk(stream: .system, startedAt: time, samples: loudSecond))
+    }
+    #expect(await eventually { await offline.waitingCount == 1 })
+
+    #expect(try database.transcripts.count() == 2)
+    #expect(await engine.calls == 2)
+
+    await offline.release()
+    await pipeline.waitUntilIdle()
+    #expect(try database.transcripts.count() == 3)
+    #expect(await pipeline.counts().relabeledStretches == 1)
+}
+
 @Test func aDiscardWhileNewWordsAreHeardLeavesTheEarlierStretchUnlabelled() async throws {
     let database = try makeTestDatabase()
     let engine = DiscardingEngine()

@@ -119,8 +119,10 @@ actor StreamWorker {
         }
         let generation = stretchGeneration
         let finished = extendStretch(with: chunk)
+        let savesWordsFirst = chunk.audioSegment != nil
+        if let finished, !savesWordsFirst { await relabel(finished, generation: generation) }
         await transcribe(chunk)
-        if let finished { await relabel(finished, generation: generation) }
+        if let finished, savesWordsFirst { await relabel(finished, generation: generation) }
     }
 
     private func transcribe(_ chunk: AudioChunk) async {
