@@ -13,6 +13,7 @@ struct SearchPanelView: View {
     var actions = SearchSelectionActions()
     var replay: () -> Void = {}
     @ObservedObject var keepOpen = KeepOpen()
+    var toggleKeepOpen: (() -> Void)?
     var moved: () -> Void = {}
 
     @FocusState private var focused: Bool
@@ -157,7 +158,8 @@ struct SearchPanelView: View {
                         .allowsHitTesting(false)
                 }
                 .help("Drag to move")
-            KeepOpenToggle(keepOpen: keepOpen).frame(width: 26, height: 18)
+            KeepOpenToggle(keepOpen: keepOpen, flip: toggleKeepOpen ?? { keepOpen.on.toggle() })
+                .frame(width: 26, height: 18)
         }
         .padding(.top, 1)
     }
@@ -497,9 +499,14 @@ struct PanelGrip: NSViewRepresentable {
 
 struct KeepOpenToggle: NSViewRepresentable {
     @ObservedObject var keepOpen: KeepOpen
+    let flip: () -> Void
 
     final class Toggle: NSButton {
         var flip: () -> Void = {}
+
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -521,6 +528,10 @@ struct KeepOpenToggle: NSViewRepresentable {
         view.isBordered = false
         view.imagePosition = .imageOnly
         view.refusesFirstResponder = true
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            view.setContentHuggingPriority(.defaultLow, for: axis)
+            view.setContentCompressionResistancePriority(.defaultLow, for: axis)
+        }
         view.target = view
         view.action = #selector(Toggle.toggled)
         view.setAccessibilityLabel("Keep open")
@@ -535,7 +546,7 @@ struct KeepOpenToggle: NSViewRepresentable {
 
     private func update(_ view: Toggle) {
         let on = keepOpen.on
-        view.flip = { [keepOpen] in keepOpen.on.toggle() }
+        view.flip = flip
         view.state = on ? .on : .off
         view.image = NSImage(
             systemSymbolName: on ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle",
@@ -545,7 +556,7 @@ struct KeepOpenToggle: NSViewRepresentable {
         view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
         view.toolTip =
             on
-            ? "Kept open. Click to close it when you click elsewhere."
+            ? "Kept open. Click to let it close when you click elsewhere."
             : "Keep open while you work in other apps. This does not save a moment."
     }
 }

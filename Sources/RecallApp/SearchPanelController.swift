@@ -71,7 +71,7 @@ struct PanelPlaces {
         frame: NSRect, display: PanelDisplay
     )? {
         let center = NSPoint(x: frame.midX, y: frame.midY)
-        guard let display = PanelDisplay.nearest(center, in: displays) else { return nil }
+        guard let display = PanelDisplay.under(center, in: displays) else { return nil }
         return (Self.place(frame.size, around: center, within: display.visible), display)
     }
 
@@ -108,7 +108,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     func prepare(search: PanelSearch?, state: MenuState) -> SearchPanelModel? {
         guard !state.isAway, !state.isAsleep else { return nil }
         if let model {
-            model.back()
+            if !keepOpen.on { model.back() }
             model.presented()
             return model
         }
@@ -197,6 +197,11 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         previous = app
     }
 
+    func toggleKeepOpen() {
+        keepOpen.on.toggle()
+        if !keepOpen.on, let window, !window.isKeyWindow { dismiss() }
+    }
+
     func fit(remember: Bool) {
         guard let window, let fitted = PanelPlaces.fitted(window.frame, among: displays()) else {
             return
@@ -247,6 +252,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             actions: actions(model),
             replay: { [weak self] in self?.enterRecent() },
             keepOpen: keepOpen,
+            toggleKeepOpen: { [weak self] in self?.toggleKeepOpen() },
             moved: { [weak self] in self?.fit(remember: true) }
         )
     }
