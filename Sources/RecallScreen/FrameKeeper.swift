@@ -3,14 +3,19 @@ import Foundation
 public struct FrameKeeper: Sendable {
     public static let defaultChangeLevel = 12
     public static let defaultMinChangedFraction = 0.001
+    public static let steadyFramesPerSecond = 1.0
+    static let steadyShortestGap: TimeInterval = 0.9
 
     public var maxFramesPerSecond: Double
     public var changeLevel: Int
     public var minChangedFraction: Double
+    public private(set) var steady = false
 
     private var lastKept: [UInt32: (thumbnail: LumaThumbnail?, at: Date)] = [:]
 
-    var shortestGap: TimeInterval { 1 / maxFramesPerSecond - 0.01 }
+    var shortestGap: TimeInterval {
+        steady ? Self.steadyShortestGap : 1 / maxFramesPerSecond - 0.01
+    }
 
     public init(
         maxFramesPerSecond: Double,
@@ -34,12 +39,16 @@ public struct FrameKeeper: Sendable {
         guard let last = lastKept[displayID] else { return true }
         let gap = date.timeIntervalSince(last.at)
         guard gap < 0 || gap >= shortestGap else { return false }
-        return (changed ?? 1) >= minChangedFraction
+        return steady || (changed ?? 1) >= minChangedFraction
     }
 
     public func changedFraction(_ thumbnail: LumaThumbnail, displayID: UInt32) -> Double? {
         guard let previous = lastKept[displayID]?.thumbnail else { return nil }
         return thumbnail.changedFraction(comparedTo: previous, level: changeLevel)
+    }
+
+    func lastKeptAt(displayID: UInt32) -> Date? {
+        lastKept[displayID]?.at
     }
 
     public mutating func markKept(_ thumbnail: LumaThumbnail, displayID: UInt32, at date: Date) {
@@ -52,5 +61,10 @@ public struct FrameKeeper: Sendable {
 
     public mutating func reset() {
         lastKept = [:]
+    }
+
+    public mutating func reset(steady: Bool) {
+        self.steady = steady
+        reset()
     }
 }

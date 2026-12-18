@@ -135,6 +135,21 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         return entries
     }
 
+    static func steadyTrialEntries(for state: MenuState) -> [MenuEntry] {
+        [
+            .button(
+                MenuButton(
+                    title: "Steady Video Sampling",
+                    action: .control(.toggleSteadySampling),
+                    isChecked: state.control.visualTrial.steadySampling
+                )
+            ),
+            .info(
+                "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
+            ),
+        ]
+    }
+
     private func localUpdateItems(
         _ progress: LocalUpdateMonitor.Progress,
         now: Date

@@ -41,6 +41,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         return notes.isEmpty ? nil : notes.joined(separator: ", ")
     }
 
+    public func steadyCounts() async -> SteadyCounts? {
+        let reports = streams.compactMap { $0.steadyCounts() }
+        guard !reports.isEmpty else { return nil }
+        return reports.reduce(into: SteadyCounts()) { $0.add($1) }
+    }
+
     public func start(
         settings: FrameSourceSettings,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,

@@ -8,6 +8,7 @@ enum ControlAction: Equatable {
     case pauseFor(minutes: Int)
     case toggleCallMode
     case toggleVisualRecord
+    case toggleSteadySampling
 }
 
 enum MenuAction: Equatable {
