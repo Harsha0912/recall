@@ -546,3 +546,14 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
     )
     #expect(detail.frames.isEmpty)
 }
+
+@Test func anOwnerSeenOnTwoDisplaysJustBeforeTheLeadInShowsNowhere() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 33.75, app: "Long")
+    try fixture.frameRows([32.25], display: 2)
+    try fixture.frameRows([34.25, 40])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35.25, 35.5]) == [nil, nil])
+}
