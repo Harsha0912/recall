@@ -11,7 +11,9 @@ private let placeholder = "plc8kx3mq7"
 private let githubPlaceholder = "ghp_" + String(repeating: "Pl4cEh0ld", count: 4)
 private let bearerPlaceholder = "PlaceholderToken0123456789"
 
-@Test func outgoingMasksSecretsThatSearchHighlightsSplit() {
+private let githubBody = String(githubPlaceholder.dropFirst(4))
+
+@Test func snippetsMaskSecretsThatSearchHighlightsSplit() {
     let cases: [(plain: String, highlighted: [String], secret: String)] = [
         (
             "password: \(placeholder)",
@@ -25,29 +27,46 @@ private let bearerPlaceholder = "PlaceholderToken0123456789"
             "Authorization: Bearer \(bearerPlaceholder)",
             ["Authorization: **Bearer** \(bearerPlaceholder)"], bearerPlaceholder
         ),
-        (
-            "token \(githubPlaceholder)",
-            ["token **ghp**_" + githubPlaceholder.dropFirst(4)], githubPlaceholder
-        ),
+        ("token \(githubPlaceholder)", ["token **ghp**_" + githubBody], githubBody),
     ]
     for (plain, highlighted, secret) in cases {
         #expect(!MCPTools.outgoing(plain).contains(secret))
         for text in highlighted {
-            let shown = MCPTools.outgoing(text)
+            let shown = MCPTools.outgoingSnippet(text)
             #expect(!shown.contains(secret), "\(text)")
-            #expect(shown == MCPTools.outgoing(plain), "\(text)")
+            #expect(!shown.contains("**"), "\(text)")
         }
     }
 }
 
-@Test func outgoingKeepsHighlightsWhereNothingIsSecret() {
+@Test func snippetsKeepEverySecretEitherPassFinds() {
+    let text = "**note**\(githubPlaceholder) **password**: \(placeholder)"
+    let shown = MCPTools.outgoingSnippet(text)
+    #expect(!shown.contains(githubBody))
+    #expect(!shown.contains(placeholder))
+    let kept = MCPTools.outgoingSnippet("**deploy** notes password: \(placeholder)")
+    #expect(kept.hasPrefix("**deploy** notes password: [REDACTED:"))
+    #expect(!kept.contains(placeholder))
+}
+
+@Test func snippetsKeepHighlightsWhereNothingIsSecret() {
     let texts = [
         "**deploy** notes ready", "雪が**降る**日 ✅ café", "**a**·**b** 2+2=4", "**",
         "Review the **Atlas** board at 10:12", "**password** reset page opened",
+        "e\u{301} 👨‍👩‍👧 **x**", "plain text without markers",
     ]
     for text in texts {
-        #expect(MCPTools.outgoing(text) == text)
+        #expect(MCPTools.outgoingSnippet(text) == text)
+        #expect(MCPTools.outgoingSnippet(text) == MCPTools.outgoing(text))
     }
+}
+
+@Test func textOutsideSearchSnippetsKeepsItsMarkers() {
+    let text = "x = 2**32; y = f(**kwargs); glob src/**/*.swift; **Password**: ask ops"
+    #expect(MCPTools.outgoing(text) == text)
+    let json = MCPTools.masked(.object(["text": .string(text), "snippet": .string(text)]))
+    #expect(json.objectValue?["text"] == .string(text))
+    #expect(json.objectValue?["snippet"] != .string(text))
 }
 
 private func highlightTools(_ folder: URL) throws -> MCPTools {

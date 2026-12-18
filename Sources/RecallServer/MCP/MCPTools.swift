@@ -165,18 +165,31 @@ struct MCPTools: Sendable {
 
     static func outgoing(_ text: String, isURL: Bool = false) -> String {
         let shown = visible(text)
-        if isURL { return redactor.redactURL(shown) }
-        let masked = redactor.redact(shown)
-        let markers = [MomentStore.highlightStart, MomentStore.highlightEnd]
-        guard markers.contains(where: { shown.contains($0) }) else { return masked }
-        let plain = markers.reduce(shown) { $0.replacingOccurrences(of: $1, with: "") }
-        let unmarked = redactor.redact(plain)
-        return unmarked == plain ? masked : unmarked
+        return isURL ? redactor.redactURL(shown) : redactor.redact(shown)
+    }
+
+    static func outgoingSnippet(_ text: String) -> String {
+        let shown = visible(text)
+        let marked = redactor.redactCollectingSecrets(shown)
+        let plain = unhighlighted(shown)
+        guard plain != shown else { return marked.text }
+        let carried = marked.secrets.flatMap { secret in
+            [secret, Redactor.Secret(text: unhighlighted(secret.text), mask: secret.mask)]
+        }
+        let union = redactor.redact(plain, carrying: carried)
+        return unhighlighted(marked.text) == union ? marked.text : union
+    }
+
+    private static let highlights = Set([MomentStore.highlightStart, MomentStore.highlightEnd])
+
+    private static func unhighlighted(_ text: String) -> String {
+        highlights.reduce(text) { $0.replacingOccurrences(of: $1, with: "") }
     }
 
     static func masked(_ value: JSONValue, key: String? = nil) -> JSONValue {
         switch value {
-        case .string(let text): .string(outgoing(text, isURL: key == "url"))
+        case .string(let text):
+            .string(key == "snippet" ? outgoingSnippet(text) : outgoing(text, isURL: key == "url"))
         case .array(let items): .array(items.map { masked($0, key: key) })
         case .object(let fields):
             .object(Dictionary(uniqueKeysWithValues: fields.map { ($0, masked($1, key: $0)) }))

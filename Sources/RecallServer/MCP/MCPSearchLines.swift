@@ -54,7 +54,12 @@ enum MCPSearchLines {
     }
 
     private static func line(_ hit: SearchResult, number: Int, time: String) -> String {
-        row(number: number, time: time, source: label(hit), snippet: flat(hit.snippet))
+        row(
+            number: number,
+            time: time,
+            source: label(hit),
+            snippet: flat(hit.snippet, snippet: true)
+        )
     }
 
     private static func row(number: Int, time: String, source: String, snippet: String) -> String {
@@ -87,7 +92,7 @@ enum MCPSearchLines {
                 lines.append("#\(id) \(source)")
             }
             let time = clock.string(from: hit.startedAt)
-            let snippet = flat(hit.snippet)
+            let snippet = flat(hit.snippet, snippet: true)
             plain.append(
                 row(number: index + 1, time: date + " " + time, source: source, snippet: snippet)
             )
@@ -120,9 +125,10 @@ enum MCPSearchLines {
         url.flatMap { URLComponents(string: $0)?.host }.map { MCPTools.outgoing($0) }
     }
 
-    static func flat(_ text: String) -> String {
+    static func flat(_ text: String, snippet: Bool = false) -> String {
         var kept = String.UnicodeScalarView()
-        for scalar in MCPTools.outgoing(text).unicodeScalars {
+        let masked = snippet ? MCPTools.outgoingSnippet(text) : MCPTools.outgoing(text)
+        for scalar in masked.unicodeScalars {
             kept.append(scalar.properties.generalCategory == .control ? " " : scalar)
         }
         return String(kept).split(whereSeparator: \.isWhitespace).joined(separator: " ")
