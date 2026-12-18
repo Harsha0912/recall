@@ -26,6 +26,10 @@ final class OpenSegment: @unchecked Sendable {
             && offset >= 0 && offset < maxDuration
     }
 
+    func holdsFrames(in ranges: [ClosedRange<Date>]) -> Bool {
+        frames.contains { frame in ranges.contains { $0.contains(frame.capturedAt) } }
+    }
+
     @discardableResult
     func append(_ frame: ScreenFrame) async throws -> Bool {
         let offset = frame.capturedAt.timeIntervalSince(startedAt)

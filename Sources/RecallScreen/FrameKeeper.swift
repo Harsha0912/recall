@@ -10,6 +10,8 @@ public struct FrameKeeper: Sendable {
 
     private var lastKept: [UInt32: (thumbnail: LumaThumbnail?, at: Date)] = [:]
 
+    var shortestGap: TimeInterval { 1 / maxFramesPerSecond - 0.01 }
+
     public init(
         maxFramesPerSecond: Double,
         changeLevel: Int = defaultChangeLevel,
@@ -30,9 +32,8 @@ public struct FrameKeeper: Sendable {
 
     public func shouldKeep(changed: Double?, displayID: UInt32, at date: Date) -> Bool {
         guard let last = lastKept[displayID] else { return true }
-        let minimumGap = 1 / maxFramesPerSecond
         let gap = date.timeIntervalSince(last.at)
-        guard gap < 0 || gap >= minimumGap - 0.01 else { return false }
+        guard gap < 0 || gap >= shortestGap else { return false }
         return (changed ?? 1) >= minChangedFraction
     }
 

@@ -46,12 +46,18 @@ extension FrameRecorder {
     }
 
     private func append(_ frame: ScreenFrame) async throws -> Bool {
-        if let open = openSegments[frame.displayID],
-            !open.accepts(frame, maxDuration: segmentDuration)
-        {
-            openSegments[frame.displayID] = nil
-            await save(open, endingAt: frame.capturedAt)
-            if let discardedUntil, frame.heldAt <= discardedUntil { return false }
+        if let open = openSegments[frame.displayID] {
+            if !open.accepts(frame, maxDuration: segmentDuration) {
+                openSegments[frame.displayID] = nil
+                await save(open, endingAt: frame.capturedAt)
+                if let discardedUntil, frame.heldAt <= discardedUntil { return false }
+            } else if cutsEarly(frame, after: open) {
+                openSegments[frame.displayID] = nil
+                saveEarly([open], endingAt: frame.capturedAt)
+            }
+        }
+        if openSegments[frame.displayID] == nil {
+            settlingEnds(displayID: frame.displayID, at: frame.capturedAt)
         }
         let segment =
             try openSegments[frame.displayID]
@@ -62,6 +68,7 @@ extension FrameRecorder {
 
     func saveOpenSegments(endingAt end: Date) async {
         let discardsBefore = discardCount
+        await finishEarlySaves()
         let segments = openSegments.values
         openSegments = [:]
         for segment in segments {
@@ -84,9 +91,10 @@ extension FrameRecorder {
             segment.cancel()
         }
         openSegments = [:]
+        discardEarlySaves()
     }
 
-    private func save(_ segment: OpenSegment, endingAt end: Date) async {
+    func save(_ segment: OpenSegment, endingAt end: Date) async {
         guard !segment.frames.isEmpty else {
             segment.cancel()
             return

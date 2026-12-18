@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
     var settingsWindow: SettingsWindow?
     let searchPanel = SearchPanelController()
+    let timelineFrames = TimelineFrameSaves()
     var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
         gate: awayGate,
@@ -71,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         watchControlFile()
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
+        saveFramesWhenTimelineOpens()
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }

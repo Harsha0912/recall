@@ -1,3 +1,4 @@
+import Foundation
 import RecallCore
 
 public actor AwayStoppingSource: CaptureSource {
@@ -41,6 +42,10 @@ public actor AwayStoppingSource: CaptureSource {
 
     public func discardBuffered() async {
         await wrapped.discardBuffered()
+    }
+
+    public func saveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> Task<Void, Never>? {
+        await wrapped.saveBuffered(capturedIn: ranges)
     }
 
     private func follow() async throws {
