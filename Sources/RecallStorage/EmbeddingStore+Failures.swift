@@ -27,16 +27,7 @@ extension EmbeddingStore {
     public func markFailed(_ pending: PendingTranscript, model: String) throws -> Bool {
         guard let id = pending.record.id else { return false }
         return try database.inTransaction {
-            let current = try database.prepare(
-                "SELECT text, speaker FROM transcript_segments WHERE id = ?"
-            )
-            try current.bind(id, at: 1)
-            guard try current.step(),
-                current.string(at: 0) == pending.record.text,
-                current.optionalString(at: 1) == pending.record.speaker
-            else {
-                return false
-            }
+            guard try matchesCurrentTranscript(pending.record) else { return false }
             try insertFailure(kind: .transcript, ownerID: id, model: model)
             return true
         }
