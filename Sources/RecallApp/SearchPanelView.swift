@@ -1,3 +1,4 @@
+import AppKit
 import RecallKit
 import RecallStorage
 import SwiftUI
@@ -11,6 +12,8 @@ struct SearchPanelView: View {
     var openMenu: () -> Void = {}
     var actions = SearchSelectionActions()
     var replay: () -> Void = {}
+    @ObservedObject var keepOpen = KeepOpen()
+    var moved: () -> Void = {}
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
@@ -64,6 +67,7 @@ struct SearchPanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) { handle }
         .background {
             if solid {
                 Color(nsColor: .windowBackgroundColor)
@@ -139,6 +143,40 @@ struct SearchPanelView: View {
         }
         .padding(.horizontal, 22)
         .frame(height: 70)
+    }
+
+    private var handle: some View {
+        PanelGrip(moved: moved)
+            .frame(width: 72, height: 14)
+            .overlay {
+                Capsule()
+                    .fill(.secondary.opacity(0.5))
+                    .frame(width: 36, height: 5)
+                    .allowsHitTesting(false)
+            }
+            .help("Drag to move")
+            .overlay(alignment: .trailing) {
+                Button {
+                    keepOpen.on.toggle()
+                } label: {
+                    Image(systemName: keepOpen.on ? "pin.fill" : "pin")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 20, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(keepOpen.on ? Color.accentColor : .secondary)
+                .offset(x: 24)
+                .help(
+                    keepOpen.on
+                        ? "Kept open. Click to close it when you click elsewhere."
+                        : "Keep open while you work in other apps. This does not save a moment."
+                )
+                .accessibilityLabel("Keep open")
+                .accessibilityValue(keepOpen.on ? "On" : "Off")
+                .accessibilityAddTraits(.isToggle)
+                .accessibilityIdentifier("recall.search.keepOpen")
+            }
     }
 
     private var periodMenu: some View {
@@ -415,5 +453,61 @@ struct SearchPanelView: View {
                 .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
             Text(title)
         }.fixedSize()
+    }
+}
+
+struct PanelGrip: NSViewRepresentable {
+    let moved: () -> Void
+
+    final class Handle: NSView {
+        var moved: () -> Void = {}
+        private var start: (pointer: NSPoint, origin: NSPoint)?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            NSApplication.shared.preventWindowOrdering()
+            guard let window else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let start else { return }
+            let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(
+                NSPoint(
+                    x: start.origin.x + pointer.x - start.pointer.x,
+                    y: start.origin.y + pointer.y - start.pointer.y
+                )
+            )
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard start != nil else { return }
+            start = nil
+            moved()
+        }
+    }
+
+    func makeNSView(context: Context) -> Handle {
+        let view = Handle()
+        view.moved = moved
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.handle)
+        view.setAccessibilityLabel("Move Quick Search")
+        view.setAccessibilityIdentifier("recall.search.grip")
+        return view
+    }
+
+    func updateNSView(_ view: Handle, context: Context) {
+        view.moved = moved
     }
 }

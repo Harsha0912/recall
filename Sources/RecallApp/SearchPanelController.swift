@@ -4,6 +4,73 @@ import RecallStorage
 import SwiftUI
 
 @MainActor
+final class KeepOpen: ObservableObject {
+    @Published var on = false
+}
+
+struct PanelDisplay: Equatable {
+    let id: CGDirectDisplayID
+    let visible: NSRect
+
+    init(id: CGDirectDisplayID, visible: NSRect) {
+        self.id = id
+        self.visible = visible
+    }
+
+    @MainActor
+    init?(_ screen: NSScreen) {
+        guard
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+                as? NSNumber
+        else { return nil }
+        self.init(id: number.uint32Value, visible: screen.visibleFrame)
+    }
+
+    static func nearest(_ point: NSPoint, in displays: [PanelDisplay]) -> PanelDisplay? {
+        func gap(_ rect: NSRect) -> CGFloat {
+            let x = max(rect.minX - point.x, 0, point.x - rect.maxX)
+            let y = max(rect.minY - point.y, 0, point.y - rect.maxY)
+            return x * x + y * y
+        }
+        return displays.min { gap($0.visible) < gap($1.visible) }
+    }
+}
+
+@MainActor
+struct PanelPlaces {
+    static let size = NSSize(width: 720, height: 490)
+
+    private(set) var centers: [CGDirectDisplayID: NSPoint] = [:]
+
+    func opening(on display: PanelDisplay) -> NSRect {
+        let visible = display.visible
+        let center =
+            centers[display.id]
+            ?? NSPoint(
+                x: visible.midX,
+                y: visible.maxY - Self.size.height / 2 - (visible.height - Self.size.height) * 0.32
+            )
+        return TimelineWindowSize.frame(
+            Self.size,
+            around: NSRect(origin: center, size: .zero),
+            within: visible
+        )
+    }
+
+    static func fitted(_ frame: NSRect, among displays: [PanelDisplay]) -> (
+        frame: NSRect, display: PanelDisplay
+    )? {
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        guard let display = PanelDisplay.nearest(center, in: displays) else { return nil }
+        return (TimelineWindowSize.frame(frame.size, around: frame, within: display.visible), display)
+    }
+
+    mutating func remember(_ frame: NSRect, on display: PanelDisplay) {
+        centers[display.id] = NSPoint(x: frame.midX, y: frame.midY)
+    }
+}
+
+@MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
     var openMenu: ((NSWindow) -> Void)?
     var recentOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
@@ -12,9 +79,21 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             model?.showTimeline(selected.items, canAccess: selected.canAccess)
         })
     }
-    private var window: SearchWindow?
+    var displays: @MainActor () -> [PanelDisplay] = {
+        NSScreen.screens.compactMap(PanelDisplay.init)
+    }
+    var pointer: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
+    var present: @MainActor (NSWindow) -> Void = { window in
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+    var restore: @MainActor (NSRunningApplication) -> Void = { $0.activate(options: []) }
+    let keepOpen = KeepOpen()
+    private(set) var window: SearchWindow?
     private(set) var model: SearchPanelModel?
+    private(set) var places = PanelPlaces()
     private var previous: NSRunningApplication?
+    private var watchers: [(NotificationCenter, any NSObjectProtocol)] = []
 
     func prepare(search: PanelSearch?, state: MenuState) -> SearchPanelModel? {
         guard !state.isAway, !state.isAsleep else { return nil }
@@ -37,8 +116,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     ) {
         guard let model = prepare(search: search, state: state) else { return }
         if let window {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
+            present(window)
             return
         }
         if let front = NSWorkspace.shared.frontmostApplication,
@@ -57,7 +135,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = false
         window.hasShadow = true
         window.level = .floating
         window.isRestorable = false
@@ -68,22 +146,52 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.contentView = NSHostingView(
             rootView: content(model, in: window, canAccess: canAccess)
         )
-        if let frame =
-            (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
-            ?? NSScreen.main)?.visibleFrame
-        {
-            let width = min(720, frame.width - 20)
-            let height = min(490, frame.height - 20)
-            let rect = NSRect(
-                x: frame.midX - width / 2,
-                y: frame.maxY - height - (frame.height - height) * 0.32,
-                width: width,
-                height: height
-            )
-            window.setFrame(rect.integral, display: false)
+        if let display = PanelDisplay.nearest(pointer(), in: displays()) {
+            window.setFrame(places.opening(on: display), display: false)
         }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        watch()
+        present(window)
+    }
+
+    private func watch() {
+        let local = NotificationCenter.default
+        let workspace = NSWorkspace.shared.notificationCenter
+        watchers = [
+            (
+                local,
+                local.addObserver(
+                    forName: NSApplication.didChangeScreenParametersNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.fit(remember: false) }
+                }
+            ),
+            (
+                workspace,
+                workspace.addObserver(
+                    forName: NSWorkspace.didActivateApplicationNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] note in
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    MainActor.assumeIsolated { self?.activated(app) }
+                }
+            ),
+        ]
+    }
+
+    func activated(_ app: NSRunningApplication?) {
+        guard window != nil, let app, app != NSRunningApplication.current else { return }
+        previous = app
+    }
+
+    func fit(remember: Bool) {
+        guard let window, let fitted = PanelPlaces.fitted(window.frame, among: displays()) else {
+            return
+        }
+        if fitted.frame != window.frame { window.setFrame(fitted.frame, display: true) }
+        if remember { places.remember(fitted.frame, on: fitted.display) }
     }
 
     func showRecent(
@@ -92,8 +200,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) {
         if let window, model != nil {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
+            present(window)
         } else {
             show(search: search, state: state, canAccess: canAccess)
         }
@@ -127,7 +234,9 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 self.openMenu?(window)
             },
             actions: actions(model),
-            replay: { [weak self] in self?.enterRecent() }
+            replay: { [weak self] in self?.enterRecent() },
+            keepOpen: keepOpen,
+            moved: { [weak self] in self?.fit(remember: true) }
         )
     }
 
@@ -193,13 +302,17 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard let current = notification.object as? NSWindow, current === window else { return }
+        guard let current = notification.object as? NSWindow, current === window, !keepOpen.on
+        else { return }
         dismiss()
     }
 
     func dismiss(restore: Bool = false) {
         model?.closeTimeline()
         model = nil
+        keepOpen.on = false
+        for (center, token) in watchers { center.removeObserver(token) }
+        watchers = []
         guard let window else { return }
         window.delegate = nil
         window.orderOut(nil)
@@ -207,7 +320,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.close()
         self.window = nil
         if restore, let previous, !previous.isTerminated {
-            previous.activate(options: [])
+            self.restore(previous)
         }
         previous = nil
     }
