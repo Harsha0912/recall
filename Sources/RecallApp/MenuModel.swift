@@ -114,7 +114,8 @@ enum MenuModel {
 
 extension MenuState {
     func savedAges(at now: Date) -> String? {
-        guard isDatabaseOpen, phase == .recording, menuWarning == nil, control.recordsScreen
+        guard isDatabaseOpen, deletionsInProgress == 0, phase == .recording,
+            menuWarning == nil, control.recordsScreen
         else { return nil }
         func age(_ date: Date?) -> String? {
             guard let date, date <= now else { return nil }

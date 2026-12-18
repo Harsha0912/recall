@@ -148,6 +148,8 @@ extension AppDelegate {
         )
         Task {
             guard isCurrent() else { return }
+            controller.update { $0.deletionsInProgress += 1 }
+            defer { controller.update { $0.deletionsInProgress -= 1 } }
             searchPanel.dismiss()
             await sources?.discardBuffered()
             guard isCurrent() else { return }
