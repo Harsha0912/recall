@@ -35,6 +35,14 @@ final class CaptureGate: @unchecked Sendable {
     ) {
         lock.withLock {
             guard generation == nil || generation == resets else { return }
+            let dropped = (self.plan?.localOnlyBrowserWindows ?? [:]).keys.filter {
+                plan.localOnlyBrowserWindows[$0] == nil
+            }
+            for known in listedLocalOnly.keys {
+                for window in dropped {
+                    departed[known, default: [:]][window] = Self.framesInFlight
+                }
+            }
             self.plan = plan
             self.exclusions = exclusions
             isUpdating = false
