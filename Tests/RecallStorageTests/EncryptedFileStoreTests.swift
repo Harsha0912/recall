@@ -186,6 +186,25 @@ func roundTripsSmallAndMultiChunkData(length: Int) throws {
     #expect(try permissions(of: playback) == 0o600)
 }
 
+@Test func playbackRemovesCopiesOfEndedProcessesAndKeepsThoseStillPlaying() throws {
+    let store = try makeStore()
+    defer { try? FileManager.default.removeItem(at: store.folder.dataDirectory) }
+    let path = try store.write(sample, kind: .video, startedAt: day, fileExtension: "mov")
+    let playing = try store.decryptToTemporaryFile(path)
+    let other = store.playbackFolder.appendingPathComponent("\(getppid())_\(UUID().uuidString).mov")
+    let ended = store.playbackFolder.appendingPathComponent("\(pid_t.max)_\(UUID().uuidString).mov")
+    try sample.write(to: other)
+    try sample.write(to: ended)
+
+    let next = try store.decryptToTemporaryFile(path)
+
+    #expect(!FileManager.default.fileExists(atPath: ended.path))
+    #expect(try Data(contentsOf: playing) == sample)
+    #expect(try Data(contentsOf: other) == sample)
+    #expect(try Data(contentsOf: next) == sample)
+    #expect(next != playing)
+}
+
 @Test func deleteRemovesTheFileAndRefusesPathsOutsideMedia() throws {
     let store = try makeStore()
     let path = try store.write(sample, kind: .audio, startedAt: day, fileExtension: "m4a")
@@ -214,5 +233,36 @@ func roundTripsSmallAndMultiChunkData(length: Int) throws {
     #expect(try keys.readKey(named: .media) != nil)
     #expect(throws: EncryptedFileError.self) {
         try EncryptedFileStore.open(in: folder, keyStore: InMemoryKeyStore())
+    }
+}
+
+@Test func abandonedPlaybackCleanupLeavesOtherFilesAndDirectoriesAlone() throws {
+    let store = try makeStore()
+    let manager = FileManager.default
+    defer { try? manager.removeItem(at: store.folder.dataDirectory) }
+    let folder = store.playbackFolder
+    try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+    func candidate() -> URL {
+        folder.appendingPathComponent("\(pid_t.max)_\(UUID().uuidString).mov")
+    }
+    let other = folder.appendingPathComponent("\(pid_t.max)_notes.txt")
+    let system = folder.appendingPathComponent("1_\(UUID().uuidString).mov")
+    let ownedDirectory = candidate()
+    let nested = ownedDirectory.appendingPathComponent("important")
+    let link = candidate()
+    let secondLink = candidate()
+    try manager.createDirectory(at: ownedDirectory, withIntermediateDirectories: false)
+    for url in [other, system, nested] {
+        try sample.write(to: url)
+    }
+    try manager.createSymbolicLink(at: link, withDestinationURL: other)
+    try manager.linkItem(at: other, to: secondLink)
+
+    let result = EncryptedFileStore.removeAbandonedPlayback(in: folder)
+
+    #expect(result.removed == 0)
+    #expect(result.errors.isEmpty)
+    for url in [other, system, nested, link, secondLink] {
+        #expect(try Data(contentsOf: url) == sample)
     }
 }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 extension EncryptedFileStore {
@@ -49,8 +50,11 @@ extension EncryptedFileStore {
             [.posixPermissions: 0o700],
             ofItemAtPath: folderURL.path
         )
+        Self.removeAbandonedPlayback(in: folderURL)
         let plainExtension = Self.plainExtension(of: relativePath)
-        let outputURL = folderURL.appendingPathComponent("\(UUID().uuidString).\(plainExtension)")
+        let outputURL = folderURL.appendingPathComponent(
+            "\(getpid())_\(UUID().uuidString).\(plainExtension)"
+        )
         let output = try Self.createPrivateFile(at: outputURL)
         do {
             defer { try? output.close() }
@@ -66,6 +70,38 @@ extension EncryptedFileStore {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-playback", isDirectory: true)
             .appendingPathComponent(MediaFolder.id(of: dataDirectory), isDirectory: true)
+    }
+
+    @discardableResult
+    static func removeAbandonedPlayback(in folder: URL) -> MediaSweepReport {
+        var report = MediaSweepReport()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where isAbandonedPlayback(name) {
+            let url = folder.appendingPathComponent(name)
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                info.st_uid == geteuid(), info.st_nlink == 1
+            else { continue }
+            if unlink(url.path) == 0 {
+                report.removed += 1
+            } else if errno != ENOENT {
+                report.errors.append("\(name): \(POSIXErrorCode(rawValue: errno) ?? .EIO)")
+            }
+        }
+        return report
+    }
+
+    static func isAbandonedPlayback(_ name: String) -> Bool {
+        let parts = name.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let owner = pid_t(parts[0]), owner > 0, String(owner) == parts[0]
+        else {
+            return false
+        }
+        let copy = parts[1].split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard copy.count == 2, !copy[1].isEmpty, UUID(uuidString: String(copy[0])) != nil else {
+            return false
+        }
+        return kill(owner, 0) != 0 && errno == ESRCH
     }
 
     static func plainExtension(of relativePath: String) -> String {
