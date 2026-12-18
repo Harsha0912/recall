@@ -22,9 +22,10 @@ Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--update 
                           [--allow-signature-downgrade] [--attended-upgrade | --attended-recovery CURRENT STANDBY]
 
   --update       Update an existing install after git pull. Builds and checks
-                 the new app first, then asks the running Recall to quit, waits
-                 for it and its commands to close, replaces it and opens it
-                 again only if it was running. Never force-quits anything.
+                 the new app first, then asks this copy of Recall to save and
+                 quit, replaces it and opens it again only if it was running.
+                 Assistant connections stay open unless the data schema
+                 changes. Never force-quits anything.
 
   --attended-upgrade
                  Replace a stopped signed install with a higher schema.
@@ -332,31 +333,63 @@ SWAP
 fi
 
 binaries=("$dest/Contents/MacOS/RecallApp" "$dest/Contents/MacOS/recall")
+app_pattern="$(app_binary_pattern "$dest")"
+terminate_script='function run(argv) {
+    ObjC.import("AppKit");
+    const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0]));
+    if (app.isNil()) return "gone";
+    const url = app.executableURL;
+    if (url.isNil() || app.bundleIdentifier.js !== argv[2]) return "other";
+    if (url.URLByResolvingSymlinksInPath.path.js.replace(/^\/private\//, "/") !== argv[1]) return "other";
+    return app.terminate ? "asked" : "refused";
+}'
+
+own_app_pids() {
+    pgrep -u "$UID" -f -- "$app_pattern" || true
+}
 
 copy_in_use() {
     ! require_absent lsof -nP -a -u "$UID" -Fp -- "${binaries[@]}"
 }
 
+app_in_use() {
+    ! require_absent lsof -nP -a -u "$UID" -Fp -- "${binaries[0]}"
+}
+
+same_schema() {
+    local old new
+    old="$(schema "$dest/Contents/Info.plist" 2>/dev/null)" || return 1
+    new="$(schema "$plist" 2>/dev/null)" || return 1
+    [[ "$old" != unknown && "$old" == "$new" ]]
+}
+
 ask_to_quit() {
-    local running="$1" waited=0
-    echo "==> Asking Recall to quit"
-    "$dest/Contents/MacOS/recall" quit --wait 30 || true
-    while [[ -n "$(app_pids "$dest")" && $waited -lt 10 ]]; do
+    local pid verdict executable waited=0
+    executable="$(physical_folder "$dest/Contents/MacOS")" || executable=""
+    if [[ "$executable" == /private/* ]]; then
+        executable="${executable#/private}"
+    fi
+    for pid in $1; do
+        echo "==> Asking Recall to save and quit (pid $pid)"
+        verdict="$(osascript -l JavaScript -e "$terminate_script" "$pid" "$executable/RecallApp" "$BUNDLE_ID" 2>/dev/null)" || verdict=""
+        if [[ "$verdict" != asked && "$verdict" != refused && "$verdict" != gone ]]; then
+            echo "error: could not confirm that pid $pid is Recall from $dest, so nothing was changed. Quit Recall from its menu bar icon, then run the same command again." >&2
+            return 1
+        fi
+    done
+    while [[ -n "$(own_app_pids)" && $waited -lt 60 ]]; do
         sleep 1
         waited=$((waited + 1))
     done
-    if [[ -n "$(app_pids "$dest")" ]]; then
+    if [[ -n "$(own_app_pids)" ]]; then
         cat >&2 <<STILL
 error: Recall is still running from $dest, so nothing was changed.
-Quit Recall from its menu bar icon and wait for it to close, then run the same command again.
-If Recall is still saving, wait for it to finish. If it uses another data folder, run this
-command with the same RECALL_DATA_DIR.
+It may still be saving, and it may quit by itself once it finishes. If it does, open it again.
+Wait for saving to finish, or quit Recall from its menu bar icon, then run the same command again.
 STILL
         return 1
     fi
-    if [[ -n "$running" ]]; then
-        was_running=true
-    fi
+    was_running=true
 }
 
 wait_until_unused() {
@@ -382,16 +415,34 @@ BUSY
 }
 
 link_stage="$(mktemp -d "$bin_dir/.recall-link.XXXXXXXX")"
-running="$(app_pids "$dest")"
+running="$(own_app_pids)"
+for pid in $(app_pids "$dest"); do
+    if ! grep -qx "$pid" <<<"$running"; then
+        echo "error: another user on this Mac is running Recall from $dest, so nothing was changed. Install into your own folder with --prefix, or run again after they quit Recall." >&2
+        exit 1
+    fi
+done
 if [[ -n "$running" && "$force" != true && "$update" != true ]]; then
     echo "error: Recall is running from $dest. Quit it from its menu, or run again with --update." >&2
     exit 1
 fi
-if [[ -n "$running" ]] || { [[ "$update" == true ]] && copy_in_use; }; then
+if [[ "$update" == true && -z "$running" ]] && app_in_use; then
+    echo "error: could not confirm that Recall from $dest is closed, so nothing was changed. If it is open, quit it from its menu bar icon, then run the same command again." >&2
+    echo "Check with: lsof -- ${binaries[0]}" >&2
+    exit 1
+fi
+if [[ -n "$running" ]]; then
     ask_to_quit "$running" || exit 1
 fi
+keeps_connections=false
 if [[ "$update" == true ]]; then
-    wait_until_unused || exit 1
+    if same_schema; then
+        if copy_in_use; then
+            keeps_connections=true
+        fi
+    else
+        wait_until_unused || exit 1
+    fi
 fi
 
 echo "==> Installing Recall.app at $dest"
@@ -427,5 +478,9 @@ echo "Start Recall:     open \"$dest\""
 echo "Start at login:   the welcome window, or: recall login-item enable"
 echo "Update later:     git pull, then scripts/install.sh --update with the same --prefix and --bin-dir."
 echo "                  Use the same signing identity. macOS may ask for permissions again."
+if [[ "$keeps_connections" == true ]]; then
+    echo "Assistant connections that were already open stay connected. Each may keep using the"
+    echo "previous version until its app reconnects."
+fi
 echo ""
 "$dest/Contents/MacOS/recall" permissions
