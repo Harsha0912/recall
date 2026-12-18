@@ -191,19 +191,7 @@ private func scrollDown(_ model: SearchPanelModel, to offset: CGFloat = 240) {
 @MainActor @Test func latestOffersNothingForDuplicateHiddenOrDeletedRecords() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
-    let folder = fixture.context.dataDirectory
-    let shared = fixture.context.database.hiding(ShareFilter(bundleIDs: ["test.Vault"]))
-    let search = PanelSearch(
-        context: CaptureContext(
-            config: RecallConfig(dataDirectory: folder),
-            hardware: .heavy,
-            database: shared,
-            mediaFiles: LazyMediaFiles {
-                try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
-            }
-        ),
-        search: ServiceSearch(database: shared, engine: nil)
-    )
+    let search = guardedSearch(fixture, hiding: ShareFilter(bundleIDs: ["test.Vault"]))
     try said(fixture, at: 0, text: "We should ship the planning notes today")
     try said(fixture, at: 10)
     let model = await arrivalsPanel(fixture, using: search)
@@ -352,23 +340,57 @@ private func expectJoined(_ model: SearchPanelModel, count: Int, kept: [PanelRow
     #expect(model.latestOffer == nil)
 }
 
-private func brokenSearch(_ fixture: PanelSearchFixture) -> PanelSearch {
+private func guardedSearch(
+    _ fixture: PanelSearchFixture,
+    hiding filter: ShareFilter
+) -> PanelSearch {
     let folder = fixture.context.dataDirectory
-    let never = Date(timeIntervalSinceReferenceDate: .nan)
-    let broken = fixture.context.database.hiding(
-        ShareFilter(intervals: [AppHideInterval(bundleID: "test.none", start: never, end: never)])
-    )
+    let guarded = fixture.context.database.hiding(filter)
     return PanelSearch(
         context: CaptureContext(
             config: RecallConfig(dataDirectory: folder),
             hardware: .heavy,
-            database: broken,
+            database: guarded,
             mediaFiles: LazyMediaFiles {
                 try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
             }
         ),
-        search: ServiceSearch(database: broken, engine: nil)
+        search: ServiceSearch(database: guarded, engine: nil)
     )
+}
+
+private func brokenSearch(_ fixture: PanelSearchFixture) -> PanelSearch {
+    let never = Date(timeIntervalSinceReferenceDate: .nan)
+    return guardedSearch(
+        fixture,
+        hiding: ShareFilter(
+            intervals: [AppHideInterval(bundleID: "test.none", start: never, end: never)]
+        )
+    )
+}
+
+private func removeSpeech(
+    _ fixture: PanelSearchFixture,
+    from first: TimeInterval,
+    through last: TimeInterval
+) throws {
+    _ = try fixture.context.database.transcripts.delete(
+        from: fixture.start.addingTimeInterval(first - 1),
+        to: fixture.start.addingTimeInterval(last + 5)
+    )
+}
+
+@MainActor
+private func stopAfterTwoPages(_ model: SearchPanelModel, using search: PanelSearch) async {
+    let steps = Steps()
+    model.requestLatest()
+    await model.showLatest(using: search) {
+        steps.count += 1
+        if steps.count == 3 { model.requestLatest() }
+        return true
+    }
+    #expect(steps.count == 3)
+    #expect(model.latestDemand == nil)
 }
 
 @MainActor
@@ -397,7 +419,7 @@ private final class Steps {
     #expect(Set(model.items.map(\.rowKey)).count == 560)
 }
 
-@MainActor @Test func latestJoinsArrivalsWhenTheNewestShownRowWasDeleted() async throws {
+@MainActor @Test func latestDropsDeletedLoadedRowsAndKeepsTheOtherMarks() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
     for index in 0..<60 { try said(fixture, at: Double(index) * 10) }
@@ -405,21 +427,61 @@ private final class Steps {
     model.marks.toggle(at: 0)
     model.marks.toggle(at: 5)
     let kept = model.items.map(\.rowKey)
-    _ = try fixture.context.database.transcripts.delete(
-        from: fixture.start.addingTimeInterval(589),
-        to: fixture.start.addingTimeInterval(595)
-    )
+    try removeSpeech(fixture, from: 580, through: 590)
     for index in 0..<100 { try said(fixture, at: 10_000 + Double(index) * 10) }
     await model.renewLatest(using: fixture.search)
     #expect(model.items.map(\.rowKey) == kept)
+    #expect(model.marks.selection.count == 2)
 
     model.requestLatest()
     await model.showLatest(using: fixture.search)
 
-    expectJoined(model, count: 140, kept: kept)
-    #expect(model.marks.isMarked(100))
-    #expect(model.marks.isMarked(105))
-    #expect(model.marks.selection.count == 2)
+    expectJoined(model, count: 138, kept: Array(kept.dropFirst(2)))
+    #expect(model.marks.isMarked(103))
+    #expect(model.marks.selection.count == 1)
+    #expect(model.marks.rejected == 0)
+}
+
+@MainActor @Test func latestNeverShowsABufferedRecordDeletedOrHiddenSinceItWasRead() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let model = try await markedPanel(fixture, arrivals: 200)
+    try screenNow(fixture, app: "Vault", text: "vault ledger")
+    let kept = model.items.map(\.rowKey)
+    await stopAfterTwoPages(model, using: fixture.search)
+    #expect(model.items.map(\.rowKey) == kept)
+
+    try removeSpeech(fixture, from: 11_900, through: 11_940)
+    let guarded = guardedSearch(fixture, hiding: ShareFilter(bundleIDs: ["test.Vault"]))
+    model.requestLatest()
+    await model.showLatest(using: guarded)
+
+    expectJoined(model, count: 235, kept: kept)
+    #expect(!model.items.contains(where: isScreen))
+    let removed =
+        fixture.start.addingTimeInterval(11_900)...fixture.start.addingTimeInterval(11_940)
+    #expect(!model.items.contains { removed.contains($0.time) })
+    #expect(model.marks.isMarked(200))
+    #expect(model.marks.selection.count == 1)
+}
+
+@MainActor @Test func latestReadsAFreshPageWhenMarksClearAfterAStoppedLoad() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let model = try await markedPanel(fixture, arrivals: 200)
+    await stopAfterTwoPages(model, using: fixture.search)
+    model.marks.toggle(at: 5)
+    #expect(model.marks.selection.isEmpty)
+    try removeSpeech(fixture, from: 11_990, through: 11_990)
+
+    model.requestLatest()
+    await model.showLatest(using: fixture.search)
+
+    #expect(model.items.count == 40)
+    #expect(model.items.first?.time == fixture.start.addingTimeInterval(11_980))
+    #expect(model.hasMore)
+    #expect(model.latestDemand == nil)
+    #expect(model.latestOffer == nil)
 }
 
 @MainActor @Test func latestStopsForAPressThatStartsWhileArrivalsLoad() async throws {

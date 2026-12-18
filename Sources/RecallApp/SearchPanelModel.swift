@@ -90,7 +90,6 @@ final class SearchPanelModel: ObservableObject {
     private struct CatchUp {
         let request: SearchRequest
         let mark: LatestMark?
-        let first: PanelPage
         var rows: [SearchItem]
         var next: PanelCursor?
     }
@@ -392,35 +391,41 @@ final class SearchPanelModel: ObservableObject {
         let session = self.session
         let version = self.version
         if latestFailed { latestFailed = false }
-        var state = catchUp.flatMap { $0.request == input && !marks.selection.isEmpty ? $0 : nil }
-        let resumed = state?.rows.count ?? 0
+        var state = catchUp.flatMap { $0.request == input ? $0 : nil }
+        let resumed = marks.selection.isEmpty ? 0 : state?.rows.count ?? 0
         if latestLoaded != resumed { latestLoaded = resumed }
         do {
             while true {
-                if let ready = state {
-                    if marks.selection.isEmpty {
-                        accept(
-                            SearchResponse(
-                                items: ready.first.items,
-                                mode: ready.first.mode,
-                                note: ready.first.note
-                            ),
-                            for: input,
-                            next: ready.first.next,
-                            mark: ready.mark
-                        )
-                        marks.scrollToTop()
-                        return
-                    }
-                    if caughtUp(ready) {
-                        let joined = PanelSearch.merge(ready.rows, into: items)
-                        furthest = 0
-                        current(ready.mark)
-                        items = joined
-                        selection = 0
-                        marks.scrollToTop()
-                        return
-                    }
+                if marks.selection.isEmpty {
+                    let mark = try await search.latestMark(input)
+                    let page = try await search.page(input)
+                    guard self.session == session, self.version == version, allowed(),
+                        latestDemand == demand, !Task.isCancelled, watched == input
+                    else { return }
+                    guard marks.selection.isEmpty else { continue }
+                    accept(
+                        SearchResponse(items: page.items, mode: page.mode, note: page.note),
+                        for: input,
+                        next: page.next,
+                        mark: mark
+                    )
+                    marks.scrollToTop()
+                    return
+                }
+                if let ready = state, caughtUp(ready) {
+                    let shown = items
+                    let checked = try await search.stillShown(shown, with: ready.rows, for: input)
+                    guard self.session == session, self.version == version, allowed(),
+                        latestDemand == demand, !Task.isCancelled, watched == input
+                    else { return }
+                    guard !marks.selection.isEmpty, items.count == shown.count else { continue }
+                    let joined = PanelSearch.merge(checked.rows, into: checked.shown)
+                    furthest = 0
+                    current(ready.mark)
+                    items = joined
+                    selection = 0
+                    marks.scrollToTop()
+                    return
                 }
                 if var known = state, let next = known.next {
                     let page = try await search.page(after: next)
@@ -432,13 +437,7 @@ final class SearchPanelModel: ObservableObject {
                     let mark = try await search.latestMark(input)
                     let page = try await search.page(input)
                     guard self.session == session, self.version == version else { return }
-                    state = CatchUp(
-                        request: input,
-                        mark: mark,
-                        first: page,
-                        rows: page.items,
-                        next: page.next
-                    )
+                    state = CatchUp(request: input, mark: mark, rows: page.items, next: page.next)
                 }
                 catchUp = state
                 guard allowed(), latestDemand == demand, !Task.isCancelled, watched == input

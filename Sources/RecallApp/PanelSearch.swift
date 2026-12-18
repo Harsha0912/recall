@@ -41,6 +41,11 @@ struct LatestPage: Sendable {
     var arrivals: LatestArrivals
 }
 
+struct LatestCheck: Sendable {
+    var shown: [SearchItem]
+    var rows: [SearchItem]
+}
+
 extension PanelPage {
     func extend(_ rows: inout [SearchItem]) {
         for (key, added) in similar {
@@ -221,6 +226,79 @@ struct PanelSearch: Sendable {
         return try await detached(priority: .utility) {
             LatestPage(page: page, arrivals: Self.arrivals(in: page, over: shown))
         }
+    }
+
+    func stillShown(
+        _ shown: [SearchItem],
+        with rows: [SearchItem],
+        for request: SearchRequest
+    ) async throws -> LatestCheck {
+        try await detached {
+            let database = context.database
+            var ids: [Int64] = []
+            var rowIDs: [Int64] = []
+            for item in shown + rows {
+                switch item.source {
+                case .audio(let record):
+                    if let id = record.id { ids.append(id) }
+                case .screen(let moment):
+                    try Task.checkCancellation()
+                    if let rowID = try database.moments.rowID(for: moment.id) {
+                        rowIDs.append(rowID)
+                    }
+                }
+            }
+            var speech: [Int64: TranscriptRecord] = [:]
+            for start in stride(from: 0, to: ids.count, by: 400) {
+                try Task.checkCancellation()
+                let chunk = Array(ids[start..<min(start + 400, ids.count)])
+                speech.merge(try database.transcripts.segments(ids: chunk)) { _, new in new }
+            }
+            var screens: [UUID: Moment] = [:]
+            for start in stride(from: 0, to: rowIDs.count, by: 400) {
+                try Task.checkCancellation()
+                let chunk = Array(rowIDs[start..<min(start + 400, rowIDs.count)])
+                for moment in try database.moments.moments(rowIDs: chunk).values {
+                    screens[moment.id] = moment
+                }
+            }
+            let stored = (speech: speech, screens: screens)
+            return LatestCheck(
+                shown: shown.compactMap { current($0, in: stored, for: request, renewed: false) },
+                rows: rows.compactMap { current($0, in: stored, for: request, renewed: true) }
+            )
+        }
+    }
+
+    private func current(
+        _ item: SearchItem,
+        in stored: (speech: [Int64: TranscriptRecord], screens: [UUID: Moment]),
+        for request: SearchRequest,
+        renewed: Bool
+    ) -> SearchItem? {
+        var item = item
+        switch item.source {
+        case .audio(let record):
+            guard let id = record.id, let now = stored.speech[id], !now.text.isEmpty,
+                now.startedAt == record.startedAt, now.stream == record.stream
+            else { return nil }
+            if let speaker = request.speaker,
+                now.speaker?.caseInsensitiveCompare(speaker) != .orderedSame
+            {
+                return nil
+            }
+            if renewed, now != record {
+                item.source = .audio(now)
+                item.snippet = snippet(now.text)
+            }
+        case .screen(let moment):
+            guard let now = stored.screens[moment.id] else { return nil }
+            if renewed, now != moment {
+                item.source = .screen(now)
+                item.snippet = snippet(now.text)
+            }
+        }
+        return item
     }
 
     static func merge(_ rows: [SearchItem], into shown: [SearchItem]) -> [SearchItem] {
