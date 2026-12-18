@@ -175,7 +175,7 @@ struct MomentTimeline: View {
                         Text(
                             player.recent == nil
                                 ? "Recall is checking whether frames for this part have been saved."
-                                : "The last few seconds appear here as soon as they are saved."
+                                : "New frames appear a few seconds after capture. Excluded apps and private windows are never saved."
                         )
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.saving")
@@ -205,6 +205,30 @@ struct MomentTimeline: View {
                         )
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.speech")
+                case .checking:
+                    ContentUnavailableView {
+                        Label("Checking for saved screen", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Recall has not found a saved screen for this time yet.")
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.checking")
+                case .paused:
+                    ContentUnavailableView {
+                        Label("Recording is paused", systemImage: "pause.circle")
+                    } description: {
+                        Text(pausedText)
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.paused")
+                case .screenOff:
+                    ContentUnavailableView {
+                        Label(
+                            "Screen recording is off",
+                            systemImage: "display.trianglebadge.exclamationmark"
+                        )
+                    } description: {
+                        Text("Recall is not saving the screen now. Speech can still be saved.")
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.off")
                 }
             }
         }
@@ -213,24 +237,43 @@ struct MomentTimeline: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
         .overlay(alignment: .bottomLeading) {
             if player.image != nil, let frame = player.frame {
-                Text(frame.record.capturedAt, format: .dateTime.hour().minute().second())
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .padding(8)
-                    .accessibilityHidden(true)
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    frameTime(frame.record.capturedAt, age: player.frameAge(at: tick.date))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(.black.opacity(0.55), in: Capsule())
+                .padding(8)
+                .accessibilityHidden(true)
             }
         }
+    }
+
+    private func frameTime(_ captured: Date, age: TimeInterval?) -> Text {
+        guard let age, age >= 1 else {
+            return Text(captured, format: .dateTime.hour().minute().second())
+        }
+        let ago = TimelineClock.elapsed(age)
+        return Text("\(captured, format: .dateTime.hour().minute().second()) · \(ago) ago")
+    }
+
+    private var pausedText: String {
+        guard let last = player.lastFrameAt else {
+            return "Nothing new is being saved. Resume recording from the Recall menu."
+        }
+        let time = last.formatted(date: .omitted, time: .standard)
+        return "The last screen was saved at \(time). Resume recording from the Recall menu."
     }
 
     private var missingText: String {
         guard let recent = player.recent else {
             return "Recall has no screen frame for this part of the timeline."
         }
-        if player.isLive, let last = player.lastScreen {
+        if player.isLive, let last = player.lastFrameAt {
             let time = last.formatted(date: .omitted, time: .standard)
-            return "No new screen since \(time). Recording may be paused or the screen idle."
+            return
+                "No new screen since \(time). The screen may be idle or showing something Recall leaves out."
         }
         return "Recall saved no screen at this time in \(RecentReplay.phrase(recent.seconds))."
     }
@@ -500,10 +543,24 @@ struct MomentTimeline: View {
     @ViewBuilder
     private func liveState(at now: Date) -> some View {
         if player.isLive {
-            Label("Live", systemImage: "circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.red)
-                .accessibilityIdentifier("recall.search.timeline.live")
+            HStack(spacing: 6) {
+                Label("Live", systemImage: "circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("recall.search.timeline.live")
+                switch player.capture?() {
+                case .paused:
+                    Text("recording paused").font(.caption).foregroundStyle(.orange)
+                case .screenOff:
+                    Text("screen recording off").font(.caption).foregroundStyle(.orange)
+                case .recording, nil:
+                    if let age = player.frameAge(at: now), age >= RecentReplay.savingLag {
+                        Text("screen \(TimelineClock.elapsed(age)) old")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
         } else {
             HStack(spacing: 6) {
                 Text("\(TimelineClock.elapsed(player.behind(at: now) ?? 0)) behind live")
@@ -519,7 +576,15 @@ struct MomentTimeline: View {
 
     @ViewBuilder
     private func recentNote(_ recent: RecentReplay, at now: Date) -> some View {
-        if !player.hasRecentContent {
+        if let stale = player.staleSince {
+            Label(
+                "Recall could not check for changes since \(stale.formatted(date: .omitted, time: .standard)). Showing what was already loaded.",
+                systemImage: "exclamationmark.arrow.triangle.2.circlepath"
+            )
+            .font(.caption)
+            .foregroundStyle(.orange)
+            .accessibilityIdentifier("recall.search.timeline.recent.stale")
+        } else if !player.hasRecentContent {
             HStack(spacing: 8) {
                 Text("Nothing to replay from \(RecentReplay.phrase(recent.seconds)) yet.")
                     .font(.callout)

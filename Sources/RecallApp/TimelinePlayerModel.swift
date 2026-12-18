@@ -21,6 +21,9 @@ final class TimelinePlayerModel {
         case saving
         case missing
         case speechOnly
+        case checking
+        case paused
+        case screenOff
     }
 
     private(set) var evidence: TimelineEvidence?
@@ -39,6 +42,8 @@ final class TimelinePlayerModel {
     private(set) var window: RecentReplayWindow?
     var expanded = false
     var requestSave: (@MainActor (ClosedRange<Date>) -> Void)?
+    var capture: (@MainActor () -> RecentCapture)?
+    private(set) var staleSince: Date?
 
     private let makeSound: MakeSound
     private let tick: Tick
@@ -64,6 +69,8 @@ final class TimelinePlayerModel {
     private var liveTask: Task<Void, Never>?
     private var fetched: (items: [SearchItem], from: Date, through: Date, full: Date)?
     private var asked: ClosedRange<Date>?
+    private var refreshes = 0
+    private var applied = 0
 
     init(
         makeSound: @escaping MakeSound = { try RecordedSound(clip: $0) },
@@ -349,6 +356,8 @@ final class TimelinePlayerModel {
         fetched = nil
         asked = nil
         window = nil
+        staleSince = nil
+        applied = refreshes
         if let seconds = recent?.seconds { recent = RecentReplay(seconds: seconds) }
         sound = .muted
         soundID = UUID()
@@ -471,7 +480,11 @@ final class TimelinePlayerModel {
 
     private func run(token: UUID) async {
         while !Task.isCancelled, token == loadID, playing {
-            guard allowed(), let evidence, let place else { return }
+            guard allowed() else { return }
+            guard let evidence, let place else {
+                pause()
+                return
+            }
             let key = recent == nil ? place.stretch : RecentReplay.chunk(of: place.time)
             if sounds?.stretch != key {
                 if carries(into: key, in: evidence) {
@@ -609,6 +622,13 @@ extension TimelinePlayerModel {
 
     var hasRecentContent: Bool { evidence?.selection.periods.isEmpty == false }
 
+    var lastFrameAt: Date? { evidence?.frames.last?.last?.record.capturedAt }
+
+    func frameAge(at now: Date) -> TimeInterval? {
+        guard isLive, image != nil, let frame else { return nil }
+        return max(0, now.timeIntervalSince(frame.record.capturedAt))
+    }
+
     func behind(at now: Date) -> TimeInterval? {
         guard let recent, !recent.live, let clock else { return nil }
         return max(0, now.timeIntervalSince(clock))
@@ -666,6 +686,8 @@ extension TimelinePlayerModel {
     func refreshRecent() async {
         guard let context, let mode = recent, allowed() else { return }
         let token = loadID
+        refreshes += 1
+        let mine = refreshes
         let moment = now()
         let window = mode.window(now: moment)
         let previous = fetched
@@ -699,9 +721,13 @@ extension TimelinePlayerModel {
                 context: context,
                 window: window
             )
-            guard !Task.isCancelled, token == loadID, recent == mode, allowed() else { return }
+            guard !Task.isCancelled, token == loadID, recent == mode, mine > applied, allowed()
+            else { return }
+            applied = mine
+            staleSince = nil
             loaded.unavailable = []
             let kept = clock
+            drop(changedFrom: evidence?.speech ?? [:], to: loaded.speech)
             fetched = (
                 items,
                 partial ? previous?.from ?? window.start : window.start,
@@ -719,9 +745,28 @@ extension TimelinePlayerModel {
             askSave(window)
             showFrame()
         } catch {
-            guard !Task.isCancelled, token == loadID, evidence == nil, canAccess() else { return }
-            fail()
+            guard !Task.isCancelled, token == loadID, mine > applied, canAccess() else { return }
+            guard evidence != nil else {
+                fail()
+                return
+            }
+            if staleSince == nil { staleSince = moment }
+            quiet()
+            sounds = nil
         }
+    }
+
+    private func drop(
+        changedFrom old: [TimelineSource: TimelineSpeech],
+        to new: [TimelineSource: TimelineSpeech]
+    ) {
+        guard var current = sounds else { return }
+        for (source, sound) in current.ready where new[source] == nil || new[source] != old[source]
+        {
+            if sounding.remove(source) != nil { sound.stop() }
+            current.ready[source] = nil
+        }
+        sounds = current
     }
 
     private static func silent(in loaded: TimelineEvidence) -> Set<TimelineSource> {
@@ -732,7 +777,7 @@ extension TimelinePlayerModel {
         )
     }
 
-    var lastScreen: Date? {
+    private var screenSeen: Date? {
         guard let newest = evidence?.frames.last?.last else { return nil }
         let ended = evidence?.selection.periods
             .filter { $0.source == .screen(newest.momentID) }
@@ -741,8 +786,8 @@ extension TimelinePlayerModel {
     }
 
     private var liveFrame: TimelineFrame? {
-        guard let window, let lastScreen,
-            window.end.timeIntervalSince(lastScreen) <= RecentReplay.liveHold
+        guard let window, let screenSeen,
+            window.end.timeIntervalSince(screenSeen) <= RecentReplay.liveHold
         else { return nil }
         return evidence?.frames.last?.last
     }
@@ -755,12 +800,14 @@ extension TimelinePlayerModel {
 
     private var recentStage: Stage {
         guard let evidence, let clock else { return .loading }
-        let hasScreen = evidence.selection.periods.contains { $0.source.track == .screen }
-        if isLive {
-            if lastScreen != nil { return .missing }
-            return hasScreen || evidence.selection.periods.isEmpty ? .saving : .speechOnly
+        if isLive || now().timeIntervalSince(clock) < RecentReplay.savingLag {
+            switch capture?() {
+            case .paused: return .paused
+            case .screenOff: return .screenOff
+            case .recording: return isLive && lastFrameAt != nil ? .missing : .saving
+            case nil: return isLive && lastFrameAt != nil ? .missing : .checking
+            }
         }
-        if now().timeIntervalSince(clock) < RecentReplay.savingLag { return .saving }
         let speaking = evidence.selection.periods.contains {
             $0.source.track != .screen && $0.contains(clock)
         }

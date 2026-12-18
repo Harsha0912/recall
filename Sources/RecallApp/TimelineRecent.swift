@@ -1,6 +1,12 @@
 import Foundation
 import RecallKit
 
+enum RecentCapture: Equatable, Sendable {
+    case recording
+    case paused
+    case screenOff
+}
+
 struct RecentReplay: Equatable, Sendable {
     static let spans: [TimeInterval] = [30, 300, 3_600]
     static let chunk: TimeInterval = 30
