@@ -119,7 +119,11 @@ struct ConnectCommand: ParsableCommand {
         print("Then `recall status --claude` shows whether it asked Recall.")
     }
 
-    func runVisual(_ kind: VisualClientKind, recall: URL) throws {
+    func runVisual(
+        _ kind: VisualClientKind,
+        recall: URL,
+        relay: Bool = Self.relayAvailable
+    ) throws {
         let store = VisualRegistrations(dataDirectory: data.directory)
         let path = ProcessInfo.processInfo.environment["PATH"]
         if revoke {
@@ -132,7 +136,7 @@ struct ConnectCommand: ParsableCommand {
             }
             return
         }
-        guard Self.relayAvailable else {
+        guard relay else {
             print("This recall has no screen image relay yet, so nothing was set up.")
             throw ExitCode.failure
         }

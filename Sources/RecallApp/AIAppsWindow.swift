@@ -6,6 +6,7 @@ import SwiftUI
 final class AIAppsWindow: NSObject, NSWindowDelegate {
     private let model: AIAppsModel
     private let visual: VisualAccessModel?
+    private var opened = false
     private lazy var window: NSWindow = {
         let view = AIAppsView(model: model, visual: visual)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
@@ -27,10 +28,16 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        opened = true
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         visual?.refresh()
         Task { await model.detect() }
+    }
+
+    func close() {
+        guard opened else { return }
+        window.close()
     }
 
     func windowWillClose(_ notification: Notification) {
