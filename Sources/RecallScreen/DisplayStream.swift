@@ -18,15 +18,18 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     private var filterGeneration = 0
     private var cadence: SteadyCadence?
     private var timer: DispatchSourceTimer?
+    private let fillTicket: @Sendable (UInt32) -> FillTicket?
 
     init(
         display: SCDisplay,
         filter: SCContentFilter,
         settings: FrameSourceSettings,
+        fillTicket: @escaping @Sendable (UInt32) -> FillTicket?,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) throws {
         displayID = display.displayID
+        self.fillTicket = fillTicket
         self.onFrame = onFrame
         self.filter = filter
         let scale = Double(filter.pointPixelScale) * settings.resolutionScale
@@ -93,6 +96,10 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         }
     }
 
+    func takeTicketDenial() -> Bool {
+        lock.withLock { cadence?.takeDenial() ?? false }
+    }
+
     func steadyCounts() -> SteadyCounts? {
         lock.withLock { cadence?.report(at: .now) }
     }
@@ -151,11 +158,21 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             self.cadence = cadence
             timer?.schedule(deadline: Self.deadline(cadence.due), leeway: .milliseconds(20))
             guard let token else { return }
-            snapshot(token: token, filter: filter, requestedAt: requestedAt)
+            guard let ticket = fillTicket(displayID) else {
+                cadence.withdraw(token)
+                self.cadence = cadence
+                return
+            }
+            snapshot(token: token, filter: filter, requestedAt: requestedAt, ticket: ticket)
         }
     }
 
-    private func snapshot(token: Int, filter: SCContentFilter, requestedAt: Date) {
+    private func snapshot(
+        token: Int,
+        filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket
+    ) {
         let displayID = displayID
         SCScreenshotManager.captureSampleBuffer(
             contentFilter: filter,
@@ -164,12 +181,14 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             let pixelBuffer =
                 error == nil ? sampleBuffer.flatMap(CMSampleBufferGetImageBuffer) : nil
             let frame = pixelBuffer.map {
-                ScreenFrame(
+                var frame = ScreenFrame(
                     pixelBuffer: $0,
                     capturedAt: requestedAt,
                     displayID: displayID,
                     origin: .snapshot
                 )
+                frame.fillTicket = ticket
+                return frame
             }
             guard let self else { return }
             queue.async {
