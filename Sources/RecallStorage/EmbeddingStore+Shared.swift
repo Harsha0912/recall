@@ -39,16 +39,7 @@ extension EmbeddingStore {
     {
         do {
             return try database.inTransaction {
-                let current = try database.prepare(
-                    "SELECT \(MomentStore.text), m.window_title FROM moments AS m WHERE m.rowid = ?"
-                )
-                try current.bind(pending.rowID, at: 1)
-                guard try current.step(),
-                    current.string(at: 0) == pending.moment.text,
-                    current.string(at: 1) == pending.moment.windowTitle
-                else {
-                    return false
-                }
+                guard try matchesCurrentMoment(pending) else { return false }
                 try link(chunks, to: pending.rowID, model: model)
                 return true
             }
