@@ -279,7 +279,16 @@ struct TimelineEvidence: Sendable {
             periods: inside,
             bounded: true
         )
-        let reach = TimelineScreen(stretch: stretch, frames: []).leadIn
+        let near = RecentReplayWindow(
+            start: window.start.addingTimeInterval(-TimelineStretch.instantDwell),
+            end: window.start
+        )
+        let reach = TimelineStretch(
+            start: near.start,
+            end: window.end,
+            periods: TimelineSelection.ordered(inside + before.compactMap { $0.clipped(to: near) }),
+            bounded: true
+        )
         let during = try frames(in: own, database: database, verify: false, strict: true)
         let lead = try frames(in: reach, database: database, verify: false, strict: true)
             .filter { $0.record.capturedAt < window.start }
