@@ -1,0 +1,227 @@
+import AppKit
+import Foundation
+import RecallCore
+import RecallKit
+import RecallStorage
+import Testing
+
+@testable import RecallApp
+
+private let red: UInt32 = 0xFFFF_0000
+private let blue: UInt32 = 0xFF00_00FF
+
+private func span(_ fixture: TimelineFixture, _ lower: TimeInterval, _ upper: TimeInterval)
+    -> RecentReplayWindow
+{
+    RecentReplayWindow(
+        start: fixture.start.addingTimeInterval(lower),
+        end: fixture.start.addingTimeInterval(upper)
+    )
+}
+
+private func seconds(_ frame: TimelineFrame?, _ fixture: TimelineFixture) -> TimeInterval? {
+    frame.map { $0.record.capturedAt.timeIntervalSince(fixture.start) }
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func spokenDetailShowsTheSavedScreenAtTheSpokenSecondAndFollowsSeeking() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(0, app: "Notes")
+    try await fixture.movie(10, first: red, second: blue)
+    let tape = try fixture.recording(8, seconds: 6)
+    let spoken = try fixture.speech(9, length: 4, segment: tape)
+    let model = MomentDetailModel()
+
+    await model.load(
+        item: spoken,
+        context: context,
+        now: fixture.start.addingTimeInterval(3_600)
+    )
+    await model.settled()
+
+    #expect(model.audioRange != nil)
+    #expect(model.screen?.frames.map { seconds($0, fixture) } == [10, 10.75])
+    #expect(model.screenFrame == nil)
+    #expect(model.image == nil)
+    #expect(model.screenAccessibilityLabel == nil)
+
+    model.seek(to: 1.2)
+    await model.settled()
+    #expect(seconds(model.screenFrame, fixture) == 10)
+    #expect(try TimelineFixture.color(of: model.image).redComponent > 0.8)
+    let saved = fixture.start.addingTimeInterval(10).formatted(date: .abbreviated, time: .standard)
+    #expect(model.screenAccessibilityLabel == "Screen frame saved at \(saved)")
+
+    model.seek(to: 2)
+    await model.settled()
+    #expect(seconds(model.screenFrame, fixture) == 10.75)
+    #expect(try TimelineFixture.color(of: model.image).blueComponent > 0.8)
+
+    model.seek(to: 3.9)
+    await model.settled()
+    #expect(model.screenFrame == nil)
+    #expect(model.image == nil)
+
+    model.stop()
+    #expect(model.screen == nil)
+    #expect(model.screenFrame == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func spokenDetailPicksUpAFrameSavedAfterItOpened() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(0, app: "Notes")
+    let tape = try fixture.recording(8, seconds: 6)
+    let spoken = try fixture.speech(9, length: 4, segment: tape)
+    let model = MomentDetailModel()
+    var checks = 0
+
+    await model.load(
+        item: spoken,
+        context: context,
+        now: fixture.start.addingTimeInterval(14),
+        wait: { _ in
+            checks += 1
+            guard checks == 1 else { throw CancellationError() }
+            #expect(model.waitingForFrames)
+            #expect(model.screen?.frames.isEmpty == true)
+            try await fixture.movie(10, first: red, second: blue)
+        }
+    )
+
+    #expect(checks == 2)
+    #expect(model.screen?.frames.map { seconds($0, fixture) } == [10, 10.75])
+    model.seek(to: 1.5)
+    await model.settled()
+    #expect(seconds(model.screenFrame, fixture) == 10)
+    #expect(model.image != nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(0, app: "Notes")
+    try await fixture.movie(10, first: red, second: blue)
+    let tape = try fixture.recording(8, seconds: 6)
+    let spoken = try fixture.speech(9, length: 4, segment: tape)
+    let model = MomentDetailModel()
+    await model.load(
+        item: spoken,
+        context: context,
+        now: fixture.start.addingTimeInterval(3_600)
+    )
+
+    try context.database.moments.delete(
+        from: fixture.start,
+        to: fixture.start.addingTimeInterval(1)
+    )
+    model.seek(to: 1.2)
+    await model.settled()
+
+    #expect(model.screenFrame != nil)
+    #expect(model.image == nil)
+    #expect(model.previewMessage == "This frame is no longer available.")
+}
+
+@Test func oneSpokenSecondShowsTheSameSavedFrameInDetailFocusedAndReplay() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try fixture.frameRows([23, 26, 35])
+    let spoken = try fixture.speech(34, length: 4)
+    let window = span(fixture, 0, 60)
+    let replay = try await TimelineEvidence.load(
+        items: try await RecentReplayWindow.items(in: window, context: context),
+        context: context,
+        window: window
+    )
+    let focused = try await TimelineEvidence.load(items: [spoken], context: context)
+    let detail = try await TimelineEvidence.screen(during: span(fixture, 34, 38), context: context)
+
+    #expect(focused.selection.length == 4)
+    #expect(focused.lines.map(\.source) == [try timelineSource(spoken)])
+    #expect(focused.frames.map { $0.map { seconds($0, fixture) } } == [[35]])
+    for second in [34.5, 35, 36.5, 37.5] {
+        let time = fixture.start.addingTimeInterval(second)
+        let inReplay = try #require(replay.selection.place(at: second))
+        let inFocused = try #require(focused.selection.place(at: second - 34))
+        #expect(inReplay.time == time)
+        #expect(inFocused.time == time)
+        #expect(replay.frame(at: inReplay) == detail.frame(at: time))
+        #expect(focused.frame(at: inFocused) == detail.frame(at: time))
+    }
+    #expect(seconds(detail.frame(at: fixture.start.addingTimeInterval(34.5)), fixture) == nil)
+    #expect(seconds(detail.frame(at: fixture.start.addingTimeInterval(35)), fixture) == 35)
+    #expect(seconds(detail.frame(at: fixture.start.addingTimeInterval(36.5)), fixture) == 35)
+    #expect(seconds(detail.frame(at: fixture.start.addingTimeInterval(37.5)), fixture) == nil)
+}
+
+@Test func spokenScreenShowsOnlyFramesSavedNearTheSpokenSecond() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(0, updated: 12, app: "Long")
+    let brief = try fixture.moment(14, app: "Brief")
+    try fixture.frameRows([2, 9, 14.5, 21])
+    let screen = try await TimelineEvidence.screen(during: span(fixture, 8, 20), context: context)
+    func shown(_ second: TimeInterval) -> TimeInterval? {
+        seconds(screen.frame(at: fixture.start.addingTimeInterval(second)), fixture)
+    }
+
+    #expect(screen.frames.map { seconds($0, fixture) } == [2, 9, 14.5])
+    #expect(shown(8.5) == nil)
+    #expect(shown(10) == 9)
+    #expect(shown(11.5) == nil)
+    #expect(shown(12.5) == nil)
+    #expect(shown(15) == 14.5)
+    #expect(shown(16.5) == nil)
+    #expect(shown(19.9) == nil)
+
+    guard case .screen(let briefMoment) = brief.source else {
+        Issue.record("Expected a screen moment")
+        return
+    }
+    var hidden = context
+    hidden.database = context.database.hiding(ShareFilter(bundleIDs: ["test.Brief"]))
+    let withoutBrief = try await TimelineEvidence.screen(
+        during: span(fixture, 8, 20),
+        context: hidden
+    )
+    #expect(withoutBrief.frames.allSatisfy { $0.momentID != briefMoment.id })
+    #expect(withoutBrief.frame(at: fixture.start.addingTimeInterval(15)) == nil)
+
+    try context.database.moments.delete(
+        from: fixture.start.addingTimeInterval(13),
+        to: fixture.start.addingTimeInterval(14.5)
+    )
+    let deleted = try await TimelineEvidence.screen(during: span(fixture, 8, 20), context: context)
+    #expect(deleted.frames.map { seconds($0, fixture) } == [2, 9])
+    #expect(deleted.frame(at: fixture.start.addingTimeInterval(15)) == nil)
+}
+
+@Test func spokenScreenLeavesUnownedFramesAndOtherSpeechOut() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    try fixture.frameRows([-5, -4.5])
+    _ = try fixture.moment(0, app: "Notes")
+    try fixture.frameRows([0.5, 6])
+    let early = try fixture.speech(-6, length: 3)
+    let spoken = try fixture.speech(0, length: 4)
+    _ = try fixture.speech(2, length: 3, text: "Unselected")
+
+    let none = try await TimelineEvidence.load(items: [early], context: context)
+    #expect(none.frames == [[]])
+    let focused = try await TimelineEvidence.load(items: [spoken], context: context)
+    #expect(focused.lines.map(\.text) == ["Synthetic speech"])
+    #expect(focused.selection.length == 4)
+    #expect(focused.frames.map { $0.map { seconds($0, fixture) } } == [[0.5]])
+    #expect(focused.showsScreen(in: 0) == false)
+}

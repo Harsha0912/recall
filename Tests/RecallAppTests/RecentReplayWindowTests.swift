@@ -125,7 +125,8 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
     #expect(shown(10) == nil)
     #expect(shown(21) == 23)
     #expect(shown(27) == 26)
-    #expect(shown(35) == nil)
+    #expect(shown(31) == nil)
+    #expect(shown(37) == nil)
     #expect(shown(59) == nil)
 
     let focused = try await TimelineEvidence.load(items: [later], context: context)
@@ -134,6 +135,29 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
         focused.frames.map { $0.map { $0.record.capturedAt.timeIntervalSince(fixture.start) } }
             == [[23, 26]]
     )
+}
+
+@Test func replayShowsAFrameSavedAfterTheScreenTextEnded() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(-20, updated: 5, app: "Spanning")
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try fixture.frameRows([-3, 23, 26, 35, 70])
+    let window = replayWindow(fixture, 0, 60)
+    let items = try await RecentReplayWindow.items(in: window, context: context)
+
+    let evidence = try await TimelineEvidence.load(items: items, context: context, window: window)
+
+    func shown(_ offset: TimeInterval) -> TimeInterval? {
+        evidence.selection.place(at: offset).flatMap { evidence.frame(at: $0) }.map {
+            $0.record.capturedAt.timeIntervalSince(fixture.start)
+        }
+    }
+    #expect(shown(34.9) == nil)
+    #expect(shown(35) == 35)
+    #expect(shown(36.9) == 35)
+    #expect(shown(37) == nil)
 }
 
 @Test func replayTakesAFreshSpeakerLabelButWithholdsErasedRows() async throws {
