@@ -7,6 +7,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var dryRun: Bool
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
+    public var localOnly = 0
     public var frames: Int
     public var filesDeleted = 0
     public var fileErrors: [String] = []
@@ -34,7 +35,11 @@ public struct RetentionReport: Equatable, Sendable {
         let audio = "\(audioSegments.count) audio files older than \(policy.audioDays) days"
         let video = "\(videoSegments.count) video files older than \(policy.videoDays) days"
         let frameText = dryRun ? "" : " (\(frames) frames)"
-        let ages = "\(verb) \(audio) and \(video)\(frameText)."
+        let local =
+            localOnly == 0
+            ? ""
+            : ", and \(BudgetReport.localOnlyText(localOnly)) older than \(policy.videoDays) days"
+        let ages = "\(verb) \(audio) and \(video)\(frameText)\(local)."
         let kept =
             policy.textDays.map { " \(verb) \(textRecords) text records older than \($0) days." }
             ?? ((budget?.textRecords ?? 0) == 0 ? " Text is kept." : "")

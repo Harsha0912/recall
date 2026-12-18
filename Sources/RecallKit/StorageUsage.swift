@@ -61,7 +61,7 @@ public struct StorageUsage: Equatable, Sendable {
         let sizes = StoreSizes(
             text: stored.text,
             vectors: stored.vectors,
-            video: media.bytes(of: .video),
+            video: media.bytes(of: .video) + CoverageRetention.bytes(in: media),
             audio: media.bytes(of: .audio),
             backups: DatabaseUpgrade.backupBytes(in: dataDirectory),
             journal: DatabaseUpgrade.journalBytes(

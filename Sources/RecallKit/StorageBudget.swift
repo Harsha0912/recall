@@ -30,6 +30,8 @@ public struct BudgetPlan: Equatable, Sendable {
     public var sizes: StoreSizes
     public var deletesOldText: Bool
     public var videoSegments: [VideoSegment] = []
+    package var localOnly: [LocalOnlyMaterial] = []
+    public var localOnlyCutoff: Date?
     public var audioSegments: [AudioSegment] = []
     public var needsText = false
     public var textCutoff: Date
@@ -45,7 +47,7 @@ public struct BudgetPlan: Equatable, Sendable {
                 + shortfall.advice
         }
         var steps: [String] = []
-        if !videoSegments.isEmpty { steps.append("the oldest video") }
+        if !videoSegments.isEmpty || !localOnly.isEmpty { steps.append("the oldest video") }
         if !audioSegments.isEmpty { steps.append("the oldest audio") }
         if needsText { steps.append("the oldest text") }
         return start + "The next retention run deletes " + steps.joined(separator: ", then ")
@@ -59,6 +61,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var after: Int64
     public var dryRun = false
     public var videoSegments: [VideoSegment] = []
+    public var localOnly = 0
     public var audioSegments: [AudioSegment] = []
     public var textRecords = 0
     public var needsText = false
@@ -98,6 +101,7 @@ public struct BudgetReport: Equatable, Sendable {
             var parts = [
                 "\(videoSegments.count) video files", "\(audioSegments.count) audio files",
             ]
+            if localOnly > 0 { parts.insert(Self.localOnlyText(localOnly), at: 1) }
             if !backups.isEmpty { parts.insert(copies, at: 0) }
             if needsText { parts.append("the oldest text") }
             return over + " Would delete " + parts.joined(separator: ", ")
@@ -106,6 +110,7 @@ public struct BudgetReport: Equatable, Sendable {
         var deleted = [
             "\(videoSegments.count) video files", "\(audioSegments.count) audio files",
         ]
+        if localOnly > 0 { deleted.insert(Self.localOnlyText(localOnly), at: 1) }
         if !backups.isEmpty { deleted.insert(copies, at: 0) }
         if textRecords > 0 {
             deleted.append("\(textRecords) text records")
@@ -115,6 +120,10 @@ public struct BudgetReport: Equatable, Sendable {
             + ", oldest first, now \(Bytes.text(after))."
         guard isOver else { return line + failures }
         return line + " Still over budget." + failures
+    }
+
+    static func localOnlyText(_ count: Int) -> String {
+        "\(count) local-only video \(count == 1 ? "record" : "records")"
     }
 }
 
@@ -138,17 +147,21 @@ public struct StorageBudget: Sendable {
         self.deletesOldText = deletesOldText
     }
 
-    public func plan(
-        now: Date,
-        sizes measured: StoreSizes? = nil,
-        leaving gone: (video: [VideoSegment], audio: [AudioSegment]) = ([], [])
-    ) throws -> BudgetPlan {
+    public func plan(now: Date, sizes measured: StoreSizes? = nil) throws -> BudgetPlan {
+        try plan(now: now, sizes: measured, leaving: Leaving())
+    }
+
+    func plan(now: Date, sizes measured: StoreSizes?, leaving gone: Leaving) throws -> BudgetPlan {
         var sizes = try measured ?? measure(now: now)
         let goneHere = (
             video: gone.video.filter { isOnThisMac($0.file) },
             audio: gone.audio.filter { isOnThisMac($0.file) }
         )
-        sizes.video = max(0, sizes.video - goneHere.video.reduce(0) { $0 + Int64($1.bytes) })
+        let goneLocalBytes = gone.localOnly.reduce(0) { $0 + $1.bytes }
+        sizes.video = max(
+            0,
+            sizes.video - goneHere.video.reduce(0) { $0 + Int64($1.bytes) } - goneLocalBytes
+        )
         sizes.audio = max(0, sizes.audio - goneHere.audio.reduce(0) { $0 + Int64($1.bytes) })
         let keepAfter = now.addingTimeInterval(-Self.newestKept)
         var plan = BudgetPlan(
@@ -160,17 +173,23 @@ public struct StorageBudget: Sendable {
         guard plan.isOver else { return plan }
         let goneVideo = Set(gone.video.compactMap(\.id))
         let goneAudio = Set(gone.audio.compactMap(\.id))
+        let goneLocal = Set(gone.localOnly.flatMap(\.files))
         let video = try database.video.segments(from: .distantPast, to: keepAfter)
             .filter { $0.endedAt <= keepAfter && !goneVideo.contains($0.id ?? -1) }
             .filter { isOnThisMac($0.file) }
+        let local = try coverage.localOnly(endedBefore: keepAfter)
+            .filter { !$0.files.contains(where: goneLocal.contains) }
+        let visual = (video.map(Visual.segment) + local.map(Visual.localOnly))
             .sorted { $0.endedAt < $1.endedAt }
         let audio = try database.audioSegments.transcribedSegments(endedBy: keepAfter)
             .filter { !goneAudio.contains($0.id ?? -1) && isOnThisMac($0.file) }
         let excess = sizes.total - budget
-        let mediaBytes = Self.bytes(video) + Self.bytes(audio)
+        let visualBytes = visual.reduce(0) { $0 + $1.bytes }
+        let mediaBytes = visualBytes + Self.bytes(audio)
         if mediaBytes >= excess {
-            plan.videoSegments = Self.prefix(of: video, covering: excess) { Int64($0.bytes) }
-            let rest = excess - Self.bytes(plan.videoSegments)
+            let chosen = Self.prefix(of: visual, covering: excess, bytes: \.bytes)
+            plan.choose(chosen, among: local, keepAfter: keepAfter)
+            let rest = excess - chosen.reduce(0) { $0 + $1.bytes }
             if rest > 0 {
                 plan.audioSegments = Self.prefix(of: audio, covering: rest) { Int64($0.bytes) }
             }
@@ -185,7 +204,7 @@ public struct StorageBudget: Sendable {
             plan.shortfall = .newestDayIsKept(olderBytes: mediaBytes + olderText)
             return plan
         }
-        plan.videoSegments = video
+        plan.choose(visual, among: local, keepAfter: keepAfter)
         plan.audioSegments = audio
         plan.needsText = true
         return plan
@@ -199,13 +218,13 @@ public struct StorageBudget: Sendable {
             deletesOldText: deletesOldText
         )
         do {
-            var plan = try plan(now: now, sizes: settled(now: now))
+            var plan = try plan(now: now, sizes: settled(now: now), leaving: Leaving())
             report.before = plan.sizes.total
             if plan.isOver, plan.sizes.backups > 0 {
                 let backups = DatabaseUpgrade.removeAllBackups(in: mediaFolder.dataDirectory)
                 report.backups = backups.removed
                 report.errors += backups.errors
-                plan = try self.plan(now: now, sizes: settled(now: now))
+                plan = try self.plan(now: now, sizes: settled(now: now), leaving: Leaving())
             }
             report.after = plan.sizes.total
             report.shortfall = plan.shortfall
@@ -216,6 +235,7 @@ public struct StorageBudget: Sendable {
                 plan.videoSegments = []
                 plan.audioSegments = []
             }
+            expireLocalOnly(before: plan.localOnlyCutoff, into: &report)
             try deleteVideo(plan.videoSegments, into: &report)
             try deleteAudio(plan.audioSegments, into: &report)
             var sizes = try settled(now: now)
@@ -235,9 +255,7 @@ public struct StorageBudget: Sendable {
         return report
     }
 
-    func dryRun(now: Date, leaving gone: (video: [VideoSegment], audio: [AudioSegment]))
-        -> BudgetReport
-    {
+    func dryRun(now: Date, leaving gone: Leaving) -> BudgetReport {
         var report = BudgetReport(
             budget: budget,
             before: 0,
@@ -258,6 +276,7 @@ public struct StorageBudget: Sendable {
             report.after = plan.sizes.total
             report.shortfall = plan.shortfall
             report.videoSegments = plan.videoSegments
+            report.localOnly = plan.localOnly.count
             report.audioSegments = plan.audioSegments
             report.needsText = plan.needsText
         } catch {
@@ -269,6 +288,10 @@ public struct StorageBudget: Sendable {
     private func settled(now: Date) throws -> StoreSizes {
         _ = try? database.purgeDeletedContent(textDeleted: false)
         return try measure(now: now)
+    }
+
+    private var coverage: CoverageRetention {
+        CoverageRetention(database: database, folder: mediaFolder)
     }
 
     private func isOnThisMac(_ file: String) -> Bool {
@@ -309,6 +332,17 @@ public struct StorageBudget: Sendable {
         }
     }
 
+    private func expireLocalOnly(before cutoff: Date?, into report: inout BudgetReport) {
+        guard let cutoff else { return }
+        do {
+            let expiry = try coverage.expire(endedBefore: cutoff)
+            report.localOnly += expiry.removed
+            report.errors += expiry.errors
+        } catch {
+            report.errors.append("local-only: \(error)")
+        }
+    }
+
     private func deleteAudio(_ chosen: [AudioSegment], into report: inout BudgetReport) throws {
         for segment in chosen {
             guard let id = segment.id,
@@ -332,11 +366,14 @@ public struct StorageBudget: Sendable {
         let perRecord = max(1, (sizes.text + sizes.vectors) / Int64(rows))
         let wanted = Int((excess + perRecord - 1) / perRecord)
         let end = min(cutoff, try database.textRecordTime(oldestPlus: wanted) ?? cutoff)
+        let witnesses = Set(try coverage.localOnly(endedBefore: .distantFuture).flatMap(\.files))
         let deleted = try database.deleteRecords(from: .distantPast, to: end)
+        let video = deleted.videoSegments.filter { !witnesses.holdsWitness(of: $0) }
         report.textRecords += deleted.moments + deleted.transcriptSegments
-        report.videoSegments += deleted.videoSegments
+        report.videoSegments += video
+        report.localOnly += deleted.videoSegments.count - video.count
         report.audioSegments += deleted.audioSegments
-        for file in deleted.videoSegments.map(\.file) + deleted.audioSegments.map(\.file) {
+        for file in video.map(\.file) + deleted.audioSegments.map(\.file) {
             deleteFile(file, into: &report)
         }
     }
@@ -353,6 +390,22 @@ public struct StorageBudget: Sendable {
         items.reduce(0) { $0 + Int64($1.bytes) }
     }
 
+    struct Leaving: Sendable {
+        var video: [VideoSegment]
+        var audio: [AudioSegment]
+        var localOnly: [LocalOnlyMaterial]
+
+        init(
+            video: [VideoSegment] = [],
+            audio: [AudioSegment] = [],
+            localOnly: [LocalOnlyMaterial] = []
+        ) {
+            self.video = video
+            self.audio = audio
+            self.localOnly = localOnly
+        }
+    }
+
     static func prefix<Item>(of items: [Item], covering excess: Int64, bytes: (Item) -> Int64)
         -> [Item]
     {
@@ -363,6 +416,56 @@ public struct StorageBudget: Sendable {
             freed += bytes(item)
         }
         return chosen
+    }
+}
+
+enum Visual {
+    case segment(VideoSegment)
+    case localOnly(LocalOnlyMaterial)
+
+    var endedAt: Date {
+        switch self {
+        case .segment(let segment): segment.endedAt
+        case .localOnly(let material): material.endedAt
+        }
+    }
+
+    var bytes: Int64 {
+        switch self {
+        case .segment(let segment): Int64(segment.bytes)
+        case .localOnly(let material): material.bytes
+        }
+    }
+
+    var segment: VideoSegment? {
+        guard case .segment(let segment) = self else { return nil }
+        return segment
+    }
+
+    var localOnly: LocalOnlyMaterial? {
+        guard case .localOnly(let material) = self else { return nil }
+        return material
+    }
+}
+
+extension BudgetPlan {
+    mutating func choose(_ chosen: [Visual], among local: [LocalOnlyMaterial], keepAfter: Date) {
+        videoSegments = chosen.compactMap(\.segment)
+        guard let lastLocal = chosen.compactMap(\.localOnly).map(\.endedAt).max() else { return }
+        localOnly = local.filter { $0.endedAt <= lastLocal }
+        localOnlyCutoff = min(
+            keepAfter,
+            local.lazy.map(\.endedAt).filter { $0 > lastLocal }.min() ?? keepAfter
+        )
+    }
+}
+
+extension Set<String> {
+    func holdsWitness(of segment: VideoSegment) -> Bool {
+        [
+            CoverageFiles.localPath(forWitness: segment.file),
+            CoverageFiles.pagePath(forWitness: segment.file),
+        ].contains { $0.map(contains) == true }
     }
 }
 
