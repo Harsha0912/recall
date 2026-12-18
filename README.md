@@ -551,7 +551,19 @@ The MCP server has nine tools: `get_current_context`, `search`, `get_timeline`, 
 
 `get_web_searches` returns up to 20 recent searches by default. If the masked answer exceeds 4,000 UTF-8 bytes, Recall labels it as a preview and shortens long queries. Pass `limit: 20` for the full masked queries.
 
-It also offers three prompts. `standup` hands the assistant the recap of one day (yesterday by default, or a `date` like 2026-11-28) and asks it to draft a standup update: what you did, what is next, and what is blocking you. In Claude Code it shows up as the slash command `/mcp__recall__standup`. `week` hands it the minutes on screen per project over the last 7 days, longest first, then one line per day, and asks for a week review. Pass `folders`, your project working directories separated by commas, so a window whose title or URL names a project counts toward it; other time is listed as No project. It shows up as `/mcp__recall__week`. `now` hands it the same current-context note as `get_current_context`, the last 30 minutes of windows, pages and searches, so Claude Desktop users get it in one click. Pass `minutes` as 30, 60 or 120 to look further back. It shows up as `/mcp__recall__now`.
+### Review a change with your agent
+
+With Recall connected to your coding agent, try a feature and say what worked and what broke. Speech needs microphone access and transcription. Type or say **“Recall context”** in the agent. In a conversation about a change, the agent can find the test, compare screen text with your spoken feedback and draft a report. You do not need to copy a transcript or enter timestamps.
+
+For example, after testing a print order, ask “Recall context. Did changing the finish reset the quantity?” On the next pass, ask “Recall context. Check whether that still happens.” If there were several tests, name the app or give a short time range. A missing record is not evidence that a fix worked.
+
+The agent interprets the request. Recall does not listen for a wake word, file a ticket or change code by itself. A connected client may share retrieved text with its model provider. Screen text can support this review without sharing images.
+
+If a client ignores the server guidance, ask “Use Recall to review my last test and draft a bug report.” Clients that support MCP prompts can also select `recall-context`. For agents that load repository skills, the [feedback skill](.agents/skills/recall-feedback/SKILL.md) describes how to review a test and compare a later pass.
+
+### MCP prompts
+
+Recall offers four prompts. `recall-context` gives the agent instructions to review a recent test. The prompt itself contains no history. `standup` hands the assistant the recap of one day (yesterday by default, or a `date` like 2026-11-28) and asks it to draft a standup update: what you did, what is next, and what is blocking you. In Claude Code it shows up as the slash command `/mcp__recall__standup`. `week` hands it the minutes on screen per project over the last 7 days, longest first, then one line per day, and asks for a week review. Pass `folders`, your project working directories separated by commas, so a window whose title or URL names a project counts toward it; other time is listed as No project. It shows up as `/mcp__recall__week`. `now` hands it the same current-context note as `get_current_context`, the last 30 minutes of windows, pages and searches, so Claude Desktop users get it in one click. Pass `minutes` as 30, 60 or 120 to look further back. It shows up as `/mcp__recall__now`.
 
 It also offers one resource, `recall://context/current`, the same note `get_current_context` returns. In Claude Code, type `@recall:recall://context/current` (or `@` and pick it from the list) to attach what you are doing now to a message, without waiting for a tool call.
 

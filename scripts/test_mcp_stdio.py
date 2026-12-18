@@ -41,6 +41,12 @@ def check(server, data, client):
     prompts = request(server, "prompts/list", {})["prompts"]
     if "standup" not in {prompt["name"] for prompt in prompts}:
         sys.exit("Missing Recall standup prompt")
+    if "recall-context" not in {prompt["name"] for prompt in prompts}:
+        sys.exit("Missing Recall feedback prompt")
+    draft = request(server, "prompts/get", {"name": "recall-context", "arguments": {}})
+    guidance, = draft["messages"]
+    if guidance["role"] != "user" or "get_transcript" not in guidance["content"]["text"]:
+        sys.exit("Invalid Recall feedback prompt")
     result = request(server, "tools/call", {"name": "get_current_context", "arguments": {}})
     item, = result["content"]
     if (result["isError"] is not True or item["type"] != "text"

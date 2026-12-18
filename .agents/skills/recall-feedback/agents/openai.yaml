@@ -1,0 +1,4 @@
+interface:
+  display_name: "Recall feedback"
+  short_description: "Turn a recent test into a grounded bug report"
+  default_prompt: "Use $recall-feedback to review my latest test with Recall and draft a bug report."

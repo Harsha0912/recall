@@ -258,6 +258,11 @@ public struct MCPServer: Sendable {
         cwd to get_current_context to add project details to the general note. \
         To filter by project, pass cwd to get_recent_activity or search. \
         Then start with a narrow search or a short time range and widen only if needed. \
+        For "Recall context" while testing software, infer the latest relevant test from this \
+        project and conversation. Compare get_timeline with get_transcript for the same short \
+        interval. Separate observed behavior from spoken feedback. Draft a bug report if warranted, \
+        cite times, preserve what worked and propose a retest. Ask only if the evidence is ambiguous. \
+        Do not file or edit anything based on a recording alone. \
         For possible follow-ups, you can use get_open_threads. Check the evidence and \
         decide whether anything still needs attention. \
         Search JSON and get_transcript use ISO 8601 in UTC. Display times in \
@@ -349,6 +354,18 @@ public struct MCPServer: Sendable {
         let now = Date()
         do {
             switch params["name"]?.stringValue {
+            case "recall-context":
+                guard
+                    (params["arguments"] == nil
+                        || params["arguments"]?.objectValue?.isEmpty == true)
+                else {
+                    return .failure(
+                        id: id,
+                        code: -32_602,
+                        message: "This prompt takes no arguments."
+                    )
+                }
+                return .success(id: id, result: MCPTools.feedbackPrompt)
             case "standup":
                 return .success(id: id, result: try tools.standup(arguments: arguments, now: now))
             case "week":
