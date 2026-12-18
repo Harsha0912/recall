@@ -54,16 +54,18 @@ private func makeModel(_ ended: Ended) throws -> (
         Issue.record("expected a code")
         return
     }
+    #expect(model.sessions.isEmpty)
+    model.code = code.lowercased()
+    model.pair()
+    #expect(
+        pairings.isPaired(session: session, kind: .t3, registration: registration.id, host: host)
+    )
     model.refresh()
     #expect(model.sessions.map(\.id) == [session])
     #expect(!model.sessions[0].hostLabel.contains(code))
     #expect(!model.sessions[0].stateLabel.contains(code))
 
-    model.code = code.lowercased()
-    #expect(model.canPair)
-    model.pair()
     #expect(model.code.isEmpty)
-    #expect(pairings.isPaired(session: session, kind: .t3, registration: registration.id))
     #expect(model.message == "Paired this T3 Code session only.")
 
     model.remove(.t3)
@@ -95,7 +97,14 @@ private func makeModel(_ ended: Ended) throws -> (
     model.code = "ZZZZ-ZZZZ"
     model.pair()
     #expect(model.message?.hasPrefix("No waiting session") == true)
-    #expect(!pairings.isPaired(session: session, kind: .claudeCode, registration: registration.id))
+    #expect(
+        !pairings.isPaired(
+            session: session,
+            kind: .claudeCode,
+            registration: registration.id,
+            host: host
+        )
+    )
 
     model.end(model.sessions[0])
     #expect(model.sessions.isEmpty)

@@ -88,7 +88,7 @@ public final class VisualPairings: @unchecked Sendable {
         host: VisualHost
     ) -> VisualPairingRequest {
         guard registrations.owner(of: registration) == kind else {
-            end(session: session)
+            remove { $0.matches(session, kind, registration, host) }
             return .refused
         }
         let (answer, changed): (VisualPairingRequest, Bool) = lock.withLock {
@@ -147,20 +147,31 @@ public final class VisualPairings: @unchecked Sendable {
             table[match.id] = paired
             return (.paired(paired), true)
         }
+        if case .paired(let session) = outcome,
+            registrations.owner(of: session.registration) != session.kind
+        {
+            remove { $0.id == session.id }
+            return .noMatch
+        }
         if changed { onChange() }
         return outcome
     }
 
-    public func isPaired(session: UUID, kind: VisualClientKind, registration: UUID) -> Bool {
+    public func isPaired(
+        session: UUID,
+        kind: VisualClientKind,
+        registration: UUID,
+        host: VisualHost
+    ) -> Bool {
         let paired: Bool = lock.withLock {
-            guard let known = table[session], known.kind == kind,
-                known.registration == registration, case .paired = known.state
+            guard let known = table[session], known.matches(session, kind, registration, host),
+                case .paired = known.state
             else { return false }
             return true
         }
         guard paired else { return false }
         guard registrations.owner(of: registration) == kind else {
-            end(session: session)
+            remove { $0.matches(session, kind, registration, host) }
             return false
         }
         return true
@@ -205,6 +216,16 @@ public final class VisualPairings: @unchecked Sendable {
 }
 
 extension VisualSession {
+    func matches(
+        _ session: UUID,
+        _ kind: VisualClientKind,
+        _ registration: UUID,
+        _ host: VisualHost
+    ) -> Bool {
+        id == session && self.kind == kind && self.registration == registration
+            && self.host == host
+    }
+
     public var pendingCode: String? {
         guard case .pending(let code, _) = state else { return nil }
         return code

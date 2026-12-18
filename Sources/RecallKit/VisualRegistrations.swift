@@ -53,7 +53,7 @@ public struct VisualRegistrations: Sendable {
             guard let bytes = try owner.read() else { return nil }
             try owner.replace(bytes, with: nil)
             let receipt = receiptFile(kind)
-            try receipt.replace(receipt.read(), with: nil)
+            try? receipt.replace(receipt.read(), with: nil)
             return try? JSONDecoder().decode(VisualRegistration.self, from: bytes)
         }
     }

@@ -29,7 +29,6 @@ final class VisualAccessModel {
 
     var canPair: Bool {
         VisualPairings.normalized(code).count == VisualPairings.length
-            && sessions.contains { $0.pendingCode != nil }
     }
 
     func refresh() {

@@ -30,6 +30,15 @@ import Testing
     }
 }
 
+@Test func connectVisualRefusesThePromptHookWithItsOwnReason() {
+    do {
+        _ = try ConnectCommand.parse(["--visual", "--prompt-hook"])
+        Issue.record("expected a validation error")
+    } catch {
+        #expect(ConnectCommand.message(for: error).contains("does not apply to --visual"))
+    }
+}
+
 @Test func connectVisualNotesStayTruthful() {
     let note = ConnectCommand.visualNote(.t3)
     #expect(note.contains("T3 Code"))

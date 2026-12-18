@@ -35,9 +35,10 @@ private struct Fixture {
     let pairings: VisualPairings
     let t3: VisualRegistration
     let claude: VisualRegistration
-    let host = VisualHost(team: "TEAMID1234", identifier: "com.example.host")
+    let host: VisualHost
 
     init() throws {
+        host = try #require(VisualHost(team: "TEAMID1234", identifier: "com.example.host"))
         root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("recall-pair-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -61,8 +62,14 @@ private struct Fixture {
             session: session,
             kind: registration.kind,
             registration: registration.id,
-            host: try #require(host)
+            host: host
         )
+    }
+
+    func isPaired(_ session: UUID, _ kind: VisualClientKind, _ registration: VisualRegistration)
+        -> Bool
+    {
+        pairings.isPaired(session: session, kind: kind, registration: registration.id, host: host)
     }
 }
 
@@ -86,21 +93,44 @@ private struct Fixture {
         second == .pending(code: "JKMN-PQRS", until: fixture.clock.date.addingTimeInterval(120))
     )
     #expect(try fixture.request(mine, fixture.t3) == first)
-    #expect(!fixture.pairings.isPaired(session: mine, kind: .t3, registration: fixture.t3.id))
+    #expect(!fixture.isPaired(mine, .t3, fixture.t3))
 
     guard case .paired(let session) = fixture.pairings.pair(code: " abcd efgh ") else {
         Issue.record("expected a pairing")
         return
     }
     #expect(session.id == mine)
-    #expect(fixture.pairings.isPaired(session: mine, kind: .t3, registration: fixture.t3.id))
-    #expect(!fixture.pairings.isPaired(session: other, kind: .t3, registration: fixture.t3.id))
+    #expect(fixture.isPaired(mine, .t3, fixture.t3))
+    #expect(!fixture.isPaired(other, .t3, fixture.t3))
     #expect(
-        !fixture.pairings.isPaired(session: mine, kind: .claudeCode, registration: fixture.t3.id)
+        !fixture.isPaired(mine, .claudeCode, fixture.t3)
     )
-    #expect(!fixture.pairings.isPaired(session: mine, kind: .t3, registration: fixture.claude.id))
+    #expect(!fixture.isPaired(mine, .t3, fixture.claude))
     #expect(try fixture.request(mine, fixture.t3) == .paired)
     #expect(fixture.pairings.pair(code: "ABCD-EFGH") == .noMatch)
+    let stranger = try #require(VisualHost(team: "OTHERTEAM1", identifier: "com.example.host"))
+    #expect(
+        !fixture.pairings.isPaired(
+            session: mine,
+            kind: .t3,
+            registration: fixture.t3.id,
+            host: stranger
+        )
+    )
+    #expect(fixture.isPaired(mine, .t3, fixture.t3))
+}
+
+@Test func aRegistrationRevokedWhilePendingCannotBePaired() throws {
+    let fixture = try Fixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    fixture.clock.queue(["ABCDEFGH"])
+    let session = UUID()
+    _ = try fixture.request(session, fixture.t3)
+    try fixture.store.revoke(.t3)
+
+    #expect(fixture.pairings.pair(code: "ABCDEFGH") == .noMatch)
+    #expect(fixture.pairings.sessions.isEmpty)
+    #expect(!fixture.isPaired(session, .t3, fixture.t3))
 }
 
 @Test func aSessionCannotChangeItsClientRegistrationOrHost() throws {
@@ -195,16 +225,12 @@ private struct Fixture {
 
     fixture.pairings.end(session: claude)
     #expect(
-        !fixture.pairings.isPaired(
-            session: claude,
-            kind: .claudeCode,
-            registration: fixture.claude.id
-        )
+        !fixture.isPaired(claude, .claudeCode, fixture.claude)
     )
-    #expect(fixture.pairings.isPaired(session: t3, kind: .t3, registration: fixture.t3.id))
+    #expect(fixture.isPaired(t3, .t3, fixture.t3))
 
     try fixture.store.revoke(.t3)
-    #expect(!fixture.pairings.isPaired(session: t3, kind: .t3, registration: fixture.t3.id))
+    #expect(!fixture.isPaired(t3, .t3, fixture.t3))
     #expect(fixture.pairings.sessions.isEmpty)
     #expect(try fixture.request(UUID(), fixture.t3) == .refused)
 

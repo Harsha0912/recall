@@ -38,7 +38,10 @@ struct ConnectCommand: ParsableCommand {
     @OptionGroup var data: DataOptions
 
     func validate() throws {
-        if promptHook, client != .claude || visual {
+        if promptHook, visual {
+            throw ValidationError("--prompt-hook does not apply to --visual.")
+        }
+        if promptHook, client != .claude {
             throw ValidationError("--prompt-hook works only with --client claude.")
         }
         if client == .t3, !visual {
@@ -122,8 +125,10 @@ struct ConnectCommand: ParsableCommand {
         if revoke {
             let removed = try store.revoke(kind)
             print(Self.revokeNote(kind, removed: removed != nil))
-            if kind == .claudeCode, let claude = Self.findClaude(path: path) {
-                _ = try VisualLaunch.disconnectClaude(using: claude)
+            guard kind == .claudeCode else { return }
+            let claude = Self.findClaude(path: path)
+            if try claude.map({ try VisualLaunch.disconnectClaude(using: $0) }) != 0 {
+                print(Self.claudeLeftover)
             }
             return
         }
@@ -174,6 +179,10 @@ struct ConnectCommand: ParsableCommand {
                 + "included."
         }
     }
+
+    static let claudeLeftover =
+        "Could not remove \(VisualLaunch.serverName) from Claude Code. Run: "
+        + "claude mcp remove --scope user \(VisualLaunch.serverName)"
 
     static func promptHookNote(_ added: Bool) -> String {
         if added {
