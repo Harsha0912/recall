@@ -1,0 +1,335 @@
+import Foundation
+import RecallKit
+import RecallStorage
+import Testing
+
+@testable import RecallApp
+@testable import RecallServer
+
+private final class Ends: VisualSessionEnding, VisualListening {
+    var ended: [UUID] = []
+    var endAllCount = 0
+    var closed: [UUID] = []
+    var closeAllCount = 0
+    var stopCount = 0
+
+    func end(session: UUID) { ended.append(session) }
+    func endAll() { endAllCount += 1 }
+    func close(session: UUID) { closed.append(session) }
+    func closeAll() { closeAllCount += 1 }
+    func stop() { stopCount += 1 }
+}
+
+private final class Away: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isAway: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+@MainActor
+private final class Rig {
+    let away = Away()
+    let gate = VisualTestGate()
+    let ends = Ends()
+    var made = 0
+    var previewed: [Int64] = []
+    var isLocked: (@Sendable () -> Bool)?
+    var dismissed = 0
+    private(set) var service: VisualSharingService?
+
+    init(fails: Bool = false) {
+        service = VisualSharingService(
+            make: { [unowned self] locked, feed in
+                made += 1
+                isLocked = locked
+                gate.feed = feed
+                if fails { throw VisualSharingUnavailable.notInThisBuild }
+                return VisualSharingParts(
+                    gate: gate,
+                    preview: { [unowned self] in
+                        previewed.append($0)
+                        return .failure(.deleted)
+                    },
+                    pairings: ends,
+                    listener: ends,
+                    pairingCode: { _ in nil }
+                )
+            },
+            away: { [away] in away.isAway },
+            present: { _ in },
+            dismiss: { [unowned self] in dismissed += 1 }
+        )
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct VisualSharingServiceTests {
+    @Test func nothingRunsUntilTheSwitchIsOnAndOnlyOnceAfter() throws {
+        let rig = Rig()
+        let service = try #require(rig.service)
+        #expect(service.state == .off)
+        #expect(rig.made == 0)
+        service.apply(enabled: false)
+        #expect(rig.made == 0)
+        service.apply(enabled: true)
+        service.apply(enabled: true)
+        #expect(service.state == .on)
+        #expect(rig.made == 1)
+        service.quit()
+    }
+
+    @Test func thisBuildOffersNoScreenImagesSoASavedOnStillStartsOff() {
+        #expect(AppDelegate.screenImageOrigin is VisualCoverageOrigin)
+        #expect(AppDelegate.screenImageRelayShipped == false)
+        #expect(AppDelegate.screenImagesOffered == false)
+        #expect(AppDelegate.screenImagesWanted(saved: true) == false)
+        #expect(AppDelegate.screenImagesWanted(saved: false) == false)
+        #expect(AppDelegate.screenImagesWanted(saved: true, offered: true))
+        #expect(AppDelegate.screenImagesWanted(saved: false, offered: true) == false)
+    }
+
+    @Test func aMissingOrReplacedDatabaseCountsAsLocked() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-visual-gone-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent(RecallDatabase.fileName)
+        #expect(VisualSharingService.lockedOrGone({ false }, dataDirectory: directory) == nil)
+        try Data("one".utf8).write(to: file)
+        let unlockedCheck = VisualSharingService.lockedOrGone({ false }, dataDirectory: directory)
+        let lockedCheck = VisualSharingService.lockedOrGone({ true }, dataDirectory: directory)
+        let locked = try #require(unlockedCheck)
+        let alwaysLocked = try #require(lockedCheck)
+        #expect(locked() == false)
+        #expect(alwaysLocked())
+        let moved = directory.appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: file, to: moved)
+        #expect(locked())
+        try Data("two".utf8).write(to: file)
+        #expect(locked())
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: moved, to: file)
+        #expect(locked() == false)
+    }
+
+    @Test func aBuildWithoutTheRelayStaysUnavailableAndRunsNothing() throws {
+        let rig = Rig(fails: true)
+        let service = try #require(rig.service)
+        service.apply(enabled: true)
+        #expect(service.state == .unavailable(VisualSharingUnavailable.notInThisBuild.description))
+        service.sessionChanged(locked: true)
+        #expect(rig.ends.endAllCount == 0)
+        #expect(rig.ends.closeAllCount == 0)
+        service.apply(enabled: false)
+        #expect(service.state == .off)
+        let shipped = VisualSharingService(
+            make: VisualSharingService.unbuilt,
+            present: { _ in },
+            dismiss: {}
+        )
+        shipped.apply(enabled: true)
+        #expect(shipped.state == .unavailable(VisualSharingUnavailable.notInThisBuild.description))
+    }
+
+    @Test func lockEndsPairingsApprovalsAndConnectionsAndUnlockRestoresNothing() throws {
+        let rig = Rig()
+        let service = try #require(rig.service)
+        service.apply(enabled: true)
+        let isLocked = try #require(rig.isLocked)
+        #expect(isLocked() == false)
+        service.sessionChanged(locked: true)
+        #expect(isLocked())
+        #expect(rig.gate.revokeAllCount == 1)
+        #expect(rig.ends.endAllCount == 1)
+        #expect(rig.ends.closeAllCount == 1)
+        #expect(rig.dismissed == 1)
+        service.sessionChanged(locked: false)
+        #expect(isLocked() == false)
+        rig.away.isAway = true
+        #expect(isLocked())
+        rig.away.isAway = false
+        #expect(rig.ends.endAllCount == 1)
+        #expect(rig.made == 1)
+        service.quit()
+    }
+
+    @Test func switchingOffOrQuittingStopsEverythingOnce() throws {
+        let rig = Rig()
+        let service = try #require(rig.service)
+        service.apply(enabled: true)
+        service.apply(enabled: false)
+        #expect(service.state == .off)
+        #expect(rig.gate.revokeAllCount == 1)
+        #expect(rig.ends.endAllCount == 1)
+        #expect(rig.ends.stopCount == 1)
+        service.quit()
+        #expect(rig.ends.stopCount == 1)
+        service.apply(enabled: true)
+        #expect(rig.made == 2)
+        service.quit()
+        #expect(rig.ends.stopCount == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func requestsReachTheSheetOnlyWhileOn() async throws {
+        let rig = Rig()
+        let service = try #require(rig.service)
+        func ask(_ frame: Int64) async {
+            rig.gate.request(
+                VisualPending(
+                    attempt: UUID(),
+                    code: "K7QF",
+                    recipient: VisualRecipient(
+                        client: VisualClient(
+                            kind: VisualClientKind.t3.rawValue,
+                            launcher: VisualCodeIdentity(
+                                team: "TEAMID1234",
+                                identifier: "com.example.client"
+                            )
+                        ),
+                        registration: UUID(),
+                        session: UUID()
+                    ),
+                    ask: .instant(Date()),
+                    display: nil,
+                    candidates: [frame],
+                    reviewUntil: Date().addingTimeInterval(120)
+                )
+            )
+            for _ in 0..<100 { await Task.yield() }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        service.apply(enabled: true)
+        await ask(2)
+        service.apply(enabled: false)
+        await ask(3)
+        #expect(rig.previewed == [2])
+        service.apply(enabled: true)
+        await ask(4)
+        #expect(rig.previewed == [2, 4])
+        service.quit()
+    }
+
+    @Test func theAssembledMakerRefusesBeforeOpeningAnythingWhileIncomplete() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-visual-maker-\(UUID().uuidString)")
+        let noOrigin = VisualSharingService.assembled(
+            dataDirectory: folder,
+            recall: folder,
+            queries: { nil },
+            origin: nil,
+            relayShipped: true,
+            pairingChanged: {},
+            endSession: { _ in }
+        )
+        #expect(throws: VisualSharingUnavailable.notInThisBuild) {
+            try noOrigin({ false }, { _ in })
+        }
+        let notOpen = VisualSharingService.assembled(
+            dataDirectory: folder,
+            recall: folder,
+            queries: { nil },
+            origin: VisualUnprovenOrigin(),
+            relayShipped: true,
+            pairingChanged: {},
+            endSession: { _ in }
+        )
+        #expect(throws: VisualSharingUnavailable.stillOpening) {
+            try notOpen({ false }, { _ in })
+        }
+        let noRelay = VisualSharingService.assembled(
+            dataDirectory: folder,
+            recall: folder,
+            queries: { nil },
+            origin: VisualUnprovenOrigin(),
+            relayShipped: false,
+            pairingChanged: {},
+            endSession: { _ in }
+        )
+        #expect(throws: VisualSharingUnavailable.notInThisBuild) {
+            try noRelay({ false }, { _ in })
+        }
+        #expect(FileManager.default.fileExists(atPath: folder.path) == false)
+    }
+
+    @Test func theSwitchLooksOnOnlyWhenSharingRuns() {
+        func toggle(_ shown: VisualSharingState, offered: Bool = true) -> (
+            checked: Bool, lines: [String], listed: Bool
+        ) {
+            var state = MenuState()
+            state.screenImagesOffered = offered
+            state.screenImages = shown
+            let entries = SettingsSection.aiApps.entries(for: state)
+            let checked = entries.contains {
+                if case .button(let button) = $0 {
+                    return button.action == .toggleScreenImages && button.isChecked
+                }
+                return false
+            }
+            let listed = entries.contains {
+                if case .button(let button) = $0 {
+                    return button.action == .toggleScreenImages
+                }
+                return false
+            }
+            let lines = entries.compactMap { entry -> String? in
+                if case .info(let text) = entry { return text }
+                return nil
+            }
+            return (checked, lines, listed)
+        }
+        let reason = VisualSharingUnavailable.notInThisBuild.description
+        #expect(toggle(.off, offered: false).listed == false)
+        #expect(toggle(.on, offered: false).listed == false)
+        #expect(toggle(.unavailable(reason), offered: false).lines.contains(reason) == false)
+        #expect(toggle(.off).listed)
+        #expect(toggle(.off).checked == false)
+        #expect(toggle(.unavailable(reason)).checked == false)
+        #expect(toggle(.unavailable(reason)).lines.contains(reason))
+        #expect(toggle(.on).checked)
+        #expect(toggle(.on).lines.contains(reason) == false)
+    }
+
+    @Test func theSwitchStoresOnOnlyWhenSharingActuallyRuns() throws {
+        struct Unsaved: Error {}
+        let broken = Rig(fails: true)
+        let refused = try #require(broken.service)
+        var saved: [Bool] = []
+        refused.switchTo(true) { saved.append($0) }
+        #expect(saved.isEmpty)
+        #expect(refused.state == .unavailable(VisualSharingUnavailable.notInThisBuild.description))
+
+        let rig = Rig()
+        let service = try #require(rig.service)
+        saved = []
+        service.switchTo(true) { saved.append($0) }
+        #expect(saved == [true])
+        #expect(service.state == .on)
+        service.switchTo(false) { saved.append($0) }
+        #expect(saved == [true, false])
+        #expect(service.state == .off)
+        #expect(rig.ends.stopCount == 1)
+
+        service.switchTo(true) { _ in throw Unsaved() }
+        #expect(service.state == .unavailable(VisualSharingUnavailable.notSaved.description))
+        #expect(rig.ends.stopCount == 2)
+        #expect(rig.gate.revokeAllCount >= 2)
+    }
+
+    @Test func endingOneSessionClosesOnlyThatConnection() throws {
+        let rig = Rig()
+        let service = try #require(rig.service)
+        let session = UUID()
+        service.endSession(session)
+        #expect(rig.ends.ended.isEmpty)
+        service.apply(enabled: true)
+        service.endSession(session)
+        #expect(rig.ends.ended.count == 1)
+        #expect(rig.ends.closed == [session])
+        #expect(rig.gate.sessionRevokes == [session])
+        service.quit()
+    }
+}

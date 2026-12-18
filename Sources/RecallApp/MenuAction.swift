@@ -26,6 +26,7 @@ enum MenuAction: Equatable {
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
     case toggleLocalServer
+    case toggleScreenImages
     case toggleGoogleDrive
     case signInToGoogleDrive
     case updateNow(UUID)

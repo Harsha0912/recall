@@ -28,6 +28,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
+    let visualShareWindow = VisualShareWindow()
+    var visualAIApps: (window: AIAppsWindow, access: VisualAccessModel)?
+    var announcedPairings: Set<UUID> = []
+    var knownPairings: Set<UUID> = []
+    lazy var visualSharing = VisualSharingService(
+        make: screenImagesMaker(),
+        away: { [awayGate] in awayGate.isAway },
+        present: { [visualShareWindow] in visualShareWindow.present($0) },
+        dismiss: { [visualShareWindow] in visualShareWindow.dismiss() }
+    )
     var settingsWindow: SettingsWindow?
     let searchPanel = SearchPanelController()
     let timelineFrames = TimelineFrameSaves()
@@ -103,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         housekeeping?.invalidate()
+        visualSharing.quit()
         lifecycleCoordinator.detach()
         controlObservation?.cancel()
         guard sources != nil else { return .terminateNow }
@@ -140,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
+                applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
                 runRetentionIfDue()
             } catch {
                 controller.update { $0.openFailure = "\(error)" }

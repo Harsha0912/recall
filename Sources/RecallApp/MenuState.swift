@@ -46,6 +46,8 @@ struct MenuState: Equatable {
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
     var isServerEnabled = false
+    var screenImages = VisualSharingState.off
+    var screenImagesOffered = false
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
     var claudeLine: String?
