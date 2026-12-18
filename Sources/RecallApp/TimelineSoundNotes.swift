@@ -30,7 +30,7 @@ struct TimelineSoundNotes: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 10) {
                     icon
-                    lines.fixedSize(horizontal: false, vertical: true)
+                    lines
                 }
                 HStack(spacing: 10) {
                     Spacer(minLength: 0)

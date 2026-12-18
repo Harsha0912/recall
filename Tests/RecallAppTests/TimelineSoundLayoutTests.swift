@@ -97,3 +97,92 @@ func theSoundStatusHoldsItsLineBetweenClipsWhilePlaybackRuns() async throws {
     #expect(seen.height > 0)
     player.stop()
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func theSoundWarningAsksForNoMinimumHeightAtAZeroProposal() async throws {
+    let (fixture, panel, _) = try await spokenPanel()
+    defer { fixture.clean() }
+    let player = try #require(panel.timeline?.player)
+    #expect(panel.timelineKey(46))
+    let minimum = NSHostingController(rootView: TimelineSoundNotes(player: player))
+        .sizeThatFits(in: .zero)
+    #expect(minimum.height < 120)
+    player.stop()
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func theSmallestPanelKeepsItsSizeThroughTheSoundWarningAndPlayback() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(0, seconds: 4)
+    let item = try fixture.speech(0, length: 4, segment: tape, text: "Panel words")
+    let panel = SearchPanelModel()
+    panel.update(
+        audioState("Audio: mic recording, system recording, 0 clips saved"),
+        search: nil
+    )
+    let script = TickScript()
+    panel.showTimeline([item], player: script.player(SilentSounds()))
+    let session = try #require(panel.timeline)
+    let player = session.player
+    let size = NSSize(width: 720, height: 420)
+    let window = SearchWindow(
+        contentRect: NSRect(origin: .zero, size: size),
+        styleMask: [.borderless, .fullSizeContentView],
+        backing: .buffered,
+        defer: true
+    )
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(
+        rootView: MomentTimeline(
+            items: session.items,
+            context: fixture.context,
+            canAccess: { panel.timeline === session },
+            onBack: {},
+            player: player
+        )
+    )
+    window.contentView = host
+    window.setFrame(NSRect(origin: .zero, size: size), display: false)
+    defer {
+        player.stop()
+        window.contentView = nil
+        window.close()
+    }
+    func frame() -> NSSize {
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        return window.frame.size
+    }
+    for _ in 0..<100 where player.loading || player.evidence == nil {
+        try await Task.sleep(for: .milliseconds(20))
+        _ = frame()
+    }
+    try #require(player.hasSpeech && !player.loading)
+    #expect(frame() == size)
+
+    #expect(panel.timelineKey(46))
+    #expect(player.soundPlan?.warning == [micPauses, systemPauses])
+    #expect(frame() == size)
+    #expect(panel.timelineKey(53))
+    #expect(player.sound == .muted && panel.timeline === session)
+    #expect(frame() == size)
+
+    #expect(panel.timelineKey(46))
+    #expect(frame() == size)
+    player.allowSound()
+    #expect(player.sound == .on)
+    #expect(frame() == size)
+
+    var playing: (size: NSSize, sounding: Bool)?
+    script.onTick = { count in
+        guard count == 3 else { return }
+        playing = (frame(), player.playing && player.audible)
+        player.pause()
+    }
+    #expect(panel.timelineKey(49))
+    await player.finished()
+    #expect(playing?.size == size)
+    #expect(playing?.sounding == true)
+    #expect(frame() == size)
+}

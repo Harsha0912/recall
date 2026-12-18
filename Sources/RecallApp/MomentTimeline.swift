@@ -33,10 +33,10 @@ struct MomentTimeline: View {
                 .frame(maxHeight: .infinity)
                 if let recent = player.recent {
                     Divider()
-                    recentControls(evidence, recent: recent)
+                    recentControls(evidence, recent: recent).layoutPriority(1)
                 } else if staged {
                     Divider()
-                    controls(evidence)
+                    controls(evidence).layoutPriority(1)
                 }
             } else {
                 Spacer(minLength: 0)
