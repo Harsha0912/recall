@@ -9,9 +9,16 @@ private final class Listing: @unchecked Sendable {
     private let lock = NSLock()
     private var windows: [OnScreenWindow] = []
     private var time = start
+    private var reads = 0
 
     func set(_ windows: [OnScreenWindow]) { lock.withLock { self.windows = windows } }
-    func get() -> [OnScreenWindow] { lock.withLock { windows } }
+    func get() -> [OnScreenWindow] {
+        lock.withLock {
+            reads += 1
+            return windows
+        }
+    }
+    var readCount: Int { lock.withLock { reads } }
     func move(to instant: ContinuousClock.Instant) { lock.withLock { time = instant } }
     var now: ContinuousClock.Instant { lock.withLock { time } }
 }
@@ -180,9 +187,11 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     await flow.started(plan: trialPlan(), displays: [1])
     listing.set([])
 
-    #expect(flow.arrived(try frame(at: 0.25), onDisplayAt: left))
+    let first = try frame(at: 0.25)
+    #expect(flow.arrived(first, onDisplayAt: left))
     listing.set([docs])
-    #expect(flow.arrived(try frame(at: 0.5), onDisplayAt: left))
+    let second = try frame(at: 0.5)
+    #expect(flow.arrived(second, onDisplayAt: left))
     listing.move(to: at(1))
     let result = await flow.surveyed(startedAt: at(1), plan: trialPlan(), displays: [1]) { _ in
         true
@@ -229,6 +238,29 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     listing.set([docs, board])
     #expect(visibility(later.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
     #expect(visibility(later.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+}
+
+@Test func aDisplayThatJoinsJustAfterALocalOnlyWindowIsClearedStillMarksIt() {
+    let listing = Listing()
+    var cleared = trialPlan()
+    cleared.localOnlyBrowserWindows = [:]
+    cleared.clearedBrowserWindows[201] = "Board"
+
+    let gate = makeGate(listing)
+    listing.set([docs, boardRight])
+    drain(gate, 1, left)
+    gate.filterApplied(cleared, exclusions: .defaults)
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+    for _ in 0..<CaptureGate.framesInFlight {
+        #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
+    }
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
+
+    let control = makeGate(listing)
+    drain(control, 1, left)
+    control.filterApplied(cleared, exclusions: .defaults)
+    drain(control, 1, left)
+    #expect(visibility(control.admission(onDisplay: 2, at: right)) == .eligible)
 }
 
 @Test func aDroppedFrameDoesNotUseUpTheMarkAndAQueryNeverDoes() {
@@ -299,8 +331,15 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     #expect(gate.verdict(onDisplayAt: left) == .allowed(FilterInEffect(plan)))
 
     gate.filterChanging()
+    let readsBefore = listing.readCount
     #expect(gate.admission(onDisplay: 1, at: left) == .filterChanging)
     #expect(gate.verdict(onDisplayAt: left) == .filterChanging)
+    #expect(listing.readCount == readsBefore)
+
+    let unplanned = CaptureGate(exclusions: .defaults, listWindows: { listing.get() })
+    #expect(unplanned.admission(onDisplay: 1, at: left) == .filterChanging)
+    #expect(unplanned.verdict(onDisplayAt: left) == .filterChanging)
+    #expect(listing.readCount == readsBefore)
 }
 
 @Test func theAdmissionListsEveryWindowThatCanShowPixelsWithItsBundle() {

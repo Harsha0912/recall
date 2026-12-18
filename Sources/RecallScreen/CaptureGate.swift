@@ -87,11 +87,17 @@ final class CaptureGate: @unchecked Sendable {
     func verdict(onDisplayAt displayFrame: CGRect) -> Verdict {
         let snapshot = lock.withLock { isUpdating ? nil : plan.map { ($0, exclusions) } }
         guard let (plan, exclusions) = snapshot else { return .filterChanging }
-        switch judge(listWindows(), plan: plan, exclusions: exclusions, onDisplayAt: displayFrame) {
+        let judged = judge(
+            listWindows(),
+            plan: plan,
+            exclusions: exclusions,
+            onDisplayAt: displayFrame
+        )
+        switch judged {
         case .allowed(let admitted):
-            admitted.visibility.isLocalOnly ? .unjudgedWindow : .allowed(admitted.filter)
-        case .filterChanging: .filterChanging
-        case .unjudgedWindow: .unjudgedWindow
+            return admitted.visibility.isLocalOnly ? .unjudgedWindow : .allowed(admitted.filter)
+        case .filterChanging: return .filterChanging
+        case .unjudgedWindow: return .unjudgedWindow
         }
     }
 
@@ -99,7 +105,8 @@ final class CaptureGate: @unchecked Sendable {
         let snapshot = lock.withLock {
             if listedLocalOnly[displayID] == nil {
                 listedLocalOnly[displayID] = []
-                for window in (plan?.localOnlyBrowserWindows ?? [:]).keys {
+                let pending = departed.values.reduce(into: Set<UInt32>()) { $0.formUnion($1.keys) }
+                for window in pending.union((plan?.localOnlyBrowserWindows ?? [:]).keys) {
                     departed[displayID, default: [:]][window] = Self.framesInFlight
                 }
             }
