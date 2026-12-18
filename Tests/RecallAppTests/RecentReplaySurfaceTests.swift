@@ -279,6 +279,8 @@ private final class Store {
     state.replayHotKey = HotKeyCombo(parsing: HotKeySettings.defaultReplay)
     #expect(replay(state)?.isEnabled == true)
     #expect(replay(state)?.shortcut?.text == "ctrl+opt+cmd+T")
+    state.replayHotKey = nil
+    #expect(replay(state)?.isEnabled == true && replay(state)?.shortcut == nil)
     state.isAway = true
     #expect(replay(state)?.isEnabled == false)
     state.isAway = false

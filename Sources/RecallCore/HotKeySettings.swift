@@ -50,7 +50,10 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     }
 
     public var replayCombo: HotKeyCombo? {
-        Self.combo(replay, default: Self.defaultReplay)
+        guard replay == nil else { return Self.combo(replay, default: Self.defaultReplay) }
+        let fallback = HotKeyCombo(parsing: Self.defaultReplay)
+        let taken = [pauseCombo, callModeCombo, searchCombo, contextCombo, pinCombo]
+        return taken.contains(fallback) ? nil : fallback
     }
 
     public func check() throws {

@@ -105,9 +105,9 @@ import Testing
         try UserSettings.decode(from: off).applied(to: RecallConfig()).hotKeys.replayCombo == nil
     )
 
-    let clash = Data(#"{"hotKeys": {"search": "ctrl+opt+cmd+T"}}"#.utf8)
+    let clash = Data(#"{"hotKeys": {"pin": "ctrl+opt+cmd+F", "replay": "ctrl+opt+cmd+F"}}"#.utf8)
     #expect(
-        throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: "ctrl+opt+cmd+T")
+        throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: "ctrl+opt+cmd+F")
     ) {
         try UserSettings.decode(from: clash).applied(to: RecallConfig())
     }
@@ -117,4 +117,46 @@ import Testing
         defaults.pinCombo,
     ]
     #expect(!taken.contains(defaults.replayCombo))
+}
+
+@Test func anExistingBindingOnTheReplayDefaultKeepsItsKeyAndStartsWithoutReplay() throws {
+    for key in ["pause", "callMode", "search", "context", "pin"] {
+        let older = Data(#"{"hotKeys": {"\#(key)": "ctrl+opt+cmd+T"}}"#.utf8)
+        let settings = try UserSettings.decode(from: older)
+        let config = try settings.applied(to: RecallConfig())
+        let keys = config.hotKeys
+        try keys.check()
+        let kept = [
+            "pause": keys.pauseCombo, "callMode": keys.callModeCombo, "search": keys.searchCombo,
+            "context": keys.contextCombo, "pin": keys.pinCombo,
+        ]
+        #expect(kept[key]??.text == "ctrl+opt+cmd+T")
+        #expect(keys.replayCombo == nil)
+    }
+}
+
+@Test func anOlderConfigWithoutReplayGetsTheDefaultWhenItIsFree() throws {
+    let older = Data(#"{"hotKeys": {"pause": "ctrl+opt+cmd+R", "search": "ctrl+opt+cmd+F"}}"#.utf8)
+    let keys = try UserSettings.decode(from: older).applied(to: RecallConfig()).hotKeys
+    try keys.check()
+    #expect(keys.replayCombo?.text == "ctrl+opt+cmd+T")
+    #expect(keys.pauseCombo?.text == "ctrl+opt+cmd+R" && keys.searchCombo?.text == "ctrl+opt+cmd+F")
+}
+
+@Test func anExplicitReplayOnATakenKeyIsStillAnError() {
+    let taken = HotKeySettings(search: "ctrl+opt+cmd+T", replay: "ctrl+opt+cmd+T")
+    #expect(throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: "ctrl+opt+cmd+T"))
+    {
+        try taken.check()
+    }
+    let bad = HotKeySettings(replay: "ctrl+opt+cmd+NotAKey")
+    #expect(
+        throws: UserSettingsError.invalidHotKey(
+            key: "hotKeys.replay",
+            value: "ctrl+opt+cmd+NotAKey"
+        )
+    ) {
+        try bad.check()
+    }
+    #expect(HotKeySettings(pin: "ctrl+opt+cmd+T", replay: "").replayCombo == nil)
 }
