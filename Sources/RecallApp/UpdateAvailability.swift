@@ -66,7 +66,11 @@ enum UpdateAvailability: Equatable, Sendable {
             let expiry = info["SUSignedFeedFailureExpirationInterval"] as? NSNumber,
             CFGetTypeID(expiry) == CFNumberGetTypeID(), expiry == 0,
             requiredSwitches.allSatisfy({ info[$0] as? Bool == true }),
-            !forbiddenSwitches.contains(where: { info[$0] as? Bool == true })
+            forbiddenSwitches.allSatisfy({ name in
+                guard let value = info[name] else { return name == "SUEnableJavaScript" }
+                guard let flag = value as? NSNumber else { return false }
+                return CFGetTypeID(flag) == CFBooleanGetTypeID() && !flag.boolValue
+            })
         else { return .unavailable(.unsafeConfiguration) }
         return .ready(feed: feed)
     }

@@ -80,6 +80,8 @@ private enum UpdaterFixture {
             "SUVerifyUpdateBeforeExtraction": true,
             "SURequireSignedFeed": true,
             "SUSignedFeedFailureExpirationInterval": 0,
+            "SUAutomaticallyUpdate": false,
+            "SUEnableAutomaticChecks": false,
         ]
     }
 
@@ -136,6 +138,11 @@ struct UpdateAvailabilityTests {
             { $0["SUSignedFeedFailureExpirationInterval"] = false },
             { $0["SUVerifyUpdateBeforeExtraction"] = false },
             { $0["SUEnableAutomaticChecks"] = true },
+            { $0["SUEnableAutomaticChecks"] = nil },
+            { $0["SUEnableAutomaticChecks"] = "NO" },
+            { $0["SUAutomaticallyUpdate"] = nil },
+            { $0["SUAutomaticallyUpdate"] = 0 },
+            { $0["SUEnableJavaScript"] = "YES" },
             { $0["SUAutomaticallyUpdate"] = true },
             { $0["SUEnableJavaScript"] = true },
         ]
@@ -471,6 +478,23 @@ struct AppUpdaterTests {
         updater.installPendingNow()
         #expect(rig.installs == 0)
         #expect(updater.waitingFor == .busy)
+    }
+
+    @Test func aRestartRechecksForNewWorkBeforeContinuing() {
+        let rig = Rig()
+        let updater = rig.make()
+        rig.wait = .checkingClients
+        let postponed = updater.postponeRelaunch(version: "2.1") { rig.relaunches += 1 }
+        #expect(postponed)
+        #expect(updater.waitingFor == .checkingClients)
+        rig.wait = .held(.clientRequest)
+        updater.tick()
+        #expect(rig.relaunches == 0)
+        #expect(updater.waitingFor == .held(.clientRequest))
+        rig.wait = nil
+        updater.tick()
+        updater.tick()
+        #expect(rig.relaunches == 1)
     }
 
     @Test func postponedInstallAndRelaunchShowsWhatItWaitsFor() {

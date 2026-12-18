@@ -20,7 +20,15 @@ extension AppDelegate {
             let busy = localServer?.hasActiveRequests == true || visualSharing.hasActiveRequests
             let settled = quiet.ready(busy: busy, at: .now)
             if let reason = updateRelaunchWait() { return reason }
-            return settled ? nil : .held(.clientRequest)
+            if busy { return .held(.clientRequest) }
+            guard settled else {
+                Task { @MainActor [weak appUpdater] in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    appUpdater?.tick()
+                }
+                return .checkingClients
+            }
+            return nil
         }
         updater.idleSeconds = { ScreenTextSource.secondsSinceLastInput() }
         updater.interacting = {

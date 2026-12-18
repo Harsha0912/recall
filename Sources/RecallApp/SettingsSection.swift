@@ -314,7 +314,7 @@ extension AppUpdateMenuState {
             return "Recall checks once a day and asks before installing."
         case .automatic:
             return allowsAutomatic
-                ? "Recall checks once a day and installs updates when you take a short break. Your other apps stay open. AI apps connected to Recall may reconnect."
+                ? "Recall checks once a day and installs updates when you take a short break. Your other apps stay open. Open text connections can keep using the previous version. Pair again to share screen images."
                 : "Recall checks once a day and asks before installing."
         }
     }

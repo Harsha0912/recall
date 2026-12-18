@@ -12,7 +12,7 @@ Regular Recall users need updates that arrive without a manual reinstall and nev
 - Only Install Updates Automatically restarts Recall by itself. If the user switches to another choice while an update waits, Recall stops the automatic restart and waits for Restart to Update or a quit.
 - If Recall could not open its library, it never restarts by itself, because the user may need to see the error. Restart to Update then installs right away, since a newer build may be the fix. While Recall is still opening or upgrading its library, both paths wait.
 - When the user clicks Install and Relaunch in Sparkle's window at an unsafe moment, Recall keeps the version and shows Restart to Update with the reason in Settings and the menu.
-- Recall never quits, signals or restarts other apps. AI apps connected to Recall may lose the connection and reconnect to the new version. Local and paired requests count as busy while they are running.
+- Recall never quits, signals or restarts other apps. Open text connections can keep using the previous version. Pair again to share screen images. Local and paired requests count as busy while they are running.
 - Scheduled reminders use Sparkle's gentle reminder hooks. With Check Daily and Ask Before Installing, a new version appears as a Recall X Is Available… item in the Recall menu instead of a window over the user's work. Choosing it opens Sparkle's standard alert.
 
 ## Costs

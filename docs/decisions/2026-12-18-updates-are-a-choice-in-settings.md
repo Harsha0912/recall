@@ -8,7 +8,7 @@ Settings › General shows the running version, a line that says what Recall doe
 
 The choice is stored by the updater, not in `config.json`, so it carries across updates. Only a click changes it.
 
-When the build has no signed update feed, or runs as a verification build, from outside an app bundle or under tests, Settings shows one line explaining why and no update controls, and the menu item is absent. If the build does not allow automatic installs, that option is hidden. A user who had already chosen it still sees it selected, with a note that Recall will ask first.
+When the build has no signed update feed, or runs as a verification build, from outside an app bundle or under tests, Settings shows one line explaining why and no update controls, and the menu item is absent. If the build does not allow automatic installs, that option is hidden. Sparkle reports an earlier automatic choice as a request to ask first in that build.
 
 Existing trial and local update items stay where they are. The public update controls are added after them.
 
@@ -17,6 +17,6 @@ The rules are in `SettingsSection.appUpdateEntries` and `MenuModel.entries`, the
 ## Tradeoffs
 
 - Check for Updates… is unavailable while the screen is locked or the Mac is asleep, matching Settings….
-- Installing automatically restarts Recall only. Other apps stay open. An AI app connected to Recall may need to reconnect after the restart.
+- Installing automatically restarts Recall only. Other apps stay open. Open text connections can keep using the previous version. Pair again to share screen images.
 - Builds that cannot update get no menu item, invitation or prompt. Settings shows only the reason.
 - The choice lives in the updater’s own preferences. Deleting Recall’s data folder does not reset it.

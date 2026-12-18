@@ -122,9 +122,16 @@ extension AppDelegate {
     private func finishPendingPurge() {
         guard let database = context?.database, database.hasPendingPurge else { return }
         let hold = appUpdater.hold(.recording)
-        Task.detached(priority: .utility) {
-            _ = try? database.finishPendingPurge()
-            await hold.release()
+        Task {
+            do {
+                _ = try await Task.detached(priority: .utility) {
+                    try database.finishPendingPurge()
+                }.value
+            } catch {
+                logger.error("pending purge could not finish, will retry")
+            }
+            hold.release()
+            appUpdater.tick()
         }
     }
 
