@@ -125,7 +125,10 @@ private func reply(_ json: String) throws -> SearchReply {
     #expect(wrong.objectValue?["isError"] == .bool(true))
     let search = try #require(MCPTools.definitions.first?.objectValue)
     let properties = search["inputSchema"]?.objectValue?["properties"]?.objectValue
-    #expect(properties?["format"]?.objectValue?["enum"] == .array(["json", "lines", "compact"]))
+    #expect(
+        properties?["format"]?.objectValue?["enum"]
+            == .array(["json", "lines", "compact", "evidence"])
+    )
 }
 
 @Test func linesMaskSecretsAndStayOneLinePerMatch() async throws {
