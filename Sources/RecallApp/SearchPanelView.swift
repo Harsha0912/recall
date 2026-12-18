@@ -508,6 +508,8 @@ struct KeepOpenToggle: NSViewRepresentable {
             NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
         }
 
+        override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
