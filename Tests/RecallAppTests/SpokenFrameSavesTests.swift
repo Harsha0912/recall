@@ -203,7 +203,7 @@ private func speech(
 }
 
 @MainActor
-@Test func aSpokenSaveIsWithdrawnWhenItsRecordIsDeletedOrReplaced() async throws {
+@Test func aSpokenSaveIsWithdrawnWhenItsRecordIsDeletedOrReinsertedWithOtherWords() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
     _ = try fixture.moment(0, updated: 30)
