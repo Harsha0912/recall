@@ -129,6 +129,10 @@ extension FrameRecorder {
     }
 
     private func settleAndSave(_ segments: [OpenSegment]) async {
+        while segments.contains(where: { appending.contains(ObjectIdentifier($0)) }) {
+            try? await Task.sleep(for: .milliseconds(2))
+            await Task.yield()
+        }
         if let newest = segments.compactMap({ $0.frames.last?.capturedAt }).max() {
             let wait = newest.addingTimeInterval(earlySaveTiming.settle).timeIntervalSince(now())
             if wait > 0 { await earlySaveTiming.wait(min(wait, earlySaveTiming.settle)) }

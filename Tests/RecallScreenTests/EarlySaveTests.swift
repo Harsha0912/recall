@@ -1,3 +1,4 @@
+import CoreVideo
 import Foundation
 import RecallCore
 import RecallStorage
@@ -68,6 +69,72 @@ private final class WaitGate: @unchecked Sendable {
             continuation.resume()
         }
     }
+}
+
+private final class EncoderLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: CheckedContinuation<Void, Never>?
+    private var appends = 0
+    private var appending = false
+    private var finished = 0
+    private var overlapped = false
+
+    var isHolding: Bool { lock.withLock { held != nil } }
+    var finishes: Int { lock.withLock { finished } }
+    var finishedWhileAppending: Bool { lock.withLock { overlapped } }
+
+    func append() async {
+        let second = lock.withLock { () -> Bool in
+            appends += 1
+            appending = true
+            return appends == 2
+        }
+        if second {
+            await withCheckedContinuation { continuation in
+                lock.withLock { held = continuation }
+            }
+        }
+        lock.withLock { appending = false }
+    }
+
+    func finish() {
+        lock.withLock {
+            finished += 1
+            if appending { overlapped = true }
+        }
+    }
+
+    func letGo() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            defer { held = nil }
+            return held
+        }
+        continuation?.resume()
+    }
+}
+
+private final class SlowAppendEncoder: VideoSegmentEncoder, @unchecked Sendable {
+    let width: Int
+    let height: Int
+    private let log: EncoderLog
+
+    init(width: Int, height: Int, log: EncoderLog) {
+        self.width = width
+        self.height = height
+        self.log = log
+    }
+
+    func append(_ pixelBuffer: CVPixelBuffer, at offset: TimeInterval) async throws -> Bool {
+        await log.append()
+        return true
+    }
+
+    func finish(at offset: TimeInterval) async throws -> Data {
+        log.finish()
+        return Data("not a real movie".utf8)
+    }
+
+    func cancel() {}
 }
 
 private let settle = EarlySaveTiming().settle
@@ -527,4 +594,36 @@ private func movingFrame(_ second: Double) -> ScreenFrame {
     let apart = try savedFrames(split).map(\.capturedAt)
     #expect(apart == together)
     #expect(double.bytesWritten < single.bytesWritten + 64 * 1_024)
+}
+
+@Test func anEarlySaveWaitsForAFrameThatIsStillBeingEncoded() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(60)
+    let gate = WaitGate()
+    let log = EncoderLog()
+    let frames = FrameRecorder(
+        context: test.context,
+        source: FakeFrameSource(),
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { clock.now },
+        makeEncoder: { width, height in SlowAppendEncoder(width: width, height: height, log: log) },
+        earlySaveTiming: EarlySaveTiming(holdChecks: [20, 40], wait: { await gate.wait($0) })
+    )
+    try await frames.start()
+    await frames.handle(movingFrame(0))
+    let second = Task { await frames.handle(movingFrame(3)) }
+    try await waitUntil { log.isHolding }
+
+    let save = try #require(await frames.saveBuffered(capturedIn: recent))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(log.finishes == 0)
+
+    log.letGo()
+    await second.value
+    await save.value
+    #expect(log.finishes == 1)
+    #expect(!log.finishedWhileAppending)
+    #expect(try savedFrames(test).map(\.capturedAt) == [moment(0), moment(3)])
+    await frames.stop()
 }

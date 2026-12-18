@@ -48,6 +48,7 @@ public actor FrameRecorder: CaptureSource {
     var restartTask: Task<Void, Never>?
     var saving: Task<Void, Never>?
     var settling: [SettlingSegment] = []
+    var appending: Set<ObjectIdentifier> = []
     var earlyCut: EarlyCut?
     var earlyCutEnd: Task<Void, Never>?
     var earlySaves: [UUID: Task<Void, Never>] = [:]

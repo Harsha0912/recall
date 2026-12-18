@@ -63,6 +63,8 @@ extension FrameRecorder {
             try openSegments[frame.displayID]
             ?? OpenSegment(startingWith: frame, makeEncoder: makeEncoder)
         openSegments[frame.displayID] = segment
+        appending.insert(ObjectIdentifier(segment))
+        defer { appending.remove(ObjectIdentifier(segment)) }
         return try await segment.append(frame)
     }
 
