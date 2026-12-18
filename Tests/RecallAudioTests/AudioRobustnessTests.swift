@@ -8,7 +8,8 @@ import Testing
 private func makeRecorder(
     mic: FakeAudioInput,
     handler: CollectingHandler = CollectingHandler(),
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+    isAway: @escaping @Sendable () -> Bool = { false }
 ) throws -> AudioRecorder {
     let context = try makeTestContext()
     return AudioRecorder(
@@ -19,8 +20,20 @@ private func makeRecorder(
         timing: .fast,
         workFolder: context.dataDirectory.appendingPathComponent("work"),
         watchesSleep: false,
+        isAway: isAway,
         now: now
     )
+}
+
+private final class AwayFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var away = false
+
+    var isOn: Bool { lock.withLock { away } }
+
+    func set(_ on: Bool) {
+        lock.withLock { away = on }
+    }
 }
 
 private final class ManualClock: @unchecked Sendable {
@@ -234,6 +247,58 @@ private final class ManualClock: @unchecked Sendable {
     #expect(chunks.allSatisfy { $0.samples.allSatisfy { abs($0) < 0.4 } })
     #expect(chunks.allSatisfy { $0.startedAt >= began.addingTimeInterval(3) })
     #expect(chunks.allSatisfy { abs($0.duration - 3) < 0.05 })
+    await recorder.stop()
+}
+
+@Test func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock() async throws {
+    let clock = ManualClock()
+    let away = AwayFlag()
+    let mic = FakeAudioInput(stoppingStarts: 1, holdingStoppingStarts: true)
+    let handler = CollectingHandler()
+    let recorder = try makeRecorder(
+        mic: mic,
+        handler: handler,
+        now: { clock.now },
+        isAway: { away.isOn }
+    )
+    await recorder.apply(RecordingState(paused: true))
+    try await recorder.start()
+    let resuming = Task { await recorder.apply(RecordingState(paused: false)) }
+    defer { mic.releaseStart() }
+    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    let began = Date()
+    let origin = clock.now
+
+    clock.advance(by: .milliseconds(1500))
+    mic.push(TestAudio.syllables(seconds: 1.5), startingAt: began, heardAt: origin)
+    away.set(true)
+    var locked = RecordingState()
+    locked.isAway = true
+    await recorder.apply(locked)
+    clock.advance(by: .milliseconds(1500))
+    away.set(false)
+    await recorder.apply(RecordingState())
+    mic.push(
+        Array(repeating: 0.5, count: Int(1.5 * TestAudio.rate)),
+        startingAt: began.addingTimeInterval(1.5),
+        heardAt: origin + .milliseconds(1500)
+    )
+    mic.push(
+        TestAudio.syllables(seconds: 3),
+        startingAt: began.addingTimeInterval(3),
+        heardAt: origin + .seconds(3)
+    )
+    #expect(mic.startCount == 1)
+    #expect(mic.isHoldingStart)
+    mic.releaseStart()
+    await resuming.value
+
+    #expect(await eventually(within: 5) { handler.chunks.count == 2 })
+    let chunks = handler.chunks
+    #expect(chunks.count == 2)
+    #expect(chunks.allSatisfy { $0.samples.allSatisfy { abs($0) < 0.4 } })
+    #expect(chunks.map { ($0.duration * 10).rounded() / 10 } == [1.5, 3])
+    #expect(chunks.last.map { $0.startedAt >= began.addingTimeInterval(3) } == true)
     await recorder.stop()
 }
 
