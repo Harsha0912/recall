@@ -229,6 +229,13 @@ struct MomentTimeline: View {
                         Text("Recall is not saving the screen now.")
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.off")
+                case .withheld:
+                    ContentUnavailableView {
+                        Label("Screen not shown", systemImage: "eye.slash")
+                    } description: {
+                        Text(player.localStatus?.message ?? "")
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.withheld")
                 }
             }
         }
@@ -246,6 +253,14 @@ struct MomentTimeline: View {
                 .background(.black.opacity(0.55), in: Capsule())
                 .padding(8)
                 .accessibilityHidden(true)
+            } else if player.image != nil, let local = player.localPicture {
+                localTime(local.capturedAt, age: player.localAge)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(8)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -256,6 +271,12 @@ struct MomentTimeline: View {
         }
         let ago = TimelineClock.elapsed(age)
         return Text("\(captured, format: .dateTime.hour().minute().second()) · \(ago) ago")
+    }
+
+    private func localTime(_ captured: Date, age: TimeInterval?) -> Text {
+        let saved = Text(captured, format: .dateTime.hour().minute().second())
+        guard let age, age >= 1 else { return Text("Local only · saved \(saved)") }
+        return Text("Local only · saved \(saved) · \(Int(age)) s before this point")
     }
 
     private var pausedText: String {
