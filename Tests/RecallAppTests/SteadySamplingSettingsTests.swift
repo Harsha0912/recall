@@ -8,6 +8,9 @@ import Testing
 private let steadyLine =
     "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
 
+private let browserLine =
+    "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
+
 private func temporaryFolder() -> URL {
     FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-steady-sampling-tests-\(UUID().uuidString)")
@@ -17,15 +20,6 @@ private func flat(_ entries: [MenuEntry]) -> [MenuEntry] {
     entries.flatMap { entry -> [MenuEntry] in
         if case .submenu(_, let children) = entry { return flat(children) }
         return [entry]
-    }
-}
-
-private func controlActions(_ entries: [MenuEntry]) -> [ControlAction] {
-    flat(entries).compactMap {
-        if case .button(let button) = $0, case .control(let action) = button.action {
-            return action
-        }
-        return nil
     }
 }
 
@@ -133,6 +127,14 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
                 )
             ),
             .info(steadyLine),
+            .button(
+                MenuButton(
+                    title: "Keep Browser Video Without an Address",
+                    action: .control(.toggleKeepUnreadAddressLocally),
+                    isChecked: false
+                )
+            ),
+            .info(browserLine),
             .info("Private windows included"),
             .button(
                 MenuButton(
@@ -157,30 +159,44 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
 }
 
 @MainActor
-@Test func noSettingsSectionTogglesKeepUnreadAddressLocally() throws {
-    var shown = MenuState()
-    shown.control.visualTrial.steadySampling = true
-    let sections = SettingsSection.allCases.flatMap { section in
-        controlActions(section.entries(for: MenuState()))
-            + controlActions(section.entries(for: shown))
+@Test func eachTrialToggleFlipsOnlyItsOwnSwitch() throws {
+    for (action, expected) in [
+        (ControlAction.toggleSteadySampling, VisualTrial(steadySampling: true)),
+        (.toggleKeepUnreadAddressLocally, VisualTrial(keepUnreadAddressLocally: true)),
+    ] {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let control = RecordingControl(dataDirectory: folder)
+        let before = RecordingState(paused: false, callMode: true, visualRecordEnabled: false)
+        try control.write(before)
+        let controller = AppController(control: control)
+
+        try controller.perform(action)
+        var after = before
+        after.visualTrial = expected
+        #expect(try control.read() == after)
+
+        try controller.perform(action)
+        #expect(try control.read() == before)
+        #expect(try savedFile(control)["visualTrial"] == nil)
     }
-    let actions = sections + controlActions(SettingsSection.steadyTrialEntries(for: shown))
-    #expect(actions.contains(.toggleSteadySampling))
+}
 
-    for keep in [false, true] {
-        for action in actions {
-            let folder = temporaryFolder()
-            defer { try? FileManager.default.removeItem(at: folder) }
-            let control = RecordingControl(dataDirectory: folder)
-            var start = RecordingState()
-            start.visualTrial.keepUnreadAddressLocally = keep
-            try control.write(start)
-            let controller = AppController(control: control)
-
-            try controller.perform(action)
-            try controller.perform(action)
-
-            #expect(try control.read().visualTrial.keepUnreadAddressLocally == keep)
-        }
+@Test func theBrowserTrialToggleIsOffByDefaultAndFollowsTheState() {
+    let browser = { (state: MenuState) in
+        flat(SettingsSection.recording.entries(for: state)).compactMap { entry -> MenuButton? in
+            if case .button(let button) = entry,
+                button.action == .control(.toggleKeepUnreadAddressLocally)
+            {
+                return button
+            }
+            return nil
+        }.first
     }
+    var on = MenuState()
+    on.control.visualTrial.keepUnreadAddressLocally = true
+
+    #expect(browser(MenuState())?.isChecked == false)
+    #expect(browser(on)?.isChecked == true)
+    #expect(steadyButton(on)?.isChecked == false)
 }

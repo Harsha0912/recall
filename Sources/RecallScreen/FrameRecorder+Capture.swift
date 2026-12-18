@@ -71,7 +71,7 @@ extension FrameRecorder {
                     inbox.put(
                         frontWindow.checked(
                             frame,
-                            unreadAddress: .leaveOut,
+                            unreadAddress: trial.unreadAddress,
                             capturedWhileAway: isAway()
                         )
                     )

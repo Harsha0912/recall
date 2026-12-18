@@ -9,6 +9,7 @@ enum ControlAction: Equatable {
     case toggleCallMode
     case toggleVisualRecord
     case toggleSteadySampling
+    case toggleKeepUnreadAddressLocally
 }
 
 enum MenuAction: Equatable {

@@ -59,6 +59,16 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             )
             entries.append(.info("Turning off video still allows screen text capture."))
             entries += Self.steadyTrialEntries(for: state)
+            button(
+                "Keep Browser Video Without an Address",
+                .control(.toggleKeepUnreadAddressLocally),
+                checked: state.control.visualTrial.keepUnreadAddressLocally
+            )
+            entries.append(
+                .info(
+                    "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
+                )
+            )
             if let records = state.recordsPrivateWindows {
                 entries.append(
                     .info(records ? "Private windows included" : "Private windows excluded")

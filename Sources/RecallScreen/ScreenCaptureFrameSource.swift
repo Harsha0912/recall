@@ -10,6 +10,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
+    private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
@@ -57,6 +58,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             throw FrameSourceError.permissionMissing
         }
         exclusions = settings.exclusions
+        unreadAddress = settings.trial.unreadAddress
         deliver = onFrame
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
@@ -177,6 +179,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     ) async throws -> (SCShareableContent, CaptureFilterPlan) {
         try await CaptureSurvey(
             exclusions: exclusions,
+            unreadAddress: unreadAddress,
             detection: detection,
             addresses: addresses,
             records: records

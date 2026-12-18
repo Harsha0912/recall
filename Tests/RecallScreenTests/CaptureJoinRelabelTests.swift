@@ -70,7 +70,10 @@ private func relabelAfterAFailedWidening(trial: VisualTrial) async throws -> Rel
         await source.show(x: (second % 4) * 70, at: Double(second))
     }
     await source.survey(startedAt: 13, to: readablePlan())
-    try await waitUntil { await rig.recorder.frameCounts().seen == 9 }
+    try await waitUntil {
+        let counts = await rig.recorder.frameCounts()
+        return counts.seen == 9 && counts.kept + counts.droppedForPrivacy == 9
+    }
     let latestPicture = rig.recent.latestPictureTime(for: pictureRequest())
     await rig.recorder.stop()
 
@@ -86,6 +89,7 @@ private func relabelAfterAFailedWidening(trial: VisualTrial) async throws -> Rel
 
 @Test(arguments: [
     VisualTrial.off,
+    VisualTrial(steadySampling: true),
     VisualTrial(keepUnreadAddressLocally: true),
     VisualTrial(steadySampling: true, keepUnreadAddressLocally: true),
 ])
@@ -97,11 +101,18 @@ func framesHeldUnderAClearedVerdictThatGoesStaleNeverReachTheRecorderAsEligible(
     #expect(run.received == 17)
     #expect(run.drops[.filterFailed] == 7)
     #expect(run.drops[.filterChanging] == 1)
-    #expect(run.drops[.browserAddressUnavailable] == 7)
     #expect(run.counts.seen == 9)
-    #expect(run.counts.droppedForPrivacy == 7)
-    #expect(run.counts.kept == 2)
     #expect(run.saved == [moment(11), moment(12)])
     #expect(run.latestPicture == moment(12))
-    #expect(run.localOnly.isEmpty)
+    if trial.keepUnreadAddressLocally {
+        #expect(run.drops[.browserAddressUnavailable] == nil)
+        #expect(run.counts.droppedForPrivacy == 0)
+        #expect(run.counts.kept == 9)
+        #expect(run.localOnly == [3.5, 4.5, 6, 7, 8, 9, 10].map(moment))
+    } else {
+        #expect(run.drops[.browserAddressUnavailable] == 7)
+        #expect(run.counts.droppedForPrivacy == 7)
+        #expect(run.counts.kept == 2)
+        #expect(run.localOnly.isEmpty)
+    }
 }
