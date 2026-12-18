@@ -149,9 +149,22 @@ private final class ZoomStage {
     {
         try await settle()
         let surface = try #require(surface)
+        surface.scrollWheel(with: try wheel(dx: dx, dy: dy, command: command, at: x))
+        try await settle()
+    }
+
+    func burst(dx: Int32, count: Int) throws {
+        let surface = try #require(surface)
+        for _ in 0..<count {
+            surface.scrollWheel(with: try wheel(dx: dx, dy: 0, command: false, at: 263))
+        }
+    }
+
+    func wheel(dx: Int32, dy: Int32, command: Bool, at x: CGFloat) throws -> NSEvent {
+        let surface = try #require(surface)
         let made = try #require(
             CGEvent(
-                scrollWheelEvent2Source: nil,
+                scrollWheelEvent2Source: CGEventSource(stateID: .privateState),
                 units: .pixel,
                 wheelCount: 2,
                 wheel1: dy,
@@ -159,11 +172,12 @@ private final class ZoomStage {
                 wheel3: 0
             )
         )
-        if command { made.flags = .maskCommand }
+        made.flags = command ? .maskCommand : []
         made.location = CGPoint(x: surface.convert(NSPoint(x: x, y: 0), to: nil).x, y: 0)
         let event = try #require(NSEvent(cgEvent: made))
-        surface.scrollWheel(with: event)
-        try await settle()
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        try #require(flags == (command ? [.command] : []))
+        return event
     }
 
     func close() {
@@ -264,6 +278,34 @@ func timelineZoomScrollPansOnlyWhenZoomedAndCommandScrollZooms() async throws {
     try await stage.scroll(dx: -100_000)
     #expect(near(try stage.click(width), 60))
     #expect(abs(try stage.click(width) - stage.click(0) - shown) < 0.01)
+    #expect(!stage.player.playing && stage.ticks.count == 0 && stage.sounds.events.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func timelineZoomKeepsThePanWhenAClickAndScrollsArriveTogether() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let stage = try await ZoomStage(fixture, [try fixture.speech(0, length: 60)])
+    defer { stage.close() }
+    let width = ZoomStage.trackWidth
+
+    try await stage.scroll(dy: 120, command: true)
+    let span = try stage.click(width) - stage.click(0)
+    try await stage.settle()
+    #expect(span < 60 && span > 1)
+    let shift = 300 * span / width
+    for round in 0..<6 {
+        let forward = round.isMultiple(of: 2)
+        let before = try stage.click(0)
+        try await stage.settle()
+        let clicked = try stage.click(width / 2)
+        #expect(clicked > before)
+        try stage.burst(dx: forward ? -20 : 20, count: 15)
+        try await stage.settle()
+        let left = try stage.click(0)
+        try await stage.settle()
+        #expect(abs(left - before - (forward ? shift : -shift)) < 0.01)
+    }
     #expect(!stage.player.playing && stage.ticks.count == 0 && stage.sounds.events.isEmpty)
 }
 

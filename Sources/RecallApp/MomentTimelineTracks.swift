@@ -36,7 +36,8 @@ struct MomentTimelineTracks: View {
     @State private var zoom = TimelineZoom.fit
     @State private var width: CGFloat = 0
     @State private var held = false
-    @State private var released = false
+    @State private var missed = false
+    @State private var scrubbed: TimeInterval?
 
     private static let lane: CGFloat = 15
     private static let spacing: CGFloat = 4
@@ -120,9 +121,12 @@ struct MomentTimelineTracks: View {
                 width = $0
             }
             .onChange(of: offset) { old, new in
-                guard !held else { return }
-                if released {
-                    released = false
+                guard new != scrubbed else { return }
+                scrubbed = nil
+                if held {
+                    missed = true
+                } else if missed {
+                    missed = false
                     if !viewport.shows(new) { zoom = viewport.revealing(new) }
                 } else if let followed = viewport.following(from: old, to: new) {
                     zoom = followed
@@ -211,20 +215,28 @@ struct MomentTimelineTracks: View {
         switch gesture {
         case .hold(let down):
             held = down
-            released = !down
         case .scrub(let x):
-            seek(viewport.offset(x: x))
+            scrub(to: viewport.offset(x: x))
         case .edge(_, let x):
             let moved = viewport.applying(gesture, playhead: offset)
             guard moved != viewport.zoom else { return }
             zoom = moved
-            seek(
-                TimelineViewport(selection: evidence.selection, width: viewport.width, zoom: moved)
-                    .offset(x: x)
+            scrub(
+                to: TimelineViewport(
+                    selection: evidence.selection,
+                    width: viewport.width,
+                    zoom: moved
+                )
+                .offset(x: x)
             )
         default:
             zoom = viewport.applying(gesture, playhead: offset)
         }
+    }
+
+    private func scrub(to target: TimeInterval) {
+        scrubbed = target
+        seek(target)
     }
 
     private func draw(in context: inout GraphicsContext, viewport: TimelineViewport) {
