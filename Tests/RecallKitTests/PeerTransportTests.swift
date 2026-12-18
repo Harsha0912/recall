@@ -62,12 +62,12 @@ private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> 
     }
 }
 
-private func readable(_ fd: Int32, within milliseconds: Int32) -> Bool {
+private func readable(_ fd: Int32, within milliseconds: Int32) -> Int32 {
     var watched = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
     while true {
         let ready = poll(&watched, 1, milliseconds)
         if ready < 0 && errno == EINTR { continue }
-        return ready > 0
+        return ready
     }
 }
 
@@ -130,7 +130,9 @@ private final class LineReader: @unchecked Sendable {
             let left = deadline - ContinuousClock.now
             guard left > .zero else { return .timeout }
             let wait = Int32(min(10_000, (left / .milliseconds(1)).rounded(.up)))
-            guard readable(fd, within: wait) else { continue }
+            let ready = readable(fd, within: wait)
+            guard ready >= 0 else { return .timeout }
+            guard ready > 0 else { continue }
             var chunk = [UInt8](repeating: 0, count: 65_536)
             let count = Darwin.read(fd, &chunk, chunk.count)
             if count < 0 && errno == EINTR { continue }
@@ -613,7 +615,7 @@ struct PeerTransportTests {
         #expect(await lines.next().map { PeerSocket.isWelcome($0) } == true)
         let admission = try #require(app.first)
         _ = PeerSocket.send(fd, Data(#"{"id":3,"method":"big"}"#.utf8 + [0x0A]))
-        #expect(await offPool { readable(fd, within: 10_000) })
+        #expect(await offPool { readable(fd, within: 10_000) } == 1)
         await rest(.milliseconds(50))
         connected = false
         Darwin.close(fd)
@@ -626,15 +628,14 @@ struct PeerTransportTests {
         #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
         defer { pair.forEach { Darwin.close($0) } }
         let sender = pair[0]
-        let started = ContinuousClock.now
+        let reply = Data(repeating: 0x78, count: 4 << 20)
+        let timed = OSAllocatedUnfairLock(initialState: Duration.zero)
         let release = await offPool {
-            PeerSocket.release(
-                sender,
-                Data(repeating: 0x78, count: 4 << 20),
-                within: .milliseconds(200)
-            )
+            let started = ContinuousClock.now
+            defer { timed.withLock { $0 = ContinuousClock.now - started } }
+            return PeerSocket.release(sender, reply, within: .milliseconds(200))
         }
-        let elapsed = ContinuousClock.now - started
+        let elapsed = timed.withLock { $0 }
         #expect(release == .partial)
         #expect(elapsed >= .milliseconds(200))
         #expect(elapsed < .seconds(2))
@@ -662,7 +663,7 @@ struct PeerTransportTests {
         #expect(
             PeerSocket.release(sender, Data(repeating: 0x78, count: 16), within: .zero) == .none
         )
-        #expect(await offPool { readable(receiver, within: 100) } == false)
+        #expect(await offPool { readable(receiver, within: 100) } == 0)
     }
 
     @Test func revokingAStalledWriteReportsPartialOnce() async throws {
@@ -674,7 +675,7 @@ struct PeerTransportTests {
         #expect(await lines.next().map { PeerSocket.isWelcome($0) } == true)
         let admission = try #require(app.first)
         _ = PeerSocket.send(fd, Data(#"{"id":4,"method":"big"}"#.utf8 + [0x0A]))
-        #expect(await offPool { readable(fd, within: 10_000) })
+        #expect(await offPool { readable(fd, within: 10_000) } == 1)
         await rest(.milliseconds(50))
         app.listener.close(session: admission.session)
         #expect(await app.waitForRelease(admission, id: 4) == [.partial])
@@ -847,11 +848,14 @@ struct PeerTransportTests {
         let expected = Self.ownIdentity().map { PeerLauncher.signed($0, PeerProcess(parent)) }
         #expect(PeerLauncher.parent(of: process) == expected ?? .unidentified)
         kill(spawned, SIGKILL)
-        _ = await offPool {
-            var status: Int32 = 0
-            return waitpid(spawned, &status, 0)
-        }
-        reaped = true
+        reaped =
+            await offPool {
+                var status: Int32 = 0
+                var result = waitpid(spawned, &status, 0)
+                while result < 0 && errno == EINTR { result = waitpid(spawned, &status, 0) }
+                return result
+            } == spawned
+        #expect(reaped)
         #expect(PeerStart(pid: spawned) == nil)
         #expect(PeerLauncher.parent(of: process) == .unidentified)
     }
