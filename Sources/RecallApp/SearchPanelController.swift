@@ -19,6 +19,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         guard !state.isAway, !state.isAsleep else { return nil }
         if let model {
             model.back()
+            model.presented()
             return model
         }
         let model = SearchPanelModel()

@@ -48,6 +48,7 @@ final class SearchSelectionModel: ObservableObject {
     }
     let changes = PassthroughSubject<Void, Never>()
     var viewport: CGFloat?
+    var viewportHeight: CGFloat?
     private(set) var barHeld = false
     private var scope: SearchRequest?
 

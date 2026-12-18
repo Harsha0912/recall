@@ -80,6 +80,10 @@ struct SearchPanelView: View {
         .task(id: model.search == nil ? nil : model.request) {
             if let search = model.search { await model.refresh(model.request, using: search) }
         }
+        .task(id: model.latestWatch) {
+            guard model.latestWatch != nil, let search = model.search else { return }
+            await model.watchLatest(using: search) { canAccess(search.context) }
+        }
         .task(id: model.pageDemand) {
             guard model.pageDemand != nil, let search = model.search else { return }
             await model.loadMore(using: search) { canAccess(search.context) }

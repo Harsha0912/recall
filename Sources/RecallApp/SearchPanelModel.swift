@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallStorage
 import SwiftUI
 
 enum SearchPeriod: String, CaseIterable {
@@ -60,13 +61,48 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var loadingMore = false
     @Published private(set) var pageError: String?
     @Published private(set) var pageDemand: Int?
+    @Published private(set) var shown = 0
     private var cursor: PanelCursor?
     private var session = 0
     private var demands = 0
     private var furthest = 0
+    private var latestMark: TranscriptStore.Mark?
+    private var deferred: Deferred?
+    private var extended = false
     private static let lookahead = 15
+    static let latestInterval: Duration = .seconds(1)
+
+    private struct Deferred: Equatable {
+        let mark: TranscriptStore.Mark?
+        let selection: Int
+        let height: CGFloat?
+    }
+
+    struct LatestWatch: Equatable {
+        let request: SearchRequest
+        let shown: Int
+    }
 
     var loading: Bool { completed != request }
+
+    static func isLatest(_ request: SearchRequest) -> Bool {
+        !request.phrase && request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var latestWatch: LatestWatch? {
+        guard search != nil, detail == nil, timeline == nil, let completed, completed == request,
+            Self.isLatest(completed)
+        else { return nil }
+        return LatestWatch(request: completed, shown: shown)
+    }
+
+    private var renewable: SearchRequest? {
+        guard let completed, completed == request, Self.isLatest(completed), detail == nil,
+            timeline == nil, !extended, !loadingMore, pageDemand == nil, marks.phase == .idle,
+            marks.selection.isEmpty, (marks.viewport ?? 0) < 1
+        else { return nil }
+        return completed
+    }
 
     var searchBy: SearchMode? {
         get { request.phrase ? nil : request.mode }
@@ -110,12 +146,14 @@ final class SearchPanelModel: ObservableObject {
         guard completed != input else { return }
         do {
             if !input.query.isEmpty { try await Task.sleep(for: .milliseconds(130)) }
+            let mark = Self.isLatest(input) ? try? await search.newestSpeech() : nil
             let page = try await search.page(input)
             try Task.checkCancellation()
             accept(
                 SearchResponse(items: page.items, mode: page.mode, note: page.note),
                 for: input,
-                next: page.next
+                next: page.next,
+                mark: mark
             )
         } catch is CancellationError {
         } catch {
@@ -125,10 +163,18 @@ final class SearchPanelModel: ObservableObject {
         }
     }
 
-    func accept(_ result: SearchResponse, for input: SearchRequest, next: PanelCursor? = nil) {
+    func accept(
+        _ result: SearchResponse,
+        for input: SearchRequest,
+        next: PanelCursor? = nil,
+        mark: TranscriptStore.Mark? = nil
+    ) {
         guard request == input else { return }
         stopPage()
         furthest = 0
+        latestMark = mark
+        deferred = nil
+        extended = false
         items = result.items
         note = result.note
         error = nil
@@ -194,10 +240,79 @@ final class SearchPanelModel: ObservableObject {
             }
         }
         rows += page.items
+        extended = true
         items = rows
         self.cursor = page.next
         hasMore = page.next != nil
         reachedRow(furthest)
+    }
+
+    func presented() {
+        shown += 1
+    }
+
+    func watchLatest(
+        using search: PanelSearch,
+        every interval: Duration = SearchPanelModel.latestInterval,
+        allowed: @escaping @MainActor () -> Bool = { true }
+    ) async {
+        while !Task.isCancelled {
+            if allowed() { await renewLatest(using: search, allowed: allowed) }
+            do {
+                try await Task.sleep(for: interval, tolerance: interval / 4)
+            } catch {
+                return
+            }
+        }
+    }
+
+    func renewLatest(
+        using search: PanelSearch,
+        allowed: @MainActor () -> Bool = { true }
+    ) async {
+        guard let input = renewable else { return }
+        let session = self.session
+        let mark: TranscriptStore.Mark?
+        let page: PanelPage
+        do {
+            mark = try await search.newestSpeech()
+            guard mark != latestMark, renewable == input, self.session == session,
+                deferred != Deferred(mark: mark, selection: selection, height: marks.viewportHeight)
+            else { return }
+            page = try await search.page(input)
+        } catch {
+            return
+        }
+        guard !Task.isCancelled, self.session == session, allowed() else { return }
+        renew(with: page, for: input, mark: mark)
+    }
+
+    func renew(
+        with page: PanelPage,
+        for input: SearchRequest,
+        mark: TranscriptStore.Mark?
+    ) {
+        guard renewable == input else { return }
+        let kept = items.indices.contains(selection) ? items[selection].rowKey : nil
+        let index = kept.flatMap { key in page.items.firstIndex { $0.rowKey == key } }
+        let hidden =
+            index.map { moved in
+                guard moved != selection, let height = marks.viewportHeight else { return false }
+                return SearchRowLayout().frame(moved, width: 0).maxY > height
+            } ?? false
+        if hidden, selection > 0 {
+            deferred = Deferred(mark: mark, selection: selection, height: marks.viewportHeight)
+            return
+        }
+        deferred = nil
+        items = page.items
+        note = page.note
+        error = nil
+        cursor = page.next
+        hasMore = page.next != nil
+        latestMark = mark
+        selection = hidden ? 0 : index ?? min(selection, max(items.count - 1, 0))
+        furthest = selection
     }
 
     private func stopPage() {

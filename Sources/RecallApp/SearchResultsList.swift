@@ -250,6 +250,7 @@ final class SearchRowsView: NSView {
             if clip.bounds.height < viewportHeight, let lead = marks.lead { reveal(lead) }
             viewportHeight = clip.bounds.height
             marks.viewport = clip.bounds.minY
+            marks.viewportHeight = clip.bounds.height
         }
         settleSoon()
     }
