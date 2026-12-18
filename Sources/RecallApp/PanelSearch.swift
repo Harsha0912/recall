@@ -153,6 +153,24 @@ struct PanelSearch: Sendable {
         items.reduce(0) { $0 + 1 + $1.similar }
     }
 
+    func newestSpeech() async throws -> TranscriptStore.Mark? {
+        try Task.checkCancellation()
+        let task = Task.detached(priority: .utility) {
+            do {
+                return try context.database.transcripts.newestMark()
+            } catch {
+                throw PanelSearchError.unavailable
+            }
+        }
+        return try await withTaskCancellationHandler {
+            let answer = try await task.value
+            try Task.checkCancellation()
+            return answer
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     func filters() async throws -> (apps: [String], speakers: [String]) {
         try Task.checkCancellation()
         let task = Task.detached(priority: .utility) {

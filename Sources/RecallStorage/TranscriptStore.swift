@@ -169,6 +169,33 @@ public final class TranscriptStore: @unchecked Sendable {
         }
     }
 
+    public struct Mark: Equatable, Sendable {
+        public let id: Int64
+        public let audioSegmentID: Int64?
+        public let stream: String?
+        public let startedAt: Double
+        public let endedAt: Double
+    }
+
+    public func newestMark() throws -> Mark? {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT id, audio_segment_id, stream, started_at, ended_at FROM transcript_segments
+                WHERE text != '' ORDER BY id DESC LIMIT 1
+                """
+            )
+            guard try statement.step() else { return nil }
+            return Mark(
+                id: statement.int64(at: 0),
+                audioSegmentID: statement.optionalInt64(at: 1),
+                stream: statement.string(at: 2),
+                startedAt: statement.double(at: 3),
+                endedAt: statement.double(at: 4)
+            )
+        }
+    }
+
     static let columns = "id, audio_segment_id, stream, started_at, ended_at, speaker, text"
 
     static func record(from row: Statement) throws -> TranscriptRecord {
