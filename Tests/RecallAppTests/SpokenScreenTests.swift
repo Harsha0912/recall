@@ -290,7 +290,9 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
 private func heard(_ fixture: TimelineFixture, _ offset: TimeInterval, length: TimeInterval)
     throws -> SearchItem
 {
-    try fixture.speech(offset, length: length, segment: try fixture.recording(33, seconds: 8))
+    let whole = Int(length.rounded(.up)) + 1
+    let tape = try fixture.recording(offset, seconds: whole)
+    return try fixture.speech(offset, length: length, segment: tape)
 }
 
 private func everywhere(
@@ -545,4 +547,15 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
         context: fixture.context
     )
     #expect(detail.frames.isEmpty)
+}
+
+@Test func anOwnerSeenOnTwoDisplaysJustBeforeTheLeadInShowsNowhere() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 33.75, app: "Long")
+    try fixture.frameRows([32.25], display: 2)
+    try fixture.frameRows([34.25, 40])
+    let spoken = try heard(fixture, 35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35.25, 35.5]) == [nil, nil])
 }

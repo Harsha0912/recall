@@ -179,6 +179,77 @@ func pausingInsideAThrottledStepChecksThePausedSecond() async throws {
     #expect(try TimelineFixture.color(of: model.image).redComponent > 0.8)
 }
 
+@MainActor
+private final class DisplayJoin {
+    var armed = true
+}
+
+@MainActor
+private func secondDisplayDuringLookup(
+    _ model: TimelinePlayerModel,
+    _ fixture: TimelineFixture
+) {
+    let join = DisplayJoin()
+    let context = fixture.context
+    let at = fixture.start.addingTimeInterval(10)
+    model.beforeLocalLookup = { [weak model] in
+        guard join.armed, let model else { return }
+        join.armed = false
+        _ = try? await LocalPlayRig.save(into: context, at: at, display: 2)
+        await model.refreshRecent()
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aLookupDelayedPastADisplayChangeDuringPlaybackIsNeverShown() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    try await LocalPlayRig.save(into: fixture.context, at: fixture.start.addingTimeInterval(10))
+    let clock = ReplayLocalClock(fixture.start.addingTimeInterval(30))
+    let model = replayPlayer(clock)
+    defer { model.stop() }
+    await model.load(items: [], context: fixture.context)
+    model.seek(to: 9.5)
+    await model.settled()
+    #expect(model.localDisplays == [1])
+    secondDisplayDuringLookup(model, fixture)
+    clock.stopAfter = 3
+
+    model.play()
+    await model.finished()
+    await model.settled()
+
+    #expect(model.localDisplays == [1, 2])
+    #expect(clock.seen.count == 3)
+    #expect(clock.seen.allSatisfy { $0.saved == nil })
+    #expect(clock.seen.last?.status == .ambiguous)
+    #expect(model.image == nil)
+    #expect(model.localPicture == nil)
+    #expect(model.localStatus == .ambiguous)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aLookupDelayedPastADisplayChangeWhilePausedIsNeverShown() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    try await LocalPlayRig.save(into: fixture.context, at: fixture.start.addingTimeInterval(10))
+    let clock = ReplayLocalClock(fixture.start.addingTimeInterval(30))
+    let model = replayPlayer(clock)
+    defer { model.stop() }
+    await model.load(items: [], context: fixture.context)
+    model.seek(to: 9.5)
+    await model.settled()
+    secondDisplayDuringLookup(model, fixture)
+
+    model.seek(to: 10.2)
+    await model.settled()
+
+    #expect(model.localDisplays == [1, 2])
+    #expect(model.image == nil)
+    #expect(model.localPicture == nil)
+    #expect(model.localStatus == .ambiguous)
+}
+
 @MainActor @Test(.timeLimit(.minutes(1)))
 func aStaleScrubNeverLandsOnTheNewSecond() async throws {
     let fixture = try TimelineFixture()

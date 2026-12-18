@@ -50,6 +50,7 @@ final class TimelinePlayerModel {
     private(set) var window: RecentReplayWindow?
     var expanded = false
     var requestSave: (@MainActor (ClosedRange<Date>) -> Void)?
+    var beforeLocalLookup: @MainActor () async -> Void = {}
     var capture: (@MainActor () -> RecentCapture?)?
     private(set) var staleSince: Date?
 
@@ -646,7 +647,7 @@ final class TimelinePlayerModel {
             {
                 return
             }
-            if playing, localPicture == nil, let asked = localAsked,
+            if playing, !recheck, localPicture == nil, let asked = localAsked,
                 abs(time.timeIntervalSince(asked)) < TimelineLocalScreen.throttle
             {
                 return
@@ -716,6 +717,7 @@ final class TimelinePlayerModel {
                 guard let self, !Task.isCancelled, token == self.imageID, self.allowed() else {
                     return
                 }
+                await self.beforeLocalLookup()
                 let found = try await self.localScreen.show(
                     at: time,
                     among: displays,
@@ -725,6 +727,16 @@ final class TimelinePlayerModel {
                     preview: false
                 )
                 guard !Task.isCancelled, token == self.imageID, self.allowed() else { return }
+                guard displays == self.localDisplays,
+                    preferred == TimelineLocalScreen.preferred(in: self.evidence, at: self.place)
+                else {
+                    self.localPending = nil
+                    self.localPicture = nil
+                    self.image = nil
+                    self.frameLoading = false
+                    self.showFrame(recheck: true)
+                    return
+                }
                 self.shown(found, asked: time)
             } catch {
                 guard let self, !Task.isCancelled, token == self.imageID, self.allowed() else {
