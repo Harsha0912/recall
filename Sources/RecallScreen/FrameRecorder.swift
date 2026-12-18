@@ -184,6 +184,7 @@ public actor FrameRecorder: CaptureSource {
         }
         guard capturing else { return "stopped" }
         var line = activity()
+        if keeper.steady { line += ", steady 1/s trial" }
         line += ", \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
         if let skipping = privacySkip.note(now: now()) {
             line += ", \(skipping)"
@@ -213,7 +214,8 @@ public actor FrameRecorder: CaptureSource {
             guard let counts = snapshot.surveyCounts, counts.enumerations > 0 else { return [] }
             return [counts.line]
         }
-        return snapshot.lines
+        guard let steady = await steadyLine() else { return snapshot.lines }
+        return snapshot.lines + [steady]
     }
 
     func problemLine() -> String? {
