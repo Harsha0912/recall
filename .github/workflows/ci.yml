@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          probes='updateProcessHealth'
+          probes='updateProcessHealth|^RecallAudioTests\.'
           audio=(
             timelineZoomKeepsTheDefaultScrubAndExactEdges
             timelineZoomKeysAnchorThePlayheadAndRefineTheScrub
@@ -68,6 +68,7 @@ jobs:
             timelineZoomFollowsJumpsAndKeepsTheRangeAcrossResize
             timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments
             pausingKeepsTranscribedAudioReusingADeletedDeferredID
+            tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck
             aMicrophoneInUseIsRetriedWithGrowingWaits
             aMissingPermissionIsReportedAndCheckedCalmly
             aDeviceChangeSavesTheChunkAndStartsAgain
@@ -96,6 +97,7 @@ jobs:
           swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
           grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
           grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
+          grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
           for test_name in "${audio[@]}"; do
             grep -F "Test $test_name() passed" "$log"
           done
