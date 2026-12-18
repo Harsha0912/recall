@@ -5,11 +5,14 @@ import Testing
 
 @testable import RecallAudio
 
-private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
+private func makeRecorder(
+    mic: FakeAudioInput,
+    handler: CollectingHandler = CollectingHandler()
+) throws -> AudioRecorder {
     let context = try makeTestContext()
     return AudioRecorder(
         context: context,
-        chunkHandler: CollectingHandler(),
+        chunkHandler: handler,
         inputs: [.mic: mic],
         options: AudioRecorderOptions(streams: [.mic]),
         timing: .fast,
@@ -132,25 +135,19 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
 }
 
 @Test func audioAfterAPauseAndResumeDuringAStartIsKept() async throws {
-    let mic = FakeAudioInput(stoppingStarts: 1, startDelay: .seconds(1))
-    let context = try makeTestContext()
+    let mic = FakeAudioInput(stoppingStarts: 1, holdingStoppingStarts: true)
     let handler = CollectingHandler()
-    let recorder = AudioRecorder(
-        context: context,
-        chunkHandler: handler,
-        inputs: [.mic: mic],
-        options: AudioRecorderOptions(streams: [.mic]),
-        timing: .fast,
-        workFolder: context.dataDirectory.appendingPathComponent("work"),
-        watchesSleep: false
-    )
+    let recorder = try makeRecorder(mic: mic, handler: handler)
     let starting = Task { try await recorder.start() }
-    #expect(await eventually(within: 5) { mic.startCount == 1 })
+    defer { mic.releaseStart() }
+    try #require(await eventually(within: 5) { mic.isHoldingStart })
     await recorder.apply(RecordingState(paused: true))
     await recorder.apply(RecordingState(paused: false))
     try await Task.sleep(for: .milliseconds(10))
     mic.push(TestAudio.syllables(seconds: 3), startingAt: Date())
     #expect(mic.startCount == 1)
+    #expect(mic.isHoldingStart)
+    mic.releaseStart()
     try await starting.value
 
     #expect(await eventually(within: 5) { handler.chunks.count == 1 })
@@ -159,6 +156,26 @@ private func makeRecorder(mic: FakeAudioInput) throws -> AudioRecorder {
     }
     #expect(seconds.count == 1 && seconds[0] <= 3.5)
     await recorder.stop()
+}
+
+@Test func audioAfterAPauseDuringAStartIsNotKept() async throws {
+    let mic = FakeAudioInput(stoppingStarts: 1, holdingStoppingStarts: true)
+    let handler = CollectingHandler()
+    let recorder = try makeRecorder(mic: mic, handler: handler)
+    let starting = Task { try await recorder.start() }
+    defer { mic.releaseStart() }
+    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    await recorder.apply(RecordingState(paused: true))
+    mic.push(TestAudio.syllables(seconds: 3), startingAt: Date())
+    #expect(mic.isHoldingStart)
+    mic.releaseStart()
+    try await starting.value
+
+    #expect(await recorder.statusLine() == "mic off, 0 clips saved")
+    #expect(!mic.isRunning)
+    await recorder.stop()
+    #expect(handler.chunks.isEmpty)
+    #expect(mic.startCount == 1)
 }
 
 @Test func pausingWhileWaitingForPermissionStopsChecking() async throws {
