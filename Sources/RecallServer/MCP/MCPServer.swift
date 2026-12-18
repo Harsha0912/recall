@@ -11,21 +11,35 @@ public struct MCPServer: Sendable {
     }
 
     private let mode: Mode
+    private let visual: VisualChannel?
     let activity: MCPActivity?
     private let pendingClient = OSAllocatedUnfairLock(initialState: Optional<String>.none)
 
     public init(queries: RecallQueries, activity: MCPActivity? = nil) {
         mode = .history(MCPTools(queries: queries, dataFolder: ""))
+        visual = nil
+        self.activity = activity
+    }
+
+    package static func releasedScreenAttempt(in reply: Data) -> UUID? {
+        VisualTool.releasedAttempt(in: reply)
+    }
+
+    package init(queries: RecallQueries, activity: MCPActivity? = nil, visual: VisualChannel) {
+        mode = .history(MCPTools(queries: queries, dataFolder: ""))
+        self.visual = visual
         self.activity = activity
     }
 
     public init(nothingRecordedIn folder: URL, activity: MCPActivity? = nil) {
         mode = .history(MCPTools(queries: nil, dataFolder: folder.path))
+        visual = nil
         self.activity = activity
     }
 
     public init(findings: FindingSession) {
         mode = .findings(findings)
+        visual = nil
         activity = nil
     }
 
@@ -188,9 +202,8 @@ public struct MCPServer: Sendable {
         let id = request.id
         switch request.method {
         case "tools/list":
-            return .ready(
-                .success(id: id, result: .object(["tools": .array(MCPTools.definitions)]))
-            )
+            let listed = MCPTools.definitions + (visual == nil ? [] : [VisualTool.definition])
+            return .ready(.success(id: id, result: .object(["tools": .array(listed)])))
         case "tools/call":
             return .callTool(tools)
         case "prompts/list":
@@ -264,11 +277,12 @@ public struct MCPServer: Sendable {
     private func callTool(id: JSONValue, params: [String: JSONValue], tools: MCPTools) async
         -> JSONRPCReply
     {
-        guard let name = params["name"]?.stringValue, MCPTools.names.contains(name) else {
+        let names = MCPTools.names + (visual == nil ? [] : [VisualTool.name])
+        guard let name = params["name"]?.stringValue, names.contains(name) else {
             let asked = params["name"]?.stringValue.map {
                 " " + MCPTools.quoted(String($0.prefix(100)))
             }
-            let tools = MCPTools.names.joined(separator: ", ")
+            let tools = names.joined(separator: ", ")
             return .failure(
                 id: id,
                 code: -32_602,
@@ -282,6 +296,15 @@ public struct MCPServer: Sendable {
     private func run(_ name: String, arguments: [String: JSONValue], tools: MCPTools) async
         -> JSONValue
     {
+        if let visual, name == VisualTool.name {
+            let reply = await VisualTool.call(
+                arguments: arguments,
+                queries: tools.queries,
+                channel: visual
+            )
+            activity?.calledTool(name, bytes: reply.contextBytes)
+            return reply.result
+        }
         let result = await tools.call(name, arguments: arguments)
         if let activity {
             let bytes = (try? ServerJSON.encoder.encode(result).count) ?? 0

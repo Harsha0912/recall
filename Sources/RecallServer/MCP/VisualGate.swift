@@ -1,0 +1,615 @@
+import Foundation
+import os
+
+package struct VisualConnection: Hashable, Sendable {
+    let id: UUID
+    package let recipient: VisualRecipient
+}
+
+package struct VisualChannel: Sendable {
+    package let gate: VisualGate
+    package let connection: VisualConnection
+
+    package init(gate: VisualGate, connection: VisualConnection) {
+        self.gate = gate
+        self.connection = connection
+    }
+}
+
+package enum VisualAttestRefusal: Error, Equatable, Sendable {
+    case malformed, replayed, stale, otherUser, untrustedRelay, unidentifiedLauncher, sameProcess
+    case notRegistered
+}
+
+package enum VisualAttemptStatus: Equatable, Sendable {
+    case awaiting, approved, delivering, sending, delivered
+    case declined, cancelled, expired, revoked, disconnected, failed, interrupted, unconfirmed
+}
+
+package enum VisualRelease: Equatable, Sendable {
+    case whole, partial, nothing
+}
+
+package enum VisualApproveOutcome: Equatable, Sendable {
+    case recorded(fetchUntil: Date)
+    case unavailable, expired, outsideLimits, alreadyDecided
+}
+
+package struct VisualPending: Equatable, Sendable {
+    package let attempt: UUID
+    package let code: String
+    package let recipient: VisualRecipient
+    package let ask: VisualAsk
+    package let display: UInt32?
+    package let candidates: [Int64]
+    package let reviewUntil: Date
+}
+
+package enum VisualEvent: Equatable, Sendable {
+    case requested(VisualPending)
+    case changed(attempt: UUID, status: VisualAttemptStatus, at: Date)
+}
+
+package struct VisualLimits: Sendable {
+    package var attestation: Duration = .seconds(10)
+    package var review: Duration = .seconds(120)
+    package var fetch: Duration = .seconds(60)
+    package var wait: Duration = .seconds(20)
+    package var poll: Duration = .milliseconds(50)
+    package var memory: Duration = .seconds(86_400)
+    package var requests = 6
+    package var requestWindow: Duration = .seconds(60)
+    package var settle: Duration = .seconds(30)
+
+    package init() {}
+}
+
+struct VisualClaim: Equatable, Sendable {
+    let attempt: UUID
+    let ticket: UUID
+    let ask: VisualAsk
+    let stills: [VisualApprovedStill]
+}
+
+enum VisualDecision: Equatable, Sendable {
+    case approved, awaiting, ended
+}
+
+package final class VisualGate: Sendable {
+    package let origin: any VisualOrigin
+    let limits: VisualLimits
+    private let trust: any VisualTrust
+    private let locked: @Sendable () -> Bool
+    private let onEvent: @Sendable (VisualEvent) -> Void
+    private let clock: @Sendable () -> ContinuousClock.Instant
+    private let wallClock: @Sendable () -> Date
+    private let pause: @Sendable (Duration) async throws -> Void
+    private let userID: UInt32
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let delivery = DispatchQueue(label: "recall.visual.events")
+
+    package init(
+        trust: any VisualTrust,
+        origin: any VisualOrigin,
+        locked: @escaping @Sendable () -> Bool,
+        limits: VisualLimits = VisualLimits(),
+        onEvent: @escaping @Sendable (VisualEvent) -> Void = { _ in },
+        clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        wallClock: @escaping @Sendable () -> Date = { Date() },
+        pause: @escaping @Sendable (Duration) async throws -> Void = {
+            try await Task.sleep(for: $0)
+        },
+        userID: UInt32 = getuid()
+    ) {
+        self.trust = trust
+        self.origin = origin
+        self.locked = locked
+        self.limits = limits
+        self.onEvent = onEvent
+        self.clock = clock
+        self.wallClock = wallClock
+        self.pause = pause
+        self.userID = userID
+    }
+
+    package func attest(
+        _ evidence: VisualPeerEvidence
+    ) -> Result<VisualConnection, VisualAttestRefusal> {
+        let relay = trust.relay
+        let owner = trust.owner(of: evidence.registration)
+        return update { state, now in
+            guard evidence.nonce.count == 32 else { return .failure(.malformed) }
+            guard evidence.observedAt <= now + limits.attestation else {
+                return .failure(.stale)
+            }
+            guard state.nonces[evidence.nonce] == nil else { return .failure(.replayed) }
+            state.nonces[evidence.nonce] = max(now, evidence.observedAt)
+            guard evidence.observedAt <= now, now - evidence.observedAt < limits.attestation else {
+                return .failure(.stale)
+            }
+            guard evidence.userID == userID else { return .failure(.otherUser) }
+            guard let relay, relay.isSpecific, evidence.relay == relay else {
+                return .failure(.untrustedRelay)
+            }
+            guard let launcher = evidence.launcher, launcher.isSpecific else {
+                return .failure(.unidentifiedLauncher)
+            }
+            guard evidence.relayProcess != evidence.launcherProcess else {
+                return .failure(.sameProcess)
+            }
+            guard let owner, !owner.isEmpty else { return .failure(.notRegistered) }
+            let recipient = VisualRecipient(
+                client: VisualClient(kind: owner, launcher: launcher),
+                registration: evidence.registration,
+                session: UUID()
+            )
+            let connection = VisualConnection(id: UUID(), recipient: recipient)
+            state.connections[connection.id] = recipient
+            return .success(connection)
+        }
+    }
+
+    package func disconnect(_ connection: VisualConnection) {
+        let closed = update { state, now in
+            guard state.connections.removeValue(forKey: connection.id) != nil else { return false }
+            for (id, attempt) in state.attempts where attempt.connection == connection.id {
+                state.end(id, .disconnected, now: now)
+            }
+            return true
+        }
+        if closed { trust.end(session: connection.recipient.session) }
+    }
+
+    package func revoke(session: UUID) {
+        let closed = update { state, now in
+            for (id, attempt) in state.attempts where attempt.recipient.session == session {
+                state.end(id, .revoked, now: now)
+            }
+            let open = state.connections.count
+            state.connections = state.connections.filter { $0.value.session != session }
+            return state.connections.count < open
+        }
+        if closed { trust.end(session: session) }
+    }
+
+    package func revokeAll() {
+        let sessions = update { state, now in
+            for id in state.attempts.keys { state.end(id, .revoked, now: now) }
+            return Set(state.connections.values.map(\.session))
+        }
+        for session in sessions { trust.end(session: session) }
+    }
+
+    package func status(attempt: UUID) -> VisualAttemptStatus? {
+        update { state, _ in state.attempts[attempt]?.status }
+    }
+
+    package func approve(
+        attempt id: UUID,
+        submission: UUID,
+        recipient: VisualRecipient,
+        stills: [VisualApprovedStill]
+    ) -> VisualApproveOutcome {
+        let refused = locked() || !standing(recipient)
+        return update { state, now in
+            guard state.submissions[submission] == nil else { return .alreadyDecided }
+            guard var attempt = state.attempts[id] else { return .unavailable }
+            switch attempt.phase {
+            case .ended(.expired): return .expired
+            case .ended: return .unavailable
+            case .approved, .delivering, .sending: return .alreadyDecided
+            case .awaiting: break
+            }
+            guard !refused, state.connections[attempt.connection] == recipient,
+                attempt.recipient == recipient
+            else { return .unavailable }
+            guard Self.fits(stills, attempt: attempt, now: state.wall) else {
+                return .outsideLimits
+            }
+            state.submissions[submission] = Use(status: .approved, at: now)
+            attempt.submission = submission
+            attempt.phase = .approved(stills: stills, fetchUntil: now + limits.fetch)
+            state.attempts[id] = attempt
+            state.events.append(.changed(attempt: id, status: .approved, at: state.wall))
+            return .recorded(fetchUntil: state.wall.addingTimeInterval(Self.seconds(limits.fetch)))
+        }
+    }
+
+    @discardableResult
+    package func decline(attempt id: UUID) -> VisualAttemptStatus? {
+        update { state, now in
+            switch state.attempts[id]?.phase {
+            case .awaiting, .approved, .delivering: state.end(id, .declined, now: now)
+            default: break
+            }
+            return state.attempts[id]?.status
+        }
+    }
+
+    @discardableResult
+    package func revoke(submission: UUID) -> VisualAttemptStatus {
+        update { state, now in
+            if let found = state.attempts.first(where: { $0.value.submission == submission }) {
+                switch found.value.phase {
+                case .approved, .delivering:
+                    state.end(found.key, .revoked, now: now)
+                    return .revoked
+                case .awaiting, .sending, .ended:
+                    return found.value.status
+                }
+            }
+            if let use = state.submissions[submission] { return use.status }
+            state.submissions[submission] = Use(status: .revoked, at: now)
+            return .revoked
+        }
+    }
+
+    @discardableResult
+    package func settle(
+        attempt id: UUID,
+        on connection: VisualConnection,
+        release: VisualRelease,
+        at time: Date
+    ) -> VisualAttemptStatus? {
+        update { state, now in
+            guard let attempt = state.attempts[id], attempt.connection == connection.id else {
+                return nil
+            }
+            guard case .sending(_, let since) = attempt.phase else { return attempt.status }
+            let outcome: VisualAttemptStatus =
+                switch release {
+                case .whole: .delivered
+                case .partial: .interrupted
+                case .nothing: .failed
+                }
+            state.resolve(id, outcome, now: now, at: min(max(time, since), state.wall))
+            return outcome
+        }
+    }
+
+    func pairing(on connection: VisualConnection) -> VisualPairing {
+        guard !locked(), isOpen(connection),
+            trust.owner(of: connection.recipient.registration) == connection.recipient.client.kind
+        else { return .refused }
+        return trust.pair(connection.recipient)
+    }
+
+    func reserve(on connection: VisualConnection) -> Bool {
+        let refused = locked() || !standing(connection.recipient)
+        return update { state, now in
+            guard !refused, state.connections[connection.id] != nil else { return false }
+            let recent = state.asked[connection.id, default: []]
+            guard recent.count < limits.requests else { return false }
+            state.asked[connection.id] = recent + [now]
+            return true
+        }
+    }
+
+    func request(
+        _ ask: VisualAsk,
+        display: UInt32?,
+        candidates: [Int64],
+        on connection: VisualConnection
+    ) -> VisualPending? {
+        let refused = locked() || !standing(connection.recipient)
+        return update { state, now in
+            guard !refused, let recipient = state.connections[connection.id] else { return nil }
+            for (id, attempt) in state.attempts where attempt.connection == connection.id {
+                switch attempt.phase {
+                case .awaiting, .approved, .delivering: state.end(id, .cancelled, now: now)
+                case .sending, .ended: break
+                }
+            }
+            let id = UUID()
+            state.attempts[id] = Attempt(
+                connection: connection.id,
+                recipient: recipient,
+                ask: ask,
+                display: display,
+                candidates: candidates,
+                reviewUntil: now + limits.review
+            )
+            let pending = VisualPending(
+                attempt: id,
+                code: Self.code(id),
+                recipient: recipient,
+                ask: ask,
+                display: display,
+                candidates: candidates,
+                reviewUntil: state.wall.addingTimeInterval(Self.seconds(limits.review))
+            )
+            state.events.append(.requested(pending))
+            return pending
+        }
+    }
+
+    func decision(_ id: UUID, on connection: VisualConnection) async -> VisualDecision {
+        let deadline = clock() + limits.wait
+        while true {
+            let phase = update { state, _ -> VisualDecision in
+                guard let attempt = state.attempts[id], attempt.connection == connection.id else {
+                    return .ended
+                }
+                switch attempt.phase {
+                case .awaiting: return .awaiting
+                case .approved: return .approved
+                case .delivering, .sending, .ended: return .ended
+                }
+            }
+            switch phase {
+            case .approved: return Task.isCancelled ? .ended : .approved
+            case .ended: return .ended
+            case .awaiting: break
+            }
+            guard !Task.isCancelled else { return cancel(id, on: connection) }
+            guard clock() < deadline else { return .awaiting }
+            do {
+                try await pause(limits.poll)
+            } catch {
+                return cancel(id, on: connection)
+            }
+        }
+    }
+
+    func consume(_ id: UUID, on connection: VisualConnection) -> VisualClaim? {
+        let refused = locked() || !standing(connection.recipient)
+        return update { state, now in
+            guard var attempt = state.attempts[id], attempt.connection == connection.id,
+                state.connections[connection.id] != nil,
+                case .approved(let stills, let fetchUntil) = attempt.phase
+            else { return nil }
+            guard !refused else {
+                state.end(id, .revoked, now: now)
+                return nil
+            }
+            let ticket = UUID()
+            attempt.phase = .delivering(stills: stills, fetchUntil: fetchUntil, ticket: ticket)
+            state.attempts[id] = attempt
+            state.events.append(.changed(attempt: id, status: .delivering, at: state.wall))
+            return VisualClaim(
+                attempt: id,
+                ticket: ticket,
+                ask: attempt.ask,
+                stills: stills
+            )
+        }
+    }
+
+    func commit(_ claim: VisualClaim, on connection: VisualConnection, digests: [String]) -> Bool {
+        let refused = locked() || !standing(connection.recipient)
+        let committed = update { state, now in
+            guard let attempt = state.attempts[claim.attempt],
+                attempt.connection == connection.id,
+                case .delivering(let stills, let fetchUntil, let ticket) = attempt.phase,
+                ticket == claim.ticket
+            else { return false }
+            let open = state.connections[attempt.connection] != nil
+            guard open, !refused, now < fetchUntil, digests == stills.map(\.sha256) else {
+                let reason: VisualAttemptStatus =
+                    !open
+                    ? .disconnected : refused ? .revoked : now >= fetchUntil ? .expired : .failed
+                state.end(claim.attempt, reason, now: now)
+                return false
+            }
+            var sent = attempt
+            sent.phase = .sending(settleBy: now + limits.settle, since: state.wall)
+            state.attempts[claim.attempt] = sent
+            if let submission = sent.submission {
+                state.submissions[submission] = Use(status: .sending, at: now)
+            }
+            state.events.append(.changed(attempt: claim.attempt, status: .sending, at: state.wall))
+            return true
+        }
+        if committed { wake(after: limits.settle + .milliseconds(500)) }
+        return committed
+    }
+
+    private func wake(after duration: Duration) {
+        let pause = pause
+        Task { [weak self] in
+            try? await pause(duration)
+            self?.update { _, _ in }
+        }
+    }
+
+    func fail(_ claim: VisualClaim) {
+        update { state, now in
+            guard case .delivering(_, _, let ticket) = state.attempts[claim.attempt]?.phase,
+                ticket == claim.ticket
+            else { return }
+            state.end(claim.attempt, .failed, now: now)
+        }
+    }
+
+    func release(_ claim: VisualClaim) {
+        update { state, _ in
+            guard var attempt = state.attempts[claim.attempt],
+                case .delivering(let stills, let fetchUntil, let ticket) = attempt.phase,
+                ticket == claim.ticket
+            else { return }
+            attempt.phase = .approved(stills: stills, fetchUntil: fetchUntil)
+            state.attempts[claim.attempt] = attempt
+            state.events.append(.changed(attempt: claim.attempt, status: .approved, at: state.wall))
+        }
+    }
+
+    private func standing(_ recipient: VisualRecipient) -> Bool {
+        trust.owner(of: recipient.registration) == recipient.client.kind
+            && trust.isPaired(recipient)
+    }
+
+    private func isOpen(_ connection: VisualConnection) -> Bool {
+        update { state, _ in state.connections[connection.id] == connection.recipient }
+    }
+
+    private func cancel(_ id: UUID, on connection: VisualConnection) -> VisualDecision {
+        update { state, now in
+            if let attempt = state.attempts[id], attempt.connection == connection.id,
+                case .awaiting = attempt.phase
+            {
+                state.end(id, .cancelled, now: now)
+            }
+            return .ended
+        }
+    }
+
+    private func update<Result>(
+        _ body: (inout State, ContinuousClock.Instant) -> Result
+    ) -> Result {
+        let emit = onEvent
+        return state.withLockUnchecked { state in
+            let now = clock()
+            state.wall = wallClock()
+            state.settle(now: now, limits: limits)
+            let result = body(&state, now)
+            let events = state.events
+            state.events = []
+            if !events.isEmpty {
+                delivery.async { events.forEach(emit) }
+            }
+            return result
+        }
+    }
+
+    static func fits(_ stills: [VisualApprovedStill], attempt: Attempt, now: Date) -> Bool {
+        let hex = Set("0123456789abcdef")
+        guard (1...RecallQueries.visualStillLimit).contains(stills.count),
+            Set(stills.map(\.frameID)).count == stills.count,
+            stills.allSatisfy({ attempt.candidates.contains($0.frameID) }),
+            Set(stills.map(\.displayID)).count == 1,
+            attempt.display.map({ wanted in stills.allSatisfy { $0.displayID == wanted } }) ?? true,
+            zip(stills, stills.dropFirst()).allSatisfy({ $0.capturedAt < $1.capturedAt }),
+            stills.allSatisfy({ $0.sha256.count == 64 && $0.sha256.allSatisfy(hex.contains) }),
+            stills.allSatisfy({ $0.capturedAt <= now })
+        else { return false }
+        switch attempt.ask {
+        case .instant(let at):
+            let oldest = at.addingTimeInterval(-RecallQueries.visualStaleLimit)
+            return stills.count == 1
+                && stills.allSatisfy { $0.capturedAt <= at && $0.capturedAt >= oldest }
+        case .interval(let since, let until):
+            return stills.allSatisfy { $0.capturedAt >= since && $0.capturedAt < until }
+        }
+    }
+
+    static func code(_ id: UUID) -> String {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        let bytes = id.uuid
+        let bits = Int(bytes.0) << 16 | Int(bytes.1) << 8 | Int(bytes.2)
+        return String([19, 14, 9, 4].map { alphabet[bits >> $0 & 31] })
+    }
+
+    static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts = duration.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
+    }
+
+    enum Phase: Equatable, Sendable {
+        case awaiting
+        case approved(stills: [VisualApprovedStill], fetchUntil: ContinuousClock.Instant)
+        case delivering(
+            stills: [VisualApprovedStill],
+            fetchUntil: ContinuousClock.Instant,
+            ticket: UUID
+        )
+        case sending(settleBy: ContinuousClock.Instant, since: Date)
+        case ended(VisualAttemptStatus)
+    }
+
+    struct Attempt: Sendable {
+        let connection: UUID
+        let recipient: VisualRecipient
+        let ask: VisualAsk
+        let display: UInt32?
+        let candidates: [Int64]
+        let reviewUntil: ContinuousClock.Instant
+        var submission: UUID?
+        var phase = Phase.awaiting
+        var endedAt: ContinuousClock.Instant?
+
+        var status: VisualAttemptStatus {
+            switch phase {
+            case .awaiting: .awaiting
+            case .approved: .approved
+            case .delivering: .delivering
+            case .sending: .sending
+            case .ended(let status): status
+            }
+        }
+    }
+
+    struct Use: Sendable {
+        var status: VisualAttemptStatus
+        var at: ContinuousClock.Instant
+    }
+
+    struct State: Sendable {
+        var nonces: [Data: ContinuousClock.Instant] = [:]
+        var connections: [UUID: VisualRecipient] = [:]
+        var attempts: [UUID: Attempt] = [:]
+        var asked: [UUID: [ContinuousClock.Instant]] = [:]
+        var submissions: [UUID: Use] = [:]
+        var events: [VisualEvent] = []
+        var wall = Date.distantPast
+
+        mutating func end(_ id: UUID, _ status: VisualAttemptStatus, now: ContinuousClock.Instant) {
+            switch attempts[id]?.phase {
+            case .awaiting, .approved, .delivering: close(id, status, now: now, at: wall)
+            case .sending, .ended, nil: break
+            }
+        }
+
+        mutating func resolve(
+            _ id: UUID,
+            _ status: VisualAttemptStatus,
+            now: ContinuousClock.Instant,
+            at time: Date
+        ) {
+            guard case .sending = attempts[id]?.phase else { return }
+            close(id, status, now: now, at: time)
+        }
+
+        private mutating func close(
+            _ id: UUID,
+            _ status: VisualAttemptStatus,
+            now: ContinuousClock.Instant,
+            at time: Date
+        ) {
+            guard var attempt = attempts[id] else { return }
+            attempt.phase = .ended(status)
+            attempt.endedAt = now
+            attempts[id] = attempt
+            if let submission = attempt.submission {
+                submissions[submission] = Use(status: status, at: now)
+            }
+            events.append(.changed(attempt: id, status: status, at: time))
+        }
+
+        mutating func settle(now: ContinuousClock.Instant, limits: VisualLimits) {
+            for (id, attempt) in attempts {
+                switch attempt.phase {
+                case .awaiting where now >= attempt.reviewUntil:
+                    end(id, .expired, now: now)
+                case .approved(_, let fetchUntil) where now >= fetchUntil,
+                    .delivering(_, let fetchUntil, _) where now >= fetchUntil:
+                    end(id, .expired, now: now)
+                case .sending(let settleBy, _) where now >= settleBy:
+                    let deadline = wall.addingTimeInterval(-VisualGate.seconds(now - settleBy))
+                    resolve(id, .unconfirmed, now: now, at: deadline)
+                default:
+                    break
+                }
+            }
+            let horizon = limits.review + limits.fetch + limits.attestation
+            attempts = attempts.filter { entry in
+                entry.value.endedAt.map { now - $0 < horizon } ?? true
+            }
+            asked = asked.compactMapValues { times in
+                let recent = times.filter { now - $0 < limits.requestWindow }
+                return recent.isEmpty ? nil : recent
+            }
+            submissions = submissions.filter { now - $0.value.at < limits.memory }
+            nonces = nonces.filter { now - $0.value < limits.attestation }
+        }
+    }
+}
