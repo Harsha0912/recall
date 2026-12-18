@@ -33,8 +33,9 @@ VERIFICATION_KEYS = ("RecallVerificationOnly", "RecallVerificationRevision")
 CHANNEL_KEYS = ("RecallUpdateChannel", "RecallUpdateReviewKey", "RecallUpdateSequence")
 DRIVE_KEYS = ("RecallGoogleClientID", "RecallGoogleClientSecret")
 SPARKLE_REQUIRED = {"SUFeedURL": str, "SUPublicEDKey": str, "SUVerifyUpdateBeforeExtraction": bool, "SURequireSignedFeed": bool}
-SPARKLE_FORBIDDEN = ("SUAutomaticallyUpdate", "SUEnableJavaScript")
+SPARKLE_OPT_IN = ("SUEnableAutomaticChecks", "SUAutomaticallyUpdate")
 FEED_FAILURE_EXPIRY = "SUSignedFeedFailureExpirationInterval"
+UPDATE_SCHEMA = 10
 ARCHS = {0x0100000C: "arm64", 0x01000007: "x86_64", 0x00000007: "i386", 0x0000000C: "arm"}
 MACOS_PLATFORM = 1
 LC_BUILD_VERSION = 0x32
@@ -351,6 +352,8 @@ def bundle_facts(app, revision, publish_drive_client):
     schema = info.get("RecallSchemaVersion")
     if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
         refuse("schema", "the bundle has no schema version")
+    if schema != UPDATE_SCHEMA:
+        refuse("schema", f"signed updates ship schema {UPDATE_SCHEMA} only, not {schema}; a new schema needs a reviewed update migration first")
     drive = any(key in info for key in DRIVE_KEYS)
     if drive and not publish_drive_client:
         refuse("drive-client", "the bundle embeds a Google client ID and secret; pass --publish-drive-client to publish them")
@@ -390,11 +393,11 @@ def sparkle_facts(app, info):
     expiry = info.get(FEED_FAILURE_EXPIRY)
     if type(expiry) not in (int, float) or expiry != 0:
         refuse("updates", f"{FEED_FAILURE_EXPIRY} must be 0, so a feed that fails its signature check is never accepted later")
-    if info.get("SUEnableAutomaticChecks") is not False:
-        refuse("updates", "SUEnableAutomaticChecks must be NO, so update checks stay off until the person opts in")
-    for key in SPARKLE_FORBIDDEN:
-        if info.get(key) is True:
-            refuse("updates", f"{key} must stay off")
+    for key in SPARKLE_OPT_IN:
+        if info.get(key) is not False:
+            refuse("updates", f"{key} must be NO until the person opts in")
+    if info.get("SUEnableJavaScript", False) is not False:
+        refuse("updates", "SUEnableJavaScript must stay off")
     if not (app / "Contents" / "Frameworks" / "Sparkle.framework").is_dir():
         refuse("updates", "Sparkle keys are set but Sparkle.framework is missing")
     return True
@@ -567,6 +570,8 @@ def load_manifest(path):
         refuse("manifest", "release.json names another app or an invalid cdhash")
     if data["sparkle"] is not True:
         refuse("manifest", "release.json describes a release without the signed update feed")
+    if type(data["schema"]) is not int or data["schema"] != UPDATE_SCHEMA:
+        refuse("manifest", f"release.json is not a schema {UPDATE_SCHEMA} release")
     expected = list(names(data["version"]))
     files = data["files"]
     if not isinstance(files, list) or [f.get("name") for f in files if isinstance(f, dict)] != expected:
@@ -670,14 +675,26 @@ def verify_release(tools, folder, work, drive_allowed=None):
     return manifest
 
 
-def check_previous(path, facts, app_sig):
+def check_previous(path, current):
     previous = load_manifest(path)
-    if (previous["bundleIdentifier"], previous["teamIdentifier"], previous["designatedRequirement"]) != (BUNDLE_ID, app_sig["team"], app_sig["requirement"]):
+    if (previous["bundleIdentifier"], previous["teamIdentifier"], previous["designatedRequirement"]) != (BUNDLE_ID, current["teamIdentifier"], current["designatedRequirement"]):
         refuse("continuity", "the signing identity or designated requirement differs from the previous release")
-    if version_tuple(facts["build"], "version") <= version_tuple(previous["build"], "version"):
-        refuse("continuity", f"build {facts['build']} must be higher than the previous release's {previous['build']}")
-    if previous["revision"] == facts["info"]["RecallRevision"]:
+    if previous["schema"] != current["schema"]:
+        refuse("continuity", f"schema {current['schema']} differs from the previous release's {previous['schema']}")
+    for key in ("build", "version"):
+        if version_tuple(current[key], "version") <= version_tuple(previous[key], "version"):
+            refuse("continuity", f"{key} {current[key]} must be higher than the previous release's {previous[key]}")
+    if previous["revision"] == current["revision"]:
         refuse("continuity", "this revision was already released")
+
+
+def sequence_args(tools, args):
+    if args.first_release == bool(args.previous):
+        refuse("usage", "pass --previous <last release>/release.json, or --first-release only for the very first signed release")
+    if args.previous:
+        path = Path(args.previous).absolute()
+        return path / "release.json" if path.is_dir() and not path.is_symlink() else path
+    return None
 
 
 def release(tools, args):
@@ -688,6 +705,7 @@ def release(tools, args):
         refuse("output", f"{tools.show(out.parent)} does not exist")
     if not PROFILE.fullmatch(args.notary_profile):
         refuse("usage", "--notary-profile must name an existing notarytool keychain profile")
+    previous = sequence_args(tools, args)
     print("==> Checking the signed build")
     facts = preflight(tools, Path(args.app).absolute(), args.revision, args.publish_drive_client)
     input_sig = facts["signed"][-1][1]
@@ -697,8 +715,10 @@ def release(tools, args):
         for path, sig, _ in facts["signed"]:
             if not sig["timestamp"]:
                 refuse("timestamp", f"{tools.show(path)} has no secure timestamp. Build with RECALL_SHIPPING=1, or pass --resign to re-sign a copy")
-    if args.previous:
-        check_previous(Path(args.previous), facts, input_sig)
+    if previous:
+        check_previous(previous, {"teamIdentifier": input_sig["team"], "designatedRequirement": input_sig["requirement"],
+                                  "schema": facts["schema"], "build": facts["build"], "version": facts["version"],
+                                  "revision": facts["info"]["RecallRevision"]})
     work = Path(tempfile.mkdtemp(prefix="recall-distribute-"))
     evidence = work / "evidence"
     evidence.mkdir()
@@ -772,6 +792,19 @@ def run_verify(tools, args):
     return 0
 
 
+def run_sequence(tools, args):
+    previous = sequence_args(tools, args)
+    folder = Path(args.folder).absolute()
+    manifest = load_manifest(folder / "release.json")
+    check_folder(folder, manifest)
+    if previous:
+        check_previous(previous, manifest)
+        print(f"Recall {manifest['version']} (build {manifest['build']}, schema {manifest['schema']}) follows the previous release")
+    else:
+        print(f"Recall {manifest['version']} (build {manifest['build']}, schema {manifest['schema']}) is the first signed release")
+    return 0
+
+
 def run_preflight(tools, args):
     facts = preflight(tools, Path(args.app).absolute(), args.revision, args.publish_drive_client)
     print(f"Ready to distribute Recall {facts['version']} (build {facts['build']}): "
@@ -795,12 +828,21 @@ def parser():
         if name == "release":
             command.add_argument("--notary-profile", required=True)
             command.add_argument("--out", required=True)
-            command.add_argument("--previous")
+            add_sequence(command)
             command.add_argument("--cdhash")
             command.add_argument("--resign", action="store_true")
     check = sub.add_parser("verify")
     check.add_argument("folder")
+    follows = sub.add_parser("sequence")
+    follows.add_argument("folder")
+    add_sequence(follows)
     return top
+
+
+def add_sequence(command):
+    group = command.add_mutually_exclusive_group()
+    group.add_argument("--previous")
+    group.add_argument("--first-release", action="store_true")
 
 
 def main(argv=None, tools=None):
@@ -811,6 +853,8 @@ def main(argv=None, tools=None):
             return release(tools, args)
         if args.command == "verify":
             return run_verify(tools, args)
+        if args.command == "sequence":
+            return run_sequence(tools, args)
         return run_preflight(tools, args)
     except Refusal as error:
         print(f"error: {error}", file=sys.stderr)

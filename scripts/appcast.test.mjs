@@ -251,7 +251,10 @@ test("the app in the archive must carry the feed's key, URL and versions", () =>
     SUPublicEDKey: encodedKey,
     SUVerifyUpdateBeforeExtraction: true,
     SURequireSignedFeed: true,
+    SUEnableAutomaticChecks: false,
+    SUAutomaticallyUpdate: false,
     SUSignedFeedFailureExpirationInterval: 0,
+    RecallSchemaVersion: 10,
   };
   const options = { publicKey: encodedKey, feedURL: feedURL() };
   checkAppInfo(info, entry, options);
@@ -264,10 +267,19 @@ test("the app in the archive must carry the feed's key, URL and versions", () =>
     ["SUPublicEDKey", otherEncodedKey],
     ["SUVerifyUpdateBeforeExtraction", false],
     ["SURequireSignedFeed", undefined],
+    ["SUEnableAutomaticChecks", undefined],
+    ["SUEnableAutomaticChecks", "NO"],
+    ["SUAutomaticallyUpdate", undefined],
+    ["SUAutomaticallyUpdate", true],
+    ["SUEnableJavaScript", "YES"],
     ["SUSignedFeedFailureExpirationInterval", undefined],
     ["SUSignedFeedFailureExpirationInterval", null],
     ["SUSignedFeedFailureExpirationInterval", 1728000],
     ["SUSignedFeedFailureExpirationInterval", false],
+    ["RecallSchemaVersion", undefined],
+    ["RecallSchemaVersion", 9],
+    ["RecallSchemaVersion", 11],
+    ["RecallSchemaVersion", "10"],
   ]) {
     assert.throws(() => checkAppInfo({ ...info, [field]: value }, entry, options), new RegExp(`app's ${field} does not match`));
   }
@@ -301,7 +313,10 @@ test("the command line checks files offline and reports without paths", (t) => {
     <key>SUPublicEDKey</key><string>${encodedKey}</string>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
     <key>SURequireSignedFeed</key><true/>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>SUAutomaticallyUpdate</key><false/>
     <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+    <key>RecallSchemaVersion</key><integer>10</integer>
 </dict>
 </plist>
 `);
@@ -365,7 +380,13 @@ test("make-appcast.sh publishes only a feed that passes the offline check", (t) 
   mkdirSync(app, { recursive: true });
   const changelog = (version) => writeFileSync(join(folder, "sparkle", "CHANGELOG"), `# ${version}\n\n* Synthetic notes\n\n# 1.0.0\n`);
   changelog(sparkleVersion);
-  const pack = (expiry = "<integer>0</integer>") => {
+  const manifest = (files, overrides = {}) => ({
+    format: 1, version: "7.0.1", build: "7.0.1", revision: "a".repeat(40), schema: 10, minimumSystemVersion: "14.0",
+    architectures: ["arm64"], bundleIdentifier: "io.github.harsha0912.recall", teamIdentifier: "ABCDE12345",
+    designatedRequirement: "synthetic requirement", cdhash: "c".repeat(40), files, notarized: true, stapled: true,
+    driveSignIn: false, sparkle: true, ...overrides,
+  });
+  const pack = (expiry = "<integer>0</integer>", schema = "<integer>10</integer>", overrides = {}) => {
     writeFileSync(join(app, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
@@ -377,7 +398,10 @@ test("make-appcast.sh publishes only a feed that passes the offline check", (t) 
     <key>SUPublicEDKey</key><string>${encodedKey}</string>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
     <key>SURequireSignedFeed</key><true/>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>SUAutomaticallyUpdate</key><false/>
     ${expiry === "" ? "" : `<key>SUSignedFeedFailureExpirationInterval</key>${expiry}`}
+    ${schema === "" ? "" : `<key>RecallSchemaVersion</key>${schema}`}
 </dict>
 </plist>
 `);
@@ -385,10 +409,25 @@ test("make-appcast.sh publishes only a feed that passes the offline check", (t) 
     assert.equal(spawnSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", join(folder, "stage", "Recall.app"), zip]).status, 0);
     const bytes = readFileSync(zip);
     const sha = createHash("sha256").update(bytes).digest("hex");
-    writeFileSync(join(release, "SHA256SUMS"), `${sha}  updates/Recall-7.0.1.zip\n`);
-    return { bytes, sha };
+    const image = Buffer.from("synthetic disk image");
+    writeFileSync(join(release, "Recall-7.0.1.dmg"), image);
+    const files = [
+      { name: "Recall-7.0.1.dmg", kind: "dmg", bytes: image.length, sha256: createHash("sha256").update(image).digest("hex") },
+      { name: "updates/Recall-7.0.1.zip", kind: "update-zip", bytes: bytes.length, sha256: sha },
+    ];
+    writeFileSync(join(release, "release.json"), `${JSON.stringify(manifest(files, overrides), null, 2)}\n`);
+    writeFileSync(join(release, "SHA256SUMS"), files.map((file) => `${file.sha256}  ${file.name}\n`).join(""));
+    return { bytes, sha, files };
   };
-  const { bytes: zipBytes, sha: digest } = pack();
+  const { bytes: zipBytes, sha: digest, files: releaseFiles } = pack();
+  const previous = (overrides) => {
+    const path = join(folder, "previous", "release.json");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(manifest(releaseFiles.map((file) => ({
+      ...file, name: file.name.replace("7.0.1", overrides.version ?? "7.0.1"),
+    })), { revision: "b".repeat(40), ...overrides })));
+    return path;
+  };
 
   const helps = {
     generate_appcast: [
@@ -445,9 +484,9 @@ if (tool === "generate_appcast") {
   }
   const env = { ...process.env, PATH: `${dirname(process.execPath)}:/usr/bin:/bin` };
   const run = (out, overrides = {}) => {
-    const options = { release, tag: "v7.0.1", key: encodedKey, ...overrides };
+    const options = { release, tag: "v7.0.1", key: encodedKey, sequence: ["--first-release"], ...overrides };
     return spawnSync("/bin/bash", [maker, "--release", options.release, "--tag", options.tag, "--public-key", options.key,
-      "--sparkle-bin", tools, "--out", out], { encoding: "utf8", env });
+      "--sparkle-bin", tools, "--out", out, ...options.sequence], { encoding: "utf8", env });
   };
 
   for (const mode of ["signed", "unsigned"]) {
@@ -504,15 +543,38 @@ if (tool === "generate_appcast") {
     pack(expiry);
     refused({}, /app's SUSignedFeedFailureExpirationInterval does not match/);
   }
+  for (const schema of ["", "<integer>9</integer>", "<integer>11</integer>", "<string>10</string>"]) {
+    pack(undefined, schema);
+    refused({}, /app's RecallSchemaVersion does not match/);
+  }
+  pack(undefined, "<integer>11</integer>", { schema: 11 });
+  refused({}, /release\.json is not a schema 10 release/);
+  pack(undefined, undefined, { build: "7.0.2" });
+  refused({}, /different sparkle:version/);
   pack();
+
+  refused({ sequence: [] }, /pass --previous <last release>\/release\.json, or --first-release/);
+  const both = run(join(folder, "refused"), { sequence: ["--first-release", "--previous", previous({ version: "7.0.0", build: "7.0.0" })] });
+  assert.equal(both.status, 2);
+  refused({ sequence: ["--previous", previous({})] }, /continuity: build 7\.0\.1 must be higher/);
+  refused({ sequence: ["--previous", previous({ build: "7.0.0" })] }, /continuity: version 7\.0\.1 must be higher/);
+  refused({ sequence: ["--previous", previous({ version: "7.0.0", build: "7.0.0", schema: 9 })] }, /release\.json is not a schema 10 release/);
+  refused({ sequence: ["--previous", previous({ version: "7.0.0", build: "7.0.0", teamIdentifier: "ZYXWV98765" })] }, /continuity: the signing identity/);
+  refused({ sequence: ["--previous", release] }, /continuity: build 7\.0\.1 must be higher/);
+  writeFileSync(join(tools, "calls"), "");
+  const next = run(join(folder, "out-next"), { sequence: ["--previous", previous({ version: "7.0.0", build: "7.0.0" })] });
+  assert.equal(next.status, 0, next.stderr);
+  assert.match(readFileSync(join(tools, "calls"), "utf8"), /^generate_appcast /);
 
   refused({ key: otherEncodedKey }, /signature does not match the public key/);
   refused({ tag: "latest" }, /invalid release tag/);
   refused({ tag: "v7.0.1/../x" }, /invalid release tag/);
   refused({ release: folder }, /exactly one updates\/Recall-\*\.zip/);
-  writeFileSync(join(release, "SHA256SUMS"), `${"0".repeat(64)}  updates/Recall-7.0.1.zip\n`);
-  refused({}, /SHA-256 does not match/);
-  writeFileSync(join(release, "SHA256SUMS"), `${digest}  Recall-7.0.1.zip\n`);
-  refused({}, /no single checksum/);
+  const sums = readFileSync(join(release, "SHA256SUMS"), "utf8");
+  writeFileSync(join(release, "SHA256SUMS"), sums.replace(/^[0-9a-f]{64}(?=  updates\/)/m, "0".repeat(64)));
+  refused({}, /checksums: SHA256SUMS does not match release\.json/);
+  writeFileSync(join(release, "SHA256SUMS"), sums.replace("updates/Recall-7.0.1.zip", "Recall-7.0.1.zip"));
+  refused({}, /checksums: SHA256SUMS does not match release\.json/);
+  writeFileSync(join(release, "SHA256SUMS"), sums);
   assert.equal(spawnSync("/bin/bash", [maker, "--release", release], { encoding: "utf8", env }).status, 2);
 });
