@@ -60,6 +60,16 @@ enum MCPSearchEvidence {
         return empty((since, until, probe), note: reply.note)
     }
 
+    static func pinned(_ parameters: QueryParameters) throws -> QueryParameters {
+        var pinned = parameters
+        for name in ["since", "until"] {
+            guard let date = try parameters.time(name) else { continue }
+            let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded() / 1_000
+            pinned.values[name] = exact(Date(timeIntervalSince1970: milliseconds))
+        }
+        return pinned
+    }
+
     static func moments(_ results: [SearchResult]) -> [Moment] {
         var found: [Moment] = []
         for hit in results {

@@ -50,8 +50,9 @@ struct MCPTools: Sendable {
                 }
                 let byDay = try Self.groupsByDay(group, format: format)
                 let evidence = format == .string("evidence")
+                let bounds = evidence ? try MCPSearchEvidence.pinned(parameters) : parameters
                 let reply = try await queries.search(
-                    parameters,
+                    bounds,
                     answerLines: !evidence,
                     phrase: contiguous
                 )
@@ -74,7 +75,7 @@ struct MCPTools: Sendable {
                     return Self.content(
                         try MCPSearchEvidence.answer(
                             reply,
-                            parameters: parameters,
+                            parameters: bounds,
                             queries: queries
                         )
                     )

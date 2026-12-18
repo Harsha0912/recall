@@ -320,6 +320,20 @@ private func heads(_ text: String) -> [Substring] {
     )
 }
 
+@Test func evidencePinsRelativeBoundsToTheMillisecondItPrints() throws {
+    let now = Date(timeIntervalSince1970: 1_741_080_332.722_466)
+    let parameters = QueryParameters(["q": "zebra", "since": "2h", "until": "1h"], now: now)
+    let pinned = try MCPSearchEvidence.pinned(parameters)
+    #expect(pinned.values["since"] == "2025-03-04T07:25:32.722Z")
+    #expect(pinned.values["until"] == "2025-03-04T08:25:32.722Z")
+    #expect(pinned.values["q"] == "zebra")
+    let since = try #require(try pinned.time("since"))
+    #expect(abs(since.timeIntervalSince(now.addingTimeInterval(-7_200))) < 0.001)
+    #expect(try MCPSearchEvidence.pinned(pinned).values == pinned.values)
+    let whole = QueryParameters(["since": "2025-03-04T12:05:00Z"], now: now)
+    #expect(try MCPSearchEvidence.pinned(whole).values["since"] == "2025-03-04T12:05:00Z")
+}
+
 @Test func evidenceFollowsSharingReloadsAndDeletion() async throws {
     let day = try Workday()
     defer { try? FileManager.default.removeItem(at: day.folder) }
