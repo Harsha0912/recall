@@ -45,8 +45,15 @@ private final class MovableNow: @unchecked Sendable {
     }
 }
 
-private func waitUntil(_ done: () async -> Bool) async throws {
-    for _ in 0..<500 where !(await done()) {
+@MainActor
+private final class Showing {
+    var on = true
+}
+
+@MainActor
+private func waitUntil(_ done: @MainActor () async -> Bool) async throws {
+    for _ in 0..<500 {
+        if await done() { return }
         try await Task.sleep(for: .milliseconds(10))
     }
 }
@@ -170,13 +177,13 @@ private func speech(
     let database = fixture.context.database
     let clock = MovableNow(fixture.start.addingTimeInterval(20))
     let log = WantedLog()
-    var showing = true
+    let showing = Showing()
     let saves = TimelineFrameSaves()
 
     saves.timelineOpened(
         [spoken],
         ranges: { await SpokenFrameRanges.load($0, now: clock.now, database: database) },
-        isShowing: { showing },
+        isShowing: { showing.on },
         save: SpokenFrameRanges.rechecked([spoken], database: database, now: { clock.now }) {
             log.add($0, $1)
         }
@@ -185,9 +192,9 @@ private func speech(
     let isWanted = try #require(log.checks.first)
     #expect(await isWanted())
 
-    showing = false
+    showing.on = false
     #expect(await !isWanted())
-    showing = true
+    showing.on = true
     #expect(await isWanted())
 
     clock.now = fixture.start.addingTimeInterval(14 + TimelineEvidence.recentLimit)
