@@ -1059,8 +1059,17 @@ struct ShareApprovalTests {
         ])
         model.review(hidden)
         let hiddenStatus = try #require(ShareApprovalView(model: model).status)
-        #expect(hiddenStatus.hasPrefix("The earlier approval was already sent at "))
-        #expect(hiddenStatus.hasSuffix("Nothing to share, 2 withheld"))
+        let sentClock = sentAt.formatted(.dateTime.hour().minute().second())
+        #expect(
+            hiddenStatus
+                == "The earlier approval was already sent at \(sentClock). Nothing to share, 2 withheld"
+        )
+        model.requestEnded(.replaced, for: hidden.fingerprint)
+        #expect(model.state == .ended(hidden, .replaced))
+        #expect(
+            ShareApprovalView(model: model).status
+                == "The earlier approval was already sent at \(sentClock). \(ShareEnding.replaced.message)"
+        )
         sink.answer = .withdrawn
 
         sink.holding = true
@@ -1090,42 +1099,86 @@ struct ShareApprovalTests {
     }
 
     @MainActor
-    @Test func recipientLabelsCannotForgeTheDetailLine() throws {
+    @Test(.timeLimit(.minutes(1))) func onlyReadableIdentityCanBeApproved() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
         let clock = Clock()
         defer { clock.drain() }
         let model = makeModel(sink, clock: clock)
-        let dots = "\u{00B7}\u{0387}\u{2022}\u{2219}\u{22C5}\u{30FB}\u{FF65}\u{2E31}"
-        let breaks = "\n\r\u{2028}\u{2029}\u{202E}\u{200B}\u{200D}"
-        let forged = ShareRecipient(
-            name: "Claude\u{202E}Desktop\n",
-            registration: registration,
-            launcher: "T3 \(dots) Paired\u{2028}ZZZ-ZZZ",
-            pairing: "ABC\u{2029}\u{0387}DEF",
-            code: "K7QD\u{200B}" + String(repeating: "A", count: 80)
-        )
-        model.review(try material(recipient: forged))
-        let view = ShareApprovalView(model: model)
-        #expect(view.headline == "Share with ClaudeDesktop?")
-        let detail = try #require(view.detail)
-        let parts = detail.components(separatedBy: " · ")
-        #expect(parts.count == 5)
-        #expect(parts.first == "Started by T3  PairedZZZ-ZZZ")
-        #expect(parts.dropFirst().first == "Paired ABCDEF")
-        #expect(
-            parts.dropFirst(2).first == "Request K7QD" + String(repeating: "A", count: 35) + "…"
-        )
-        for part in parts {
-            #expect(!part.unicodeScalars.contains { (dots + breaks).unicodeScalars.contains($0) })
+        let harness = Harness(model)
+        defer { harness.close() }
+        let longest = "T" + String(repeating: "3", count: ShareRecipient.labelLimit - 1)
+        let unusable = [
+            "", " ", "T3 ", " T3", "T3  Code", "T3 · Paired ABC-DEF", "T3 \u{318D} Paired",
+            "T3\u{A78F}", "T3\u{1427}", "T3\u{0660}", "\u{3164}", "T3\u{034F}", "T3\u{FE0F}",
+            "K" + String(repeating: "\u{0336}", count: 1000), "Claude\u{202E}Desktop", "T3\n",
+            "T3\u{2028}", "T3\u{200B}", "\u{1F916}", "Cl\u{0430}ude", "--", longest + "4",
+        ]
+        for label in unusable {
+            model.review(try material(recipient: labelled(launcher: label)))
+            let view = ShareApprovalView(model: model)
+            #expect(view.detail?.hasPrefix("Started by an app Recall can’t name · ") == true)
+            model.useReplacement(model.presentation)
+            #expect(harness.element("Approve once")?.enabled == true)
+
+            let named = try material(
+                recipient: ShareRecipient(name: label, registration: registration)
+            )
+            model.review(named)
+            model.useReplacement(model.presentation)
+            #expect(
+                ShareApprovalView(model: model).headline == "Share with an app Recall can’t name?"
+            )
+            #expect(
+                ShareApprovalView(model: model).status
+                    == "Recall can’t show who is asking, so this can’t be approved."
+            )
+            #expect(harness.element("Approve once")?.enabled == false)
+            #expect(try await harness.press("Approve once") == false)
+            #expect(!model.approve(named.fingerprint, presentation: model.presentation))
         }
+        #expect(sink.recorded.isEmpty)
+
+        model.review(
+            try material(recipient: ShareRecipient(name: longest, registration: registration))
+        )
+        #expect(ShareApprovalView(model: model).headline == "Share with \(longest)?")
+        model.review(
+            try material(
+                recipient: labelled(launcher: "T3 Code (beta)", pairing: "ABC-DEF", code: "K7QD")
+            )
+        )
+        #expect(
+            ShareApprovalView(model: model).detail
+                == "Started by T3 Code (beta) · Paired ABC-DEF · Request K7QD · Connection 5EED0000 · Display 1"
+        )
+        for pairing in [
+            "ABC-DE", "abc-def", "ABC\u{2010}DEF", "ABCDEFG", "ABC-DEF ", "ABC-D\u{0415}F",
+        ] {
+            model.review(try material(recipient: labelled(pairing: pairing)))
+            model.useReplacement(model.presentation)
+            #expect(
+                ShareApprovalView(model: model).detail?.hasPrefix("Pairing code unreadable · ")
+                    == true
+            )
+            #expect(harness.element("Approve once")?.enabled == false)
+        }
+        for code in ["K7Q", "K7QDA", "k7qd", "K7Q\u{0414}", ""] {
+            model.review(try material(recipient: labelled(code: code)))
+            model.useReplacement(model.presentation)
+            #expect(
+                ShareApprovalView(model: model).detail?.hasPrefix("Request code unreadable · ")
+                    == true
+            )
+            #expect(harness.element("Approve once")?.enabled == false)
+        }
+        #expect(sink.recorded.isEmpty)
+
         let plain = try material(recipient: labelled(launcher: "T3"))
         let marked = try material(recipient: labelled(launcher: "T3\u{200B}"))
         #expect(plain.fingerprint != marked.fingerprint)
-        model.review(plain)
-        let plainDetail = ShareApprovalView(model: model).detail
         model.review(marked)
-        #expect(ShareApprovalView(model: model).detail == plainDetail)
+        #expect(ShareApprovalView(model: model).detail?.contains("Started by T3 ") == false)
     }
 
     @MainActor

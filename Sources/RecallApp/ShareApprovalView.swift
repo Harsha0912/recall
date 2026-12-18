@@ -57,7 +57,8 @@ struct ShareApprovalView: View {
             ),
             ShareButton(
                 title: "Approve once",
-                enabled: phase == .open && !model.replaced && material.screenCount > 0,
+                enabled: phase == .open && !model.replaced && material.screenCount > 0
+                    && material.recipient.isReadable,
                 cancels: false,
                 action: { _ = model.approve(material.fingerprint, presentation: presentation) }
             ),
@@ -68,7 +69,7 @@ struct ShareApprovalView: View {
         guard let shown else {
             return model.state == .empty ? "Nothing selected" : "No active approval"
         }
-        let name = Self.plain(shown.material.recipient.name)
+        let name = Self.name(shown.material.recipient)
         return switch shown.phase {
         case .open, .waiting: "Share with \(name)?"
         case .approved: "Approved once for \(name)"
@@ -82,9 +83,16 @@ struct ShareApprovalView: View {
         guard let material = shown?.material else { return nil }
         let recipient = material.recipient
         let parts: [String?] = [
-            recipient.launcher.map { "Started by \(Self.plain($0))" },
-            recipient.pairing.map { "Paired \(Self.plain($0))" },
-            recipient.code.map { "Request \(Self.plain($0))" },
+            recipient.launcher.map { _ in
+                recipient.readableLauncher.map { "Started by \($0)" }
+                    ?? "Started by an app Recall can’t name"
+            },
+            recipient.pairing.map { _ in
+                recipient.readablePairing.map { "Paired \($0)" } ?? "Pairing code unreadable"
+            },
+            recipient.code.map { _ in
+                recipient.readableCode.map { "Request \($0)" } ?? "Request code unreadable"
+            },
             "Connection \(recipient.registration.uuidString.prefix(8))",
             material.displayID.map { "Display \($0)" },
         ]
@@ -93,7 +101,7 @@ struct ShareApprovalView: View {
 
     var consequence: String? {
         guard let shown, shown.material.screenCount > 0 else { return nil }
-        let name = Self.plain(shown.material.recipient.name)
+        let name = Self.name(shown.material.recipient)
         let limit =
             "Revoke stops a fetch that hasn’t happened. It can’t take back screens already sent."
         let seconds = ShareApprovalModel.lifetime.components.seconds
@@ -108,13 +116,8 @@ struct ShareApprovalView: View {
         }
     }
 
-    private static let shownLabel = CharacterSet.alphanumerics.union(
-        CharacterSet(charactersIn: " -_.,'()&+")
-    )
-
-    private static func plain(_ text: String) -> String {
-        let kept = String(String.UnicodeScalarView(text.unicodeScalars.filter(shownLabel.contains)))
-        return kept.count > 40 ? String(kept.prefix(39)) + "…" : kept
+    private static func name(_ recipient: ShareRecipient) -> String {
+        recipient.readableName ?? "an app Recall can’t name"
     }
 
     var warning: String? {
@@ -129,15 +132,18 @@ struct ShareApprovalView: View {
                 "The earlier approval was already sent at "
                     + "\($0.formatted(.dateTime.hour().minute().second())). "
             } ?? ""
-        return switch shown.phase {
-        case .open where model.replaced && shown.material.screenCount > 0:
-            earlier + "The preview or recipient changed. Check both before approving."
-        case .open where model.replaced: earlier + shown.material.summary
-        case .open, .approved: shown.material.summary
-        case .waiting: "Waiting for confirmation…"
-        case .refused(let reason): reason.message
-        case .ended(let ending): ending.message
-        }
+        let current =
+            switch shown.phase {
+            case .open where !shown.material.recipient.isReadable:
+                "Recall can’t show who is asking, so this can’t be approved."
+            case .open where model.replaced && shown.material.screenCount > 0:
+                "The preview or recipient changed. Check both before approving."
+            case .open, .approved: shown.material.summary
+            case .waiting: "Waiting for confirmation…"
+            case .refused(let reason): reason.message
+            case .ended(let ending): ending.message
+            }
+        return earlier + current
     }
 
     var body: some View {

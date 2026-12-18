@@ -5,11 +5,48 @@ import Observation
 import UniformTypeIdentifiers
 
 struct ShareRecipient: Hashable, Sendable {
+    static let labelLimit = 40
+
     let name: String
     let registration: UUID
     var launcher: String?
     var pairing: String?
     var code: String?
+
+    var readableName: String? { Self.readable(name) }
+    var readableLauncher: String? { launcher.flatMap(Self.readable) }
+    var readablePairing: String? { pairing.flatMap { Self.code($0, shape: "XXX-XXX") } }
+    var readableCode: String? { code.flatMap { Self.code($0, shape: "XXXX") } }
+
+    var isReadable: Bool {
+        readableName != nil && (pairing == nil || readablePairing != nil)
+            && (code == nil || readableCode != nil)
+    }
+
+    private static let letters = Set(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars
+    )
+    private static let marks = Set(" -_.()'&+".unicodeScalars)
+    private static let codeCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars)
+
+    private static func readable(_ label: String) -> String? {
+        let scalars = Array(label.unicodeScalars)
+        guard (1...labelLimit).contains(scalars.count),
+            scalars.allSatisfy({ letters.contains($0) || marks.contains($0) }),
+            scalars.contains(where: letters.contains),
+            scalars.first != " ", scalars.last != " ", !label.contains("  ")
+        else { return nil }
+        return label
+    }
+
+    private static func code(_ value: String, shape: String) -> String? {
+        let scalars = Array(value.unicodeScalars)
+        let pattern = Array(shape.unicodeScalars)
+        guard scalars.count == pattern.count,
+            zip(scalars, pattern).allSatisfy({ $1 == "X" ? codeCharacters.contains($0) : $0 == $1 })
+        else { return nil }
+        return value
+    }
 }
 
 enum ShareWithheld: UInt8, Hashable, Sendable {
@@ -390,9 +427,10 @@ final class ShareApprovalModel {
 
     func review(_ material: ShareMaterial) {
         let replacing = state != .empty
+        let shownSent: Date? = if case .ended(_, .sent(let time)) = state { time } else { nil }
         let answer = leave()
         replaced = replacing
-        earlierSent = if case .sent(let time) = answer { time } else { nil }
+        earlierSent = if case .sent(let time) = answer { time } else { shownSent }
         state = .reviewing(material)
     }
 
@@ -416,7 +454,7 @@ final class ShareApprovalModel {
     @discardableResult
     func approve(_ shown: ShareFingerprint, presentation seen: UUID) -> Bool {
         guard case .reviewing(let material) = state, !replaced, seen == presentation,
-            material.fingerprint == shown, material.screenCount > 0
+            material.fingerprint == shown, material.screenCount > 0, material.recipient.isReadable
         else { return false }
         let submission = ShareSubmission(id: UUID(), material: material)
         current = submission
