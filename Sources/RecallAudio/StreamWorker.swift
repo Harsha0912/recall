@@ -117,7 +117,13 @@ actor StreamWorker {
             record(failure: "a chunk came at \(chunk.sampleRate) Hz, not 16 kHz")
             return
         }
-        await extendStretch(with: chunk)
+        let generation = stretchGeneration
+        let finished = extendStretch(with: chunk)
+        await transcribe(chunk)
+        if let finished { await relabel(finished, generation: generation) }
+    }
+
+    private func transcribe(_ chunk: AudioChunk) async {
         do {
             if let id = chunk.audioSegmentID,
                 try saver.isTranscribed(
