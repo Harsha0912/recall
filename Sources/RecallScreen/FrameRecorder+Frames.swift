@@ -25,6 +25,12 @@ extension FrameRecorder {
             let drop = FrameDrop.front(reason)
             ledger.dropped(drop)
             privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt, drop: drop)
+            if session != nil {
+                openSegments[frame.displayID]?.noteBlocked(
+                    BlockReason(reason),
+                    at: frame.capturedAt
+                )
+            }
             return
         }
         if frame.visibility.isLocalOnly && session == nil {
@@ -130,6 +136,10 @@ extension FrameRecorder {
 
     func discardOpenSegments() {
         discardCount += 1
+        if !openSegments.isEmpty {
+            let from = now().addingTimeInterval(-CoverageLimits.maxSegmentSpan)
+            liveCoverage?.forgetStops(from: from)
+        }
         for segment in openSegments.values {
             segment.cancel()
         }
@@ -149,7 +159,11 @@ extension FrameRecorder {
                 segment.releasePending()
                 return
             }
-            queueSave(closed, evidence: segment.evidence(), pending: segment)
+            queueSave(
+                closed,
+                evidence: segment.evidence(endingAt: closed.endedAt),
+                pending: segment
+            )
         } catch is CancellationError {
             segment.releasePending()
             return

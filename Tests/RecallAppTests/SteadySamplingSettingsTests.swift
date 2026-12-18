@@ -11,6 +11,9 @@ private let steadyLine =
 private let browserLine =
     "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
 
+private let notesLine =
+    "With either trial on, Recall can keep the time and reason a picture was skipped, such as a private window. These notes stay encrypted on this Mac and leave out names and addresses."
+
 private func temporaryFolder() -> URL {
     FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-steady-sampling-tests-\(UUID().uuidString)")
@@ -135,6 +138,7 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
                 )
             ),
             .info(browserLine),
+            .info(notesLine),
             .info("Private windows included"),
             .button(
                 MenuButton(

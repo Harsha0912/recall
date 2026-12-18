@@ -10,8 +10,18 @@ public final class CaptureCoverage: LiveCoverage, @unchecked Sendable {
         var end: Date
     }
 
+    private struct Stop {
+        var reason: BlockReason
+        var start: Date
+        var end: Date?
+    }
+
+    static let stopsKept = 64
+    static let stopsLast: TimeInterval = 86_400
+
     private let lock = NSLock()
     private var held: [UUID: Held] = [:]
+    private var stops: [Stop] = []
 
     public init() {}
 
@@ -51,5 +61,34 @@ public final class CaptureCoverage: LiveCoverage, @unchecked Sendable {
 
     func release(_ key: UUID) {
         lock.withLock { held[key] = nil }
+    }
+
+    package func explanation(at time: Date) -> BlockReason? {
+        lock.withLock {
+            stops.last { $0.start <= time && ($0.end.map { time < $0 } ?? true) }?.reason
+        }
+    }
+
+    func stopped(_ reason: BlockReason?, at time: Date) {
+        lock.withLock {
+            if let last = stops.last, last.end == nil {
+                guard last.reason != reason else { return }
+                stops[stops.count - 1].end = max(time, last.start)
+            }
+            if let reason { stops.append(Stop(reason: reason, start: time)) }
+            let oldest = time.addingTimeInterval(-Self.stopsLast)
+            stops.removeAll { ($0.end ?? time) < oldest }
+            if stops.count > Self.stopsKept { stops.removeFirst(stops.count - Self.stopsKept) }
+        }
+    }
+
+    func forgetStops(from start: Date? = nil) {
+        lock.withLock {
+            guard let start else {
+                stops = []
+                return
+            }
+            stops.removeAll { $0.end.map { $0 > start } ?? true }
+        }
     }
 }

@@ -12,6 +12,8 @@ final class OpenSegment: @unchecked Sendable {
     private let lock = NSLock()
     private var keptFrames: [KeptFrame] = []
     private var keptMarks: [Mark] = []
+    private var blockedMarks: [SegmentEvidence.Blocked] = []
+    static let maxBlockedMarks = 2_048
 
     private struct Mark {
         var windows: [UInt32]
@@ -86,6 +88,15 @@ final class OpenSegment: @unchecked Sendable {
         }
     }
 
+    func noteBlocked(_ reason: BlockReason, at time: Date) {
+        lock.withLock {
+            guard !cancelRequested, !encoderDone, time > startedAt,
+                blockedMarks.count < Self.maxBlockedMarks
+            else { return }
+            blockedMarks.append(SegmentEvidence.Blocked(at: time, reason: reason))
+        }
+    }
+
     func releasePending() {
         lock.withLock { pendingReleased = true }
         coverage?.release(pendingKey)
@@ -113,9 +124,10 @@ final class OpenSegment: @unchecked Sendable {
         )
     }
 
-    func evidence() -> SegmentEvidence? {
+    func evidence(endingAt end: Date? = nil) -> SegmentEvidence? {
         guard let session else { return nil }
         let restriction: FrameRestriction = localOnly ? .localOnly(.addressUnknown) : .shareable
+        let blocked = lock.withLock { blockedMarks }
         let kept = lock.withLock {
             zip(keptFrames, keptMarks).map { frame, mark in
                 SegmentEvidence.Kept(
@@ -127,7 +139,12 @@ final class OpenSegment: @unchecked Sendable {
                 )
             }
         }
-        var evidence = SegmentEvidence.kept(session: session, frames: kept)
+        var evidence = SegmentEvidence.kept(
+            session: session,
+            frames: kept,
+            blocked: blocked,
+            endingAt: end
+        )
         if !localOnly { evidence.attribution = .captureFilter }
         return evidence
     }

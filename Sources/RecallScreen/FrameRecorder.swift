@@ -167,6 +167,7 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func stop() async {
+        liveCoverage?.forgetStops()
         started = false
         restartTask?.cancel()
         restartTask = nil
@@ -174,8 +175,19 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func apply(_ state: RecordingState) async {
+        let changedAt = now()
         self.state = state
+        let reason = stopReason
         await followState()
+        liveCoverage?.stopped(reason, at: changedAt)
+    }
+
+    private var stopReason: BlockReason? {
+        guard started, context.visualRecord.enabled, state.visualRecordEnabled,
+            state.visualTrial != .off
+        else { return nil }
+        if state.paused { return .paused }
+        return state.isAway || state.screenAway ? .away : nil
     }
 
     public func statusLine() async -> String {
@@ -216,6 +228,7 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func discardBuffered() async {
+        liveCoverage?.forgetStops()
         bufferDiscards += 1
         discardedUntil = .now
         recentFrames?.forgetAll()
