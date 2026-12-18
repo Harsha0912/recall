@@ -277,13 +277,28 @@ private func released(
     }
 }
 
+func showEditorMoment(in database: RecallDatabase) throws {
+    try database.moments.insert(
+        Moment(
+            timestamp: moment(0),
+            appName: "Editor",
+            bundleID: "org.example.editor",
+            windowTitle: "Draft",
+            text: "draft",
+            source: .accessibility
+        )
+    )
+}
+
 private func shareVerdicts(
     listed: [App],
     planned: CaptureFilterPlan,
-    hiding filters: [ShareFilter?]
+    hiding filters: [ShareFilter?],
+    linkedToAMoment: Bool = true
 ) async throws -> [[ShareVerdict]] {
     let source = FlowFrameSource(plan: planned, windows: listed.map(\.window))
     let rig = try JoinRig(source: source)
+    if linkedToAMoment { try showEditorMoment(in: rig.test.context.database) }
     var trial = RecordingState()
     trial.visualTrial = VisualTrial(steadySampling: true)
     await rig.recorder.apply(trial)
@@ -337,6 +352,14 @@ private func allowed(_ verdict: ShareVerdict) -> Bool {
     #expect(unrelated.dropFirst().allSatisfy(allowed))
     #expect(hiddenMail.dropFirst().allSatisfy { $0 == .refused(.hidden) })
     #expect(hiddenSite.dropFirst().allSatisfy { $0 == .refused(.hidden) })
+
+    let unlinked = try await shareVerdicts(
+        listed: [browserApp, notesApp],
+        planned: plan([browserApp, notesApp, mailApp]),
+        hiding: [ShareFilter(bundleIDs: ["org.example.other"])],
+        linkedToAMoment: false
+    )
+    #expect(unlinked[0] == Array(repeating: .refused(.hidden), count: 3))
 }
 
 @Test func aStreamTooLargeToNameRefusesTheImageButKeepsTheFrameForPlayback() async throws {
@@ -352,6 +375,7 @@ private func allowed(_ verdict: ShareVerdict) -> Bool {
     async throws
 {
     let rig = try JoinRig(source: FakeFrameSource())
+    try showEditorMoment(in: rig.test.context.database)
     var trial = RecordingState()
     trial.visualTrial = VisualTrial(steadySampling: true)
     await rig.recorder.apply(trial)
@@ -387,4 +411,9 @@ private func allowed(_ verdict: ShareVerdict) -> Bool {
     #expect(hidden == [.refused(.hidden), .refused(.hidden)])
     let open = CoverageReader(database: database, files: files)
     #expect(try rows.map { try open.shareVerdict(for: $0) }.allSatisfy(allowed))
+    let unrelated = CoverageReader(
+        database: database.hiding(ShareFilter(bundleIDs: ["org.example.other"])),
+        files: files
+    )
+    #expect(try rows.map { try unrelated.shareVerdict(for: $0) }.allSatisfy(allowed))
 }

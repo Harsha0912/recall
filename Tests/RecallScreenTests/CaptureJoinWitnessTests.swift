@@ -273,6 +273,7 @@ private func released(
     let apps = [browserApp, notesApp]
     let source = FlowFrameSource(plan: plan(apps), windows: windows(apps))
     let rig = try JoinRig(source: source)
+    try showEditorMoment(in: rig.test.context.database)
     var trial = RecordingState()
     trial.visualTrial = VisualTrial(steadySampling: true)
     await rig.recorder.apply(trial)
@@ -304,6 +305,17 @@ private func released(
         )
     }
 
+    let unrelated = CoverageReader(
+        database: database.hiding(ShareFilter(bundleIDs: ["org.example.other"])),
+        files: files
+    )
+    #expect(try unrelated.shareVerdict(for: frames[0]) == .refused(.unattributed))
+    for frame in frames.dropFirst() {
+        guard case .allowed = try unrelated.shareVerdict(for: frame) else {
+            Issue.record("a frame at \(frame.capturedAt) was refused under an unrelated rule")
+            continue
+        }
+    }
     let hiddenApp = CoverageReader(
         database: database.hiding(ShareFilter(bundleIDs: ["org.example.notes"])),
         files: files
