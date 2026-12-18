@@ -402,7 +402,10 @@ actor HeldStopSource: FrameSource {
     for second in 0..<3 {
         await source.send(squareFrame(x: second * 90, at: Double(second)))
     }
-    try await waitUntil { await recorder.frameCounts().seen == 3 }
+    try await waitUntil {
+        let counts = await recorder.frameCounts()
+        return counts.seen == 3 && counts.kept == 3
+    }
     #expect(await recorder.frameCounts().kept == 3)
 
     await recorder.apply(RecordingState())
