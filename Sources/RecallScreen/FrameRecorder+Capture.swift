@@ -87,6 +87,7 @@ extension FrameRecorder {
         }
         problem = nil
         capturing = true
+        capturingSince = restartTiming.clock()
         trialInEffect = trial
         session = trial == .off ? nil : CaptureSessionID()
         self.inbox = inbox
@@ -98,6 +99,10 @@ extension FrameRecorder {
     }
 
     func stopCapture(keepOpenSegments: Bool) async {
+        if let capturingSince, restartTiming.ranHealthy(since: capturingSince) {
+            failuresInARow = 0
+        }
+        capturingSince = nil
         capturing = false
         privacySkip.allowed()
         await source.stop()
@@ -131,8 +136,13 @@ extension FrameRecorder {
     }
 
     private func scheduleRestart(because reason: String) {
-        failuresInARow += 1
-        let delay = restartTiming.delay(afterFailures: failuresInARow)
+        let delay: TimeInterval
+        if reason == ScreenCaptureFrameSource.displaysChanged {
+            delay = restartTiming.first
+        } else {
+            failuresInARow += 1
+            delay = restartTiming.delay(afterFailures: failuresInARow)
+        }
         problem = "stopped (\(reason)), trying again in \(Int(delay.rounded(.up))) s"
         restartTask?.cancel()
         let wait = restartTiming.wait
@@ -150,10 +160,16 @@ struct RestartTiming: Sendable {
     var wait: @Sendable (TimeInterval) async throws -> Void = {
         try await Task.sleep(for: .seconds($0))
     }
+    var healthyRun: TimeInterval = 10
+    var clock: @Sendable () -> ContinuousClock.Instant = { .now }
 
     func delay(afterFailures failures: Int) -> TimeInterval {
         let doublings = Double(max(0, min(failures - 1, 10)))
         return min(longest, first * pow(2, doublings))
+    }
+
+    func ranHealthy(since start: ContinuousClock.Instant) -> Bool {
+        clock() - start >= .seconds(healthyRun)
     }
 }
 
