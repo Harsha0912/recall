@@ -214,7 +214,7 @@ private func heads(_ text: String) -> [Substring] {
     ])
     #expect(
         unmatched.hasPrefix(
-            "No match. Recall has permitted text from 2031-03-04T09:00:00Z to 2031-03-04T10:00:00Z,"
+            "No match. Recall has permitted records from 2031-03-04T09:00:00Z to 2031-03-04T10:00:00Z,"
         )
     )
     let gap = try await day.evidence([
@@ -230,6 +230,46 @@ private func heads(_ text: String) -> [Substring] {
     for reply in [unmatched, gap, anywhere] { #expect(estimatedTokens(reply) <= 500) }
 }
 
+@Test func evidenceMakesNoRangeClaimUnderNarrowerScopesOrUnboundedRanges() async throws {
+    let day = try Workday()
+    defer { try? FileManager.default.removeItem(at: day.folder) }
+    let morning: [String: JSONValue] = [
+        "since": "2031-03-04T09:00:00Z", "until": "2031-03-04T10:00:00Z",
+    ]
+    let lunch: [String: JSONValue] = [
+        "since": "2031-03-04T12:05:00Z", "until": "2031-03-04T12:55:00Z",
+    ]
+    let scopes: [[String: JSONValue]] = [
+        ["app": "Browser"], ["kind": "audio"], ["kind": "screen"], ["speaker": "Me"],
+        ["cwd": "/work/atlas-board"],
+    ]
+    for range in [morning, lunch] {
+        for scope in scopes {
+            let reply = try await day.evidence(
+                range.merging(scope) { $1 }.merging(["q": "zebra"]) { $1 }
+            )
+            #expect(reply.hasPrefix("No match for these words and filters from "))
+            #expect(!reply.contains("permitted records"))
+            #expect(!reply.contains("is available"))
+        }
+    }
+    for range: [String: JSONValue] in [
+        ["until": "2031-03-04T10:00:00Z"],
+        ["since": "2031-02-01T00:00:00Z", "until": "2031-03-04T10:00:00Z"],
+    ] {
+        let reply = try await day.evidence(range.merging(["q": "zebra"]) { $1 })
+        #expect(reply.hasPrefix("No match for these words and filters "))
+    }
+    let ahead = try await day.evidence(["q": "zebra", "since": "2099-01-01T00:00:00Z"])
+    #expect(
+        ahead
+            == "No match. The range from 2099-01-01T00:00:00Z to now starts after this call, "
+            + "so nothing is recorded there yet."
+    )
+    let all = try await day.evidence(morning.merging(["q": "zebra", "kind": "all"]) { $1 })
+    #expect(all.hasPrefix("No match. Recall has permitted records"))
+}
+
 @Test func evidenceFollowsSharingReloadsAndDeletion() async throws {
     let day = try Workday()
     defer { try? FileManager.default.removeItem(at: day.folder) }
@@ -243,6 +283,24 @@ private func heads(_ text: String) -> [Substring] {
     #expect(!hidden.contains("to **Doing**") && !hidden.contains("to Doing"))
     try day.share("{}")
     #expect(try await day.evidence(window).contains("Atlas sprint board"))
+
+    try day.insertScreen(
+        at: at(12, 30),
+        ("Browser", "example.browser", "Atlas roadmap", "https://board.example.test/roadmap"),
+        "Quarterly roadmap draft"
+    )
+    let lunch: [String: JSONValue] = [
+        "since": "2031-03-04T12:05:00Z", "until": "2031-03-04T12:55:00Z",
+    ]
+    let shown = try await day.evidence(lunch.merging(["q": "zebra"]) { $1 })
+    #expect(shown.hasPrefix("No match. Recall has permitted records"))
+    try day.share(#"{"claudeHiddenHosts":["board.example.test"]}"#)
+    for query: JSONValue in ["zebra", "roadmap"] {
+        let reply = try await day.evidence(lunch.merging(["q": query]) { $1 })
+        #expect(reply.hasPrefix("No match. No screen text or speech is available from"))
+        #expect(!reply.contains("roadmap") && !reply.contains("Roadmap"))
+    }
+    try day.share("{}")
 
     _ = try day.database.moments.delete(from: at(9, 59), to: at(10, 31))
     _ = try day.database.transcripts.delete(from: at(9, 59), to: at(10, 31))
@@ -272,9 +330,123 @@ private func heads(_ text: String) -> [Substring] {
     )
     let text = MCPSearchEvidence.text(reply, now: Date(timeIntervalSince1970: 1_940_000_000))
     #expect(estimatedTokens(text) <= 500)
-    #expect(estimatedTokens(text) <= MCPSearchEvidence.tokens(text))
+    #expect(estimatedTokens(text) <= MCPSearchEvidence.estimatedTokens(text))
     #expect(heads(text).count >= 1)
-    #expect(text.contains("40 hits in 40 moments, best"))
+    #expect(text.contains("40 hits in 40 moments, best \(heads(text).count). Ranked"))
+}
+
+@Test func evidenceRedactsSecretsThatMatchTheQuery() async throws {
+    let day = try Workday()
+    defer { try? FileManager.default.removeItem(at: day.folder) }
+    let token = "ghp_" + String(repeating: "a1B2", count: 9)
+    try day.insertScreen(
+        at: at(16, 30, 5),
+        ("Terminal", "example.terminal", "deploy", nil),
+        "deploy notes\npassword: hunter2xyz\ntoken \(token) bearer"
+    )
+    for query: JSONValue in ["password", "hunter2xyz", "token", "deploy notes"] {
+        let reply = try await day.evidence(["q": query])
+        #expect(!reply.contains("hunter2xyz"))
+        #expect(!reply.contains(token))
+        #expect(!reply.contains("**"))
+    }
+}
+
+@Test func evidenceEstimateNeverUndercountsUnicodeText() {
+    let samples = [
+        "雪が降る日に**カード**が戻った", "👩‍💻🚀 deploy ✅ done", "e\u{301}te\u{301} cafe\u{301}",
+        "٠١٢٣٤٥٦٧٨٩ ۱۲۳", "שלום עולם مرحبا", "Ελληνικά кириллица", "\u{1F1FA}\u{1F1F8} 🏳️‍🌈",
+        "x\u{200B}y\u{00A0}z\u{3000}w", String(repeating: "𝔘𝔫𝔦", count: 40),
+        "Z" + String(repeating: "\u{301}\u{316}\u{35C}", count: 400),
+        String(repeating: "👨‍👩‍👧‍👦", count: 60),
+    ]
+    let start = Date(timeIntervalSince1970: 1_930_381_200)
+    let hits = samples.enumerated().map { index, text in
+        SearchResult(
+            kind: .screen,
+            startedAt: start.addingTimeInterval(Double(index) * 3_600),
+            snippet: text + " " + text,
+            app: "アプリ \(index)",
+            windowTitle: text
+        )
+    }
+    for sample in samples {
+        #expect(estimatedTokens(sample) <= MCPSearchEvidence.estimatedTokens(sample))
+    }
+    let text = MCPSearchEvidence.text(SearchReply(mode: .keyword, results: hits), now: start)
+    #expect(estimatedTokens(text) <= MCPSearchEvidence.estimatedTokens(text))
+    #expect(estimatedTokens(text) <= 500)
+    #expect(heads(text).count == 3)
+    let heavy = MCPSearchEvidence.text(
+        SearchReply(mode: .keyword, results: hits.reversed()),
+        now: start
+    )
+    #expect(estimatedTokens(heavy) <= MCPSearchEvidence.estimatedTokens(heavy))
+    #expect(estimatedTokens(heavy) <= 500)
+    #expect(heads(heavy).count >= 1)
+}
+
+@Test func evidenceKeepsSourcesApartWhenTheirShownLabelsCoincide() {
+    let start = Date(timeIntervalSince1970: 1_930_381_200)
+    let shared = String(repeating: "Quarterly planning board ", count: 4)
+    let hits = [
+        SearchResult(
+            kind: .screen,
+            startedAt: start,
+            snippet: "one",
+            app: "Browser",
+            windowTitle: shared + "Atlas",
+            url: "https://board.example.test/a"
+        ),
+        SearchResult(
+            kind: .screen,
+            startedAt: start,
+            snippet: "two",
+            app: "Browser",
+            windowTitle: shared + "Beacon",
+            url: "https://board.example.test/b"
+        ),
+        SearchResult(kind: .audio, startedAt: start, snippet: "three", speaker: "A", stream: "mic"),
+        SearchResult(
+            kind: .audio,
+            startedAt: start,
+            snippet: "four",
+            speaker: "A",
+            stream: "system"
+        ),
+        SearchResult(
+            kind: .screen,
+            startedAt: start,
+            snippet: "five",
+            app: "Browser",
+            windowTitle: shared + "Atlas",
+            url: "https://other.example.test/a"
+        ),
+    ]
+    let moments = MCPSearchEvidence.moments(hits)
+    #expect(moments.count == 5)
+    #expect(moments[0].label == moments[1].label)
+    #expect(moments.allSatisfy { $0.hits == 1 })
+
+    let chain = [0, 540, 240, 0].map { offset in
+        SearchResult(
+            kind: .screen,
+            startedAt: start.addingTimeInterval(Double(offset)),
+            endedAt: start.addingTimeInterval(Double(offset) + 1),
+            snippet: "step \(offset)",
+            app: "Editor",
+            windowTitle: "\u{200B}\u{200B}"
+        )
+    }
+    let merged = MCPSearchEvidence.moments(chain)
+    #expect(merged.count == 1)
+    #expect(merged.first?.hits == 4)
+    #expect(merged.first?.label == "screen Editor")
+    #expect(merged.first?.excerpts.first == "step 0")
+    #expect(merged.first?.excerpts.count == 2)
+    let reply = MCPSearchEvidence.text(SearchReply(mode: .keyword, results: [chain[0]]), now: start)
+    #expect(reply.contains("2031-03-04T09:00:00Z..2031-03-04T09:00:01Z\n"))
+    #expect(!reply.contains("seen to"))
 }
 
 @Test func evidenceKeepsDefaultFormatsAndRejectsDayGroups() async throws {

@@ -1,10 +1,12 @@
 import Foundation
+import RecallStorage
 
 enum MCPSearchEvidence {
     static let budget = 480
     static let shown = 3
     static let excerptsPerMoment = 2
     static let gap: TimeInterval = 300
+    static let probeSpan: TimeInterval = 7 * 86_400
 
     static let ambiguous = "More than one moment fits. Ask one question or narrow before acting."
     static let caveats =
@@ -15,12 +17,17 @@ enum MCPSearchEvidence {
 
     struct Moment: Equatable {
         var kind: SearchResult.Kind
+        var source: [String?]
         var label: String
         var first: Date
         var last: Date
         var end: Date
         var hits: Int
         var excerpts: [String]
+    }
+
+    enum Probe: Equatable {
+        case found, missing, unchecked, ahead
     }
 
     static func answer(
@@ -32,53 +39,34 @@ enum MCPSearchEvidence {
         let since = try parameters.time("since")
         let until = try parameters.time("until")
         guard since != nil || until != nil else { return empty(nil, note: reply.note) }
-        let start = since ?? Date(timeIntervalSince1970: 0)
+        let scoped =
+            try ["app", "speaker", "cwd"].contains { try parameters.string($0) != nil }
+            || (try parameters.string("kind")).map { $0 != "all" } ?? false
         let end = until ?? parameters.now
-        var recorded = false
-        if start < end {
-            let probe = QueryParameters(
-                ["since": precise(start), "until": precise(end), "limit": "1"],
+        var probe = Probe.unchecked
+        if let since, since >= end {
+            probe = .ahead
+        } else if let since, !scoped, end.timeIntervalSince(since) <= probeSpan {
+            let range = QueryParameters(
+                ["since": precise(since), "until": precise(end), "limit": "1"],
                 now: parameters.now
             )
-            recorded = try !queries.timeline(probe).entries.isEmpty
+            probe = try queries.timeline(range).entries.isEmpty ? .missing : .found
         }
-        return empty((since, until, recorded), note: reply.note)
+        return empty((since, until, probe), note: reply.note)
     }
 
     static func moments(_ results: [SearchResult]) -> [Moment] {
         var found: [Moment] = []
         for hit in results {
-            let label = label(hit)
-            let start = hit.startedAt
-            let end = max(hit.endedAt ?? start, start)
-            let excerpt = excerpt(hit.snippet)
-            let near = found.firstIndex { moment in
-                moment.label == label && start <= moment.end.addingTimeInterval(gap)
-                    && end >= moment.first.addingTimeInterval(-gap)
+            var moment = single(hit)
+            var position = found.count
+            while let index = found.firstIndex(where: { touches($0, moment) }) {
+                let removed = found.remove(at: index)
+                moment = index < position ? joined(removed, moment) : joined(moment, removed)
+                position = min(position, index)
             }
-            guard let index = near else {
-                found.append(
-                    Moment(
-                        kind: hit.kind,
-                        label: label,
-                        first: start,
-                        last: start,
-                        end: end,
-                        hits: 1,
-                        excerpts: excerpt.isEmpty ? [] : [excerpt]
-                    )
-                )
-                continue
-            }
-            found[index].first = min(found[index].first, start)
-            found[index].last = max(found[index].last, start)
-            found[index].end = max(found[index].end, end)
-            found[index].hits += 1
-            if !excerpt.isEmpty, found[index].excerpts.count < excerptsPerMoment,
-                !found[index].excerpts.contains(excerpt)
-            {
-                found[index].excerpts.append(excerpt)
-            }
+            found.insert(moment, at: position)
         }
         return found
     }
@@ -88,18 +76,20 @@ enum MCPSearchEvidence {
         let limit = min(moments.count, shown)
         var tail: [String] = []
         if moments.count > 1 { tail.append(ambiguous) }
-        if let note = reply.note { tail.append("Note: " + clipped(MCPSearchLines.flat(note), 160)) }
+        if let note = reply.note {
+            tail.append("Note: " + clipped(MCPSearchLines.flat(note), 160, tokens: 60))
+        }
         tail.append(caveats)
 
         let reserved = header(now: now, hits: reply.results.count, moments: moments.count, shown: 0)
-        var used = ([reserved] + tail).reduce(0) { $0 + tokens($1) }
+        var used = ([reserved] + tail).reduce(0) { $0 + estimatedTokens($1) }
         var heads: [[String]] = []
         for (index, moment) in moments.prefix(limit).enumerated() {
             let head = [
                 "\(index + 1) \(moment.label), \(count(moment.hits, "hit"))",
                 " " + times(moment),
             ]
-            let cost = head.reduce(0) { $0 + tokens($1) }
+            let cost = head.reduce(0) { $0 + estimatedTokens($1) }
             guard heads.isEmpty || used + cost <= budget else { break }
             used += cost
             heads.append(head)
@@ -108,8 +98,8 @@ enum MCPSearchEvidence {
         for round in 0..<excerptsPerMoment {
             for index in heads.indices where round < moments[index].excerpts.count {
                 let line = " \"" + moments[index].excerpts[round] + "\""
-                guard used + tokens(line) <= budget else { continue }
-                used += tokens(line)
+                guard used + estimatedTokens(line) <= budget else { continue }
+                used += estimatedTokens(line)
                 quotes[index].append(line)
             }
         }
@@ -120,7 +110,7 @@ enum MCPSearchEvidence {
         return (lines + tail).joined(separator: "\n")
     }
 
-    static func empty(_ range: (since: Date?, until: Date?, recorded: Bool)?, note: String?)
+    static func empty(_ range: (since: Date?, until: Date?, probe: Probe)?, note: String?)
         -> String
     {
         var lines: [String]
@@ -132,23 +122,35 @@ enum MCPSearchEvidence {
                 case (nil, let until?): "before \(stamp(until))"
                 case (nil, nil): "in this range"
                 }
-            lines = [
-                range.recorded
-                    ? "No match. Recall has permitted text \(span), but none matched these "
-                        + "words and filters. Try other words, mode=meaning or a wider range."
-                    : "No match. No screen text or speech is available \(span). It may have "
+            let message =
+                switch range.probe {
+                case .found:
+                    "No match. Recall has permitted records \(span), but none starting in it "
+                        + "matched these words. Try other words, an earlier since, "
+                        + "mode=meaning or a wider range."
+                case .missing:
+                    "No match. No screen text or speech is available \(span). It may have "
                         + "been paused, hidden, deleted or not captured."
-            ]
+                case .unchecked:
+                    "No match for these words and filters \(span). Absence is not proof. "
+                        + "It may be worded differently, paused, hidden, deleted or not captured."
+                case .ahead:
+                    "No match. The range \(span) starts after this call, so nothing is "
+                        + "recorded there yet."
+                }
+            lines = [message]
         } else {
             lines = [
                 "No match in permitted history. Try other words, mode=meaning or a time range."
             ]
         }
-        if let note { lines.append("Note: " + clipped(MCPSearchLines.flat(note), 160)) }
+        if let note {
+            lines.append("Note: " + clipped(MCPSearchLines.flat(note), 160, tokens: 60))
+        }
         return lines.joined(separator: "\n")
     }
 
-    static func tokens(_ line: String) -> Int {
+    static func estimatedTokens(_ line: String) -> Int {
         var pieces = 0
         var letters = 0
         for scalar in line.unicodeScalars {
@@ -167,10 +169,44 @@ enum MCPSearchEvidence {
         return max(pieces, bytes)
     }
 
+    private static func single(_ hit: SearchResult) -> Moment {
+        let excerpt = excerpt(hit.snippet)
+        return Moment(
+            kind: hit.kind,
+            source: [
+                hit.kind.rawValue, hit.app, hit.windowTitle, host(hit.url), hit.stream, hit.speaker,
+            ],
+            label: label(hit),
+            first: hit.startedAt,
+            last: hit.startedAt,
+            end: max(hit.endedAt ?? hit.startedAt, hit.startedAt),
+            hits: 1,
+            excerpts: excerpt.isEmpty ? [] : [excerpt]
+        )
+    }
+
+    private static func touches(_ moment: Moment, _ other: Moment) -> Bool {
+        moment.source == other.source && other.first <= moment.end.addingTimeInterval(gap)
+            && other.end >= moment.first.addingTimeInterval(-gap)
+    }
+
+    private static func joined(_ kept: Moment, _ other: Moment) -> Moment {
+        var moment = kept
+        moment.first = min(kept.first, other.first)
+        moment.last = max(kept.last, other.last)
+        moment.end = max(kept.end, other.end)
+        moment.hits += other.hits
+        for excerpt in other.excerpts where !moment.excerpts.contains(excerpt) {
+            guard moment.excerpts.count < excerptsPerMoment else { break }
+            moment.excerpts.append(excerpt)
+        }
+        return moment
+    }
+
     private static func header(now: Date, hits: Int, moments: Int, shown: Int) -> String {
         var head =
             "Evidence as of \(stamp(now)): \(count(hits, "hit")) in \(count(moments, "moment"))"
-        if shown == 0 || shown < moments { head += ", best \(max(shown, 3))" }
+        if shown < moments { head += ", best \(shown)" }
         return head + ". Ranked by match, not confirmed."
     }
 
@@ -179,7 +215,7 @@ enum MCPSearchEvidence {
         let until = whole(moment.last).addingTimeInterval(1)
         let line = stamp(since) + ".." + stamp(until)
         let end = whole(moment.end)
-        guard end >= until else { return line }
+        guard end > until else { return line }
         let verb = moment.kind == .screen ? "seen" : "heard"
         let shown = stamp(end)
         let sameDay = shown.prefix(10) == stamp(since).prefix(10)
@@ -191,14 +227,15 @@ enum MCPSearchEvidence {
         case .screen:
             var head = "screen"
             if let app = hit.app.map(MCPSearchLines.flat), !app.isEmpty {
-                head += " " + clipped(app, 40)
+                head += " " + clipped(app, 40, tokens: 16)
             }
-            if let title = hit.windowTitle, !RecallQueries.isUntitled(title) {
-                head += " | " + clipped(MCPSearchLines.flat(title), 60)
+            if let title = hit.windowTitle.map(MCPSearchLines.flat),
+                !RecallQueries.isUntitled(title)
+            {
+                head += " | " + clipped(title, 60, tokens: 24)
             }
-            if let host = hit.url.flatMap({ URLComponents(string: $0)?.host }) {
-                let shown = MCPSearchLines.flat(host)
-                if !shown.isEmpty { head += " (" + clipped(shown, 40) + ")" }
+            if let host = host(hit.url).map(MCPSearchLines.flat), !host.isEmpty {
+                head += " (" + clipped(host, 40, tokens: 16) + ")"
             }
             return head
         case .audio:
@@ -209,29 +246,44 @@ enum MCPSearchEvidence {
                 default: "speech"
                 }
             if let speaker = hit.speaker.map(MCPSearchLines.flat), !speaker.isEmpty {
-                head += " " + clipped(speaker, 30)
+                head += " " + clipped(speaker, 30, tokens: 12)
             }
             return head
         }
     }
 
     private static func excerpt(_ snippet: String) -> String {
-        clipped(MCPSearchLines.flat(snippet).replacingOccurrences(of: "\"", with: "'"), 100)
+        let plain = [MomentStore.highlightStart, MomentStore.highlightEnd].reduce(snippet) {
+            $0.replacingOccurrences(of: $1, with: "")
+        }
+        let shown = MCPSearchLines.flat(plain).replacingOccurrences(of: "\"", with: "'")
+        return clipped(shown, 100, tokens: 40)
     }
 
-    private static func clipped(_ text: String, _ limit: Int) -> String {
-        guard text.count > limit else { return text }
-        var part = text.prefix(limit - 1)
-        if let start = part.lastIndex(of: "["), text[start...].hasPrefix("[REDACTED"),
-            !part[start...].contains("]")
-        {
-            part = part[..<start]
+    private static func clipped(_ text: String, _ limit: Int, tokens: Int) -> String {
+        let scalars = Array(text.unicodeScalars)
+        guard scalars.count > limit || estimatedTokens(text) > tokens else { return text }
+        func prefix(_ count: Int) -> String {
+            String(String.UnicodeScalarView(scalars.prefix(count)))
         }
-        return String(part) + "…"
+        var keep = min(scalars.count, limit) - 1
+        while keep > 0, estimatedTokens(prefix(keep) + "…") > tokens { keep -= 1 }
+        var part = prefix(keep)
+        if let start = part.lastIndex(of: "[") {
+            let tail = String(part[start...])
+            if !tail.contains("]"), tail.hasPrefix("[REDACTED") || "[REDACTED".hasPrefix(tail) {
+                part = String(part[..<start])
+            }
+        }
+        return part + "…"
     }
 
     private static func count(_ number: Int, _ noun: String) -> String {
         "\(number) \(noun)" + (number == 1 ? "" : "s")
+    }
+
+    private static func host(_ url: String?) -> String? {
+        url.flatMap { URLComponents(string: $0)?.host }
     }
 
     private static func whole(_ date: Date) -> Date {
