@@ -9,7 +9,8 @@ private func makeRecorder(
     mic: FakeAudioInput,
     handler: CollectingHandler = CollectingHandler(),
     now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-    isAway: @escaping @Sendable () -> Bool = { false }
+    isAway: @escaping @Sendable () -> Bool = { false },
+    timing: RetryTiming = .fast
 ) throws -> AudioRecorder {
     let context = try makeTestContext()
     return AudioRecorder(
@@ -17,12 +18,63 @@ private func makeRecorder(
         chunkHandler: handler,
         inputs: [.mic: mic],
         options: AudioRecorderOptions(streams: [.mic]),
-        timing: .fast,
+        timing: timing,
         workFolder: context.dataDirectory.appendingPathComponent("work"),
         watchesSleep: false,
         isAway: isAway,
         now: now
     )
+}
+
+private final class RetryGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var asked = 0
+
+    var asks: Int { lock.withLock { asked } }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let go = lock.withLock {
+                asked += 1
+                if opened { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if go { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let waiting = lock.withLock {
+            opened = true
+            defer { waiters.removeAll() }
+            return waiters
+        }
+        waiting.forEach { $0.resume() }
+    }
+}
+
+private func lockDuringAStartAndUnlockDuringItsCleanup(
+    mic: FakeAudioInput,
+    recorder: AudioRecorder,
+    away: AwayFlag
+) async throws {
+    let starting = Task { try await recorder.start() }
+    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    mic.push(Array(repeating: 0.5, count: Int(TestAudio.rate)), startingAt: Date())
+    away.set(true)
+    var locked = RecordingState()
+    locked.isAway = true
+    await recorder.apply(locked)
+    mic.releaseStart()
+    try #require(await eventually(within: 5) { mic.isHoldingStop })
+    away.set(false)
+    await recorder.apply(RecordingState())
+    #expect(mic.startCount == 1)
+    mic.releaseStop()
+    try await starting.value
 }
 
 private final class AwayFlag: @unchecked Sendable {
@@ -312,6 +364,60 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
     #expect(chunks.last.map { $0.startedAt >= began.addingTimeInterval(2.4) } == true)
     #expect(chunks.last?.startsNewStretch == true)
     await recorder.stop()
+}
+
+@Test func anUnlockDuringTheCleanupOfALockedStartStartsTheMicAgain() async throws {
+    let away = AwayFlag()
+    let mic = FakeAudioInput(stoppingStarts: 1, holdingStoppingStarts: true, holdingStops: true)
+    let handler = CollectingHandler()
+    let recorder = try makeRecorder(mic: mic, handler: handler, isAway: { away.isOn })
+    defer {
+        mic.releaseStart()
+        mic.releaseStop()
+    }
+    try await lockDuringAStartAndUnlockDuringItsCleanup(mic: mic, recorder: recorder, away: away)
+
+    #expect(
+        await eventually(within: 5) {
+            await recorder.statusLine() == "mic recording, 0 clips saved"
+        }
+    )
+    #expect(mic.startCount == 2)
+    mic.push(TestAudio.syllables(seconds: 3), startingAt: Date())
+    await recorder.stop()
+    #expect(handler.chunks.count == 1)
+    #expect(handler.chunks.allSatisfy { $0.samples.allSatisfy { abs($0) < 0.4 } })
+}
+
+@Test func aPauseBeforeTheRestartAfterThatUnlockKeepsTheMicOff() async throws {
+    let away = AwayFlag()
+    let gate = RetryGate()
+    var timing = RetryTiming.fast
+    timing.wait = { _ in await gate.wait() }
+    let mic = FakeAudioInput(stoppingStarts: 1, holdingStoppingStarts: true, holdingStops: true)
+    let handler = CollectingHandler()
+    let recorder = try makeRecorder(
+        mic: mic,
+        handler: handler,
+        isAway: { away.isOn },
+        timing: timing
+    )
+    defer {
+        mic.releaseStart()
+        mic.releaseStop()
+        gate.open()
+    }
+    try await lockDuringAStartAndUnlockDuringItsCleanup(mic: mic, recorder: recorder, away: away)
+    try #require(await eventually(within: 5) { gate.asks == 1 })
+
+    await recorder.apply(RecordingState(paused: true))
+    gate.open()
+
+    #expect(await eventually(within: 0.3) { mic.startCount > 1 } == false)
+    #expect(await recorder.statusLine() == "mic off, 0 clips saved")
+    #expect(!mic.isRunning)
+    await recorder.stop()
+    #expect(handler.chunks.isEmpty)
 }
 
 @Test func pausingWhileWaitingForPermissionStopsChecking() async throws {
