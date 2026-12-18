@@ -179,15 +179,15 @@ struct UpdateWaitTests {
     @Test func noRestartUntilClientRequestsHaveStayedIdle() {
         var window = UpdateClientWindow()
         let start = ContinuousClock.now
-        #expect(!window.ready(busy: false, at: start))
-        #expect(!window.ready(busy: false, at: start + .milliseconds(349)))
-        #expect(window.ready(busy: false, at: start + .milliseconds(350)))
-        #expect(!window.ready(busy: true, at: start + .seconds(1)))
-        #expect(!window.ready(busy: false, at: start + .seconds(2)))
-        #expect(!window.ready(busy: true, at: start + .milliseconds(2250)))
-        #expect(!window.ready(busy: false, at: start + .seconds(3)))
-        #expect(window.ready(busy: false, at: start + .seconds(4)))
-        #expect(!window.ready(busy: false, at: start))
+        let steps: [(busy: Bool, offset: Int, ready: Bool)] = [
+            (false, 0, false), (false, 349, false), (false, 350, true),
+            (true, 1000, false), (false, 2000, false), (true, 2250, false),
+            (false, 3000, false), (false, 4000, true), (false, 0, false),
+        ]
+        for step in steps {
+            let ready = window.ready(busy: step.busy, at: start + .milliseconds(step.offset))
+            #expect(ready == step.ready)
+        }
     }
 
     @Test func holdsComeFirstThenAppStateThenTheUser() {
