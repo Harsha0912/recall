@@ -271,3 +271,18 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
     #expect(seconds(edge.frame(at: fixture.start.addingTimeInterval(40.5)), fixture) == 40)
     #expect(edge.frame(at: fixture.start.addingTimeInterval(41.2)) == nil)
 }
+
+@Test func spokenScreenKeepsNoFrameThatNoSpokenSecondCouldShow() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(-10, updated: 10, app: "Reading")
+    _ = try fixture.moment(5, app: "Popup")
+    try fixture.frameRows([3.5])
+    let spoken = try fixture.speech(0, length: 4)
+
+    let screen = try await TimelineEvidence.screen(during: span(fixture, 0, 4), context: context)
+    #expect(screen.frames.isEmpty)
+    let focused = try await TimelineEvidence.load(items: [spoken], context: context)
+    #expect(focused.frames == [[]])
+}

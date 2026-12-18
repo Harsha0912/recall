@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import RecallAudio
 import RecallKit
+import RecallScreen
 import RecallStorage
 
 @MainActor @Observable
@@ -53,6 +54,7 @@ final class TimelinePlayerModel {
     private let tick: Tick
     private let refreshDelay: Duration
     private let watchWindow: (hold: Duration, settle: Duration)
+    private let speechBackoff: Duration
     private let now: @MainActor () -> Date
     private var items: [SearchItem] = []
     private var context: CaptureContext?
@@ -65,6 +67,8 @@ final class TimelinePlayerModel {
     private var playbackTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var speechTask: Task<Void, Never>?
+    private var speechStamps: [Int: FrameStamp] = [:]
     private var probes: [Int: Int] = [:]
     private var reloading = false
     private var sounds: (stretch: Int, ready: [TimelineSource: any TimelineSound])?
@@ -89,6 +93,7 @@ final class TimelinePlayerModel {
         },
         refreshDelay: Duration = .milliseconds(500),
         watchWindow: (hold: Duration, settle: Duration) = (.seconds(2), .seconds(10)),
+        speechBackoff: Duration = .seconds(5),
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.makeSound = makeSound
@@ -96,6 +101,7 @@ final class TimelinePlayerModel {
         self.tick = tick
         self.refreshDelay = refreshDelay
         self.watchWindow = watchWindow
+        self.speechBackoff = speechBackoff
         self.now = now
     }
 
@@ -169,6 +175,7 @@ final class TimelinePlayerModel {
             loading = false
             showFrame()
             watchForFrames(token: token)
+            watchSpeech(token: token)
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             fail()
@@ -367,6 +374,51 @@ final class TimelinePlayerModel {
         await refreshTask?.value
     }
 
+    func speechWatched() async {
+        await speechTask?.value
+    }
+
+    @discardableResult
+    func refreshSpeech(_ indices: [Int], fresh: Bool = false) async -> Bool {
+        guard let context, let current = evidence, allowed() else { return false }
+        let token = loadID
+        var found: [Int: TimelineScreen?] = [:]
+        for index in indices {
+            guard let spoken = current.spoken[index] else { continue }
+            let span = RecentReplayWindow(start: spoken.start, end: spoken.end)
+            let stamp = try? await Task.detached(priority: .utility) {
+                try context.database.frameStamp(
+                    from: span.start.addingTimeInterval(-TimelineStretch.instantDwell),
+                    to: span.end
+                )
+            }.value
+            guard token == loadID else { return false }
+            guard fresh || stamp == nil || stamp != speechStamps[index] else { continue }
+            let screen = try? await TimelineEvidence.screen(during: span, context: context)
+            guard token == loadID else { return false }
+            speechStamps[index] = screen == nil ? nil : stamp
+            found[index] = .some(screen)
+        }
+        guard !found.isEmpty, !Task.isCancelled, token == loadID, allowed(),
+            var shown = evidence, shown.selection == current.selection
+        else { return false }
+        var changed = false
+        for (index, screen) in found where shown.spoken[index] != nil {
+            let frames = screen?.frames ?? []
+            let stretch = screen?.stretch ?? shown.spoken[index]
+            guard shown.frames[index] != frames || shown.spoken[index] != stretch else {
+                continue
+            }
+            shown.frames[index] = frames
+            shown.spoken[index] = stretch
+            changed = true
+        }
+        guard changed else { return false }
+        evidence = shown
+        showFrame()
+        return true
+    }
+
     func stop() {
         canAccess = { false }
         liveTask?.cancel()
@@ -389,6 +441,9 @@ final class TimelinePlayerModel {
         frameTask = nil
         refreshTask?.cancel()
         refreshTask = nil
+        speechTask?.cancel()
+        speechTask = nil
+        speechStamps = [:]
         if !reloading {
             reloadTask?.cancel()
             reloadTask = nil
@@ -464,6 +519,58 @@ final class TimelinePlayerModel {
             shown.saving = []
             self.evidence = shown
             self.refreshTask = nil
+        }
+    }
+
+    private func watchSpeech(token: UUID) {
+        speechTask?.cancel()
+        speechTask = nil
+        guard let evidence else { return }
+        let moment = now()
+        let limit = TimelineEvidence.recentLimit
+        let settle = seconds(of: watchWindow.settle)
+        let segment = FrameRecorder.segmentDuration(
+            environment: ProcessInfo.processInfo.environment
+        )
+        var spans: [Int: (slow: TimeInterval, firm: TimeInterval)] = [:]
+        for (index, stretch) in evidence.spoken {
+            let since = moment.timeIntervalSince(stretch.end)
+            guard since < limit else { continue }
+            spans[index] = (min(segment + settle, limit) - since, limit - since)
+        }
+        guard !spans.isEmpty else { return }
+        let watched = spans
+        let delay = refreshDelay
+        let backoff = speechBackoff
+        let window = watchWindow
+        speechTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            let began = clock.now
+            let cap = began + window.hold + window.settle * 3
+            var quick = began + window.hold + window.settle
+            var vetted = began
+            func due() -> [Int] {
+                let fast = clock.now < quick
+                let elapsed = seconds(of: clock.now - began)
+                return watched.filter {
+                    elapsed < $0.value.firm && (fast || elapsed < $0.value.slow)
+                }.keys.sorted()
+            }
+            while !due().isEmpty {
+                do { try await Task.sleep(for: clock.now < quick ? delay : backoff) } catch {
+                    return
+                }
+                let indices = due()
+                guard !indices.isEmpty else { break }
+                guard let self, token == self.loadID, self.allowed() else { return }
+                let fresh = clock.now - vetted >= backoff
+                if fresh { vetted = clock.now }
+                if await self.refreshSpeech(indices, fresh: fresh), clock.now < quick {
+                    quick = min(cap, clock.now + window.settle)
+                }
+            }
+            guard let self, token == self.loadID else { return }
+            self.speechTask = nil
         }
     }
 
@@ -948,4 +1055,9 @@ extension TimelinePlayerModel {
         }
         return wanted.allSatisfy { sounds.ready[$0] != nil }
     }
+}
+
+private func seconds(of duration: Duration) -> TimeInterval {
+    let parts = duration.components
+    return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
 }
