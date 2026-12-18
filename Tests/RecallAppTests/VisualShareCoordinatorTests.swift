@@ -253,9 +253,8 @@ private final class Bench {
 
     func part(of whole: VisualStill, _ region: VisualRegion, seed: UInt8) throws -> VisualStill {
         let crop = try #require(VisualCrop(region: region, frameWidth: 1920, frameHeight: 1280))
-        let height = 32
-        let width = (height * crop.width + crop.height / 2) / crop.height
-        let jpeg = try card(seed, width: width, height: height)
+        let encoded = try encodedCard(seed, width: crop.width, height: crop.height)
+        let jpeg = encoded.data
         return VisualStill(
             frameID: whole.frameID,
             capturedAt: whole.capturedAt,
@@ -263,8 +262,8 @@ private final class Bench {
             appName: "Synthetic",
             image: jpeg,
             mimeType: VisualJPEG.mimeType,
-            width: width,
-            height: height,
+            width: encoded.width,
+            height: encoded.height,
             sha256: hex(jpeg),
             crop: crop
         )
@@ -325,6 +324,15 @@ private final class Bench {
 }
 
 private func card(_ seed: UInt8, width: Int = 96, height: Int = 64) throws -> Data {
+    try encodedCard(seed, width: width, height: height).data
+}
+
+private func encodedCard(_ seed: UInt8, width: Int, height: Int) throws -> VisualJPEG.Encoded {
+    let encoded = VisualJPEG.encode(try cardImage(seed, width: width, height: height))
+    return try #require(encoded)
+}
+
+private func cardImage(_ seed: UInt8, width: Int, height: Int) throws -> CGImage {
     let context = try #require(
         CGContext(
             data: nil,
@@ -341,9 +349,8 @@ private func card(_ seed: UInt8, width: Int = 96, height: Int = 64) throws -> Da
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     context.setFillColor(red: 1 - level, green: 0.2, blue: level, alpha: 1)
     context.fill(CGRect(x: Int(seed) % 56, y: 12, width: 40, height: 40))
-    let image = try #require(context.makeImage())
-    let encoded = VisualJPEG.encode(image)
-    return try #require(encoded).data
+    let image = context.makeImage()
+    return try #require(image)
 }
 
 private func hex(_ data: Data) -> String {
@@ -684,10 +691,47 @@ struct VisualShareCoordinatorTests {
         #expect(made?.part?.outgoing.jpeg == part.image)
         #expect(made?.part?.context.jpeg == whole.image)
         #expect(made?.outgoing.count == 1)
+        #expect(made?.part?.isNative == true)
+        func sized(_ width: Int, _ height: Int) throws -> ShareStill {
+            try #require(
+                ShareStill(
+                    frameID: part.frameID,
+                    displayID: part.displayID,
+                    capturedAt: part.capturedAt,
+                    jpeg: try card(76, width: width, height: height)
+                )
+            )
+        }
+        let native = try cardImage(76, width: crop.width, height: crop.height)
+        let encodedFirst = VisualJPEG.encode(native)
+        let first = try #require(encodedFirst)
+        let encodedFallback = VisualJPEG.encode(native, byteLimit: first.data.count - 1)
+        let fallback = try #require(encodedFallback)
+        #expect(first.width == crop.width && first.height == crop.height)
+        #expect(fallback.width == 512 && fallback.height == 256)
+        let reduced = try #require(
+            ShareStill(
+                frameID: part.frameID,
+                displayID: part.displayID,
+                capturedAt: part.capturedAt,
+                jpeg: fallback.data
+            )
+        )
+        let smaller = VisualShareCoordinator.part(
+            reduced,
+            crop,
+            try shown(whole),
+            recipient,
+            whole.capturedAt
+        )
+        #expect(smaller?.part?.outgoing.width == 512)
+        #expect(smaller?.part?.isNative == false)
         let misshapen = try shown(maker.still(206, seed: 76, offset: 0))
         let elsewhere = try shown(maker.still(207, seed: 75, offset: 0))
         for (outgoing, context) in [
             (misshapen, try shown(whole)),
+            (try sized(64, 32), try shown(whole)),
+            (try sized(384, 192), try shown(whole)),
             (try shown(part), elsewhere),
             (try shown(whole), try shown(whole)),
         ] {
@@ -747,11 +791,9 @@ struct VisualShareCoordinatorTests {
         let other = try #require(VisualRegion(left: 0, top: 0, width: 400, height: 300))
         let whole = try maker.still(203, seed: 67, offset: 0)
         let part = try maker.part(of: whole, region, seed: 68)
-        for changed in [
-            try maker.part(of: whole, region, seed: 69),
-            try maker.part(of: whole, other, seed: 68),
-            whole,
-        ] {
+        let moved = try maker.part(of: whole, other, seed: 68)
+        #expect(moved.image == part.image && moved.crop != part.crop)
+        for changed in [try maker.part(of: whole, region, seed: 69), moved, whole] {
             let bench = Bench(regionSheet: VisualShareCoordinator.part)
             let pending = await bench.offer(region: region, whole: whole, part: part)
             bench.previews.parts[203] = .success(changed)

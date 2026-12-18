@@ -270,12 +270,15 @@ struct ShareApprovalView: View {
             }
         return VStack(spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.08))
+                RoundedRectangle(cornerRadius: SharePartView.corner, style: .circular)
+                    .fill(.black.opacity(0.08))
                 switch frame {
                 case .screen(let still):
                     Image(decorative: still.image, scale: 1).resizable().scaledToFit()
+                        .padding(SharePartView.inset)
                 case .part(let part):
                     Image(decorative: part.outgoing.image, scale: 1).resizable().scaledToFit()
+                        .padding(SharePartView.inset)
                 case .withheld(_, let reason):
                     VStack(spacing: 6) {
                         Image(systemName: "eye.slash")
@@ -288,8 +291,11 @@ struct ShareApprovalView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
+            .clipShape(RoundedRectangle(cornerRadius: SharePartView.corner, style: .circular))
+            .overlay(
+                RoundedRectangle(cornerRadius: SharePartView.corner, style: .circular)
+                    .strokeBorder(.primary.opacity(0.06))
+            )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             Text(caption(frame, time: time))

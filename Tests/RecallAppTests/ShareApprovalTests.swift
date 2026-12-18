@@ -302,6 +302,8 @@ private func part(
     return try #require(made)
 }
 
+private typealias Pixel = (red: Int, green: Int, blue: Int)
+
 @MainActor
 private struct Node {
     let object: AnyObject
@@ -319,6 +321,11 @@ private struct Node {
     var identifier: String? {
         let read: (() -> String)? = object.accessibilityIdentifier
         return read?()
+    }
+
+    var value: String? {
+        let read: (() -> Any?)? = object.accessibilityValue
+        return (read?() ?? nil) as? String
     }
 
     var frame: NSRect? {
@@ -1000,7 +1007,19 @@ struct ShareApprovalTests {
         harness.key("\r", code: 36)
         #expect(await harness.click(NSPoint(x: 2, y: 2)) == false)
         let screen = try #require(harness.node { $0.label?.hasPrefix("Screen at ") == true })
-        let tile = try #require(harness.center(screen))
+        let tileRect = try #require(harness.rect(screen))
+        let tileCorners = try corners(
+            of: try still(),
+            in: tileRect,
+            harness: harness,
+            name: "tile",
+            matching: { $0.red > 160 && $0.blue > 160 && $0.red > $0.green + 100 }
+        )
+        #expect(tileCorners.whole && tileCorners.shown == [true, true, true, true])
+        let shownScreen = try #require(
+            harness.node { $0.label?.hasPrefix("Screen at ") == true }
+        )
+        let tile = try #require(harness.center(shownScreen))
         #expect(harness.hit(tile)?.label?.hasPrefix("Screen at ") == true)
         #expect(harness.hit(tile)?.role != .button)
         #expect(await harness.click(tile) == false)
@@ -1797,13 +1816,13 @@ struct ShareApprovalTests {
         #expect(whole.outgoing == [outgoing])
         #expect(!whole.outgoing.contains(context))
         #expect(whole.summary == "1 part of a screen")
-        #expect(try material(frames: [.part(part()), .screen(still(2, at: later))]) == nil)
-        #expect(
-            try material(frames: [
-                .withheld(capturedAt: moment.addingTimeInterval(-1), reason: .notSaved),
-                .part(part()),
-            ]) == nil
-        )
+        let crowded: [ShareFrame] = [.part(try part()), .screen(try still(2, at: later))]
+        #expect(ShareMaterial(time: moment, recipient: assistant, frames: crowded) == nil)
+        let withGap: [ShareFrame] = [
+            .withheld(capturedAt: moment.addingTimeInterval(-1), reason: .notSaved),
+            .part(try part()),
+        ]
+        #expect(ShareMaterial(time: moment, recipient: assistant, frames: withGap) == nil)
     }
 
     @Test func aPartBindsItsRegionGeometryAndBothPictures() throws {
@@ -1897,6 +1916,55 @@ struct ShareApprovalTests {
     }
 
     @MainActor
+    private func corners(
+        of still: ShareStill,
+        in panel: CGRect,
+        harness: Harness,
+        name: String,
+        matching: (Pixel) -> Bool
+    ) throws -> (whole: Bool, shown: [Bool]) {
+        let bitmap = try harness.pixels(name)
+        func pixel(_ x: Int, _ y: Int) -> Pixel {
+            let offset = (y * bitmap.width + x) * 4
+            return (
+                Int(bitmap.bytes[offset]), Int(bitmap.bytes[offset + 1]),
+                Int(bitmap.bytes[offset + 2])
+            )
+        }
+        let columns =
+            max(
+                0,
+                Int((panel.minX * bitmap.scale).rounded())
+            )..<min(bitmap.width, Int((panel.maxX * bitmap.scale).rounded()))
+        let rows =
+            max(
+                0,
+                Int((panel.minY * bitmap.scale).rounded())
+            )..<min(bitmap.height, Int((panel.maxY * bitmap.scale).rounded()))
+        var found: (left: Int, top: Int, right: Int, bottom: Int)?
+        for y in rows {
+            for x in columns where matching(pixel(x, y)) {
+                found =
+                    found.map {
+                        (min($0.left, x), min($0.top, y), max($0.right, x), max($0.bottom, y))
+                    }
+                    ?? (x, y, x, y)
+            }
+        }
+        let box = try #require(found)
+        let width = box.right - box.left + 1
+        let height = box.bottom - box.top + 1
+        let whole =
+            abs(width * still.height - height * still.width) <= 2 * (still.width + still.height)
+        let shown = [
+            (box.left, box.top), (box.right, box.top), (box.left, box.bottom),
+            (box.right, box.bottom),
+        ]
+        .map { matching(pixel($0.0, $0.1)) }
+        return (whole, shown)
+    }
+
+    @MainActor
     @Test(.timeLimit(.minutes(1))) func aPartSendsOnlyTheCutAndOutlinesItLocally() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
@@ -1915,6 +1983,7 @@ struct ShareApprovalTests {
         let outgoingNode = try #require(
             harness.node { $0.label?.hasPrefix("Will be shared: part of the screen at ") == true }
         )
+        let outgoingRect = try #require(harness.rect(outgoingNode))
         #expect(outgoingNode.label?.hasSuffix(", 768 by 360 pixels") == true)
         #expect(outgoingNode.identifier == "recall.share.outgoing")
         let contextNode = try #require(
@@ -1922,21 +1991,19 @@ struct ShareApprovalTests {
                 $0.label?.hasPrefix("Only on this Mac, not shared: whole screen at ") == true
             }
         )
+        let contextRect = try #require(harness.rect(contextNode))
         #expect(contextNode.label?.hasSuffix(" with the shared part outlined") == true)
         #expect(contextNode.identifier == "recall.share.context")
-        #expect(harness.node { $0.label == shown.label } != nil)
+        let labelNode = try #require(harness.node { $0.identifier == "recall.share.part" })
+        #expect((labelNode.label ?? labelNode.value) == shown.label)
 
-        let contextRect = try #require(harness.rect(contextNode))
-        let outgoingRect = try #require(harness.rect(outgoingNode))
         #expect(outgoingRect.maxX <= contextRect.minX)
         for panel in [contextRect, outgoingRect] {
             #expect(panel.width > 150 && panel.height > 150)
             #expect(harness.host.bounds.contains(panel))
         }
-        let expected = shown.outline(in: contextRect.size).offsetBy(
-            dx: contextRect.minX,
-            dy: contextRect.minY
-        )
+        let inner = contextRect.insetBy(dx: SharePartView.inset, dy: SharePartView.inset)
+        let expected = shown.outline(in: inner.size).offsetBy(dx: inner.minX, dy: inner.minY)
         let bitmap = try harness.pixels("part")
         var found: CGRect?
         var outgoingOrange = 0
@@ -1978,6 +2045,48 @@ struct ShareApprovalTests {
         #expect(colours.contextMagenta > area(contextRect) / 4)
         #expect(abs(outline.minX - expected.minX) <= 3 && abs(outline.maxX - expected.maxX) <= 3)
         #expect(abs(outline.minY - expected.minY) <= 3 && abs(outline.maxY - expected.maxY) <= 3)
+
+        let isBlue = { (pixel: Pixel) in pixel.blue > 200 && pixel.blue > pixel.red + 100 }
+        let shownCorners = try corners(
+            of: shown.outgoing,
+            in: outgoingRect,
+            harness: harness,
+            name: "part-corners",
+            matching: isBlue
+        )
+        #expect(shownCorners.whole && shownCorners.shown == [true, true, true, true])
+        let box = outgoingRect.insetBy(dx: SharePartView.inset, dy: SharePartView.inset)
+        let tall = 600
+        let wide = Int((box.width / box.height * CGFloat(tall) * 1200 / 1920).rounded())
+        let snug = try #require(
+            ShareRegion(
+                left: 0,
+                top: 0,
+                width: wide,
+                height: tall,
+                frameWidth: 1920,
+                frameHeight: 1200
+            )
+        )
+        let filling = try part(outgoing: cut(snug), region: snug)
+        let aspect = CGFloat(filling.outgoing.width) / CGFloat(filling.outgoing.height)
+        #expect(abs(aspect - box.width / box.height) < 0.01)
+        let fillingModel = makeModel(sink, clock: clock)
+        fillingModel.review(try material(frames: [.part(filling)]))
+        let fillingHarness = Harness(fillingModel)
+        defer { fillingHarness.close() }
+        let fillingNode = try #require(
+            fillingHarness.node { $0.identifier == "recall.share.outgoing" }
+        )
+        let fillingRect = try #require(fillingHarness.rect(fillingNode))
+        let fillingCorners = try corners(
+            of: filling.outgoing,
+            in: fillingRect,
+            harness: fillingHarness,
+            name: "part-filling",
+            matching: isBlue
+        )
+        #expect(fillingCorners.whole && fillingCorners.shown == [true, true, true, true])
 
         #expect(harness.host.fittingSize.width == 560)
         #expect(harness.host.fittingSize.height <= 640)

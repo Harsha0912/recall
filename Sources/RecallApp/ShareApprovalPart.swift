@@ -31,6 +31,8 @@ extension SharePart {
 @MainActor
 struct SharePartView: View {
     static let outlineColor = Color(red: 1, green: 0.6, blue: 0)
+    static let corner: CGFloat = 12
+    static let inset = (corner * (1 - 0.5.squareRoot())).rounded(.up)
 
     let part: SharePart
     let height: CGFloat
@@ -81,13 +83,17 @@ struct SharePartView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.08))
-                content()
+                RoundedRectangle(cornerRadius: Self.corner, style: .circular)
+                    .fill(.black.opacity(0.08))
+                content().padding(Self.inset)
             }
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
+            .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .circular))
+            .overlay(
+                RoundedRectangle(cornerRadius: Self.corner, style: .circular)
+                    .strokeBorder(.primary.opacity(0.06))
+            )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityIdentifier(identifier)
