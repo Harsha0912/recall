@@ -9,6 +9,7 @@ struct TimelineZoom: Equatable, Sendable {
 }
 
 enum TimelineZoomGesture: Equatable {
+    case hold(Bool)
     case scrub(CGFloat)
     case zoom(CGFloat, at: CGFloat?)
     case pan(CGFloat)
@@ -94,7 +95,7 @@ struct TimelineViewport {
     func applying(_ gesture: TimelineZoomGesture, playhead: TimeInterval) -> TimelineZoom {
         let focus = shows(playhead) ? x(offset: playhead) : width / 2
         switch gesture {
-        case .scrub: return zoom
+        case .hold, .scrub: return zoom
         case .zoom(let factor, let x): return zooming(by: factor, at: x ?? focus)
         case .pan(let points), .edge(let points, _): return panning(by: points)
         case .fit: return .fit
@@ -194,6 +195,7 @@ struct TimelineZoomSurface: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
+            gesture(.hold(true))
             drag(to: location(of: event))
         }
 
@@ -203,6 +205,7 @@ struct TimelineZoomSurface: NSViewRepresentable {
 
         override func mouseUp(with event: NSEvent) {
             stopEdge()
+            gesture(.hold(false))
         }
 
         override func scrollWheel(with event: NSEvent) {

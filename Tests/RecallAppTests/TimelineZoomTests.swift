@@ -37,9 +37,17 @@ private final class ZoomStage {
     let window: NSWindow
     let host: NSHostingView<ZoomHost>
 
-    init(_ fixture: TimelineFixture, _ items: [SearchItem]) async throws {
+    init(
+        _ fixture: TimelineFixture,
+        _ items: [SearchItem],
+        tick: TimelinePlayerModel.Tick? = nil
+    ) async throws {
         ticks = TickScript()
-        player = ticks.player(sounds)
+        if let tick {
+            player = TimelinePlayerModel(makeSound: sounds.make, tick: tick)
+        } else {
+            player = ticks.player(sounds)
+        }
         await player.load(items: items, context: fixture.context)
         let size = NSSize(width: Self.trackWidth + 106, height: 80)
         window = NSWindow(
@@ -301,6 +309,42 @@ func timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd() async throws {
     surface.mouseUp(with: try stage.pointer(.leftMouseUp, -200))
     #expect(try stage.click(0) == 0)
     #expect(!stage.player.playing && stage.ticks.count == 0 && stage.sounds.events.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func timelineZoomEdgeDragDuringPlaybackScrollsWithoutJumping() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let stage = try await ZoomStage(fixture, [try fixture.speech(0, length: 40)]) {
+        try await Task.sleep(for: .milliseconds(50))
+        return 0.05
+    }
+    defer { stage.close() }
+    let surface = try #require(stage.surface)
+    let width = ZoomStage.trackWidth
+
+    #expect(try stage.click(0) == 0)
+    #expect(try await stage.key(24, "="))
+    #expect(try await stage.key(24, "="))
+    #expect(abs(try stage.click(width) - 10) < 0.05)
+    surface.mouseDown(with: try stage.pointer(.leftMouseDown, width - 1))
+    try stage.drag(width + 1)
+    stage.player.play()
+    #expect(stage.player.playing)
+    var highest = stage.player.offset
+    for _ in 0..<20 {
+        try await Task.sleep(for: .milliseconds(25))
+        highest = max(highest, stage.player.offset)
+    }
+    #expect(highest < 12)
+    surface.mouseUp(with: try stage.pointer(.leftMouseUp, width + 1))
+    try await Task.sleep(for: .milliseconds(150))
+    stage.player.pause()
+    try await stage.settle()
+    let stopped = stage.player.offset
+    #expect(try stage.click(0) <= stopped)
+    #expect(try stage.click(width) >= stopped)
+    #expect(!stage.player.playing && stage.sounds.events.isEmpty)
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))

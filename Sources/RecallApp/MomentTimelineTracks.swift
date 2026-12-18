@@ -35,6 +35,8 @@ struct MomentTimelineTracks: View {
 
     @State private var zoom = TimelineZoom.fit
     @State private var width: CGFloat = 0
+    @State private var held = false
+    @State private var released = false
 
     private static let lane: CGFloat = 15
     private static let spacing: CGFloat = 4
@@ -118,7 +120,13 @@ struct MomentTimelineTracks: View {
                 width = $0
             }
             .onChange(of: offset) { old, new in
-                if let followed = viewport.following(from: old, to: new) { zoom = followed }
+                guard !held else { return }
+                if released {
+                    released = false
+                    if !viewport.shows(new) { zoom = viewport.revealing(new) }
+                } else if let followed = viewport.following(from: old, to: new) {
+                    zoom = followed
+                }
             }
             .accessibilityElement()
             .accessibilityLabel("Playhead")
@@ -201,6 +209,9 @@ struct MomentTimelineTracks: View {
             zoom: zoom
         )
         switch gesture {
+        case .hold(let down):
+            held = down
+            released = !down
         case .scrub(let x):
             seek(viewport.offset(x: x))
         case .edge(_, let x):
