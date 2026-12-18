@@ -273,7 +273,7 @@ enum MCPSearchEvidence {
 
     private static func excerpt(_ snippet: String) -> String {
         let plain = [MomentStore.highlightStart, MomentStore.highlightEnd].reduce(snippet) {
-            $0.replacingOccurrences(of: $1, with: "")
+            $0.replacingOccurrences(of: $1, with: "", options: .literal)
         }
         let shown = MCPSearchLines.flat(plain).replacingOccurrences(of: "\"", with: "'")
         return clipped(shown, 100, tokens: 40)

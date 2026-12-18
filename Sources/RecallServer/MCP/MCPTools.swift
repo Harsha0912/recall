@@ -183,7 +183,7 @@ struct MCPTools: Sendable {
     private static let highlights = Set([MomentStore.highlightStart, MomentStore.highlightEnd])
 
     private static func unhighlighted(_ text: String) -> String {
-        highlights.reduce(text) { $0.replacingOccurrences(of: $1, with: "") }
+        highlights.reduce(text) { $0.replacingOccurrences(of: $1, with: "", options: .literal) }
     }
 
     static func masked(_ value: JSONValue, key: String? = nil) -> JSONValue {

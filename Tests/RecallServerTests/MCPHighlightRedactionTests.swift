@@ -58,11 +58,16 @@ private let githubBody = String(githubPlaceholder.dropFirst(4))
         ("**password**: \(placeholder) Bearer \(bearerPlaceholder)", placeholder),
         ("password: **\(placeholder)** **Bearer** \(bearerPlaceholder)", bearerPlaceholder),
         ("**token**: \(githubPlaceholder) **PIN**: 4321", "4321"),
+        ("login **pass**\u{200C}word: \(placeholder) ok", placeholder),
+        ("login **password**\u{200C}= \(placeholder)", placeholder),
     ]
     for (text, secret) in cases {
         let shown = MCPTools.outgoingSnippet(text)
         #expect(!shown.contains(secret), "\(text)")
-        #expect(!MCPTools.outgoing(text.replacingOccurrences(of: "**", with: "")).contains(secret))
+        #expect(
+            !MCPTools.outgoing(text.replacingOccurrences(of: "**", with: "", options: .literal))
+                .contains(secret)
+        )
     }
 }
 
@@ -86,12 +91,25 @@ private let githubBody = String(githubPlaceholder.dropFirst(4))
     }
 }
 
+@Test func evidenceExcerptsStripHighlightsBeforeInvisibleJoiners() {
+    let hit = SearchResult(
+        kind: .screen,
+        startedAt: Date(timeIntervalSince1970: 1_741_078_800),
+        snippet: "login **pass**\u{200C}word: \(placeholder) ok",
+        app: "Browser"
+    )
+    let reply = SearchReply(mode: .keyword, results: [hit])
+    let text = MCPSearchEvidence.text(reply, now: Date(timeIntervalSince1970: 1_741_080_000))
+    #expect(!text.contains(placeholder))
+}
+
 @Test func textOutsideSearchSnippetsKeepsItsMarkers() {
     let text = "x = 2**32; y = f(**kwargs); glob src/**/*.swift; **Password**: ask ops"
     #expect(MCPTools.outgoing(text) == text)
     let json = MCPTools.masked(.object(["text": .string(text), "snippet": .string(text)]))
     #expect(json.objectValue?["text"] == .string(text))
-    #expect(json.objectValue?["snippet"] != .string(text))
+    let plain = text.replacingOccurrences(of: "**", with: "", options: .literal)
+    #expect(json.objectValue?["snippet"] == .string(MCPTools.outgoing(plain)))
 }
 
 private func highlightTools(_ folder: URL) throws -> MCPTools {
