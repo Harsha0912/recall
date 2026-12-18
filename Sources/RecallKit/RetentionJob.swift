@@ -33,6 +33,9 @@ public struct RetentionJob: Sendable {
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
         let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
+        let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
+        let expiring = local.expiring
+        let witnesses = Set(expiring.flatMap(\.files))
         var report = try database.inTransaction {
             let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
             let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
@@ -43,8 +46,9 @@ public struct RetentionJob: Sendable {
                     policy: policy,
                     dryRun: true,
                     audioSegments: audio.filter { $0.startedAt < audioEnd },
-                    videoSegments: video
+                    videoSegments: video.filter { !witnesses.holdsWitness(of: $0) }
                 )
+                report.localOnly = expiring.count
                 if let textCutoff {
                     let rows = try database.recentRows(since: textCutoff)
                     report.textRecords = rows.allTextRows - rows.textRows
@@ -71,10 +75,16 @@ public struct RetentionJob: Sendable {
         }
         let directory = mediaFolder.dataDirectory
         report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
+        report.localOnly = local.expired?.removed ?? report.localOnly
+        report.fileErrors += local.errors
         if dryRun {
             report.budget = storageBudget(now: now)?.dryRun(
                 now: now,
-                leaving: (report.videoSegments, report.audioSegments)
+                leaving: StorageBudget.Leaving(
+                    video: report.videoSegments,
+                    audio: report.audioSegments,
+                    localOnly: expiring
+                )
             )
             return report
         }
@@ -93,6 +103,24 @@ public struct RetentionJob: Sendable {
         }
         report.budget = storageBudget(now: now)?.enforce(now: now, keepsMedia: keepsMedia)
         return report
+    }
+
+    private var coverage: CoverageRetention {
+        CoverageRetention(database: database, folder: mediaFolder)
+    }
+
+    private func localOnly(endedBefore cutoff: Date, dryRun: Bool)
+        -> (expiring: [LocalOnlyMaterial], expired: CoverageExpiry?, errors: [String])
+    {
+        do {
+            if dryRun {
+                return (try coverage.localOnly(endedBefore: cutoff), nil, [])
+            }
+            let expired = try coverage.expire(endedBefore: cutoff)
+            return ([], expired, expired.errors)
+        } catch {
+            return ([], nil, ["local-only video: \(error)"])
+        }
     }
 
     private func storageBudget(now: Date) -> StorageBudget? {
@@ -133,8 +161,11 @@ public struct RetentionJob: Sendable {
         let files = report.audioSegments.map(\.file) + report.videoSegments.map(\.file)
         for file in files {
             do {
+                let present = try FileManager.default.fileExists(
+                    atPath: mediaFolder.url(for: file).path
+                )
                 try mediaFolder.delete(file)
-                report.filesDeleted += 1
+                if present { report.filesDeleted += 1 }
                 try removeFolderIfEmpty(containing: file)
             } catch {
                 report.fileErrors.append("\(file): \(error)")
