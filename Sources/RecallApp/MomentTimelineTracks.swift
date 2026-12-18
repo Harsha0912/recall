@@ -112,7 +112,11 @@ struct MomentTimelineTracks: View {
                 )
             }
             .frame(height: Self.height)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                width = $0
+            }
             .onChange(of: offset) { old, new in
                 if let followed = viewport.following(from: old, to: new) { zoom = followed }
             }
