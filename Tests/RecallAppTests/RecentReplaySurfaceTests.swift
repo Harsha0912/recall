@@ -204,17 +204,14 @@ private final class Store {
             moments: { window in
                 self.scanned.append(window)
                 return self.shown.filter {
-                    $0.timestamp < window.upperBound
-                        && ($0.updatedAt ?? $0.timestamp) >= window.lowerBound
+                    $0.timestamp >= window.lowerBound && $0.timestamp < window.upperBound
                 }
             },
             before: { lower in
                 self.carried.append(lower)
-                return self.shown.filter {
-                    $0.timestamp < lower
-                        && ($0.updatedAt ?? $0.timestamp)
-                            >= lower.addingTimeInterval(-MomentStore.onScreenLimit)
-                }.max { $0.timestamp < $1.timestamp }
+                return self.shown.filter { $0.timestamp < lower }.max {
+                    $0.timestamp < $1.timestamp
+                }
             },
             nextMoment: { date in self.shown.map(\.timestamp).filter { $0 > date }.min() }
         )
@@ -268,6 +265,26 @@ private final class Store {
     #expect(inside.allSatisfy { $0.lowerBound >= at(0) && $0.upperBound <= at(30) })
     let later = await RecentFrameRanges.load([at(700)...at(730)], now: at(730), database: database)
     #expect(later.isEmpty)
+}
+
+@Test func recentSavesCarryALongOpenMomentFromFarBack() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let database = fixture.context.database
+    try database.moments.insert(moment(-50_000, updated: -10))
+    try database.moments.insert(moment(0, updated: 3_000))
+    let ranges = await RecentFrameRanges.load(
+        [at(3_100)...at(3_130)],
+        now: at(3_130),
+        database: database
+    )
+    #expect(ranges == [at(3_100)...at(3_130)])
+    let ended = await RecentFrameRanges.load(
+        [at(5_000)...at(5_030)],
+        now: at(5_030),
+        database: database
+    )
+    #expect(ended.isEmpty)
 }
 
 @Test func replayMenuItemFollowsTheSearchGate() {

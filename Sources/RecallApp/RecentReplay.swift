@@ -45,16 +45,10 @@ enum RecentFrameRanges {
                 for: asked,
                 now: now,
                 moments: {
-                    try store.moments(from: $0.lowerBound, to: $0.upperBound, withText: false)
+                    try store.recentMoments(from: $0.lowerBound, to: $0.upperBound, limit: .max)
                 },
                 before: { lower in
-                    try store.moments(
-                        from: lower.addingTimeInterval(-MomentStore.onScreenLimit),
-                        to: lower,
-                        limit: 1,
-                        newestFirst: true,
-                        withText: false
-                    ).first
+                    try store.recentMoments(from: .distantPast, to: lower, limit: 1).first
                 },
                 nextMoment: { try store.nextTimestamp(after: $0) }
             )) ?? []
