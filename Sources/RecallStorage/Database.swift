@@ -10,6 +10,8 @@ final class Database {
 
     private let lock = NSRecursiveLock()
 
+    private var afterCommit: [() -> Void] = []
+
     init(
         url: URL,
         key: Data,
@@ -92,11 +94,16 @@ final class Database {
     func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
         try locked {
             try execute("BEGIN IMMEDIATE")
+            afterCommit = []
             do {
                 let result = try body()
                 try execute("COMMIT")
+                let committed = afterCommit
+                afterCommit = []
+                for action in committed { action() }
                 return result
             } catch {
+                afterCommit = []
                 try? execute("ROLLBACK")
                 throw error
             }
@@ -109,15 +116,24 @@ final class Database {
                 return try inTransaction(body)
             }
             try execute("SAVEPOINT recall_write")
+            let queued = afterCommit.count
             do {
                 let result = try body()
                 try execute("RELEASE recall_write")
                 return result
             } catch {
+                afterCommit.removeSubrange(min(queued, afterCommit.count)...)
                 try? execute("ROLLBACK TO recall_write")
                 try? execute("RELEASE recall_write")
                 throw error
             }
+        }
+    }
+
+    func whenCommitted(_ action: @escaping () -> Void) {
+        locked {
+            guard sqlite3_get_autocommit(handle) == 0 else { return action() }
+            afterCommit.append(action)
         }
     }
 

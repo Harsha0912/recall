@@ -17,7 +17,9 @@ public final class VideoStore: @unchecked Sendable {
     }
 
     func dropped(_ segments: [VideoSegment]) -> [VideoSegment] {
-        coverage?.discard(witnesses: segments.map(\.file))
+        guard let coverage, !segments.isEmpty else { return segments }
+        let files = segments.map(\.file)
+        database.whenCommitted { coverage.discard(witnesses: files) }
         return segments
     }
 

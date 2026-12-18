@@ -144,7 +144,118 @@ private struct CoverageRig {
     }
 }
 
+private struct ForcedFailure: Error {}
+
 @Suite struct CoverageStoreTests {
+    @Test func aRolledBackDeleteKeepsRowsAndBytesThenARealDeleteRemovesThem() throws {
+        let rig = try CoverageRig()
+        let apps = VisibleApps(bundleIDs: ["com.allowed"], browserWindows: 0)
+        let shared = try rig.shareable(from: 0, frames: [1], apps: apps)
+        let local = try rig.localOnly(from: 1_000, frames: [1_001])
+        try rig.writer.record(
+            gaps: [CoverageSlot(start: rig.at(2_000), end: rig.at(2_100), state: .blocked(.away))],
+            displayID: 1,
+            session: rig.session
+        )
+        let frame = try #require(try rig.frames().first)
+        let filesBefore = rig.coverageFiles().sorted()
+        let everything = (from: Date(timeIntervalSince1970: 0), to: Date.distantFuture)
+        let pending = try rig.files.write(
+            Data("pending".utf8),
+            kind: .audio,
+            startedAt: Date(),
+            fileExtension: "m4a"
+        )
+        try PendingMediaRows.keep(
+            .audio(
+                AudioSegment(
+                    stream: .mic,
+                    file: pending,
+                    startedAt: Date(),
+                    endedAt: Date(),
+                    bytes: try EncryptedFileStore.size(of: rig.files.folder.url(for: pending))
+                )
+            ),
+            in: rig.files
+        )
+
+        #expect(throws: POSIXError.self) {
+            try rig.database.deleteRecords(
+                from: everything.from,
+                to: everything.to,
+                discardPendingIn: rig.files.folder,
+                removePending: { _ in throw POSIXError(.EIO) }
+            )
+        }
+        let video = rig.database.video
+        let deletes: [() throws -> Void] = [
+            { try video.deleteSegments(from: everything.from, to: everything.to) },
+            { try video.deleteSegments(endedBefore: everything.to) },
+            { for row in try rig.rows() { try video.deleteSegment(id: try #require(row.id)) } },
+        ]
+        for delete in deletes {
+            #expect(throws: ForcedFailure.self) {
+                try rig.database.inTransaction {
+                    try delete()
+                    #expect(try rig.rows().isEmpty)
+                    throw ForcedFailure()
+                }
+            }
+        }
+
+        #expect(try rig.rows().count == 3)
+        #expect(rig.coverageFiles().sorted() == filesBefore)
+        #expect(try rig.files.read(shared.file) == Data("movie 0.0".utf8))
+        #expect(try rig.reader.movieStore().read(local.file) == Data("local pixels".utf8))
+        guard case .allowed = try rig.reader.shareVerdict(for: frame) else {
+            Issue.record("the attested frame must still be provable after a rollback")
+            return
+        }
+        let shown = try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(3_000))
+        #expect(shown.map(\.movie) == [local])
+        #expect(try rig.reader.isLive(try #require(shown.first)))
+        let before = try rig.reader.coverage(from: rig.at(2_000), to: rig.at(2_100), displayID: 1)
+        #expect(before.map(\.answer) == [.blocked(.away)])
+
+        let deleted = try rig.database.deleteRecords(
+            from: everything.from,
+            to: everything.to,
+            discardPendingIn: rig.files.folder
+        )
+
+        #expect(deleted.videoSegments.count == 3)
+        #expect(try rig.rows().isEmpty)
+        #expect(rig.coverageFiles().isEmpty)
+        #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(3_000)).isEmpty)
+        #expect(try !rig.reader.isLive(try #require(shown.first)))
+        #expect(try rig.reader.shareVerdict(for: frame) == .refused(.deleted))
+        #expect(throws: (any Error).self) { try rig.reader.movieStore().read(local.file) }
+        let after = try rig.reader.coverage(from: rig.at(0), to: rig.at(3_000), displayID: 1)
+        #expect(after.map(\.answer) == [.unknown(.noRecord)])
+    }
+
+    @Test func aRolledBackInnerScopeKeepsItsFilesWhileTheOuterDeleteCommits() throws {
+        let rig = try CoverageRig()
+        let kept = try rig.localOnly(from: 0, frames: [1])
+        _ = try rig.localOnly(from: 1_000, frames: [1_001])
+
+        try rig.database.inTransaction {
+            #expect(throws: ForcedFailure.self) {
+                try rig.database.database.inWriteScope {
+                    try rig.database.video.deleteSegments(from: rig.at(0), to: rig.at(10))
+                    throw ForcedFailure()
+                }
+            }
+            try rig.database.video.deleteSegments(from: rig.at(1_000), to: rig.at(1_010))
+            #expect(rig.coverageFiles().count == 4)
+        }
+
+        #expect(rig.coverageFiles().count == 2)
+        let left = try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(2_000))
+        #expect(left.map(\.movie) == [kept])
+        #expect(try rig.reader.movieStore().read(kept.file) == Data("local pixels".utf8))
+    }
+
     @Test func localOnlySegmentIsUnreachableThroughFrameRowsAndMediaFolder() throws {
         let rig = try CoverageRig()
         let movie = try rig.localOnly(from: 0, frames: [1, 2])
