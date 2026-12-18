@@ -272,8 +272,25 @@ struct TimelineEvidence: Sendable {
             periods: inside + before,
             bounded: true
         )
+        let database = context.database
+        let own = TimelineStretch(
+            start: window.start,
+            end: window.end,
+            periods: inside,
+            bounded: true
+        )
         let reach = TimelineScreen(stretch: stretch, frames: []).leadIn
-        let found = try frames(in: reach, database: context.database, verify: false, strict: true)
+        let during = try frames(in: own, database: database, verify: false, strict: true)
+        let lead = try frames(in: reach, database: database, verify: false, strict: true)
+            .filter { $0.record.capturedAt < window.start }
+        let ids = Set(during.compactMap(\.record.id))
+        let extra = lead.filter { frame in frame.record.id.map { !ids.contains($0) } ?? false }
+        let found = (during + extra)
+            .sorted {
+                $0.record.capturedAt != $1.record.capturedAt
+                    ? $0.record.capturedAt < $1.record.capturedAt
+                    : ($0.record.id ?? 0) < ($1.record.id ?? 0)
+            }
         return TimelineScreen(stretch: stretch, frames: Self.showable(found, in: stretch))
     }
 

@@ -300,7 +300,8 @@ final class MomentDetailModel {
         guard let screen, let spokenAt, canAccess() else { return }
         let time = spokenAt.addingTimeInterval(position)
         let next = screen.frame(at: time)
-        if next == nil, screenFrame == nil {
+        let local = !localDisplays.isEmpty
+        if next == nil, screenFrame == nil, local {
             if localPicture?.covers(time) == true { return }
             if playing, let asked = localAsked, localPicture == nil,
                 asked.token == imageID || abs(time.timeIntervalSince(asked.time)) < 0.5
@@ -308,7 +309,7 @@ final class MomentDetailModel {
                 return
             }
         }
-        guard next != screenFrame || (next == nil && !localDisplays.isEmpty) else { return }
+        guard next != screenFrame || (next == nil && (local || localAsked != nil)) else { return }
         screenFrame = next
         localPicture = nil
         screenTask?.cancel()
@@ -318,10 +319,11 @@ final class MomentDetailModel {
         guard let next, let context else {
             frameLoading = false
             screenTask = nil
-            if let context, !localDisplays.isEmpty {
+            if let context, local {
                 showLocal(at: time, token: token, context: context)
             } else {
                 previewMessage = nil
+                localAsked = nil
             }
             return
         }
@@ -499,6 +501,7 @@ final class MomentDetailModel {
         playback = nil
         sound = .asking
         soundPlan = SoundPlan(audio(), gate: gate)
+        showScreen()
     }
 
     func seek(to value: TimeInterval) {

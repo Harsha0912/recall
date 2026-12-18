@@ -499,3 +499,25 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
     #expect(model.image == nil)
     model.stop()
 }
+
+@Test func aLeadInFrameOnAnotherDisplayLeavesFramesSavedDuringTheSpeechAlone() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(30, updated: 40, app: "Reading")
+    try fixture.frameRows([33.5], display: 2)
+    try fixture.frameRows([34.5, 36])
+    let spoken = try fixture.speech(35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [35.5, 36.5]) == [34.5, 36])
+}
+
+@Test func textThatStartsDuringTheSpeechStopsAFrameSavedBeforeIt() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 30, app: "Later")
+    try fixture.frameRows([35, 40])
+    _ = try fixture.moment(37.2, app: "Popup")
+    let spoken = try fixture.speech(35.25, length: 2.5)
+
+    #expect(try await everywhere(fixture, spoken, at: [36.9, 37.3]) == [35, nil])
+}
