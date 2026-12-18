@@ -99,18 +99,37 @@ enum PeerSocket {
     }
 
     static func send(_ fd: Int32, _ data: Data) -> Bool {
-        write(fd, data) == data.count
-    }
-
-    static func write(_ fd: Int32, _ data: Data) -> Int {
         data.withUnsafeBytes { buffer in
-            guard let base = buffer.baseAddress else { return 0 }
+            guard let base = buffer.baseAddress else { return true }
             var offset = 0
             while offset < buffer.count {
                 let sent = Darwin.write(fd, base + offset, buffer.count - offset)
                 if sent < 0 && errno == EINTR { continue }
-                guard sent > 0 else { break }
+                guard sent > 0 else { return false }
                 offset += sent
+            }
+            return true
+        }
+    }
+
+    static func release(_ fd: Int32, _ data: Data, within limit: Duration = .seconds(10)) -> Int {
+        let deadline = ContinuousClock.now + limit
+        return data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return 0 }
+            var offset = 0
+            while offset < buffer.count {
+                let sent = Darwin.send(fd, base + offset, buffer.count - offset, MSG_DONTWAIT)
+                if sent > 0 {
+                    offset += sent
+                    continue
+                }
+                if sent < 0 && errno == EINTR { continue }
+                guard sent < 0, errno == EAGAIN || errno == EWOULDBLOCK else { break }
+                let left = deadline - ContinuousClock.now
+                guard left > .zero else { break }
+                var watched = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let milliseconds = Int32(min(left.components.seconds * 1_000 + 1, 10_000))
+                if poll(&watched, 1, milliseconds) < 0 && errno != EINTR { break }
             }
             return offset
         }

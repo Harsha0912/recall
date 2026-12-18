@@ -482,9 +482,10 @@ struct PeerTransportTests {
         #expect(app.waitForRelease(admission, id: 2) == [.whole])
         relay.closeInput()
         #expect(relay.end() == .clientClosed)
+        #expect(app.session(admission)?.releases.withLock { $0 } == [1: [.whole], 2: [.whole]])
     }
 
-    @Test func aReplyAfterTheConnectionEndsIsNeverWrittenAndReleasesNothing() throws {
+    @Test func aReplyAfterTheConnectionEndsReachesNobodyAndIsReportedNone() throws {
         let app = try App(data: try folder(), policy: try own())
         defer { app.listener.stop() }
         let relay = Relay(data: app.data, policy: try own())
@@ -494,6 +495,7 @@ struct PeerTransportTests {
         usleep(100_000)
         relay.closeInput()
         #expect(relay.end() == .clientClosed)
+        #expect(relay.reply() == nil)
         let admission = try #require(app.admissions.withLock { $0.first })
         #expect(app.waitForRelease(admission, id: 5) == [.none])
         #expect(app.session(admission)?.cancelled.withLock { $0 } == [5])
@@ -507,7 +509,9 @@ struct PeerTransportTests {
         #expect(lines.next().map { PeerSocket.isWelcome($0) } == true)
         let admission = try #require(app.admissions.withLock { $0.first })
         _ = PeerSocket.send(fd, Data(#"{"id":3,"method":"big"}"#.utf8 + [0x0A]))
-        usleep(300_000)
+        var watched = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        #expect(poll(&watched, 1, 10_000) == 1)
+        usleep(50_000)
         Darwin.close(fd)
         #expect(app.waitForRelease(admission, id: 3) == [.partial])
         #expect(app.waitForEnd(admission) == 1)

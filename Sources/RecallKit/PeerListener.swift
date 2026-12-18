@@ -336,7 +336,7 @@ final class PeerConnection: Sendable {
         let line = reply + Data([0x0A])
         writes.async { [self] in
             let open = !closed.withLock { $0 }
-            let written = open ? PeerSocket.write(fd, line) : 0
+            let written = open ? PeerSocket.release(fd, line) : 0
             if open && written < line.count { shutdown(fd, SHUT_RDWR) }
             let release: PeerRelease =
                 written == line.count ? .whole : written > 0 ? .partial : .none
