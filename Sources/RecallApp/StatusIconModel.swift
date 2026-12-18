@@ -21,7 +21,7 @@ struct StatusIconModel: Equatable {
     }
 
     init(state: MenuState) {
-        let (glyph, words) = Self.picture(for: state.phase)
+        let (glyph, words) = Self.picture(for: state)
         let callMode = state.control.callMode && !state.isAsleep
         self.init(
             glyph: glyph,
@@ -31,12 +31,18 @@ struct StatusIconModel: Equatable {
         )
     }
 
-    private static func picture(for phase: MenuState.Phase) -> (Glyph, String) {
-        switch phase {
+    private static func picture(for state: MenuState) -> (Glyph, String) {
+        switch state.phase {
         case .starting:
             (.starting, "Recall is starting.")
         case .recording:
-            (.recording, "Recall is recording.")
+            if let problem = state.permissionProblem {
+                (.recording, problem + ".")
+            } else if state.sourceFailure {
+                (.recording, "Recall recording is limited.")
+            } else {
+                (.recording, "Recall is recording.")
+            }
         case .paused(nil):
             (.paused, "Recall is paused.")
         case .paused(let until?):
