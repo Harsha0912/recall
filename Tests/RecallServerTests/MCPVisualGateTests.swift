@@ -305,7 +305,7 @@ struct MCPVisualGateTests {
         rig.gate.revokeAll()
         #expect(rig.status(all) == .revoked)
         #expect(rig.trust.ended.value == [connection.recipient.session, live.recipient.session])
-        let declined = try rig.request(on: live)
+        let declined = try rig.request(on: try rig.connect())
         rig.gate.decline(attempt: declined.attempt)
         #expect(rig.status(declined) == .declined)
 
