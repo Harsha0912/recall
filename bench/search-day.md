@@ -51,6 +51,8 @@ python3 -I -B scripts/test_score_search_day.py
 
 Exit 0 means at least 90% top one and 95% top five on positive questions, all negative controls empty, and no protected, stale or repeated event in the supplied results. Exit 1 reports a miss. Exit 2 indicates invalid evidence. The 13 positive baseline questions require 12 top-one and 13 top-five matches. All six positive held-out questions must rank first to reach 90%. Report the counts and which queries changed.
 
+Each baseline path also reports `presentation`. Compare `strict_top1` with `top1_or_adjacent`. Only q12 can add one point. The decision ranks first (`first`), follows the repeated proposal e19 immediately in positions one and two (`adjacent`), or misses (`miss`). For grouped output, list visible sources in reading order. A collapsed count alone cannot establish that the decision was shown. These scores measure returned order. Check the rendered preview separately. Ranks, timing, release thresholds and held-out scores stay unchanged.
+
 ## Evidence and timing
 
 Record query start through final ordered rows, including debounce where applicable. Report latency only on correct first hits. Record cold startup, tool payload and response tokens, targeted expansion, time to visible evidence, clicks and scrolling separately. Compare the median, slowest and run-to-run spread across repeated runs under comparable load. Measure the rendered view separately from a model snapshot. These text fixtures cannot prove a frame contains the words or that the first word plays.
