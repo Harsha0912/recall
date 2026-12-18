@@ -50,6 +50,7 @@ public actor FrameRecorder: CaptureSource {
     var lastChange: Task<Void, Never>?
     var captureCount = 0
     var failuresInARow = 0
+    var capturingSince: ContinuousClock.Instant?
     var restartTask: Task<Void, Never>?
     var saving: Task<Void, Never>?
     var settling: [SettlingSegment] = []

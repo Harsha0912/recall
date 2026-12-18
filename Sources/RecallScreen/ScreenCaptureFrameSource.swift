@@ -7,6 +7,7 @@ import ScreenCaptureKit
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
     public static let restingSurveyGap: Duration = .seconds(60)
+    static let displaysChanged = "the displays changed"
 
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
@@ -301,7 +302,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil,
                 queue: nil
-            ) { _ in onStop("the displays changed") }
+            ) { _ in onStop(Self.displaysChanged) }
         )
         let center = NSWorkspace.shared.notificationCenter
         for name in [

@@ -70,7 +70,6 @@ extension FrameRecorder {
             }
             counts.kept += 1
             if keeper.steady { counts.countSteady(frame, changed: changed, after: previous) }
-            failuresInARow = 0
         } catch {
             lastFailure = "could not encode a frame: \(error)"
         }
