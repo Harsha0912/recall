@@ -166,14 +166,19 @@ final class VisualTestGate: VisualGating, @unchecked Sendable {
 @MainActor
 private final class Previews {
     var results: [Int64: Result<VisualStill, VisualWithheld>] = [:]
+    var parts: [Int64: Result<VisualStill, VisualWithheld>] = [:]
     var holding = false
     var held: [CheckedContinuation<Void, Never>] = []
     var calls: [Int64] = []
+    var regions: [VisualRegion?] = []
 
-    func preview(_ frameID: Int64) async -> Result<VisualStill, VisualWithheld> {
+    func preview(_ frameID: Int64, _ region: VisualRegion?) async -> Result<
+        VisualStill, VisualWithheld
+    > {
         calls.append(frameID)
+        regions.append(region)
         if holding { await withCheckedContinuation { held.append($0) } }
-        return results[frameID] ?? .failure(.deleted)
+        return (region == nil ? results[frameID] : parts[frameID]) ?? .failure(.deleted)
     }
 
     func release() {
@@ -203,13 +208,14 @@ private final class Bench {
     var presented: Int { shown.presented }
     var dismissed: Int { shown.dismissed }
 
-    init() {
+    init(regionSheet: VisualRegionSheet? = nil) {
         coordinator = VisualShareCoordinator(
             gate: gate,
-            preview: { [previews] in await previews.preview($0) },
+            preview: { [previews] in await previews.preview($0, $1) },
             present: { [shown] _ in shown.presented += 1 },
             dismiss: { [shown] in shown.dismissed += 1 },
             pairingCode: { _ in pairingShown },
+            regionSheet: regionSheet ?? { _, _, _, _, _ in nil },
             model: {
                 ShareApprovalModel(
                     sink: $0,
@@ -240,13 +246,35 @@ private final class Bench {
             mimeType: VisualJPEG.mimeType,
             width: 96,
             height: 64,
-            sha256: hex(jpeg)
+            sha256: hex(jpeg),
+            crop: nil
         )
     }
 
-    func pending(_ stills: [VisualStill], kind: String = VisualClientKind.t3.rawValue)
-        -> VisualPending
-    {
+    func part(of whole: VisualStill, _ region: VisualRegion, seed: UInt8) throws -> VisualStill {
+        let crop = try #require(VisualCrop(region: region, frameWidth: 1920, frameHeight: 1280))
+        let height = 32
+        let width = (height * crop.width + crop.height / 2) / crop.height
+        let jpeg = try card(seed, width: width, height: height)
+        return VisualStill(
+            frameID: whole.frameID,
+            capturedAt: whole.capturedAt,
+            displayID: whole.displayID,
+            appName: "Synthetic",
+            image: jpeg,
+            mimeType: VisualJPEG.mimeType,
+            width: width,
+            height: height,
+            sha256: hex(jpeg),
+            crop: crop
+        )
+    }
+
+    func pending(
+        _ stills: [VisualStill],
+        kind: String = VisualClientKind.t3.rawValue,
+        region: VisualRegion? = nil
+    ) -> VisualPending {
         let launcher = VisualCodeIdentity(team: "TEAMID1234", identifier: "com.example.client")
         return VisualPending(
             attempt: UUID(),
@@ -257,10 +285,22 @@ private final class Bench {
                 session: UUID()
             ),
             ask: .instant(base),
-            display: nil,
+            display: region == nil ? nil : stills.first?.displayID,
             candidates: stills.map(\.frameID),
-            reviewUntil: base.addingTimeInterval(120)
+            reviewUntil: base.addingTimeInterval(120),
+            region: region
         )
+    }
+
+    func offer(region: VisualRegion, whole: VisualStill, part: VisualStill) async
+        -> VisualPending
+    {
+        previews.results[whole.frameID] = .success(whole)
+        previews.parts[whole.frameID] = .success(part)
+        let pending = pending([whole], region: region)
+        gate.request(pending)
+        await settle()
+        return pending
     }
 
     func offer(_ stills: [VisualStill]) async -> VisualPending {
@@ -284,12 +324,12 @@ private final class Bench {
     }
 }
 
-private func card(_ seed: UInt8) throws -> Data {
+private func card(_ seed: UInt8, width: Int = 96, height: Int = 64) throws -> Data {
     let context = try #require(
         CGContext(
             data: nil,
-            width: 96,
-            height: 64,
+            width: width,
+            height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(),
@@ -298,7 +338,7 @@ private func card(_ seed: UInt8) throws -> Data {
     )
     let level = CGFloat(seed) / 255
     context.setFillColor(red: level, green: 1 - level, blue: 0.5, alpha: 1)
-    context.fill(CGRect(x: 0, y: 0, width: 96, height: 64))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     context.setFillColor(red: 1 - level, green: 0.2, blue: level, alpha: 1)
     context.fill(CGRect(x: Int(seed) % 56, y: 12, width: 40, height: 40))
     let image = try #require(context.makeImage())
@@ -412,6 +452,344 @@ struct VisualShareCoordinatorTests {
         guard case .refused(_, .stale) = bench.state else { Issue.record("\(bench.state)"); return }
         #expect(bench.gate.approved.isEmpty)
         #expect(bench.gate.declines == [pending.attempt])
+        bench.coordinator.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRegionLapsesUnseenUntilTheSheetCanShowItsContext()
+        async throws
+    {
+        let bench = Bench()
+        let region = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let whole = try bench.still(200, seed: 60, offset: 0)
+        let pending = await bench.offer(
+            region: region,
+            whole: whole,
+            part: try bench.part(of: whole, region, seed: 61)
+        )
+        #expect(bench.presented == 0)
+        #expect(bench.gate.declines.isEmpty)
+        #expect(bench.gate.status(pending.attempt) == .awaiting)
+        #expect(bench.previews.regions == [region, nil])
+        bench.coordinator.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func onlyThePartIsApprovedBoundToItsCropAndBytes()
+        async throws
+    {
+        let bench = Bench(regionSheet: VisualShareCoordinator.part)
+        let region = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let whole = try bench.still(201, seed: 62, offset: 0)
+        let part = try bench.part(of: whole, region, seed: 63)
+        let pending = await bench.offer(region: region, whole: whole, part: part)
+        guard case .reviewing(let material) = bench.state else {
+            Issue.record("\(bench.state)"); return
+        }
+        #expect(material.outgoing.map(\.jpeg) == [part.image])
+        #expect(material.part?.context.jpeg == whole.image)
+        #expect(material.part?.region.pixels.width == part.crop?.width)
+        #expect(material.summary == "1 part of a screen")
+        #expect(await bench.press("Approve once"))
+        let approved = try #require(bench.gate.approved.first)
+        #expect(approved.attempt == pending.attempt)
+        #expect(approved.stills.count == 1)
+        #expect(approved.stills.first?.sha256 == hex(part.image))
+        #expect(approved.stills.first?.sha256 != hex(whole.image))
+        #expect(approved.stills.first?.crop == part.crop)
+        #expect(approved.stills.first?.crop?.region == region)
+        #expect(bench.previews.regions == [region, nil, region])
+        bench.coordinator.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMissingOrMismatchedPartOrContextLapsesUnseen()
+        async throws
+    {
+        let maker = Bench()
+        let region = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let other = try #require(VisualRegion(left: 0, top: 0, width: 400, height: 300))
+        let whole = try maker.still(202, seed: 64, offset: 0)
+        let part = try maker.part(of: whole, region, seed: 65)
+        let elsewhere = try maker.still(202, seed: 64, offset: 0, display: 9)
+        let later = try maker.still(202, seed: 64, offset: 1)
+        let cases: [(Result<VisualStill, VisualWithheld>, Result<VisualStill, VisualWithheld>)] =
+            [
+                (.failure(.hidden), .success(whole)),
+                (.success(part), .failure(.hidden)),
+                (.success(whole), .success(whole)),
+                (.success(try maker.part(of: whole, other, seed: 65)), .success(whole)),
+                (.success(part), .success(try maker.part(of: whole, region, seed: 66))),
+                (.success(try maker.part(of: elsewhere, region, seed: 65)), .success(whole)),
+                (.success(part), .success(later)),
+            ]
+        for (shownPart, context) in cases {
+            let bench = Bench(regionSheet: VisualShareCoordinator.part)
+            bench.previews.results[202] = context
+            bench.previews.parts[202] = shownPart
+            let pending = bench.pending([whole], region: region)
+            bench.gate.request(pending)
+            await settle()
+            #expect(bench.presented == 0)
+            #expect(bench.gate.declines.isEmpty)
+            bench.coordinator.stop()
+        }
+        let stranger = ShareRecipient(
+            name: "T3 Code session",
+            registration: UUID(),
+            pairing: "AAAA-BBBB",
+            code: "CDEF"
+        )
+        let moved = try #require(VisualCrop(region: other, frameWidth: 1920, frameHeight: 1280))
+        let swapped = try #require(
+            ShareStill(
+                frameID: whole.frameID,
+                displayID: whole.displayID,
+                capturedAt: whole.capturedAt,
+                jpeg: try card(99)
+            )
+        )
+        let substitute = try #require(
+            ShareStill(
+                frameID: part.frameID,
+                displayID: part.displayID,
+                capturedAt: part.capturedAt,
+                jpeg: try card(99, width: part.width, height: part.height)
+            )
+        )
+        let sheets: [VisualRegionSheet] = [
+            { _, crop, context, recipient, time in
+                VisualShareCoordinator.part(substitute, crop, context, recipient, time)
+            },
+            { part, crop, context, recipient, time in
+                VisualShareCoordinator.part(
+                    part,
+                    crop,
+                    context,
+                    recipient,
+                    time.addingTimeInterval(30)
+                )
+            },
+            { _, _, context, recipient, time in
+                ShareMaterial(time: time, recipient: recipient, frames: [.screen(context)])
+            },
+            { part, _, _, recipient, time in
+                ShareMaterial(time: time, recipient: recipient, frames: [.screen(part)])
+            },
+            { part, crop, context, _, time in
+                VisualShareCoordinator.part(part, crop, context, stranger, time)
+            },
+            { part, _, context, recipient, time in
+                VisualShareCoordinator.part(part, moved, context, recipient, time)
+            },
+            { part, crop, _, recipient, time in
+                VisualShareCoordinator.part(part, crop, swapped, recipient, time)
+            },
+        ]
+        let shownPart = try #require(
+            ShareStill(
+                frameID: part.frameID,
+                displayID: part.displayID,
+                capturedAt: part.capturedAt,
+                jpeg: part.image
+            )
+        )
+        let shownWhole = try #require(
+            ShareStill(
+                frameID: whole.frameID,
+                displayID: whole.displayID,
+                capturedAt: whole.capturedAt,
+                jpeg: whole.image
+            )
+        )
+        let crop = try #require(part.crop)
+        for sheet in sheets {
+            let made = sheet(shownPart, crop, shownWhole, stranger, whole.capturedAt)
+            #expect(made != nil)
+            let leaky = Bench(regionSheet: sheet)
+            _ = await leaky.offer(region: region, whole: whole, part: part)
+            #expect(leaky.presented == 0)
+            #expect(leaky.gate.declines.isEmpty)
+            leaky.coordinator.stop()
+        }
+
+        let wrongFrame = try maker.still(209, seed: 64, offset: 0)
+        let elsewhereContext = try maker.still(202, seed: 64, offset: 0, display: 9)
+        for (shownPart, context) in [
+            (try maker.part(of: wrongFrame, region, seed: 65), whole),
+            (part, elsewhereContext),
+        ] {
+            let bench = Bench(regionSheet: VisualShareCoordinator.part)
+            bench.previews.results[202] = .success(context)
+            bench.previews.parts[202] = .success(shownPart)
+            bench.gate.request(bench.pending([whole], region: region))
+            await settle()
+            #expect(bench.presented == 0)
+            bench.coordinator.stop()
+        }
+
+        let cropped = Bench()
+        cropped.previews.results[202] = .success(part)
+        cropped.gate.request(cropped.pending([whole]))
+        await settle()
+        #expect(cropped.presented == 0)
+        cropped.coordinator.stop()
+    }
+
+    @Test func aRegionReachesTheSheetOnlyAsTheExactPixelsOfItsCrop() throws {
+        let regions = [
+            try #require(VisualRegion(left: 0, top: 0, width: 1_000, height: 500)),
+            try #require(VisualRegion(left: 990, top: 990, width: 10, height: 10)),
+            try #require(VisualRegion(left: 333, top: 333, width: 333, height: 333)),
+            try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300)),
+        ]
+        let frames = [(1920, 1200), (1366, 768), (2560, 1440), (3024, 1964), (1001, 999)]
+        for region in regions {
+            for (width, height) in frames {
+                let crop = try #require(
+                    VisualCrop(region: region, frameWidth: width, frameHeight: height)
+                )
+                let mapped = try #require(VisualShareCoordinator.region(crop))
+                let cut = mapped.pixels
+                #expect(cut.left == crop.left && cut.top == crop.top)
+                #expect(cut.width == crop.width && cut.height == crop.height)
+                #expect(mapped.unit == crop.unit)
+            }
+        }
+        let maker = Bench()
+        let region = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let whole = try maker.still(206, seed: 75, offset: 0)
+        let part = try maker.part(of: whole, region, seed: 76)
+        let crop = try #require(part.crop)
+        let recipient = ShareRecipient(
+            name: "T3 Code session",
+            registration: UUID(),
+            pairing: "AAAA-BBBB",
+            code: "CDEF"
+        )
+        func shown(_ still: VisualStill) throws -> ShareStill {
+            try #require(
+                ShareStill(
+                    frameID: still.frameID,
+                    displayID: still.displayID,
+                    capturedAt: still.capturedAt,
+                    jpeg: still.image
+                )
+            )
+        }
+        let made = VisualShareCoordinator.part(
+            try shown(part),
+            crop,
+            try shown(whole),
+            recipient,
+            whole.capturedAt
+        )
+        #expect(made?.part?.outgoing.jpeg == part.image)
+        #expect(made?.part?.context.jpeg == whole.image)
+        #expect(made?.outgoing.count == 1)
+        let misshapen = try shown(maker.still(206, seed: 76, offset: 0))
+        let elsewhere = try shown(maker.still(207, seed: 75, offset: 0))
+        for (outgoing, context) in [
+            (misshapen, try shown(whole)),
+            (try shown(part), elsewhere),
+            (try shown(whole), try shown(whole)),
+        ] {
+            let refused = VisualShareCoordinator.part(
+                outgoing,
+                crop,
+                context,
+                recipient,
+                whole.capturedAt
+            )
+            #expect(refused == nil)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingARegionDeclinesItAndApprovesNothing()
+        async throws
+    {
+        let bench = Bench(regionSheet: VisualShareCoordinator.part)
+        let region = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let whole = try bench.still(208, seed: 77, offset: 0)
+        let pending = await bench.offer(
+            region: region,
+            whole: whole,
+            part: try bench.part(of: whole, region, seed: 78)
+        )
+        #expect(bench.presented == 1)
+        #expect(await bench.press("Cancel"))
+        #expect(bench.gate.declines == [pending.attempt])
+        #expect(bench.gate.approved.isEmpty)
+        #expect(bench.previews.regions == [region, nil])
+        bench.coordinator.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLockDuringTheRegionPreviewsShowsNothing() async throws {
+        let bench = Bench(regionSheet: VisualShareCoordinator.part)
+        let region = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let whole = try bench.still(205, seed: 73, offset: 0)
+        bench.previews.results[205] = .success(whole)
+        bench.previews.parts[205] = .success(try bench.part(of: whole, region, seed: 74))
+        bench.previews.holding = true
+        bench.gate.request(bench.pending([whole], region: region))
+        await settle()
+        bench.coordinator.sessionChanged(locked: true)
+        bench.previews.release()
+        await settle()
+        #expect(bench.presented == 0)
+        #expect(bench.gate.approved.isEmpty)
+        #expect(bench.previews.regions == [region])
+        bench.coordinator.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aChangedPartOrCropIsStaleAndNeverApproved()
+        async throws
+    {
+        let maker = Bench()
+        let region = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let other = try #require(VisualRegion(left: 0, top: 0, width: 400, height: 300))
+        let whole = try maker.still(203, seed: 67, offset: 0)
+        let part = try maker.part(of: whole, region, seed: 68)
+        for changed in [
+            try maker.part(of: whole, region, seed: 69),
+            try maker.part(of: whole, other, seed: 68),
+            whole,
+        ] {
+            let bench = Bench(regionSheet: VisualShareCoordinator.part)
+            let pending = await bench.offer(region: region, whole: whole, part: part)
+            bench.previews.parts[203] = .success(changed)
+            await bench.press("Approve once")
+            guard case .refused(_, .stale) = bench.state else {
+                Issue.record("\(bench.state)"); return
+            }
+            #expect(bench.gate.approved.isEmpty)
+            #expect(bench.gate.declines == [pending.attempt])
+            bench.coordinator.stop()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aNewerRegionReplacesTheOlderAndOnlyItIsApproved()
+        async throws
+    {
+        let bench = Bench(regionSheet: VisualShareCoordinator.part)
+        let first = try #require(VisualRegion(left: 350, top: 400, width: 400, height: 300))
+        let second = try #require(VisualRegion(left: 100, top: 100, width: 300, height: 200))
+        let whole = try bench.still(204, seed: 70, offset: 0)
+        _ = await bench.offer(
+            region: first,
+            whole: whole,
+            part: try bench.part(of: whole, first, seed: 71)
+        )
+        let stale = bench.button("Approve once")
+        let newer = await bench.offer(
+            region: second,
+            whole: whole,
+            part: try bench.part(of: whole, second, seed: 72)
+        )
+        stale?.action()
+        await settle()
+        #expect(bench.gate.approved.isEmpty)
+        #expect(await bench.press("Use this preview"))
+        #expect(await bench.press("Approve once"))
+        #expect(bench.gate.approved.map(\.attempt) == [newer.attempt])
+        #expect(bench.gate.approved.first?.stills.first?.crop?.region == second)
         bench.coordinator.stop()
     }
 
@@ -542,7 +920,8 @@ struct VisualShareCoordinatorTests {
                 ask: .instant(bench.base),
                 display: nil,
                 candidates: [still.frameID],
-                reviewUntil: bench.base
+                reviewUntil: bench.base,
+                region: nil
             )
             #expect(
                 VisualShareCoordinator.recipient(pending, pairing: pairingShown)?.readableCode

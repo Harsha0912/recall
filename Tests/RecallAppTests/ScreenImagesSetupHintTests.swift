@@ -30,7 +30,9 @@ struct ScreenImagesSetupHintTests {
         #expect(hint.contains("such as Steady Video Sampling"))
         #expect(hint.contains("Recording"))
         #expect(hint.contains("can’t be shared"))
-        #expect(hint.contains("Each request still needs your review."))
+        #expect(hint.hasPrefix("When on, a paired AI app can ask for a screen or a close-up"))
+        #expect(hint.contains("which can show small text."))
+        #expect(hint.contains("You review each request before anything is sent."))
         #expect(!hint.contains("Without an Address"))
         for shown in [VisualSharingState.off, .on, .unavailable("Recall’s data isn’t open.")] {
             let listed = entries(shown)

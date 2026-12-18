@@ -191,9 +191,13 @@ struct ShareApprovalView: View {
             .padding(.vertical, 16)
             Divider()
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(material.frames, id: \.capturedAt) { frame in
-                        tile(frame, height: material.frames.count == 1 ? 232 : 150)
+                if let part = material.part {
+                    SharePartView(part: part, height: 200)
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(material.frames, id: \.capturedAt) { frame in
+                            tile(frame, height: material.frames.count == 1 ? 232 : 150)
+                        }
                     }
                 }
                 if let warning {
@@ -250,7 +254,7 @@ struct ShareApprovalView: View {
     }
 
     private func caption(_ frame: ShareFrame, time: String) -> String {
-        guard case .screen(let still) = frame else { return time }
+        guard let still = frame.outgoing else { return time }
         let size = still.jpeg.count.formatted(.byteCount(style: .file))
         return "\(time) · \(still.width)×\(still.height) px · \(size)"
     }
@@ -260,6 +264,8 @@ struct ShareApprovalView: View {
         let label =
             switch frame {
             case .screen(let still): "Screen at \(time), \(still.width) by \(still.height) pixels"
+            case .part(let part):
+                "Part of a screen at \(time), \(part.outgoing.width) by \(part.outgoing.height) pixels"
             case .withheld(_, let reason): "\(reason.message) at \(time)"
             }
         return VStack(spacing: 6) {
@@ -268,6 +274,8 @@ struct ShareApprovalView: View {
                 switch frame {
                 case .screen(let still):
                     Image(decorative: still.image, scale: 1).resizable().scaledToFit()
+                case .part(let part):
+                    Image(decorative: part.outgoing.image, scale: 1).resizable().scaledToFit()
                 case .withheld(_, let reason):
                     VStack(spacing: 6) {
                         Image(systemName: "eye.slash")

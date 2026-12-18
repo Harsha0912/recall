@@ -50,6 +50,12 @@ final class VisualSharingService {
 
     static let unbuilt: Make = { _, _ in throw VisualSharingUnavailable.notInThisBuild }
 
+    static var limits: VisualLimits {
+        var limits = VisualLimits()
+        limits.regions = true
+        return limits
+    }
+
     static func lockedOrGone(
         _ isLocked: @escaping @Sendable () -> Bool,
         dataDirectory: URL
@@ -92,6 +98,7 @@ final class VisualSharingService {
                 trust: trust,
                 origin: origin,
                 locked: isLocked,
+                limits: Self.limits,
                 onEvent: onEvent
             )
             let glue = VisualPeerGlue(
@@ -114,7 +121,7 @@ final class VisualSharingService {
             glue.attach(listener)
             return VisualSharingParts(
                 gate: gate,
-                preview: { await queries.visualPreview(frameID: $0, origin: origin) },
+                preview: { await queries.visualPreview(frameID: $0, region: $1, origin: origin) },
                 pairings: pairings,
                 listener: glue,
                 pairingCode: { [trust] in trust.pairingCode(of: $0) },
@@ -173,6 +180,7 @@ final class VisualSharingService {
                 present: present,
                 dismiss: dismiss,
                 pairingCode: parts.pairingCode,
+                regionSheet: VisualShareCoordinator.part,
                 deliveries: deliveries
             )
             coordinator.sessionChanged(locked: lockState.value)

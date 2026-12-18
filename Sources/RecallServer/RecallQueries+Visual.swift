@@ -36,6 +36,7 @@ package struct VisualStill: Equatable, Sendable {
     package let width: Int
     package let height: Int
     package let sha256: String
+    package var crop: VisualCrop?
 }
 
 package enum VisualAsk: Equatable, Sendable {
@@ -259,6 +260,7 @@ extension RecallQueries {
 
     package func visualPreview(
         frameID: Int64,
+        region: VisualRegion? = nil,
         origin: any VisualOrigin,
         now: @Sendable () -> Date = { Date() }
     ) async -> Result<VisualStill, VisualWithheld> {
@@ -266,7 +268,7 @@ extension RecallQueries {
             let source = try visualEvidence(origin: origin)
                 .source(frameID: frameID, through: nil, now: now())
             var movies: [String: VisualMovie] = [:]
-            let still = try await visualRender(source, movies: &movies)
+            let still = try await visualRender(source, region: region, movies: &movies)
             guard
                 try visualEvidence(origin: origin)
                     .source(frameID: frameID, through: nil, now: now()) == source
@@ -355,10 +357,15 @@ extension RecallQueries {
                 through: through(approval),
                 now: now()
             )
-            let still = try await visualRender(source, movies: &movies)
+            let still = try await visualRender(
+                source,
+                region: approval.crop?.region,
+                movies: &movies
+            )
             guard
                 abs(still.capturedAt.timeIntervalSince(approval.capturedAt)) < Self.visualTimeGrain,
-                still.displayID == approval.displayID, still.sha256 == approval.sha256
+                still.displayID == approval.displayID, still.sha256 == approval.sha256,
+                still.crop == approval.crop
             else { throw VisualWithheld.approvalMismatch }
             rendered.append((approval, source, still))
         }
