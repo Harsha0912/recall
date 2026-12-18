@@ -405,8 +405,10 @@ wait_until_unused() {
                 echo "Check with: lsof -- $*" >&2
             fi
             cat >&2 <<BUSY
-This is usually an assistant app's Recall connection. The installer never stops it for you.
-Use Quit and Close AI Connections in Recall, or turn off the assistant app's Recall connection. Then try again.
+A Recall command or an assistant app may still be using this copy. Wait for the command
+to finish, or close its Recall connection. If your version offers Quit & Close AI Connections,
+you can use it to close Recall and its helpers. After quitting manually, rerun the update
+and open Recall again.
 BUSY
             return 1
         fi

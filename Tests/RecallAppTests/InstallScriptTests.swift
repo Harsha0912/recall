@@ -208,7 +208,18 @@ func installRequiresExplicitConsentToDowngradeASignedApp(kind: String) async thr
     } else {
         try FileManager.default.removeItem(at: signature)
     }
-    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho probe >> \"$FAKE_CALL_LOG\"\nexit 1\n")
+    try sandbox.addFakeTool(
+        "pgrep",
+        """
+        #!/bin/sh
+        if [ "$1" = -u ]; then
+            echo checked-user >> "$FAKE_CALL_LOG"
+        else
+            echo checked-copy >> "$FAKE_CALL_LOG"
+        fi
+        exit 1
+        """
+    )
     let refused = try await sandbox.install(["--force"])
     #expect(refused.status != 0)
     #expect(refused.output.contains(kind))
@@ -222,7 +233,11 @@ func installRequiresExplicitConsentToDowngradeASignedApp(kind: String) async thr
     let accepted = try await sandbox.install(["--allow-signature-downgrade"])
     #expect(accepted.status == 0, "\(accepted.output)")
     #expect(accepted.output.contains("WARNING"))
-    #expect(sandbox.calls() == ["recall permissions", "probe", "recall permissions"])
+    #expect(
+        sandbox.calls() == [
+            "recall permissions", "checked-user", "checked-copy", "recall permissions",
+        ]
+    )
 }
 
 @Test(arguments: [true, false])
