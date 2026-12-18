@@ -565,7 +565,7 @@ struct MCPVisualGateTests {
     }
 
     @Test func aMissingReportEndsUnconfirmedAtTheDeadline() async throws {
-        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let wall = Date()
         let rig = GateRig(wall: wall)
         let connection = try rig.connect()
         let pending = try rig.request(on: connection)
@@ -577,7 +577,7 @@ struct MCPVisualGateTests {
 
         rig.advance(.seconds(29))
         #expect(rig.status(pending) == .sending)
-        rig.advance(.seconds(1))
+        rig.advance(.seconds(3))
         #expect(rig.status(pending) == .unconfirmed)
         #expect(rig.settle(pending, .whole, on: connection, at: Date()) == .unconfirmed)
         #expect(rig.gate.revoke(submission: submission) == .unconfirmed)
@@ -585,12 +585,38 @@ struct MCPVisualGateTests {
         for _ in 0..<400 where !rig.statuses(of: pending.attempt).contains(.unconfirmed) {
             try await Task.sleep(for: .milliseconds(5))
         }
-        let deadline = VisualEvent.changed(attempt: pending.attempt, status: .unconfirmed, at: wall)
+        let deadline = VisualEvent.changed(
+            attempt: pending.attempt,
+            status: .unconfirmed,
+            at: wall.addingTimeInterval(-2)
+        )
         #expect(rig.events.value.contains(deadline))
     }
 
+    @Test func aReportTimeIsKeptBetweenCommitAndNow() async throws {
+        let wall = Date()
+        let rig = GateRig(wall: wall)
+        let connection = try rig.connect()
+        var settled: [UUID] = []
+        for offset: TimeInterval in [-100, 100] {
+            let pending = try rig.request(on: connection)
+            _ = rig.approve(pending)
+            let claim = try #require(rig.gate.consume(pending.attempt, on: connection))
+            #expect(rig.gate.commit(claim, on: connection, digests: claim.stills.map(\.sha256)))
+            rig.settle(pending, .nothing, on: connection, at: wall.addingTimeInterval(offset))
+            settled.append(pending.attempt)
+        }
+        for _ in 0..<400 where rig.events.value.count < 10 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        for attempt in settled {
+            let kept = VisualEvent.changed(attempt: attempt, status: .failed, at: wall)
+            #expect(rig.events.value.contains(kept))
+        }
+    }
+
     @Test func aMissingReportIsRaisedWithoutAnotherCall() async throws {
-        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let wall = Date()
         let rig = GateRig(wall: wall, pausesAdvanceTheClock: true)
         let connection = try rig.connect()
         let pending = try rig.request(on: connection)
