@@ -48,6 +48,6 @@ enum InitialCaptureError: Error, CustomStringConvertible {
     case pauseNotConfirmed
 
     var description: String {
-        "Recall could not confirm the initial pause. Recording has not started. Check that the data folder is writable and reopen Recall."
+        "Recall could not confirm the first pause. Finish setup or choose Pause Recording, then choose Retry. If that fails, check that the data folder is writable and reopen Recall."
     }
 }

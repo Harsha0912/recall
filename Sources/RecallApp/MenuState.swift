@@ -30,6 +30,7 @@ struct MenuState: Equatable {
     var isAsleep = false
     var lastTick: TickResult?
     var openFailure: String?
+    var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
     var upgrade: UpgradeProgress?

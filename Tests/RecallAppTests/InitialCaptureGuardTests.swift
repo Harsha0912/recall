@@ -6,6 +6,16 @@ import Testing
 @testable import RecallApp
 
 @Suite struct InitialCaptureGuardTests {
+    @MainActor @Test func aMissingPauseOffersRetryWithoutBlamingTheDatabase() {
+        var state = MenuState()
+        state.openFailure = InitialCaptureError.pauseNotConfirmed.description
+        state.initialPauseUnconfirmed = true
+        #expect(state.menuStatus == "Recording Not Started")
+        #expect(state.menuWarning?.action == .retry)
+        state.openFailure = nil
+        #expect(state.menuStatus != "Recording Not Started")
+    }
+
     @Test func aMissingControlFileCannotEstablishTheInitialPause() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         #expect(throws: InitialCaptureError.self) {

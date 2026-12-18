@@ -148,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let pending = (try? context.database.hasPendingBackupRemoval()) != false
                 controller.update {
                     $0.isDatabaseOpen = true
+                    $0.initialPauseUnconfirmed = false
                     $0.backupRemovalPending = pending
                 }
                 lifecycleCoordinator.startSources()
@@ -155,7 +156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
                 runRetentionIfDue()
             } catch {
-                controller.update { $0.openFailure = "\(error)" }
+                controller.update {
+                    $0.openFailure = "\(error)"
+                    $0.initialPauseUnconfirmed = error is InitialCaptureError
+                }
                 logger.error("open failed: \(String(describing: error), privacy: .public)")
             }
         }
