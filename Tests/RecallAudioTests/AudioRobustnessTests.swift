@@ -139,7 +139,8 @@ private func makeRecorder(
     let handler = CollectingHandler()
     let recorder = try makeRecorder(mic: mic, handler: handler)
     let starting = Task { try await recorder.start() }
-    await mic.startHeld()
+    defer { mic.releaseStart() }
+    try #require(await eventually(within: 5) { mic.isHoldingStart })
     await recorder.apply(RecordingState(paused: true))
     await recorder.apply(RecordingState(paused: false))
     try await Task.sleep(for: .milliseconds(10))
@@ -162,7 +163,8 @@ private func makeRecorder(
     let handler = CollectingHandler()
     let recorder = try makeRecorder(mic: mic, handler: handler)
     let starting = Task { try await recorder.start() }
-    await mic.startHeld()
+    defer { mic.releaseStart() }
+    try #require(await eventually(within: 5) { mic.isHoldingStart })
     await recorder.apply(RecordingState(paused: true))
     mic.push(TestAudio.syllables(seconds: 3), startingAt: Date())
     #expect(mic.isHoldingStart)

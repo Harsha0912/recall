@@ -17,7 +17,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private(set) var permissionChecks = 0
     private var startWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var heldStart: CheckedContinuation<Void, Never>?
-    private var heldStartWatchers: [CheckedContinuation<Void, Never>] = []
+    private var startReleased = false
 
     init(
         permission: AudioPermission = .granted,
@@ -75,28 +75,18 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
             return
         }
         await withCheckedContinuation { continuation in
-            let watchers = lock.withLock {
+            let released = lock.withLock {
+                if startReleased { return true }
                 heldStart = continuation
-                defer { heldStartWatchers.removeAll() }
-                return heldStartWatchers
-            }
-            watchers.forEach { $0.resume() }
-        }
-    }
-
-    func startHeld() async {
-        await withCheckedContinuation { continuation in
-            let held = lock.withLock {
-                if heldStart != nil { return true }
-                heldStartWatchers.append(continuation)
                 return false
             }
-            if held { continuation.resume() }
+            if released { continuation.resume() }
         }
     }
 
     func releaseStart() {
         let held = lock.withLock {
+            startReleased = true
             defer { heldStart = nil }
             return heldStart
         }
