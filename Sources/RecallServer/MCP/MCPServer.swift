@@ -11,7 +11,7 @@ public struct MCPServer: Sendable {
     }
 
     private let mode: Mode
-    let activity: MCPActivity?
+    private let activity: MCPActivity?
     private let pendingClient = OSAllocatedUnfairLock(initialState: Optional<String>.none)
 
     public init(queries: RecallQueries, activity: MCPActivity? = nil) {
@@ -106,7 +106,7 @@ public struct MCPServer: Sendable {
                     defer { name = nil }
                     return name
                 }
-                if let client { activity?.initialized(client: client) }
+                if let client { currentActivity?.initialized(client: client) }
             }
             return .finished(nil)
         }
@@ -132,11 +132,34 @@ public struct MCPServer: Sendable {
         return .request(Request(fields: fields, method: method, id: id, params: params))
     }
 
+    private var historyChanged: Bool {
+        guard case .history(let tools) = mode, let queries = tools.queries else { return false }
+        return !queries.database.isAtOriginalPath
+    }
+
+    private var currentActivity: MCPActivity? {
+        guard let activity, !historyChanged else { return nil }
+        return activity
+    }
+
+    private func historyError(for request: Request) -> JSONRPCReply? {
+        switch request.method {
+        case "tools/call", "resources/read", "prompts/get": break
+        default: return nil
+        }
+        guard historyChanged else { return nil }
+        return .failure(
+            id: request.id,
+            code: -32_603,
+            message: "Recall’s database changed. Reconnect to Recall to read the current history."
+        )
+    }
+
     private func finish(_ request: Request, _ reply: JSONRPCReply) -> Data? {
-        let response = encode(reply)
+        let response = encode(historyError(for: request) ?? reply)
         if case .history = mode, request.method == "initialize" {
             let client = request.params["clientInfo"]?.objectValue?["name"]?.stringValue
-            activity?.connected(client: client)
+            currentActivity?.connected(client: client)
             pendingClient.withLock { name in
                 switch request.id {
                 case .integer, .string:
@@ -151,6 +174,7 @@ public struct MCPServer: Sendable {
     }
 
     private func answer(_ request: Request) -> Answer {
+        if let error = historyError(for: request) { return .ready(error) }
         let id = request.id
         switch request.method {
         case "initialize":
@@ -283,7 +307,7 @@ public struct MCPServer: Sendable {
         -> JSONValue
     {
         let result = await tools.call(name, arguments: arguments)
-        if let activity {
+        if let activity = currentActivity {
             let bytes = (try? ServerJSON.encoder.encode(result).count) ?? 0
             activity.calledTool(name, bytes: bytes)
         }
